@@ -22,7 +22,7 @@ const native = requireOptionalNativeModule<AppleSpeechModule>("T3VoiceTranscript
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
 /** The user's ordered Language & Region list, then the app locale; the app ships in English only. */
-function getPreferredLocales(): string[] {
+export function getPreferredLocales(): string[] {
   const languages: unknown = Settings.get("AppleLanguages");
   const preferred = Array.isArray(languages)
     ? languages.filter(

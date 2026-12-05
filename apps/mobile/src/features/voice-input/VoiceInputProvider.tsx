@@ -18,7 +18,6 @@ import {
 import { getLocalVoiceTranscriber } from "../../native/voiceTranscription";
 import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
   voiceInputBlocksSubmission,
   type VoiceTranscriber,
@@ -27,7 +26,15 @@ import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
-import { voiceRouteAtom } from "./voiceDestination";
+import { voiceGrantAtom, voiceGrantLoadedAtom, voiceRouteAtom } from "./voiceDestination";
+import { deviceVoiceMethod, parakeetStateAtom } from "./deviceVoiceMethod";
+import {
+  resolveVoiceTranscriber,
+  type VoiceTranscriberSources,
+} from "./voiceTranscriberResolution";
+import { parakeetModel } from "../../native/parakeet";
+import { environmentCatalog } from "../../connection/catalog";
+import { environmentPresentations } from "../../state/presentation";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import {
   acquireAudioSession,
@@ -66,12 +73,92 @@ export const localVoiceTranscriberAtom = makePermissionStatusAtom<
   read: () => getLocalVoiceTranscriber().catch(() => null),
 }).pipe(Atom.keepAlive);
 
-const voiceInputAvailableAtom = Atom.make((get) => {
-  const route = get(voiceRouteAtom);
-  if (route) return route.transcriber !== null;
-  const transcriber = get(localVoiceTranscriberAtom);
-  return transcriber !== null && transcriber !== "checking";
-});
+/** Resolves with the first value `select` accepts, re-reading the atom as it changes. */
+function waitForAtom<A, B>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<A>,
+  select: (value: A) => B | undefined,
+  signal: AbortSignal,
+): Promise<B> {
+  return new Promise<B>((resolve, reject) => {
+    let done = false;
+    let unsubscribe: (() => void) | null = null;
+    const finish = () => {
+      done = true;
+      unsubscribe?.();
+      signal.removeEventListener("abort", abort);
+    };
+    const abort = () => {
+      finish();
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    unsubscribe = registry.subscribe(
+      atom,
+      (value) => {
+        const selected = done ? undefined : select(value);
+        if (selected === undefined) return;
+        finish();
+        resolve(selected);
+      },
+      { immediate: true },
+    );
+    if (done) unsubscribe();
+  });
+}
+
+function voiceTranscriberSources(registry: AtomRegistry.AtomRegistry): VoiceTranscriberSources {
+  return {
+    route: async (signal) => {
+      await waitForAtom(registry, voiceGrantLoadedAtom, (loaded) => loaded || undefined, signal);
+      const grant = registry.get(voiceGrantAtom);
+      const route = registry.get(voiceRouteAtom);
+      if (!grant || !route) return null;
+      if (route.transcriber) return { transcriber: route.transcriber };
+      const id = grant.destination.environmentId;
+      // Environments load from storage at launch; "no longer paired" waits for that.
+      const environment = await waitForAtom(
+        registry,
+        environmentCatalog.catalogValueAtom,
+        (catalog) =>
+          registry.get(environmentPresentations.presentationAtom(id)) ??
+          (catalog.isReady ? null : undefined),
+        signal,
+      );
+      if (!environment) return { problem: { kind: "unpaired" } };
+      const label = environment.entry.target.label;
+      return {
+        problem:
+          environment.connection.phase === "connected"
+            ? { kind: "unable", label }
+            : { kind: "disconnected", label },
+      };
+    },
+    deviceMethod: async (signal) => {
+      const preferences = await waitForAtom(
+        registry,
+        mobilePreferencesAtom,
+        (result) =>
+          AsyncResult.isSuccess(result)
+            ? result.value
+            : AsyncResult.isFailure(result)
+              ? null
+              : undefined,
+        signal,
+      );
+      return deviceVoiceMethod(preferences?.deviceVoiceModelId);
+    },
+    parakeet: () => registry.get(parakeetStateAtom),
+    parakeetTranscriber: () => parakeetModel?.transcriber() ?? null,
+    systemTranscriber: (signal) =>
+      waitForAtom(
+        registry,
+        localVoiceTranscriberAtom,
+        (transcriber) => (transcriber === "checking" ? undefined : transcriber),
+        signal,
+      ),
+  };
+}
 
 /**
  * The app has one microphone and one dictation at a time, so the session
@@ -118,14 +205,10 @@ export const voiceInputAtom = Atom.make((get) => {
       return preferredMicrophoneInput(inputs, order);
     },
   });
+  const sources = voiceTranscriberSources(registry);
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
-    getTranscriber: () => {
-      const route = registry.get(voiceRouteAtom);
-      if (route) return route.transcriber;
-      const transcriber = registry.get(localVoiceTranscriberAtom);
-      return transcriber === "checking" ? null : transcriber;
-    },
+    getTranscriber: ({ signal }) => resolveVoiceTranscriber(sources, signal),
     requestPermission: permission.requestPermission,
     configureRecording: async () => {
       const token = acquireAudioSession("recording");
@@ -175,11 +258,9 @@ export const voiceInputAtom = Atom.make((get) => {
 
 export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
-  const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   return {
     ...snapshot,
-    isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,

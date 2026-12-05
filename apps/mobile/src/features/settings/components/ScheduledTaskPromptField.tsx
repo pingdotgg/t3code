@@ -28,7 +28,6 @@ export function ScheduledTaskPromptField(props: {
   const voice = props.voiceInput;
   const presentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds, m);
   const showsDictation = presentation.statusKind === "active";
-  const showsIdleTrigger = voice.isAvailable && !showsDictation;
   const {
     startRef: dictationStartRef,
     finishRef: dictationFinishRef,
@@ -56,12 +55,11 @@ export function ScheduledTaskPromptField(props: {
           placeholderTextColorClassName="accent-foreground-muted"
           className="max-h-40 min-h-24 min-w-0 flex-1 font-sans text-base text-foreground"
         />
-        {showsIdleTrigger ? (
+        {!showsDictation ? (
           <ComposerDictationStartAction
             ref={dictationStartRef}
             state={voice.state}
-            isAvailable={voice.isAvailable}
-            disabled={props.disabled}
+            disabled={props.disabled || voice.busyElsewhere}
             onStart={voice.start}
             onCancel={voice.cancel}
           />
@@ -85,8 +83,7 @@ export function ScheduledTaskPromptField(props: {
               ref={dictationFinishRef}
               state={voice.state}
               presentation={presentation}
-              isAvailable={voice.isAvailable}
-              disabled={props.disabled}
+              disabled={props.disabled || voice.busyElsewhere}
               onStart={voice.start}
               onConfirm={voice.stop}
               onCancel={voice.cancel}

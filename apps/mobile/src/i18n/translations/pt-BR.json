@@ -10019,7 +10019,6 @@
   "877199a67b8c0997": "O microfone deste dispositivo",
   "cdae9f90f1045877": "O microfone do carro",
   "8555dc2bbbcff497": "O ditado neste dispositivo exige Android 12 ou posterior e serviços de fala do Google que suportem seu idioma. A digitação por voz do seu teclado é separada.",
-  "f643b88554b29310": "O ditado neste dispositivo exige iOS 26 ou posterior, um dispositivo compatível e um idioma compatível. O ditado do seu teclado é separado.",
   "ab84e06c3d6e6343": "Não foi possível salvar a escolha de transcrição",
   "f4b94267b8a4b59d": "O ditado em um ambiente está desativado nesta sessão. Salve novamente antes de fechar o app, ou sua escolha anterior pode voltar quando ele reiniciar.",
   "165f1cc0e76420b5": "Transcrição indisponível",
@@ -12814,5 +12813,48 @@
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual"
+  "6837963e9a802a65": "Pasta atual",
+  "9ddec1d5b55a3f2a": "Baixe o Parakeet em Configurações → Voz.",
+  "e7fb70c78b443b82": "O Parakeet precisa de um dispositivo mais novo. Veja Configurações → Voz.",
+  "9bfb45a6b039439e": "Não há armazenamento livre suficiente. O Parakeet precisa de cerca de 480 MB.",
+  "e9c18681375fd219": "Não foi possível preparar o Parakeet neste dispositivo. Tente baixá-lo novamente.",
+  "de9996aeadba7dec": "O Parakeet precisa de um dispositivo mais novo.",
+  "e13f15eefd3f1e3c": "Não foi possível baixar o Parakeet. Verifique sua conexão e tente novamente.",
+  "31d7b075d1248052": "Não foi possível baixar o Parakeet",
+  "ed12572ac14e6c59": ["Remover ", ["model"], "?"],
+  "ac2fb2d63b5f3d84": [
+    "Libera cerca de 480 MB. O ditado neste dispositivo volta a usar o ",
+    ["engine"],
+    "."
+  ],
+  "023a426959e8afde": "Remover",
+  "2753a3e4baa36a2a": "Método neste dispositivo",
+  "fe0de592a034f8ce": "Requer iOS 26",
+  "5739aaca3ebea32a": "Integrado ao iOS, em vários idiomas.",
+  "57f00705e43bc1c1": [
+    "Cerca de 480 MB. Mantenha o ",
+    ["product"],
+    " aberto até terminar; depois ele funciona neste dispositivo sem conexão."
+  ],
+  "52ac73bf84b61310": [
+    ["model"],
+    " transcreve 25 idiomas europeus neste dispositivo, e o áudio nunca sai dele. Use o ",
+    ["engine"],
+    " para outros idiomas."
+  ],
+  "3536211e16662d06": "Requer um dispositivo mais novo",
+  "88c2b17b788c0bf7": "Cerca de 480 MB · Toque para baixar",
+  "12f7fde51e29ae5b": "Preparando… · Toque para cancelar",
+  "631c511784f0e632": "Download incompleto · Toque para retomar",
+  "1864ce4e8c023f7a": "Remover download",
+  "2871b7d1037431d6": "Baixado · Funciona mais devagar neste dispositivo",
+  "93e0662fb787e295": "Baixado · Funciona neste dispositivo",
+  "77dbdb1f4b8a0e94": ["Remover ", ["model"]],
+  "96cda1d46c17c213": "O Apple Speech requer iOS 26 ou posterior, um dispositivo compatível e um idioma compatível. O Parakeet funciona sem ele na maioria dos dispositivos depois de baixado. O ditado do seu teclado é separado.",
+  "531fa0fa2c727c6a": "Seu ambiente de voz não está mais pareado. Veja Configurações → Voz.",
+  "f1b30f309f05c1d9": [["environment"], " não está conectado. Veja Configurações → Voz."],
+  "8969afc542819038": [["environment"], " não pode transcrever agora. Veja Configurações → Voz."],
+  "20d2383b9c7cc4d1": "Este dispositivo não pode transcrever fala. Veja Configurações → Voz.",
+  "825983e2bd68b425": "O Apple Speech requer iOS 26. Escolha o Parakeet em Configurações → Voz.",
+  "7277226d259ce206": "O Apple Speech requer iOS 26. Baixe o Parakeet em Configurações → Voz."
 }

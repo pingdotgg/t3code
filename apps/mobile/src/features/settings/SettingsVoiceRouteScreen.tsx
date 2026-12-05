@@ -33,6 +33,7 @@ import {
   hasEnvironmentVoiceCapture,
 } from "../voice-input/voiceDestination";
 import { LocalModelChoice } from "./VoiceModelSection";
+import { DeviceVoiceMethodSection } from "./DeviceVoiceMethodSection";
 import { CloudVoiceChoice } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -118,7 +119,7 @@ const UNAVAILABLE_EXPLANATION =
         "Dictation on this device needs Android 12 or later and Google speech services that support your language. Your keyboard’s voice typing is separate.",
       )
     : msg(
-        "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.",
+        "Apple Speech needs iOS 26 or later, a supported device, and a supported language. Parakeet works without it on most devices once downloaded. Your keyboard’s dictation is separate.",
       );
 
 function saveDestination(id: EnvironmentId | null) {
@@ -337,6 +338,7 @@ export function SettingsVoiceRouteScreen() {
             }
           />
         ) : null}
+        {!grant && !sheetEnvironment ? <DeviceVoiceMethodSection /> : null}
         {!grant && transcriber === null ? (
           <Text className="px-2 text-sm text-foreground-muted">{m(UNAVAILABLE_EXPLANATION)}</Text>
         ) : null}

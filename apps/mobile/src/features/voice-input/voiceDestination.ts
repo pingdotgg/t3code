@@ -43,6 +43,10 @@ export const voiceGrantAtom = Atom.make((get) => {
   if (chosen !== undefined) return chosen;
   return AsyncResult.getOrElse(get(storedGrant), () => null);
 });
+/** False at launch until the saved choice has been read; until then voiceGrantAtom reads null. */
+export const voiceGrantLoadedAtom = Atom.make(
+  (get) => get(choice) !== undefined || AsyncResult.isNotInitial(get(storedGrant)),
+);
 
 let choiceRevision = 0;
 

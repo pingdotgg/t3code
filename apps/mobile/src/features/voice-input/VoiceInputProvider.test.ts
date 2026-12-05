@@ -6,7 +6,6 @@ vi.mock("react-native", () => ({
   AppState: { addEventListener: () => ({ remove() {} }) },
 }));
 vi.mock("react-native-reanimated", () => ({ makeMutable: () => ({ set() {} }) }));
-vi.mock("../showcase/nativeShowcaseScene", () => ({ getNativeShowcaseScene: () => null }));
 vi.mock("expo-file-system", () => ({
   File: class {
     delete() {}
@@ -31,7 +30,19 @@ vi.mock("../../state/preferences", async () => {
 });
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { voiceRouteAtom: Atom.make(null) };
+  return {
+    voiceGrantAtom: Atom.make(null),
+    voiceGrantLoadedAtom: Atom.make(true),
+    voiceRouteAtom: Atom.make(null),
+  };
+});
+vi.mock("../../connection/catalog", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { environmentCatalog: { catalogValueAtom: Atom.make({ isReady: true }) } };
+});
+vi.mock("../../state/presentation", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { environmentPresentations: { presentationAtom: () => Atom.make(null) } };
 });
 
 import { setAudioModeAsync } from "expo-audio";

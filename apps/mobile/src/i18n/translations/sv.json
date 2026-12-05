@@ -9942,7 +9942,6 @@
   "877199a67b8c0997": "Mikrofonen på den här enheten",
   "cdae9f90f1045877": "Bilens mikrofon",
   "8555dc2bbbcff497": "Diktering på den här enheten kräver Android 12 eller senare och Googles taltjänster med stöd för ditt språk. Tangentbordets röstinmatning är separat.",
-  "f643b88554b29310": "Diktering på den här enheten kräver iOS 26 eller senare, en enhet som stöds och ett språk som stöds. Tangentbordets diktering är separat.",
   "ab84e06c3d6e6343": "Kunde inte spara transkriberingsvalet",
   "f4b94267b8a4b59d": "Diktering i en miljö är avstängd för den här sessionen. Spara igen innan du stänger appen, annars kan ditt tidigare val komma tillbaka när den startar om.",
   "165f1cc0e76420b5": "Transkribering är inte tillgänglig",
@@ -12687,5 +12686,48 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "9ddec1d5b55a3f2a": "Ladda ned Parakeet under Inställningar → Röst.",
+  "e7fb70c78b443b82": "Parakeet kräver en nyare enhet. Se Inställningar → Röst.",
+  "9bfb45a6b039439e": "Inte tillräckligt med ledigt lagringsutrymme. Parakeet behöver cirka 480 MB.",
+  "e9c18681375fd219": "Parakeet kunde inte förberedas på den här enheten. Försök ladda ned den igen.",
+  "de9996aeadba7dec": "Parakeet kräver en nyare enhet.",
+  "e13f15eefd3f1e3c": "Parakeet kunde inte laddas ned. Kontrollera anslutningen och försök igen.",
+  "31d7b075d1248052": "Det gick inte att ladda ned Parakeet",
+  "ed12572ac14e6c59": ["Ta bort ", ["model"], "?"],
+  "ac2fb2d63b5f3d84": [
+    "Frigör cirka 480 MB. Diktering på den här enheten använder ",
+    ["engine"],
+    " igen."
+  ],
+  "023a426959e8afde": "Ta bort",
+  "2753a3e4baa36a2a": "Metod på den här enheten",
+  "fe0de592a034f8ce": "Kräver iOS 26",
+  "5739aaca3ebea32a": "Inbyggt i iOS, på många språk.",
+  "57f00705e43bc1c1": [
+    "Cirka 480 MB. Håll ",
+    ["product"],
+    " öppet tills det är klart; sedan körs det på den här enheten utan anslutning."
+  ],
+  "52ac73bf84b61310": [
+    ["model"],
+    " transkriberar 25 europeiska språk på den här enheten, och ljudet lämnar den aldrig. Använd ",
+    ["engine"],
+    " för andra språk."
+  ],
+  "3536211e16662d06": "Kräver en nyare enhet",
+  "88c2b17b788c0bf7": "Cirka 480 MB · Tryck för att ladda ned",
+  "12f7fde51e29ae5b": "Förbereder… · Tryck för att avbryta",
+  "631c511784f0e632": "Nedladdningen är ofullständig · Tryck för att fortsätta",
+  "1864ce4e8c023f7a": "Ta bort nedladdningen",
+  "2871b7d1037431d6": "Nedladdad · Körs långsammare på den här enheten",
+  "93e0662fb787e295": "Nedladdad · Körs på den här enheten",
+  "77dbdb1f4b8a0e94": ["Ta bort ", ["model"]],
+  "96cda1d46c17c213": "Apple Speech kräver iOS 26 eller senare, en enhet som stöds och ett språk som stöds. Parakeet fungerar utan det på de flesta enheter när den har laddats ned. Tangentbordets diktering är separat.",
+  "531fa0fa2c727c6a": "Din röstmiljö är inte längre parkopplad. Se Inställningar → Röst.",
+  "f1b30f309f05c1d9": [["environment"], " är inte ansluten. Se Inställningar → Röst."],
+  "8969afc542819038": [["environment"], " kan inte transkribera just nu. Se Inställningar → Röst."],
+  "20d2383b9c7cc4d1": "Den här enheten kan inte transkribera tal. Se Inställningar → Röst.",
+  "825983e2bd68b425": "Apple Speech kräver iOS 26. Välj Parakeet under Inställningar → Röst.",
+  "7277226d259ce206": "Apple Speech kräver iOS 26. Ladda ned Parakeet under Inställningar → Röst."
 }

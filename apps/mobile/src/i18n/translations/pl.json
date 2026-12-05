@@ -10992,7 +10992,6 @@
   "877199a67b8c0997": "Mikrofon na tym urządzeniu",
   "cdae9f90f1045877": "Mikrofon samochodu",
   "8555dc2bbbcff497": "Dyktowanie na tym urządzeniu wymaga Androida 12 lub nowszego i usług mowy Google obsługujących Twój język. Wprowadzanie głosowe klawiatury jest osobne.",
-  "f643b88554b29310": "Dyktowanie na tym urządzeniu wymaga iOS 26 lub nowszego, obsługiwanego urządzenia i obsługiwanego języka. Dyktowanie klawiatury jest osobne.",
   "ab84e06c3d6e6343": "Nie udało się zapisać wyboru transkrypcji",
   "f4b94267b8a4b59d": "Dyktowanie na środowisku jest wyłączone dla tej sesji. Zapisz ponownie przed zamknięciem aplikacji, bo po ponownym uruchomieniu może wrócić Twój poprzedni wybór.",
   "165f1cc0e76420b5": "Transkrypcja niedostępna",
@@ -13858,5 +13857,48 @@
   "0ee67c40e79362f8": "Brak folderu roboczego",
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
-  "6837963e9a802a65": "Bieżący folder"
+  "6837963e9a802a65": "Bieżący folder",
+  "9ddec1d5b55a3f2a": "Pobierz Parakeet w Ustawienia → Głos.",
+  "e7fb70c78b443b82": "Parakeet wymaga nowszego urządzenia. Zobacz Ustawienia → Głos.",
+  "9bfb45a6b039439e": "Za mało wolnego miejsca. Parakeet potrzebuje około 480 MB.",
+  "e9c18681375fd219": "Nie udało się przygotować Parakeet na tym urządzeniu. Spróbuj pobrać go ponownie.",
+  "de9996aeadba7dec": "Parakeet wymaga nowszego urządzenia.",
+  "e13f15eefd3f1e3c": "Nie udało się pobrać Parakeet. Sprawdź połączenie i spróbuj ponownie.",
+  "31d7b075d1248052": "Nie udało się pobrać Parakeet",
+  "ed12572ac14e6c59": ["Usunąć ", ["model"], "?"],
+  "ac2fb2d63b5f3d84": [
+    "Zwalnia około 480 MB. Dyktowanie na tym urządzeniu znów będzie korzystać z ",
+    ["engine"],
+    "."
+  ],
+  "023a426959e8afde": "Usuń",
+  "2753a3e4baa36a2a": "Metoda na tym urządzeniu",
+  "fe0de592a034f8ce": "Wymaga iOS 26",
+  "5739aaca3ebea32a": "Wbudowane w iOS, w wielu językach.",
+  "57f00705e43bc1c1": [
+    "Około 480 MB. Nie zamykaj ",
+    ["product"],
+    ", dopóki pobieranie się nie skończy; potem działa na tym urządzeniu bez połączenia."
+  ],
+  "52ac73bf84b61310": [
+    ["model"],
+    " transkrybuje 25 języków europejskich na tym urządzeniu, a dźwięk nigdy go nie opuszcza. W innych językach używaj ",
+    ["engine"],
+    "."
+  ],
+  "3536211e16662d06": "Wymaga nowszego urządzenia",
+  "88c2b17b788c0bf7": "Około 480 MB · Stuknij, aby pobrać",
+  "12f7fde51e29ae5b": "Przygotowywanie… · Stuknij, aby anulować",
+  "631c511784f0e632": "Pobieranie nieukończone · Stuknij, aby wznowić",
+  "1864ce4e8c023f7a": "Usuń pobrane pliki",
+  "2871b7d1037431d6": "Pobrano · Działa wolniej na tym urządzeniu",
+  "93e0662fb787e295": "Pobrano · Działa na tym urządzeniu",
+  "77dbdb1f4b8a0e94": ["Usuń ", ["model"]],
+  "96cda1d46c17c213": "Apple Speech wymaga iOS 26 lub nowszego, obsługiwanego urządzenia i obsługiwanego języka. Parakeet działa bez tego na większości urządzeń po pobraniu. Dyktowanie z klawiatury to osobna funkcja.",
+  "531fa0fa2c727c6a": "Środowisko głosowe nie jest już sparowane. Zobacz Ustawienia → Głos.",
+  "f1b30f309f05c1d9": [["environment"], " nie jest połączone. Zobacz Ustawienia → Głos."],
+  "8969afc542819038": [["environment"], " nie może teraz transkrybować. Zobacz Ustawienia → Głos."],
+  "20d2383b9c7cc4d1": "To urządzenie nie może transkrybować mowy. Zobacz Ustawienia → Głos.",
+  "825983e2bd68b425": "Apple Speech wymaga iOS 26. Wybierz Parakeet w Ustawienia → Głos.",
+  "7277226d259ce206": "Apple Speech wymaga iOS 26. Pobierz Parakeet w Ustawienia → Głos."
 }

@@ -212,25 +212,23 @@ function EdgeDictationPill(props: {
                 </Pressable>
               </>
             ) : isError ? (
-              voice.isAvailable ? (
-                <Pressable
-                  accessibilityLabel={
-                    openSettings ? gt`Open microphone settings` : gt`Retry dictation`
+              <Pressable
+                accessibilityLabel={
+                  openSettings ? gt`Open microphone settings` : gt`Retry dictation`
+                }
+                accessibilityRole="button"
+                className="size-[30px] items-center justify-center active:opacity-70"
+                onPress={() => {
+                  if (!openSettings) {
+                    void voice.session.retry();
+                    return;
                   }
-                  accessibilityRole="button"
-                  className="size-[30px] items-center justify-center active:opacity-70"
-                  onPress={() => {
-                    if (!openSettings) {
-                      void voice.session.retry();
-                      return;
-                    }
-                    voice.cancel();
-                    void Linking.openSettings();
-                  }}
-                >
-                  <SymbolView name="mic" size={16} tintColorClassName="accent-icon" />
-                </Pressable>
-              ) : null
+                  voice.cancel();
+                  void Linking.openSettings();
+                }}
+              >
+                <SymbolView name="mic" size={16} tintColorClassName="accent-icon" />
+              </Pressable>
             ) : (
               <View
                 accessibilityLabel={presentation.statusLabel ?? undefined}
