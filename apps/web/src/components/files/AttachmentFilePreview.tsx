@@ -229,6 +229,7 @@ export function AttachmentFilePreview(props: {
   const [contentError, setContentError] = useState<string | null>(null);
   const copyContents = useRef<(() => Promise<string>) | null>(null);
   const authorizedAt = useRef(0);
+  const revokeLocalUrl = useRef<(() => void) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
   useEffect(() => {
     const file = props.file;
@@ -237,10 +238,16 @@ export function AttachmentFilePreview(props: {
     setError(null);
     let revoke: (() => void) | undefined;
     let disposed = false;
+    // A model keeps the previous file's URL until the next one is ready, so the viewer swaps
+    // scenes in place instead of remounting; the old URL is revoked once it is replaced.
+    const keepPrevious = modelKind !== null;
+    const previous = keepPrevious ? revokeLocalUrl.current : null;
     void localFileUrl(file, props.name).then(
       (local) => {
         if (disposed) return local.revoke();
         revoke = local.revoke;
+        previous?.();
+        if (revokeLocalUrl.current === previous) revokeLocalUrl.current = null;
         setLocalUrl({ file, url: local.url });
       },
       () => {
@@ -249,11 +256,24 @@ export function AttachmentFilePreview(props: {
     );
     return () => {
       disposed = true;
+      if (keepPrevious && revoke) {
+        revokeLocalUrl.current = revoke;
+        return;
+      }
       revoke?.();
       setLocalUrl(null);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must read the local file again.
-  }, [props.file, props.name, revision]);
+  }, [props.file, props.name, modelKind, revision]);
+  // Declared after the effect above so its unmount cleanup sees the URL that effect hands over.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes a model's held local URL when the preview goes away
+  useEffect(
+    () => () => {
+      revokeLocalUrl.current?.();
+      revokeLocalUrl.current = null;
+    },
+    [],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
   useEffect(() => {
     if (props.file) return;
@@ -302,7 +322,11 @@ export function AttachmentFilePreview(props: {
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Only a new content revision re-signs; the first URL comes from the effect above.
   }, [props.contentRevision]);
-  const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
+  const url = props.file
+    ? localUrl && (localUrl.file === props.file || modelKind)
+      ? localUrl.url
+      : null
+    : remoteUrl;
   const streamsText =
     kind === "text" &&
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
