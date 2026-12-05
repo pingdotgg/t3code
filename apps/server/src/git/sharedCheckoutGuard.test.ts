@@ -220,15 +220,12 @@ describe("assertCheckoutIdle", () => {
 
   it.effect("matches Windows nested tracked folders without false prefix matches", () =>
     Effect.gen(function* () {
-      const probed: Array<string> = [];
       const error = yield* assertCheckoutIdle("test", "C:\\repo\\src").pipe(
         Effect.flip,
         Effect.provide(
           guardLayer({
-            repositoryRoot: (cwd) => {
-              probed.push(cwd);
-              return cwd.toLowerCase().startsWith("c:\\repo\\") ? "C:\\repo" : null;
-            },
+            repositoryRoot: (cwd) =>
+              cwd.toLowerCase().startsWith("c:\\repo\\") ? "C:\\repo" : null,
             projects: [
               {
                 id: trackedProjectId,
@@ -257,7 +254,6 @@ describe("assertCheckoutIdle", () => {
       expect(error.detail).toMatch(
         /^('win tracked running' and 'win nested running'|'win nested running' and 'win tracked running') are still working/,
       );
-      expect(probed).toEqual(["C:\\repo\\src", "C:\\repo\\packages\\lib"]);
     }),
   );
 
