@@ -2138,3 +2138,107 @@ it.effect(
     );
   },
 );
+
+it.effect(
+  "rechecks requireVerifiedLatestVersion after waiting for active provider work to finish",
+  () => {
+    const calls: string[] = [];
+    let channelVersion: string | null = "1.5.22";
+    const manifest: ModelManifest.ModelManifestData = {
+      version: 1,
+      currentModels: {},
+      compatibility: [
+        {
+          driver: CODEX_DRIVER,
+          t3CodeRange: ">=0.0.42",
+          recommendedVersion: "1.5.22",
+          ranges: [{ range: "=1.5.25", status: "broken" }],
+        },
+      ],
+    };
+    return Effect.gen(function* () {
+      let waitingForDrain = Deferred.makeUnsafe<void>();
+      const { registry } = yield* makeRegistry();
+      const capabilities = {
+        ...makeProviderMaintenanceCapabilities({
+          provider: CODEX_DRIVER,
+          packageName: null,
+          updateExecutable: "/home/dev/.local/bin/agy",
+          updateArgs: ["update"],
+          updateLockKey: "antigravity-path:/home/dev/.local/bin/agy",
+          updateCommand: "agy update",
+          latestVersion: null,
+          lookupLatestVersion: Effect.sync(() => channelVersion),
+        }),
+        latestVersionCacheKey: "antigravity-cli-manifest",
+        requireVerifiedLatestVersion: true,
+      };
+      const updater = yield* makeTestRunner(
+        {
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(capabilities),
+          setProviderMaintenanceActionState: (input) =>
+            registry
+              .setProviderMaintenanceActionState(input)
+              .pipe(
+                Effect.tap(() =>
+                  input.state?.message === "Waiting for running provider work to finish."
+                    ? Deferred.succeed(waitingForDrain, undefined).pipe(Effect.asVoid)
+                    : Effect.void,
+                ),
+              ),
+        },
+        manifest,
+      );
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+
+      const runWithPostDrainVersion = (nextVersion: string | null) =>
+        Effect.gen(function* () {
+          channelVersion = "1.5.22";
+          waitingForDrain = Deferred.makeUnsafe<void>();
+          const workStarted = Deferred.makeUnsafe<void>();
+          const releaseWork = Deferred.makeUnsafe<void>();
+          const activeWork = yield* gate
+            .execute(
+              CODEX_INSTANCE_ID,
+              Deferred.succeed(workStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseWork)),
+              ),
+            )
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(workStarted);
+
+          const updateFiber = yield* updater
+            .updateProvider({ provider: CODEX_DRIVER })
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(waitingForDrain);
+          channelVersion = nextVersion;
+          yield* Deferred.succeed(releaseWork, undefined);
+          yield* Fiber.join(activeWork);
+          return yield* Fiber.join(updateFiber);
+        });
+
+      const unverified = yield* runWithPostDrainVersion(null);
+      assert.strictEqual(unverified.providers[0]?.updateState?.status, "failed");
+      assert.match(unverified.providers[0]?.updateState?.message ?? "", /Could not verify/);
+      assert.deepStrictEqual(calls, []);
+
+      const withdrawn = yield* runWithPostDrainVersion("1.5.25");
+      assert.strictEqual(withdrawn.providers[0]?.updateState?.status, "failed");
+      assert.match(withdrawn.providers[0]?.updateState?.message ?? "", /incompatible/);
+      assert.deepStrictEqual(calls, []);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ProviderInstallationGate.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.5.22"),
+          layerMockSpawner((_command, args) => {
+            calls.push(args.join(" "));
+            return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  },
+);
