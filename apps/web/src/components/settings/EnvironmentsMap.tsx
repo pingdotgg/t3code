@@ -22,7 +22,6 @@ import {
   ArrowUpDownIcon,
   CheckIcon,
   CircleHelpIcon,
-  CloudIcon,
   GlobeIcon,
   MaximizeIcon,
   MinusIcon,
@@ -98,7 +97,6 @@ import {
   type FleetLinkAction,
   type FleetLinkEdge,
   type FleetLinkOffer,
-  type FleetNode,
   type FleetRect,
   type FleetRouteEdge,
   type FleetRouteState,
@@ -190,13 +188,10 @@ const ROUTE_STYLES: Record<
     dash: "4 4",
     pill: "border-dashed border-destructive/60 text-destructive",
   },
-  offered: { wire: "text-muted-foreground/50", width: 1, dash: "1 4", pill: "border-dotted" },
 };
 
 function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
   switch (kind) {
-    case "relay":
-      return "T3 Connect";
     case "loopback":
       return gt`This device`;
     case "lan":
@@ -226,8 +221,6 @@ function routeStateLabel(state: FleetRouteState, gt: GT): string {
       return gt`Not in use`;
     case "refused":
       return gt`Sign-in refused`;
-    case "offered":
-      return gt`Not added`;
   }
 }
 
@@ -262,7 +255,6 @@ function useFleetGraph() {
     environments,
     threadEnvironmentId: null,
     links: [],
-    connect: new Map(),
   });
   const machineById = new Map(machines.map((machine) => [machine.environmentId, machine]));
   const listByHost = new Map(hosts.map((host, index) => [host.environmentId, lists[index]]));
@@ -351,10 +343,9 @@ type CodeOnlyDrop = Extract<FleetLinkAction, { kind: "code-only" }>;
  * Selecting a machine shows the controls the list has for it.
  */
 export function EnvironmentsMap(
-  props: Pick<
-    FleetDetailsProps,
-    "renderSavedEnvironment" | "renderConnectMachine" | "onAddEnvironment"
-  > & { readonly footerId?: string },
+  props: Pick<FleetDetailsProps, "renderSavedEnvironment" | "onAddEnvironment"> & {
+    readonly footerId?: string;
+  },
 ) {
   const { graph, environments } = useFleetGraph();
   const [expanded, setExpanded] = useState(NO_STACKS);
@@ -1102,12 +1093,7 @@ function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
 }
 
 /** A state short enough for a card. The reason behind it is in the details and the name. */
-function connectionStateText(
-  node: FleetEnvironmentNode,
-  environment: EnvironmentPresentation | undefined,
-  refused: boolean,
-  gt: GT,
-): string {
+function connectionStateText(node: FleetEnvironmentNode, refused: boolean, gt: GT): string {
   if (!node.enabled && node.phase !== "unsupported") {
     return gt({ context: "environment switched off" })`Off`;
   }
@@ -1118,9 +1104,7 @@ function connectionStateText(
     case "connecting":
       return gt`Connecting…`;
     case "reconnecting":
-      return environment?.connection.awaitingApproval
-        ? gt`Waiting for approval`
-        : gt`Reconnecting…`;
+      return gt`Reconnecting…`;
     case "unsupported":
       return gt`Client not supported`;
     case "error":
@@ -1134,12 +1118,11 @@ function connectionStateText(
 
 function environmentStatusText(
   node: FleetEnvironmentNode,
-  environment: EnvironmentPresentation | undefined,
   refused: boolean,
   linkCount: number,
   gt: GT,
 ): string {
-  if (node.phase !== "connected") return connectionStateText(node, environment, refused, gt);
+  if (node.phase !== "connected") return connectionStateText(node, refused, gt);
   switch (node.outgoing) {
     case "loading":
       return gt`Loading links…`;
@@ -1158,22 +1141,6 @@ function environmentStatusText(
           other: part`${n} links out`,
         },
       )}`;
-  }
-}
-
-function connectAvailabilityText(
-  availability: Extract<FleetNode, { kind: "connect" }>["availability"],
-  gt: GT,
-): string {
-  switch (availability) {
-    case "online":
-      return gt`Relay online`;
-    case "offline":
-      return gt`Relay offline`;
-    case "checking":
-      return gt`Checking relay status…`;
-    case "error":
-      return gt`Relay status unavailable`;
   }
 }
 
@@ -1292,8 +1259,6 @@ function foldGroupLabel(group: FleetFoldGroup, gt: GT): string {
       return gt({
         context: "environments running a version this app cannot talk to",
       })`Need an update`;
-    case "not-added":
-      return gt`Not added`;
   }
 }
 
@@ -2045,10 +2010,7 @@ const FleetScene = memo(function FleetScene({
         }
         if (rect.height < 32) {
           // Inside an open group of environments: its name and state; the details have the rest.
-          const state =
-            node.kind === "connect"
-              ? connectAvailabilityText(node.availability, gt)
-              : connectionStateText(node, environmentById.get(node.id), false, gt);
+          const state = connectionStateText(node, false, gt);
           return (
             <button
               key={node.id}
@@ -2072,38 +2034,10 @@ const FleetScene = memo(function FleetScene({
             </button>
           );
         }
-        if (node.kind === "connect") {
-          const status = `${gt`Not added`} · ${connectAvailabilityText(node.availability, gt)}`;
-          return (
-            <button
-              key={node.id}
-              {...focusProps(
-                target,
-                rect,
-                gt`${{ label: node.label }}, on your T3 Connect account, not added to this app. ${{ status: connectAvailabilityText(node.availability, gt) }}`,
-              )}
-              className={cn(
-                nodeClass(node.id),
-                "gap-2 rounded-lg border border-dashed border-foreground/30 bg-card/60 px-2.5 hover:border-foreground/55",
-              )}
-            >
-              <CloudIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs leading-4 font-semibold text-foreground">
-                  {node.label}
-                </span>
-                <span className="block truncate text-2xs leading-4 text-muted-foreground">
-                  {status}
-                </span>
-              </span>
-            </button>
-          );
-        }
         const environment = environmentById.get(node.id);
         const routes = routeEdges.filter((edge) => edge.to === node.id);
         const status = environmentStatusText(
           node,
-          environment,
           routes.length > 0 && routes.every((edge) => edge.state === "refused"),
           links.filter((edge) => edge.from === node.id).length,
           gt,

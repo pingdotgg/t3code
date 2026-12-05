@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import { migrateLegacyConnectionCatalog } from "./migration";
 
 describe("migrateLegacyConnectionCatalog", () => {
-  it.effect("migrates bearer and relay-managed connections into the new catalog", () =>
+  it.effect("keeps bearer connections and drops retired connection types", () =>
     Effect.gen(function* () {
       const bearerEnvironmentId = EnvironmentId.make("bearer-environment");
       const relayEnvironmentId = EnvironmentId.make("relay-environment");
@@ -29,7 +29,7 @@ describe("migrateLegacyConnectionCatalog", () => {
               displayUrl: "https://relay.example.test",
               httpBaseUrl: "https://relay.example.test",
               wsBaseUrl: "wss://relay.example.test",
-              bearerToken: null,
+              bearerToken: "obsolete-credential",
               authenticationMethod: "dpop",
               relayManaged: true,
             },
@@ -37,13 +37,13 @@ describe("migrateLegacyConnectionCatalog", () => {
         }),
       );
 
-      expect(catalog.targets).toHaveLength(2);
+      expect(catalog.targets).toHaveLength(1);
       expect(
         catalog.targets.find((target) => target.environmentId === bearerEnvironmentId)?._tag,
       ).toBe("BearerConnectionTarget");
       expect(
-        catalog.targets.find((target) => target.environmentId === relayEnvironmentId)?._tag,
-      ).toBe("RelayConnectionTarget");
+        catalog.targets.find((target) => target.environmentId === relayEnvironmentId),
+      ).toBeUndefined();
       expect(catalog.profiles).toHaveLength(1);
       expect(catalog.credentials).toHaveLength(1);
       expect(catalog.credentials[0]?.credential).toMatchObject({

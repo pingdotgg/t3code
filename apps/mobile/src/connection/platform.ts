@@ -14,7 +14,6 @@ import { AppState } from "react-native";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
-import * as MobileStorage from "../persistence/mobile-storage";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import * as ConnectionStorage from "./storage";
@@ -133,71 +132,46 @@ const layerWakeups = Wakeups.layer({
   ),
 });
 
-const layerCapabilities = Layer.effectContext(
-  Effect.gen(function* () {
-    const storage = yield* MobileStorage.MobileStorage;
-    return Context.make(
-      ClientCapabilities.CloudSession,
-      // shortcut: client-runtime still requires the relay capabilities; S5 removes them with relay.
-      ClientCapabilities.CloudSession.of({
-        identity: Effect.succeedNone,
-        clerkToken: Effect.fail(
-          new ConnectionBlockedError({
-            reason: "unsupported",
-            detail: m(msg("Cloud connections are not available.")),
-          }),
+const layerCapabilities = Layer.succeedContext(
+  Context.make(
+    ClientCapabilities.ClientPresentation,
+    ClientCapabilities.ClientPresentation.of({
+      metadata: authClientMetadata(Constants.expoConfig?.version),
+    }),
+  ).pipe(
+    Context.add(
+      ClientCapabilities.PrimaryEnvironmentAuth,
+      ClientCapabilities.PrimaryEnvironmentAuth.of({ bearerToken: Effect.succeedNone }),
+    ),
+    Context.add(
+      ClientCapabilities.SshEnvironmentGateway,
+      ClientCapabilities.SshEnvironmentGateway.of({
+        provision: Effect.fn("ClientCapabilities.SshEnvironmentGateway.provision")(() =>
+          Effect.fail(
+            new ConnectionBlockedError({
+              reason: "unsupported",
+              detail: m(
+                msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
+              ),
+            }),
+          ),
+        ),
+        prepare: Effect.fn("ClientCapabilities.SshEnvironmentGateway.prepare")(() =>
+          Effect.fail(
+            new ConnectionBlockedError({
+              reason: "unsupported",
+              detail: m(
+                msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
+              ),
+            }),
+          ),
+        ),
+        disconnect: Effect.fn("ClientCapabilities.SshEnvironmentGateway.disconnect")(
+          () => Effect.void,
         ),
       }),
-    ).pipe(
-      Context.add(
-        ClientCapabilities.PrimaryEnvironmentAuth,
-        ClientCapabilities.PrimaryEnvironmentAuth.of({
-          bearerToken: Effect.succeedNone,
-        }),
-      ),
-      Context.add(ClientCapabilities.AnalyticsDevice, {
-        id: storage.loadOrCreateAnalyticsDeviceId.pipe(Effect.option),
-      }),
-      Context.add(
-        ClientCapabilities.RelayDeviceIdentity,
-        ClientCapabilities.RelayDeviceIdentity.of({ deviceId: Effect.succeedNone }),
-      ),
-      Context.add(
-        ClientCapabilities.ClientPresentation,
-        ClientCapabilities.ClientPresentation.of({
-          metadata: authClientMetadata(Constants.expoConfig?.version),
-        }),
-      ),
-      Context.add(
-        ClientCapabilities.SshEnvironmentGateway,
-        ClientCapabilities.SshEnvironmentGateway.of({
-          provision: Effect.fn("ClientCapabilities.SshEnvironmentGateway.provision")(() =>
-            Effect.fail(
-              new ConnectionBlockedError({
-                reason: "unsupported",
-                detail: m(
-                  msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
-                ),
-              }),
-            ),
-          ),
-          prepare: Effect.fn("ClientCapabilities.SshEnvironmentGateway.prepare")(() =>
-            Effect.fail(
-              new ConnectionBlockedError({
-                reason: "unsupported",
-                detail: m(
-                  msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
-                ),
-              }),
-            ),
-          ),
-          disconnect: Effect.fn("ClientCapabilities.SshEnvironmentGateway.disconnect")(
-            () => Effect.void,
-          ),
-        }),
-      ),
-    );
-  }),
+    ),
+  ),
 );
 
 const layerPlatformConnectionSource = Layer.succeed(

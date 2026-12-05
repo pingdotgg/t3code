@@ -45,13 +45,11 @@ import {
   pullRequestRoutingConnectionKey,
 } from "./pullRequestRoutingPermissions.ts";
 import {
-  RELAY_ROUTE_ID,
   connectionRouteId,
   connectionRoutes,
   credentialConnectionId,
   entryWithRoutes,
   findRouteToSameAddress,
-  hasRelayRoute,
   hasSavedBearerRoute,
   mergeLearnedRoutes,
   routesAfterRemoving,
@@ -169,12 +167,6 @@ export class EnvironmentRegistry extends Context.Service<
       | EnvironmentNotRegisteredError
       | PlatformEnvironmentRemovalError
       | ConnectionBlockedError
-    >;
-    readonly removeRelayEnvironments: () => Effect.Effect<
-      void,
-      | Persistence.ConnectionPersistenceError
-      | ConnectionAttemptError
-      | PlatformEnvironmentRemovalError
     >;
     readonly retryNow: (environmentId: EnvironmentId) => Effect.Effect<void>;
     readonly setEnabled: (
@@ -599,9 +591,8 @@ export const make = Effect.gen(function* () {
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         let entry = registered;
         if (previous !== undefined) {
-          // Keep the saved label (a local rename) unless T3 Connect, which owns relay labels, sent it.
+          // Keep the saved label (a local rename) unless the registration updates it.
           const route =
-            incoming.target._tag === "RelayConnectionTarget" ||
             options?.useRegistrationLabel === true
               ? incoming
               : { ...incoming, target: targetWithLabel(incoming.target, previous.target.label) };
@@ -1078,13 +1069,6 @@ export const make = Effect.gen(function* () {
       environmentId,
       Effect.gen(function* () {
         const entry = yield* userEntry(environmentId);
-        // T3 Connect owns the label of relay environments and would overwrite a local rename.
-        if (hasRelayRoute(entry)) {
-          return yield* new ConnectionBlockedError({
-            reason: "unsupported",
-            ...translatableDetail(msg("T3 Connect environments cannot be renamed here.")),
-          });
-        }
         const routes = connectionRoutes(entry);
         if (routes.every((route) => route.target.label === trimmed)) return;
         // Only targets' labels are read, so profiles keep what the SSH broker last saved.
@@ -1095,28 +1079,6 @@ export const make = Effect.gen(function* () {
       }),
     );
   });
-
-  const removeRelayEnvironments = Effect.fn("EnvironmentRegistry.removeRelayEnvironments")(
-    function* () {
-      const relayEnvironmentIds = [...(yield* SubscriptionRef.get(entries)).values()]
-        .filter((entry) =>
-          connectionRoutes(entry).some((route) => route.target._tag === "RelayConnectionTarget"),
-        )
-        .map((entry) => entry.target.environmentId);
-
-      yield* Effect.forEach(
-        relayEnvironmentIds,
-        (environmentId) =>
-          removeRoute(environmentId, RELAY_ROUTE_ID).pipe(
-            Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
-          ),
-        {
-          concurrency: "unbounded",
-          discard: true,
-        },
-      );
-    },
-  );
 
   const retryNow = (environmentId: EnvironmentId) =>
     acquireSupervisor(environmentId).pipe(
@@ -1265,7 +1227,6 @@ export const make = Effect.gen(function* () {
     removeRoute,
     reorderRoutes,
     setLabel,
-    removeRelayEnvironments,
     retryNow,
     setEnabled,
     setCompatibility,

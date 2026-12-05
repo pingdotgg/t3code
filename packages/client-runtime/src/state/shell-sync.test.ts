@@ -1846,17 +1846,12 @@ describe("environment shell cold start", () => {
       Effect.gen(function* () {
         const makeOpeningHarness = Effect.fn("test.makeOpeningHarness")(function* (
           initialConfig: RpcSession.RpcSession["initialConfig"],
-          options?: {
-            readonly relay?: boolean;
-            readonly holdEarlyLoad?: boolean;
-          },
         ) {
           const subscriptions = yield* Queue.unbounded<{
             readonly input: unknown;
             readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
           }>();
           const saved = yield* Queue.unbounded<OrchestrationV2ShellSnapshot>();
-          const releaseLoad = yield* Deferred.make<void>();
           const client = {
             [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
               Stream.unwrap(
@@ -1876,14 +1871,6 @@ describe("environment shell cold start", () => {
           const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
             Option.some({
               ...PREPARED,
-              ...(options?.relay === true
-                ? {
-                    target: {
-                      ...PREPARED.target,
-                      _tag: "RelayConnectionTarget",
-                    } as unknown as PreparedConnection["target"],
-                  }
-                : {}),
               descriptor: FAMILY_DESCRIPTOR,
             }),
           );
@@ -1914,10 +1901,7 @@ describe("environment shell cold start", () => {
             clear: () => Effect.void,
           });
           const snapshotLoader = ShellSnapshotLoader.ShellSnapshotLoader.of({
-            load: () =>
-              options?.holdEarlyLoad === true
-                ? Deferred.await(releaseLoad).pipe(Effect.as(Option.none()))
-                : Effect.succeedNone,
+            load: () => Effect.succeedNone,
           });
           const shellState = yield* makeEnvironmentShellState().pipe(
             Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -1928,7 +1912,6 @@ describe("environment shell cold start", () => {
             subscriptions,
             saved,
             shellState,
-            releaseLoad,
             openingSession,
             supervisorState,
             client,
@@ -1957,40 +1940,7 @@ describe("environment shell cold start", () => {
         expect((yield* SubscriptionRef.get(wrong.shellState)).snapshot).toEqual(Option.none());
         expect(yield* Queue.size(wrong.saved)).toBe(0);
 
-        // 2. Descriptor/config mismatch resolved while awaitEarlyLoad is suspended uses live flags.
-        const mismatchConfig = yield* Deferred.make<never>();
-        const preMismatch = yield* makeOpeningHarness(Deferred.await(mismatchConfig) as never, {
-          relay: true,
-          holdEarlyLoad: true,
-        });
-        yield* TestClock.adjust("1 millis");
-        yield* Deferred.succeed(mismatchConfig, {
-          ...FAMILY_CONFIG,
-          environment: {
-            ...FAMILY_CONFIG.environment,
-            environmentId: TARGET.environmentId,
-          },
-          shellThreadFamilies: false,
-          shellOlderSettled: false,
-        } as never);
-        yield* TestClock.adjust("1 millis");
-        yield* Deferred.succeed(preMismatch.releaseLoad, undefined);
-        const liveSub = yield* Queue.take(preMismatch.subscriptions);
-        expect(liveSub.input).toEqual({ requestCompletionMarker: true });
-        yield* Queue.offerAll(liveSub.events, [
-          { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 42 } },
-          { kind: "synchronized" },
-        ]);
-        yield* SubscriptionRef.changes(preMismatch.shellState).pipe(
-          Stream.filter(
-            (state) =>
-              state.status === "live" &&
-              Option.exists(state.snapshot, (snapshot) => snapshot.snapshotSequence === 42),
-          ),
-          Stream.runHead,
-        );
-
-        // 3. Descriptor/config mismatch resolved after registration discards stale items and reloads.
+        // 2. Descriptor/config mismatch resolved after registration discards stale items and reloads.
         const lateMismatchConfig = yield* Deferred.make<never>();
         const lateMismatch = yield* makeOpeningHarness(Deferred.await(lateMismatchConfig) as never);
         const firstSub = yield* Queue.take(lateMismatch.subscriptions);

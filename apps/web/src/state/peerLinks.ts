@@ -94,7 +94,6 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
     environments,
     threadEnvironmentId: environmentId,
     links: links.data?.links ?? [],
-    connect: new Map(),
   });
 }
 
@@ -146,7 +145,6 @@ export function useLinkBackOffers(
     environments,
     threadEnvironmentId: null,
     links: [],
-    connect: new Map(),
   }).find((machine) => machine.environmentId === sourceId);
   const wanted = new Set(targetIds);
   const targets = environments.filter((environment) => wanted.has(environment.environmentId));
