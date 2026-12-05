@@ -31,13 +31,18 @@ import { DurableDeferred, WorkflowEngine } from "effect/workflow";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   type PullRequestListCursors,
+  type WorkflowRunProgress,
   type WorkflowRunsUpdate,
   workflowQuestionKey,
 } from "@t3tools/contracts";
 
 import { checkOutput, rejectionText } from "../orchestration-v2/runOutput.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { isMissedFixedTimeRun, nextScheduledRunAt } from "../scheduledTasks/Schedule.ts";
+import {
+  currentFixedTimeSlot,
+  isMissedFixedTimeRun,
+  nextScheduledRunAt,
+} from "../scheduledTasks/Schedule.ts";
 import { currentScheduleId } from "./triggers.ts";
 import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
 import {
@@ -77,6 +82,7 @@ import {
   Workflows,
 } from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 
 const SWEEP_EVERY = Duration.seconds(15);
@@ -90,6 +96,34 @@ const DEFAULT_SIGNAL_TTL = Duration.days(7);
 const RESUME_LOOK_EVERY = Duration.millis(25);
 const RESUME_LOOKS = 80;
 const WATCH_SETTLE = Duration.millis(100);
+// A list shows a run's result as one line, so a larger one is sent as that line alone.
+const LISTED_RESULT_BYTES = 2_000;
+const LISTED_LINE_KEPT = 300;
+const listedLine = (text: string, kept = LISTED_LINE_KEPT) => {
+  const line = text
+    .trim()
+    .split(/\r\n|\r|\n/, 1)[0]!
+    .trim();
+  if (line.length <= kept) return line;
+  // One short of `kept`, so the ellipsis keeps it within.
+  const end = splitsSurrogatePair(line, kept - 1) ? kept - 2 : kept - 1;
+  return `${line.slice(0, end)}…`;
+};
+const listedResult = (result: Schema.Json, json: string | null): Schema.Json => {
+  if (json === null || Buffer.byteLength(json) <= LISTED_RESULT_BYTES) return result;
+  if (typeof result === "string") return listedLine(result);
+  if (Array.isArray(result)) return listedLine(JSON.stringify(result));
+  if (result === null || typeof result !== "object") return result;
+  const first = Object.entries(result)[0];
+  if (first === undefined) return result;
+  const [label, value] = first;
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  // A list reads it as `label: value`; a label too long for that line is sent as the line alone.
+  const room = LISTED_LINE_KEPT - label.length - 2;
+  return /[\r\n]/.test(label) || room <= 0
+    ? listedLine(`${label}: ${text}`)
+    : { [label]: listedLine(text, room) };
+};
 // What a watcher was last sent, as text to compare against, by run and by question.
 interface Sent {
   readonly runs: Map<string, string>;
@@ -213,6 +247,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     updatedAt: row.updated_at,
     endedAt: row.ended_at,
   });
+  const toListedRun = (row: WorkflowStore.RunSummaryRow) => {
+    const run = toRun(row);
+    return { ...run, result: listedResult(run.result, row.result_json) };
+  };
   const requireRun = Effect.fn("WorkflowEngine.requireRun")(function* (runId: string) {
     const row = yield* store.run(runId);
     if (row === undefined) return yield* new WorkflowRunNotFoundError({ runId });
@@ -425,12 +463,16 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
           if (DateTime.isLessThan(now, dueAt)) continue;
-          if (!isMissedFixedTimeRun(trigger.schedule, dueAt, now)) {
+          const missed = isMissedFixedTimeRun(trigger.schedule, dueAt, now);
+          // A missed daily time does not skip a later one the server is back in time for.
+          const slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : dueAt;
+          if (slot !== null) {
+            const scheduledAt = missed ? DateTime.formatIso(slot) : due;
             // The key is the time it was due, so a crash before the next line starts no second run.
             const started = yield* start(
               definition.name,
-              { scheduledAt: due },
-              { idempotencyKey: `trigger:${id}:${due}` },
+              { scheduledAt },
+              { idempotencyKey: `trigger:${id}:${scheduledAt}` },
             ).pipe(
               Effect.as(true),
               Effect.catch((error) =>
@@ -916,8 +958,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     yield* prune(at);
   }).pipe(Effect.withSpan("Workflows.sweep"));
 
-  const questions = Effect.gen(function* () {
-    const waits = (yield* store.requests).filter((wait) => wait.request_json !== null);
+  const questionsOf = Effect.fnUntraced(function* (open: ReadonlyArray<WorkflowStore.WaitRow>) {
+    const waits = open.filter((wait) => wait.request_json !== null);
     const threads = yield* store.latestThreads(waits.map((wait) => wait.run_id));
     return waits.map((wait) => {
       const request = WorkflowStore.jsonValue(wait.request_json ?? "null");
@@ -935,6 +977,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       };
     });
   });
+  const questions = Effect.flatMap(store.requests, questionsOf);
   const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const triggerText = (trigger: WorkflowDefinition["triggers"][number]) => {
     if (trigger.kind === "webhook") return `webhook ${trigger.name}`;
@@ -971,19 +1014,64 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           ];
     },
   );
-  const snapshot = Effect.all({
-    workflows: Effect.succeed(summaries),
-    runs: Effect.map(store.runs(undefined), (rows) => rows.map(toRun)),
-    questions,
-  });
   const watch: Workflows["Service"]["watch"] = Stream.unwrap(
     Effect.gen(function* () {
       // Subscribed before the first look, so a change in between is not missed.
       const changes = yield* PubSub.subscribe(store.changes);
+      const dirtyRuns = new Set<string>();
+      let progressByRun = new Map<string, WorkflowRunProgress | undefined>();
+      const snapshot = Effect.gen(function* () {
+        // The runs this watcher was last sent.
+        const sent = [...progressByRun.keys()];
+        for (const runId of dirtyRuns) progressByRun.delete(runId);
+        dirtyRuns.clear();
+        const newest = yield* store.runs(undefined);
+        const listed = new Set(newest.map((row) => row.run_id));
+        // A run sent stays while it waits on a person, though newer ones push it past the limit:
+        // leaving the list would tell its open questions as closed. Past the limit again, the
+        // watcher starts over on a whole list, which a client takes in place of what it holds.
+        const kept = yield* store.waitingAmong(sent.filter((runId) => !listed.has(runId)));
+        const whole = kept.length > WorkflowStore.WAITING_LISTED;
+        const rows = whole ? newest : [...newest, ...kept];
+        const missing = rows
+          .filter((row) => !progressByRun.has(row.run_id))
+          .map((row) => row.run_id);
+        const fetched = missing.length > 0 ? yield* store.progress(missing) : undefined;
+        const next = new Map<string, WorkflowRunProgress | undefined>();
+        const runs = rows.map((row) => {
+          const run = toListedRun(row);
+          const progress = progressByRun.get(row.run_id) ?? fetched?.get(row.run_id);
+          next.set(row.run_id, progress);
+          return progress === undefined ? run : { ...run, progress };
+        });
+        progressByRun = next;
+        const open = yield* questionsOf(yield* store.requestsOf(rows.map((row) => row.run_id)));
+        const waiting = yield* store.waitingOnPerson;
+        const asked = new Set(open.map((question) => question.runId));
+        const listedWaiting = rows.filter(
+          (row) => row.status === "paused" || asked.has(row.run_id),
+        ).length;
+        // Counted apart from the list, so a run that changed in between can make this slightly off.
+        const unlisted = {
+          runs: Math.max(0, waiting.runs - listedWaiting),
+          questions: Math.max(0, waiting.questions - open.length),
+        };
+        return {
+          whole,
+          list: {
+            workflows: summaries,
+            runs,
+            questions: open,
+            ...(unlisted.runs === 0 && unlisted.questions === 0 ? {} : { unlisted }),
+          },
+        };
+      });
       return Stream.concat(
         Stream.fromEffect(snapshot),
         // A run writes several rows per step; one list answers a burst of them.
         Stream.fromSubscription(changes).pipe(
+          // Debounce keeps one notification, so record every run before it drops the rest.
+          Stream.tap((runId) => Effect.sync(() => dirtyRuns.add(runId))),
           Stream.debounce(WATCH_SETTLE),
           Stream.mapEffect(() => snapshot),
         ),
@@ -992,7 +1080,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         // A list with no difference is still sent: a client reads an open run's steps again on it.
         Stream.mapAccum(
           () => undefined as Sent | undefined,
-          (sent, next) => {
+          (sent, { whole, list: next }) => {
             const now: Sent = {
               runs: new Map(next.runs.map((run) => [run.runId, JSON.stringify(run)])),
               questions: new Map(
@@ -1003,7 +1091,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               ),
             };
             const update: WorkflowRunsUpdate =
-              sent === undefined
+              sent === undefined || whole
                 ? next
                 : {
                     _tag: "changed",
@@ -1018,6 +1106,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     closed: [...sent.questions]
                       .filter(([key]) => !now.questions.has(key))
                       .map(([, { runId, name }]) => ({ runId, name })),
+                    ...(next.unlisted === undefined ? {} : { unlisted: next.unlisted }),
                   };
             return [now, [update]] as const;
           },
@@ -1079,9 +1168,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     value: Parameters<Workflows["Service"]["signal"]>[1],
     options: Parameters<Workflows["Service"]["signal"]>[2],
     grant = false,
-  ): Effect.fn.Return<"delivered" | "buffered", WorkflowInputError> {
+  ): Effect.fn.Return<"delivered" | "buffered" | "already_delivered", WorkflowInputError> {
     // A sender's retry of a signal that already woke a wait is not a second signal.
-    if (yield* store.signalSeen(options.id)) return "delivered" as const;
+    if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
     const valueJson = WorkflowStore.jsonText(value);
     const woke = { expired: false, value };
     // Who sent it and when it came, said once here and by no one else, however it is delivered.
@@ -1117,15 +1206,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         return "delivered" as const;
       }
       // Refused for its id: the same signal, sent again at once, woke a wait.
-      if (yield* store.signalSeen(options.id)) return "delivered" as const;
+      if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
     }
-    const expiresAt = DateTime.formatIso(
-      DateTime.addDuration(
-        yield* DateTime.now,
-        Duration.fromInputUnsafe(options.ttl ?? DEFAULT_SIGNAL_TTL),
-      ),
-    );
-    if (yield* store.signalSeen(options.id)) return "delivered" as const;
+    const ttl = Duration.fromInputUnsafe(options.ttl ?? DEFAULT_SIGNAL_TTL);
+    const now = yield* DateTime.now;
+    // Expiries compare as ISO text; an infinite ttl keeps the signal until the end of year 9999.
+    const expiresAt = Duration.isFinite(ttl)
+      ? DateTime.formatIso(DateTime.addDuration(now, ttl))
+      : Duration.isNegative(ttl)
+        ? DateTime.formatIso(now)
+        : "9999-12-31T23:59:59.999Z";
+    if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
     yield* store.mailPut({ signalId: options.id, address, valueJson, expiresAt, sender });
     // A copy the same signal kept first, while this one looked for a wait, is the one that stays.
     sender = (yield* store.mailSender(options.id)) ?? sender;
@@ -1150,6 +1241,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         return "delivered" as const;
       }
       if (outcome === "claimed") continue;
+      // Not called a repeat: the opening wait may have taken this call's own kept copy.
       if (yield* store.signalSeen(options.id)) return "delivered" as const;
       return yield* new WorkflowInputError({ problem: "Buffered signal expired or was removed." });
     }
@@ -1306,7 +1398,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (!cancelled || !stopNow) return;
     // What this run invoked was part of it.
     yield* Effect.forEach(
-      yield* store.children(runId),
+      yield* store.children(runId, "unfinished"),
       (child) => Effect.ignore(cancel(child.run_id, reason)),
       { discard: true },
     );
@@ -1334,7 +1426,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   // Steps were registered before this engine existed; now they can reach it.
   link.current = {
-    signal,
+    // A retried step sends its numbered signals again; to its code they were delivered.
+    signal: (address, value, options) =>
+      Effect.map(signal(address, value, options), (delivery) =>
+        delivery === "already_delivered" ? "delivered" : delivery,
+      ),
     signalAll,
     start,
     ended,
@@ -1390,9 +1486,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     get: Effect.fn("Workflows.get")(function* (runId) {
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);
+      const children = yield* store.children(runId, "all");
       return {
         run: toRun(row),
         references: yield* store.references(runId),
+        questions: yield* questionsOf(yield* store.requestsOf([runId])),
+        ...(children.length === 0 ? {} : { children: children.map(toListedRun) }),
         steps: steps.map((step) => ({
           name: step.name,
           kind: step.kind,
