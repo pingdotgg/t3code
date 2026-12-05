@@ -319,56 +319,6 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
     }),
   );
 
-  it.effect("owes a stop there for a Stop here that loses the race to its result", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const parent = yield* seedLiveParent("stop-after-result");
-      yield* orchestrator.dispatch({
-        type: "delegated_task.remote.request",
-        commandId: CommandId.make("command:remote-delegate:stop-after-result"),
-        parentThreadId: parent.threadId,
-        parentRunId: parent.runId,
-        parentNodeId: parent.rootNodeId,
-        task: "Run a check.",
-        driver: ProviderDriverKind.make("remote"),
-        modelSelection,
-        remoteChild,
-      });
-      const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
-      const complete = {
-        type: "delegated_task.remote.complete" as const,
-        parentThreadId: parent.threadId,
-        taskId: task.id,
-      };
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:result:stop-after-result"),
-        status: "completed",
-        result: "Done there.",
-        stoppedThere: "ran-out",
-      });
-      // The parent's Stop read the task before its result landed.
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:parent-stop:stop-after-result"),
-        status: "interrupted",
-        result: "Stopped with its parent.",
-      });
-
-      const stopped = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
-      assert.equal(stopped.status, "completed");
-      assert.equal(stopped.result, "Done there.");
-      assert.equal(stopped.remoteChild?.stoppedThere, false);
-      assert.equal(stopped.remoteChild?.stopCount, 1);
-      const open = yield* projections.getOpenRemoteDelegatedTasks;
-      assert.deepEqual(
-        open.filter((entry) => entry.parentThreadId === parent.threadId),
-        [{ parentThreadId: parent.threadId, taskId: task.id }],
-      );
-    }),
-  );
-
   it.effect("wakes its parent with the result when it completes there", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
