@@ -3622,6 +3622,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
         const clearTerminatedBackgroundWork = Effect.fnUntraced(function* () {
+          // Client terminals belong to the session, so a replacement runtime would inherit them.
+          if (clientTerminals !== undefined) yield* clientTerminals.disposeAll;
           yield* endReleasedTools("failed");
           agentRequests.clear();
           yield* cancelPendingRuntimeRequests();
