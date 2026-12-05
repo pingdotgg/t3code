@@ -21644,6 +21644,7 @@
   "8ee0c7ef7b01eb58": ["Show ", ["count"], " skipped"],
   "db71c0643c33a4eb": "The picked run",
   "1a0156884c000be7": "The picked question",
+  "5b89593fcd070edf": "may be stalled",
   "e9a2106deb26d981": "Back to the list",
   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
   "f12c220132c148da": "Reason (r). Goes with whichever answer you pick.",
@@ -21679,7 +21680,7 @@
     "This environment has no run with that link.",
     " ",
     {
-      "t": "button",
+      "t": "InlineButton",
       "i": 1,
       "c": "Back to the runs"
     }
@@ -21689,14 +21690,14 @@
     "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under",
     " ",
     {
-      "t": "button",
+      "t": "InlineButton",
       "i": 1,
       "c": "Definitions"
     },
     ", or ask an agent to.",
     " ",
     {
-      "t": "a",
+      "t": "InlineButton",
       "i": 2,
       "c": "Read the guide"
     }
@@ -21967,7 +21968,6 @@
     },
     " needs a reason."
   ],
-  "5b89593fcd070edf": "may be stalled",
   "16f1a3f1b6ae2035": "This thread is no longer there.",
   "4963c6955bddfb92": "Loading the thread…",
   "11dd359b78813cb2": "Workflows breadcrumb",

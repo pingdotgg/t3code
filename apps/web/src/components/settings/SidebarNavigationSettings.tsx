@@ -34,7 +34,7 @@ export function SidebarNavigationSettings() {
       control={
         <div className="flex w-44 flex-col gap-3">
           {OPTIONAL_NAVIGATION_ENTRIES.map((entry) => (
-            <label key={entry} className="flex items-center justify-between gap-4 text-sm">
+            <label key={entry} className="flex items-center justify-between gap-4 text-body">
               {m(NAVIGATION_ENTRY_LABELS[entry])}
               <Switch
                 aria-label={gt`Show ${{ entry: m(NAVIGATION_ENTRY_LABELS[entry]) }} in navigation`}

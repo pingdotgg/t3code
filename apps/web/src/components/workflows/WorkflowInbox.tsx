@@ -53,6 +53,7 @@ import { Kbd } from "../ui/kbd";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Skeleton } from "../ui/skeleton";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
@@ -1264,11 +1265,16 @@ export function WorkflowInbox({
             </div>
           )}
           <footer className="flex shrink-0 items-center gap-3 border-t border-divider px-3 py-1.5 text-meta text-muted-foreground">
-            <span className="min-w-0 flex-1 truncate tabular-nums">
-              {allRuns
-                ? `${gt`${plural({ count: queue.length }, { one: part`${{ count: queue.length }} run`, other: part`${{ count: queue.length }} runs` })}`} · ${gt`${{ count: waiting }} waiting on you`}`
-                : gt`${{ count: shownWaiting }} waiting`}
-              {answered.size === 0 ? null : ` · ${gt`${{ count: answered.size }} answered`}`}
+            <span className="flex min-w-0 flex-1 gap-3 overflow-hidden whitespace-nowrap tabular-nums">
+              {allRuns ? (
+                <>
+                  <span>{gt`${plural({ count: queue.length }, { one: part`${{ count: queue.length }} run`, other: part`${{ count: queue.length }} runs` })}`}</span>
+                  <span>{gt`${{ count: waiting }} waiting on you`}</span>
+                </>
+              ) : (
+                <span>{gt`${{ count: shownWaiting }} waiting`}</span>
+              )}
+              {answered.size === 0 ? null : <span>{gt`${{ count: answered.size }} answered`}</span>}
             </span>
             {allRuns && skipped > 0 ? (
               <Button size="xs" variant="ghost" onClick={() => setShowSkipped(!showSkipped)}>
@@ -1527,12 +1533,19 @@ function InboxRowItem({
 }
 
 function RunPhase({ node, nowMs }: { readonly node: WorkflowRunNode; readonly nowMs: number }) {
+  const gt = useGT();
   const phase = useWorkflowRunPhase(node, nowMs);
+  const className = cn("w-28 shrink-0 truncate text-meta", WORKFLOW_TONE_TEXT[phase.tone]);
   return (
     <>
-      <span className={cn("w-28 shrink-0 truncate text-meta", WORKFLOW_TONE_TEXT[phase.tone])}>
-        {phase.text}
-      </span>
+      {phase.stalled ? (
+        // The step it sits on is the detail; the row says it may be stalled.
+        <SharedTooltipTrigger render={<span className={className} />} label={phase.text}>
+          {gt`may be stalled`}
+        </SharedTooltipTrigger>
+      ) : (
+        <span className={className}>{phase.text}</span>
+      )}
       <RowAge value={phase.since} nowMs={nowMs} />
     </>
   );
@@ -1862,7 +1875,6 @@ function RunContext({
         {asks === null ? null : (
           <span className="min-w-0 truncate text-strong-foreground">{asks}</span>
         )}
-        <span aria-hidden>·</span>
         <span>
           <T>
             asked{" "}
