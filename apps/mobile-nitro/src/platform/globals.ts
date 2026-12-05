@@ -1,4 +1,4 @@
-// Must load before any module that touches these globals. React Nitro's runtime has no `crypto`.
+// Must load before any module that touches these globals. Nitro UI's runtime has no `crypto`.
 // Installs fetch and the other runtime globals; release builds do it only on this import.
 import "nitro-ui-runtime";
 import { randomUUID, t3Platform } from "./native.ts";
@@ -8,7 +8,7 @@ setStartupTraceSink(t3Platform());
 markStartupPhase("JavaScript globals installing");
 
 /**
- * React Nitro's fetch, captured before anything else loads. The dev bundle is one unwrapped
+ * Nitro UI's fetch, captured before anything else loads. The dev bundle is one unwrapped
  * script, so effect/http's top-level `fetch` export becomes `globalThis.fetch` when it loads.
  */
 export const platformFetch: typeof globalThis.fetch = globalThis.fetch;
@@ -20,7 +20,7 @@ function getRandomValues<T extends ArrayBufferView | null>(array: T): T {
   return array;
 }
 
-// The web and Node accept a missing id in clearTimeout/clearInterval; React Nitro's timers throw,
+// The web and Node accept a missing id in clearTimeout/clearInterval; Nitro UI's timers throw,
 // and shared client-runtime code clears timers it may never have set.
 const nitroClearTimeout = globalThis.clearTimeout;
 const nitroClearInterval = globalThis.clearInterval;

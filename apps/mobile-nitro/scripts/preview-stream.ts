@@ -10,6 +10,8 @@ import * as NodeURL from "node:url";
 import { build } from "vite-plus";
 
 const nitroRoot = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
+const nitroImporter = NodePath.join(nitroRoot, "package.json");
+const nitroTsconfig = NodePath.join(nitroRoot, "tsconfig.json");
 
 const targets = [
   {
@@ -27,7 +29,23 @@ const targets = [
 for (const target of targets) {
   const result = await build({
     configFile: false,
+    root: nitroRoot,
+    // Filtered installs (--filter=@t3tools/mobile-nitro...) omit apps/mobile/node_modules,
+    // so apps/mobile/tsconfig.json (extends expo/tsconfig.base.json) and its node_modules are absent.
+    tsconfig: nitroTsconfig,
     logLevel: "silent",
+    plugins: [
+      {
+        name: "resolve-from-mobile-nitro",
+        async resolveId(source, importer) {
+          if (!importer || source.startsWith(".") || NodePath.isAbsolute(source)) return null;
+          return (
+            (await this.resolve(source, importer, { skipSelf: true })) ??
+            this.resolve(source, nitroImporter, { skipSelf: true })
+          );
+        },
+      },
+    ],
     build: {
       write: false,
       target: "es2022",

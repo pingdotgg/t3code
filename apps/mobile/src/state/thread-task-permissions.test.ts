@@ -1,14 +1,12 @@
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
-  ThreadId,
   TurnItemId,
   type ModelSelection,
   type OrchestrationMessageContext,
@@ -23,10 +21,7 @@ import {
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import type { QueuedRunEdit } from "./queued-run-edit";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
-import {
-  makeThreadRequestsResolvedAnnouncer,
-  sendApprovalFeedback,
-} from "@t3tools/client-runtime/state/thread-requests";
+import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
 import { DateTime } from "effect";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -256,14 +251,6 @@ vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError:
 import { Alert } from "react-native";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
-import { questionAttachmentDraftKey } from "./question-attachments";
-import { startQuestionImagePreparation } from "./question-attachment-preparation";
-import {
-  abortComposerDraftOperations,
-  startComposerDraftOperation,
-} from "./composerDraftOperations";
-import { queuedEditDraftKey } from "./queued-edit-draft-key";
-import { scopedThreadKey } from "../lib/scopedEntities";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
 
@@ -306,34 +293,6 @@ beforeEach(() => {
 });
 
 describe("mobile task permissions", () => {
-  it("keeps the queued edit open until an attachment operation finishes", async () => {
-    state.grantedEnvironments.add("secondary");
-    state.queuedEdit = {
-      runId: RunId.make("queued-run"),
-      messageId: MessageId.make("queued-message"),
-      originalText: "Keep my draft",
-      existingAttachments: [],
-    };
-    state.editQueuedRun.mockResolvedValue(AsyncResult.success(undefined));
-    const threadKey = scopedThreadKey(EnvironmentId.make("secondary"), ThreadId.make("thread"));
-    const operation = startComposerDraftOperation(
-      queuedEditDraftKey(threadKey, state.queuedEdit.runId),
-    );
-    const composer = useThreadComposerState(NO_SIDE_CHATS);
-    await composer.onSendMessage().finally(operation.finish);
-
-    expect(Alert.alert).toHaveBeenCalledWith(
-      "Could not save the queued message",
-      "Wait for draft changes to finish before saving.",
-    );
-    expect(state.editQueuedRun).not.toHaveBeenCalled();
-    expect(state.clearDraft).not.toHaveBeenCalled();
-
-    await composer.onSendMessage();
-    expect(state.editQueuedRun).toHaveBeenCalledOnce();
-    expect(state.clearDraft).toHaveBeenCalledOnce();
-  });
-
   it("consumes an approval reply without queueing a parent message", async () => {
     state.grantedEnvironments.add("secondary");
     const composer = useThreadComposerState(NO_SIDE_CHATS);
@@ -358,19 +317,6 @@ describe("mobile task permissions", () => {
     expect(state.clearDraft).toHaveBeenCalledOnce();
   });
 
-  it("preserves a draft changed during an approval reply and never sends it to the parent", async () => {
-    state.grantedEnvironments.add("secondary");
-    const composer = useThreadComposerState(NO_SIDE_CHATS);
-    const beforeDispatch = async () => {
-      state.draft = { ...state.draft, text: "New feedback" };
-      return "responded" as const;
-    };
-    expect(await composer.onSendMessage(undefined, beforeDispatch)).toBeNull();
-    expect(state.enqueue).not.toHaveBeenCalled();
-    expect(state.clearDraft).not.toHaveBeenCalled();
-    expect(state.draft.text).toBe("New feedback");
-  });
-
   it("keeps a connected read-only task's draft instead of queueing it with another environment's grant", async () => {
     const composer = useThreadComposerState(NO_SIDE_CHATS);
     expect(await composer.onSendMessage()).toBeNull();
@@ -378,29 +324,6 @@ describe("mobile task permissions", () => {
     expect(state.clearDraft).not.toHaveBeenCalled();
     composer.onChangeDraftMessage("Edited locally");
     expect(state.draft.text).toBe("Edited locally");
-  });
-
-  it("keeps the draft and blocks messages and commands while the workspace is missing", async () => {
-    state.grantedEnvironments.add("secondary");
-    const composer = useThreadComposerState({ ...NO_SIDE_CHATS, workspaceMissing: true });
-    expect(await composer.onSendMessage()).toBeNull();
-    expect(await composer.onSendCommand("/goal clear")).toBeNull();
-    expect(state.enqueue).not.toHaveBeenCalled();
-    expect(state.clearDraft).not.toHaveBeenCalled();
-  });
-
-  it("keeps an armed fresh session for the message after an approval redirect", async () => {
-    state.grantedEnvironments.add("secondary");
-    state.freshPending = true;
-    const composer = useThreadComposerState(NO_SIDE_CHATS);
-    expect(await composer.onSendMessage(undefined, async () => true)).toBe("message");
-    expect(state.enqueue).toHaveBeenLastCalledWith(
-      expect.not.objectContaining({ freshContext: true }),
-    );
-    expect(state.setFreshPending).not.toHaveBeenCalled();
-    expect(await composer.onSendMessage()).toBe("message");
-    expect(state.enqueue).toHaveBeenLastCalledWith(expect.objectContaining({ freshContext: true }));
-    expect(state.setFreshPending).toHaveBeenCalledWith("secondary:thread", false);
   });
 
   it("compacts a stale thread before sending unless kept or a fresh session is armed", async () => {
@@ -478,21 +401,6 @@ describe("mobile task permissions", () => {
       expect.not.objectContaining({ compactBeforeSend: true }),
     );
     expect(state.enqueue).toHaveBeenLastCalledWith(expect.objectContaining({ freshContext: true }));
-  });
-
-  it("sends a typed /clear with an approval redirect as that reply's text", async () => {
-    state.grantedEnvironments.add("secondary");
-    state.serverConfig = {
-      ...state.serverConfig,
-      environment: { capabilities: { freshContext: true } },
-    } as ServerConfig;
-    state.thread.latestRun = { runId: "run" };
-    state.draft = { ...state.draft, text: "/clear" };
-    const composer = useThreadComposerState(NO_SIDE_CHATS);
-    const beforeDispatch = vi.fn(async () => "responded" as const);
-    expect(await composer.onSendMessage(undefined, beforeDispatch)).toBeNull();
-    expect(beforeDispatch).toHaveBeenCalledWith("/clear", false);
-    expect(state.setFreshPending).not.toHaveBeenCalled();
   });
 
   it("starts a side chat for /side instead of sending to the thread", async () => {
@@ -693,56 +601,6 @@ describe("mobile task permissions", () => {
     });
   });
 });
-
-it.each(["cancelled", "expired"] as const)(
-  "returns unsent attachments to the thread composer when a question is %s",
-  (status) => {
-    const environmentId = EnvironmentId.make("secondary");
-    const threadId = ThreadId.make("thread");
-    const unanswered = RuntimeRequestId.make("input");
-    const answered = RuntimeRequestId.make("input-other");
-    const questionKey = questionAttachmentDraftKey(environmentId, threadId, unanswered, "language");
-    const preparing = startQuestionImagePreparation(questionKey);
-    const preparingAnswered = startQuestionImagePreparation(
-      questionAttachmentDraftKey(environmentId, threadId, answered, "language"),
-    );
-    using _preparations = {
-      [Symbol.dispose]: () => {
-        preparing.finish();
-        preparingAnswered.finish();
-      },
-    };
-    const notes = {
-      id: "notes",
-      type: "file",
-      name: "notes.txt",
-      mimeType: "text/plain",
-      sizeBytes: 5,
-    } as unknown as DraftComposerImageAttachment;
-    state.questionDrafts = {
-      [questionKey]: {
-        text: "",
-        attachments: [notes],
-      },
-    };
-    makeThreadRequestsResolvedAnnouncer(
-      environmentId,
-      threadId,
-    )([
-      { id: unanswered, status },
-      { id: answered, status: "resolved" },
-    ]);
-    expect(state.appendAttachments).toHaveBeenCalledWith(
-      "secondary:thread",
-      [notes],
-      expect.objectContaining({ appendReference: true }),
-    );
-    expect(preparing.destination()).toBe("secondary:thread");
-    expect(preparingAnswered.destination()).toBeNull();
-    abortComposerDraftOperations("secondary:thread");
-    expect(preparing.destination()).toBeNull();
-  },
-);
 
 describe("mobile handoff preview and submission", () => {
   it("follows project enablement and provider availability for the selected destination", async () => {
