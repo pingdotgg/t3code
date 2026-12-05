@@ -3,7 +3,7 @@ type VirtualKeyboard = EventTarget & {
   readonly overlaysContent: boolean;
 };
 
-type KeyboardWindow = Pick<Window, "innerHeight" | "visualViewport"> & {
+type KeyboardWindow = Pick<Window, "innerHeight" | "visualViewport" | "matchMedia"> & {
   readonly navigator: Navigator & { readonly virtualKeyboard?: VirtualKeyboard };
 };
 
@@ -47,24 +47,24 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
       ? (previous.height - current.height) * current.scale
       : 0;
     const sameViewport = previous?.width === current.width && previous.scale === current.scale;
-    if (!sameViewport) keyboardClosedHeight = undefined;
     const matchesLayout = Math.abs(current.height - win.innerHeight / current.scale) <= 1;
-    if (
-      !viewportOpen &&
-      previous &&
-      sameViewport &&
-      scaledHeightDifference > KEYBOARD_THRESHOLD &&
-      (!matchesLayout || win.navigator.maxTouchPoints > 0)
-    ) {
-      // Some Android browsers resize both viewports when the keyboard opens.
-      keyboardClosedHeight = previous.height;
-      viewportOpen = true;
-    } else if (viewportOpen && keyboardClosedHeight !== undefined) {
-      viewportOpen = (keyboardClosedHeight - current.height) * current.scale > KEYBOARD_THRESHOLD;
+    if (!viewportOpen) {
+      if (
+        previous &&
+        sameViewport &&
+        scaledHeightDifference > KEYBOARD_THRESHOLD &&
+        // Some Android browsers resize both viewports when the keyboard opens.
+        (!matchesLayout || win.matchMedia("(pointer: coarse)").matches)
+      ) {
+        keyboardClosedHeight = previous.height;
+        viewportOpen = true;
+      }
     } else if (matchesLayout) {
-      viewportOpen = false;
+      viewportOpen =
+        sameViewport &&
+        keyboardClosedHeight !== undefined &&
+        (keyboardClosedHeight - current.height) * current.scale > KEYBOARD_THRESHOLD;
     }
-    if (!viewportOpen) keyboardClosedHeight = undefined;
     previous = current;
     notify();
   };
