@@ -66,6 +66,7 @@ describe("settleServerDataHome", () => {
       );
       assert.notInclude(error.message, "\n");
       assert.include(error.message, `l3 data ${LEGACY_DATA_COMMANDS.copy}`);
+      assert.include(error.message, `Run \`l3 data ${LEGACY_DATA_COMMANDS.useInPlace}\``);
       assert.include(error.message, "l3 data fresh");
       assert.include(error.message, "L3CODE_HOME");
       assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));

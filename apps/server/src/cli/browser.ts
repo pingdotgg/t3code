@@ -1,3 +1,4 @@
+import { resolveDataHome } from "@l3tools/shared/dataHome";
 import * as HostProcess from "@l3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -10,7 +11,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
-import { resolveBaseDir } from "../os-jank.ts";
+import { dataHomeInput, resolveBaseDir } from "../os-jank.ts";
 import { baseDirFlag } from "./config.ts";
 import { resolveRootCliCommand } from "./invocation.ts";
 
@@ -39,7 +40,7 @@ const runStep = Effect.fn("browserSetup.runStep")(function* (
   }
 });
 
-/** Under sudo, an unspecified home uses the invoking user's ~/.l3. */
+/** Under sudo, an unspecified home is the invoking user's data home, as their own server resolves it. */
 const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Option.Option<string>) {
   const env = yield* HostProcess.Environment;
   const raw = Option.getOrUndefined(explicit) ?? env.L3CODE_HOME;
@@ -51,8 +52,9 @@ const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Opti
     )
     .pipe(Effect.orElseSucceed(() => ""));
   const home = entry.trim().split(":")[5];
-  const path = yield* Path.Path;
-  return home ? path.join(home, ".l3") : yield* resolveBaseDir(undefined);
+  if (!home) return yield* resolveBaseDir(undefined);
+  const input = yield* dataHomeInput();
+  return resolveDataHome({ ...input, homeDirectory: home }).home;
 });
 
 const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {
