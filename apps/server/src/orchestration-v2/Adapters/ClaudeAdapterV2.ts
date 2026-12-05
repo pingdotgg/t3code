@@ -12100,6 +12100,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 });
               }
             } else {
+              // A model turn ran, so the limit lifted; a retired wake may drop this result unread.
+              if (
+                message.type === "result" &&
+                message.subtype === "success" &&
+                message.num_turns > 0 &&
+                message.local_command === undefined &&
+                !message.is_error &&
+                terminalStatusFromResult(message) === "completed"
+              ) {
+                liveQuery.usageLimitResetAt = null;
+              }
               yield* applyBackgroundTaskRosterMessage({
                 nativeThreadId: liveQuery.nativeThreadId,
                 message,
