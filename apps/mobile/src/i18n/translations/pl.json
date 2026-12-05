@@ -361,6 +361,27 @@
     ["product"],
     ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na tym komputerze."
   ],
+  "264a434905bff2fe": [
+    ["device"],
+    " połączyło się przez ",
+    ["product"],
+    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na każdym komputerze."
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Połączono ", ["count"], " urządzenia"],
+        "many": ["Połączono ", ["count"], " urządzeń"],
+        "one": ["Połączono ", ["count"], " urządzenie"],
+        "other": ["Połączono ", ["count"], " urządzeń"]
+      }
+    ],
+    " przez ",
+    ["product"],
+    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na każdym komputerze."
+  ],
   "1b724aa461039271": "Odmów",
   "24cb27df6ff1c9fc": "Zatwierdź",
   "72291148e8383f9f": "Nie udało się zatwierdzić urządzenia",

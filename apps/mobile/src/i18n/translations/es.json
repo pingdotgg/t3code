@@ -345,6 +345,25 @@
     ["product"],
     ". Si no fuiste tú, quítalos en Ajustes → Acceso en T3 Code en ese ordenador."
   ],
+  "264a434905bff2fe": [
+    ["device"],
+    " se conectó a través de ",
+    ["product"],
+    ". Si no fuiste tú, quítalo en Ajustes → Acceso en T3 Code en cada ordenador."
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dispositivo se conectó"],
+        "other": [["count"], " dispositivos se conectaron"]
+      }
+    ],
+    " a través de ",
+    ["product"],
+    ". Si no fuiste tú, quítalos en Ajustes → Acceso en T3 Code en cada ordenador."
+  ],
   "1b724aa461039271": "Denegar",
   "24cb27df6ff1c9fc": "Aprobar",
   "72291148e8383f9f": "No se pudo aprobar el dispositivo",

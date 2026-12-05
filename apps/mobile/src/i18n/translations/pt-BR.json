@@ -345,6 +345,25 @@
     ["product"],
     ". Se não foi você, remova-os em Configurações → Acesso no T3 Code desse computador."
   ],
+  "264a434905bff2fe": [
+    ["device"],
+    " se conectou pelo ",
+    ["product"],
+    ". Se não foi você, remova-o em Configurações → Acesso no T3 Code de cada computador."
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dispositivo se conectou"],
+        "other": [["count"], " dispositivos se conectaram"]
+      }
+    ],
+    " pelo ",
+    ["product"],
+    ". Se não foi você, remova-os em Configurações → Acesso no T3 Code de cada computador."
+  ],
   "1b724aa461039271": "Negar",
   "24cb27df6ff1c9fc": "Aprovar",
   "72291148e8383f9f": "Não foi possível aprovar o dispositivo",

@@ -348,6 +348,25 @@
     ["product"],
     ". Om det inte var du, ta bort dem under Inställningar → Åtkomst i T3 Code på den datorn."
   ],
+  "264a434905bff2fe": [
+    ["device"],
+    " anslöt via ",
+    ["product"],
+    ". Om det inte var du, ta bort den under Inställningar → Åtkomst i T3 Code på varje dator."
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " enhet"],
+        "other": [["count"], " enheter"]
+      }
+    ],
+    " anslöt via ",
+    ["product"],
+    ". Om det inte var du, ta bort dem under Inställningar → Åtkomst i T3 Code på varje dator."
+  ],
   "1b724aa461039271": "Neka",
   "24cb27df6ff1c9fc": "Godkänn",
   "72291148e8383f9f": "Kunde inte godkänna enheten",

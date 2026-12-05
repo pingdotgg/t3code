@@ -126,8 +126,9 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
     const [firstHost] = notice.hosts;
     const [firstDevice] = notice.devices;
     if (!firstHost || !firstDevice) return close();
+    // The watermark is part of the key: Dismiss and Review save the one they were built with.
     const renderedKey = [
-      ...notice.hosts.map((host) => host.environmentId),
+      ...notice.hosts.map((host) => `${host.environmentId}:${host.newest}`),
       ...notice.devices.map((device) => device.proofKeyThumbprint),
     ].join(",");
     if (shown.current?.renderedKey === renderedKey) return;
