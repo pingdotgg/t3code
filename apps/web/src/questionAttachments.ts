@@ -6,15 +6,21 @@ import {
   resolvedQuestionDraftKeys,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
-import type {
-  EnvironmentId,
-  RuntimeRequestId,
-  ScopedThreadRef,
-  ThreadContextRecord,
-  ThreadId,
+import {
+  type EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type RuntimeRequestId,
+  type ScopedThreadRef,
+  type ThreadContextRecord,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { create } from "zustand";
-import { type ComposerThreadTarget, DraftId, useComposerDraftStore } from "./composerDraftStore";
+import {
+  type ComposerThreadDraftState,
+  type ComposerThreadTarget,
+  DraftId,
+  useComposerDraftStore,
+} from "./composerDraftStore";
 import {
   cancelPreparingComposerImages,
   countPreparingComposerImages,
@@ -158,13 +164,23 @@ export function moveDraftAttachments(
 /**
  * An option replaced the question's custom answer, so what was attached to that answer leaves
  * the question for `target` with its text; left behind, it would be sent with the option.
- * Images still compressing land in the thread's own draft.
+ * Images still compressing land in the thread's own draft. When `target` has no room for them
+ * all they stay on the question: moving would release the ones it rejects.
  */
 export function setQuestionAttachmentsAside(
   key: DraftId,
   target: ComposerThreadTarget,
   thread: ScopedThreadRef,
 ): string[] {
+  const store = useComposerDraftStore.getState();
+  const count = (draft: ComposerThreadDraftState | null) =>
+    (draft?.images.length ?? 0) + (draft?.files.length ?? 0);
+  if (
+    count(store.getComposerDraft(target)) + count(store.getComposerDraft(key)) >
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+  ) {
+    return [];
+  }
   if (countPreparingComposerImages(key) > 0) {
     movePreparingComposerImagesToThread(key, thread);
     useQuestionAttachmentPreparation.setState(({ counts }) => {

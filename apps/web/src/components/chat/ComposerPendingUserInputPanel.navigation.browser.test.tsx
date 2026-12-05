@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   NodeId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -315,6 +316,48 @@ it("sets an image-only custom answer aside when an option replaces it", async ()
     expect.objectContaining({ id: "shade" }),
   ]);
   expect(store.getComposerDraft(questionDraft)?.images ?? []).toEqual([]);
+});
+
+it("keeps the answer's image on the question when the composer has no room for it", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("full-composer-environment");
+  const projection = questionProjection(threadRef.threadId, ["full-composer"]);
+  const threadDraft = { environmentId, threadId: projection.thread.id };
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "full-composer",
+    "question-0",
+  );
+  const image = (id: string) => ({
+    type: "image" as const,
+    id,
+    name: `${id}.png`,
+    mimeType: "image/png",
+    sizeBytes: 5,
+    previewUrl: `blob:${id}`,
+    file: new File([id], `${id}.png`, { type: "image/png" }),
+  });
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+  );
+  const store = useComposerDraftStore.getState();
+  store.addImages(
+    threadDraft,
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) =>
+      image(`full-${index}`),
+    ),
+  );
+  store.addImages(questionDraft, [image("shade")]);
+
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+
+  expect(store.getComposerDraft(questionDraft)?.images).toEqual([
+    expect.objectContaining({ id: "shade", previewUrl: "blob:shade" }),
+  ]);
+  expect(store.getComposerDraft(threadDraft)?.images).toHaveLength(
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  );
 });
 
 it("gives the image back to a custom answer restored with undo, which keeps its thread chip", async () => {
