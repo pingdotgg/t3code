@@ -8,8 +8,7 @@ import { useGT, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { formatBytes } from "../../lib/formatBytes";
-import { useServerConfigs } from "../../state/entities";
-import { environmentPresentations } from "../../state/presentation";
+import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
@@ -27,7 +26,9 @@ export function ThreadDetailsMachineLoad({
 }) {
   const gt = useGT();
   const result = useAtomValue(serverEnvironment.liveHostResources({ environmentId, input: {} }));
-  const pressure = useServerConfigs().get(environmentId)?.hostPressure;
+  const pressure = useAtomValue(environmentHostPressureAtom, (pressures) =>
+    pressures.get(environmentId),
+  );
   const connected = useAtomValue(
     environmentPresentations.presentationsAtom,
     (presentations) => presentations.get(environmentId)?.connection.phase === "connected",
@@ -52,6 +53,7 @@ export function ThreadDetailsMachineLoad({
       headingId="thread-details-machine-load-heading"
       title={gt`Machine load`}
       showHeading={false}
+      data-thread-details-compact-rows
     >
       <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
         <UsageRow
