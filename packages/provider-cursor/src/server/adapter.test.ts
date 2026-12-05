@@ -3,7 +3,7 @@ import * as NodeHttp from "node:http";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import type { InteractionUpdate } from "@cursor/sdk";
+import { Agent, type InteractionUpdate } from "@cursor/sdk";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import {
   CheckpointId,
@@ -2617,6 +2617,64 @@ describe("CursorAdapterV2", () => {
       ),
   );
 
+  it.live("loads ancestor Cursor rules and excludes symlinks to unrelated files", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-ancestor-rules-" });
+      const workspace = path.join(home, "repo");
+      const rules = path.join(home, ".cursor", "rules");
+      yield* fileSystem.makeDirectory(workspace);
+      yield* fileSystem.makeDirectory(rules, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(home, "AGENTS.md"), "Ancestor markdown fixture.");
+      yield* fileSystem.writeFileString(
+        path.join(rules, "always.mdc"),
+        "---\nalwaysApply: true\n---\nAncestor Cursor fixture.",
+      );
+      if (symlinksSupported) {
+        const outside = path.join(home, "unrelated.mdc");
+        yield* fileSystem.writeFileString(
+          outside,
+          "---\nalwaysApply: true\n---\nUnrelated fixture.",
+        );
+        yield* fileSystem.symlink(outside, path.join(rules, "external.mdc"));
+      }
+      const backend = yield* fakeCursorBackend;
+      yield* scopedProcessEnv({
+        HOME: home,
+        USERPROFILE: home,
+        CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
+      });
+      const agent = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          Agent.create(
+            makeCursorAgentOptions({
+              apiKey: "synthetic-cursor-api-key",
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("cursor"),
+                model: "composer-2",
+              },
+              runtimePolicy: {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                cwd: workspace,
+              },
+              threadId: ThreadId.make("cursor-ancestor-rules-thread"),
+              platform: "linux",
+            }),
+          ),
+        ),
+        (agent) => Effect.sync(() => agent.close()),
+      );
+      yield* Effect.promise(() => agent.send("What is 17 + 25?"));
+
+      const context = yield* Deferred.await(backend.requestContext);
+      assert.isTrue(context.includes("Ancestor markdown fixture."));
+      assert.isTrue(context.includes("Ancestor Cursor fixture."));
+      assert.isFalse(context.includes("Unrelated fixture."));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live("opens a model added to the account after its workspace already ran an agent", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -3663,10 +3721,7 @@ const scopedProcessEnv = (values: Record<string, string>) =>
 // Loopback stand-in for Cursor's backend: it asks the local SDK runtime for its request
 // context over RunSSE and decodes the RequestContext the SDK appends back (agent.v1 protos).
 const fakeCursorBackend = Effect.gen(function* () {
-  const requestContext = yield* Deferred.make<{
-    readonly commitAttributionMessage: string | undefined;
-    readonly prAttributionMessage: string | undefined;
-  }>();
+  const requestContext = yield* Deferred.make<Buffer>();
   const requestContextExec = protoField(
     2,
     Buffer.concat([Buffer.from([0x08, 0x01]), protoField(15, Buffer.from("ctx")), protoField(10)]),
@@ -3702,10 +3757,7 @@ const fakeCursorBackend = Effect.gen(function* () {
               requestContext,
               context === undefined
                 ? Effect.die(new Error("RequestContextSuccess carried no RequestContext"))
-                : Effect.succeed({
-                    commitAttributionMessage: protoGet(context, 26)?.toString(),
-                    prAttributionMessage: protoGet(context, 27)?.toString(),
-                  }),
+                : Effect.succeed(context),
             );
           }
           response.setHeader("content-type", "application/proto");
