@@ -318,7 +318,7 @@ it("sets an image-only custom answer aside when an option replaces it", async ()
   expect(store.getComposerDraft(questionDraft)?.images ?? []).toEqual([]);
 });
 
-it("keeps the answer's image on the question when the composer has no room for it", async () => {
+it("refuses the option while the composer has no room for the answer's image", async () => {
   using _timers = fakeTimers();
   const environmentId = EnvironmentId.make("full-composer-environment");
   const projection = questionProjection(threadRef.threadId, ["full-composer"]);
@@ -358,6 +358,7 @@ it("keeps the answer's image on the question when the composer has no room for i
   expect(store.getComposerDraft(threadDraft)?.images).toHaveLength(
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   );
+  expect(requests.activePendingDraftAnswers["question-0"]?.selectedOptionValues).toBeUndefined();
 });
 
 it("gives the image back to a custom answer restored with undo, which keeps its thread chip", async () => {

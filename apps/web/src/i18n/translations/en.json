@@ -10919,6 +10919,7 @@
   "63add4da61975ae9": "The previous request may already be running. Check its thread first. Allow another send that could create a duplicate thread?",
   "a715ce72da3d53da": "Wait for attachments to finish preparing before rewinding.",
   "980cff31e6185c9d": "Make room for this message's attachments in the composer before rewinding.",
+  "53bd570f5c9cd061": "Make room for this answer's attachments in the composer first.",
   "102105bfd68eab6e": "Some repositories were not rewound",
   "e93f78005207c7b9": [
     [

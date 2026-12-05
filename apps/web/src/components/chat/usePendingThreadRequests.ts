@@ -50,6 +50,7 @@ import {
 } from "../../pendingUserInput";
 import {
   moveDraftAttachments,
+  questionAttachmentsFit,
   questionAttachmentDraftId,
   setQuestionAttachmentsAside,
   usePendingUserInputAnswers,
@@ -557,6 +558,15 @@ export function usePendingThreadRequests(input: {
           questionId,
         )
       : null;
+    // Moved, they would be released by a full composer; left, they would be sent with the option.
+    if (questionTarget && !questionAttachmentsFit(questionTarget, composerDraftTarget)) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Make room for this answer's attachments in the composer first.")),
+        data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
+      });
+      return;
+    }
     // An image-only answer leaves the prompt unchanged but must still leave the question.
     const attachmentIds =
       activeThreadId && questionTarget

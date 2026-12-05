@@ -11120,6 +11120,7 @@
   "63add4da61975ae9": "A solicitação anterior pode já estar em execução. Verifique a thread dela primeiro. Permitir outro envio que pode criar uma thread duplicada?",
   "a715ce72da3d53da": "Aguarde a preparação dos anexos antes de voltar.",
   "980cff31e6185c9d": "Abra espaço para os anexos desta mensagem no editor de mensagens antes de voltar.",
+  "53bd570f5c9cd061": "Primeiro abra espaço para os anexos desta resposta no editor de mensagens.",
   "102105bfd68eab6e": "Alguns repositórios não foram revertidos",
   "e93f78005207c7b9": [
     [
