@@ -48,9 +48,7 @@ import {
   projectPendingUserInputAnswer,
 } from "../../pendingUserInput";
 import {
-  moveDraftAttachments,
   questionAttachmentDraftId,
-  setQuestionAttachmentsAside,
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
   useQuestionAttachmentPreparation,
