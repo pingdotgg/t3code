@@ -3044,3 +3044,117 @@ it("labels reasoning-only settled blocks as Thought process and ignores blank th
   );
   expect(blankWithTool.map((row) => row.type)).toEqual(["message", "run-fold", "message"]);
 });
+
+it("splits leading thoughts while live, keeps detail row keys across settle, and drops blank reasoning from tool details", () => {
+  const startedAt = "2026-06-20T00:00:01.000Z";
+  const thoughtAt = "2026-06-20T00:00:02.000Z";
+  const commandAt = "2026-06-20T00:00:03.000Z";
+  const replyAt = "2026-06-20T00:00:04.000Z";
+  const thought: OrchestrationV2TurnItem = {
+    ...base("live-thought", thoughtAt, 1),
+    type: "reasoning",
+    text: "Checking the scroll container padding first.",
+    streaming: false,
+  };
+  const blankThought: OrchestrationV2TurnItem = {
+    ...base("blank-mixed-thought", thoughtAt, 2),
+    type: "reasoning",
+    text: "  \n\t ",
+    streaming: false,
+  };
+  const runningCommand: OrchestrationV2TurnItem = {
+    ...command(commandAt),
+    ordinal: 3,
+    status: "running",
+    completedAt: null,
+  };
+  const settledCommand: OrchestrationV2TurnItem = {
+    ...command(commandAt),
+    ordinal: 3,
+  };
+  const streamingReply: OrchestrationV2TurnItem = {
+    ...assistantMessage(replyAt),
+    ordinal: 4,
+    status: "running",
+    completedAt: null,
+    streaming: true,
+    text: "Fixed the padding.",
+  };
+  const runningRun = {
+    runId,
+    status: "running" as const,
+    startedAt,
+    completedAt: null,
+  };
+
+  const thoughtOnlyLiveRows = deriveThreadFeedPresentation(
+    buildThreadFeed([projected(userMessage(startedAt), 0), projected(thought, 1)]),
+    runningRun,
+    new Set([runId]),
+    new Set(),
+    startedAt,
+  );
+  const thoughtDetailId = thoughtOnlyLiveRows.find((row) => row.type === "activity-group")?.id;
+  expect(thoughtDetailId).toBe(`work-detail:local:thread-1:${thought.id}`);
+
+  const liveRows = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(startedAt), 0),
+      projected(thought, 1),
+      projected(blankThought, 2),
+      projected(runningCommand, 3),
+    ]),
+    runningRun,
+    new Set([runId]),
+    new Set([`thought:${runId}`]),
+    startedAt,
+  );
+  expect(liveRows.map((row) => row.type)).toEqual([
+    "message",
+    "work-toggle",
+    "activity-group",
+    "run-fold",
+    "activity-group",
+  ]);
+  expect(liveRows[1]).toMatchObject({
+    type: "work-toggle",
+    groupId: `thought:${runId}`,
+    expanded: true,
+    summary: "Thought process",
+  });
+  expect(liveRows[2]).toMatchObject({
+    type: "activity-group",
+    id: thoughtDetailId,
+  });
+  expect(liveRows[4]).toMatchObject({
+    type: "activity-group",
+    id: `work-detail:local:thread-1:${runningCommand.id}`,
+  });
+
+  const replyingRows = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(startedAt), 0),
+      projected(thought, 1),
+      projected(blankThought, 2),
+      projected(settledCommand, 3),
+      projected(streamingReply, 4),
+    ]),
+    runningRun,
+    new Set([runId]),
+    new Set([`thought:${runId}`]),
+    startedAt,
+  );
+  expect(replyingRows.map((row) => row.type)).toEqual([
+    "message",
+    "work-toggle",
+    "activity-group",
+    "run-fold",
+    "activity-group",
+    "message",
+  ]);
+  expect(replyingRows[2]?.id).toBe(thoughtDetailId);
+  expect(replyingRows[4]?.id).toBe(`work-detail:local:thread-1:${settledCommand.id}`);
+  expect(
+    replyingRows.some((row) => row.id === `work-detail:local:thread-1:${blankThought.id}`),
+  ).toBe(false);
+});

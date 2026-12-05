@@ -456,16 +456,44 @@ export function getMobileThemeColors(
     return appearance === "dark"
       ? {
           ...T3_CODE_DARK_THEME_COLORS,
-          canvas: "#000000",
-          chrome: "#000000",
-          toolbar: "#000000",
-          toolbarForeground: "#ffffff",
-          text: "#ffffff",
-          sidebarForeground: "#ffffff",
-          sidebarControlSurface: "#111111",
-          sidebarRowActive: "#1c1c1c",
-          messageSurface: "#252525",
-          messageForeground: "#ffffff",
+          canvas: "#191919",
+          chrome: "#191919",
+          toolbar: "#191919",
+          toolbarForeground: "#ececec",
+          toolbarBorder: "#2c2c2e",
+          toolbarControl: "#212121",
+          toolbarControlForeground: "#ececec",
+          toolbarControlHover: "#262626",
+          surface: "#212121",
+          surfaceRaised: "#212121",
+          surfaceOverlay: "#212121",
+          text: "#ececec",
+          textMuted: "#98989d",
+          border: "#2c2c2e",
+          input: "#323234",
+          secondary: "#212121",
+          secondaryForeground: "#ececec",
+          muted: "#212121",
+          mutedForeground: "#98989d",
+          placeholder: "#98989d",
+          secondaryLabel: "#98989d",
+          iconMuted: "#98989d",
+          accentSurface: "#262626",
+          accentSurfaceForeground: "#ececec",
+          messageSurface: "#222b38",
+          messageForeground: "#ececec",
+          codeBackground: "#212121",
+          codeForeground: "#ececec",
+          sidebar: "#141414",
+          sidebarForeground: "#ececec",
+          sidebarMutedForeground: "#a1a1a6",
+          sidebarControlSurface: "#1e1e1e",
+          sidebarRowHover: "#1d1d1d",
+          sidebarRowActive: "#262626",
+          sidebarRowSelected: "#262626",
+          sidebarBorder: "#262626",
+          terminalBackground: "#191919",
+          terminalForeground: "#ececec",
         }
       : T3_CODE_LIGHT_THEME_COLORS;
   }
@@ -518,7 +546,7 @@ export function getMobileThemePreviewColors(
   appearance: MobileThemeAppearance,
 ): ThemePreviewColors {
   if (themeId === DEFAULT_MOBILE_THEME_ID && appearance === "dark") {
-    return { ...STANDARD_THEME_PREVIEW_COLORS.dark, canvas: "#000000" };
+    return { ...STANDARD_THEME_PREVIEW_COLORS.dark, canvas: "#191919" };
   }
   if (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you")
     return STANDARD_THEME_PREVIEW_COLORS[appearance];

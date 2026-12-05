@@ -603,7 +603,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
           }
         />
       ) : props.activities[0]?.groupedToolDetail && reasoningGroup ? (
-        <View className="ml-7 py-0.5">
+        <View className="ml-1 border-l border-border py-1 pl-3">
           {props.renderReasoning(
             props.activities[0].workEntry.detail ?? "",
             props.activities[0].lifecycleStatus === "inProgress",

@@ -1830,28 +1830,36 @@ export function deriveThreadFeedPresentation(
         );
         const failed = block === failedBlock;
         const interrupted = !live && !failed && isInterruptedActivityBlock(block, latestRun);
-        const thoughtActivities =
-          !live &&
-          !failed &&
-          !interrupted &&
-          deferredWorkItemIds.length === 0 &&
-          activitySummary !== undefined &&
-          activitySummary.kind !== "reasoning"
+        const hasToolsOutsideReasoning = live
+          ? activities.some(
+              (activity) =>
+                activity.toolLike &&
+                activity.workEntry.itemType !== "reasoning" &&
+                !activity.projectedItem.item.deferredWork,
+            )
+          : activitySummary !== undefined && activitySummary.kind !== "reasoning";
+        const visibleThoughts =
+          !failed && !interrupted && deferredWorkItemIds.length === 0 && hasToolsOutsideReasoning
             ? activities.filter(isVisibleThoughtActivity)
+            : [];
+        const firstVisibleActivity =
+          visibleThoughts.length > 0
+            ? activities.find(
+                (activity) =>
+                  isVisibleThoughtActivity(activity) ||
+                  (activity.toolLike && activity.workEntry.itemType !== "reasoning"),
+              )
+            : undefined;
+        const thoughtFirst =
+          firstVisibleActivity !== undefined && isVisibleThoughtActivity(firstVisibleActivity);
+        // While live, only lift thoughts that precede the active tool so the live fold stays last.
+        const thoughtActivities =
+          visibleThoughts.length > 0 &&
+          (!live || (thoughtFirst && activities.at(-1)?.workEntry.itemType !== "reasoning"))
+            ? visibleThoughts
             : [];
         const splitsThoughts = thoughtActivities.length > 0;
         if (splitsThoughts) splitThoughtBlocks.add(block.id);
-        const firstVisibleActivity = splitsThoughts
-          ? activities.find(
-              (activity) =>
-                isVisibleThoughtActivity(activity) ||
-                (activity.toolLike && activity.workEntry.itemType !== "reasoning"),
-            )
-          : undefined;
-        const thoughtFirst =
-          splitsThoughts &&
-          firstVisibleActivity !== undefined &&
-          isVisibleThoughtActivity(firstVisibleActivity);
         if (splitsThoughts && thoughtFirst) {
           appendBlockThoughtProcess(
             result,
@@ -2192,16 +2200,20 @@ function appendBlockThoughtProcess(
     shimmer: false,
   });
   if (!expanded) return;
-  result.push({
-    type: "activity-group",
-    id: `work-details:${groupId}`,
-    createdAt: anchor.createdAt,
-    runId: block.runId,
-    activities: thoughts.map((activity) => ({
-      ...activity,
-      groupedToolDetail: true,
-    })),
-  });
+  for (const activity of thoughts) {
+    let row = compactDetailRows.get(activity);
+    if (row === undefined) {
+      row = {
+        type: "activity-group",
+        id: `work-detail:${activity.id}`,
+        createdAt: activity.createdAt,
+        runId: block.runId,
+        activities: [{ ...activity, groupedToolDetail: true }],
+      };
+      compactDetailRows.set(activity, row);
+    }
+    result.push(row);
+  }
 }
 
 function appendCompactActivityDetails(
@@ -2212,7 +2224,7 @@ function appendCompactActivityDetails(
   const activities = entry.activities.filter(
     (activity) =>
       !activity.projectedItem.item.deferredWork &&
-      (!excludeReasoning || !isVisibleThoughtActivity(activity)),
+      (!excludeReasoning || activity.workEntry.itemType !== "reasoning"),
   );
   if (activities.length === 0) return;
   if (activities.every(({ projectedItem }) => projectedItem.item.type === "subagent")) {

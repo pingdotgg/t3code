@@ -1,6 +1,14 @@
 import { RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { ENRICHED_INLINE_FILE_LINK_REGEX } from "../lib/enrichedLinkPresentation";
+import {
+  deferPendingStreamingTableBreak,
+  markdownForNativeRendering,
+  markdownReferenceDefinitions,
+  markdownWithTextDirection,
+  withReferenceDefinitions,
+} from "../lib/markdownDocument";
 import {
   isAssistantMessageStreaming,
   isStreamingMarkdownBlock,
@@ -56,5 +64,78 @@ describe("isAssistantMessageStreaming", () => {
     expect(isAssistantMessageStreaming({ streaming: true, runId: runA }, null)).toBe(false);
     expect(isAssistantMessageStreaming({ streaming: true, runId: runA }, runB)).toBe(false);
     expect(isAssistantMessageStreaming({ streaming: false, runId: runA }, runA)).toBe(false);
+  });
+});
+
+function nativeStreamingString(
+  fragment: string,
+  fullReply: string,
+  streaming: boolean,
+  splitReply = false,
+): string {
+  const withRefs = splitReply
+    ? withReferenceDefinitions(fragment, markdownReferenceDefinitions(fullReply))
+    : fragment;
+  const source = streaming ? deferPendingStreamingTableBreak(withRefs) : withRefs;
+  return markdownWithTextDirection(
+    markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX),
+  );
+}
+
+describe("native streaming prefix continuity", () => {
+  it("preserves append-only prefixes when a GFM table starts directly under a paragraph", () => {
+    const steps: ReadonlyArray<{ readonly text: string; readonly streaming: boolean }> = [
+      { text: "Summary:\n", streaming: true },
+      { text: "Summary:\n| Name | Value |\n", streaming: true },
+      { text: "Summary:\n| Name | Value |\n| --", streaming: true },
+      { text: "Summary:\n| Name | Value |\n| --- | --- |\n", streaming: true },
+      { text: "Summary:\n| Name | Value |\n| --- | --- |\n| A | 1 |\n", streaming: true },
+      { text: "Summary:\n| Name | Value |\n| --- | --- |\n| A | 1 |\n", streaming: false },
+    ];
+    const outputs = steps.map((step) =>
+      nativeStreamingString(step.text, step.text, step.streaming),
+    );
+    for (let index = 1; index < outputs.length; index += 1) {
+      expect(outputs[index]!.startsWith(outputs[index - 1]!)).toBe(true);
+    }
+    expect(outputs.at(-1)).toBe("Summary:\n\n| Name | Value |\n| --- | --- |\n| A | 1 |\n");
+  });
+
+  it("releases a held pipe line cleanly when prose follows or the stream ends", () => {
+    const proseSteps = [
+      { text: "Choices:\nfoo | bar\n", streaming: true },
+      { text: "Choices:\nfoo | bar\nPick one.", streaming: true },
+      { text: "Choices:\nfoo | bar\nPick one.", streaming: false },
+    ];
+    const proseOutputs = proseSteps.map((step) =>
+      nativeStreamingString(step.text, step.text, step.streaming),
+    );
+    expect(proseOutputs[1]!.startsWith(proseOutputs[0]!)).toBe(true);
+    expect(proseOutputs[2]).toBe("Choices:\nfoo | bar\nPick one.");
+
+    const endWhilePipe = nativeStreamingString("Choices:\nfoo | bar", "Choices:\nfoo | bar", true);
+    const closedPipe = nativeStreamingString("Choices:\nfoo | bar", "Choices:\nfoo | bar", false);
+    expect(closedPipe.startsWith(endWhilePipe)).toBe(true);
+    expect(closedPipe).toBe("Choices:\nfoo | bar");
+  });
+
+  it("preserves append-only prefixes when a split reply streams a reference definition", () => {
+    const prefix =
+      "<details><summary>Context</summary>\n\n[base]: https://base.example\n\n</details>\n\n";
+    const fragments = [
+      { text: "See [base] and [docs].\n", streaming: true },
+      { text: "See [base] and [docs].\n[docs]: https://ex", streaming: true },
+      { text: "See [base] and [docs].\n[docs]: https://example.com/guide", streaming: true },
+      { text: "See [base] and [docs].\n[docs]: https://example.com/guide", streaming: false },
+    ];
+    const outputs = fragments.map((step) =>
+      nativeStreamingString(step.text, `${prefix}${step.text}`, step.streaming, true),
+    );
+    for (let index = 1; index < outputs.length; index += 1) {
+      expect(outputs[index]!.startsWith(outputs[index - 1]!)).toBe(true);
+    }
+    expect(outputs.at(-1)).toBe(
+      "[base]: https://base.example\n\nSee [base] and [docs].\n[docs]: https://example.com/guide",
+    );
   });
 });

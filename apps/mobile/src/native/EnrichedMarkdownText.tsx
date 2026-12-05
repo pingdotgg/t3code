@@ -5,6 +5,7 @@ import {
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
 import {
+  deferPendingStreamingTableBreak,
   markdownForNativeRendering,
   markdownWithFileEmbeds,
   markdownForNativeParsing,
@@ -69,7 +70,7 @@ function enrichedStyle(
     fontSize: style.fontSize,
     lineHeight: style.lineHeight,
     marginTop: 0,
-    marginBottom: 8,
+    marginBottom: 12,
   };
   const heading = (level: number) => {
     const fontSize = style.headingFontSizes?.[level - 1] ?? style.fontSize * (1.6 - level * 0.1);
@@ -80,7 +81,7 @@ function enrichedStyle(
       fontWeight: boldFontWeight,
       fontSize,
       lineHeight: fontSize * 1.35,
-      marginTop: 8,
+      marginTop: 14,
     };
   };
   return {
@@ -109,9 +110,9 @@ function enrichedStyle(
     code: {
       fontFamily: monospace,
       color: style.inlineCodeColor,
-      backgroundColor: "transparent",
+      backgroundColor: style.codeBackgroundColor,
       borderColor: "transparent",
-      fontSize: style.fontSize * 0.9,
+      fontSize: style.fontSize * 0.86,
     },
     codeBlock: {
       ...body,
@@ -161,8 +162,9 @@ function enrichedStyle(
       markerColor: style.mutedColor,
       // The bullet is centred on the gap's edge and scales with the system text size; the gap must too.
       gapWidth: 12 * fontScale,
+      itemSpacing: 4,
     },
-    thematicBreak: { color: style.dividerColor, height: 1, marginTop: 8, marginBottom: 8 },
+    thematicBreak: { color: style.dividerColor, height: 1, marginTop: 12, marginBottom: 12 },
     table: {
       ...body,
       ...block,
@@ -275,16 +277,19 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [gt],
   );
   const { markdown, fileHrefs } = useMemo(() => {
+    const source = props.streaming
+      ? deferPendingStreamingTableBreak(props.markdown)
+      : props.markdown;
     if (!fileEmbedLabel) {
       return {
         markdown: markdownWithTextDirection(
-          markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+          markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX),
         ),
         fileHrefs: new Set<string>(),
       };
     }
     const content = markdownWithInlineFileLinks(
-      markdownForNativeParsing(props.markdown),
+      markdownForNativeParsing(source),
       ENRICHED_INLINE_FILE_LINK_REGEX,
     );
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
@@ -292,7 +297,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       ...files,
       markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown)),
     };
-  }, [props.markdown, fileEmbedLabel]);
+  }, [props.markdown, props.streaming, fileEmbedLabel]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];

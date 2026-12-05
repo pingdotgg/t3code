@@ -143,11 +143,11 @@ describe("mobile themes", () => {
 
   it("uses the Halo dark palette for the canvas, composer, and user messages", () => {
     const variables = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, "dark");
-    expect(variables["--color-screen"]).toBe("#000000");
-    expect(variables["--color-sheet-solid"]).toBe("#000000");
-    expect(variables["--color-foreground"]).toBe("#ffffff");
-    expect(variables["--color-user-bubble"]).toBe("#252525");
-    expect(variables["--color-composer-surface"]).toBe("rgba(28, 28, 28, 0.9)");
+    expect(variables["--color-screen"]).toBe("#191919");
+    expect(variables["--color-sheet-solid"]).toBe("#191919");
+    expect(variables["--color-foreground"]).toBe("#ececec");
+    expect(variables["--color-user-bubble"]).toBe("#222b38");
+    expect(variables["--color-composer-surface"]).toBe("rgba(38, 38, 38, 0.9)");
   });
 
   it.each(MOBILE_THEME_IDS)("keeps %s sidebar text readable on Android", (themeId) => {

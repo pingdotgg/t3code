@@ -184,7 +184,11 @@ import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./mar
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
-import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
+import {
+  flattenThemeColor,
+  themeColorWithAlpha,
+  themeColorWithContrast,
+} from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
@@ -368,7 +372,7 @@ const WIDE_MARKDOWN_BLOCK_OPTIONS = {
 const TURN_FOLD_HEIGHT = 42;
 const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
-const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
+const USER_BUBBLE_HORIZONTAL_PADDING = 4 * 3.5;
 const ASSISTANT_ROW_HORIZONTAL_PADDING = 3.5;
 // Virtualization remounts old rows; only newly created content should replay an entrance.
 const FRESH_ENTRY_WINDOW_MS = 3_000;
@@ -1558,7 +1562,7 @@ function MarkdownDetailsFold(props: {
 }
 
 function useMarkdownStyles(): MarkdownStyleSets {
-  const { appearance } = useAppearancePreferences();
+  const { appearance, themeAppearance } = useAppearancePreferences();
   const nativeMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
   const theme = useUniwindTheme();
   const markdownBodyColor = theme["--color-md-body"];
@@ -1567,7 +1571,11 @@ function useMarkdownStyles(): MarkdownStyleSets {
   const markdownBlockquoteBorder = theme["--color-md-blockquote-border"];
   const markdownCodeBg = theme["--color-md-code-bg"];
   const markdownCodeText = theme["--color-md-code-text"];
-  const markdownInlineCodeText = theme["--color-foreground-secondary"];
+  const markdownInlineCodeBg = themeColorWithAlpha(
+    markdownCodeText,
+    themeAppearance === "dark" ? 0.08 : 0.06,
+  );
+  const markdownInlineCodeText = markdownCodeText;
   const markdownHrColor = theme["--color-md-hr"];
   // Native chip drawing parses opaque hex only, and this role is translucent.
   const contextChipBorderColor = flattenThemeColor(
@@ -1610,7 +1618,7 @@ function useMarkdownStyles(): MarkdownStyleSets {
         linkColor: markdownLinkColor,
         inlineCodeColor: markdownInlineCodeText,
         codeColor: markdownCodeText,
-        codeBackgroundColor: markdownCodeBg,
+        codeBackgroundColor: markdownInlineCodeBg,
         codeBlockBackgroundColor: markdownCodeBg,
         fileTextColor: markdownCodeText,
         quoteMarkerColor: markdownBlockquoteBorder,
@@ -1920,7 +1928,7 @@ function RunFoldRow({
   entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   environmentId: EnvironmentId;
   threadId: ThreadId;
-  onToggle: (runId: RunId) => void;
+  onToggle: (runId: RunId, live?: boolean) => void;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   iconColor: ColorValue;
   pausedLabel: string | null;
@@ -1952,7 +1960,7 @@ function RunFoldRow({
   const toggle = () => {
     setFailed(false);
     if (error && entry.expanded) load();
-    else onToggle(entry.runId);
+    else onToggle(entry.runId, entry.workingSince !== undefined);
   };
 
   if (
@@ -1980,39 +1988,40 @@ function RunFoldRow({
     );
   }
 
-  const minHeight = Math.max(TURN_FOLD_HEIGHT - 3.5, rowSizing.estimatedRowHeight);
-  const content =
-    entry.workingSince !== undefined && error === null ? (
-      <RunFoldWorking
-        environmentId={environmentId}
-        startedAt={entry.workingSince}
-        currentOperation={entry.currentOperation}
-        pausedLabel={pausedLabel}
-        iconColor={iconColor}
-        themeAppearance={themeAppearance}
-      />
-    ) : (
-      <Text
-        key={rowSizing.textSizeKey}
-        numberOfLines={1}
-        className={cn(
-          "shrink text-sm tabular-nums",
-          entry.failed ? "font-t3-medium text-danger-foreground" : "text-foreground-muted",
-        )}
-      >
-        {entry.label}
-        {error ? ` · ${error}` : ""}
-      </Text>
-    );
-  const accessibilityLabel =
-    entry.workingSince !== undefined && error === null
-      ? (pausedLabel ?? entry.currentOperation ?? entry.label)
-      : error
-        ? `${entry.label} · ${error}`
-        : entry.label;
+  const minHeight = Math.max(TURN_FOLD_HEIGHT - 7, rowSizing.estimatedRowHeight);
+  const isLiveWorking = entry.workingSince !== undefined && error === null;
+  const content = isLiveWorking ? (
+    <RunFoldWorking
+      environmentId={environmentId}
+      startedAt={entry.workingSince!}
+      currentOperation={entry.currentOperation}
+      pausedLabel={pausedLabel}
+      iconColor={iconColor}
+      themeAppearance={themeAppearance}
+    />
+  ) : (
+    <Text
+      key={rowSizing.textSizeKey}
+      numberOfLines={1}
+      className={cn(
+        "shrink text-sm tabular-nums",
+        entry.failed ? "font-t3-medium text-danger-foreground" : "text-foreground-muted",
+      )}
+    >
+      {entry.label}
+      {error ? ` · ${error}` : ""}
+    </Text>
+  );
+  // Omit the explicit label while live so screen readers aggregate the operation and localized
+  // duration from child text on focus without live-region announcements on every tick.
+  const accessibilityLabel = isLiveWorking
+    ? undefined
+    : error
+      ? `${entry.label} · ${error}`
+      : entry.label;
 
   return (
-    <View className="min-w-0 flex-1 px-1">
+    <View className="my-1 min-w-0 flex-1 px-1">
       {entry.canExpand === false ? (
         <View
           className="max-w-full self-start flex-row items-center gap-1.5 py-0.5"
@@ -2023,7 +2032,7 @@ function RunFoldRow({
       ) : (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={accessibilityLabel}
+          {...(accessibilityLabel !== undefined ? { accessibilityLabel } : {})}
           accessibilityState={{ expanded: entry.expanded, busy: loading }}
           onPress={() => {
             void Haptics.selectionAsync();
@@ -2093,7 +2102,7 @@ function renderFeedEntry(
     readonly onToggleWorkGroup: (groupId: string, anchorKey?: string) => void;
     readonly onToggleWorkRow: (rowId: string, anchorKey?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
-    readonly onToggleTurnFold: (runId: RunId) => void;
+    readonly onToggleTurnFold: (runId: RunId, live?: boolean) => void;
     readonly preserveDisclosurePosition: (rowId: string) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
@@ -2155,11 +2164,11 @@ function renderFeedEntry(
 
   if (entry.type === "pending-fold") {
     return (
-      <View className="mb-1 flex-row items-center px-1">
+      <View className="my-1 flex-row items-center px-1">
         <View
-          className="min-h-11 min-w-0 flex-1 flex-row items-center"
+          className="min-w-0 flex-1 flex-row items-center"
           style={{
-            minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, props.workRowSizing.estimatedRowHeight),
+            minHeight: Math.max(TURN_FOLD_HEIGHT - 7, props.workRowSizing.estimatedRowHeight),
           }}
         >
           <Text
@@ -2176,7 +2185,7 @@ function renderFeedEntry(
 
   if (entry.type === "run-fold") {
     return (
-      <View className="mb-1 flex-row items-center">
+      <View className="flex-row items-center">
         <RunFoldRow
           key={entry.id}
           entry={entry}
@@ -2226,7 +2235,7 @@ function renderFeedEntry(
 
   if (entry.type === "sent-message") {
     return (
-      <View className="mb-1 px-1">
+      <View className="my-2.5 px-1">
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
             markdown={entry.text}
@@ -2496,7 +2505,7 @@ function renderFeedEntry(
       return (
         <Animated.View
           // A prompt sits close to its own response; the answer's margin separates turns.
-          className={cn("items-end", props.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
+          className={cn("items-end", props.userMessageGrouping.groupedWithNext ? "mb-1.5" : "mb-4")}
           {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
         >
           {presentation.attribution === "t3code" ? (
@@ -2585,7 +2594,7 @@ function renderFeedEntry(
                 />
               ) : null}
               {bubbleBodyVisible ? (
-                <View className={cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")}>
+                <View className={cn("gap-2 px-4 pb-3", foldRowId === null && "pt-3")}>
                   {pendingBubbleAttachments.map((attachment) =>
                     attachment.type === "image" && attachment.uploadedAttachmentId ? (
                       <MessageAttachmentImage
@@ -2687,7 +2696,7 @@ function renderFeedEntry(
             </View>
           ) : null}
           {bubbleBodyVisible ? (
-            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
+            <View className="mt-1.5 flex-row items-center justify-end gap-1 pr-0.5 opacity-80">
               {foldRowId !== null && senderRef ? (
                 <OpenSenderThreadButton
                   environmentId={senderRef.environmentId}
@@ -2775,8 +2784,8 @@ function renderFeedEntry(
       <Animated.View
         className={cn(
           showAssistantMeta && !(message.runId && props.failedRunIds.has(message.runId))
-            ? "mb-5 px-1"
-            : "mb-1 px-1",
+            ? "mb-6 mt-1.5 px-1"
+            : "my-2.5 px-1",
           hasWideBlock && "w-full",
         )}
         {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
@@ -2805,7 +2814,7 @@ function renderFeedEntry(
           onPlaybackStart={props.onPlaybackStart}
         />
         {showAssistantMeta ? (
-          <View className="mt-1 flex-row items-center gap-1">
+          <View className="mt-2 flex-row items-center gap-1.5 opacity-80">
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
               text={renderedText}
@@ -4198,16 +4207,30 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onToggleWorkRow(rowId, anchorKey);
   };
 
-  const onToggleTurnFold = (runId: RunId) => {
+  const onToggleTurnFold = (runId: RunId, live = false) => {
     preserveDisclosurePosition(`run-fold:${runId}`);
     setInteractionState((current) => {
       const next = new Set(current.expandedTurnIds);
-      if (next.has(runId)) {
-        next.delete(runId);
-      } else {
+      const expanding = !next.has(runId);
+      if (expanding) {
         next.add(runId);
+      } else {
+        next.delete(runId);
       }
-      return { ...current, expandedTurnIds: next };
+      if (!live) {
+        return { ...current, expandedTurnIds: next };
+      }
+      // Preserve open state if a live fold later splits its reasoning into a Thought process row.
+      const thoughtGroupId = `thought:${runId}`;
+      const expandedWorkGroups = { ...current.expandedWorkGroups };
+      if (expanding) {
+        if (expandedWorkGroups[thoughtGroupId] === undefined) {
+          expandedWorkGroups[thoughtGroupId] = true;
+        }
+      } else {
+        delete expandedWorkGroups[thoughtGroupId];
+      }
+      return { ...current, expandedTurnIds: next, expandedWorkGroups };
     });
   };
 
@@ -4242,10 +4265,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           !entry.deferredWorkItemIds?.length &&
           entry.activitySummary
         ) {
-          return undefined;
+          return resolveThreadFeedFixedItemSize("work-toggle");
         }
         return resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
+        return entry.currentOperation && activityPauseLabel === null
+          ? undefined
+          : resolveThreadFeedFixedItemSize("work-toggle");
       case "thinking":
         return undefined;
       case "activity-group":

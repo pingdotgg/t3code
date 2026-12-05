@@ -289,21 +289,32 @@ export function markdownWithHtml(markdown: string): string {
   return applyMarkdownEdits(markdown, edits);
 }
 
-/** Reference definitions as authored, one line each, so a Windows destination keeps its backslashes. */
-export function markdownReferenceDefinitions(markdown: string): string[] {
+interface ParsedReferenceDefinition {
+  readonly identifier: string;
+  readonly text: string;
+}
+
+function normalizeDefinitionLabel(identifier: string): string {
+  return identifier.trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+function parseReferenceDefinitions(markdown: string): ParsedReferenceDefinition[] {
   if (!markdown.includes("]:")) return [];
   // Flattened as the renderer does it: a raw HTML block hides the definitions inside it.
   const flattened = markdownWithHtml(markdown);
   // remark-parse omits one initial BOM from its source offsets.
   const source = flattened.replace(/^\uFEFF/, "");
-  const definitions: string[] = [];
+  const definitions: ParsedReferenceDefinition[] = [];
   const visit = (node: MarkdownNode, quotes: number) => {
     if (node.type === "definition") {
       // A wrapped definition drops its indent and the enclosing quotes' markers, not a literal ">".
       const wrap = new RegExp(`(?:\\r\\n|\\r|\\n)(?:[ \\t]*>){0,${quotes}}[ \\t]*`, "g");
-      definitions.push(
-        source.slice(node.position?.start.offset, node.position?.end.offset).replace(wrap, " "),
-      );
+      definitions.push({
+        identifier: node.identifier,
+        text: source
+          .slice(node.position?.start.offset, node.position?.end.offset)
+          .replace(wrap, " "),
+      });
     }
     if (!("children" in node)) return;
     for (const child of node.children) visit(child, quotes + (node.type === "blockquote" ? 1 : 0));
@@ -312,18 +323,36 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
   return definitions;
 }
 
+/** Reference definitions as authored, one line each, so a Windows destination keeps its backslashes. */
+export function markdownReferenceDefinitions(markdown: string): string[] {
+  return parseReferenceDefinitions(markdown).map((definition) => definition.text);
+}
+
 /**
  * A reply split into folds and cards renders each fragment as its own document, so each one
- * carries the reply's definitions. The first definition of a label wins, so the fragment's own
- * lead: the renderer then prefers them by its own label matching, with none reimplemented here.
+ * carries only the external definitions it does not already define itself. Leaving the fragment's
+ * own definitions in place keeps streaming prefixes stable when a trailing definition grows.
  */
 export function withReferenceDefinitions(
   fragment: string,
   replyDefinitions: ReadonlyArray<string>,
 ): string {
   if (replyDefinitions.length === 0 || !fragment.includes("[")) return fragment;
-  const definitions = new Set([...markdownReferenceDefinitions(fragment), ...replyDefinitions]);
-  return `${[...definitions].join("\n")}\n\n${fragment}`;
+  const fragmentLabels = new Set(
+    parseReferenceDefinitions(fragment).map((definition) =>
+      normalizeDefinitionLabel(definition.identifier),
+    ),
+  );
+  const external: string[] = [];
+  const seenExternalLabels = new Set<string>();
+  for (const definition of parseReferenceDefinitions(replyDefinitions.join("\n"))) {
+    const label = normalizeDefinitionLabel(definition.identifier);
+    if (fragmentLabels.has(label) || seenExternalLabels.has(label)) continue;
+    seenExternalLabels.add(label);
+    external.push(definition.text);
+  }
+  if (external.length === 0) return fragment;
+  return `${external.join("\n")}\n\n${fragment}`;
 }
 
 // Start only at the beginning of a backtick run to avoid retrying every suffix.
@@ -448,6 +477,56 @@ function mayHaveTableUnderText(markdown: string): boolean {
     if (isTableDelimiterRow(lines[index]!) && /[^\s>]/.test(lines[index - 2]!)) return true;
   }
   return false;
+}
+
+const PARTIAL_TABLE_DELIMITER = /^[ \t>|:-]*$/;
+
+function lastParagraphBlock(node: MarkdownNode): MarkdownNode | null {
+  if (node.type === "paragraph") return node;
+  if (!("children" in node) || node.children.length === 0) return null;
+  return lastParagraphBlock(node.children.at(-1)!);
+}
+
+/**
+ * While streaming, holds back a trailing candidate GFM table header (and any partial delimiter row
+ * beneath it) directly under a paragraph so completing the delimiter appends instead of rewriting
+ * the prefix passed to the native streaming pacer.
+ */
+export function deferPendingStreamingTableBreak(markdown: string): string {
+  if (!markdown.includes("|") || !markdown.includes("\n")) return markdown;
+  const trimmedEnd = markdown.replace(/(?:\r\n|\r|\n)$/, "");
+  const lastBreak = Math.max(trimmedEnd.lastIndexOf("\n"), trimmedEnd.lastIndexOf("\r"));
+  if (lastBreak < 0) return markdown;
+  const lastLineStart = lastBreak + 1;
+  const lastLine = trimmedEnd.slice(lastLineStart);
+
+  let candidateStart: number | null = null;
+  if (lastLine.length > 0 && PARTIAL_TABLE_DELIMITER.test(lastLine)) {
+    const prevEnd =
+      trimmedEnd[lastBreak] === "\n" && trimmedEnd[lastBreak - 1] === "\r"
+        ? lastBreak - 1
+        : lastBreak;
+    const prevBreak = Math.max(
+      trimmedEnd.lastIndexOf("\n", prevEnd - 1),
+      trimmedEnd.lastIndexOf("\r", prevEnd - 1),
+    );
+    if (prevBreak >= 0) {
+      const prevLineStart = prevBreak + 1;
+      const prevLine = trimmedEnd.slice(prevLineStart, prevEnd);
+      if (prevLine.includes("|") && !isTableDelimiterRow(prevLine)) {
+        candidateStart = prevLineStart;
+      }
+    }
+  }
+  if (candidateStart === null && lastLine.includes("|") && !isTableDelimiterRow(lastLine)) {
+    candidateStart = lastLineStart;
+  }
+  if (candidateStart === null) return markdown;
+
+  const paragraph = lastParagraphBlock(parser.parse(markdown));
+  const paragraphStart = paragraph?.position?.start.offset;
+  if (paragraphStart === undefined || candidateStart <= paragraphStart) return markdown;
+  return markdown.slice(0, candidateStart);
 }
 
 /** md4c starts tables only at paragraph starts; insert breaks to match GFM. */
