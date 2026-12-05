@@ -1,5 +1,8 @@
 package com.margelo.nitro.app.t3markdown
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -32,6 +35,7 @@ import android.text.style.TypefaceSpan
 import android.util.Base64
 import android.util.LruCache
 import android.util.TypedValue
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -65,6 +69,7 @@ private constructor(
 ) : HybridT3MarkdownViewSpec(), NativeView, ViewOperations by nativeState {
   private var dirty = false
   private var onLinkPressListener: Callback<(url: String) -> Unit>? = null
+  private var onLinkMenuActionListener: Callback<(url: String, id: String) -> Unit>? = null
   private var onImagePressListener: Callback<(url: String) -> Unit>? = null
   private var onLayoutInvalidatedListener: Callback<() -> Unit>? = null
   private var onTaskListItemPressListener: Callback<(index: Double, checked: Boolean, text: String) -> Unit>? = null
@@ -92,6 +97,8 @@ private constructor(
       dirty = true
     }
 
+  override var linkMenusJson: String = ""
+
   override var blockSlotsJson: String = ""
 
   override fun setOnLayoutInvalidated(listener: Callback<() -> Unit>?) {
@@ -101,6 +108,10 @@ private constructor(
   override fun setOnLinkPress(listener: Callback<(url: String) -> Unit>?) {
     onLinkPressListener = listener
     textView.onLinkClick = { url -> handleLinkPress(url) }
+  }
+
+  override fun setOnLinkMenuAction(listener: Callback<(url: String, id: String) -> Unit>?) {
+    onLinkMenuActionListener = listener
   }
 
   override fun setOnImagePress(listener: Callback<(url: String) -> Unit>?) {
@@ -145,6 +156,38 @@ private constructor(
     } catch (_: Throwable) {}
   }
 
+  /** A long-pressed link's own menu from `linkMenusJson`, else Open and Copy. */
+  private fun showLinkMenu(url: String, x: Float, y: Float) {
+    val own = parseLinkMenus(linkMenusJson)[url]
+    val style = parseStyle(styleJson)
+    textView.setOnCreateContextMenuListener { menu, _, _ ->
+      if (own != null) {
+        for (item in own) {
+          menu.add(item.label).apply {
+            isEnabled = !item.disabled
+            setOnMenuItemClickListener {
+              onLinkMenuActionListener?.callAndForget(url, item.id)
+              true
+            }
+          }
+        }
+      } else {
+        menu.add(style.openLinkLabel).setOnMenuItemClickListener {
+          handleLinkPress(url)
+          true
+        }
+        menu.add(style.copyLinkLabel).setOnMenuItemClickListener {
+          val clipboard =
+            textView.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+          clipboard?.setPrimaryClip(ClipData.newPlainText(url, url))
+          true
+        }
+      }
+    }
+    textView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    textView.showContextMenu(x, y)
+  }
+
   private fun applyRenderedMarkdown() {
     val density = textView.resources.displayMetrics.density
     val style = parseStyle(styleJson)
@@ -176,6 +219,7 @@ private constructor(
   init {
     nativeState.bind(this)
     textView.onLinkClick = { url -> handleLinkPress(url) }
+    textView.onLinkLongClick = { url, x, y -> showLinkMenu(url, x, y) }
     textView.onImageClick = { url -> onImagePressListener?.callAndForget(url) }
   }
 
@@ -203,6 +247,36 @@ private constructor(
 
     private fun cacheKey(styleJson: String, linksJson: String, density: Float, markdown: String): String =
       "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:$markdown"
+
+    private val linkMenuCache = LruCache<String, Map<String, List<LinkMenuItem>>>(16)
+
+    private fun parseLinkMenus(json: String): Map<String, List<LinkMenuItem>> {
+      if (json.isEmpty()) return emptyMap()
+      linkMenuCache.get(json)?.let { return it }
+      val parsed = try {
+        val entries = JSONArray(json)
+        val map = HashMap<String, List<LinkMenuItem>>(entries.length())
+        for (i in 0 until entries.length()) {
+          val entry = entries.optJSONObject(i) ?: continue
+          val url = entry.optString("url")
+          val values = entry.optJSONArray("items") ?: continue
+          val items = ArrayList<LinkMenuItem>(values.length())
+          for (j in 0 until values.length()) {
+            val value = values.optJSONObject(j) ?: continue
+            val id = value.optString("id")
+            val label = value.optString("label")
+            if (id.isEmpty() || label.isEmpty()) continue
+            items.add(LinkMenuItem(id, label, value.optBoolean("disabled", false)))
+          }
+          if (url.isNotEmpty() && items.isNotEmpty()) map[url] = items
+        }
+        map
+      } catch (_: Throwable) {
+        emptyMap()
+      }
+      linkMenuCache.put(json, parsed)
+      return parsed
+    }
 
     private fun parseLinkVariants(json: String): Map<String, LinkVariant> {
       if (json.isBlank()) return emptyMap()
@@ -250,6 +324,7 @@ private constructor(
         val quoteBorder = parseCssColor(obj.optString("blockquoteBorderColor")) ?: 0x66808080
         val hrColor = parseCssColor(obj.optString("thematicBreakColor")) ?: 0x33808080
         val bulletColor = parseCssColor(obj.optString("listStyleBulletColor")) ?: bodyColor
+        val labels = obj.optJSONObject("labels")
         val syntaxObj = obj.optJSONObject("codeBlockSyntaxColors")
         val syntax = SyntaxColors(
           keyword = parseCssColor(syntaxObj?.optString("keyword")) ?: 0xFFCF222E.toInt(),
@@ -286,6 +361,8 @@ private constructor(
           ),
           syntax = syntax,
           isDark = isLightColor(bodyColor),
+          openLinkLabel = labels?.optString("openLink").orEmpty().ifEmpty { "Open link" },
+          copyLinkLabel = labels?.optString("copyLink").orEmpty().ifEmpty { "Copy link" },
         )
       } catch (_: Throwable) {
         MarkdownStyle.DEFAULT
@@ -1041,6 +1118,8 @@ private data class LinkPill(
   val padVDp: Float,
 )
 
+private data class LinkMenuItem(val id: String, val label: String, val disabled: Boolean)
+
 private data class LinkVariant(
   val url: String,
   val color: Int?,
@@ -1076,6 +1155,8 @@ private data class MarkdownStyle(
   val headingSizes: FloatArray = floatArrayOf(21f, 19f, 17f, 15f, 15f, 15f),
   val syntax: SyntaxColors = SyntaxColors(),
   val isDark: Boolean = false,
+  val openLinkLabel: String = "Open link",
+  val copyLinkLabel: String = "Copy link",
 ) {
   companion object {
     val DEFAULT = MarkdownStyle()
@@ -1333,12 +1414,19 @@ private class SimpleLineHeightSpan(private val targetHeight: Int) : LineHeightSp
 
 private class MarkdownTextView(context: android.content.Context) : TextView(context) {
   var onLinkClick: ((String) -> Unit)? = null
+  var onLinkLongClick: ((url: String, x: Float, y: Float) -> Unit)? = null
   var onImageClick: ((String) -> Unit)? = null
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private var downX = 0f
   private var downY = 0f
   private var activeLinkUrl: String? = null
   private var activeImageUrl: String? = null
+  // Armed only while a finger rests on a link; a move past the slop, a lift or a cancel disarms it.
+  private val linkLongPress = Runnable {
+    val url = activeLinkUrl ?: return@Runnable
+    activeLinkUrl = null
+    onLinkLongClick?.invoke(url, downX, downY)
+  }
 
   private var cachedWidth = Float.NaN
   private var cachedWidthMode = -1
@@ -1350,6 +1438,12 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
     }
+  }
+
+  override fun onDetachedFromWindow() {
+    removeCallbacks(linkLongPress)
+    activeLinkUrl = null
+    super.onDetachedFromWindow()
   }
 
   fun invalidateMeasureCache() {
@@ -1391,6 +1485,10 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
         val (linkUrl, imgUrl) = findTargetAt(spanned, event.x, event.y)
         activeLinkUrl = linkUrl
         activeImageUrl = imgUrl
+        removeCallbacks(linkLongPress)
+        if (linkUrl != null) {
+          postDelayed(linkLongPress, ViewConfiguration.getLongPressTimeout().toLong())
+        }
         return linkUrl != null || imgUrl != null
       }
       MotionEvent.ACTION_MOVE -> {
@@ -1400,10 +1498,12 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
         ) {
           activeLinkUrl = null
           activeImageUrl = null
+          removeCallbacks(linkLongPress)
         }
         return activeLinkUrl != null || activeImageUrl != null
       }
       MotionEvent.ACTION_UP -> {
+        removeCallbacks(linkLongPress)
         val link = activeLinkUrl
         val img = activeImageUrl
         activeLinkUrl = null
@@ -1419,6 +1519,7 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
         return false
       }
       MotionEvent.ACTION_CANCEL -> {
+        removeCallbacks(linkLongPress)
         activeLinkUrl = null
         activeImageUrl = null
         return false
