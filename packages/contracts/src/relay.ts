@@ -653,15 +653,8 @@ const RelayEnvironmentLinkErrors = [
   RelayInternalError,
 ] as const;
 
-const RelayHostRequestClientErrors = [
+const RelayHostRequestErrors = [
   RelayAuthInvalidError,
-  RelayHostRequestNotFoundError,
-  RelayHostRequestConflictError,
-  RelayHostRequestInvalidError,
-  RelayInternalError,
-] as const;
-
-const RelayHostRequestHostErrors = [
   RelayHostRequestInvalidError,
   RelayHostRequestNotFoundError,
   RelayHostRequestConflictError,
@@ -1173,26 +1166,26 @@ const RelayClientGroup = HttpApiGroup.make("client")
     HttpApiEndpoint.get("listHostRequests", "/v1/client/host-requests", {
       headers: RelayBearerRequestHeaders,
       success: RelayListHostRequestsResponse,
-      error: RelayAuthAndInternalErrors,
+      error: RelayHostRequestErrors,
     }).annotate(OpenApi.Summary, "List machines asking to join this account"),
     HttpApiEndpoint.get("getHostRequest", "/v1/client/host-requests/:requestId", {
       headers: RelayBearerRequestHeaders,
       params: RelayHostRequestParams,
       success: RelayHostRequest,
-      error: RelayHostRequestClientErrors,
+      error: RelayHostRequestErrors,
     }).annotate(OpenApi.Summary, "Get one host request addressed to this account"),
     HttpApiEndpoint.post("approveHostRequest", "/v1/client/host-requests/:requestId/approve", {
       headers: RelayBearerRequestHeaders,
       params: RelayHostRequestParams,
       payload: RelayApproveHostRequestPayload,
       success: RelayHostRequest,
-      error: RelayHostRequestClientErrors,
+      error: RelayHostRequestErrors,
     }).annotate(OpenApi.Summary, "Approve a host request for this exact host key"),
     HttpApiEndpoint.post("rejectHostRequest", "/v1/client/host-requests/:requestId/reject", {
       headers: RelayBearerRequestHeaders,
       params: RelayHostRequestParams,
       success: RelayHostRequest,
-      error: RelayHostRequestClientErrors,
+      error: RelayHostRequestErrors,
     }).annotate(OpenApi.Summary, "Reject a host request"),
     HttpApiEndpoint.get("getT3ChatLink", "/v1/client/t3chat-link", {
       headers: RelayBearerRequestHeaders,
@@ -1356,25 +1349,25 @@ const RelayHostEnrollmentGroup = HttpApiGroup.make("hostEnrollment")
     HttpApiEndpoint.post("createHostRequest", "/v1/host-requests", {
       payload: RelayHostRequestProofRequest,
       success: RelayHostRequestHostView,
-      error: RelayHostRequestHostErrors,
+      error: RelayHostRequestErrors,
     }).annotate(OpenApi.Summary, "Ask to add this machine to an account"),
     HttpApiEndpoint.post("pollHostRequest", "/v1/host-requests/:requestId/poll", {
       params: RelayHostRequestParams,
       payload: RelayHostRequestProofRequest,
       success: RelayHostRequestHostView,
-      error: RelayHostRequestHostErrors,
+      error: RelayHostRequestErrors,
     }).annotate(OpenApi.Summary, "Check a host request"),
     HttpApiEndpoint.post("cancelHostRequest", "/v1/host-requests/:requestId/cancel", {
       params: RelayHostRequestParams,
       payload: RelayHostRequestProofRequest,
       success: RelayHostRequestHostView,
-      error: RelayHostRequestHostErrors,
+      error: RelayHostRequestErrors,
     }).annotate(OpenApi.Summary, "Cancel a host request"),
     HttpApiEndpoint.post("linkHostRequest", "/v1/host-requests/:requestId/link", {
       params: RelayHostRequestParams,
       payload: RelayHostRequestLinkRequest,
       success: RelayEnvironmentLinkResponse,
-      error: [...RelayEnvironmentLinkErrors, ...RelayHostRequestHostErrors],
+      error: [...RelayEnvironmentLinkErrors, ...RelayHostRequestErrors],
     }).annotate(OpenApi.Summary, "Link an approved machine to the approving account"),
   )
   .annotate(OpenApi.Description, "Host enrollment without an account credential on the host.");

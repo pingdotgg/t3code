@@ -68,6 +68,7 @@ import * as ApnsDeliveries from "./agentActivity/ApnsDeliveries.ts";
 import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
 import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "./environments/EnvironmentLinker.ts";
+import * as HostRequests from "./environments/HostRequests.ts";
 import * as EnvironmentPublishSignatures from "./environments/EnvironmentPublishSignatures.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./environments/ManagedEndpointReaper.ts";
@@ -111,6 +112,7 @@ const layerRelayApi = Layer.mergeAll(
   RelayHttpApi.layerTokenApi,
   RelayHttpApi.layerDpopClientApi,
   RelayHttpApi.layerServerApi,
+  RelayHttpApi.layerHostEnrollmentApi,
 );
 
 const CloudMintKeyPair = Alchemy.KeyPair("CloudMintKeyPair");
@@ -316,7 +318,14 @@ export const layer = Api.make(
       Layer.provideMerge(MobileRegistrations.layer),
       Layer.provideMerge(AgentActivityPublisher.layer),
       Layer.provideMerge(EnvironmentConnector.layer),
-      Layer.provideMerge(EnvironmentLinker.layer),
+      Layer.provideMerge(
+        HostRequests.layer.pipe(
+          Layer.provideMerge(EnvironmentLinker.layer),
+          Layer.provideMerge(
+            Layer.mergeAll(HostRequests.layerStore, HostRequests.layerClerkAccountAddresses),
+          ),
+        ),
+      ),
       Layer.provideMerge(
         Layer.mergeAll(
           EnvironmentPublishSignatures.layer,
@@ -530,6 +539,9 @@ export const layer = Api.make(
               DeliveryAttempts.DeliveryAttempts.pipe(
                 Effect.flatMap((attempts) => attempts.pruneExpired),
               ),
+            ),
+            Effect.andThen(
+              HostRequests.HostRequests.pipe(Effect.flatMap((requests) => requests.pruneExpired)),
             ),
             Effect.catchCause((cause) =>
               Cause.hasInterrupts(cause)

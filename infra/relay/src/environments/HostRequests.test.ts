@@ -1,0 +1,549 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync or sign.
+import * as NodeCrypto from "node:crypto";
+import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
+import { describe, expect, it } from "@effect/vitest";
+import { hostInviteDigest, hostKeyThumbprint } from "@t3tools/shared/hostRequest";
+import { decodeRelayJwt, RELAY_HOST_REQUEST_TYP } from "@t3tools/shared/relayJwt";
+import * as DateTime from "effect/DateTime";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
+import * as DpopProofs from "../auth/DpopProofs.ts";
+import * as RelayTokens from "../auth/RelayTokens.ts";
+import * as RelayConfiguration from "../Config.ts";
+import * as EnvironmentLinker from "./EnvironmentLinker.ts";
+import * as EnvironmentLinks from "./EnvironmentLinks.ts";
+import * as HostRequests from "./HostRequests.ts";
+
+const keyPair = () =>
+  NodeCrypto.generateKeyPairSync("ed25519", {
+    privateKeyEncoding: { format: "pem", type: "pkcs8" },
+    publicKeyEncoding: { format: "pem", type: "spki" },
+  });
+const relayKeys = keyPair();
+const hostKeys = keyPair();
+const attackerKeys = keyPair();
+const RELAY = "https://relay.example.test";
+const ENV = "env-host-1";
+
+const config = RelayConfiguration.RelayConfiguration.of({
+  relayIssuer: RELAY,
+  apns: {
+    environment: "sandbox",
+    teamId: "team-id",
+    keyId: "key-id",
+    privateKey: Redacted.make("private-key"),
+    bundleId: "com.t3tools.t3code.dev",
+  },
+  apnsDeliveryJobSigningSecret: Redacted.make("job-secret"),
+  clerkSecretKey: Redacted.make("clerk-secret"),
+  clerkPublishableKey: "pk_test_test",
+  clerkJwtAudience: "t3-code-relay",
+  cloudMintPrivateKey: Redacted.make(relayKeys.privateKey),
+  cloudMintPublicKey: relayKeys.publicKey,
+  managedEndpointBaseDomain: undefined,
+  managedEndpointNamespace: undefined,
+});
+
+function sign(payload: object, typ: string, privateKey: string): string {
+  const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ })).toString("base64url");
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const input = `${header}.${body}`;
+  return `${input}.${NodeCrypto.sign(null, Buffer.from(input), privateKey).toString("base64url")}`;
+}
+
+const claims = (keys: { publicKey: string }, environmentId = ENV) =>
+  Effect.map(DateTime.now, (now) => {
+    const iat = Math.floor(now.epochMilliseconds / 1_000);
+    return {
+      iss: `t3-env:${environmentId}`,
+      aud: RELAY,
+      sub: environmentId,
+      jti: NodeCrypto.randomUUID(),
+      iat,
+      exp: iat + 300,
+      environmentId,
+      environmentPublicKey: keys.publicKey,
+    };
+  });
+
+const createProof = (
+  options: {
+    readonly keys?: { publicKey: string; privateKey: string };
+    readonly address?: string;
+    readonly invite?: string | null;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const keys = options.keys ?? hostKeys;
+    return sign(
+      {
+        ...(yield* claims(keys)),
+        action: "create",
+        address: options.address ?? "Theo@Example.com",
+        inviteDigest: options.invite ? hostInviteDigest(options.invite) : null,
+        managedTunnelsEnabled: true,
+        reported: { hostName: "build-box", platform: "linux", arch: "x64", version: "1.0.0" },
+      },
+      RELAY_HOST_REQUEST_TYP,
+      keys.privateKey,
+    );
+  });
+
+const actionProof = (
+  requestId: string,
+  action: "poll" | "cancel",
+  keys: { publicKey: string; privateKey: string } = hostKeys,
+) =>
+  Effect.map(claims(keys), (base) =>
+    sign({ ...base, action, requestId }, RELAY_HOST_REQUEST_TYP, keys.privateKey),
+  );
+
+const linkProof = (challenge: string, keys = hostKeys) =>
+  Effect.map(claims(keys), (base) =>
+    sign(
+      {
+        ...base,
+        challenge,
+        descriptor: {
+          environmentId: ENV,
+          label: "build-box",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "1.0.0",
+          capabilities: { repositoryIdentity: true },
+        },
+        endpoint: {
+          httpBaseUrl: "http://127.0.0.1:3773",
+          wsBaseUrl: "ws://127.0.0.1:3773",
+          providerKind: "cloudflare_tunnel",
+        },
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+        scopes: ["agent_activity_notifications", "managed_tunnels"],
+      },
+      "t3-env-link+jwt",
+      keys.privateKey,
+    ),
+  );
+
+const OWNER = "user_owner";
+const STRANGER = "user_stranger";
+
+/** In-memory store with the same conditional-transition semantics as the SQL one. */
+function makeHarness() {
+  const rows = new Map<string, HostRequests.HostRequestRow>();
+  const spent = new Set<string>();
+  const activeLinks = new Map<string, string>();
+  const linkCalls: Array<{ userId: string; challengeUserId: string | null }> = [];
+
+  const store = HostRequests.HostRequestStore.of({
+    insert: (row) =>
+      Effect.sync(() => {
+        if (row.inviteDigest && [...rows.values()].some((r) => r.inviteDigest === row.inviteDigest))
+          return false;
+        rows.set(row.requestId, { ...row });
+        return true;
+      }),
+    get: (id) => Effect.sync(() => rows.get(id) ?? null),
+    findByInvite: (digest) =>
+      Effect.sync(() => [...rows.values()].find((r) => r.inviteDigest === digest) ?? null),
+    listActiveForKey: (input) =>
+      Effect.sync(() =>
+        [...rows.values()].filter(
+          (r) =>
+            r.environmentId === input.environmentId &&
+            r.hostKeyThumbprint === input.hostKeyThumbprint &&
+            (r.status === "pending" || r.status === "approved"),
+        ),
+      ),
+    countPendingForAddress: (input) =>
+      Effect.sync(
+        () =>
+          [...rows.values()].filter(
+            (r) =>
+              r.addressDigest === input.addressDigest &&
+              r.status === "pending" &&
+              r.expiresAt > input.now,
+          ).length,
+      ),
+    listForAddresses: (digests) =>
+      Effect.sync(() => [...rows.values()].filter((r) => digests.includes(r.addressDigest))),
+    transition: (input) =>
+      Effect.sync(() => {
+        const row = rows.get(input.requestId);
+        if (!row || !input.from.includes(row.status)) return null;
+        const next = { ...row, ...input.set, status: input.to };
+        rows.set(row.requestId, next);
+        return next;
+      }),
+    touch: (input) =>
+      Effect.sync(() => {
+        const row = rows.get(input.requestId);
+        if (row) rows.set(row.requestId, { ...row, lastSeenAt: input.lastSeenAt });
+      }),
+    deleteExpiredBefore: () => Effect.succeed(0),
+    deleteForApprover: () => Effect.void,
+  });
+
+  const layer = HostRequests.layer.pipe(
+    Layer.provideMerge(RelayTokens.layer.pipe(Layer.provide(CloudMintSigner.layer))),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(HostRequests.HostRequestStore, store),
+        Layer.succeed(HostRequests.AccountAddresses, {
+          verifiedDigests: (userId) =>
+            Effect.succeed(
+              userId === OWNER ? [HostRequests.hostRequestAddressDigest("theo@example.com")] : [],
+            ),
+        }),
+        RelayConfiguration.layer(config),
+        Layer.succeed(DpopProofs.DpopProofReplay, {
+          verifyAndConsume: () => Effect.die("unused"),
+          consume: (input) =>
+            Effect.sync(() => {
+              const key = `${input.thumbprint}:${input.jti}`;
+              if (spent.has(key)) return false;
+              spent.add(key);
+              return true;
+            }),
+          pruneExpired: Effect.void,
+        }),
+        Layer.mock(EnvironmentLinks.EnvironmentLinks, {
+          getForUser: (input) =>
+            Effect.succeed(
+              activeLinks.get(`${input.userId}:${input.environmentId}`) === undefined
+                ? null
+                : ({
+                    environmentPublicKey: activeLinks.get(
+                      `${input.userId}:${input.environmentId}`,
+                    )!,
+                  } as EnvironmentLinks.RelayLinkedEnvironmentRecord),
+            ),
+        }),
+      ),
+    ),
+    Layer.provideMerge(EffectNodeCrypto.layerSignature),
+    Layer.provideMerge(SecureRandom.layerWebCrypto),
+  );
+
+  // The real linker checks the challenge against the user it links for. This fake does the same.
+  const linkerLayer = Layer.effect(
+    EnvironmentLinker.EnvironmentLinker,
+    Effect.gen(function* () {
+      const tokens = yield* RelayTokens.RelayTokens;
+      return EnvironmentLinker.EnvironmentLinker.of({
+        link: (input) =>
+          Effect.gen(function* () {
+            const payload = (yield* decodeRelayJwt(input.request.proof).pipe(Effect.orDie)) as {
+              challenge: string;
+              environmentPublicKey: string;
+            };
+            const verified = yield* tokens.verifyLinkChallenge({
+              token: payload.challenge,
+              userId: input.userId,
+              request: input.request,
+            });
+            linkCalls.push({
+              userId: input.userId,
+              challengeUserId: verified ? input.userId : null,
+            });
+            activeLinks.set(`${input.userId}:${ENV}`, payload.environmentPublicKey);
+            return {
+              environmentId: ENV as never,
+              endpoint: {
+                httpBaseUrl: "https://managed.example.test/",
+                wsBaseUrl: "wss://managed.example.test/",
+                providerKind: "cloudflare_tunnel" as const,
+              },
+              endpointRuntime: null,
+              environmentCredential: "t3env_secret",
+            };
+          }),
+      });
+    }),
+  );
+
+  return {
+    rows,
+    activeLinks,
+    linkCalls,
+    layer: layer.pipe(
+      Layer.provide(
+        linkerLayer.pipe(
+          Layer.provide(RelayTokens.layer.pipe(Layer.provide(CloudMintSigner.layer))),
+          Layer.provide(RelayConfiguration.layer(config)),
+          Layer.provide(EffectNodeCrypto.layerSignature),
+        ),
+      ),
+    ),
+  };
+}
+
+const START = Date.parse("2026-12-01T12:00:00.000Z");
+const THUMBPRINT = hostKeyThumbprint(hostKeys.publicKey)!;
+
+const service = HostRequests.HostRequests;
+
+describe("HostRequests", () => {
+  it.effect("links after a delayed approval, as the approving account only", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const requests = yield* service;
+      const created = yield* requests.create({ proof: yield* createProof(), observed: null });
+      expect(created.status).toBe("pending");
+      expect(created.challenge).toBeNull();
+
+      // The host goes away for hours. Nothing about the request needs it.
+      yield* TestClock.adjust("6 hours");
+      const listed = yield* requests.list(OWNER);
+      expect(listed.map((r) => r.requestId)).toEqual([created.requestId]);
+      expect(listed[0]!.hostKeyThumbprint).toBe(THUMBPRINT);
+      expect(hostKeyThumbprint(listed[0]!.environmentPublicKey)).toBe(THUMBPRINT);
+
+      const approved = yield* requests.approve({
+        userId: OWNER,
+        requestId: created.requestId,
+        hostKeyThumbprint: THUMBPRINT,
+      });
+      expect(approved.status).toBe("approved");
+
+      const polled = yield* requests.poll({
+        requestId: created.requestId,
+        proof: yield* actionProof(created.requestId, "poll"),
+        observed: null,
+      });
+      expect(polled.status).toBe("approved");
+      const linked = yield* requests.link({
+        requestId: created.requestId,
+        proof: yield* linkProof(polled.challenge!),
+      });
+      expect(linked.cloudUserId).toBe(OWNER);
+      expect(harness.linkCalls).toEqual([{ userId: OWNER, challengeUserId: OWNER }]);
+      expect(harness.rows.get(created.requestId)!.status).toBe("linked");
+
+      // A host that crashed before saving its credential can link again while the link is active.
+      const again = yield* requests.poll({
+        requestId: created.requestId,
+        proof: yield* actionProof(created.requestId, "poll"),
+        observed: null,
+      });
+      expect(again.status).toBe("linked");
+      expect(again.challenge).not.toBeNull();
+
+      // After an unlink, the consumed request cannot be revived.
+      harness.activeLinks.clear();
+      const revoked = yield* requests.poll({
+        requestId: created.requestId,
+        proof: yield* actionProof(created.requestId, "poll"),
+        observed: null,
+      });
+      expect(revoked.challenge).toBeNull();
+      const relink = yield* Effect.flip(
+        requests.link({ requestId: created.requestId, proof: yield* linkProof(again.challenge!) }),
+      );
+      expect(relink._tag).toBe("HostRequestConflict");
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("hides requests from accounts that do not own the address", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const requests = yield* service;
+      const created = yield* requests.create({ proof: yield* createProof(), observed: null });
+      expect(yield* requests.list(STRANGER)).toEqual([]);
+      const get = yield* Effect.flip(
+        requests.get({ userId: STRANGER, requestId: created.requestId }),
+      );
+      expect(get._tag).toBe("HostRequestNotFound");
+      const approve = yield* Effect.flip(
+        requests.approve({
+          userId: STRANGER,
+          requestId: created.requestId,
+          hostKeyThumbprint: THUMBPRINT,
+        }),
+      );
+      expect(approve._tag).toBe("HostRequestNotFound");
+      const missing = yield* Effect.flip(
+        requests.get({ userId: OWNER, requestId: "hr_doesnotexist0000" }),
+      );
+      expect(missing._tag).toBe("HostRequestNotFound");
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("refuses key substitution and proof replay", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const requests = yield* service;
+      const created = yield* requests.create({ proof: yield* createProof(), observed: null });
+
+      const wrongKey = yield* Effect.flip(
+        requests.approve({
+          userId: OWNER,
+          requestId: created.requestId,
+          hostKeyThumbprint: hostKeyThumbprint(attackerKeys.publicKey)!,
+        }),
+      );
+      expect(wrongKey).toMatchObject({ _tag: "HostRequestInvalid", reason: "key_mismatch" });
+
+      const forgedPoll = yield* Effect.flip(
+        requests.poll({
+          requestId: created.requestId,
+          proof: yield* actionProof(created.requestId, "poll", attackerKeys),
+          observed: null,
+        }),
+      );
+      expect(forgedPoll).toMatchObject({ _tag: "HostRequestInvalid", reason: "invalid_proof" });
+
+      const proof = yield* actionProof(created.requestId, "poll");
+      yield* requests.poll({ requestId: created.requestId, proof, observed: null });
+      const replayed = yield* Effect.flip(
+        requests.poll({ requestId: created.requestId, proof, observed: null }),
+      );
+      expect(replayed).toMatchObject({ _tag: "HostRequestInvalid", reason: "invalid_proof" });
+
+      yield* requests.approve({
+        userId: OWNER,
+        requestId: created.requestId,
+        hostKeyThumbprint: THUMBPRINT,
+      });
+      const polled = yield* requests.poll({
+        requestId: created.requestId,
+        proof: yield* actionProof(created.requestId, "poll"),
+        observed: null,
+      });
+      const swapped = yield* Effect.flip(
+        requests.link({
+          requestId: created.requestId,
+          proof: yield* linkProof(polled.challenge!, attackerKeys),
+        }),
+      );
+      expect(swapped).toMatchObject({ _tag: "HostRequestInvalid", reason: "key_mismatch" });
+      expect(harness.linkCalls).toEqual([]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("keeps retries idempotent and binds an invite to the first key", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const requests = yield* service;
+      const invite = "t3inv_" + "a".repeat(43);
+      const first = yield* requests.create({
+        proof: yield* createProof({ invite }),
+        observed: null,
+      });
+      const retry = yield* requests.create({
+        proof: yield* createProof({ invite }),
+        observed: null,
+      });
+      expect(retry.requestId).toBe(first.requestId);
+      const stolen = yield* Effect.flip(
+        requests.create({
+          proof: yield* createProof({ invite, keys: attackerKeys }),
+          observed: null,
+        }),
+      );
+      expect(stolen).toMatchObject({ _tag: "HostRequestInvalid", reason: "invite_used" });
+
+      // A changed address replaces the old request rather than leaving two.
+      const changed = yield* requests.create({
+        proof: yield* createProof({ address: "other@example.com" }),
+        observed: null,
+      });
+      expect(changed.requestId).not.toBe(first.requestId);
+      expect(harness.rows.get(first.requestId)!.status).toBe("superseded");
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("ends with cancel and expiry, and neither can be revived", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const requests = yield* service;
+      const cancelled = yield* requests.create({ proof: yield* createProof(), observed: null });
+      const view = yield* requests.cancel({
+        requestId: cancelled.requestId,
+        proof: yield* actionProof(cancelled.requestId, "cancel"),
+      });
+      expect(view.status).toBe("cancelled");
+      const late = yield* Effect.flip(
+        requests.approve({
+          userId: OWNER,
+          requestId: cancelled.requestId,
+          hostKeyThumbprint: THUMBPRINT,
+        }),
+      );
+      expect(late).toMatchObject({ _tag: "HostRequestConflict", status: "cancelled" });
+
+      const expiring = yield* requests.create({ proof: yield* createProof(), observed: null });
+      expect(expiring.requestId).not.toBe(cancelled.requestId);
+      yield* TestClock.adjust("8 days");
+      const listed = yield* requests.list(OWNER);
+      expect(listed.find((r) => r.requestId === expiring.requestId)!.status).toBe("expired");
+      const tooLate = yield* Effect.flip(
+        requests.approve({
+          userId: OWNER,
+          requestId: expiring.requestId,
+          hostKeyThumbprint: THUMBPRINT,
+        }),
+      );
+      expect(tooLate).toMatchObject({ _tag: "HostRequestConflict", status: "expired" });
+      expect(harness.rows.get(expiring.requestId)!.status).toBe("expired");
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("lets exactly one of two concurrent approvals win, and a reject takes it back", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const requests = yield* service;
+      const created = yield* requests.create({ proof: yield* createProof(), observed: null });
+      const approve = Effect.result(
+        requests.approve({
+          userId: OWNER,
+          requestId: created.requestId,
+          hostKeyThumbprint: THUMBPRINT,
+        }),
+      );
+      const results = yield* Effect.all([approve, approve], { concurrency: "unbounded" });
+      expect(results.filter((result) => result._tag === "Success")).toHaveLength(1);
+      expect(results.find((result) => result._tag === "Failure")).toMatchObject({
+        failure: { _tag: "HostRequestConflict", status: "approved" },
+      });
+
+      yield* requests.reject({ userId: OWNER, requestId: created.requestId });
+      const polled = yield* requests.poll({
+        requestId: created.requestId,
+        proof: yield* actionProof(created.requestId, "poll"),
+        observed: null,
+      });
+      expect(polled).toMatchObject({ status: "rejected", challenge: null });
+      expect(harness.linkCalls).toEqual([]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("limits pending requests per address", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(START);
+      const requests = yield* service;
+      for (let index = 0; index < 10; index += 1) {
+        yield* requests.create({
+          proof: yield* createProof({ keys: keyPair() }),
+          observed: null,
+        });
+      }
+      const limited = yield* Effect.flip(
+        requests.create({ proof: yield* createProof(), observed: null }),
+      );
+      expect(limited._tag).toBe("HostRequestRateLimited");
+      expect(harness.rows.size).toBe(10);
+    }).pipe(Effect.provide(harness.layer));
+  });
+});

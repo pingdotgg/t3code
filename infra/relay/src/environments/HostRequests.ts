@@ -1,0 +1,741 @@
+import { createClerkClient } from "@clerk/backend";
+import {
+  type RelayEnvironmentLinkResponse,
+  type RelayHostRequest,
+  RelayHostRequestActionProofPayload,
+  RelayHostRequestCreateProofPayload,
+  type RelayHostRequestHostView,
+  type RelayHostRequestInvalidReason,
+  type RelayHostRequestObserved,
+  type RelayHostRequestReported,
+  type RelayHostRequestStatus,
+  RelayEnvironmentLinkProofPayload,
+} from "@t3tools/contracts/relay";
+import { sha256 } from "@noble/hashes/sha2";
+import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
+import {
+  decodeRelayJwt,
+  normalizeRelayIssuer,
+  RELAY_HOST_REQUEST_TYP,
+  verifyRelayJwt,
+} from "@t3tools/shared/relayJwt";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import * as Context from "effect/Context";
+import * as Signature from "effect/crypto/Signature";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+
+import * as DpopProofs from "../auth/DpopProofs.ts";
+import * as RelayTokens from "../auth/RelayTokens.ts";
+import * as RelayConfiguration from "../Config.ts";
+import * as RelayDb from "../db.ts";
+import { relayHostRequests } from "../persistence/schema.ts";
+import * as EnvironmentLinker from "./EnvironmentLinker.ts";
+import * as EnvironmentLinks from "./EnvironmentLinks.ts";
+
+/** Pending requests and unclaimed approvals expire after this; proofs stay at five minutes. */
+const REQUEST_LIFETIME = { days: 7 } as const;
+/** Rows stay readable as "expired" this long after expiry, then the cron deletes them. */
+const RETENTION_AFTER_EXPIRY = { days: 7 } as const;
+const MAX_PENDING_PER_ADDRESS = 10;
+const ACTIVE: ReadonlyArray<RelayHostRequestStatus> = ["pending", "approved"];
+
+const encoder = new TextEncoder();
+const digest = (value: string) => Base64Url.encode(sha256(encoder.encode(value)));
+
+/** The relay never stores an address, only this digest of its normalized form. */
+export const hostRequestAddressDigest = (address: string) =>
+  digest(`t3-host-request-address-v1:${address.trim().toLowerCase()}`);
+
+const ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
+const INVITE_DIGEST_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+
+export type HostRequestRow = typeof relayHostRequests.$inferSelect;
+
+export class HostRequestInvalid extends Schema.TaggedError<HostRequestInvalid>()(
+  "HostRequestInvalid",
+  { reason: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {
+  get invalidReason(): RelayHostRequestInvalidReason {
+    return this.reason as RelayHostRequestInvalidReason;
+  }
+}
+
+export class HostRequestNotFound extends Schema.TaggedError<HostRequestNotFound>()(
+  "HostRequestNotFound",
+  {},
+) {}
+
+export class HostRequestConflict extends Schema.TaggedError<HostRequestConflict>()(
+  "HostRequestConflict",
+  { status: Schema.String },
+) {
+  get currentStatus(): RelayHostRequestStatus {
+    return this.status as RelayHostRequestStatus;
+  }
+}
+
+export class HostRequestRateLimited extends Schema.TaggedError<HostRequestRateLimited>()(
+  "HostRequestRateLimited",
+  {},
+) {}
+
+export class HostRequestPersistenceError extends Schema.TaggedError<HostRequestPersistenceError>()(
+  "HostRequestPersistenceError",
+  { operation: Schema.String, cause: Schema.Defect() },
+) {}
+
+export class HostRequestDirectoryError extends Schema.TaggedError<HostRequestDirectoryError>()(
+  "HostRequestDirectoryError",
+  { cause: Schema.Defect() },
+) {}
+
+const invalid = (reason: RelayHostRequestInvalidReason, cause?: unknown) =>
+  new HostRequestInvalid({ reason, ...(cause === undefined ? {} : { cause }) });
+
+/** Storage. State changes are conditional on the current status so concurrent decisions cannot both win. */
+export class HostRequestStore extends Context.Service<
+  HostRequestStore,
+  {
+    /** `false` when another request already holds the invite digest. */
+    readonly insert: (row: HostRequestRow) => Effect.Effect<boolean, HostRequestPersistenceError>;
+    readonly get: (
+      requestId: string,
+    ) => Effect.Effect<HostRequestRow | null, HostRequestPersistenceError>;
+    readonly findByInvite: (
+      inviteDigest: string,
+    ) => Effect.Effect<HostRequestRow | null, HostRequestPersistenceError>;
+    readonly listActiveForKey: (input: {
+      readonly environmentId: string;
+      readonly hostKeyThumbprint: string;
+    }) => Effect.Effect<ReadonlyArray<HostRequestRow>, HostRequestPersistenceError>;
+    readonly countPendingForAddress: (input: {
+      readonly addressDigest: string;
+      readonly now: string;
+    }) => Effect.Effect<number, HostRequestPersistenceError>;
+    readonly listForAddresses: (
+      addressDigests: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<HostRequestRow>, HostRequestPersistenceError>;
+    /** Moves a row out of one of `from`. `null` when it was not in any of them. */
+    readonly transition: (input: {
+      readonly requestId: string;
+      readonly from: ReadonlyArray<RelayHostRequestStatus>;
+      readonly to: RelayHostRequestStatus;
+      readonly set?: Partial<Pick<HostRequestRow, "approverUserId" | "decidedAt" | "expiresAt">>;
+    }) => Effect.Effect<HostRequestRow | null, HostRequestPersistenceError>;
+    readonly touch: (input: {
+      readonly requestId: string;
+      readonly lastSeenAt: string;
+      readonly observed: RelayHostRequestObserved | null;
+    }) => Effect.Effect<void, HostRequestPersistenceError>;
+    readonly deleteExpiredBefore: (
+      cutoff: string,
+    ) => Effect.Effect<number, HostRequestPersistenceError>;
+    readonly deleteForApprover: (
+      userId: string,
+    ) => Effect.Effect<void, HostRequestPersistenceError>;
+  }
+>()("t3code-relay/environments/HostRequests/HostRequestStore") {}
+
+const persistence =
+  (operation: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(Effect.mapError((cause) => new HostRequestPersistenceError({ operation, cause })));
+
+export const layerStore = Layer.effect(
+  HostRequestStore,
+  Effect.gen(function* () {
+    const db = yield* RelayDb.RelayDb;
+    const t = relayHostRequests;
+    return HostRequestStore.of({
+      insert: Effect.fn("HostRequestStore.insert")(function* (row) {
+        return yield* db
+          .insert(t)
+          .values(row)
+          .onConflictDoNothing()
+          .returning({ requestId: t.requestId })
+          .pipe(
+            Effect.map((rows) => rows.length > 0),
+            persistence("insert"),
+          );
+      }),
+      get: Effect.fn("HostRequestStore.get")(function* (requestId) {
+        return yield* db
+          .select()
+          .from(t)
+          .where(eq(t.requestId, requestId))
+          .limit(1)
+          .pipe(
+            Effect.map((rows) => rows[0] ?? null),
+            persistence("get"),
+          );
+      }),
+      findByInvite: Effect.fn("HostRequestStore.findByInvite")(function* (inviteDigest) {
+        return yield* db
+          .select()
+          .from(t)
+          .where(eq(t.inviteDigest, inviteDigest))
+          .limit(1)
+          .pipe(
+            Effect.map((rows) => rows[0] ?? null),
+            persistence("find-by-invite"),
+          );
+      }),
+      listActiveForKey: Effect.fn("HostRequestStore.listActiveForKey")(function* (input) {
+        return yield* db
+          .select()
+          .from(t)
+          .where(
+            and(
+              eq(t.environmentId, input.environmentId),
+              eq(t.hostKeyThumbprint, input.hostKeyThumbprint),
+              inArray(t.status, [...ACTIVE]),
+            ),
+          )
+          .pipe(persistence("list-active-for-key"));
+      }),
+      countPendingForAddress: Effect.fn("HostRequestStore.countPendingForAddress")(
+        function* (input) {
+          return yield* db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(t)
+            .where(
+              and(
+                eq(t.addressDigest, input.addressDigest),
+                eq(t.status, "pending"),
+                sql`${t.expiresAt} > ${input.now}`,
+              ),
+            )
+            .pipe(
+              Effect.map((rows) => rows[0]?.count ?? 0),
+              persistence("count-pending"),
+            );
+        },
+      ),
+      listForAddresses: Effect.fn("HostRequestStore.listForAddresses")(function* (addressDigests) {
+        return yield* addressDigests.length === 0
+          ? Effect.succeed([])
+          : db
+              .select()
+              .from(t)
+              .where(inArray(t.addressDigest, [...addressDigests]))
+              .orderBy(sql`${t.createdAt} desc`)
+              .limit(100)
+              .pipe(persistence("list-for-addresses"));
+      }),
+      transition: Effect.fn("HostRequestStore.transition")(function* (input) {
+        return yield* db
+          .update(t)
+          .set({ ...input.set, status: input.to })
+          .where(and(eq(t.requestId, input.requestId), inArray(t.status, [...input.from])))
+          .returning()
+          .pipe(
+            Effect.map((rows) => rows[0] ?? null),
+            persistence("transition"),
+          );
+      }),
+      touch: Effect.fn("HostRequestStore.touch")(function* (input) {
+        return yield* db
+          .update(t)
+          .set({
+            lastSeenAt: input.lastSeenAt,
+            ...(input.observed ? { observedJson: input.observed } : {}),
+          })
+          .where(eq(t.requestId, input.requestId))
+          .pipe(Effect.asVoid, persistence("touch"));
+      }),
+      deleteExpiredBefore: Effect.fn("HostRequestStore.deleteExpiredBefore")(function* (cutoff) {
+        return yield* db
+          .delete(t)
+          .where(lt(t.expiresAt, cutoff))
+          .returning({ requestId: t.requestId })
+          .pipe(
+            Effect.map((rows) => rows.length),
+            persistence("delete-expired"),
+          );
+      }),
+      deleteForApprover: Effect.fn("HostRequestStore.deleteForApprover")(function* (userId) {
+        return yield* db
+          .delete(t)
+          .where(eq(t.approverUserId, userId))
+          .pipe(Effect.asVoid, persistence("delete-for-approver"));
+      }),
+    });
+  }),
+);
+
+/** The caller's Clerk-verified addresses, as digests. */
+export class AccountAddresses extends Context.Service<
+  AccountAddresses,
+  {
+    readonly verifiedDigests: (
+      userId: string,
+    ) => Effect.Effect<ReadonlyArray<string>, HostRequestDirectoryError>;
+  }
+>()("t3code-relay/environments/HostRequests/AccountAddresses") {}
+
+export const layerClerkAccountAddresses = Layer.effect(
+  AccountAddresses,
+  Effect.gen(function* () {
+    const config = yield* RelayConfiguration.RelayConfiguration;
+    return AccountAddresses.of({
+      verifiedDigests: Effect.fn("AccountAddresses.verifiedDigests")(function* (userId) {
+        return yield* Effect.tryPromise({
+          try: async () => {
+            const client = createClerkClient({
+              secretKey: Redacted.value(config.clerkSecretKey),
+              publishableKey: config.clerkPublishableKey,
+            });
+            const user = await client.users.getUser(userId);
+            return user.emailAddresses
+              .filter((address) => address.verification?.status === "verified")
+              .map((address) => hostRequestAddressDigest(address.emailAddress));
+          },
+          catch: (cause) => new HostRequestDirectoryError({ cause }),
+        });
+      }),
+    });
+  }),
+);
+
+export function toClientRecord(row: HostRequestRow, now: string): RelayHostRequest {
+  return {
+    requestId: row.requestId,
+    status: effectiveStatus(row, now),
+    environmentId: row.environmentId as RelayHostRequest["environmentId"],
+    environmentPublicKey: row.environmentPublicKey,
+    hostKeyThumbprint: row.hostKeyThumbprint,
+    managedTunnelsEnabled: row.managedTunnelsEnabled,
+    reported: row.reportedJson,
+    observed: row.observedJson ?? null,
+    inviteDigest: row.inviteDigest ?? null,
+    createdAt: row.createdAt,
+    lastSeenAt: row.lastSeenAt,
+    expiresAt: row.expiresAt,
+    decidedAt: row.decidedAt ?? null,
+  };
+}
+
+/** Expiry is applied on read, so no request can be acted on after its time even before the cron runs. */
+function effectiveStatus(row: HostRequestRow, now: string): RelayHostRequestStatus {
+  return ACTIVE.includes(row.status) && row.expiresAt <= now ? "expired" : row.status;
+}
+
+export type HostRequestError =
+  | HostRequestInvalid
+  | HostRequestNotFound
+  | HostRequestConflict
+  | HostRequestRateLimited
+  | HostRequestPersistenceError
+  | DpopProofs.DpopProofReplayPersistenceError;
+
+export class HostRequests extends Context.Service<
+  HostRequests,
+  {
+    readonly create: (input: {
+      readonly proof: string;
+      readonly observed: RelayHostRequestObserved | null;
+    }) => Effect.Effect<RelayHostRequestHostView, HostRequestError>;
+    readonly poll: (input: {
+      readonly requestId: string;
+      readonly proof: string;
+      readonly observed: RelayHostRequestObserved | null;
+    }) => Effect.Effect<RelayHostRequestHostView, HostRequestError>;
+    readonly cancel: (input: {
+      readonly requestId: string;
+      readonly proof: string;
+    }) => Effect.Effect<RelayHostRequestHostView, HostRequestError>;
+    /** Links through the ordinary linker, as the approving account, with the stored capabilities. */
+    readonly link: (input: {
+      readonly requestId: string;
+      readonly proof: string;
+    }) => Effect.Effect<
+      Omit<RelayEnvironmentLinkResponse, "relayIssuer" | "cloudMintPublicKey" | "ok">,
+      | HostRequestError
+      | EnvironmentLinker.EnvironmentLinkError
+      | EnvironmentLinks.EnvironmentLinkLookupPersistenceError
+    >;
+    readonly list: (
+      userId: string,
+    ) => Effect.Effect<
+      ReadonlyArray<RelayHostRequest>,
+      HostRequestError | HostRequestDirectoryError
+    >;
+    readonly get: (input: {
+      readonly userId: string;
+      readonly requestId: string;
+    }) => Effect.Effect<RelayHostRequest, HostRequestError | HostRequestDirectoryError>;
+    readonly approve: (input: {
+      readonly userId: string;
+      readonly requestId: string;
+      readonly hostKeyThumbprint: string;
+    }) => Effect.Effect<RelayHostRequest, HostRequestError | HostRequestDirectoryError>;
+    readonly reject: (input: {
+      readonly userId: string;
+      readonly requestId: string;
+    }) => Effect.Effect<RelayHostRequest, HostRequestError | HostRequestDirectoryError>;
+    readonly pruneExpired: Effect.Effect<number, HostRequestPersistenceError>;
+  }
+>()("t3code-relay/environments/HostRequests") {}
+
+const decodeCreatePayload = Schema.decodeUnknownEffect(RelayHostRequestCreateProofPayload);
+const decodeLinkPayload = Schema.decodeUnknownEffect(RelayEnvironmentLinkProofPayload);
+
+const make = Effect.gen(function* () {
+  const store = yield* HostRequestStore;
+  const addresses = yield* AccountAddresses;
+  const proofReplay = yield* DpopProofs.DpopProofReplay;
+  const relayTokens = yield* RelayTokens.RelayTokens;
+  const linker = yield* EnvironmentLinker.EnvironmentLinker;
+  const links = yield* EnvironmentLinks.EnvironmentLinks;
+  const config = yield* RelayConfiguration.RelayConfiguration;
+  const signature = yield* Signature.Signature;
+  const random = yield* SecureRandom.SecureRandom;
+  const audience = normalizeRelayIssuer(config.relayIssuer);
+
+  const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+  /** Verifies a host proof against `publicKey` and spends its `jti` once. */
+  const verifyHostProof = Effect.fnUntraced(function* <
+    A extends { jti: string; iat: number; exp: number; sub: string; environmentId: string },
+  >(schema: Schema.ConstraintDecoder<A>, token: string, publicKey: string, environmentId: string) {
+    const verified = yield* verifyRelayJwt(schema, {
+      publicKey,
+      token,
+      typ: RELAY_HOST_REQUEST_TYP,
+      issuer: `t3-env:${environmentId}`,
+      audience,
+    }).pipe(
+      Effect.provideService(Signature.Signature, signature),
+      Effect.mapError((cause) => invalid("invalid_proof", cause)),
+    );
+    if (verified.sub !== environmentId || verified.environmentId !== environmentId) {
+      return yield* invalid("invalid_proof");
+    }
+    const consumed = yield* proofReplay.consume({
+      thumbprint: `host-request:${publicKey}`,
+      jti: verified.jti,
+      iat: verified.iat,
+      expiresAt: DateTime.makeUnsafe(verified.exp * 1_000),
+    });
+    if (!consumed) return yield* invalid("invalid_proof");
+    return verified;
+  });
+
+  const hostView = (row: HostRequestRow, now: string, challenge: string | null = null) =>
+    ({
+      requestId: row.requestId,
+      status: effectiveStatus(row, now),
+      expiresAt: row.expiresAt,
+      challenge,
+    }) satisfies RelayHostRequestHostView;
+
+  const expireIfDue = Effect.fnUntraced(function* (row: HostRequestRow, now: string) {
+    if (effectiveStatus(row, now) !== "expired" || row.status === "expired") return row;
+    return (
+      (yield* store.transition({ requestId: row.requestId, from: ACTIVE, to: "expired" })) ?? row
+    );
+  });
+
+  /** A linked request may hand out another challenge only while its link is still active. */
+  const canRelink = Effect.fnUntraced(function* (row: HostRequestRow, now: string) {
+    if (row.status !== "linked" || row.approverUserId === null || row.expiresAt <= now) {
+      return false;
+    }
+    const link = yield* links
+      .getForUser({ userId: row.approverUserId, environmentId: row.environmentId })
+      .pipe(Effect.orElseSucceed(() => null));
+    return link !== null && hostKeyThumbprint(link.environmentPublicKey) === row.hostKeyThumbprint;
+  });
+
+  const issueChallenge = Effect.fnUntraced(function* (row: HostRequestRow) {
+    const now = yield* DateTime.now;
+    const issuedAtEpochSeconds = Math.floor(now.epochMilliseconds / 1_000);
+    return yield* relayTokens
+      .issueLinkChallenge({
+        userId: row.approverUserId!,
+        request: {
+          notificationsEnabled: true,
+          liveActivitiesEnabled: true,
+          managedTunnelsEnabled: row.managedTunnelsEnabled,
+        },
+        jti: yield* random.uuidV4(),
+        issuedAtEpochSeconds,
+        expiresAtEpochSeconds: issuedAtEpochSeconds + 5 * 60,
+      })
+      .pipe(Effect.orDie);
+  });
+
+  /** Rows addressed to one of the caller's verified addresses. Everything else is not found. */
+  const getOwned = Effect.fnUntraced(function* (userId: string, requestId: string) {
+    const row = yield* store.get(requestId);
+    if (row === null) return yield* new HostRequestNotFound({});
+    const owned = yield* addresses.verifiedDigests(userId);
+    if (!owned.includes(row.addressDigest)) return yield* new HostRequestNotFound({});
+    return row;
+  });
+
+  const create: HostRequests["Service"]["create"] = Effect.fn("relay.host_requests.create")(
+    function* (input) {
+      const unverified = yield* decodeRelayJwt(input.proof).pipe(
+        Effect.flatMap(decodeCreatePayload),
+        Effect.mapError((cause) => invalid("invalid_proof", cause)),
+      );
+      const payload = yield* verifyHostProof(
+        RelayHostRequestCreateProofPayload,
+        input.proof,
+        unverified.environmentPublicKey,
+        unverified.environmentId,
+      );
+      if (!ADDRESS_PATTERN.test(payload.address)) return yield* invalid("invalid_address");
+      if (payload.inviteDigest !== null && !INVITE_DIGEST_PATTERN.test(payload.inviteDigest)) {
+        return yield* invalid("invalid_proof");
+      }
+      const thumbprint = hostKeyThumbprint(payload.environmentPublicKey);
+      if (thumbprint === null) return yield* invalid("invalid_proof");
+      const addressDigest = hostRequestAddressDigest(payload.address);
+      const now = yield* nowIso;
+      yield* Effect.annotateCurrentSpan({ "relay.environment_id": payload.environmentId });
+
+      const sameRequest = (row: HostRequestRow) =>
+        row.environmentId === payload.environmentId &&
+        row.hostKeyThumbprint === thumbprint &&
+        row.addressDigest === addressDigest &&
+        row.inviteDigest === payload.inviteDigest &&
+        row.managedTunnelsEnabled === payload.managedTunnelsEnabled;
+
+      // An invite belongs to the first key that used it. Its own retries are idempotent.
+      const resolveInvite = Effect.fnUntraced(function* (row: HostRequestRow) {
+        if (row.hostKeyThumbprint !== thumbprint || row.environmentId !== payload.environmentId) {
+          return yield* invalid("invite_used");
+        }
+        const current = yield* expireIfDue(row, now);
+        if (!sameRequest(current) || !ACTIVE.includes(current.status)) {
+          return yield* new HostRequestConflict({ status: effectiveStatus(current, now) });
+        }
+        yield* store.touch({ requestId: row.requestId, lastSeenAt: now, observed: input.observed });
+        return hostView(current, now);
+      });
+
+      if (payload.inviteDigest !== null) {
+        const existing = yield* store.findByInvite(payload.inviteDigest);
+        if (existing !== null) return yield* resolveInvite(existing);
+      }
+
+      // One active request per key: a retry returns it, a changed request replaces it.
+      for (const row of yield* store.listActiveForKey({
+        environmentId: payload.environmentId,
+        hostKeyThumbprint: thumbprint,
+      })) {
+        const current = yield* expireIfDue(row, now);
+        if (sameRequest(current) && ACTIVE.includes(current.status)) {
+          yield* store.touch({
+            requestId: row.requestId,
+            lastSeenAt: now,
+            observed: input.observed,
+          });
+          return hostView(current, now);
+        }
+        yield* store.transition({ requestId: row.requestId, from: ACTIVE, to: "superseded" });
+      }
+
+      const pending = yield* store.countPendingForAddress({ addressDigest, now });
+      if (pending >= MAX_PENDING_PER_ADDRESS) return yield* new HostRequestRateLimited({});
+
+      const createdAt = yield* DateTime.now;
+      const row: HostRequestRow = {
+        requestId: `hr_${Base64Url.encode(yield* random.randomBytes(16))}`,
+        environmentId: payload.environmentId,
+        environmentPublicKey: payload.environmentPublicKey,
+        hostKeyThumbprint: thumbprint,
+        addressDigest,
+        inviteDigest: payload.inviteDigest,
+        managedTunnelsEnabled: payload.managedTunnelsEnabled,
+        reportedJson: payload.reported satisfies RelayHostRequestReported,
+        observedJson: input.observed,
+        status: "pending",
+        approverUserId: null,
+        createdAt: now,
+        lastSeenAt: now,
+        expiresAt: DateTime.formatIso(DateTime.add(createdAt, REQUEST_LIFETIME)),
+        decidedAt: null,
+      };
+      if (yield* store.insert(row)) return hostView(row, now);
+      // Lost a race for the same invite.
+      const winner =
+        payload.inviteDigest === null ? null : yield* store.findByInvite(payload.inviteDigest);
+      if (winner === null)
+        return yield* new HostRequestPersistenceError({ operation: "insert", cause: "conflict" });
+      return yield* resolveInvite(winner);
+    },
+  );
+
+  /** Loads a request and checks a poll or cancel proof against the key it was created with. */
+  const authorizeHostAction = Effect.fnUntraced(function* (
+    requestId: string,
+    proof: string,
+    action: "poll" | "cancel",
+  ) {
+    const row = yield* store.get(requestId);
+    if (row === null) return yield* new HostRequestNotFound({});
+    const payload = yield* verifyHostProof(
+      RelayHostRequestActionProofPayload,
+      proof,
+      row.environmentPublicKey,
+      row.environmentId,
+    );
+    if (payload.action !== action || payload.requestId !== requestId) {
+      return yield* invalid("invalid_proof");
+    }
+    return row;
+  });
+
+  const poll: HostRequests["Service"]["poll"] = Effect.fn("relay.host_requests.poll")(
+    function* (input) {
+      const found = yield* authorizeHostAction(input.requestId, input.proof, "poll");
+      const now = yield* nowIso;
+      yield* store.touch({ requestId: found.requestId, lastSeenAt: now, observed: input.observed });
+      const row = yield* expireIfDue(found, now);
+      const challenge =
+        row.status === "approved" || (yield* canRelink(row, now))
+          ? yield* issueChallenge(row)
+          : null;
+      return hostView(row, now, challenge);
+    },
+  );
+
+  const cancel: HostRequests["Service"]["cancel"] = Effect.fn("relay.host_requests.cancel")(
+    function* (input) {
+      const found = yield* authorizeHostAction(input.requestId, input.proof, "cancel");
+      const now = yield* nowIso;
+      const cancelled = yield* store.transition({
+        requestId: found.requestId,
+        from: ACTIVE,
+        to: "cancelled",
+        set: { decidedAt: now },
+      });
+      return hostView(cancelled ?? found, now);
+    },
+  );
+
+  const link: HostRequests["Service"]["link"] = Effect.fn("relay.host_requests.link")(
+    function* (input) {
+      const found = yield* store.get(input.requestId);
+      if (found === null) return yield* new HostRequestNotFound({});
+      const now = yield* nowIso;
+      const row = yield* expireIfDue(found, now);
+      if (row.status !== "approved" && !(yield* canRelink(row, now))) {
+        return yield* new HostRequestConflict({ status: effectiveStatus(row, now) });
+      }
+      // The linker verifies the signature and the approver-bound challenge. This pins the key.
+      const claimed = yield* decodeRelayJwt(input.proof).pipe(
+        Effect.flatMap(decodeLinkPayload),
+        Effect.mapError((cause) => invalid("invalid_proof", cause)),
+      );
+      if (
+        claimed.environmentId !== row.environmentId ||
+        hostKeyThumbprint(claimed.environmentPublicKey) !== row.hostKeyThumbprint
+      ) {
+        return yield* invalid("key_mismatch");
+      }
+      const userId = row.approverUserId!;
+      const result = yield* linker.link({
+        userId,
+        request: {
+          proof: input.proof,
+          notificationsEnabled: true,
+          liveActivitiesEnabled: true,
+          managedTunnelsEnabled: row.managedTunnelsEnabled,
+        },
+      });
+      yield* store.transition({ requestId: row.requestId, from: ["approved"], to: "linked" });
+      return {
+        cloudUserId: userId,
+        environmentId: result.environmentId,
+        endpoint: result.endpoint,
+        endpointRuntime: result.endpointRuntime,
+        environmentCredential: result.environmentCredential,
+      };
+    },
+  );
+
+  const list: HostRequests["Service"]["list"] = Effect.fn("relay.host_requests.list")(
+    function* (userId) {
+      const now = yield* nowIso;
+      const rows = yield* store.listForAddresses(yield* addresses.verifiedDigests(userId));
+      return rows.map((row) => toClientRecord(row, now));
+    },
+  );
+
+  const get: HostRequests["Service"]["get"] = Effect.fn("relay.host_requests.get")(
+    function* (input) {
+      const now = yield* nowIso;
+      return toClientRecord(yield* getOwned(input.userId, input.requestId), now);
+    },
+  );
+
+  const approve: HostRequests["Service"]["approve"] = Effect.fn("relay.host_requests.approve")(
+    function* (input) {
+      const owned = yield* getOwned(input.userId, input.requestId);
+      const now = yield* DateTime.now;
+      const nowText = DateTime.formatIso(now);
+      const row = yield* expireIfDue(owned, nowText);
+      if (row.hostKeyThumbprint !== input.hostKeyThumbprint) {
+        return yield* invalid("key_mismatch");
+      }
+      // An approval gets a full lifetime of its own, so a host that is offline for a while still links.
+      const extended = DateTime.formatIso(DateTime.add(now, REQUEST_LIFETIME));
+      const approved = yield* store.transition({
+        requestId: row.requestId,
+        from: ["pending"],
+        to: "approved",
+        set: {
+          approverUserId: input.userId,
+          decidedAt: nowText,
+          expiresAt: extended > row.expiresAt ? extended : row.expiresAt,
+        },
+      });
+      if (approved === null) {
+        const current = (yield* store.get(row.requestId)) ?? row;
+        return yield* new HostRequestConflict({ status: effectiveStatus(current, nowText) });
+      }
+      return toClientRecord(approved, nowText);
+    },
+  );
+
+  const reject: HostRequests["Service"]["reject"] = Effect.fn("relay.host_requests.reject")(
+    function* (input) {
+      const owned = yield* getOwned(input.userId, input.requestId);
+      const now = yield* nowIso;
+      const row = yield* expireIfDue(owned, now);
+      // Rejecting an approval that has not linked yet takes it back.
+      const rejected = yield* store.transition({
+        requestId: row.requestId,
+        from: ACTIVE,
+        to: "rejected",
+        set: { decidedAt: now },
+      });
+      if (rejected === null) {
+        const current = (yield* store.get(row.requestId)) ?? row;
+        return yield* new HostRequestConflict({ status: effectiveStatus(current, now) });
+      }
+      return toClientRecord(rejected, now);
+    },
+  );
+
+  const pruneExpired = DateTime.now.pipe(
+    Effect.flatMap((now) =>
+      store.deleteExpiredBefore(DateTime.formatIso(DateTime.subtract(now, RETENTION_AFTER_EXPIRY))),
+    ),
+    Effect.withSpan("relay.host_requests.prune_expired"),
+  );
+
+  return HostRequests.of({ create, poll, cancel, link, list, get, approve, reject, pruneExpired });
+});
+
+export const layer = Layer.effect(HostRequests, make);
