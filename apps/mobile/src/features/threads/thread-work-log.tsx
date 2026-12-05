@@ -331,7 +331,7 @@ export function ShimmeringWorkContent(props: {
         toolIcon={props.toolIcon}
         onTextLayout={(event) => setTextWidth(event.nativeEvent.lines[0]?.width ?? 0)}
       />
-      {!reducedMotion && appIsActive && screenIsFocused && contentWidth > 0 ? (
+      {animate && !reducedMotion && appIsActive && screenIsFocused && contentWidth > 0 ? (
         <NativeAnimated.View
           pointerEvents="none"
           accessible={false}
@@ -535,9 +535,11 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
   const reasoningGroup = props.activities.every(
     (row) => row.projectedItem.item.type === "reasoning",
   );
+  const useGroupList =
+    props.activities[0]?.groupedToolDetail === true && props.activities.length > 1;
   return (
     <WorkLogBlock continues={props.continuesWorkLog}>
-      {props.activities[0]?.groupedToolDetail ? (
+      {useGroupList ? (
         <ThreadWorkGroupList
           activities={props.activities}
           edgeFadeColor={props.edgeFadeColor}
@@ -559,6 +561,13 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
               : renderRow
           }
         />
+      ) : props.activities[0]?.groupedToolDetail && reasoningGroup ? (
+        <View className="ml-7 py-0.5">
+          {props.renderReasoning(
+            props.activities[0].workEntry.detail ?? "",
+            props.activities[0].lifecycleStatus === "inProgress",
+          )}
+        </View>
       ) : (
         <WorkLogRows>{props.activities.map(renderRow)}</WorkLogRows>
       )}
@@ -1414,11 +1423,18 @@ export function ThreadWorkGroupToggle(props: {
                 icon={props.toolIcon}
                 fallback={icon}
                 fallbackColor={props.iconSubtleColor}
+                fallbackColorClassName={props.hasFailure ? "accent-danger-foreground" : undefined}
                 themeAppearance={props.themeAppearance}
               />
             </WorkLogIconSlot>
             <View className="min-w-0 flex-1">
-              <Text numberOfLines={1} className="text-sm text-foreground-muted">
+              <Text
+                numberOfLines={1}
+                className={cn(
+                  "text-sm",
+                  props.hasFailure ? "text-danger-foreground" : "text-foreground-muted",
+                )}
+              >
                 {props.summary}
               </Text>
               {props.currentOperation ? (
@@ -1439,6 +1455,20 @@ export function ThreadWorkGroupToggle(props: {
                 )
               ) : null}
             </View>
+            {props.hasFailure && props.toolIcon !== undefined ? (
+              <View
+                className="h-4 w-4 items-center justify-center"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+              >
+                <SymbolView
+                  name="xmark"
+                  size={11}
+                  tintColorClassName="accent-danger-foreground"
+                  type="monochrome"
+                />
+              </View>
+            ) : null}
             <ThreadDisclosureChevron
               expanded={props.expanded}
               collapsedDirection="down"
@@ -1502,10 +1532,17 @@ function ToolActivityIconView(props: {
   readonly icon?: ToolActivityIcon;
   readonly fallback: WorkContentIcon;
   readonly fallbackColor: ColorValue;
+  readonly fallbackColorClassName?: string | undefined;
   readonly themeAppearance: "light" | "dark";
 }) {
   if (!props.icon) {
-    return <WorkLogIcon icon={props.fallback} color={props.fallbackColor} />;
+    return (
+      <WorkLogIcon
+        icon={props.fallback}
+        color={props.fallbackColor}
+        {...(props.fallbackColorClassName ? { colorClassName: props.fallbackColorClassName } : {})}
+      />
+    );
   }
   if (props.icon._tag === "website") {
     const source = toolActivityFaviconUrl(props.icon, props.themeAppearance, 32);
@@ -1515,10 +1552,15 @@ function ToolActivityIconView(props: {
         source={source}
         fallback={props.fallback}
         color={props.fallbackColor}
+        colorClassName={props.fallbackColorClassName}
         themeAppearance={props.themeAppearance}
       />
     ) : (
-      <WorkLogIcon icon={props.fallback} color={props.fallbackColor} />
+      <WorkLogIcon
+        icon={props.fallback}
+        color={props.fallbackColor}
+        {...(props.fallbackColorClassName ? { colorClassName: props.fallbackColorClassName } : {})}
+      />
     );
   }
   if (props.icon._tag === "themed-logo") {
@@ -1532,6 +1574,7 @@ function ToolActivityIconView(props: {
         source={source}
         fallback={props.fallback}
         color={props.fallbackColor}
+        colorClassName={props.fallbackColorClassName}
         themeAppearance={props.themeAppearance}
       />
     );
@@ -1542,6 +1585,7 @@ function ToolActivityIconView(props: {
       app={props.icon.app}
       fallback={props.fallback}
       color={props.fallbackColor}
+      colorClassName={props.fallbackColorClassName}
       themeAppearance={props.themeAppearance}
     />
   );
@@ -1552,6 +1596,7 @@ function NativeAppToolActivityIcon(props: {
   readonly app: Extract<ToolActivityIcon, { readonly _tag: "native-app" }>["app"];
   readonly fallback: WorkContentIcon;
   readonly color: ColorValue;
+  readonly colorClassName?: string | undefined;
   readonly themeAppearance: "light" | "dark";
 }) {
   const source = useAssetUrl(props.environmentId, {
@@ -1564,10 +1609,15 @@ function NativeAppToolActivityIcon(props: {
       source={source}
       fallback={props.fallback}
       color={props.color}
+      colorClassName={props.colorClassName}
       themeAppearance={props.themeAppearance}
     />
   ) : (
-    <WorkLogIcon icon={props.fallback} color={props.color} />
+    <WorkLogIcon
+      icon={props.fallback}
+      color={props.color}
+      {...(props.colorClassName ? { colorClassName: props.colorClassName } : {})}
+    />
   );
 }
 
@@ -1575,13 +1625,20 @@ function ToolActivityImage(props: {
   readonly source: string;
   readonly fallback: WorkContentIcon;
   readonly color: ColorValue;
+  readonly colorClassName?: string | undefined;
   readonly themeAppearance: "light" | "dark";
 }) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   return (
     <View className="h-4 w-4 items-center justify-center overflow-hidden rounded-[3px] bg-screen">
-      {!loaded || failed ? <WorkLogIcon icon={props.fallback} color={props.color} /> : null}
+      {!loaded || failed ? (
+        <WorkLogIcon
+          icon={props.fallback}
+          color={props.color}
+          {...(props.colorClassName ? { colorClassName: props.colorClassName } : {})}
+        />
+      ) : null}
       {!failed ? (
         <View
           style={[

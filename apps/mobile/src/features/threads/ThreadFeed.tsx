@@ -1958,7 +1958,13 @@ function RunFoldRow({
     else onToggle(entry.runId);
   };
 
-  if (entry.workingSince === undefined && !entry.failed && !anchorsKey && entry.activitySummary) {
+  if (
+    entry.workingSince === undefined &&
+    !entry.failed &&
+    !entry.interrupted &&
+    !anchorsKey &&
+    entry.activitySummary
+  ) {
     return (
       <View className="min-w-0 flex-1">
         <ThreadWorkGroupToggle
@@ -1970,7 +1976,7 @@ function RunFoldRow({
           summary={entry.activitySummary.label}
           summaryKind={entry.activitySummary.kind}
           themeAppearance={themeAppearance}
-          hasFailure={false}
+          hasFailure={entry.activitySummary.hasFailure}
           shimmer={false}
           onToggle={toggle}
         />
@@ -4227,7 +4233,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     switch (entry.type) {
       case "run-fold":
         if (entry.expanded && entry.deferredWorkItemIds?.length) return undefined;
-        if (entry.workingSince === undefined && !entry.failed && entry.activitySummary) {
+        if (
+          entry.workingSince === undefined &&
+          !entry.failed &&
+          !entry.interrupted &&
+          !entry.deferredWorkItemIds?.length &&
+          entry.activitySummary
+        ) {
           return undefined;
         }
         return resolveThreadFeedFixedItemSize(entry.type);

@@ -413,4 +413,49 @@ describe("per-turn file changes", () => {
     expect(next.get(runId)).toBe(before.get(runId));
     expect(next.get(newerRunId)?.count).toBe(1);
   });
+
+  it("short-circuits checkpoint recomputation when streaming yields identical file_change items", () => {
+    const summarize = createThreadTurnChangesCache();
+    let checkpointReadCount = 0;
+    const rawCheckpoint = checkpoint(1, { count: 2, additions: 5, deletions: 1 });
+    const trackedCheckpoint = Object.defineProperty({ ...rawCheckpoint }, "filesTotal", {
+      enumerable: true,
+      get() {
+        checkpointReadCount += 1;
+        return rawCheckpoint.filesTotal;
+      },
+    });
+    const checkpoints = [trackedCheckpoint];
+    const checkpointScopes = [rootCheckpointScope];
+    const secondRunId = RunId.make("run-2");
+    const observed = fileChange("edit-1", "src/a.ts", 1, { runId: secondRunId });
+
+    const initial = summarize({
+      projection: { checkpoints, checkpointScopes },
+      workspaceRoot: "/workspace",
+      observedItems: [observed],
+    });
+    const readsAfterInitial = checkpointReadCount;
+    expect(readsAfterInitial).toBeGreaterThan(0);
+
+    // Simulates a new feed array on every streaming token with identical file_change references.
+    const streamed = summarize({
+      projection: { checkpoints, checkpointScopes },
+      workspaceRoot: "/workspace",
+      observedItems: [observed],
+    });
+    expect(streamed).toBe(initial);
+    expect(checkpointReadCount).toBe(readsAfterInitial);
+
+    // Adding a new file_change reuses cached checkpoints without rescanning them.
+    const nextObserved = fileChange("edit-2", "src/b.ts", 2, { runId: secondRunId });
+    const afterEdit = summarize({
+      projection: { checkpoints, checkpointScopes },
+      workspaceRoot: "/workspace",
+      observedItems: [observed, nextObserved],
+    });
+    expect(checkpointReadCount).toBe(readsAfterInitial);
+    expect(afterEdit.get(runId)).toBe(initial.get(runId));
+    expect(afterEdit.get(secondRunId)?.count).toBe(2);
+  });
 });

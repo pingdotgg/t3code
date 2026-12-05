@@ -95,6 +95,20 @@ export interface ModelPresetRailHandle {
   readonly cancel: () => void;
 }
 
+/** Positions the Android portal from the host top to the composer bottom so touches above a collapsed composer stay inside parent bounds. */
+export function resolveAndroidPresetRailBounds(frame: {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}) {
+  return {
+    left: frame.x,
+    width: frame.width,
+    height: Math.max(0, frame.y + frame.height),
+  };
+}
+
 export function ModelPresetRail(props: {
   readonly registerActions: (actions: ModelPresetRailHandle | null) => void;
   readonly activeModel: ModelPresetDisplay;

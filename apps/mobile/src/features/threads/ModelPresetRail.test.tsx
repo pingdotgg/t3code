@@ -2,7 +2,11 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { dispatchHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
-import { ModelPresetRail, type ModelPresetRailHandle } from "./ModelPresetRail";
+import {
+  ModelPresetRail,
+  resolveAndroidPresetRailBounds,
+  type ModelPresetRailHandle,
+} from "./ModelPresetRail";
 
 type GestureEvent = { x: number; canceled: boolean };
 type GestureHandlers = {
@@ -237,5 +241,18 @@ describe("ModelPresetRail", () => {
     act(() => screen.confirm());
     expect(screen.onApply).not.toHaveBeenCalled();
     expect(screen.onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("computes Android portal bounds from the host top to the collapsed composer bottom", () => {
+    expect(resolveAndroidPresetRailBounds({ x: 12, y: 640, width: 388, height: 48 })).toEqual({
+      left: 12,
+      width: 388,
+      height: 688,
+    });
+    expect(resolveAndroidPresetRailBounds({ x: 0, y: -10, width: 320, height: 4 })).toEqual({
+      left: 0,
+      width: 320,
+      height: 0,
+    });
   });
 });

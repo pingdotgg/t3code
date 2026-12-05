@@ -15,6 +15,7 @@ import {
 } from "../../lib/modelPresets";
 import {
   ModelPresetRail,
+  resolveAndroidPresetRailBounds,
   type ModelPresetChoice,
   type ModelPresetRailHandle,
 } from "./ModelPresetRail";
@@ -47,7 +48,7 @@ import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/n
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { Keyboard, Platform, Pressable, View } from "react-native";
+import { Keyboard, Platform, Pressable, View, type ViewInstance } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -135,6 +136,7 @@ import {
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
+import { useComposerPopoverHost } from "./ComposerPopoverHost";
 import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
@@ -299,6 +301,80 @@ function readComposerUsageLimits(config: T3ServerConfig | null, selection: Model
     config?.usageLimitSources ?? [],
     Date.now(),
     selection.model,
+  );
+}
+
+function AndroidModelPresetRailPortal(props: { readonly children: ReactNode }) {
+  const host = useComposerPopoverHost();
+  const anchorRef = useRef<ViewInstance>(null);
+  const [frame, setFrame] = useState<{
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  } | null>(null);
+  const setHostContent = host?.setContent;
+
+  const measure = () => {
+    const hostView = host?.hostRef.current;
+    if (!hostView) return;
+    anchorRef.current?.measureLayout(hostView, (x, y, width, height) => {
+      setFrame((current) =>
+        current?.x === x && current.y === y && current.width === width && current.height === height
+          ? current
+          : { x, y, width, height },
+      );
+    });
+  };
+  const measureAnchor = useEffectEvent(measure);
+
+  const hostLayoutVersion = host?.layoutVersion;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-measures the composer anchor when the popover host resizes
+  useEffect(() => {
+    if (hostLayoutVersion === undefined) return;
+    measureAnchor();
+  }, [hostLayoutVersion]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- portals the preset rail into the full-height host so Android does not clip touches above a collapsed composer
+  useEffect(() => {
+    measureAnchor();
+    setHostContent?.(
+      frame === null ? null : (
+        <View
+          pointerEvents="box-none"
+          className="absolute top-0 z-20 justify-end"
+          style={resolveAndroidPresetRailBounds(frame)}
+        >
+          {props.children}
+        </View>
+      ),
+    );
+  }, [frame, props.children, setHostContent]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the portaled preset rail when the switcher closes
+  useEffect(
+    () => () => {
+      setHostContent?.(null);
+    },
+    [setHostContent],
+  );
+
+  if (host === null) {
+    return (
+      <View pointerEvents="box-none" className="absolute inset-x-0 bottom-0 z-20">
+        {props.children}
+      </View>
+    );
+  }
+
+  return (
+    <View
+      ref={anchorRef}
+      collapsable={false}
+      pointerEvents="none"
+      className="absolute inset-0"
+      onLayout={measure}
+    />
   );
 }
 
@@ -905,27 +981,63 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       />
     ) : null;
 
+  const modelPresetRail = showPresetRail ? (
+    <ModelPresetRail
+      key={composerDraftKey}
+      registerActions={props.registerModelPresetRailActions}
+      activeModel={{
+        label:
+          currentModelOption?.shortName ?? currentModelOption?.label ?? currentModelSelection.model,
+        effort: currentModelOption
+          ? describeModelPresetEffort(
+              currentModelOption,
+              currentModelSelection,
+              props.reportedModelSelection,
+            )
+          : "",
+        model: currentModelSelection.model,
+        driver: currentModelOption?.providerDriver ?? selectedProviderStatus?.driver,
+        iconUrl: currentModelOption?.providerIconUrl ?? selectedProviderStatus?.iconUrl,
+        accentColor:
+          modelFamilyAccent(
+            currentModelSelection.model,
+            currentModelOption?.providerDriver ?? selectedProviderStatus?.driver,
+          ) ?? currentModelOption?.providerBadge?.accentColor,
+      }}
+      currentPresetId={currentPresetId}
+      stops={stops}
+      onApply={applyModelPreset}
+      onDismiss={() => props.onModelSwitcherOpenChange(false)}
+    />
+  ) : null;
+
   return (
     <Animated.View
+      pointerEvents={showPresetRail ? "box-none" : "auto"}
       onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
       className="px-[12px]"
       style={{
         paddingTop: 6,
         paddingBottom: (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER,
         backgroundColor:
-          Platform.OS === "android" ? themeColorWithAlpha(composerPanel, 1) : undefined,
+          Platform.OS === "android"
+            ? showPresetRail
+              ? "transparent"
+              : themeColorWithAlpha(composerPanel, 1)
+            : undefined,
       }}
     >
       {/* Use a plain View: Reanimated Animated.View drops experimental_backgroundImage on Android. */}
       <View
         className={
-          Platform.OS === "android"
+          Platform.OS === "android" || showPresetRail
             ? "hidden"
             : "absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90"
         }
         pointerEvents="none"
       />
       <Animated.View
+        pointerEvents={showPresetRail ? "box-none" : "auto"}
         className="relative w-full self-center"
         style={{ maxWidth: props.contentMaxWidth }}
       >
@@ -1397,40 +1509,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             onPress={props.onConfirmModelSwitcher}
           />
         ) : null}
-        {/* Always mounted so the rail can play its exit animation. */}
-        <View pointerEvents="box-none" className="absolute inset-x-0 bottom-0 z-20">
-          {showPresetRail ? (
-            <ModelPresetRail
-              key={composerDraftKey}
-              registerActions={props.registerModelPresetRailActions}
-              activeModel={{
-                label:
-                  currentModelOption?.shortName ??
-                  currentModelOption?.label ??
-                  currentModelSelection.model,
-                effort: currentModelOption
-                  ? describeModelPresetEffort(
-                      currentModelOption,
-                      currentModelSelection,
-                      props.reportedModelSelection,
-                    )
-                  : "",
-                model: currentModelSelection.model,
-                driver: currentModelOption?.providerDriver ?? selectedProviderStatus?.driver,
-                iconUrl: currentModelOption?.providerIconUrl ?? selectedProviderStatus?.iconUrl,
-                accentColor:
-                  modelFamilyAccent(
-                    currentModelSelection.model,
-                    currentModelOption?.providerDriver ?? selectedProviderStatus?.driver,
-                  ) ?? currentModelOption?.providerBadge?.accentColor,
-              }}
-              currentPresetId={currentPresetId}
-              stops={stops}
-              onApply={applyModelPreset}
-              onDismiss={() => props.onModelSwitcherOpenChange(false)}
-            />
-          ) : null}
-        </View>
+        {Platform.OS === "android" ? (
+          showPresetRail ? (
+            <AndroidModelPresetRailPortal>{modelPresetRail}</AndroidModelPresetRailPortal>
+          ) : null
+        ) : (
+          /* Always mounted so the rail can play its exit animation. */
+          <View pointerEvents="box-none" className="absolute inset-x-0 bottom-0 z-20">
+            {modelPresetRail}
+          </View>
+        )}
       </Animated.View>
 
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />

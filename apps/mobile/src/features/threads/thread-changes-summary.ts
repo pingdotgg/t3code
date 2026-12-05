@@ -131,7 +131,7 @@ export type ThreadTurnChangeSummary = {
   readonly groups: ReadonlyArray<ThreadTurnChangeGroup>;
 };
 
-type ObservedFileChange = Extract<OrchestrationV2TurnItem, { readonly type: "file_change" }>;
+export type ObservedFileChange = Extract<OrchestrationV2TurnItem, { readonly type: "file_change" }>;
 type ObservedScope = { readonly id: string; readonly name: string; readonly cwd: string };
 
 function observedPath(value: string, workspaceRoot: string | null): string | null {
@@ -176,12 +176,17 @@ function observedPathKey(path: string, scope: ObservedScope): string {
   return isWindowsAbsolutePath(scope.cwd) ? path.toLowerCase() : path;
 }
 
-export function deriveThreadTurnChangeSummaries(input: {
-  readonly projection: CheckpointProjection | null;
-  readonly observedItems: ReadonlyArray<ObservedFileChange>;
-  readonly workspaceRoot: string | null;
-}): ReadonlyMap<RunId, ThreadTurnChangeSummary> {
-  const { projection, observedItems, workspaceRoot } = input;
+type CheckpointTurnChangesState = {
+  readonly summaries: ReadonlyMap<RunId, ThreadTurnChangeSummary>;
+  readonly recordedRuns: ReadonlySet<RunId>;
+  readonly capturedGroupsByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
+  readonly orderedScopes: ReadonlyArray<ObservedScope>;
+};
+
+function deriveCheckpointTurnChanges(
+  projection: CheckpointProjection | null,
+  workspaceRoot: string | null,
+): CheckpointTurnChangesState {
   const summaries = new Map<RunId, ThreadTurnChangeSummary>();
   const recordedRuns = new Set<RunId>();
   const processedRuns = new Set<RunId>();
@@ -269,6 +274,17 @@ export function deriveThreadTurnChangeSummaries(input: {
   }
   orderedScopes.sort((left, right) => right.cwd.length - left.cwd.length);
 
+  return { summaries, recordedRuns, capturedGroupsByRun, orderedScopes };
+}
+
+function mergeObservedFileChanges(
+  state: CheckpointTurnChangesState,
+  observedItems: ReadonlyArray<ObservedFileChange>,
+  workspaceRoot: string | null,
+): ReadonlyMap<RunId, ThreadTurnChangeSummary> {
+  if (observedItems.length === 0) return state.summaries;
+
+  const { recordedRuns, capturedGroupsByRun, orderedScopes } = state;
   const observedByRun = new Map<
     RunId,
     Map<string, { name: string; files: Map<string, ThreadTurnChangeFile> }>
@@ -313,6 +329,9 @@ export function deriveThreadTurnChangeSummaries(input: {
     if (groups !== undefined) observedByRun.set(item.runId, groups);
   }
 
+  if (observedByRun.size === 0) return state.summaries;
+
+  const summaries = new Map(state.summaries);
   for (const [runId, observedGroups] of observedByRun) {
     const recorded = summaries.get(runId);
     const groups = recorded?.groups.slice() ?? [];
@@ -343,6 +362,30 @@ export function deriveThreadTurnChangeSummaries(input: {
   return summaries;
 }
 
+export function deriveThreadTurnChangeSummaries(input: {
+  readonly projection: CheckpointProjection | null;
+  readonly observedItems: ReadonlyArray<ObservedFileChange>;
+  readonly workspaceRoot: string | null;
+}): ReadonlyMap<RunId, ThreadTurnChangeSummary> {
+  return mergeObservedFileChanges(
+    deriveCheckpointTurnChanges(input.projection, input.workspaceRoot),
+    input.observedItems,
+    input.workspaceRoot,
+  );
+}
+
+function sameObservedItems(
+  left: ReadonlyArray<ObservedFileChange>,
+  right: ReadonlyArray<ObservedFileChange>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
 function turnChangeSummaryEqual(left: ThreadTurnChangeSummary, right: ThreadTurnChangeSummary) {
   return (
     left.sectionId === right.sectionId &&
@@ -367,9 +410,41 @@ function turnChangeSummaryEqual(left: ThreadTurnChangeSummary, right: ThreadTurn
 }
 
 export function createThreadTurnChangesCache() {
+  let initialized = false;
   let previous: ReadonlyMap<RunId, ThreadTurnChangeSummary> = new Map();
+  let lastCheckpoints: CheckpointProjection["checkpoints"] | undefined;
+  let lastCheckpointScopes: CheckpointProjection["checkpointScopes"] | undefined;
+  let lastWorkspaceRoot: string | null = null;
+  let lastObservedItems: ReadonlyArray<ObservedFileChange> = [];
+  let checkpointState: CheckpointTurnChangesState | null = null;
   return (input: Parameters<typeof deriveThreadTurnChangeSummaries>[0]) => {
-    const next = deriveThreadTurnChangeSummaries(input);
+    const checkpoints = input.projection?.checkpoints;
+    const checkpointScopes = input.projection?.checkpointScopes;
+    const checkpointInputsSame =
+      checkpointState !== null &&
+      checkpoints === lastCheckpoints &&
+      checkpointScopes === lastCheckpointScopes &&
+      input.workspaceRoot === lastWorkspaceRoot;
+    if (
+      initialized &&
+      checkpointInputsSame &&
+      sameObservedItems(lastObservedItems, input.observedItems)
+    ) {
+      return previous;
+    }
+    if (!checkpointInputsSame) {
+      checkpointState = deriveCheckpointTurnChanges(input.projection, input.workspaceRoot);
+      lastCheckpoints = checkpoints;
+      lastCheckpointScopes = checkpointScopes;
+      lastWorkspaceRoot = input.workspaceRoot;
+    }
+    lastObservedItems = input.observedItems;
+    initialized = true;
+    const next = mergeObservedFileChanges(
+      checkpointState!,
+      input.observedItems,
+      input.workspaceRoot,
+    );
     let same = previous.size === next.size;
     const stable = new Map<RunId, ThreadTurnChangeSummary>();
     for (const [runId, summary] of next) {

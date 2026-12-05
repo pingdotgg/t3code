@@ -251,11 +251,13 @@ type ThreadFeedEntryContent =
         readonly label: string;
         readonly kind: ToolGroupSummaryKind;
         readonly count: number;
+        readonly hasFailure: boolean;
       };
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       readonly currentOperation?: string;
       readonly canExpand?: boolean;
       readonly failed?: boolean;
+      readonly interrupted?: boolean;
       readonly activityRunId?: RunId | null;
       readonly workingSince?: string;
       readonly id: string;
@@ -1207,6 +1209,7 @@ interface ActivityBlock {
   readonly entries: ThreadFeedActivityGroup[];
   readonly followsSteer: boolean;
   endedAt: string | null;
+  interrupted: boolean;
 }
 
 function activityBlocks(
@@ -1239,7 +1242,18 @@ function activityBlocks(
       entry.type !== "activity-group" ||
       staysOutOfFold(entry, activeRunId, latestCompactionByRun.get(entry.runId) === entry)
     ) {
-      if (current !== null) current.endedAt = entry.createdAt;
+      if (current !== null) {
+        current.endedAt = entry.createdAt;
+        if (
+          entry.type === "activity-group" &&
+          (entry.runId === null || current.runId === null || entry.runId === current.runId) &&
+          entry.activities.some(
+            ({ projectedItem }) => projectedItem.item.type === "run_interrupt_result",
+          )
+        ) {
+          current.interrupted = true;
+        }
+      }
       current = null;
       boundary = entry;
       if (entry.type === "message" && entry.message.role === "user") {
@@ -1293,6 +1307,7 @@ function activityBlocks(
         startedAt,
         entries: [],
         endedAt: null,
+        interrupted: false,
         followsSteer:
           boundary?.type === "message" && isSteerMessage(boundary.message) && priorBlock === null,
       };
@@ -1302,6 +1317,18 @@ function activityBlocks(
     current.entries.push(entry);
   }
   return blocks;
+}
+
+function isInterruptedActivityBlock(
+  block: ActivityBlock,
+  latestRun: ThreadFeedLatestRun | null,
+): boolean {
+  return (
+    block.interrupted ||
+    (block.endedAt === null &&
+      latestRun?.runId === block.runId &&
+      (latestRun.status === "interrupted" || latestRun.status === "cancelled"))
+  );
 }
 
 function settledActivityLabel(
@@ -1324,12 +1351,7 @@ function settledActivityLabel(
       : maxIsoTimestamp(lastTimestamp, runCompletedAt ?? null);
   const elapsed = end === null ? null : computeElapsedMs(block.startedAt, end);
   const duration = elapsed !== null && elapsed >= 1000 ? formatDuration(elapsed, resolve) : null;
-  const interrupted =
-    activities.some(({ projectedItem }) => projectedItem.item.type === "run_interrupt_result") ||
-    (block.endedAt === null &&
-      latestRun?.runId === block.runId &&
-      (latestRun.status === "interrupted" || latestRun.status === "cancelled"));
-  if (interrupted) {
+  if (isInterruptedActivityBlock(block, latestRun)) {
     return duration
       ? resolve(msg("You stopped after {duration}", { duration }))
       : resolve(msg("You stopped this response"));
@@ -1803,6 +1825,7 @@ export function deriveThreadFeedPresentation(
           projectedItem.item.deferredWork ? [String(projectedItem.sourceItemId)] : [],
         );
         const failed = block === failedBlock;
+        const interrupted = !live && !failed && isInterruptedActivityBlock(block, latestRun);
         const label = failed
           ? resolve(msg("Failed", { $context: "thread status" }))
           : live
@@ -1820,6 +1843,7 @@ export function deriveThreadFeedPresentation(
           ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
           ...(live ? { workingSince: block.startedAt } : {}),
           ...(failed ? { failed } : {}),
+          ...(interrupted ? { interrupted } : {}),
           ...(currentOperation ? { currentOperation } : {}),
         };
         const cached = runFoldRowsCache.get(entry);
@@ -1830,11 +1854,13 @@ export function deriveThreadFeedPresentation(
           cached.label === label &&
           cached.expanded === expanded &&
           cached.failed === nextRow.failed &&
+          cached.interrupted === nextRow.interrupted &&
           cached.workingSince === nextRow.workingSince &&
           cached.currentOperation === nextRow.currentOperation &&
           cached.activitySummary?.label === activitySummary?.label &&
           cached.activitySummary?.kind === activitySummary?.kind &&
           cached.activitySummary?.count === activitySummary?.count &&
+          cached.activitySummary?.hasFailure === activitySummary?.hasFailure &&
           cached.deferredWorkItemIds?.join("|") === nextRow.deferredWorkItemIds?.join("|")
         ) {
           result.push(cached);
@@ -2457,10 +2483,15 @@ function summarizeActivityBlock(
   if (exploration.length > 0) clauses.push(explorationSummary(exploration, false, resolve));
   if (other.length > 0) clauses.push(summarizeToolGroup(other, resolve).summary);
   if (ranTests) clauses.push(resolve(msg("Ran tests")));
+  const hasFailure = operations.some(
+    (activity) =>
+      activity.status === "failure" || workEntryDisplayIndicatesToolFailure(activity.workEntry),
+  );
   return {
     label: clauses.join(" · "),
     kind: exploration.length > 0 ? ("read" as const) : toolGroupSummaryKind(other),
     count: operations.length,
+    hasFailure,
   };
 }
 

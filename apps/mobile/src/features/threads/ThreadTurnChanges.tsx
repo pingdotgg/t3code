@@ -19,6 +19,7 @@ import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { setReviewSelectedSectionId } from "../review/reviewState";
 import {
   createThreadTurnChangesCache,
+  type ObservedFileChange,
   type ThreadTurnChangeSummary,
 } from "./thread-changes-summary";
 
@@ -33,25 +34,29 @@ export function useThreadTurnChanges(
   const [summarize] = useState(() => createThreadTurnChangesCache());
   const checkpoints = thread?.projection.checkpoints;
   const checkpointScopes = thread?.projection.checkpointScopes;
-  return useMemo(
-    () =>
-      summarize({
-        projection: checkpoints && checkpointScopes ? { checkpoints, checkpointScopes } : null,
-        observedItems: feed.flatMap((entry) =>
-          entry.type === "activity-group"
-            ? entry.activities.flatMap(({ projectedItem: { item, sourceThreadId, visibility } }) =>
-                item.type === "file_change" &&
-                visibility === "local" &&
-                sourceThreadId === threadRef?.threadId
-                  ? [item]
-                  : [],
-              )
-            : [],
-        ),
-        workspaceRoot,
-      }),
-    [checkpoints, checkpointScopes, feed, summarize, threadRef?.threadId, workspaceRoot],
-  );
+  const threadId = threadRef?.threadId;
+  return useMemo(() => {
+    const observedItems: ObservedFileChange[] = [];
+    if (threadId !== undefined) {
+      for (const entry of feed) {
+        if (entry.type !== "activity-group") continue;
+        for (const { projectedItem } of entry.activities) {
+          if (
+            projectedItem.item.type === "file_change" &&
+            projectedItem.visibility === "local" &&
+            projectedItem.sourceThreadId === threadId
+          ) {
+            observedItems.push(projectedItem.item);
+          }
+        }
+      }
+    }
+    return summarize({
+      projection: checkpoints && checkpointScopes ? { checkpoints, checkpointScopes } : null,
+      observedItems,
+      workspaceRoot,
+    });
+  }, [checkpoints, checkpointScopes, feed, summarize, threadId, workspaceRoot]);
 }
 
 export function ThreadTurnChanges(props: {

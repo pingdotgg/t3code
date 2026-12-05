@@ -2868,3 +2868,97 @@ it("marks a terminal failed run when only its failed command explains the outcom
   expect(rows("completed").find((row) => row.type === "run-fold")).not.toHaveProperty("failed");
   expect(rows("failed").some((row) => row.type === "activity-group")).toBe(false);
 });
+
+it("marks interrupted run-fold labels when closed by a run_interrupt_result or stopped latestRun", () => {
+  const startedAt = "2026-06-20T00:00:01.000Z";
+  const commandAt = "2026-06-20T00:00:05.000Z";
+  const interruptAt = "2026-06-20T00:00:06.000Z";
+  const interruptItem: OrchestrationV2TurnItem = {
+    ...base("interrupt-result", interruptAt, 2),
+    type: "run_interrupt_result",
+    status: "interrupted",
+    message: "Stopped by user",
+  };
+  const withInterruptResult = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(startedAt), 0),
+      projected(command(commandAt), 1),
+      projected(interruptItem, 2),
+    ]),
+    { runId, status: "interrupted", startedAt, completedAt: interruptAt },
+    new Set(),
+  );
+  const foldWithResult = withInterruptResult.find((row) => row.type === "run-fold");
+  expect(foldWithResult).toMatchObject({
+    type: "run-fold",
+    interrupted: true,
+    label: "You stopped after 4s",
+  });
+
+  const withoutDuration = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(startedAt), 0),
+      projected(command(startedAt), 1),
+      projected(
+        {
+          ...base("interrupt-result", startedAt, 2),
+          type: "run_interrupt_result",
+          status: "interrupted",
+          message: "Stopped by user",
+        },
+        2,
+      ),
+    ]),
+    { runId, status: "interrupted", startedAt, completedAt: startedAt },
+    new Set(),
+  );
+  expect(withoutDuration.find((row) => row.type === "run-fold")).toMatchObject({
+    type: "run-fold",
+    interrupted: true,
+    label: "You stopped this response",
+  });
+
+  const cancelledLatestRun = deriveThreadFeedPresentation(
+    buildThreadFeed([projected(userMessage(startedAt), 0), projected(command(commandAt), 1)]),
+    { runId, status: "cancelled", startedAt, completedAt: commandAt },
+    new Set(),
+  );
+  expect(cancelledLatestRun.find((row) => row.type === "run-fold")).toMatchObject({
+    type: "run-fold",
+    interrupted: true,
+    label: "You stopped after 4s",
+  });
+});
+
+it("propagates tool failure state onto run-fold activitySummary.hasFailure", () => {
+  const startedAt = "2026-06-20T00:00:01.000Z";
+  const endedAt = "2026-06-20T00:00:05.000Z";
+  const succeeded = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(startedAt), 0),
+      projected(command(endedAt), 1),
+      projected(assistantMessage(endedAt), 2),
+    ]),
+    { runId, status: "completed", startedAt, completedAt: endedAt },
+    new Set(),
+  );
+  expect(succeeded.find((row) => row.type === "run-fold")).toMatchObject({
+    type: "run-fold",
+    activitySummary: { hasFailure: false },
+  });
+
+  const failedCommand = { ...command(endedAt), status: "failed" as const, exitCode: 1 };
+  const withFailedTool = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(startedAt), 0),
+      projected(failedCommand, 1),
+      projected(assistantMessage(endedAt), 2),
+    ]),
+    { runId, status: "completed", startedAt, completedAt: endedAt },
+    new Set(),
+  );
+  expect(withFailedTool.find((row) => row.type === "run-fold")).toMatchObject({
+    type: "run-fold",
+    activitySummary: { hasFailure: true },
+  });
+});

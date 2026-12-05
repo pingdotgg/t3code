@@ -61,6 +61,8 @@ import { useReviewDiffData } from "./useReviewDiffData";
 import { useReviewDiffPrewarming } from "./useReviewDiffPrewarming";
 import {
   createInitialReviewFileJump,
+  resolveNativeInitialFileId,
+  type InitialNativeReviewSelection,
   type ReviewInitialTurnFile,
   useReviewFileVisibility,
 } from "./reviewFileVisibility";
@@ -490,10 +492,33 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const nativeReviewDiffViewRef = useRef<NativeReviewDiffViewHandle>(null);
   const showcasedReviewDrawRef = useRef<string | null>(null);
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  const [initialNativeSelection, setInitialNativeSelection] =
+    useState<InitialNativeReviewSelection | null>(null);
+  const clearInitialNativeSelection = () => {
+    setInitialNativeSelection((current) =>
+      current && current.fileId !== null ? { ...current, fileId: null } : current,
+    );
+  };
   const handlePullToRefresh = async () => {
+    clearInitialNativeSelection();
     setIsPullRefreshing(true);
     await refreshSelectedSection();
     setIsPullRefreshing(false);
+  };
+  const handleSelectSection = (sectionId: string) => {
+    clearInitialNativeSelection();
+    selectSection(sectionId);
+  };
+  const reviewFileFilter = {
+    ...fileFilter,
+    toggle: () => {
+      clearInitialNativeSelection();
+      fileFilter.toggle();
+    },
+    showAll: () => {
+      clearInitialNativeSelection();
+      fileFilter.showAll();
+    },
   };
   const isRefreshing = isPullRefreshing || isSelectedSectionPending || areFilePatchesPending;
   // A refresh that starts programmatically adds its height to the native top inset and
@@ -523,21 +548,32 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const { collapsedFileIds, toggleExpandedFile, toggleViewedFile, viewedFileIds } = fileVisibility;
   const { initialTurnFile } = props.route.params;
   const [applyInitialFileJump] = useState(createInitialReviewFileJump);
-  const [initialNativeSelection, setInitialNativeSelection] = useState<{
-    readonly target: ReviewInitialTurnFile;
-    readonly fileId: string;
-  } | null>(null);
   const targetIsSelectedTurn =
     initialTurnFile !== undefined &&
     initialTurnFile.sectionId === selectedSection?.id &&
     selectedSection.kind === "turn";
+  const initialSelectionScopeKey = `${selectedSection?.id ?? ""}:${selectedRepository?.key ?? ""}:${fileFilter.hideTestFiles ? "1" : "0"}`;
   const initialFileId = targetIsSelectedTurn
     ? nativeReviewDiffData.files.find((file) => file.path === initialTurnFile.path)?.id
     : undefined;
-  const nativeInitialFileId =
-    targetIsSelectedTurn && initialNativeSelection?.target === initialTurnFile
-      ? initialNativeSelection.fileId
-      : initialFileId;
+  const targetInAllFiles =
+    targetIsSelectedTurn && allFiles.some((file) => file.path === initialTurnFile.path);
+  const targetHiddenByTestFilter =
+    targetIsSelectedTurn &&
+    initialFileId === undefined &&
+    fileFilter.hideTestFiles &&
+    targetInAllFiles;
+  const isTargetDiffLoaded =
+    targetIsSelectedTurn &&
+    !isSelectedSectionPending &&
+    (parsedDiff.kind === "files" || selectedSection.diff != null);
+  const nativeInitialFileId = resolveNativeInitialFileId({
+    targetIsSelectedTurn,
+    target: initialTurnFile,
+    scopeKey: initialSelectionScopeKey,
+    files: nativeReviewDiffData.files,
+    selection: initialNativeSelection,
+  });
   // Thread actions lack the repository context required by a live diff in another checkout.
   const showThreadActions = gitRepository === undefined || selectedSection?.kind === "turn";
   const commentSelection = useReviewCommentSelectionController({
@@ -577,6 +613,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   };
 
   const handleSelectRepository = (key: string | null) => {
+    clearInitialNativeSelection();
     commentSelection.clearSelection();
     setRepositorySelection(
       key === null || !selectedSection ? null : { sectionId: selectedSection.id, key },
@@ -600,21 +637,49 @@ export function ReviewSheet(props: ReviewSheetProps) {
     }
   };
   const jumpToInitialFile = useEffectEvent(
-    (target: ReviewInitialTurnFile | undefined, fileId: string | undefined) => {
+    (
+      target: ReviewInitialTurnFile | undefined,
+      fileId: string | undefined,
+      isHiddenByFilter: boolean,
+      canConsumeMissing: boolean,
+      scopeKey: string,
+    ) => {
       applyInitialFileJump(
         target,
         () => fileId,
         (id, request) => {
-          setInitialNativeSelection({ target: request, fileId: id });
+          setInitialNativeSelection({ target: request, fileId: id, scopeKey });
           void handleSelectFile(id, false);
+        },
+        {
+          isHiddenByFilter,
+          canConsumeMissing,
+          onRevealHidden: fileFilter.showAll,
+          onMissing: (request) => {
+            setInitialNativeSelection({ target: request, fileId: null, scopeKey });
+          },
         },
       );
     },
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands the route destination once, as soon as its file has resolved
   useEffect(
-    () => jumpToInitialFile(initialTurnFile, initialFileId),
-    [initialTurnFile, initialFileId],
+    () =>
+      jumpToInitialFile(
+        initialTurnFile,
+        initialFileId,
+        targetHiddenByTestFilter,
+        isTargetDiffLoaded && !targetInAllFiles,
+        initialSelectionScopeKey,
+      ),
+    [
+      initialTurnFile,
+      initialFileId,
+      targetHiddenByTestFilter,
+      isTargetDiffLoaded,
+      targetInAllFiles,
+      initialSelectionScopeKey,
+    ],
   );
 
   const handleVisibleFileChange = (
@@ -731,7 +796,11 @@ export function ReviewSheet(props: ReviewSheetProps) {
           title={gt("Only test files changed")}
           detail={gt("Test files are hidden from this review.")}
           action={
-            <Button label={gt("Show test files")} tone="contrast" onPress={fileFilter.showAll} />
+            <Button
+              label={gt("Show test files")}
+              tone="contrast"
+              onPress={reviewFileFilter.showAll}
+            />
           }
           variant="plain"
         />,
@@ -780,9 +849,9 @@ export function ReviewSheet(props: ReviewSheetProps) {
         showChangedFilesToggle={showChangedFilesToggle}
         selectedRepositoryKey={selectedRepository?.key ?? null}
         onSelectRepository={handleSelectRepository}
-        fileFilter={fileFilter}
+        fileFilter={reviewFileFilter}
         onRefresh={handlePullToRefresh}
-        onSelectSection={selectSection}
+        onSelectSection={handleSelectSection}
         onReturnToThread={handleReturnToThread}
       />
 
@@ -838,9 +907,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
                     contentWidth={NATIVE_REVIEW_DIFF_CONTENT_WIDTH}
                     contentInsetTop={listHeader ? 0 : topContentInset}
                     contentInsetBottom={bottomContentInset}
-                    {...(nativeInitialFileId === undefined
-                      ? {}
-                      : { initialFileId: nativeInitialFileId })}
+                    initialFileId={nativeInitialFileId}
                     nativeViewRef={nativeReviewDiffViewRef}
                     rowHeight={nativeReviewDiffStyle.rowHeight}
                     rowsJson={nativeBridge.rowsJson}

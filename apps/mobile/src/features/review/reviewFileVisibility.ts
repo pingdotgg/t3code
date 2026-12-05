@@ -69,20 +69,72 @@ function withStoredOutsideView(
 
 export type ReviewInitialTurnFile = { readonly sectionId: string; readonly path: string };
 
+export interface InitialNativeReviewSelection {
+  readonly target: ReviewInitialTurnFile;
+  readonly fileId: string | null;
+  readonly scopeKey: string;
+}
+
+export interface InitialReviewFileJumpOptions {
+  readonly canConsumeMissing?: boolean;
+  readonly isHiddenByFilter?: boolean;
+  readonly onRevealHidden?: () => void;
+  readonly onMissing?: (target: ReviewInitialTurnFile) => void;
+}
+
+export function resolveNativeInitialFileId(input: {
+  readonly targetIsSelectedTurn: boolean;
+  readonly target: ReviewInitialTurnFile | undefined;
+  readonly scopeKey: string;
+  readonly files: ReadonlyArray<{ readonly id: string; readonly path: string }>;
+  readonly selection: InitialNativeReviewSelection | null;
+}): string {
+  if (!input.targetIsSelectedTurn || input.target === undefined) {
+    return "";
+  }
+  if (input.selection?.target === input.target) {
+    if (input.selection.fileId === null || input.selection.scopeKey !== input.scopeKey) {
+      return "";
+    }
+    return input.files.some((file) => file.id === input.selection!.fileId)
+      ? input.selection.fileId
+      : "";
+  }
+  return input.files.find((file) => file.path === input.target!.path)?.id ?? "";
+}
+
 export function createInitialReviewFileJump() {
   let consumed: ReviewInitialTurnFile | undefined;
+  let revealed: ReviewInitialTurnFile | undefined;
   return (
     target: ReviewInitialTurnFile | undefined,
     resolveFileId: () => string | undefined,
     select: (fileId: string, target: ReviewInitialTurnFile) => void,
+    options?: InitialReviewFileJumpOptions,
   ) => {
     if (target === undefined) {
       consumed = undefined;
+      revealed = undefined;
     } else if (target !== consumed) {
       const fileId = resolveFileId();
-      if (fileId === undefined) return;
-      consumed = target;
-      select(fileId, target);
+      if (fileId !== undefined) {
+        consumed = target;
+        revealed = undefined;
+        select(fileId, target);
+        return;
+      }
+      if (options?.isHiddenByFilter) {
+        if (revealed !== target) {
+          revealed = target;
+          options.onRevealHidden?.();
+        }
+        return;
+      }
+      if (options?.canConsumeMissing) {
+        consumed = target;
+        revealed = undefined;
+        options.onMissing?.(target);
+      }
     }
   };
 }

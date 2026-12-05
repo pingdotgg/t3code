@@ -101,15 +101,21 @@ export function appendThreadTurnChanges(
             : null;
     if (runId == null || !summaries.has(runId)) continue;
     anchorByRun.set(runId, index);
-    if (
-      entry.type === "message" &&
-      entry.message.role === "assistant" &&
-      !entry.message.streaming
-    ) {
-      const item = entry.message.projectedItem?.item;
-      if (item?.type === "assistant_message" && item.phase === "final_answer") {
-        answerByRun.set(runId, index);
+    if (entry.type === "message") {
+      if (entry.message.role === "assistant") {
+        const item = entry.message.projectedItem?.item;
+        if (
+          !entry.message.streaming &&
+          item?.type === "assistant_message" &&
+          item.phase === "final_answer"
+        ) {
+          answerByRun.set(runId, index);
+        } else {
+          answerByRun.delete(runId);
+        }
       }
+    } else {
+      answerByRun.delete(runId);
     }
   }
   if (anchorByRun.size === 0) return feed;
