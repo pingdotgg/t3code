@@ -45,6 +45,16 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         updateToolbar(next.last)
     }
 
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if parent != nil, selected != nil { placeButtons() }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if selected != nil { updateToolbar(topViewController) }
+    }
+
     func updateButtons() {
         let available = workspace?.availableActions(for: source ?? workspace?.chat) ?? []
         buttons = []
@@ -60,12 +70,19 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
             if !buttons.isEmpty { buttons.append(.flexibleSpace()) }
             buttons.append(button)
         }
+        placeButtons()
+    }
+
+    private func placeButtons() {
+        (parent as? PairedToolPage)?.showSwitcher(buttons)
         updateToolbar(topViewController)
     }
 
     private func updateToolbar(_ page: UIViewController?) {
-        page?.toolbarItems = buttons
-        setToolbarHidden(buttons.count < 2, animated: false)
+        let paired = parent is PairedToolPage || (parent == nil && workspace?.isPaired == true)
+        let items = paired ? [] : buttons
+        page?.toolbarItems = items
+        setToolbarHidden(items.count < 2, animated: false)
         if !isToolbarHidden, let table = page as? UITableViewController {
             table.tableView.prepareForFloatingToolbar()
         }

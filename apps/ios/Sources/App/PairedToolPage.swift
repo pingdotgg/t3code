@@ -5,6 +5,8 @@ import UIKit
 final class PairedToolPage: UIViewController {
     let tools: ThreadTools
     private var previousBarHidden: Bool?
+    private let switcher = UIStackView()
+    private var bottom: NSLayoutConstraint?
 
     init(tools: ThreadTools) {
         self.tools = tools
@@ -16,7 +18,39 @@ final class PairedToolPage: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        switcher.distribution = .fillEqually
+        switcher.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(switcher)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            switcher.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            switcher.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            switcher.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            switcher.heightAnchor.constraint(equalToConstant: 48)
+        ])
         attachTools()
+    }
+
+    // UIKit can move a nested navigation toolbar under the other chat.
+    // Keep the switcher in this column and give the tool the remaining space.
+    func showSwitcher(_ items: [UIBarButtonItem]) {
+        switcher.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for item in items {
+            guard let action = item.primaryAction else { continue }
+            let button = UIButton(type: .system)
+            button.setImage(action.image, for: .normal)
+            button.addAction(action, for: .touchUpInside)
+            button.accessibilityLabel = action.title
+            button.accessibilityIdentifier = item.accessibilityIdentifier
+            button.tintColor = item.tintColor
+            button.setPreferredSymbolConfiguration(.init(pointSize: 19, weight: item.isSelected ? .bold : .regular), forImageIn: .normal)
+            if item.isSelected { button.accessibilityTraits.insert(.selected) }
+            switcher.addArrangedSubview(button)
+        }
+        switcher.isHidden = switcher.arrangedSubviews.count < 2
+        bottom?.isActive = false
+        bottom = tools.view.bottomAnchor.constraint(equalTo: switcher.isHidden ? view.bottomAnchor : switcher.topAnchor)
+        bottom?.isActive = true
     }
 
     private func attachTools() {
@@ -32,9 +66,9 @@ final class PairedToolPage: UIViewController {
         NSLayoutConstraint.activate([
             tools.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tools.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tools.view.topAnchor.constraint(equalTo: view.topAnchor),
-            tools.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            tools.view.topAnchor.constraint(equalTo: view.topAnchor)
         ])
+        showSwitcher([])
         tools.didMove(toParent: self)
     }
 
