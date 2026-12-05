@@ -2251,7 +2251,11 @@ export const make = Effect.gen(function* () {
       );
 
     const aggregated = aggregator.finish();
-    const readAt = yield* DateTime.now;
+    // Reused scans keep their scan time: clients let the newest read win when two servers share a directory.
+    const readAt =
+      effectiveScannedAtMs < startedAtMs
+        ? DateTime.makeUnsafe(effectiveScannedAtMs)
+        : yield* DateTime.now;
     const finishedAtMs = yield* Clock.currentTimeMillis;
     const pendingAccessRequests = yield* accessRequests(settings).pipe(
       Effect.provideContext(readerContext),

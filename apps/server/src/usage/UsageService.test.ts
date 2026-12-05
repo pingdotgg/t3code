@@ -4650,6 +4650,7 @@ describe("UsageService", () => {
           maxStaleMs: 60_000,
         });
         assert.strictEqual(totalOutputTokens(narrow), 7);
+        assert.strictEqual(Date.parse(narrow.readAt), Date.parse(wide.readAt));
 
         // Explicit refresh (no maxStaleMs) scans disk immediately and sees the new record.
         const refreshed = yield* service.readSummary(WINDOW);
