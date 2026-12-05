@@ -30,6 +30,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import * as McpServerIcons from "../mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import { agentTools } from "../mcp/resolveAgentTools.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -498,6 +499,7 @@ const withToolsHarness = <A, E, R = never>(
   enabled: boolean,
   options: {
     readonly signOutFails?: boolean;
+    readonly initiallySignedIn?: ReadonlyArray<string>;
     readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
     readonly projectSettingsOverrides?: NonNullable<
       Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
@@ -509,6 +511,9 @@ const withToolsHarness = <A, E, R = never>(
     readonly calls: {
       readonly serverChanged: Array<string>;
       readonly signedOut: Array<ResolvedMcpServer>;
+      readonly status: Array<string>;
+      readonly accessToken: Array<string>;
+      readonly iconLookups: Array<string>;
     };
     readonly readNotices: Effect.Effect<ReadonlyArray<string>>;
   }) => Effect.Effect<A, E, R>,
@@ -517,10 +522,13 @@ const withToolsHarness = <A, E, R = never>(
   // Grants by server name and configured client, as the real store matches them.
   const grantOf = (server: ResolvedMcpServer) =>
     `${server.name}\n${server.transport.type === "http" ? (server.transport.oauth?.clientId ?? "") : ""}`;
-  const signedIn = new Set<string>(["old\n"]);
+  const signedIn = new Set<string>(options.initiallySignedIn ?? ["old\n"]);
   const calls = {
     serverChanged: [] as Array<string>,
     signedOut: [] as Array<ResolvedMcpServer>,
+    status: [] as Array<string>,
+    accessToken: [] as Array<string>,
+    iconLookups: [] as Array<string>,
   };
   const layerDb = SqlitePersistence.layerMemory;
   const layerSettings = ServerSettings.ServerSettingsService.layerTest({
@@ -575,19 +583,34 @@ const withToolsHarness = <A, E, R = never>(
       settings: { providerInstances: { [claude]: { driver, enabled: true } } },
     },
   );
+  const layerIcons = Layer.succeed(
+    McpServerIcons.McpServerIcons,
+    McpServerIcons.McpServerIcons.of({
+      iconFor: (url) =>
+        Effect.sync(() => {
+          calls.iconLookups.push(url);
+          return undefined;
+        }),
+    }),
+  );
   const layerOAuth = Layer.succeed(
     McpClientOAuth.McpClientOAuth,
     McpClientOAuth.McpClientOAuth.of({
       // `old`'s token endpoint is down: its status can't be read, but the grant is kept.
       status: (server) =>
-        Effect.succeed(
-          server.name === "docs" || server.name === "old"
+        Effect.sync(() => {
+          calls.status.push(server.name);
+          return server.name === "docs" || server.name === "old"
             ? undefined
             : signedIn.has(grantOf(server))
               ? ("signedIn" as const)
-              : ("signedOut" as const),
-        ),
-      accessToken: () => Effect.undefined,
+              : ("signedOut" as const);
+        }),
+      accessToken: (server) =>
+        Effect.sync(() => {
+          calls.accessToken.push(server.name);
+          return "test-access-token";
+        }),
       holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
       start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
       complete: (server) => Effect.sync(() => void signedIn.add(grantOf(server))),
@@ -632,6 +655,7 @@ const withToolsHarness = <A, E, R = never>(
     Layer.provide(
       Layer.mergeAll(
         layerSessions,
+        layerIcons,
         layerNotices,
         layerGateway,
         layerOAuth,
@@ -663,7 +687,7 @@ const withToolsHarness = <A, E, R = never>(
 };
 
 it.effect("lists the environment's servers for the gateway without a secret", () =>
-  withToolsHarness(true, {}, ({ service }) =>
+  withToolsHarness(true, {}, ({ service, calls }) =>
     Effect.gen(function* () {
       const listed = yield* service.gatewayServers({});
       assert.deepStrictEqual(listed, {
@@ -694,6 +718,24 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
       for (const secret of ["header-secret", "client-secret", "env-secret", "X-Api-Key"]) {
         assert.notInclude(JSON.stringify(listed), secret);
       }
+      // Turned-off servers are never contacted for discovery, token refresh, or icons.
+      assert.deepStrictEqual(calls.status.toSorted(), ["docs", "logs"]);
+      assert.deepStrictEqual(calls.accessToken, []);
+      assert.deepStrictEqual(calls.iconLookups.toSorted(), [
+        "http://plain.example/mcp",
+        "https://docs.example/mcp",
+        "https://logs.example/mcp",
+      ]);
+
+      calls.accessToken.length = 0;
+      calls.iconLookups.length = 0;
+      yield* service.serverIcons;
+      assert.deepStrictEqual(calls.accessToken, []);
+      assert.deepStrictEqual(calls.iconLookups.toSorted(), [
+        "http://plain.example/mcp",
+        "https://docs.example/mcp",
+        "https://logs.example/mcp",
+      ]);
     }),
   ),
 );
@@ -726,14 +768,39 @@ it.effect("signs a server in and out from Settings, and only while T3 can serve 
         }
       }),
     );
-    yield* withToolsHarness(false, {}, ({ service: off }) =>
+    yield* withToolsHarness(false, {}, ({ service: off, calls: offCalls }) =>
       Effect.gen(function* () {
         assert.include((yield* Effect.flip(off.gatewaySignInStart(logs))).detail, "Turn on Labs");
         assert.strictEqual(
           (yield* off.gatewayServers({})).servers.find((s) => s.name === "logs")?.unavailable,
           "labs-off",
         );
+        assert.include(offCalls.status, "logs");
+        assert.notInclude(offCalls.status, "old");
+        assert.deepStrictEqual(offCalls.accessToken, []);
+        assert.deepStrictEqual(offCalls.iconLookups.toSorted(), [
+          "http://plain.example/mcp",
+          "https://docs.example/mcp",
+          "https://logs.example/mcp",
+        ]);
+        offCalls.iconLookups.length = 0;
+        assert.deepStrictEqual(yield* off.serverIcons, { icons: {} });
+        assert.deepStrictEqual(offCalls.accessToken, []);
+        assert.deepStrictEqual(offCalls.iconLookups, []);
       }),
+    );
+    yield* withToolsHarness(
+      false,
+      { initiallySignedIn: ["logs\nclient"] },
+      ({ service: heldOff, calls: heldOffCalls }) =>
+        Effect.gen(function* () {
+          const heldLogs = (yield* heldOff.gatewayServers({})).servers.find(
+            (s) => s.name === "logs",
+          );
+          assert.strictEqual(heldLogs?.signIn, "signed-in");
+          assert.strictEqual(heldLogs?.unavailable, "labs-off");
+          assert.deepStrictEqual(heldOffCalls.accessToken, []);
+        }),
     );
   }),
 );
@@ -741,12 +808,13 @@ it.effect("signs a server in and out from Settings, and only while T3 can serve 
 it.effect("signs a switched-off server out, and says when signing out fails", () =>
   Effect.gen(function* () {
     const old = { server: McpServerName.make("old") };
-    yield* withToolsHarness(true, {}, ({ service }) =>
+    yield* withToolsHarness(true, {}, ({ service, calls }) =>
       Effect.gen(function* () {
         assert.include((yield* Effect.flip(service.gatewaySignInStart(old))).detail, "can't sign");
         yield* service.gatewaySignOut(old);
         const listed = (yield* service.gatewayServers({})).servers.find((s) => s.name === "old");
         assert.notStrictEqual(listed?.signIn, "signed-in");
+        assert.notInclude(calls.status, "old");
       }),
     );
     yield* withToolsHarness(true, { signOutFails: true }, ({ service: failing }) =>
