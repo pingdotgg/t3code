@@ -126,7 +126,7 @@ T3 Codeは、エージェントを使った開発体験をよりよくするた�
 
 このフォークの不具合や開発課題は[Issues](https://github.com/YmSaki/t3codeJP/issues)で扱っています。
 
-上流への報告や貢献を行う場合は、[CONTRIBUTING.md](./CONTRIBUTING.md)を先に確認してください。上流はレビューできる件数に限りがあるため、範囲を絞った修正を優先し、新機能には事前の議論と承認を求めています。
+このフォークでの開発の進め方は[CONTRIBUTING.md](./CONTRIBUTING.md)を確認してください。上流への報告や貢献を行う場合は、上流の[CONTRIBUTING.md](https://github.com/pingdotgg/t3code/blob/main/CONTRIBUTING.md)に従ってください。
 
 - 上流への機能提案は[Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas)へ投稿してください。
 - 上流コミュニティへの質問は[Discord](https://discord.gg/jn4EGJjrvv)を利用できます。
