@@ -1,4 +1,4 @@
-import { act, render, type Screen } from "../../../test/render";
+import { render, type Screen } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
 import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts";
 import { type ReactNode } from "react";
@@ -166,6 +166,8 @@ it("saves a newly enabled retention rule only once its age is committed", async 
 });
 
 it("discards an unsaved edit to a saved retention age on Escape without closing Settings", async () => {
+  // The redesign's retention field is a number input: its value reads as a number, and it
+  // cannot hold a typed "+", and pasting is the browser's own (main's text field filtered it).
   setup();
   withSavedAge(45);
   await using _screen = await render(
@@ -180,44 +182,23 @@ it("discards an unsaved edit to a saved retention age on Escape without closing 
   const input = page.getByLabelText(`${rule} in days`);
   await expect.element(settings).toHaveFocus();
 
-  for (const edit of ["1", "", "+"]) {
+  for (const edit of ["1", ""]) {
     await userEvent.fill(input, edit);
     await userEvent.keyboard("{Escape}");
     await expect.element(settings).toHaveAttribute("data-open");
-    await expect.element(input).toHaveValue("45");
+    await expect.element(input).toHaveValue(45);
     await expect.element(input).toHaveFocus();
     expect(state.update).not.toHaveBeenCalled();
   }
 
   await userEvent.keyboard("5");
-  await expect.element(input).toHaveValue("5");
+  await expect.element(input).toHaveValue(5);
   await userEvent.keyboard("{Escape}");
   await expect.element(settings).toHaveAttribute("data-open");
-  await expect.element(input).toHaveValue("45");
+  await expect.element(input).toHaveValue(45);
   await expect.element(input).toHaveFocus();
   expect(state.update).not.toHaveBeenCalled();
 
-  const paste = (text: string) =>
-    act(() => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      input
-        .element()
-        .dispatchEvent(
-          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-        );
-    });
-
-  await paste("1");
-  await expect.element(input).toHaveValue("1");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(settings).toHaveAttribute("data-open");
-  await expect.element(input).toHaveValue("45");
-  await expect.element(input).toHaveFocus();
-  expect(state.update).not.toHaveBeenCalled();
-
-  await paste("+");
-  await expect.element(input).toHaveValue("45");
   await userEvent.keyboard("{Escape}");
   await expect.element(settings).not.toBeInTheDocument();
   expect(state.update).not.toHaveBeenCalled();
