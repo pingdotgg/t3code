@@ -2496,6 +2496,23 @@ export function isOlderSettledThreadShell(
   );
 }
 
+export const SHELL_RECENT_SETTLED_PER_PROJECT = 3;
+
+export function isProjectRecentSettledThread(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "lineage" | "settledOverride" | "settledAt" | "snoozedUntil"
+  >,
+  nowMs: number,
+): boolean {
+  return (
+    isListedThreadLineage(thread.lineage) &&
+    thread.settledOverride === "settled" &&
+    thread.settledAt !== null &&
+    (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs)
+  );
+}
+
 export const OrchestrationV2OlderSettledCount = Schema.Struct({
   projectId: ProjectId,
   count: NonNegativeInt,
@@ -4172,7 +4189,10 @@ export const OrchestrationV2SubscribeShellInput = Schema.Struct({
    * `getOlderSettledThreads`. Send only to servers that advertise `shellOlderSettled`.
    */
   omitOlderSettled: Schema.optionalKey(Schema.Boolean),
-  /** Keep up to three recent settled threads per project when omitting older ones. */
+  /**
+   * Keep up to three recent settled threads per project when omitting older ones. Send only to
+   * servers that advertise `shellRecentSettledByProject`.
+   */
   keepRecentSettledByProject: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeShellInput = typeof OrchestrationV2SubscribeShellInput.Type;

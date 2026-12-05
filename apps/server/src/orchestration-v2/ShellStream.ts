@@ -15,6 +15,8 @@ import {
   isListedThreadLineage,
   isLiveSubagentShell,
   isOlderSettledThreadShell,
+  isProjectRecentSettledThread,
+  SHELL_RECENT_SETTLED_PER_PROJECT,
   OrchestrationProjectShell as ProjectShellSchema,
   OrchestrationV2ThreadShell as ThreadShellSchema,
 } from "@t3tools/contracts";
@@ -198,7 +200,6 @@ interface ShellTrimFacts {
 }
 
 const NEWEST_SETTLED_KEPT = 25;
-const RECENT_SETTLED_PER_PROJECT = 3;
 
 function shellTrimFacts(
   rows: ReadonlyArray<ShellTrimRow>,
@@ -232,14 +233,9 @@ function shellTrimFacts(
   if (recentSettledNowMs !== undefined) {
     const recentByProject = new Map<ProjectId, number>();
     for (const { row } of settled) {
-      if (
-        row.snoozedUntil != null &&
-        DateTime.toEpochMillis(row.snoozedUntil) > recentSettledNowMs
-      ) {
-        continue;
-      }
+      if (!isProjectRecentSettledThread(row, recentSettledNowMs)) continue;
       const recent = recentByProject.get(row.projectId) ?? 0;
-      if (recent >= RECENT_SETTLED_PER_PROJECT) continue;
+      if (recent >= SHELL_RECENT_SETTLED_PER_PROJECT) continue;
       recentByProject.set(row.projectId, recent + 1);
       recentSettledProjectThreadIds.add(row.id);
     }

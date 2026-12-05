@@ -55,7 +55,7 @@ const seed = Effect.fn("scenario.seedProjectHistory")(
     });
     const oldest = yield* create(atlas.id, "Oldest release");
     yield* settle(oldest);
-    for (const name of ["Older release notes", "Previous release"]) {
+    for (const name of ["Release prep", "Older release notes", "Previous release"]) {
       yield* settle(yield* create(atlas.id, name));
     }
     const earlier = yield* create(atlas.id, "Earlier release");
@@ -90,6 +90,19 @@ test(
     await expect(browser).toHaveURL(new RegExp(`/${earlier}$`));
     await expect(screen.getByRole("heading", "Earlier release")).toBeVisible();
     await atlasRow.tap();
+    const nextRecent = screen.getByRole("button", /^Release prep,.*Atlas$/);
+    await expect(nextRecent).toHaveCount(0);
+    await runPromise(
+      Effect.gen(function* () {
+        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        yield* client["orchestration.dispatchCommand"]({
+          type: "thread.archive",
+          commandId: CommandId.make(yield* uuid),
+          threadId: earlier,
+        });
+      }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layer)),
+    );
+    await expect(nextRecent).toBeVisible();
     await atlasRow.hover();
     await atlasRow.getByRole("button", "Settle thread", { exact: true }).tap();
     await screen.getByRole("button", /to undo|^Undo$/).waitFor();

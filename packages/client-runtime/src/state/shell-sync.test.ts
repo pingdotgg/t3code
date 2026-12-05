@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -1171,6 +1172,7 @@ describe("environment shell cold start", () => {
     shellOlderSettled: true,
     environment: { serverVersion: "1.0.0" },
   };
+  const PROJECT_HISTORY_CONFIG = { ...FAMILY_CONFIG, shellRecentSettledByProject: true };
   const FAMILY_FLAGS = { omitIdleSubagents: true, omitOlderSettled: true };
   const PROJECT_HISTORY_FLAGS = { ...FAMILY_FLAGS, keepRecentSettledByProject: true } as const;
 
@@ -1183,6 +1185,8 @@ describe("environment shell cold start", () => {
       readonly serverResumes: boolean;
       readonly holdLoads?: boolean | "uninterruptible";
       readonly keepRecentSettledByProject?: true;
+      readonly legacyDescriptor?: true;
+      readonly snapshot?: (count: number) => OrchestrationV2ShellSnapshot;
     },
   ) {
     yield* TestClock.setTime(NOW);
@@ -1221,7 +1225,23 @@ describe("environment shell cold start", () => {
       early === undefined ? Option.some(session(client)) : Option.none<RpcSession.RpcSession>(),
     );
     const prepared = yield* SubscriptionRef.make(
-      Option.some(early === undefined ? PREPARED : { ...PREPARED, descriptor: FAMILY_DESCRIPTOR }),
+      Option.some(
+        early === undefined
+          ? PREPARED
+          : {
+              ...PREPARED,
+              descriptor:
+                early.keepRecentSettledByProject && !early.legacyDescriptor
+                  ? {
+                      ...FAMILY_DESCRIPTOR,
+                      capabilities: {
+                        ...FAMILY_DESCRIPTOR.capabilities,
+                        shellRecentSettledByProject: true,
+                      },
+                    }
+                  : FAMILY_DESCRIPTOR,
+            },
+      ),
     );
     const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
       target: TARGET,
@@ -1265,6 +1285,7 @@ describe("environment shell cold start", () => {
                 : {
                     ...v2ShellSnapshot,
                     snapshotSequence: HTTP_SEQUENCE + count - 1,
+                    ...early?.snapshot?.(count),
                     projectIdentities: `identities-${count}`,
                   },
             ),
@@ -1395,10 +1416,20 @@ describe("environment shell cold start", () => {
       subscribes: { afterSequence: CACHED_SEQUENCE, httpSnapshotFallback: true },
     },
     {
-      label: "cached rows from before per-project recent history",
+      label: "an older server that can omit settled threads but cannot retain project recents",
       origin: { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
       serverResumes: false,
       config: FAMILY_CONFIG,
+      keepRecentSettledByProject: true as const,
+      legacyDescriptor: true as const,
+      loads: [{ omitIdleSubagents: true, omitOlderSettled: false }],
+      subscribes: { afterSequence: HTTP_SEQUENCE, knownProjectIdentities: "identities-1" },
+    },
+    {
+      label: "cached rows from before per-project recent history",
+      origin: { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
+      serverResumes: false,
+      config: PROJECT_HISTORY_CONFIG,
       keepRecentSettledByProject: true as const,
       loads: [PROJECT_HISTORY_FLAGS],
       subscribes: {
@@ -1411,7 +1442,7 @@ describe("environment shell cold start", () => {
       label: "cached rows with per-project recent history",
       origin: { ...RECENT_ORIGIN, ...PROJECT_HISTORY_FLAGS },
       serverResumes: true,
-      config: FAMILY_CONFIG,
+      config: PROJECT_HISTORY_CONFIG,
       keepRecentSettledByProject: true as const,
       loads: [{ ...PROJECT_HISTORY_FLAGS, resumeFrom: CACHED_SEQUENCE }],
       subscribes: {
@@ -1449,11 +1480,21 @@ describe("environment shell cold start", () => {
     },
   ])(
     "asks for the shell once the connection is prepared, with $label",
-    ({ origin, serverResumes, config, loads, subscribes, expires, keepRecentSettledByProject }) =>
+    ({
+      origin,
+      serverResumes,
+      config,
+      loads,
+      subscribes,
+      expires,
+      keepRecentSettledByProject,
+      legacyDescriptor,
+    }) =>
       Effect.gen(function* () {
         const h = yield* makeColdStart(origin, {
           serverResumes,
           ...(keepRecentSettledByProject ? { keepRecentSettledByProject } : {}),
+          ...(legacyDescriptor ? { legacyDescriptor } : {}),
         });
         expect(yield* Queue.take(h.loadOptions)).toEqual(loads[0]);
         if (!serverResumes) {
@@ -1477,9 +1518,14 @@ describe("environment shell cold start", () => {
         yield* h.connect(config);
         const first = yield* Queue.take(h.subscriptions);
         expect(first.input).toMatchObject(subscribes);
+        if (legacyDescriptor) {
+          expect(first.input).toHaveProperty("omitIdleSubagents", true);
+          expect(first.input).not.toHaveProperty("omitOlderSettled");
+        }
         for (const key of [
           "afterSequence",
           "httpSnapshotFallback",
+          "keepRecentSettledByProject",
           "knownProjectIdentities",
         ] as const) {
           if (!(key in subscribes)) expect(first.input).not.toHaveProperty(key);
@@ -1511,6 +1557,73 @@ describe("environment shell cold start", () => {
         yield* h.liveAt(subscribes.afterSequence + 1);
         expect(yield* Ref.get(h.httpLoads)).toBe(loads.length);
       }),
+  );
+
+  it.effect("reloads the recent project rows once when a replay removes the held rows", () =>
+    Effect.gen(function* () {
+      const recent = [1, 2, 3, 4].map((index) => ({
+        ...v2ThreadShell,
+        id: ThreadId.make("project-recent-" + index),
+        settledOverride: "settled" as const,
+        settledAt: DateTime.makeUnsafe(NOW - (5 - index) * 1_000),
+      }));
+      const first = {
+        ...v2ShellSnapshot,
+        snapshotSequence: HTTP_SEQUENCE,
+        threads: recent.slice(1),
+        olderSettled: {
+          before: DateTime.formatIso(DateTime.makeUnsafe(NOW)),
+          asOfSequence: HTTP_SEQUENCE,
+          counts: [{ projectId: v2ThreadShell.projectId, count: 4 }],
+        },
+      };
+      const afterArchive = HTTP_SEQUENCE + 2;
+      const reloaded = {
+        ...first,
+        snapshotSequence: afterArchive,
+        threads: recent.slice(0, 2),
+        olderSettled: {
+          ...first.olderSettled,
+          asOfSequence: afterArchive,
+          counts: [{ projectId: v2ThreadShell.projectId, count: 2 }],
+        },
+      };
+      const h = yield* makeColdStart(undefined, {
+        keepRecentSettledByProject: true,
+        serverResumes: true,
+        snapshot: (count) => (count === 1 ? first : reloaded),
+      });
+      expect(yield* Queue.take(h.loadOptions)).toEqual(PROJECT_HISTORY_FLAGS);
+      yield* h.connect(PROJECT_HISTORY_CONFIG);
+      const initial = yield* Queue.take(h.subscriptions);
+      yield* Queue.offer(initial.events, { kind: "synchronized" });
+      yield* h.liveAt(HTTP_SEQUENCE);
+      yield* h.connect(PROJECT_HISTORY_CONFIG);
+      const resumed = yield* Queue.take(h.subscriptions);
+      expect(resumed.input).toMatchObject({
+        afterSequence: HTTP_SEQUENCE,
+        httpSnapshotFallback: true,
+      });
+      yield* Queue.offerAll(resumed.events, [
+        ...recent.slice(2).map((thread, index) => ({
+          kind: "thread.removed" as const,
+          location: "active" as const,
+          threadId: thread.id,
+          sequence: HTTP_SEQUENCE + index + 1,
+        })),
+        { kind: "synchronized" },
+      ]);
+      expect(yield* Queue.take(h.loadOptions)).toEqual(PROJECT_HISTORY_FLAGS);
+      const refreshed = yield* Queue.take(h.subscriptions);
+      expect(yield* Ref.get(h.httpLoads)).toBe(2);
+      expect(refreshed.input).toMatchObject({ afterSequence: afterArchive });
+      yield* Queue.offer(refreshed.events, { kind: "synchronized" });
+      const live = yield* h.liveAt(afterArchive);
+      expect(Option.getOrThrow(live.snapshot).threads.map(({ id }) => id)).toEqual(
+        recent.slice(0, 2).map(({ id }) => id),
+      );
+      expect(yield* Queue.size(h.loadOptions)).toBe(0);
+    }),
   );
 
   it.effect("a replaced session waits for the load its connection already started", () =>

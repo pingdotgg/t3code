@@ -7,6 +7,7 @@ import {
   type SidebarProjectDropAssignment,
 } from "../sidebarMetaProject.logic";
 import {
+  SHELL_RECENT_SETTLED_PER_PROJECT,
   type EnvironmentId,
   MetaProjectId,
   MetaProjectRole,
@@ -456,8 +457,6 @@ function resolveDraggedOrders(input: {
   };
 }
 
-const RECENT_SETTLED_PER_PROJECT = 3;
-
 function routeThreadOnly(
   threads: readonly EnvironmentThreadShell[],
   routeThreadKey: string | null,
@@ -602,7 +601,10 @@ function useSidebarThreads(input: {
           for (const thread of folder.threads) {
             const key = threadShellKey(thread);
             if (settledThreadKeys.has(key)) {
-              if (recentSettledCount >= RECENT_SETTLED_PER_PROJECT && key !== routeRowThreadKey) {
+              if (
+                recentSettledCount >= SHELL_RECENT_SETTLED_PER_PROJECT &&
+                key !== routeRowThreadKey
+              ) {
                 continue;
               }
               recentSettledCount += 1;

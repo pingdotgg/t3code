@@ -1,12 +1,16 @@
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import {
+  isOlderSettledThreadShell,
+  isProjectRecentSettledThread,
   ORCHESTRATION_V2_WS_METHODS,
+  SHELL_RECENT_SETTLED_PER_PROJECT,
   type EnvironmentId,
   type ExecutionEnvironmentDescriptor,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
+  type ProjectId,
   type ServerConfig,
   type ThreadId,
   type ThreadPullRequestLink,
@@ -114,11 +118,21 @@ interface ShellSubscription {
 
 function shellIdentity(
   environment: Pick<ExecutionEnvironmentDescriptor, "serverVersion" | "databaseMigration">,
-  flags: { readonly shellThreadFamilies?: boolean; readonly shellOlderSettled?: boolean },
-  keepRecentSettledByProject: boolean,
+  flags: {
+    readonly shellThreadFamilies?: boolean;
+    readonly shellOlderSettled?: boolean;
+    readonly shellRecentSettledByProject?: boolean;
+  },
+  wantsRecentSettledByProject: boolean,
 ): ShellOriginIdentity {
   const omitIdleSubagents = flags.shellThreadFamilies === true;
-  const omitOlderSettled = flags.shellOlderSettled === true && omitIdleSubagents;
+  const keepRecentSettledByProject =
+    wantsRecentSettledByProject && flags.shellRecentSettledByProject === true;
+  // Older servers can trim the global shelf but cannot preserve the project's recent rows.
+  const omitOlderSettled =
+    flags.shellOlderSettled === true &&
+    omitIdleSubagents &&
+    (!wantsRecentSettledByProject || keepRecentSettledByProject);
   return {
     serverVersion: environment.serverVersion,
     // Migrations rewrite projections without events, so a migrated server reloads.
@@ -161,6 +175,36 @@ function canResumeFrom(
   if (origin === undefined || identity === null) return false;
   const age = now - origin.snapshotAt;
   return sameShellIdentity(origin, identity) && age >= 0 && age < CACHE_RESUME_MAX_AGE_MILLIS;
+}
+
+function projectsWithOmittedSettledRows(snapshot: OrchestrationV2ShellSnapshot): Set<ProjectId> {
+  const cut = snapshot.olderSettled;
+  if (cut === undefined || cut.counts.length === 0) return new Set();
+  const missing = new Map(cut.counts.map(({ projectId, count }) => [projectId, count]));
+  const beforeMs = Date.parse(cut.before);
+  for (const thread of snapshot.threads) {
+    const count = missing.get(thread.projectId);
+    if (count === undefined || !isOlderSettledThreadShell(thread, beforeMs)) continue;
+    if (count === 1) missing.delete(thread.projectId);
+    else missing.set(thread.projectId, count - 1);
+  }
+  return new Set(missing.keys());
+}
+
+function projectRecentsNeedReload(
+  snapshot: OrchestrationV2ShellSnapshot,
+  projects: ReadonlySet<ProjectId>,
+  nowMs: number,
+): boolean {
+  const counts = new Map<ProjectId, number>();
+  for (const thread of snapshot.threads) {
+    if (!projects.has(thread.projectId) || !isProjectRecentSettledThread(thread, nowMs)) continue;
+    counts.set(thread.projectId, (counts.get(thread.projectId) ?? 0) + 1);
+  }
+  for (const projectId of projects) {
+    if ((counts.get(projectId) ?? 0) < SHELL_RECENT_SETTLED_PER_PROJECT) return true;
+  }
+  return false;
 }
 
 type HttpShellOutcome =
@@ -215,7 +259,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // The server snapshot the in-memory rows descend from, directly or through the cache.
   // Only a server snapshot renews it; `snapshot-required` drops it.
   const origin = yield* Ref.make(cachedOrigin);
-  const reloadRequests = yield* Queue.unbounded<void>();
+  let omittedSettledProjects =
+    Option.isSome(cachedSnapshot) && cachedOrigin?.keepRecentSettledByProject
+      ? projectsWithOmittedSettledRows(cachedSnapshot.value)
+      : new Set<ProjectId>();
+  const reloadRequests = yield* Queue.sliding<void>(1);
   let defectRetries = 0;
   const latestLive = yield* Ref.make<Option.Option<LiveShell>>(Option.none());
   const persistence = yield* Queue.sliding<OrchestrationV2ShellSnapshot>(1);
@@ -329,6 +377,22 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     let next = initial;
     let receivedAuthoritativeSnapshot = false;
     let snapshotRequired = false;
+    const recentProjectsToCheck = new Set<ProjectId>();
+    const nowMs = identity?.keepRecentSettledByProject ? yield* Clock.currentTimeMillis : 0;
+    const noteDepartedRecent = (
+      previous: OrchestrationV2ThreadShell,
+      current?: OrchestrationV2ThreadShell,
+    ) => {
+      if (
+        omittedSettledProjects.has(previous.projectId) &&
+        isProjectRecentSettledThread(previous, nowMs) &&
+        (current === undefined ||
+          current.projectId !== previous.projectId ||
+          !isProjectRecentSettledThread(current, nowMs))
+      ) {
+        recentProjectsToCheck.add(previous.projectId);
+      }
+    };
     let deltas: Array<ShellStreamEvent> = [];
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
@@ -353,7 +417,15 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         next = {
           ...next,
           removedAt: removedAt ?? next.removedAt,
-          snapshot: Option.some(applyShellStreamEvents(next.snapshot.value, deltas)),
+          snapshot: Option.some(
+            applyShellStreamEvents(
+              next.snapshot.value,
+              deltas,
+              identity?.keepRecentSettledByProject && omittedSettledProjects.size > 0
+                ? noteDepartedRecent
+                : undefined,
+            ),
+          ),
           status: waiting ? "synchronizing" : "live",
           error: Option.none(),
         };
@@ -392,7 +464,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ? undefined
           : { resolvedRepositoryIdentityRoots: item.resolvedRepositoryIdentityRoots },
       );
-      if (authoritative) receivedAuthoritativeSnapshot = true;
+      if (authoritative) {
+        receivedAuthoritativeSnapshot = true;
+        omittedSettledProjects = identity?.keepRecentSettledByProject
+          ? projectsWithOmittedSettledRows(nextSnapshot)
+          : new Set();
+        recentProjectsToCheck.clear();
+      }
       next = {
         snapshot: Option.some(nextSnapshot),
         status:
@@ -405,9 +483,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     flushDeltas();
     yield* Ref.set(awaitingCompletion, waiting);
     let nextOrigin = yield* Ref.get(origin);
-    if (snapshotRequired) {
-      // The rows stay on screen but reload before the next resume; the cache keeps the old
-      // origin until that reload saves, which costs at most one more refusal.
+    const refillRequired =
+      (nextOrigin?.keepRecentSettledByProject || receivedAuthoritativeSnapshot) &&
+      recentProjectsToCheck.size > 0 &&
+      Option.isSome(next.snapshot) &&
+      projectRecentsNeedReload(next.snapshot.value, recentProjectsToCheck, nowMs);
+    if (snapshotRequired || refillRequired) {
+      // Keep the displayed rows while replacing the environment's snapshot once.
       nextOrigin = undefined;
       yield* Ref.set(origin, nextOrigin);
       yield* Queue.offer(reloadRequests, undefined);
