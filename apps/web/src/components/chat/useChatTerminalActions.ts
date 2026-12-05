@@ -183,6 +183,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         direction === "vertical"
           ? storeSplitTerminalVertical(activeThreadRef, terminalId)
           : storeSplitTerminal(activeThreadRef, terminalId),
+      unplace: terminalActions.dropFailedDrawerTerminal,
     });
     if (!launched) return;
     focusTerminal(activeThreadRef, launched.terminalId);
@@ -193,6 +194,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     if (!activeThreadRef) return;
     const launched = terminalActions.launchTerminal({
       place: (terminalId) => storeNewTerminal(activeThreadRef, terminalId),
+      unplace: terminalActions.dropFailedDrawerTerminal,
     });
     if (!launched) return;
     focusTerminal(activeThreadRef, launched.terminalId);
@@ -260,7 +262,11 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
           ? storeNewTerminal(activeThreadRef, terminalId)
           : storeEnsureTerminal(activeThreadRef, terminalId, { open: true }),
       ...(reusableTerminalId === null
-        ? { size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS } }
+        ? {
+            size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS },
+            // The thread error below reports why.
+            unplace: terminalActions.dropDrawerTerminal,
+          }
         : { terminalId: reusableTerminalId }),
       location: { cwd: targetCwd, worktreePath: targetWorktreePath },
       stopOnSettle: script.stopOnSettle ?? false,

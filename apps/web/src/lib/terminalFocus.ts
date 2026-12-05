@@ -77,6 +77,24 @@ export function focusTerminal(threadRef: ScopedThreadRef, terminalId: string): v
   pendingFocus = focusMountedTarget(threadKey, terminalId) ? null : { threadKey, terminalId };
 }
 
+/** Whether the terminal has focus or the latest request for it, so removing it may move focus. */
+export function terminalHoldsFocus(threadRef: ScopedThreadRef, terminalId: string): boolean {
+  const threadKey = scopedThreadKey(threadRef);
+  if (isPending(threadKey, terminalId)) return true;
+  const activeElement = document.activeElement;
+  if (!activeElement) return false;
+  for (const target of focusTargets) {
+    if (
+      target.terminalId === terminalId &&
+      scopedThreadKey(target.threadRef) === threadKey &&
+      target.element?.contains(activeElement)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Focuses the drawer terminal the store now marks active, after an open, close
  * or switch. A thread whose drawer ended up closed drops its waiting request.
