@@ -333,6 +333,15 @@ export interface DiscoveredMount {
   readonly isT3Storage: boolean;
 }
 
+interface InternalDiscoveredMount extends DiscoveredMount {
+  readonly matchedT3Indices: ReadonlyArray<number>;
+}
+
+const stripMountMeta = ({
+  matchedT3Indices: _,
+  ...mount
+}: InternalDiscoveredMount): DiscoveredMount => mount;
+
 const LINUX_STORAGE_FS_TYPES = new Set([
   "ext2",
   "ext3",
@@ -424,15 +433,10 @@ const prefersMountCandidate = (
   return candidate.mount < current.mount;
 };
 
-/**
- * Local storage mounts from Linux `/proc/self/mountinfo`, deduplicated across bind mounts,
- * btrfs subvolumes, and ZFS datasets. Resolves `t3Dirs` before deduplicating so a bind mount
- * such as `~/.t3 -> /work/.t3` maps back to `/work`.
- */
-export function parseLinuxMounts(
+function parseLinuxMountsInternal(
   mountInfo: string,
   t3Dirs: ReadonlyArray<string>,
-): ReadonlyArray<DiscoveredMount> {
+): ReadonlyArray<InternalDiscoveredMount> {
   interface RawLinuxMount {
     readonly mountId: string;
     readonly parentId: string;
@@ -507,15 +511,19 @@ export function parseLinuxMounts(
   }
   const visible = [...visibleByMount.values()];
 
-  const t3Keys = new Set<string>();
-  for (const dir of t3Dirs) {
+  const t3IndicesByKey = new Map<string, Array<number>>();
+  t3Dirs.forEach((dir, index) => {
     let deepest: RawLinuxMount | null = null;
     for (const entry of visible) {
       if (!posixPathContains(entry.mount, dir)) continue;
       if (deepest === null || entry.mount.length > deepest.mount.length) deepest = entry;
     }
-    if (deepest !== null) t3Keys.add(deepest.key);
-  }
+    if (deepest !== null) {
+      const list = t3IndicesByKey.get(deepest.key) ?? [];
+      list.push(index);
+      t3IndicesByKey.set(deepest.key, list);
+    }
+  });
 
   const kept = new Map<string, RawLinuxMount>();
   for (const entry of visible) {
@@ -530,7 +538,7 @@ export function parseLinuxMounts(
     if (!isStorage) continue;
     if (/^\/dev\/(?:loop|zram|ram|sr)\d*/.test(entry.source)) continue;
     if (entry.options.includes("ro") && entry.mount !== "/") continue;
-    const isT3 = t3Keys.has(entry.key);
+    const isT3 = t3IndicesByKey.has(entry.key);
     if (
       !isT3 &&
       LINUX_IGNORED_MOUNT_PREFIXES.some((prefix) => posixPathContains(prefix, entry.mount))
@@ -543,11 +551,26 @@ export function parseLinuxMounts(
     }
   }
 
-  return [...kept.values()].map((entry) => ({
-    mount: entry.mount,
-    isT3Storage: t3Keys.has(entry.key),
-  }));
+  return [...kept.values()].map((entry) => {
+    const matchedT3Indices = t3IndicesByKey.get(entry.key) ?? [];
+    return {
+      mount: entry.mount,
+      isT3Storage: matchedT3Indices.length > 0,
+      matchedT3Indices,
+    };
+  });
 }
+
+/**
+ * Local storage mounts from Linux `/proc/self/mountinfo`, deduplicated across bind mounts,
+ * btrfs subvolumes, and ZFS datasets. Resolves `t3Dirs` before deduplicating so a bind mount
+ * such as `~/.t3 -> /work/.t3` maps back to `/work`.
+ */
+export const parseLinuxMounts = (
+  mountInfo: string,
+  t3Dirs: ReadonlyArray<string>,
+): ReadonlyArray<DiscoveredMount> =>
+  parseLinuxMountsInternal(mountInfo, t3Dirs).map(stripMountMeta);
 
 const darwinMountDedupKey = (device: string, fsType: string) => {
   if (fsType === "apfs") {
@@ -557,14 +580,10 @@ const darwinMountDedupKey = (device: string, fsType: string) => {
   return device;
 };
 
-/**
- * Local storage mounts from macOS `/sbin/mount`. Excludes `nobrowse` system/simulator volumes
- * and read-only disk images, and collapses volumes that share an APFS container.
- */
-export function parseDarwinMounts(
+function parseDarwinMountsInternal(
   output: string,
   t3Dirs: ReadonlyArray<string>,
-): ReadonlyArray<DiscoveredMount> {
+): ReadonlyArray<InternalDiscoveredMount> {
   interface RawDarwinMount {
     readonly device: string;
     readonly mount: string;
@@ -591,15 +610,19 @@ export function parseDarwinMounts(
     });
   }
 
-  const t3Keys = new Set<string>();
-  for (const dir of t3Dirs) {
+  const t3IndicesByKey = new Map<string, Array<number>>();
+  t3Dirs.forEach((dir, index) => {
     let deepest: RawDarwinMount | null = null;
     for (const entry of parsed) {
       if (!posixPathContains(entry.mount, dir)) continue;
       if (deepest === null || entry.mount.length > deepest.mount.length) deepest = entry;
     }
-    if (deepest !== null) t3Keys.add(deepest.key);
-  }
+    if (deepest !== null) {
+      const list = t3IndicesByKey.get(deepest.key) ?? [];
+      list.push(index);
+      t3IndicesByKey.set(deepest.key, list);
+    }
+  });
 
   const kept = new Map<string, RawDarwinMount>();
   for (const entry of parsed) {
@@ -607,7 +630,7 @@ export function parseDarwinMounts(
     if (!entry.flags.has("local")) continue;
     if (entry.flags.has("nobrowse")) continue;
     if (entry.flags.has("read-only") && entry.mount !== "/") continue;
-    const isT3 = t3Keys.has(entry.key);
+    const isT3 = t3IndicesByKey.has(entry.key);
     if (entry.mount !== "/" && !entry.mount.startsWith("/Volumes/") && !isT3) continue;
     const existing = kept.get(entry.key);
     if (
@@ -622,28 +645,40 @@ export function parseDarwinMounts(
     const volumeName = entry.mount.startsWith("/Volumes/")
       ? entry.mount.slice("/Volumes/".length).trim()
       : "";
+    const matchedT3Indices = t3IndicesByKey.get(entry.key) ?? [];
     return {
       mount: entry.mount,
       ...(volumeName ? { label: volumeName } : {}),
-      isT3Storage: t3Keys.has(entry.key),
+      isT3Storage: matchedT3Indices.length > 0,
+      matchedT3Indices,
     };
   });
 }
 
-const windowsDriveLetter = (path: string) => /^([A-Za-z]):/.exec(path.trim())?.[1]?.toUpperCase();
-
-/** Local fixed drives from PowerShell `[System.IO.DriveInfo]::GetDrives()` TSV output. */
-export function parseWindowsDrives(
+/**
+ * Local storage mounts from macOS `/sbin/mount`. Excludes `nobrowse` system/simulator volumes
+ * and read-only disk images, and collapses volumes that share an APFS container.
+ */
+export const parseDarwinMounts = (
   output: string,
   t3Dirs: ReadonlyArray<string>,
-): ReadonlyArray<DiscoveredMount> {
-  const t3Letters = new Set(
-    t3Dirs.flatMap((dir) => {
-      const letter = windowsDriveLetter(dir);
-      return letter ? [letter] : [];
-    }),
-  );
-  const kept = new Map<string, DiscoveredMount>();
+): ReadonlyArray<DiscoveredMount> => parseDarwinMountsInternal(output, t3Dirs).map(stripMountMeta);
+
+const windowsDriveLetter = (path: string) => /^([A-Za-z]):/.exec(path.trim())?.[1]?.toUpperCase();
+
+function parseWindowsDrivesInternal(
+  output: string,
+  t3Dirs: ReadonlyArray<string>,
+): ReadonlyArray<InternalDiscoveredMount> {
+  const t3IndicesByLetter = new Map<string, Array<number>>();
+  t3Dirs.forEach((dir, index) => {
+    const letter = windowsDriveLetter(dir);
+    if (!letter) return;
+    const list = t3IndicesByLetter.get(letter) ?? [];
+    list.push(index);
+    t3IndicesByLetter.set(letter, list);
+  });
+  const kept = new Map<string, InternalDiscoveredMount>();
   for (const rawLine of output.split(/\r?\n/)) {
     if (!rawLine.trim()) continue;
     const tab = rawLine.indexOf("\t");
@@ -653,14 +688,22 @@ export function parseWindowsDrives(
     const letter = rawMount[0]!.toUpperCase();
     const mount = `${letter}:\\`;
     if (kept.has(letter)) continue;
+    const matchedT3Indices = t3IndicesByLetter.get(letter) ?? [];
     kept.set(letter, {
       mount,
       ...(rawLabel ? { label: rawLabel } : {}),
-      isT3Storage: t3Letters.has(letter),
+      isT3Storage: matchedT3Indices.length > 0,
+      matchedT3Indices,
     });
   }
   return [...kept.values()];
 }
+
+/** Local fixed drives from PowerShell `[System.IO.DriveInfo]::GetDrives()` TSV output. */
+export const parseWindowsDrives = (
+  output: string,
+  t3Dirs: ReadonlyArray<string>,
+): ReadonlyArray<DiscoveredMount> => parseWindowsDrivesInternal(output, t3Dirs).map(stripMountMeta);
 
 function cgroupNumber(text: string, pattern: RegExp): number | null {
   const value = pattern.exec(text)?.[1];
@@ -859,7 +902,7 @@ const make = Effect.fn("makeHostResources")(function* () {
           Effect.timeout("1 second"),
           Effect.orElseSucceed(() => ""),
         );
-      return parseDarwinMounts(output, resolvedDirs);
+      return parseDarwinMountsInternal(output, resolvedDirs);
     }
     if (platform === "win32") {
       const output = yield* spawner
@@ -879,9 +922,9 @@ const make = Effect.fn("makeHostResources")(function* () {
           Effect.timeout("2 seconds"),
           Effect.orElseSucceed(() => ""),
         );
-      return parseWindowsDrives(output, resolvedDirs);
+      return parseWindowsDrivesInternal(output, resolvedDirs);
     }
-    return [] as ReadonlyArray<DiscoveredMount>;
+    return [] as ReadonlyArray<InternalDiscoveredMount>;
   });
 
   // Discovering drives via a subprocess is cached so 5 s live polling stays light on macOS/Windows.
@@ -894,7 +937,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const discoverMounts = Effect.gen(function* () {
     if (platform === "linux") {
       const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, { concurrency: 1 });
-      return parseLinuxMounts(yield* readFile("/proc/self/mountinfo"), resolvedDirs);
+      return parseLinuxMountsInternal(yield* readFile("/proc/self/mountinfo"), resolvedDirs);
     }
     return yield* Cache.get(subprocessMountCache, "mounts");
   });
@@ -910,6 +953,15 @@ const make = Effect.fn("makeHostResources")(function* () {
       concurrency: MAX_IN_FLIGHT_PRIMARY_PROBES,
     });
     const statsByPath = new Map(t3DiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
+    // Reuse primary readings for discovered T3 mounts so a stalled optional mount never suppresses healthy T3 storage.
+    for (const entry of mounts) {
+      if (entry.matchedT3Indices.length === 0 || statsByPath.has(entry.mount)) continue;
+      const matched =
+        entry.matchedT3Indices
+          .map((index) => primaryStats[index] ?? null)
+          .find((stats) => stats !== null) ?? null;
+      if (matched !== null) statsByPath.set(entry.mount, matched);
+    }
     const optionalMounts = mounts
       .map((entry) => entry.mount)
       .filter((mount) => !statsByPath.has(mount));

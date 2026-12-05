@@ -290,9 +290,11 @@ describe("HostResources.layer", () => {
     Effect.gen(function* () {
       setup();
       const config = yield* Config.ServerConfig;
+      const workDisk = { bavail: 750 * 1024 * 1024, blocks: 1500 * 1024 * 1024, bsize: 1024 };
       host.disksByPath = {
         "/": { bavail: 20 * 1024 * 1024, blocks: 100 * 1024 * 1024, bsize: 1024 },
-        "/work": { bavail: 750 * 1024 * 1024, blocks: 1500 * 1024 * 1024, bsize: 1024 },
+        "/work": workDisk,
+        [config.baseDir]: workDisk,
         "/mnt/archive": { bavail: 1000 * 1024 * 1024, blocks: 2000 * 1024 * 1024, bsize: 1024 },
       };
       const mountInfo = [
@@ -334,9 +336,11 @@ describe("HostResources.layer", () => {
     Effect.gen(function* () {
       setup();
       const config = yield* Config.ServerConfig;
+      const workDisk = { bavail: 750 * 1024 * 1024, blocks: 1500 * 1024 * 1024, bsize: 1024 };
       host.disksByPath = {
         "/": { bavail: 20 * 1024 * 1024, blocks: 100 * 1024 * 1024, bsize: 1024 },
-        "/work": { bavail: 750 * 1024 * 1024, blocks: 1500 * 1024 * 1024, bsize: 1024 },
+        "/work": workDisk,
+        [config.baseDir]: workDisk,
       };
       const mountInfo = [
         "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/vg-root rw",
@@ -406,6 +410,17 @@ describe("HostResources.layer", () => {
       yield* TestClock.adjust("2 seconds");
       const snapshot = yield* Fiber.join(sampleFiber);
       expect(snapshot.diskFreeBytes).toBe(2 * GiB);
+      expect(snapshot.disks).toEqual([
+        { mount: "/", freeBytes: 256 * GiB, totalBytes: 512 * GiB, isT3Storage: true },
+      ]);
+      // Even after the 5 s cache expires while the optional probe remains hung, the T3 disk stays reported.
+      yield* TestClock.adjust("6 seconds");
+      const secondFiber = yield* Effect.forkChild(hostResources.read);
+      yield* TestClock.adjust("200 millis");
+      const secondSnapshot = yield* Fiber.join(secondFiber);
+      expect(secondSnapshot.disks).toEqual([
+        { mount: "/", freeBytes: 256 * GiB, totalBytes: 512 * GiB, isT3Storage: true },
+      ]);
       // Both primary T3 paths keep their own slots, so worktreesDir's severe pressure is never skipped.
       const pressure = yield* hostResources.readPressure;
       expect(pressure).toMatchObject({ disk: "severe", diskFreeBytes: 2 * GiB });
