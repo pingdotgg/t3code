@@ -24,27 +24,32 @@ export const CONTEXT_AGENT_DRIVER_KIND = ProviderDriverKind.make("contextAgent")
 /** T3's slug for the model the context-agent app itself has selected. */
 export const CONTEXT_AGENT_DEFAULT_MODEL_SLUG = "default";
 export const CONTEXT_AGENT_EFFORT_CONFIG_ID = "effort";
-const CONTEXT_AGENT_DEFAULT_EFFORT = "medium";
-
-const CONTEXT_AGENT_EFFORT_LABELS = {
+const CONTEXT_AGENT_EFFORT_LABELS: Readonly<Record<string, string>> = {
+  default: "Default",
   auto: "Auto",
+  none: "None",
+  minimal: "Minimal",
   low: "Low",
   medium: "Medium",
   high: "High",
   xhigh: "Extra High",
   max: "Max",
-} as const;
+};
 
-export const CONTEXT_AGENT_EFFORT_OPTION_DESCRIPTOR: ProviderOptionDescriptor = {
+/** The effort choices of one model: the efforts the app lists for it, its own default marked. */
+export const contextAgentEffortDescriptor = (
+  efforts: ReadonlyArray<string>,
+  defaultEffort: string | undefined,
+): ProviderOptionDescriptor => ({
   id: CONTEXT_AGENT_EFFORT_CONFIG_ID,
   label: "Effort",
   type: "select",
-  options: Object.entries(CONTEXT_AGENT_EFFORT_LABELS).map(([id, label]) => ({
+  options: efforts.map((id) => ({
     id,
-    label,
-    ...(id === CONTEXT_AGENT_DEFAULT_EFFORT ? { isDefault: true } : {}),
+    label: CONTEXT_AGENT_EFFORT_LABELS[id] ?? id,
+    ...(id === defaultEffort ? { isDefault: true } : {}),
   })),
-};
+});
 
 /** Every context-agent session runs with explicit approvals or fully automatic. */
 export const CONTEXT_AGENT_SUPPORTED_RUNTIME_MODES = [
