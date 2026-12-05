@@ -3,7 +3,11 @@ import * as NodeHttp from "node:http";
 import { describe, expect, it } from "vite-plus/test";
 import { codexAuthDeliveryUrl, readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
-import { receiveCodexAuthCallback, cancelCodexAuthCallback } from "./CodexAuthCallback.ts";
+import {
+  receiveCodexAuthCallback,
+  cancelProviderAuthCallback,
+  receiveProviderAuthCallback,
+} from "@t3tools/shared/providerAuthCallback";
 
 // Holds every probe socket until all ports are read, so one call never returns the same port twice.
 async function freePorts(count: number) {
@@ -113,7 +117,7 @@ describe("desktop Codex callback helper", () => {
           authorizationUrl,
           async () => {
             if (external) abort.abort();
-            else cancelCodexAuthCallback(authorizationUrl);
+            else cancelProviderAuthCallback(authorizationUrl);
             return opening.promise;
           },
           undefined,
@@ -148,5 +152,99 @@ describe("desktop Codex callback helper", () => {
       return true;
     });
     expect(await Promise.all([receiveA, receiveB])).toEqual([callback(a), callback(b)]);
+  });
+});
+
+describe("desktop Antigravity callback", () => {
+  it("receives the exact Google loopback callback without opening a port for hosted sign-in", async () => {
+    const authorizationUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    authorizationUrl.search = new URLSearchParams({
+      response_type: "code",
+      redirect_uri: `http://127.0.0.1:${await freePort()}/`,
+      state: "google-state",
+    }).toString();
+    const expected = callback(authorizationUrl.toString());
+    const googleCallback = new URL(expected);
+    googleCallback.searchParams.delete("client_id");
+    googleCallback.searchParams.set("iss", "https://accounts.google.com");
+    let responseChecked: Promise<boolean> | undefined;
+    const received = await receiveProviderAuthCallback(authorizationUrl.toString(), () => {
+      responseChecked = (async () => {
+        const foreign = new URL(googleCallback);
+        foreign.searchParams.append("state", "google-state");
+        expect((await fetch(foreign)).status).toBe(400);
+        const response = await fetch(googleCallback);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(await response.text()).not.toContain("test-code");
+        return true;
+      })();
+      return responseChecked;
+    });
+    await responseChecked;
+    expect(received).toBe(googleCallback.toString());
+
+    authorizationUrl.searchParams.set("redirect_uri", "https://antigravity.google/oauth-callback");
+    await expect(
+      receiveProviderAuthCallback(authorizationUrl.toString(), async () => {
+        throw new Error("Browser should not open for a hosted callback");
+      }),
+    ).rejects.toThrow("invalid Google sign-in URL");
+  });
+
+  it("cancels a Codex listener by OAuth state even when authorization parameters are reordered", async ({
+    onTestFinished,
+  }) => {
+    const authorizationUrl = request(await freePort(), "r".repeat(43));
+    const reordered = new URL(authorizationUrl);
+    reordered.search = new URLSearchParams(
+      [...reordered.searchParams.entries()].reverse(),
+    ).toString();
+    const opening = Promise.withResolvers<boolean>();
+    onTestFinished(() => opening.resolve(true));
+    await expect(
+      receiveCodexAuthCallback(authorizationUrl, async () => {
+        cancelProviderAuthCallback(reordered.toString());
+        return opening.promise;
+      }),
+    ).rejects.toThrow("cancelled");
+  });
+
+  it("rejects loopback callbacks whose Host header does not match redirect_uri", async () => {
+    const port = await freePort();
+    const authorizationUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    authorizationUrl.search = new URLSearchParams({
+      response_type: "code",
+      redirect_uri: `http://127.0.0.1:${port}/`,
+      state: "host-check-state",
+    }).toString();
+    const expected = callback(authorizationUrl.toString());
+    const googleCallback = new URL(expected);
+    googleCallback.searchParams.delete("client_id");
+    googleCallback.searchParams.set("iss", "https://accounts.google.com");
+
+    const received = await receiveProviderAuthCallback(authorizationUrl.toString(), async () => {
+      const badHostStatus = await new Promise<number>((resolve, reject) => {
+        const req = NodeHttp.request(
+          {
+            hostname: "127.0.0.1",
+            port,
+            path: `${googleCallback.pathname}${googleCallback.search}`,
+            method: "GET",
+            headers: { host: `evil.example:${port}` },
+          },
+          (res) => {
+            res.resume();
+            res.once("end", () => resolve(res.statusCode ?? 0));
+          },
+        );
+        req.once("error", reject);
+        req.end();
+      });
+      expect(badHostStatus).toBe(400);
+      expect((await fetch(googleCallback)).status).toBe(200);
+      return true;
+    });
+    expect(received).toBe(googleCallback.toString());
   });
 });

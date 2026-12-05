@@ -12,8 +12,9 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
+import { listensOnLoopback } from "@t3tools/shared/hostClassification";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { CopyIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -21,6 +22,7 @@ import { isWebUrl } from "../../browser/webUrl";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { readPreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -58,6 +60,7 @@ export function ProviderAuthenticationSection({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const pendingCommandRef = useRef<Promise<boolean> | null>(null);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
   const auth = query.data;
@@ -110,30 +113,68 @@ export function ProviderAuthenticationSection({
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : auth?.authorizationUrl;
+  const receivingCallback = useRef<{ key: string; url: string } | null>(null);
+  const callbackFlowId =
+    provider.driver === "antigravity" &&
+    !readOnly &&
+    auth?.phase === "waiting" &&
+    (!interaction || (interaction.type === "browser" && interaction.acceptsCallback))
+      ? auth.flowId
+      : null;
+  const callbackKey =
+    callbackFlowId && url ? JSON.stringify([environmentId, instanceId, callbackFlowId, url]) : null;
 
-  async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the desktop callback listener when the sign-in changes or settings close
+  useEffect(() => {
+    return () => {
+      const receiving = receivingCallback.current;
+      if (!receiving || receiving.key !== callbackKey) return;
+      receivingCallback.current = null;
+      void window.desktopBridge?.cancelProviderAuthCallback(receiving.url).catch(() => undefined);
+    };
+  }, [callbackKey]);
+
+  async function run(
+    command: () => Promise<AtomCommandResult<unknown, unknown>>,
+    options?: { clearsCallback?: boolean },
+  ) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
     setError(null);
-    let succeeded = false;
-    try {
-      const result = await command();
-      if (result._tag === "Success") succeeded = true;
-      else if (!isAtomCommandInterrupted(result)) {
-        const failure = squashAtomCommandFailure(result);
-        setError(
-          failure instanceof Error
-            ? (thrownErrorMessage(failure, m) ?? failure.message)
-            : gt`Provider sign-in failed. Try again.`,
-        );
+    const execution = (async () => {
+      let succeeded = false;
+      try {
+        const result = await command();
+        if (result._tag === "Success") {
+          succeeded = true;
+          if (options?.clearsCallback) {
+            const receiving = receivingCallback.current;
+            if (receiving) {
+              receivingCallback.current = null;
+              void window.desktopBridge
+                ?.cancelProviderAuthCallback(receiving.url)
+                .catch(() => undefined);
+            }
+          }
+        } else if (!isAtomCommandInterrupted(result)) {
+          const failure = squashAtomCommandFailure(result);
+          setError(
+            failure instanceof Error
+              ? (thrownErrorMessage(failure, m) ?? failure.message)
+              : gt`Provider sign-in failed. Try again.`,
+          );
+        }
+      } catch {
+        setError(gt`Provider sign-in failed. Try again.`);
       }
-    } catch {
-      setError(gt`Provider sign-in failed. Try again.`);
-    }
-    pendingRef.current = false;
-    setPending(false);
-    return succeeded;
+      pendingRef.current = false;
+      pendingCommandRef.current = null;
+      setPending(false);
+      return succeeded;
+    })();
+    pendingCommandRef.current = execution;
+    return execution;
   }
 
   async function send(response: ProviderAuthResponse) {
@@ -161,9 +202,44 @@ export function ProviderAuthenticationSection({
         pending?.close();
         return;
       }
-      if (pending) pending.location.href = url;
-      else await ensureLocalApi().shell.openExternal(url);
       setError(null);
+      const receive = window.desktopBridge?.receiveProviderAuthCallback;
+      const connection = receive && callbackKey ? readPreparedConnection(environmentId) : null;
+      const remote =
+        connection !== null &&
+        (connection.target._tag === "RelayConnectionTarget" ||
+          connection.target._tag === "SshConnectionTarget" ||
+          !listensOnLoopback(new URL(connection.httpBaseUrl).hostname));
+      if (receive && callbackKey && callbackFlowId && remote) {
+        if (receivingCallback.current?.key === callbackKey) {
+          await ensureLocalApi().shell.openExternal(url);
+          return;
+        }
+        const receiving = { key: callbackKey, url };
+        receivingCallback.current = receiving;
+        let callbackUrl: string;
+        try {
+          callbackUrl = await receive(url);
+        } catch {
+          if (receivingCallback.current === receiving) {
+            receivingCallback.current = null;
+            setError(gt`Could not finish sign-in on this computer. Try again.`);
+          }
+          return;
+        }
+        while (pendingCommandRef.current) {
+          await pendingCommandRef.current;
+        }
+        if (receivingCallback.current !== receiving) return;
+        receivingCallback.current = null;
+        await run(() =>
+          complete({ environmentId, input: { instanceId, flowId: callbackFlowId, callbackUrl } }),
+        );
+      } else if (pending) {
+        pending.location.href = url;
+      } else {
+        await ensureLocalApi().shell.openExternal(url);
+      }
     } catch {
       pending?.close();
       setError(gt`Could not open the sign-in page. Copy the link and open it in your browser.`);
@@ -294,8 +370,9 @@ export function ProviderAuthenticationSection({
                 aria-label={gt`Cancel sign-in`}
                 disabled={disabled}
                 onClick={() =>
-                  void run(() =>
-                    cancel({ environmentId, input: { instanceId, flowId: auth.flowId! } }),
+                  void run(
+                    () => cancel({ environmentId, input: { instanceId, flowId: auth.flowId! } }),
+                    { clearsCallback: true },
                   )
                 }
               >
@@ -468,11 +545,13 @@ export function ProviderAuthenticationSection({
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!auth?.flowId || !values.callback?.trim()) return;
-                void run(() =>
-                  complete({
-                    environmentId,
-                    input: { instanceId, flowId: auth.flowId!, callbackUrl: values.callback! },
-                  }),
+                void run(
+                  () =>
+                    complete({
+                      environmentId,
+                      input: { instanceId, flowId: auth.flowId!, callbackUrl: values.callback! },
+                    }),
+                  { clearsCallback: true },
                 ).then((sent) => {
                   if (sent) setDraft({ id: "", values: {} });
                 });

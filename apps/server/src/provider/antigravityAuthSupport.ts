@@ -2,6 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 
 import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
+import { antigravityAuthorizationRequest } from "@t3tools/shared/antigravityAuthCallback";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
@@ -37,7 +38,6 @@ const maxBrowserHelperLineLength =
   2;
 const maxStdoutLineBytes = 16 * 1024 * 1024;
 const authPrefixBytes = new TextEncoder().encode(ANTIGRAVITY_AUTH_STDOUT_PREFIX);
-const decodeUrl = Schema.decodeUnknownEffect(Schema.URLFromString);
 const decodeBrowserHelperUrl = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.String));
 const ProfileSettingsFile = Schema.Struct({
   auth: Schema.Struct({ type: Schema.String }),
@@ -599,48 +599,12 @@ export function buildAntigravityAcpSpawnInput(input: {
   };
 }
 
-/** Where `agy acp --login` sends Google; the page shows a code the user pastes back. */
-const ANTIGRAVITY_CODE_REDIRECT_URI = "https://antigravity.google/oauth-callback";
-
 export const parseAntigravityAuthorizationUrl = Effect.fn("parseAntigravityAuthorizationUrl")(
-  function* (
-    authorizationUrl: string,
-    kind: "loopback" | "code" = "loopback",
-  ): Effect.fn.Return<AntigravityAuthorizationUrl, AcpErrors.AcpError> {
-    const invalidUrl = () =>
-      authSupportError("Antigravity returned an invalid Google sign-in URL.");
-    if (authorizationUrl.length > maxAuthorizationUrlLength || /\s/.test(authorizationUrl)) {
-      return yield* invalidUrl();
-    }
-    const url = yield* decodeUrl(authorizationUrl).pipe(Effect.mapError(invalidUrl));
-    const state = url.searchParams.get("state");
-    const redirectUri = url.searchParams.get("redirect_uri");
-    if (
-      url.origin !== "https://accounts.google.com" ||
-      url.pathname !== (kind === "loopback" ? "/o/oauth2/v2/auth" : "/o/oauth2/auth") ||
-      url.username !== "" ||
-      url.password !== "" ||
-      url.hash !== "" ||
-      url.searchParams.getAll("state").length !== 1 ||
-      url.searchParams.getAll("redirect_uri").length !== 1 ||
-      url.searchParams.getAll("response_type").length !== 1 ||
-      url.searchParams.get("response_type") !== "code" ||
-      state === null ||
-      state.length === 0 ||
-      state.length > 512 ||
-      /\s/.test(state) ||
-      redirectUri === null ||
-      (kind === "loopback"
-        ? !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/$/.test(redirectUri)
-        : redirectUri !== ANTIGRAVITY_CODE_REDIRECT_URI)
-    ) {
-      return yield* invalidUrl();
-    }
-    if (kind === "code") return { authorizationUrl, redirectUri, state };
-    const redirect = yield* decodeUrl(redirectUri).pipe(Effect.mapError(invalidUrl));
-    if (Number(redirect.port) < 1_024) return yield* invalidUrl();
-    return { authorizationUrl, redirectUri, state };
-  },
+  (authorizationUrl: string, kind: "loopback" | "code" = "loopback") =>
+    Effect.try({
+      try: () => antigravityAuthorizationRequest(authorizationUrl, kind),
+      catch: () => authSupportError("Antigravity returned an invalid Google sign-in URL."),
+    }),
 );
 
 /**
