@@ -1302,7 +1302,9 @@ export function WorkflowInbox({
                 : omittedLabel === null
                   ? gt`${{ count: shownWaiting }} waiting`
                   : gt`${{ count: shownWaiting }} shown`}
-              {omittedLabel === null || omittedOnly ? null : ` · ${omittedLabel}`}
+              {omittedLabel === null || (omittedOnly && queue.length === 0)
+                ? null
+                : ` · ${omittedLabel}`}
               {answered.size === 0 ? null : ` · ${gt`${{ count: answered.size }} answered`}`}
             </span>
             {allRuns && skipped > 0 ? (
