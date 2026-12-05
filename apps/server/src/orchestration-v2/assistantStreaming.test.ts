@@ -105,6 +105,16 @@ const paragraphCases: ReadonlyArray<{
     ],
   },
   {
+    name: "a paragraph that keeps growing without an idle gap",
+    steps: [
+      { at: 0, text: "The", shows: null },
+      { at: 600, text: "The build", shows: null },
+      { at: 1_200, text: "The build is", shows: null },
+      { at: 1_800, text: "The build is running", shows: null },
+      { idle: 2_000, shows: ["The build is running"] },
+    ],
+  },
+  {
     name: "a code fence that keeps growing without an idle gap",
     steps: [
       { at: 0, text: "A\n\n```ts\nx", shows: "A\n\n" },

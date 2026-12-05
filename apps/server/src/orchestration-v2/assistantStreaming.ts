@@ -175,7 +175,7 @@ export function splitBufferedAssistantText(text: string): { ready: string; rest:
 // Long enough to ride out normal gaps between chunks; short enough that text written before a
 // long tool call or background wait does not look lost.
 const ASSISTANT_IDLE_FLUSH_MS = 800;
-const MAX_FENCE_HOLD_MS = 2_000;
+const MAX_HOLD_MS = 2_000;
 
 type StreamedMessage = {
   readonly id: string;
@@ -217,9 +217,9 @@ function withText(
 }
 
 /**
- * Paragraph mode delivers streamed text at Markdown boundaries, at most every 400ms. A pause
- * of `idleFlushMs` delivers the whole snapshot. Open code blocks also flush during continuous
- * output so a long block cannot keep resetting the idle timer and hide minutes of progress.
+ * Paragraph mode delivers text at Markdown boundaries at most once every 400 ms.
+ * Flush the whole snapshot when the stream pauses or when text keeps arriving
+ * without a new boundary for two seconds.
  */
 export function makeAssistantStreamingFilter(
   mode: ResponseStreamingMode,
@@ -267,7 +267,6 @@ export function makeAssistantStreamingFilter(
     const publish = !delivered.startsWith(ready);
     const text = publish ? ready : delivered;
     const heldSince = !publish && previous?.held ? previous.heldSince : now;
-    const idleAt = now + idleFlushMs;
     return {
       delivered: publish ? withText(event, ready) : null,
       key,
@@ -276,7 +275,7 @@ export function makeAssistantStreamingFilter(
         at: publish ? now : (previous?.at ?? Number.NEGATIVE_INFINITY),
         held: text !== message.text ? event : null,
         heldSince,
-        dueAt: scan.openFence ? Math.min(idleAt, heldSince + MAX_FENCE_HOLD_MS) : idleAt,
+        dueAt: Math.min(now + idleFlushMs, heldSince + MAX_HOLD_MS),
         scan,
       },
     };
