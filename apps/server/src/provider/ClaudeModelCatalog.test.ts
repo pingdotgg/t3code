@@ -610,4 +610,35 @@ describe("Claude model catalog", () => {
       "Max (capped to Medium)",
     );
   });
+
+  it("gives reported Mythos models, including gateway routes to them, an Ultracode toggle", () => {
+    const reported = (value: string, resolvedModel?: string) => ({
+      value,
+      resolvedModel,
+      displayName: "",
+      description: "",
+    });
+    const { models } = claudeReportedModels(
+      BUNDLED_CLAUDE_MODEL_CATALOG,
+      [],
+      [
+        reported("claude-mythos-5-2[1m]"),
+        reported("claude-mythos-5.1"),
+        reported("gateway-route", "claude-mythos-5-1"),
+        reported("other-route", "other-model"),
+      ],
+    );
+    assert.deepStrictEqual(
+      models.map((model) => [
+        model.slug,
+        model.capabilities?.optionDescriptors?.map((descriptor) => descriptor.id),
+      ]),
+      [
+        ["claude-mythos-5-2[1m]", ["ultracode"]],
+        ["claude-mythos-5.1", ["ultracode"]],
+        ["gateway-route", ["ultracode"]],
+        ["other-route", []],
+      ],
+    );
+  });
 });
