@@ -465,57 +465,47 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     }).pipe(Effect.provide(layerRelayTest));
   });
 
-  it.effect("re-registers in a language switched while a registration is in flight", () => {
+  function setupHeldDeviceRegistration(holdOnCall: number) {
     const fetchMock = stubRelayFetch();
-    Constants.expoConfig!.extra = {
-      relay: {
-        url: "https://relay.example.test/",
-      },
-    };
+    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
     setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
-
-    const registeredLocales = () =>
-      Effect.promise(() =>
-        Promise.all(
-          fetchMock.mock.calls
-            .map((call) => call as unknown as [unknown, RequestInit | undefined])
-            .filter(([request]) =>
-              (request instanceof Request ? request.url : String(request)).endsWith(
-                "/v1/mobile/devices",
-              ),
-            )
-            .map(async ([request, init]) => {
-              const body =
-                request instanceof Request
-                  ? await request.clone().text()
-                  : (init?.body as string | undefined);
-              return (JSON.parse(body ?? "{}") as { locale?: string }).locale;
-            }),
-        ),
-      );
-
-    const isDeviceRequest = (request: RequestInfo | URL) =>
-      (request instanceof Request ? request.url : String(request)).endsWith("/v1/mobile/devices");
     const stubbed = fetchMock.getMockImplementation()!;
-    let releaseFirst: (() => void) | undefined;
-    const firstStarted = Promise.withResolvers<void>();
-    fetchMock.mockImplementation((request: RequestInfo | URL) => {
-      if (!isDeviceRequest(request) || releaseFirst) return stubbed(request);
-      const held = Promise.withResolvers<void>();
-      releaseFirst = held.resolve;
-      firstStarted.resolve();
-      return held.promise.then(() => stubbed(request));
+    const recordedLocales: Array<string | undefined> = [];
+    const heldStarted = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let deviceRequestCount = 0;
+    fetchMock.mockImplementation(async (request: RequestInfo | URL, init?: RequestInit) => {
+      const url = request instanceof Request ? request.url : String(request);
+      if (!url.endsWith("/v1/mobile/devices")) return stubbed(request);
+      deviceRequestCount += 1;
+      const body =
+        request instanceof Request
+          ? await request.clone().text()
+          : (init?.body as string | undefined);
+      recordedLocales.push((JSON.parse(body ?? "{}") as { locale?: string }).locale);
+      if (deviceRequestCount === holdOnCall) {
+        heldStarted.resolve();
+        await release.promise;
+      }
+      return stubbed(request);
     });
+    return {
+      recordedLocales,
+      heldStarted: heldStarted.promise,
+      release: () => release.resolve(),
+    };
+  }
 
+  it.effect("re-registers in a language switched while a registration is in flight", () => {
+    const { recordedLocales, heldStarted, release } = setupHeldDeviceRegistration(1);
     return Effect.gen(function* () {
       const background = yield* Effect.forkChild(runBackgroundOperations());
-      yield* Effect.promise(() => firstStarted.promise);
-      // The switch lands while the English registration is still in flight.
+      yield* Effect.promise(() => heldStarted);
       setActiveLocale("zh");
-      releaseFirst!();
+      release();
       yield* Fiber.join(background);
       yield* runBackgroundOperations();
-      expect(yield* registeredLocales()).toEqual(["en", "zh"]);
+      expect(recordedLocales).toEqual(["en", "zh"]);
     }).pipe(
       Effect.ensuring(Effect.sync(() => setActiveLocale("en"))),
       Effect.provide(layerRelayTest),
@@ -525,48 +515,15 @@ describe("makeRelayDeviceRegistrationRequest", () => {
   it.effect(
     "replaces a pending locale when switching back to the active locale and away again",
     () => {
-      const fetchMock = stubRelayFetch();
-      Constants.expoConfig!.extra = {
-        relay: {
-          url: "https://relay.example.test/",
-        },
-      };
-      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
-
-      const isDeviceRequest = (request: RequestInfo | URL) =>
-        (request instanceof Request ? request.url : String(request)).endsWith("/v1/mobile/devices");
-      const stubbed = fetchMock.getMockImplementation()!;
-      let deviceRequestCount = 0;
-      const secondStarted = Promise.withResolvers<void>();
-      let releaseSecond: (() => void) | undefined;
-      const recordedLocales: Array<string | undefined> = [];
-      fetchMock.mockImplementation(async (request: RequestInfo | URL, init?: RequestInit) => {
-        if (!isDeviceRequest(request)) return stubbed(request);
-        deviceRequestCount += 1;
-        const body =
-          request instanceof Request
-            ? await request.clone().text()
-            : (init?.body as string | undefined);
-        recordedLocales.push((JSON.parse(body ?? "{}") as { locale?: string }).locale);
-        if (deviceRequestCount === 2) {
-          const held = Promise.withResolvers<void>();
-          releaseSecond = held.resolve;
-          secondStarted.resolve();
-          await held.promise;
-        }
-        return stubbed(request);
-      });
-
+      const { recordedLocales, heldStarted, release } = setupHeldDeviceRegistration(2);
       const thirdLookupStarted = Promise.withResolvers<void>();
-      let releaseThirdLookup: (() => void) | undefined;
+      const releaseThirdLookup = Promise.withResolvers<void>();
       let tokenLookups = 0;
       vi.mocked(Notifications.getDevicePushTokenAsync).mockImplementation(async () => {
         tokenLookups += 1;
         if (tokenLookups === 3) {
-          const held = Promise.withResolvers<void>();
-          releaseThirdLookup = held.resolve;
           thirdLookupStarted.resolve();
-          await held.promise;
+          await releaseThirdLookup.promise;
         }
         return { type: "ios", data: "apns-device-token" };
       });
@@ -575,21 +532,17 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         yield* runBackgroundOperations();
         expect(recordedLocales).toEqual(["en"]);
 
-        // Start a zh registration and hold it in flight.
         setActiveLocale("zh");
         const secondRun = yield* Effect.forkChild(runBackgroundOperations());
-        yield* Effect.promise(() => secondStarted.promise);
+        yield* Effect.promise(() => heldStarted);
 
-        // Queue pending en, then switch back to zh while zh is still active.
         setActiveLocale("en");
         setActiveLocale("zh");
-        releaseSecond!();
+        release();
 
-        // The pending registration starts with active input zh (not stale en);
-        // switching to en while it is still running must queue an en registration.
         yield* Effect.promise(() => thirdLookupStarted.promise);
         setActiveLocale("en");
-        releaseThirdLookup!();
+        releaseThirdLookup.resolve();
 
         yield* Fiber.join(secondRun);
         yield* runBackgroundOperations();

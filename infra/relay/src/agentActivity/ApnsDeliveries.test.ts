@@ -1,4 +1,5 @@
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
+import { agentActivityCopy, liveActivityCopy } from "./agentActivityCopy.ts";
 import { ThreadId } from "@t3tools/contracts";
 import type {
   RelayAgentActivityAggregateState,
@@ -546,12 +547,14 @@ describe("ApnsDeliveries", () => {
 
   it.effect("queues alert notifications in the device's language", () => {
     const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+    const approvalRow = { ...aggregate.activities[0]!, phase: "waiting_for_approval" as const };
+    const completedRow = { ...approvalRow, phase: "completed" as const };
     return Effect.gen(function* () {
       const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
       yield* deliveries.sendForTarget({
         target: {
           ...target,
-          locale: "zh",
+          locale: "zh-Hans-CN",
           push_token: "apns-device-token",
           push_to_start_token: null,
           activity_push_token: null,
@@ -565,6 +568,18 @@ describe("ApnsDeliveries", () => {
         title: "Thread",
         body: "待输入：Project",
       });
+      expect(
+        AgentActivityAlerts.alertForActivityRows(
+          [approvalRow, approvalRow],
+          agentActivityCopy("pl"),
+        )?.title,
+      ).toBe("2 agenty wymagają uwagi");
+      expect(
+        AgentActivityAlerts.alertForActivityRows(
+          Array.from({ length: 5 }, () => completedRow),
+          agentActivityCopy("pl"),
+        )?.title,
+      ).toBe("5 agentów ukończyło pracę");
     }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs })));
   });
 
@@ -596,7 +611,10 @@ describe("ApnsDeliveries", () => {
           workCompleted: "智能体工作已完成",
           activeAgents: { "1": "1 个活跃智能体" },
         });
+        expect(Object.keys(props.text.activeAgents)).toEqual(["1"]);
       }
+      expect(liveActivityCopy("en")).toBeUndefined();
+      expect(liveActivityCopy(null)).toBeUndefined();
     }).pipe(
       Effect.provide(
         layerFor({
