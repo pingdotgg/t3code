@@ -1,7 +1,4 @@
 <!--
-Read CONTRIBUTING.md before opening a PR. Review capacity is limited, and meeting
-the requirements does not guarantee review or merging. Solve one underlying problem.
-The same requirements apply to drafts. Draft status does not defer triage or closure.
 Use a conventional commit title in plain language, such as "fix(web): new threads no longer spike CPU".
 -->
 
@@ -14,12 +11,6 @@ reproduction steps or environment where relevant. -->
 
 <!-- Explain how this fixes the problem. If it spans components or clients,
 explain why those changes are needed for the same fix. Split independent fixes. -->
-
-## Scope
-
-<!-- We accept bug fixes, not features. Link the issue that shows the bug. For a
-small fix of an obvious bug, say why it needs no issue. If a maintainer asked for
-this PR, link the request. -->
 
 ## Verification
 

@@ -9,10 +9,9 @@
       // Keep vendored reference repositories outside the root project.
       "project": ["*.{js,mjs,cjs,ts,mts,cts}", ".github/**/*.cjs"],
       "entry": [
-        // CodeRabbit loads its configuration by filename.
-        ".coderabbit.config.ts",
         ".github/scripts/thread-transfer-report.cjs",
-        ".github/scripts/pr-limits.cjs",
+        // The disabled upstream release.yml runs this inside a multi-line step knip does not trace.
+        ".github/scripts/mirror-play-apk.cjs",
       ],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },

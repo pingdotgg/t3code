@@ -123,10 +123,8 @@ the upstream Alchemy `prod` stage on every push to `main`. For the T3CodeJP prod
 follow the [fork setup](../../docs/operations/connect-setup.md#t3codejp-production).
 Upstream Stable and Nightly release builds both
 resolve their static public config from the same
-`production` GitHub environment. Labeling a same-repository PR `relay:preview` deploys a `pr-<number>`
-stage, and the cleanup workflow tears it down; see
-[`relay-preview.yml`](../../.github/workflows/relay-preview.yml). Developers can
-deploy personal non-production stages locally with any stage name other than `prod`.
+`production` GitHub environment. Developers can deploy personal non-production stages locally with
+any stage name other than `prod`.
 
 The repository must define these Actions variables shared by relay deployments:
 
