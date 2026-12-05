@@ -551,6 +551,10 @@
       "types": "./src/providerAuthReturnUrl.ts",
       "import": "./src/providerAuthReturnUrl.ts"
     },
+    "./vendorCliInstall": {
+      "types": "./src/vendorCliInstall.ts",
+      "import": "./src/vendorCliInstall.ts"
+    },
     "./codexAuthCallback": {
       "types": "./src/codexAuthCallback.ts",
       "import": "./src/codexAuthCallback.ts"
