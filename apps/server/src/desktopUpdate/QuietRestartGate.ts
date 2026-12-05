@@ -326,9 +326,11 @@ export const layer = Layer.effect(
       yield* Effect.gen(function* () {
         const pendingRollover = yield* gate.pendingBackendRollover;
         if (!pendingRollover || !idle) {
+          // Withdraw the marker before re-opening admission: a release listener can re-start
+          // refused work, and the marker authorizes the desktop to SIGTERM this backend.
           yield* FiberHandle.clear(rolloverHold);
-          yield* gate.releaseRolloverFence();
           yield* removeIdleMarker;
+          yield* gate.releaseRolloverFence();
           return;
         }
         if (!(yield* gate.acquireRolloverFence())) {
