@@ -364,7 +364,10 @@ export type ProjectionRuntimeRecoveryState = Pick<
   | "runtimeRequests"
   | "messages"
   | "turnItems"
->;
+> & {
+  /** Ended subagent items whose task the provider thread still lists; `turnItems` holds only open ones. */
+  readonly settledRosterSubagents?: OrchestrationV2ThreadProjection["turnItems"];
+};
 
 export type ProjectionPendingUserInputs = Pick<
   OrchestrationV2ThreadProjection,
@@ -6275,6 +6278,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               ORDER BY item.ordinal ASC, item.turn_item_id ASC
             `,
+            // Ended subagents still listed while their report waits for its wake. CROSS JOIN keeps
+            // the roster outermost, so items are read only when a subagent is listed.
+            settledRosterSubagents: sql<PayloadRow>`
+              SELECT item.payload_json
+              FROM orchestration_v2_projection_provider_threads AS roster
+              CROSS JOIN json_each(
+                CASE WHEN json_valid(roster.payload_json) THEN roster.payload_json ELSE '{}' END,
+                '$.pendingBackgroundTasks'
+              ) AS task
+              CROSS JOIN orchestration_v2_projection_turn_items AS item
+              WHERE roster.thread_id = ${threadId}
+                AND json_extract(task.value, '$.kind') = 'subagent'
+                AND item.thread_id = ${threadId}
+                AND item.type = 'subagent'
+                AND item.status IN ('completed', 'failed', 'cancelled', 'interrupted')
+                AND json_extract(
+                  CASE WHEN json_valid(item.payload_json) THEN item.payload_json ELSE '{}' END,
+                  '$.nativeItemRef.nativeId'
+                ) = json_extract(task.value, '$.taskId')
+              ORDER BY item.ordinal ASC, item.turn_item_id ASC
+            `,
           };
           const sections = Object.entries(queries).map(
             ([section, query]) => sql`
@@ -6299,6 +6323,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             runtimeRequests,
             messages,
             turnItems,
+            settledRosterSubagents,
           ] = yield* Effect.all([
             decodeRows(decodeRunPayload, threadId)(readRows("runs")),
             decodeRows(decodeRunAttemptPayload, threadId)(readRows("attempts")),
@@ -6310,6 +6335,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             decodeRows(decodeRuntimeRequestPayload, threadId)(readRows("runtimeRequests")),
             decodeRows(decodeMessagePayload, threadId)(readRows("messages")),
             decodeRows(decodeTurnItemPayload, threadId)(readRows("turnItems")),
+            decodeRows(decodeTurnItemPayload, threadId)(readRows("settledRosterSubagents")),
           ]);
           return {
             thread,
@@ -6323,6 +6349,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             runtimeRequests,
             messages,
             turnItems,
+            settledRosterSubagents,
           } satisfies ProjectionRuntimeRecoveryState;
         },
         (effect, threadId) =>
