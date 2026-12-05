@@ -1324,12 +1324,12 @@ private constructor(
         val newline = markdown.indexOf('\n', offset)
         val end = if (newline < 0) markdown.length else newline
         val line = markdown.substring(offset, end)
-        val trimmed = line.trim()
+        // A fence may sit inside a quote, behind its markers.
+        val body = line.trim().trimStart('>', ' ', '\t')
         val open = fence
         if (open != null) {
-          if (trimmed.length >= open.length && trimmed.isNotEmpty() && trimmed.all { it == open[0] }) fence = null
-        } else if (fenceOpening(trimmed.trimStart('>', ' '))) {
-          val body = trimmed.trimStart('>', ' ')
+          if (body.length >= open.length && body.all { it == open[0] }) fence = null
+        } else if (fenceOpening(body)) {
           fence = body.takeWhile { it == body[0] }
         } else {
           val match = TASK_LINE_RE.find(line)
@@ -2059,6 +2059,13 @@ internal class TaskCheckboxSpan(
     val radius = 3f * density
     val stroke = 1.5f * density
     val boxTop = y + (paint.ascent() + paint.descent() - size) / 2f
+    // In a right-to-left item the text is on the left, so the gap is too.
+    val rtl = text != null && end < text.length &&
+      Character.getDirectionality(text[end]).let {
+        it == Character.DIRECTIONALITY_RIGHT_TO_LEFT || it == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
+      }
+    @Suppress("NAME_SHADOWING")
+    val x = if (rtl) x + (TASK_MARKER_DP - TASK_BOX_DP) * density else x
     if (!checked) {
       boxPaint.style = Paint.Style.STROKE
       boxPaint.strokeWidth = stroke
