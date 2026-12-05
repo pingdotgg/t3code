@@ -192,6 +192,9 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+  // Registered list scope → current repository name, kept so a lookup that fails between pages
+  // still reads the scope its cursor was issued for.
+  const currentListScopes = new Map<string, string>();
 
   const resolveStandaloneBindings = (
     binding: IssueTrackerProjectBinding | undefined,
@@ -373,11 +376,29 @@ const make = Effect.gen(function* () {
     });
     const host = input.host?.trim().toLowerCase();
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
+    const onHost = supported.filter((project) => host === undefined || project.host === host);
+    // A clone made before its repository was renamed keeps the old name, which search no longer
+    // matches; read the current one, else the last one seen, else the registered one.
+    yield* Effect.forEach(
+      new Map(onHost.map((project) => [listCursorKey(project.host, project.scope), project])),
+      ([key, project]) =>
+        project.api.getRepositoryIdentity === undefined
+          ? Effect.void
+          : project.api.getRepositoryIdentity({ host: project.host, scope: project.scope }).pipe(
+              Effect.option,
+              Effect.map((identity) => {
+                if (Option.isSome(identity)) currentListScopes.set(key, identity.value.scope);
+              }),
+            ),
+      { concurrency: SCOPE_CONCURRENCY, discard: true },
+    );
+    const currentScope = (project: SupportedProject) =>
+      currentListScopes.get(listCursorKey(project.host, project.scope)) ?? project.scope;
     // Worktrees of one repository are separate projects, and every repository of an Azure
     // DevOps project shares its work items; read each scope once.
     const scopes = new Map<string, SupportedProject>();
-    for (const project of supported) {
-      if (host !== undefined && project.host !== host) continue;
+    for (const registered of onHost) {
+      const project = { ...registered, scope: currentScope(registered) };
       const key = listCursorKey(project.host, project.scope);
       if (!scopes.has(key)) scopes.set(key, project);
     }
@@ -470,7 +491,8 @@ const make = Effect.gen(function* () {
             recordFailure(project, page.failure);
             // A fork or a multi-team binding reads several scopes; the failure names its own.
             const forked = supported.some(
-              (other) => other.project.id === project.project.id && other.scope !== project.scope,
+              (other) =>
+                other.project.id === project.project.id && currentScope(other) !== project.scope,
             );
             errors.push({
               projectId: project.project.id,
