@@ -72,6 +72,13 @@ describe("question text preview", () => {
     );
   });
 
+  it("keeps tables inside fenced code", () => {
+    const fenced = ["```", "| a | b |", "| --- | --- |", "| 1 | 2 |", "```"].join("\n");
+    expect(getQuestionTextPreview(answer({ q1: fenced }))).toBe(
+      "``` | a | b | | --- | --- | | 1 | 2 | ```",
+    );
+  });
+
   it("falls back to the cleaned question text when nothing was answered", () => {
     expect(getQuestionAnswerPreview(answer({ q1: fruitQuestion }))).toBe(
       "Fruit prices this week: Would you buy any of these at these prices?",

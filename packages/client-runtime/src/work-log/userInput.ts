@@ -54,24 +54,42 @@ function isTableDelimiterRow(line: string | undefined, columns: number): boolean
   return cells.length === columns && cells.every((cell) => /^:?-+:?$/.test(cell));
 }
 
+// Opening fence per CommonMark: up to 3 spaces, then 3+ backticks or tildes.
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
+
 // Flattened GFM tables read as rows of pipes, so a one-line preview keeps only the prose
-// around them, or the header cells when the question is only a table.
+// around them, or the header cells when the question is only a table. Fenced code is
+// kept as is: pipe rows inside a fence are an example, not a table.
 function questionTextForPreview(text: string): string {
   const lines = text.split(/\r?\n/);
   const prose: string[] = [];
   const tableHeaders: string[] = [];
+  let fence: string | undefined;
   let index = 0;
   while (index < lines.length) {
     const line = lines[index] ?? "";
+    index += 1;
+    if (fence !== undefined) {
+      prose.push(line);
+      const close = line.trim();
+      const marker = fence[0];
+      if (close.startsWith(fence) && [...close].every((char) => char === marker)) fence = undefined;
+      continue;
+    }
+    const open = FENCE_OPEN.exec(line)?.[1];
+    if (open !== undefined) {
+      fence = open;
+      prose.push(line);
+      continue;
+    }
     const header = line.includes("|") ? tableCells(line) : undefined;
-    if (header && isTableDelimiterRow(lines[index + 1], header.length)) {
+    if (header && isTableDelimiterRow(lines[index], header.length)) {
       tableHeaders.push(...header.filter(Boolean));
-      index += 2;
+      index += 1;
       while (lines[index]?.includes("|")) index += 1;
       continue;
     }
     prose.push(line);
-    index += 1;
   }
   return prose.join(" ").replace(/\s+/g, " ").trim() || tableHeaders.join(", ");
 }
