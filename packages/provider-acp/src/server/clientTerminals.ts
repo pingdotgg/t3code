@@ -1,4 +1,3 @@
-import * as Channel from "effect/Channel";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -74,6 +73,39 @@ function readOutput(state: OutputBufferState): string {
   return NodeBuffer.Buffer.from(combined).toString("utf8");
 }
 
+const utf8Encoder = new TextEncoder();
+
+function makeOutputPump(
+  stream: Stream.Stream<Uint8Array, unknown>,
+  buffer: OutputBufferState,
+  onAppend: () => void,
+) {
+  // Keep each pipe's UTF-8 decoder independent and preserve literal BOMs.
+  const initial = { buffer, decoder: new TextDecoder("utf-8", { ignoreBOM: true }), onAppend };
+  let state: typeof initial | null = initial;
+  const write = (chunk?: Uint8Array) =>
+    Effect.sync(() => {
+      if (state === null) return;
+      const text = state.decoder.decode(chunk, { stream: chunk !== undefined });
+      if (text.length === 0) return;
+      appendOutput(state.buffer, utf8Encoder.encode(text));
+      state.onAppend();
+    });
+  const detach = () => {
+    state = null;
+  };
+  // Keep draining to EOF after detach so detached descendants do not stall on paused pipes.
+  return {
+    detach,
+    run: stream.pipe(
+      Stream.runForEach(write),
+      Effect.andThen(write()),
+      Effect.ensuring(Effect.sync(detach)),
+      Effect.ignore,
+    ),
+  };
+}
+
 function terminalExitSignal(error: unknown): string | null {
   const cause = error instanceof Error ? error.cause : undefined;
   const message =
@@ -93,6 +125,8 @@ interface ManagedAcpTerminal {
   readonly commandLine: string;
   readonly buffer: OutputBufferState;
   readonly exit: Deferred.Deferred<EffectAcpSchema.WaitForTerminalExitResponse>;
+  readonly detached: Deferred.Deferred<void>;
+  detachOutput: () => void;
   readonly kill: Effect.Effect<void>;
   readonly dispose: Effect.Effect<void>;
   exitStatus: EffectAcpSchema.TerminalExitStatus | undefined;
@@ -311,30 +345,28 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
               ),
             },
             exit: yield* Deferred.make<EffectAcpSchema.WaitForTerminalExitResponse>(),
+            detached: yield* Deferred.make<void>(),
+            detachOutput: () => {},
             // The spawner only applies the command's forceKillAfter on scope close;
             // an explicit kill must pass it or a SIGTERM-ignoring command never exits.
             kill: child.kill({ forceKillAfter }).pipe(Effect.ignore),
-            dispose: Scope.close(terminalScope, Exit.void).pipe(Effect.ignore),
+            dispose: yield* Effect.cached(
+              Scope.close(terminalScope, Exit.void).pipe(Effect.ignore),
+            ),
             exitStatus: undefined,
             released: false,
           };
           terminals.set(terminalId, record);
 
-          const pump = (stream: typeof child.stdout) =>
-            stream.pipe(
-              // Keep each pipe's UTF-8 decoder independent and preserve literal BOMs.
-              Stream.pipeThroughChannel(Channel.decodeText("utf-8", { ignoreBOM: true })),
-              Stream.encodeText,
-              Stream.runForEach((chunk) =>
-                Effect.sync(() => {
-                  appendOutput(record.buffer, chunk);
-                  enforceTotalOutputLimit();
-                }),
-              ),
-              Effect.ignore,
-            );
-          const stdoutPump = yield* Effect.forkDetach(pump(child.stdout));
-          const stderrPump = yield* Effect.forkDetach(pump(child.stderr));
+          const stdout = makeOutputPump(child.stdout, record.buffer, enforceTotalOutputLimit);
+          const stderr = makeOutputPump(child.stderr, record.buffer, enforceTotalOutputLimit);
+          record.detachOutput = () => {
+            stdout.detach();
+            stderr.detach();
+            Deferred.doneUnsafe(record.detached, Exit.void);
+          };
+          const stdoutPump = yield* Effect.forkDetach(stdout.run);
+          const stderrPump = yield* Effect.forkDetach(stderr.run);
           yield* Effect.forkDetach(
             child.exitCode.pipe(
               Effect.match({
@@ -342,9 +374,10 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
                 onSuccess: (code) => ({ exitCode: Number(code), signal: null }),
               }),
               Effect.flatMap((status) =>
-                Effect.all([Fiber.join(stdoutPump), Fiber.join(stderrPump)], {
+                Effect.all([Fiber.await(stdoutPump), Fiber.await(stderrPump)], {
                   discard: true,
                 }).pipe(
+                  Effect.raceFirst(Deferred.await(record.detached)),
                   // A background child can inherit the pipes and hold them open indefinitely.
                   Effect.timeoutOption(OUTPUT_DRAIN_GRACE),
                   Effect.andThen(
@@ -388,6 +421,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
         Effect.flatMap((terminal) =>
           Effect.sync(() => {
             terminal.released = true;
+            terminal.detachOutput();
           }).pipe(
             Effect.andThen(terminal.dispose),
             Effect.andThen(Deferred.await(terminal.exit)),
@@ -418,6 +452,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
         (terminal) =>
           Effect.sync(() => {
             terminal.released = true;
+            terminal.detachOutput();
           }).pipe(Effect.andThen(terminal.dispose), Effect.andThen(Deferred.await(terminal.exit))),
         { concurrency: "unbounded", discard: true },
       ).pipe(Effect.andThen(Effect.sync(pruneReleasedSnapshots))),
