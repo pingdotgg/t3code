@@ -1,4 +1,4 @@
-import { VirtualTablePreview } from "./VirtualTablePreview";
+import VirtualTablePreview from "./VirtualTablePreview";
 import { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
