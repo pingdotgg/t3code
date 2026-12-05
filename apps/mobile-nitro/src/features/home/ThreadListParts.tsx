@@ -21,9 +21,12 @@ export function ShelfHeader(props: {
   readonly count: number;
   readonly expanded: boolean;
   readonly onToggle: () => void;
+  /** On the split view's drawer surface, where apps/mobile uses the drawer's own roles. */
+  readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const sidebarPane = props.sidebarPane === true;
   const snoozed = props.kind === "snoozed";
   const label = m(SHELF_LABELS[props.kind]);
   return (
@@ -39,26 +42,43 @@ export function ShelfHeader(props: {
         paddingRight: 20,
       }}
     >
-      <Text fontSize={13} fontWeight="medium" color={snoozed ? theme.secondary : theme.tertiary}>
+      <Text
+        fontSize={13}
+        fontWeight="medium"
+        color={
+          sidebarPane ? theme.drawerForegroundMuted : snoozed ? theme.secondary : theme.tertiary
+        }
+      >
         {props.expanded ? label : m(msg`${{ label }} (${{ count: props.count }})`)}
       </Text>
       <View
         layout={{ flex: 1, height: 1 }}
-        style={{ background: snoozed ? themeColorWithAlpha(theme.primary, 0.2) : theme.border }}
+        style={{
+          background: sidebarPane
+            ? theme.drawerBorder
+            : snoozed
+              ? themeColorWithAlpha(theme.primary, 0.2)
+              : theme.border,
+        }}
       />
       <Icon
         name={props.expanded ? "chevron.up" : "chevron.down"}
         size={10}
-        color={snoozed ? theme.iconMuted : theme.muted}
+        color={sidebarPane ? theme.drawerForegroundMuted : snoozed ? theme.iconMuted : theme.muted}
       />
     </Pressable>
   );
 }
 
 /** apps/mobile's ThreadListV2ShowMoreRow under the Settled shelf. */
-export function ShowMoreRow(props: { readonly hiddenCount: number; readonly onPress: () => void }) {
+export function ShowMoreRow(props: {
+  readonly hiddenCount: number;
+  readonly onPress: () => void;
+  readonly sidebarPane?: boolean;
+}) {
   const theme = useTheme();
   const m = useMessages();
+  const sidebarPane = props.sidebarPane === true;
   return (
     <Pressable
       onPress={props.onPress}
@@ -70,9 +90,13 @@ export function ShowMoreRow(props: { readonly hiddenCount: number; readonly onPr
         paddingBottom: 10,
         alignItems: "center",
       }}
-      style={{ cornerRadius: 8, borderColor: theme.border }}
+      style={{ cornerRadius: 8, borderColor: sidebarPane ? theme.drawerBorder : theme.border }}
     >
-      <Text fontSize={13} fontWeight="medium" color={theme.muted}>
+      <Text
+        fontSize={13}
+        fontWeight="medium"
+        color={sidebarPane ? theme.drawerForegroundMuted : theme.muted}
+      >
         {m(
           msg`${plural({ count: props.hiddenCount }, { one: part`Show more (${{ count: props.hiddenCount }} settled hidden)`, other: part`Show more (${{ count: props.hiddenCount }} settled hidden)` })}`,
         )}
@@ -114,6 +138,7 @@ export function HomeEmptyState(props: {
   /** Shows a spinner below, while environments or the first snapshot load. */
   readonly loading?: boolean;
   readonly action?: { readonly label: string; readonly onPress: () => void };
+  readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
   const insets = useSafeArea("top", "bottom", "left", "right");
@@ -128,7 +153,7 @@ export function HomeEmptyState(props: {
         paddingLeft: insets.left + 32,
         paddingRight: insets.right + 32,
       }}
-      style={{ background: theme.screen }}
+      style={{ background: props.sidebarPane === true ? theme.drawer : theme.screen }}
     >
       <View layout={{ alignSelf: "stretch", maxWidth: 430, alignItems: "center", padding: 32 }}>
         <Text

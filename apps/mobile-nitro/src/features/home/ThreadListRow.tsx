@@ -47,6 +47,7 @@ import { msg, type Msg } from "gt-i18n";
 import { memo } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useSecondClock } from "../../lib/useSecondClock.ts";
@@ -97,6 +98,20 @@ const SLIM_CONTAINER_LAYOUT = {
   paddingRight: 20,
   paddingTop: 8,
   paddingBottom: 8,
+};
+// apps/mobile's sidebar pane (thread-list-v2-row-appearance): rows are rounded cards inset 8 pt
+// from the column edges with 12 pt of their own padding, and no dividers.
+const SIDEBAR_ROW_RADIUS = Platform.OS === "android" ? 20 : 12;
+const SIDEBAR_ROW_LAYOUT = { marginLeft: 8, marginRight: 8 } as const;
+const SIDEBAR_CARD_CONTAINER_LAYOUT = {
+  ...CARD_CONTAINER_LAYOUT,
+  paddingLeft: 12,
+  paddingRight: 12,
+};
+const SIDEBAR_SLIM_CONTAINER_LAYOUT = {
+  ...SLIM_CONTAINER_LAYOUT,
+  paddingLeft: 12,
+  paddingRight: 12,
 };
 const TOP_ROW_LAYOUT = { flexDirection: "row" as const, alignItems: "flex-start" as const, gap: 8 };
 const PROJECT_ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
@@ -154,23 +169,58 @@ const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
 const RECEDE_OPACITY = 0.55;
 const SLIM_ICON_OPACITY = 0.4;
 
-const themeRowStylesCache = new WeakMap<
-  Theme,
-  {
-    readonly screenBg: { readonly background: string };
-    readonly selectedBg: { readonly background: string };
-    readonly dividerBg: { readonly background: string };
-  }
->();
+/** The text and icon colors of a row on its surface; `status` replaces the status color. */
+export interface ThreadRowTone {
+  readonly foreground: string;
+  readonly muted: string;
+  readonly tertiary: string;
+  readonly time: string;
+  readonly status: string | null;
+}
 
-function themeRowStyles(theme: Theme) {
+function buildThemeRowStyles(theme: Theme) {
+  const screenTone: ThreadRowTone = {
+    foreground: theme.foreground,
+    muted: theme.muted,
+    tertiary: theme.tertiary,
+    time: theme.tertiary,
+    status: null,
+  };
+  const sidebarTone: ThreadRowTone = {
+    foreground: theme.drawerForeground,
+    muted: theme.drawerForegroundMuted,
+    tertiary: theme.drawerForegroundMuted,
+    time: theme.drawerForegroundMuted,
+    status: null,
+  };
+  const sidebarSelectedTone: ThreadRowTone = {
+    foreground: theme.threadSelectedForeground,
+    muted: theme.threadSelectedForegroundMuted,
+    tertiary: theme.threadSelectedForegroundMuted,
+    time: theme.threadSelectedForeground,
+    status: theme.threadSelectedForeground,
+  };
+  return {
+    screenBg: { background: theme.screen },
+    selectedBg: { background: theme.splitSelection },
+    dividerBg: { background: theme.borderSubtle },
+    // A fill with a corner radius and no clipping, so a row costs no offscreen pass.
+    sidebarBg: { background: theme.drawer, cornerRadius: SIDEBAR_ROW_RADIUS },
+    sidebarSelectedBg: { background: theme.threadSelected, cornerRadius: SIDEBAR_ROW_RADIUS },
+    // The swipe view clips only while a swipe is open; this rounds that clip.
+    sidebarSwipe: { cornerRadius: SIDEBAR_ROW_RADIUS },
+    screenTone,
+    sidebarTone,
+    sidebarSelectedTone,
+  };
+}
+
+const themeRowStylesCache = new WeakMap<Theme, ReturnType<typeof buildThemeRowStyles>>();
+
+export function themeRowStyles(theme: Theme) {
   let styles = themeRowStylesCache.get(theme);
   if (styles === undefined) {
-    styles = {
-      screenBg: { background: theme.screen },
-      selectedBg: { background: theme.splitSelection },
-      dividerBg: { background: theme.borderSubtle },
-    };
+    styles = buildThemeRowStyles(theme);
     themeRowStylesCache.set(theme, styles);
   }
   return styles;
@@ -197,6 +247,8 @@ export interface ThreadRowContext {
   readonly searchQuery: string;
   readonly rowLayout: SidebarRowLayout;
   readonly selected: boolean;
+  /** The list is the sidebar of an expanded split view, on the drawer surface. */
+  readonly sidebarPane: boolean;
 }
 
 function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext) {
@@ -656,6 +708,19 @@ function ThreadListRowView(props: ThreadRowData) {
   };
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
+  const sidebarPane = context.sidebarPane;
+  const tone = !sidebarPane
+    ? rowStyles.screenTone
+    : context.selected
+      ? rowStyles.sidebarSelectedTone
+      : rowStyles.sidebarTone;
+  const statusColor =
+    tone.status ??
+    (showsWoke
+      ? theme.warningForeground
+      : statusEntry === undefined
+        ? tone.time
+        : statusEntry.color(theme));
   const projectTitle = project?.title ?? "";
   const recedeOpacity = recede ? RECEDE_OPACITY : 1;
   const recedeStyle = recede ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
@@ -694,14 +759,14 @@ function ThreadListRowView(props: ThreadRowData) {
         <Icon
           name={showsWoke ? "bell.badge" : statusEntry!.icon}
           size={13}
-          color={showsWoke ? theme.warningForeground : statusEntry!.color(theme)}
+          color={statusColor}
           opacity={recedeOpacity}
         />
         {showsWoke || statusEntry!.label !== null ? (
           <Text
             fontSize={13}
             fontWeight="bold"
-            color={showsWoke ? theme.warningForeground : statusEntry!.color(theme)}
+            color={statusColor}
             layout={MARGIN_LEFT_4_LAYOUT}
             style={recedeStyle}
           >
@@ -719,7 +784,7 @@ function ThreadListRowView(props: ThreadRowData) {
                   ? resolveThreadWorkingStartedAt(thread)
                   : (thread.latestRun?.completedAt ?? null)
               }
-              color={statusEntry!.color(theme)}
+              color={statusColor}
               style={recedeStyle}
             />
           </View>
@@ -728,10 +793,11 @@ function ThreadListRowView(props: ThreadRowData) {
     ) : undefined;
   const body =
     variant === "card" && usesCustomLayout ? (
-      <View layout={CARD_CONTAINER_LAYOUT}>
+      <View layout={sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT}>
         <ThreadRowLines
           layout={context.rowLayout}
           content={{
+            tone,
             environmentId: thread.environmentId,
             title: thread.title,
             titleDimmed: regenerating,
@@ -782,12 +848,12 @@ function ThreadListRowView(props: ThreadRowData) {
                   <Icon
                     name="tray.and.arrow.up"
                     size={12}
-                    color={theme.muted}
+                    color={tone.muted}
                     opacity={recedeOpacity}
                   />
                 ) : null}
                 {item.item.pinned ? (
-                  <Icon name="pin" size={11} color={theme.muted} opacity={recedeOpacity} />
+                  <Icon name="pin" size={11} color={tone.muted} opacity={recedeOpacity} />
                 ) : null}
               </>
             ) : undefined
@@ -796,7 +862,12 @@ function ThreadListRowView(props: ThreadRowData) {
             (rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError
               ? {
                   text: thread.runtime.lastError,
-                  color: status === "limited" ? theme.warningForeground : theme.danger,
+                  color:
+                    tone.status !== null
+                      ? tone.muted
+                      : status === "limited"
+                        ? theme.warningForeground
+                        : theme.danger,
                 }
               : null
           }
@@ -815,7 +886,7 @@ function ThreadListRowView(props: ThreadRowData) {
         />
       </View>
     ) : variant === "card" ? (
-      <View layout={CARD_CONTAINER_LAYOUT}>
+      <View layout={sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT}>
         <View layout={TOP_ROW_LAYOUT}>
           {project === null ? null : (
             <View layout={PROJECT_ICON_WRAP_LAYOUT}>
@@ -834,7 +905,7 @@ function ThreadListRowView(props: ThreadRowData) {
             fontSize={16}
             lineHeight={TITLE_LINE_HEIGHT}
             fontWeight={recede ? "regular" : "medium"}
-            color={theme.foreground}
+            color={tone.foreground}
             numberOfLines={2}
             layout={FLEX_ONE_LAYOUT}
             style={recede || regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
@@ -843,15 +914,10 @@ function ThreadListRowView(props: ThreadRowData) {
           </Text>
           <View layout={STATUS_CLUSTER_LAYOUT}>
             {item.hasQueuedMessages ? (
-              <Icon
-                name="tray.and.arrow.up"
-                size={12}
-                color={theme.muted}
-                opacity={recedeOpacity}
-              />
+              <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={recedeOpacity} />
             ) : null}
             {item.item.pinned ? (
-              <Icon name="pin" size={11} color={theme.muted} opacity={recedeOpacity} />
+              <Icon name="pin" size={11} color={tone.muted} opacity={recedeOpacity} />
             ) : null}
             {hostPressure === null ? null : (
               <ThreadHostPressureIcon note={hostPressure} opacity={recedeOpacity} />
@@ -866,26 +932,14 @@ function ThreadListRowView(props: ThreadRowData) {
               <Icon
                 name={showsWoke ? "bell.badge" : statusEntry === undefined ? "" : statusEntry.icon}
                 size={showsWoke || statusEntry !== undefined ? 13 : 0}
-                color={
-                  showsWoke
-                    ? theme.warningForeground
-                    : statusEntry === undefined
-                      ? theme.tertiary
-                      : statusEntry.color(theme)
-                }
+                color={statusColor}
                 opacity={recedeOpacity}
               />
               {showsWoke || statusEntry === undefined || statusEntry.label !== null ? (
                 <Text
                   fontSize={13}
                   fontWeight={showsWoke || statusEntry !== undefined ? "bold" : "regular"}
-                  color={
-                    showsWoke
-                      ? theme.warningForeground
-                      : statusEntry === undefined
-                        ? theme.tertiary
-                        : statusEntry.color(theme)
-                  }
+                  color={statusColor}
                   layout={showsWoke || statusEntry !== undefined ? MARGIN_LEFT_4_LAYOUT : undefined}
                   style={recedeStyle}
                 >
@@ -905,7 +959,7 @@ function ThreadListRowView(props: ThreadRowData) {
                         ? resolveThreadWorkingStartedAt(thread)
                         : (thread.latestRun?.completedAt ?? null)
                     }
-                    color={statusEntry!.color(theme)}
+                    color={statusColor}
                     style={recedeStyle}
                   />
                 </View>
@@ -927,7 +981,13 @@ function ThreadListRowView(props: ThreadRowData) {
           {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
             <Text
               fontSize={13}
-              color={status === "limited" ? theme.warningForeground : theme.danger}
+              color={
+                tone.status !== null
+                  ? tone.muted
+                  : status === "limited"
+                    ? theme.warningForeground
+                    : theme.danger
+              }
               numberOfLines={1}
               layout={FLEX_ONE_LAYOUT}
               style={recedeStyle}
@@ -940,13 +1000,13 @@ function ThreadListRowView(props: ThreadRowData) {
                 <Icon
                   name={ENVIRONMENT_MACHINE_SYMBOLS[context.machine]}
                   size={13}
-                  color={theme.tertiary}
+                  color={tone.tertiary}
                   opacity={recedeOpacity}
                 />
               )}
               <Text
                 fontSize={13}
-                color={theme.tertiary}
+                color={tone.tertiary}
                 numberOfLines={1}
                 layout={FLEX_SHRINK_ONE_LAYOUT}
                 style={recedeStyle}
@@ -1019,7 +1079,7 @@ function ThreadListRowView(props: ThreadRowData) {
               {providerNameLabel === null ? null : (
                 <Text
                   fontSize={12}
-                  color={theme.tertiary}
+                  color={tone.tertiary}
                   numberOfLines={1}
                   ellipsizeMode="tail"
                   layout={PROVIDER_NAME_LAYOUT}
@@ -1033,7 +1093,7 @@ function ThreadListRowView(props: ThreadRowData) {
         </View>
       </View>
     ) : (
-      <View layout={SLIM_CONTAINER_LAYOUT}>
+      <View layout={sidebarPane ? SIDEBAR_SLIM_CONTAINER_LAYOUT : SLIM_CONTAINER_LAYOUT}>
         {project === null ? null : (
           <ProjectFavicon
             environmentId={thread.environmentId}
@@ -1049,7 +1109,7 @@ function ThreadListRowView(props: ThreadRowData) {
           <Text
             fontSize={16}
             lineHeight={TITLE_LINE_HEIGHT}
-            color={theme.muted}
+            color={tone.status ?? tone.muted}
             numberOfLines={1}
             style={regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
           >
@@ -1064,9 +1124,9 @@ function ThreadListRowView(props: ThreadRowData) {
           )}
         </View>
         {item.hasQueuedMessages ? (
-          <Icon name="tray.and.arrow.up" size={12} color={theme.muted} />
+          <Icon name="tray.and.arrow.up" size={12} color={tone.muted} />
         ) : null}
-        <Text fontSize={14} color={snoozedRow ? theme.muted : theme.tertiary}>
+        <Text fontSize={14} color={snoozedRow ? tone.muted : tone.tertiary}>
           {snoozedRow && item.snoozeWakeLabelText !== undefined
             ? item.snoozeWakeLabelText
             : item.timeLabel}
@@ -1087,17 +1147,29 @@ function ThreadListRowView(props: ThreadRowData) {
         // The thread screen's readers hold the subscription by then.
         setTimeout(release, 1000);
       }}
-      style={context.selected ? rowStyles.selectedBg : rowStyles.screenBg}
+      style={
+        sidebarPane
+          ? context.selected
+            ? rowStyles.sidebarSelectedBg
+            : rowStyles.sidebarBg
+          : context.selected
+            ? rowStyles.selectedBg
+            : rowStyles.screenBg
+      }
     >
       {body}
-      {variant === "card" && item.showTrailingDivider ? (
+      {variant === "card" && item.showTrailingDivider && !sidebarPane ? (
         <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
       ) : null}
     </Pressable>
   );
 
   const withMenu = (
-    <ContextMenu items={menuItems} onSelect={(id) => void handleAction(id)}>
+    <ContextMenu
+      items={menuItems}
+      onSelect={(id) => void handleAction(id)}
+      {...(sidebarPane && !canSwipe ? { layout: SIDEBAR_ROW_LAYOUT } : {})}
+    >
       {row}
     </ContextMenu>
   );
@@ -1108,7 +1180,10 @@ function ThreadListRowView(props: ThreadRowData) {
       hasActions={canSwipe}
       compact={variant === "slim"}
       resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
-      background={context.selected ? theme.splitSelection : theme.screen}
+      background={
+        sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
+      }
+      {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT, style: rowStyles.sidebarSwipe } : {})}
       onAction={handleAction}
     >
       {withMenu}
