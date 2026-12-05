@@ -73,6 +73,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import type { SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
 import {
@@ -391,8 +392,9 @@ interface SidebarThreadPartitionInput {
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
-  /** Boring mode: folders list active threads by the user's latest message. */
+  /** Boring mode: folders list active threads by the user's latest message, unless Created. */
   readonly sortActiveBySend: boolean;
+  readonly threadSortOrder: SidebarThreadSortOrder;
   // Snooze wakes, the queued-turn grace and the Working shelf's exit grace depend
   // on the clock, so the minute tick, the precise snooze-wake tick and the inbox
   // tracker's expiry version are inputs: a new key repartitions.
@@ -481,6 +483,7 @@ function useSidebarThreads(input: {
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+  const sidebarThreadSortOrder = useClientSettings((s) => s.sidebarThreadSortOrder);
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -528,6 +531,7 @@ function useSidebarThreads(input: {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
+    threadSortOrder: sidebarThreadSortOrder,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
@@ -677,6 +681,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend,
+    threadSortOrder,
   } = input;
   const preciseNow = new Date().toISOString();
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
@@ -690,6 +695,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     settlementEnvironmentIds: serverConfigs,
     workingShelfEnabled,
     sortActiveBySend,
+    activeThreadSortOrder: threadSortOrder,
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
     overrideThread:
