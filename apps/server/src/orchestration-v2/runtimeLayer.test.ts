@@ -7077,14 +7077,30 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
   // An unsettle on an already active thread keeps its unsettledAt, so only its event shows it.
   it.effect.each([
-    { name: "a thread with no override", unsettledBefore: false },
-    { name: "an already unsettled thread", unsettledBefore: true },
-  ])("keeps $name active when its own agent unsettles it after asking to settle", (testCase) =>
+    {
+      name: "an unsettle keeps a thread with no override active",
+      unsettledBefore: false,
+      followUp: "unsettle" as const,
+      expected: "active" as const,
+    },
+    {
+      name: "an unsettle keeps an already unsettled thread active",
+      unsettledBefore: true,
+      followUp: "unsettle" as const,
+      expected: "active" as const,
+    },
+    {
+      name: "a monitor wake still settles an already unsettled thread",
+      unsettledBefore: true,
+      followUp: "notification" as const,
+      expected: "settled" as const,
+    },
+  ])("after its own agent asks to settle, $name", (testCase) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-      const key = `runtime-layer-unsettle-after-settle-${testCase.unsettledBefore}`;
+      const key = `runtime-layer-settle-then-${testCase.followUp}-${testCase.unsettledBefore}`;
       const projectId = ProjectId.make(`${key}-project`);
       const threadId = ThreadId.make(`${key}-thread`);
 
@@ -7129,30 +7145,77 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const pendingSettle = yield* threadManagement
         .settleAfterRun({ projectId, threadId, runId: run.id })
         .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* orchestrator.dispatch({
-        type: "thread.unsettle",
-        commandId: CommandId.make(`${key}-unsettle`),
-        threadId,
-        reason: "user",
-      });
-      const now = yield* DateTime.now;
-      yield* eventSink.write({
-        commandId: CommandId.make(`${key}-completed`),
-        events: [
-          {
-            id: EventId.make(`${key}-completed`),
-            type: "run.updated",
-            threadId,
-            runId: run.id,
-            occurredAt: now,
-            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+      const wakeMessageId = MessageId.make(`${key}-wake`);
+      if (testCase.followUp === "unsettle") {
+        yield* orchestrator.dispatch({
+          type: "thread.unsettle",
+          commandId: CommandId.make(`${key}-unsettle`),
+          threadId,
+          reason: "user",
+        });
+      } else {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "provider",
+          notification: {
+            source: { kind: "monitor" },
+            outcome: "updated",
+            summary: "Monitor updated",
           },
-        ],
-      });
+          commandId: CommandId.make(`${key}-wake`),
+          threadId,
+          messageId: wakeMessageId,
+          text: "Monitor updated",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      const complete = (completed: typeof run) =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            commandId: CommandId.make(`${key}-completed-${completed.id}`),
+            events: [
+              {
+                id: EventId.make(`${key}-completed-${completed.id}`),
+                type: "run.updated",
+                threadId,
+                runId: completed.id,
+                occurredAt: now,
+                payload: { ...completed, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+        });
+      const beforeCompletion = yield* orchestrator.getThreadEventSequence(threadId);
+      yield* complete(run);
+      if (testCase.followUp === "notification") {
+        const wakeStarted = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: beforeCompletion,
+            eventType: "run.updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "run.updated" &&
+                stored.event.payload.userMessageId === wakeMessageId &&
+                stored.event.payload.status !== "queued",
+            ),
+            Stream.runHead,
+          );
+        if (Option.isNone(wakeStarted) || wakeStarted.value.event.type !== "run.updated") {
+          return yield* Effect.die(new Error("Wake run did not start."));
+        }
+        yield* complete(wakeStarted.value.event.payload);
+      }
       yield* Fiber.join(pendingSettle);
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(projection.thread.settledOverride, "active");
+      assert.equal(projection.thread.settledOverride, testCase.expected);
     }),
   );
 

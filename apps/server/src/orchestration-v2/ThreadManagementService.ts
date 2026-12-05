@@ -1279,7 +1279,8 @@ const make = Effect.gen(function* () {
     const trySettle = Effect.gen(function* () {
       const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
       const records = yield* getProjectThreadRecords(input, ["runs"]);
-      // An unsettle after the request is the newer intent and cancels it, even on an active thread.
+      // An explicit unsettle after the request cancels it, even on an active thread. A new run's
+      // dispatch also emits thread.unsettled, but clears the override instead of pinning it active.
       const unsettled = yield* orchestrator
         .streamStoredEventsFrom({
           threadId: input.threadId,
@@ -1287,7 +1288,14 @@ const make = Effect.gen(function* () {
           throughSequence: sequence,
           eventType: "thread.unsettled",
         })
-        .pipe(Stream.runHead);
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "thread.unsettled" &&
+              stored.event.payload.settledOverride === "active",
+          ),
+          Stream.runHead,
+        );
       if (Option.isSome(unsettled)) return true;
       // Settling ends every watch; one the agent started after asking to settle must outlive it.
       if (
