@@ -91,6 +91,7 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(900_000_000 + processCount),
         exitCode: Deferred.await(exited),
+        exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
         isRunning: Effect.succeed(true),
         kill: () => Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(Effect.asVoid),
         unref: Effect.succeed(Effect.void),
@@ -1168,7 +1169,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
         expect(firstStart).toMatchObject({
           clientUserMessageId: "message-1",
           message: [
-            { type: "text", text: expect.stringContaining("When pull_request_* tools are listed") },
+            { type: "text", text: expect.stringContaining("<pull_request_linking>") },
             {
               type: "image",
               attachment: { source: { kind: "inline", data: "AQID" }, mimeType: "image/png" },

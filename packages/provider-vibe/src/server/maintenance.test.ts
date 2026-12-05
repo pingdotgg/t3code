@@ -57,10 +57,12 @@ function stubSpawner(
     };
     spawned.push([executable, ...args]);
     const result = answer(executable, args);
+    const code = ChildProcessSpawner.ExitCode(result.exitCode ?? 0);
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.exitCode ?? 0)),
+        exitCode: Effect.succeed(code),
+        exitStatus: Effect.succeed({ _tag: "Exited", code }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),

@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { createModelCapabilities } from "@t3tools/shared/model";
 
@@ -45,6 +46,17 @@ const FALLBACK_MODELS: ReadonlyArray<ServerProviderModel> = [
 ];
 
 const PROBE_TIMEOUT_MS = 30_000;
+
+const encodeVibeAllowanceFingerprintKey = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Tuple([
+      Schema.Literal("vibe-allowance"),
+      Schema.String,
+      Schema.NullOr(Schema.String),
+      Schema.NullOr(Schema.String),
+    ]),
+  ),
+);
 
 function authFromAccount(account: AccountView): ServerProviderAuth {
   switch (account.status) {
@@ -154,7 +166,7 @@ const readVibeAllowanceFingerprint = Effect.fn("VibeStatus.readAllowanceFingerpr
   if (!accountId) return undefined;
   const hash = yield* Digest.Digest;
   // Use provider-issued IDs so linked environments match without sending an e-mail or raw IDs.
-  const key = JSON.stringify([
+  const key = yield* encodeVibeAllowanceFingerprintKey([
     "vibe-allowance",
     accountId,
     identity?.workspace?.id.trim() || null,
