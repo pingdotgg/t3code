@@ -187,3 +187,24 @@ it("clicking a merged cell selects its first visible cell, or the nearest visibl
   );
   assert.deepStrictEqual(selectCell({ row: 2, col: 2 }, [], none), selectionAt({ row: 2, col: 2 }));
 });
+
+it("a link to a hidden cell selects the merged cell it lands in from that merge's first visible cell", () => {
+  const c5e5 = { top: 4, bottom: 4, left: 2, right: 4 };
+  const rows3to4 = { rows: [{ start: 2, end: 3 }], columns: [] };
+  assert.deepStrictEqual(
+    selectCell({ row: 2, col: 3 }, [c5e5], rows3to4),
+    selectionAt({ row: 4, col: 2 }),
+  );
+  assert.deepStrictEqual(
+    selectCell({ row: 2, col: 3 }, [{ top: 2, bottom: 3, left: 3, right: 4 }, c5e5], rows3to4),
+    selectionAt({ row: 4, col: 2 }),
+  );
+  assert.deepStrictEqual(
+    selectCell(
+      { row: LAST_CELL.row, col: 3 },
+      [{ top: LAST_CELL.row - 3, bottom: LAST_CELL.row - 2, left: 2, right: 4 }],
+      { rows: [{ start: LAST_CELL.row - 1, end: LAST_CELL.row }], columns: [] },
+    ),
+    selectionAt({ row: LAST_CELL.row - 3, col: 2 }),
+  );
+});
