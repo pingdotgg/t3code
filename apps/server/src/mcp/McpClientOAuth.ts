@@ -485,7 +485,8 @@ const make = Effect.gen(function* () {
   });
 
   const start = Effect.fn("McpClientOAuth.start")(function* (server: ResolvedMcpServer) {
-    const signOutsAtStart = signOuts.get(yield* keyOf(server)) ?? 0;
+    const key = yield* keyOf(server);
+    const signOutsAtStart = signOuts.get(key) ?? 0;
     const url = urlOf(server);
     if (url === undefined) {
       return yield* fail(server, `${server.name} runs locally; it has no sign-in.`);
@@ -534,11 +535,13 @@ const make = Effect.gen(function* () {
       params.set("access_type", "offline");
       params.set("prompt", "consent");
     }
-    if ((signOuts.get(yield* keyOf(server)) ?? 0) !== signOutsAtStart) {
+    const startedAt = yield* Clock.currentTimeMillis;
+    // Checked and published with nothing in between, so a sign-out can't land between the two.
+    if ((signOuts.get(key) ?? 0) !== signOutsAtStart) {
       return yield* fail(server, `Start the sign-in to ${server.name} again.`);
     }
-    pending.set(yield* keyOf(server), {
-      startedAt: yield* Clock.currentTimeMillis,
+    pending.set(key, {
+      startedAt,
       configuredClient: registered !== undefined,
       state,
       verifier,
