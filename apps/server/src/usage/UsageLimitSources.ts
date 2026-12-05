@@ -19,6 +19,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -33,7 +34,7 @@ import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
-import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { makeCliproxyApi, type HubCooldown } from "./cliproxyApi.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
@@ -68,6 +69,12 @@ export class UsageLimitSources extends Context.Service<
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
+    /** When a cooling-down hub pool at this endpoint next has an account for the model. */
+    readonly cooldownResetAt: (
+      endpoint: string,
+      driver: ProviderDriverKind,
+      model: string | null,
+    ) => Effect.Effect<string | null>;
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
@@ -265,6 +272,39 @@ export const make = Effect.gen(function* () {
     return result;
   }, refreshLock.withPermits(1));
 
+  const cooldownResetAt = Effect.fn("UsageLimitSources.cooldownResetAt")(
+    function* (endpoint: string, driver: ProviderDriverKind, model: string | null) {
+      const settings = yield* settingsService.getSettings;
+      const current = yield* Ref.get(stateRef);
+      const hubs = yield* Effect.forEach(
+        Object.entries(settings.usageLimitSources).filter(
+          ([, config]) =>
+            config.enabled &&
+            config.kind === "cliproxy" &&
+            URL.parse(config.url)?.origin === endpoint,
+        ),
+        ([id, config]) =>
+          Effect.gen(function* () {
+            const snapshot = current.find((source) => source.id === id);
+            const managementKey = yield* readManagementKey(config);
+            if (!snapshot || managementKey.length === 0) return null;
+            const cooldowns = yield* api.cooldowns({ url: config.url, managementKey });
+            return { snapshot, cooldowns };
+          }),
+        { concurrency: "unbounded" },
+      );
+      // A hub whose cooldowns could not be read may hold the free account.
+      if (hubs.length === 0 || hubs.some((hub) => hub === null)) return null;
+      return hubPoolCooldownResetAt(
+        hubs.flatMap((hub) => (hub === null ? [] : [hub])),
+        driver,
+        model,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
+    },
+    Effect.orElseSucceed(() => null),
+  );
+
   yield* settingsService.streamChanges.pipe(
     Stream.map((settings) => settings.usageLimitSources),
     Stream.changes,
@@ -297,6 +337,7 @@ export const make = Effect.gen(function* () {
   return {
     current: Ref.get(stateRef),
     consumeResetCredit,
+    cooldownResetAt,
     refresh,
     get streamChanges() {
       return Stream.unwrap(
@@ -341,6 +382,47 @@ export function hubPoolResetAt(
   return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
 }
 
+/**
+ * The hub routes around cooling-down accounts, so a refusal means each account serving the model
+ * has a live cooldown; the pool refills when the first of them clears all of its own.
+ */
+export function hubPoolCooldownResetAt(
+  hubs: ReadonlyArray<{
+    readonly snapshot: UsageLimitSourceSnapshot;
+    readonly cooldowns: ReadonlyMap<string, ReadonlyArray<HubCooldown> | null>;
+  }>,
+  driver: ProviderDriverKind,
+  model: string | null,
+  now: number,
+): string | null {
+  const full = model?.replace(/\[1m\]$/i, "");
+  const base = full?.replace(/\([^)]*\)$/, "");
+  const routes = hubRoutes(
+    hubs.map((hub) => hub.snapshot),
+    driver,
+    model,
+  );
+  let earliest: number | null = null;
+  for (const { snapshot, cooldowns } of hubs) {
+    for (const account of snapshot.accounts.filter(routes)) {
+      const blocking = (cooldowns.get(account.id) ?? []).filter(
+        (cooldown) =>
+          cooldown.scope === "credential" ||
+          (cooldown.scope === "model" &&
+            cooldown.model_key !== undefined &&
+            (cooldown.model_key === full || cooldown.model_key === base)),
+      );
+      const retries = blocking.map((cooldown) => Date.parse(cooldown.retry_at ?? ""));
+      if (retries.some((retry) => !Number.isFinite(retry))) return null;
+      const freeAt = Math.max(...retries);
+      // No live cooldown: the hub could have routed to this account, so its refusal is unexplained.
+      if (!(freeAt > now)) return null;
+      earliest = earliest === null ? freeAt : Math.min(earliest, freeAt);
+    }
+  }
+  return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
+}
+
 export class UsageLimitResetFallback extends Context.Reference<{
   readonly resetAt: (
     driver: ProviderDriverKind,
@@ -364,11 +446,17 @@ export const layerResetFallback = Layer.effect(
         if ((yield* atEndpoint).length === 0) return null;
         // The pool usually ran out after the last poll, so the cached accounts still show room.
         yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
-        return hubPoolResetAt(
-          yield* atEndpoint,
-          driver,
-          model,
-          DateTime.toEpochMillis(yield* DateTime.now),
+        // Spent usage windows name the real reset; short throttles show only as hub cooldowns.
+        return (
+          hubPoolResetAt(
+            yield* atEndpoint,
+            driver,
+            model,
+            DateTime.toEpochMillis(yield* DateTime.now),
+          ) ??
+          (yield* sources
+            .cooldownResetAt(endpoint, driver, model)
+            .pipe(Effect.timeoutOption("5 seconds"), Effect.map(Option.getOrNull)))
         );
       }),
     };

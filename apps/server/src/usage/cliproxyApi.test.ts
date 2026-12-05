@@ -56,6 +56,7 @@ function fixture(
       disabled?: boolean;
       project_id?: string;
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
+      cooldowns?: ReadonlyArray<Record<string, unknown>>;
     }>;
     upstream?: (request: RequestBody) => { status: number; body: unknown };
     cooldownStatus?: number;
@@ -249,6 +250,45 @@ describe("CLIProxyAPI built-in management API", () => {
       const { accounts: result } = yield* api.readAccounts(config);
       expect(result.map((account) => account.models)).toEqual([["gpt-5.6-sol"], undefined, []]);
       expect(result[1]?.usageLimits.windows).toHaveLength(1);
+    }),
+  );
+
+  it.effect("reads each account's cooldowns as CLIProxyAPI 8.0.61 lists them", () =>
+    Effect.gen(function* () {
+      const quota = {
+        scope: "credential",
+        reason: "credential_quota",
+        retry_at: "2026-12-09T15:00:30.036305Z",
+        remaining_seconds: 338970,
+      };
+      const model = {
+        scope: "model",
+        model_key: "claude-fable-5-2",
+        reason: "quota",
+        retry_at: "2026-12-06T06:00:20.000412Z",
+        remaining_seconds: 47360,
+        backoff_level: 0,
+        http_status: 429,
+      };
+      const test = fixture({
+        accounts: [
+          { id: "limited.json", auth_index: "a", provider: "claude", cooldowns: [quota, model] },
+          { id: "free.json", auth_index: "b", provider: "claude", cooldowns: [] },
+          { id: "older-hub.json", auth_index: "c", provider: "claude" },
+        ],
+      });
+      const cooldowns = yield* (yield* test.api).cooldowns(config);
+      expect([...cooldowns]).toEqual([
+        [
+          "limited.json",
+          [
+            { scope: "credential", retry_at: quota.retry_at },
+            { scope: "model", model_key: "claude-fable-5-2", retry_at: model.retry_at },
+          ],
+        ],
+        ["free.json", []],
+        ["older-hub.json", null],
+      ]);
     }),
   );
 

@@ -352,6 +352,100 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
   }),
 );
 
+it.effect("backs off a usage limit with no reset by consecutive limited resumes", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const threadEvent = yield* threadCreatedEvent(now);
+    const threadId = threadEvent.threadId;
+    const providerThreadId = idAllocator.derive.providerThread({
+      driver: CODEX_DRIVER,
+      nativeThreadId: "native-thread",
+    });
+    // Run 1 is the user's send; each later run is the auto-resume of the one before it.
+    const runIds = [1, 2, 3, 4, 5].map((ordinal) => RunId.make(`run:limited:${ordinal}`));
+    yield* eventSink.write({
+      events: [
+        threadEvent,
+        ...(yield* Effect.forEach(runIds, (id, index) =>
+          Effect.gen(function* () {
+            const event: OrchestrationV2DomainEvent = {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id,
+                threadId,
+                ordinal: index + 1,
+                providerInstanceId: modelSelection.instanceId,
+                modelSelection,
+                providerThreadId,
+                userMessageId: MessageId.make(`message:limited:${index + 1}`),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "failed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+                ...(index === 0 ? {} : { usageLimitContinuationOfRunId: runIds[index - 1]! }),
+              },
+            };
+            return event;
+          }),
+        )),
+      ],
+    });
+    const providerSessionId = yield* idAllocator.allocate.providerSession({
+      providerInstanceId: modelSelection.instanceId,
+      threadId,
+    });
+    const terminalResetAt = Effect.fnUntraced(function* (
+      runId: RunId,
+      failure: Parameters<typeof makeProviderFailure>[0],
+    ) {
+      const stored = yield* ingestor.ingestNormalized({
+        providerSessionId,
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+        runId,
+        event: {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: `${runId}:${failure.class}:${failure.resetAt ?? "none"}`,
+          }),
+          runOrdinal: 1,
+          failureItemOrdinal: 1,
+          status: "failed",
+          failure: makeProviderFailure(failure),
+          threadDisposition: "reusable",
+        },
+      });
+      const event = stored.at(-1)?.event;
+      return event?.type === "turn-item.updated" && event.payload.type === "error"
+        ? event.payload.failure.resetAt
+        : "missing";
+    });
+    const after = (minutes: number) => DateTime.formatIso(DateTime.add(now, { minutes }));
+    const limited = { class: "usage_limit", message: "Limited." } as const;
+    const waits = yield* Effect.forEach(runIds, (runId) => terminalResetAt(runId, limited));
+    assert.deepEqual(waits, [after(5), after(15), after(30), after(60), after(60)]);
+    // A reported reset and a failure that is not a usage limit are left as they came.
+    assert.equal(yield* terminalResetAt(runIds[0]!, { ...limited, resetAt: after(90) }), after(90));
+    assert.equal(
+      yield* terminalResetAt(runIds[0]!, { class: "provider_error", message: "Failed." }),
+      null,
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("records accepted billed turn usage once without billing the context window", () => {
   const recorded: Array<ProviderUsageAnalytics.ProviderTurnReport> = [];
   const layerAnalytics = Layer.succeed(ProviderUsageAnalytics.ProviderTurnAnalytics, {

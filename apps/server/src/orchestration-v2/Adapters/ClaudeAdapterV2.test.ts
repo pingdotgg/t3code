@@ -11459,6 +11459,74 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect.each([
+    {
+      name: "rate-limited pool",
+      lastError: "rate_limit_error: This request would exceed your account's rate limit.",
+      expected: "usage_limit",
+    },
+    {
+      name: "pool whose last error is another account's permission error",
+      lastError:
+        "permission_error: OAuth authentication is currently not allowed for this organization.",
+      expected: "usage_limit",
+    },
+    { name: "plain 503", result: "API Error: 503 Service Unavailable", expected: "provider_error" },
+  ] as const)("classifies a $name as $expected", (input) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-hub-unavailable"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      // CLIProxyAPI's text, as Claude Code 2.1.337 printed it with its own suffix.
+      const result =
+        "result" in input
+          ? input.result
+          : `API Error: 503 auth_unavailable: no auth available (providers=claude, model=claude-fable-5-2; last upstream error: ${input.lastError}); check Claude auth/key session and cooldown state via /v0/management/auth-files. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:8318).`;
+      yield* Queue.offerAll(harness.sdkMessages, [
+        makeAssistantErrorFrame({
+          uuid: "00000000-0000-4000-8000-000000000656",
+          error: "server_error",
+          text: result,
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000657",
+          result,
+          terminalReason: "api_error",
+          isError: true,
+          apiErrorStatus: 503,
+        }),
+      ]);
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, input.expected);
+      if (input.expected === "usage_limit") {
+        assert.equal(terminal.failure.retryable, true);
+        // The ingestor asks the hub for the reset; the CLI text has none.
+        assert.equal(terminal.failure.resetAt, null);
+        assert.include(terminal.failure.message, "auth_unavailable");
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect.each([
     { cooldown: " (reset after 1h2m3s)", seconds: 3723 },
     { cooldown: " (reset after 4m 6s) (last error: rate limited)", seconds: 246 },
     {

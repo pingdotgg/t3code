@@ -509,6 +509,7 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
             Layer.mock(UsageLimitSources.UsageLimitSources)({
               current: Effect.sync(() => current),
               refresh: Effect.suspend(() => refresh),
+              cooldownResetAt: () => Effect.succeed(null),
             }),
           ),
         ),
@@ -521,5 +522,107 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
     const stalled = yield* Effect.forkChild(lookup);
     yield* TestClock.adjust("5 seconds");
     expect(yield* Fiber.join(stalled)).toBeNull();
+  }),
+);
+
+const cooling = (retryAt: string, modelKey?: string) =>
+  modelKey === undefined
+    ? { scope: "credential", retry_at: retryAt }
+    : { scope: "model", model_key: modelKey, retry_at: retryAt };
+
+it.each([
+  {
+    name: "the first account to clear all its cooldowns refills the pool",
+    cooldowns: [[cooling(at(1)), cooling(at(3), "claude-fable-5-2")], [cooling(at(2))]],
+    expected: at(2),
+  },
+  {
+    name: "a model cooldown blocks only its model",
+    cooldowns: [[cooling(at(1), "claude-opus-5-5")], [cooling(at(2))]],
+    expected: null,
+  },
+  {
+    name: "a 1M-context selection matches the hub's model key",
+    model: "claude-fable-5-2[1m]",
+    cooldowns: [[cooling(at(0.5), "claude-fable-5-2")], [cooling(at(2))]],
+    expected: at(0.5),
+  },
+  {
+    name: "an account with no cooldown could have served the turn",
+    cooldowns: [[cooling(at(1))], []],
+    expected: null,
+  },
+  {
+    name: "an expired cooldown leaves the account free",
+    cooldowns: [[cooling(at(-1))], [cooling(at(2))]],
+    expected: null,
+  },
+  {
+    name: "an unreadable retry time is not guessed",
+    cooldowns: [[cooling("soon")], [cooling(at(2))]],
+    expected: null,
+  },
+  {
+    name: "an account the hub did not report is not guessed",
+    cooldowns: [[cooling(at(1))]],
+    expected: null,
+  },
+  {
+    name: "another driver's free account does not hold the pool",
+    drivers: ["claudeAgent", "claudeAgent", "codex"],
+    cooldowns: [[cooling(at(1))], [cooling(at(2))], []],
+    expected: at(1),
+  },
+])("hub pool cooldown reset: $name", ({ cooldowns, drivers, model, expected }) => {
+  const snapshot = hub(
+    (drivers ?? ["claudeAgent", "claudeAgent"]).map((driver) => ({ driver, windows: [] })),
+  );
+  expect(
+    UsageLimitSources.hubPoolCooldownResetAt(
+      [
+        {
+          snapshot,
+          cooldowns: new Map(cooldowns.map((list, index) => [`account-${index}`, list])),
+        },
+      ],
+      ProviderDriverKind.make("claudeAgent"),
+      model ?? "claude-fable-5-2",
+      NOW,
+    ),
+  ).toBe(expected);
+});
+
+it.effect("the reset fallback asks the hub's cooldowns only when usage windows name no reset", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    let current: ReadonlyArray<UsageLimitSourceSnapshot> = [
+      { ...hub([{ windows: [spent("five_hour", 2)] }]), origin: "http://hub.test" },
+    ];
+    const asked: Array<string | null> = [];
+    const lookup = UsageLimitSources.UsageLimitResetFallback.pipe(
+      Effect.flatMap((fallback) =>
+        fallback.resetAt(ProviderDriverKind.make("claudeAgent"), "http://hub.test", "claude-x"),
+      ),
+      Effect.provide(
+        UsageLimitSources.layerResetFallback.pipe(
+          Layer.provide(
+            Layer.mock(UsageLimitSources.UsageLimitSources)({
+              current: Effect.sync(() => current),
+              refresh: Effect.void,
+              cooldownResetAt: (_endpoint, _driver, model) =>
+                Effect.sync(() => {
+                  asked.push(model);
+                  return at(0.25);
+                }),
+            }),
+          ),
+        ),
+      ),
+    );
+    expect(yield* lookup).toBe(at(2));
+    expect(asked).toEqual([]);
+    current = [{ ...hub([{ windows: [] }]), origin: "http://hub.test" }];
+    expect(yield* lookup).toBe(at(0.25));
+    expect(asked).toEqual(["claude-x"]);
   }),
 );
