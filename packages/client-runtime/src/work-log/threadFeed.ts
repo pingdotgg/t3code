@@ -59,7 +59,13 @@ import type {
   ScheduledTaskId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  idleCompactionOf,
+  isCompactionCommandMessage,
+  isStopHookContinuationNotice,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -255,6 +261,14 @@ type ThreadFeedEntryContent =
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly images: ReadonlyArray<ViewedImage>;
+    }
+  | {
+      readonly type: "original-response";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly groupId: string;
+      readonly expanded: boolean;
     }
   | {
       readonly type: "run-fold";
@@ -1236,6 +1250,30 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
     : null;
 }
 
+export function originalResponseGroupId(messageId: MessageId): string {
+  return `original-response:${messageId}`;
+}
+
+function stopHookOriginalResponseIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<MessageId> {
+  const ids = new Set<MessageId>();
+  for (let index = 0; index + 1 < feed.length; index += 1) {
+    const entry = feed[index]!;
+    const next = feed[index + 1]!;
+    const nextItem =
+      next.type === "activity-group" ? next.activities[0]?.projectedItem.item : undefined;
+    if (
+      entry.type === "message" &&
+      entry.message.role === "assistant" &&
+      !entry.message.streaming &&
+      nextItem !== undefined &&
+      isStopHookContinuationNotice(nextItem)
+    ) {
+      ids.add(entry.message.id);
+    }
+  }
+  return ids;
+}
+
 function finalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<MessageId> {
   const ids = new Set<MessageId>();
   for (const entry of feed) {
@@ -1539,7 +1577,14 @@ const trailingReasoningGroups = new WeakMap<ThreadFeedActivityGroup, ThreadFeedA
 function settleSupersededReasoning(
   entry: Exclude<
     ThreadFeedEntry,
-    { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
+    {
+      readonly type:
+        | "run-fold"
+        | "work-toggle"
+        | "thinking"
+        | "viewed-images"
+        | "original-response";
+    }
   >,
   tail: boolean,
 ) {
@@ -1851,7 +1896,14 @@ export function deriveThreadFeedPresentation(
   const retainedFeed: Array<
     Exclude<
       ThreadFeedEntry,
-      { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
+      {
+        readonly type:
+          | "run-fold"
+          | "work-toggle"
+          | "thinking"
+          | "viewed-images"
+          | "original-response";
+      }
     >
   > = [];
   const retainedFeedIndices: number[] = [];
@@ -1878,7 +1930,8 @@ export function deriveThreadFeedPresentation(
       entry.type === "run-fold" ||
       entry.type === "work-toggle" ||
       entry.type === "thinking" ||
-      entry.type === "viewed-images"
+      entry.type === "viewed-images" ||
+      entry.type === "original-response"
     )
       continue;
     const runId = feedEntryRunId(entry);
@@ -1906,6 +1959,7 @@ export function deriveThreadFeedPresentation(
     settleSupersededReasoning(entry, index === retainedFeed.length - 1),
   );
   const failedRunIds = failedFeedRunIds(sourceFeed, latestRun);
+  const originalResponseIds = stopHookOriginalResponseIds(sourceFeed);
   const activeTailGroup = sourceFeed.at(-1);
   // A bare `/compact` turn is the compaction itself: its compaction row stands in for the prompt
   // and the live activity row. An answered "compact before continuing?" question folds into the
@@ -2055,6 +2109,19 @@ export function deriveThreadFeedPresentation(
         }
         result.push(...rows);
         continue;
+      }
+      if (entry.type === "message" && originalResponseIds.has(entry.message.id)) {
+        const groupId = originalResponseGroupId(entry.message.id);
+        const expanded = expandedWorkGroupIds.has(groupId);
+        result.push({
+          type: "original-response",
+          id: groupId,
+          createdAt: entry.createdAt,
+          runId: entry.message.runId,
+          groupId,
+          expanded,
+        });
+        if (!expanded) continue;
       }
       appendPresentedFeedEntry(
         result,
@@ -2253,7 +2320,14 @@ function appendPresentedFeedEntry(
   result: ThreadFeedEntry[],
   entry: Exclude<
     ThreadFeedEntry,
-    { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
+    {
+      readonly type:
+        | "run-fold"
+        | "work-toggle"
+        | "thinking"
+        | "viewed-images"
+        | "original-response";
+    }
   >,
   expandedWorkGroupIds: ReadonlySet<string>,
   activeRunId: RunId | null,
