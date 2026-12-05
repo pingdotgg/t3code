@@ -263,16 +263,26 @@ export function injectMcpAppDocumentBootstrap(html: string, proof?: string): str
   const bootstrap = `<script>(function(){
 var host=window.parent,channel=new MessageChannel(),port=channel.port1,live=true;
 var post=port.postMessage.bind(port),close=port.close.bind(port);
+// document.open() clears document listeners even when the Document object survives.
+var check=new Event("t3-mcp-app-document-check"),confirmed=false;
+var checkDocument=document.dispatchEvent.bind(document);
+document.addEventListener(check.type,function(event){if(event===check)confirmed=true;},true);
 document.currentScript.remove();
-window.addEventListener("pagehide",function(event){
-  if(!event.isTrusted||!live)return;
+function stop(){
+  if(!live)return;
   live=false;
   post({closed:true});
   close();
+}
+window.addEventListener("pagehide",function(event){
+  if(event.isTrusted)stop();
 },true);
 port.onmessage=function(event){
   var data=event.data;
   if(!live||!data)return;
+  confirmed=false;
+  checkDocument(check);
+  if(!confirmed){stop();return;}
   if("alive" in data)post({alive:data.alive});
   else window.dispatchEvent(new MessageEvent("message",{data:data.message,origin:data.origin,source:host}));
 };
