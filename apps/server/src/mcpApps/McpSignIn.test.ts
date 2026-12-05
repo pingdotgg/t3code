@@ -344,6 +344,8 @@ const toolsHarness = (enabled: boolean, options: { readonly signOutFails?: boole
     ),
     Layer.provide(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getThreadShell: () =>
+          Effect.succeed({ projectId: null, toolOverrides: undefined } as never),
         getThreadRecords: () =>
           Effect.succeed({
             runs: [

@@ -358,12 +358,21 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           .updateSettings({ mcpServers: patch })
           .pipe(Effect.mapError(unavailable));
         // After the save, so a refused write (a policy lock) leaves the sign-in alone.
-        yield* (yield* McpSignIn.McpSignIn).serverSaved({
-          threadId: scope.thread?.threadId,
-          name,
-          previous: Object.hasOwn(current.mcpServers, name) ? current.mcpServers[name] : undefined,
-          next: config,
-        });
+        yield* (yield* McpSignIn.McpSignIn)
+          .serverSaved({
+            threadId: scope.thread?.threadId,
+            name,
+            previous: Object.hasOwn(current.mcpServers, name)
+              ? current.mcpServers[name]
+              : undefined,
+            next: config,
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail }),
+            ),
+          );
         return mcpServersView(saved.mcpServers);
       });
       return yield* scope.thread === undefined

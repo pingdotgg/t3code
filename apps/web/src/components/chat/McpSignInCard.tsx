@@ -36,12 +36,13 @@ export function McpSignInCard({
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
   );
   // The icon and address Settings → Tools shows; absent for a server only the agent configures.
-  const listed = useEnvironmentQuery(
+  const gateway = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
     useMessages(),
-  ).data?.servers.find((candidate) => candidate.name === server);
-  // Another client may have signed T3 in; only T3's own sign-ins are known to the environment.
-  const signedIn = signedInHere || listed?.signIn === "signed-in";
+  ).data;
+  const listed = gateway?.servers.find((candidate) => candidate.name === server);
+  // Another client may have signed T3 in. That grant serves this thread only through the gateway.
+  const signedIn = signedInHere || (gateway?.enabled === true && listed?.signIn === "signed-in");
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const input = { threadId, providerThreadId, server };

@@ -80,6 +80,7 @@ import {
 } from "./serverConfigProjection.ts";
 import { mFallback, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
@@ -1492,10 +1493,6 @@ export function createServerEnvironmentAtoms<R, E>(
       get(providersValueAtom(environmentId)),
     ]),
   );
-  // Bumped after a gateway sign-in changes, which settings don't record.
-  const mcpGatewayRevision = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make(0).pipe(Atom.keepAlive),
-  );
   const mcpGatewayInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => [
       get(settingsValueAtom(environmentId)),
@@ -1516,7 +1513,7 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
   );
   const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
-    Effect.sync(() => registry.update(mcpGatewayRevision(environmentId), (count) => count + 1));
+    Effect.sync(() => bumpMcpGatewayRevision(registry, environmentId));
   const welcomeStateFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom(serverWelcomeStateChanges(environmentId), { initialValue: null })

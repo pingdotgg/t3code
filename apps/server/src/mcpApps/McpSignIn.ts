@@ -17,6 +17,8 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -28,7 +30,12 @@ import * as Schema from "effect/Schema";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpServerIcons from "../mcp/McpServerIcons.ts";
+import {
+  environmentReferenceNames,
+  expandEnvironmentReferences,
+} from "../mcp/mcpEnvironmentReferences.ts";
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
+import { readLoginShellVariables } from "../os-jank.ts";
 import { makeAnnounceSignIn } from "../mcp/mcpGatewaySignInNotice.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -76,7 +83,7 @@ export class McpSignIn extends Context.Service<
       readonly name: string;
       readonly previous: McpServerConfig | undefined;
       readonly next: McpServerConfig | null;
-    }) => Effect.Effect<void>;
+    }) => Effect.Effect<void, ProviderMcpSignInError>;
   }
 >()("t3/mcpApps/McpSignIn") {}
 
@@ -96,6 +103,32 @@ const make = Effect.gen(function* () {
   const fail = (server: string, detail: string) => new ProviderMcpSignInError({ server, detail });
 
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  /**
+   * Servers with `${NAME}` references expanded as agents' sessions expand them, so T3 signs in to
+   * the address agents reach. One whose variable isn't set keeps its references.
+   */
+  const expanded = Effect.fn("McpSignIn.expanded")(function* (
+    servers: ReadonlyArray<ResolvedMcpServer>,
+  ) {
+    const names = environmentReferenceNames(servers);
+    if (names.length === 0) return servers;
+    const environment = yield* HostProcess.Environment;
+    const unset = names.filter((name) => environment[name] === undefined);
+    const shell: Partial<Record<string, string>> =
+      unset.length === 0 || Option.isNone(spawner)
+        ? {}
+        : yield* readLoginShellVariables(unset).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+            Effect.orElseSucceed(() => ({})),
+          );
+    const byName = new Map(
+      expandEnvironmentReferences(servers, (name) => environment[name] ?? shell[name]).servers.map(
+        (server) => [server.name, server] as const,
+      ),
+    );
+    return servers.map((server) => byName.get(server.name) ?? server);
+  });
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const announceSignIn = makeAnnounceSignIn({
     projections,
@@ -147,10 +180,16 @@ const make = Effect.gen(function* () {
     const [current, thread] = read.value;
     // A route was recorded when the session was prepared; the server must still be configured the
     // same way now. One added since isn't routed yet: signed in, its session reopens with it.
-    const server = routed ?? gatewayCandidate(current, thread, input.server);
-    return server !== undefined && gatewayStillAllows(current, thread, server)
-      ? { server, oauth: oauth.value }
-      : undefined;
+    // Configured differently since, the route gives way to the server as it is now.
+    const candidate =
+      routed !== undefined && gatewayStillAllows(current, thread, routed)
+        ? routed
+        : gatewayCandidate(current, thread, input.server);
+    if (candidate === undefined || !gatewayStillAllows(current, thread, candidate)) {
+      return undefined;
+    }
+    const [server] = routed === candidate ? [candidate] : yield* expanded([candidate]);
+    return server === undefined ? undefined : { server, oauth: oauth.value };
   });
 
   /**
@@ -353,9 +392,11 @@ const make = Effect.gen(function* () {
     const switchedOn = new Set(
       resolveAgentTools(current, null).servers.map((server) => server.name),
     );
-    const servers: Array<ResolvedMcpServer> = Object.entries(current.mcpServers)
-      .map(([name, config]) => ({ name, transport: config.transport }))
-      .toSorted((left, right) => left.name.localeCompare(right.name));
+    const servers = yield* expanded(
+      Object.entries(current.mcpServers)
+        .map(([name, config]) => ({ name, transport: config.transport }))
+        .toSorted((left, right) => left.name.localeCompare(right.name)),
+    );
     return { enabled: current.mcpGatewayEnabled, servers, switchedOn };
   });
   const serversFor = (server: string) =>
@@ -387,8 +428,11 @@ const make = Effect.gen(function* () {
     holds: boolean,
   ) {
     if (Option.isNone(icons) || server.transport.type !== "http") return undefined;
+    // A refresh it starts must finish and save, or a rotated token could be lost.
     const token =
-      holds && Option.isSome(oauth) ? yield* oauth.value.accessToken(server) : undefined;
+      holds && Option.isSome(oauth)
+        ? yield* oauth.value.accessToken(server).pipe(Effect.uninterruptible)
+        : undefined;
     return yield* icons.value.iconFor(
       server.transport.url,
       token === undefined
@@ -444,19 +488,24 @@ const make = Effect.gen(function* () {
                   Effect.map(Option.getOrElse(() => "unreachable" as const)),
                 );
           const icon = yield* iconOf(server, holds);
+          // The icon's token refresh can find the grant revoked and drop it.
+          const stillHolds =
+            holds && Option.isSome(oauth) ? yield* oauth.value.holdsToken(server) : holds;
           return {
             name: server.name,
             summary: mcpServerTransportSummary(server.transport),
             ...(icon === undefined ? {} : { icon }),
             ...(unavailable === undefined ? {} : { unavailable }),
             signIn:
-              signIn === "signedIn"
+              signIn === "signedIn" && stillHolds
                 ? ("signed-in" as const)
-                : signIn === "signedOut"
+                : signIn === "signedIn"
                   ? ("signed-out" as const)
-                  : signIn === "unreachable"
-                    ? ("unreachable" as const)
-                    : ("no-sign-in" as const),
+                  : signIn === "signedOut"
+                    ? ("signed-out" as const)
+                    : signIn === "unreachable"
+                      ? ("unreachable" as const)
+                      : ("no-sign-in" as const),
           };
         }),
       { concurrency: 4 },
@@ -552,29 +601,34 @@ const make = Effect.gen(function* () {
     const before = input.previous?.transport;
     const after = input.next?.transport;
     if (before?.type === "http" && (after?.type !== "http" || after.url !== before.url)) {
-      yield* oauth.value.signOut({ name: input.name, transport: before }).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("mcp-sign-in.forget-removed-failed", {
-            server: input.name,
-            detail: error.detail,
-          }),
-        ),
-      );
+      const [previous] = yield* expanded([{ name: input.name, transport: before }]);
+      if (previous !== undefined) {
+        yield* oauth.value
+          .signOut(previous)
+          .pipe(
+            Effect.mapError((error) =>
+              fail(
+                input.name,
+                `Saved, but T3 Code couldn't sign out of the old address: ${error.detail}`,
+              ),
+            ),
+          );
+      }
       if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.name);
     }
-    if (input.threadId === undefined || after?.type !== "http") return;
-    const { enabled, servers, switchedOn } = yield* environmentServers.pipe(
-      Effect.orElseSucceed(() => ({
-        enabled: false,
-        servers: [] as ReadonlyArray<ResolvedMcpServer>,
-        switchedOn: new Set<string>(),
-      })),
-    );
-    const server = servers.find((candidate) => candidate.name === input.name);
-    if (server === undefined || unavailableReason(enabled, switchedOn, server) !== undefined) {
-      return;
-    }
-    if (yield* oauth.value.holdsToken(server)) return;
+    if (input.threadId === undefined || after?.type !== "http" || Option.isNone(settings)) return;
+    // The server this thread reaches under that name, a project's own one included: only the one
+    // just saved is announced.
+    const read = yield* Effect.all([
+      settings.value.getSettings,
+      projections.getThreadShell(input.threadId),
+    ]).pipe(Effect.option);
+    if (Option.isNone(read)) return;
+    const [current, thread] = read.value;
+    const candidate = gatewayCandidate(current, thread, input.name);
+    if (candidate?.transport.type !== "http" || candidate.transport.url !== after.url) return;
+    const [server] = yield* expanded([candidate]);
+    if (server === undefined || (yield* oauth.value.holdsToken(server))) return;
     const status = yield* oauth.value
       .status(server)
       .pipe(Effect.timeoutOption(GATEWAY_STATUS_WAIT), Effect.map(Option.getOrUndefined));

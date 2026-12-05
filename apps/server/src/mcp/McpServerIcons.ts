@@ -87,18 +87,22 @@ const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
   const cache = new Map<string, { readonly at: number; readonly icon: string | undefined }>();
 
-  const get = (url: string) =>
-    http.execute(HttpClientRequest.get(url)).pipe(
+  const get = (url: string, headers?: Readonly<Record<string, string>>) =>
+    http.execute(HttpClientRequest.get(url, headers === undefined ? {} : { headers })).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
     );
 
   /** An image at this address as a data URL; anything else, or too large, is none. */
-  const image = Effect.fn("McpServerIcons.image")(function* (address: string) {
+  /** `headers` go only with requests to the address's own origin, which redirects keep to. */
+  const image = Effect.fn("McpServerIcons.image")(function* (
+    address: string,
+    headers?: Readonly<Record<string, string>>,
+  ) {
     let url = new URL(address);
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      const response = yield* get(url.toString());
+      const response = yield* get(url.toString(), headers);
       // A response not read for its icon is cancelled, so its connection doesn't stay open.
       const discard = readCapped(response.stream, 0).pipe(Effect.ignore);
       const location = response.headers.location;
@@ -140,6 +144,9 @@ const make = Effect.gen(function* () {
     },
     Effect.scoped,
     Effect.provideService(HttpClient.HttpClient, http),
+    // The address and token are the user's; neither goes into traces.
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
     Effect.orElseSucceed(() => undefined),
   );
 
@@ -147,13 +154,17 @@ const make = Effect.gen(function* () {
    * An advertised icon T3 may fetch: inline data, or an address on the server's own origin. One
    * elsewhere could name a private address behind a public host, so it isn't followed.
    */
-  const advertisedImage = (server: URL, source: string) => {
+  const advertisedImage = (
+    server: URL,
+    source: string,
+    headers: Readonly<Record<string, string>>,
+  ) => {
     if (source.startsWith("data:image/")) {
       return Effect.succeed(source.length <= (MAX_ICON_BYTES * 4) / 3 + 64 ? source : undefined);
     }
     const address = URL.canParse(source, server.href) ? new URL(source, server.href) : undefined;
     return address !== undefined && address.origin === server.origin
-      ? image(address.href).pipe(Effect.orElseSucceed(() => undefined))
+      ? image(address.href, headers).pipe(Effect.orElseSucceed(() => undefined))
       : Effect.undefined;
   };
 
@@ -161,7 +172,8 @@ const make = Effect.gen(function* () {
     function* (destination: URL, headers: Readonly<Record<string, string>> | undefined) {
       if (headers !== undefined) {
         const source = yield* advertised(destination, headers);
-        const icon = source === undefined ? undefined : yield* advertisedImage(destination, source);
+        const icon =
+          source === undefined ? undefined : yield* advertisedImage(destination, source, headers);
         if (icon !== undefined) return icon;
       }
       for (const candidate of faviconCandidates(destination)) {
