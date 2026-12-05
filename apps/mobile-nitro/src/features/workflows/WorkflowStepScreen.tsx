@@ -39,14 +39,14 @@ export function WorkflowStepScreen() {
     serverEnvironment.workflowRun({ environmentId, input: { runId } }),
   );
   const live = AsyncResult.getOrElse(liveResult, () => null);
-  const steps = AsyncResult.getOrElse(detailResult, () => null)?.steps;
+  const detail = AsyncResult.getOrElse(detailResult, () => null);
   const node =
     live === null
       ? undefined
       : allWorkflowRunNodes(groupWorkflowRuns(live.workflows, live.runs, live.questions)).find(
           (candidate) => candidate.run.runId === runId,
         );
-  const feed = node === undefined || steps === undefined ? [] : workflowRunFeedOf(node, steps);
+  const feed = node === undefined || detail === null ? [] : workflowRunFeedOf(node, detail);
   const beat = feed
     .flatMap((row) => (row.kind === "quick" ? [] : row.kind === "together" ? row.beats : [row]))
     .find((candidate) => candidate.name === step);

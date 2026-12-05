@@ -57,6 +57,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  workflowRunChildren,
   readWorkflowQuestion,
   workflowAgentSummary,
   isOwnWorkflowAnswer,
@@ -327,8 +328,6 @@ export function WorkflowRunFeed({
       onOpen={(opener) => onOpenReference(reference, opener)}
     />
   );
-  const children = new Map((detail.data?.children ?? []).map((child) => [child.runId, child]));
-  for (const { run: child } of node.children) children.set(child.runId, child);
   const feed =
     steps === undefined
       ? null
@@ -336,7 +335,7 @@ export function WorkflowRunFeed({
           buildWorkflowTimeline({
             run,
             steps,
-            children: [...children.values()],
+            children: workflowRunChildren(node, detail.data),
             nowMs,
           }),
         );
