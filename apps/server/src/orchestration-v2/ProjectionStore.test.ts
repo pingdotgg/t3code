@@ -849,6 +849,16 @@ it.effect("record reads restrict provider histories to delivery identities", () 
       })).providerThreads,
       1,
     );
+    yield* sql`UPDATE orchestration_v2_projection_provider_threads
+      SET payload_json = json_set(payload_json, '$.pendingBackgroundTasks',
+        json('[{"kind":"command","taskId":"bg-1"}]'))
+      WHERE provider_thread_id = 'provider-thread:owned'`;
+    assert.deepEqual(
+      (yield* store.getThreadRecords(threadId, ["providerThreads"], {
+        providerThreadsWithPendingBackgroundTasksOnly: true,
+      })).providerThreads.map((row) => row.id),
+      ["provider-thread:owned"],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

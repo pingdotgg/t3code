@@ -71,6 +71,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -1028,20 +1029,48 @@ export const layer = Layer.effect(
         ),
     );
 
-    // Reads only queued runs and their messages, so the cost per due interval
-    // stays bounded regardless of run history.
-    const queuedOccurrence = Effect.fn("ScheduledTaskService.queuedOccurrence")(function* (
+    // Reads only queued runs (and, for fresh-session tasks, any runs awaiting background work)
+    // plus their messages, so the cost per due interval stays bounded regardless of run history.
+    const unfinishedOccurrence = Effect.fn("ScheduledTaskService.unfinishedOccurrence")(function* (
       taskId: ScheduledTaskId,
       threadId: ThreadId,
+      freshSession: boolean,
     ) {
-      const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"], {
-        runStatuses: ["queued"],
-      });
-      const queued = runs.filter((run) => run.status === "queued");
-      if (queued.length === 0) return null;
-      const queuedMessageIds = new Set(queued.map((run) => run.userMessageId));
+      const { runs: queuedRuns, providerThreads } = freshSession
+        ? yield* threadManagement.getThreadRecords(threadId, ["runs", "providerThreads"], {
+            runStatuses: ["queued"],
+            providerThreadsWithPendingBackgroundTasksOnly: true,
+          })
+        : {
+            ...(yield* threadManagement.getThreadRecords(threadId, ["runs"], {
+              runStatuses: ["queued"],
+            })),
+            providerThreads: [],
+          };
+      const queued = queuedRuns.filter((run) => run.status === "queued");
+      // A fresh session leaves the previous one alive, so an occurrence still waiting on its
+      // background work would resume beside the next one.
+      const awaitingRunIds = new Set(
+        freshSession
+          ? providerThreads.flatMap((providerThread) =>
+              (providerThread.pendingBackgroundTasks ?? []).flatMap((task) =>
+                task.runId !== undefined && backgroundWorkHoldsCompletion([task])
+                  ? [task.runId]
+                  : [],
+              ),
+            )
+          : [],
+      );
+      const awaiting =
+        awaitingRunIds.size === 0
+          ? []
+          : (yield* threadManagement.getThreadRecords(threadId, ["runs"], {
+              runIds: [...awaitingRunIds],
+            })).runs.filter((run) => awaitingRunIds.has(run.id));
+      if (queued.length === 0 && awaiting.length === 0) return null;
+      const candidateMessageIds = new Set([...queued, ...awaiting].map((run) => run.userMessageId));
       const { messages } = yield* threadManagement.getThreadRecords(threadId, ["messages"], {
-        messageIds: [...queuedMessageIds],
+        messageIds: [...candidateMessageIds],
       });
       const taskMessages = new Map(
         messages
@@ -1057,7 +1086,9 @@ export const layer = Layer.effect(
         ? { state: "held" as const }
         : firstQueued !== undefined && message !== undefined
           ? { state: "queued" as const, runId: firstQueued.id, message }
-          : null;
+          : awaiting.some((run) => taskMessages.has(run.userMessageId))
+            ? { state: "awaiting" as const }
+            : null;
     });
 
     // The run already started the thread, so a failed write only costs the binding.
@@ -1520,9 +1551,11 @@ export const layer = Layer.effect(
             yield* rescheduleMissedRun(active, startedAt, "previous steer still unread");
             return { task: active, threadId: null, dispatchFailed: false };
           }
-          const occurrence = yield* queuedOccurrence(active.id, threadId).pipe(
-            Effect.orElseSucceed(() => null),
-          );
+          const occurrence = yield* unfinishedOccurrence(
+            active.id,
+            threadId,
+            scheduledTaskThreadMode(active) === "fresh_session",
+          ).pipe(Effect.orElseSucceed(() => null));
           if (occurrence !== null) {
             const promotes =
               occurrence.state === "queued" &&
@@ -1558,7 +1591,9 @@ export const layer = Layer.effect(
               startedAt,
               steered
                 ? "previous occurrence steered into the running turn"
-                : "previous occurrence still queued",
+                : occurrence.state === "awaiting"
+                  ? "previous occurrence still awaiting background work"
+                  : "previous occurrence still queued",
               occurrence.state === "held" ? HELD_OCCURRENCE_ERROR : undefined,
             );
             return { task: active, threadId: null, dispatchFailed: false };
