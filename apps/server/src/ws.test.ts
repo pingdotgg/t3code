@@ -20,6 +20,9 @@ import {
   AuthTerminalOperateScope,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2ThreadFamily,
+  OrchestrationV2WorktreeThreadIds,
   EnvironmentId,
   EventId,
   GitManagerError,
@@ -61,6 +64,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
@@ -69,7 +73,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as Ws from "./ws.ts";
-import { RpcGroup, RpcMessage, RpcServer } from "effect/rpc";
+import { RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
@@ -3434,4 +3438,333 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
     );
     assert.deepEqual(calls, []);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+const omittableShellTags = [
+  ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
+  ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,
+] as const;
+const omittableShellRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      (typeof omittableShellTags)[number]
+    > => !(omittableShellTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+const omittableShellStores = Layer.mergeAll(
+  EventStore.layer,
+  OrchestrationEventStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
+).pipe(Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)));
+const decodeWireThreadFamily = Schema.decodeUnknownEffect(
+  Schema.toCodecJson(OrchestrationV2ThreadFamily),
+);
+const decodeWireWorktreeThreadIds = Schema.decodeUnknownEffect(
+  Schema.toCodecJson(OrchestrationV2WorktreeThreadIds),
+);
+
+const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(function* (input: {
+  readonly id: ThreadId;
+  readonly projectId: ProjectId;
+  readonly instanceId: ProviderInstanceId;
+  readonly parentThreadId?: ThreadId | null;
+  readonly rootThreadId?: ThreadId;
+  readonly worktreePath?: string | null;
+  readonly archived?: boolean;
+  readonly deleted?: boolean;
+}) {
+  const sink = yield* EventSink.EventSinkV2;
+  const now = DateTime.makeUnsafe("2026-10-23T00:00:00.000Z");
+  const parentThreadId = input.parentThreadId ?? null;
+  const baseThread: OrchestrationV2AppThread = {
+    createdBy: "user",
+    creationSource: "web",
+    id: input.id,
+    projectId: input.projectId,
+    title: `Thread ${input.id}`,
+    providerInstanceId: input.instanceId,
+    modelSelection: { instanceId: input.instanceId, model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: input.worktreePath ?? null,
+    activeProviderThreadId: null,
+    lineage: {
+      parentThreadId,
+      relationshipToParent: parentThreadId === null ? null : "subagent",
+      rootThreadId: input.rootThreadId ?? input.id,
+    },
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+  };
+  const events: Array<OrchestrationV2DomainEvent> = [
+    {
+      id: EventId.make(`${input.id}:created`),
+      type: "thread.created",
+      threadId: input.id,
+      occurredAt: now,
+      payload: baseThread,
+    },
+  ];
+  if (input.archived === true) {
+    events.push({
+      id: EventId.make(`${input.id}:archived`),
+      type: "thread.archived",
+      threadId: input.id,
+      occurredAt: now,
+      payload: { ...baseThread, archivedAt: now },
+    });
+  }
+  if (input.deleted === true) {
+    events.push({
+      id: EventId.make(`${input.id}:deleted`),
+      type: "thread.deleted",
+      threadId: input.id,
+      occurredAt: now,
+      payload: { ...baseThread, deletedAt: now },
+    });
+  }
+  yield* sink.write({ events });
+});
+
+// Serves the omittable-shell RPCs through RpcServer JSON wire serialization against real SQLite stores.
+const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCaller")(function* () {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
+  const scopes = [AuthOrchestrationReadScope];
+  const services = Layer.mergeAll(
+    layerUnusedConfigRpcServices,
+    Layer.fresh(layerConfigSources),
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      readShellSnapshot: (options) => {
+        const projectionError = (cause: unknown) =>
+          new Orchestrator.OrchestratorProjectionError({
+            threadId: ThreadId.make("thread:shell"),
+            cause,
+          });
+        return projections
+          .readShellSnapshot(options)
+          .pipe(Effect.mapError(projectionError), Effect.map(Effect.mapError(projectionError)));
+      },
+    }),
+    Layer.succeed(OrchestrationEventStore.OrchestrationEventStore, applicationEvents),
+    Layer.succeed(SqlClient.SqlClient, sql),
+  );
+  const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
+  const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
+  const protocol = yield* RpcServer.Protocol.make((write) =>
+    Effect.gen(function* () {
+      yield* Deferred.succeed(receive, write);
+      const serialization = yield* RpcSerialization.RpcSerialization;
+      return {
+        disconnects: yield* Queue.unbounded<number>(),
+        send: (_clientId, response) => Queue.offer(responses, response),
+        end: () => Effect.void,
+        clientIds: Effect.succeed(new Set([0])),
+        initialMessage: Effect.succeedNone,
+        supportsAck: true,
+        supportsTransferables: false,
+        supportsSpanPropagation: false,
+        supportsNotifications: true,
+        codecFor: serialization.codecFor,
+      };
+    }),
+  ).pipe(Effect.provide(RpcSerialization.layerJson));
+
+  yield* RpcServer.make(omittableShellRpcs, WS_RPC_SERVER_OPTIONS).pipe(
+    Effect.provide(
+      layerWsRpc(
+        {
+          sessionId: AuthSessionId.make("omittable-shell-test"),
+          subject: "omittable-shell-test",
+          method: "browser-session-cookie",
+          scopes,
+        },
+        {},
+        yield* ServerBrowser.ServerBrowser,
+        () => Effect.void,
+        { secretReferences: true },
+      ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+    ),
+    Effect.provideService(RpcServer.Protocol, protocol),
+    Effect.forkScoped,
+  );
+
+  const write = yield* Deferred.await(receive);
+  let nextRequestId = 1;
+  return Effect.fn("test.callOmittableShellWire")(function* (
+    tag: (typeof omittableShellTags)[number],
+    payload: unknown,
+  ) {
+    const id = String(nextRequestId++);
+    yield* write(0, { _tag: "Request", id, tag, payload, headers: [] });
+    const response = yield* Queue.take(responses);
+    assert.strictEqual(response._tag, "Exit");
+    if (response._tag !== "Exit") throw new Error(`Unexpected RPC response: ${response._tag}`);
+    assert.strictEqual(response.exit._tag, "Success");
+    if (response.exit._tag !== "Success") {
+      throw new Error(`RPC ${tag} failed: ${JSON.stringify(response.exit)}`);
+    }
+    return response.exit.value;
+  });
+});
+
+const layerOmittableShellTest = Layer.mergeAll(
+  EventSink.layer.pipe(Layer.provideMerge(Layer.fresh(omittableShellStores))),
+  Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+  Layer.mock(ServerBrowser.ServerBrowser)({}),
+);
+
+it.effect(
+  "getThreadFamily with compactShell and compactIds encodes active family threads compactly and excludes archived ones",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:family-compact");
+      const instanceId = ProviderInstanceId.make("codex-family-instance");
+      const rootId = ThreadId.make("thread:family-root");
+      const activeChildId = ThreadId.make("thread:family-active-child");
+      const archivedChildId = ThreadId.make("thread:family-archived-child");
+      const unrelatedId = ThreadId.make("thread:unrelated-root");
+
+      yield* seedOmittableShellThread({ id: rootId, projectId, instanceId });
+      yield* seedOmittableShellThread({
+        id: activeChildId,
+        projectId,
+        instanceId,
+        parentThreadId: rootId,
+        rootThreadId: rootId,
+      });
+      yield* seedOmittableShellThread({
+        id: archivedChildId,
+        projectId,
+        instanceId,
+        parentThreadId: rootId,
+        rootThreadId: rootId,
+        archived: true,
+      });
+      yield* seedOmittableShellThread({ id: unrelatedId, projectId, instanceId });
+
+      const call = yield* makeOmittableShellWireCaller();
+      const plainWire = (yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+        threadId: rootId,
+      })) as Record<string, unknown>;
+      const compactWire = (yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+        threadId: activeChildId,
+        compactShell: true,
+        compactIds: true,
+      })) as Record<string, unknown>;
+
+      assert.isUndefined(plainWire.compactShell);
+      assert.isUndefined(plainWire.ids);
+      assert.strictEqual(compactWire.compactShell, true);
+      assert.isTrue(Array.isArray(compactWire.ids));
+      const ids = compactWire.ids as ReadonlyArray<string>;
+      assert.isTrue(ids.includes(projectId));
+      assert.isTrue(ids.includes(rootId));
+      assert.isTrue(ids.includes(instanceId));
+      assert.isTrue(ids.includes("gpt-5.4"));
+      const compactRows = compactWire.threads as ReadonlyArray<Record<string, unknown>>;
+      assert.strictEqual(compactRows.length, 2);
+      for (const row of compactRows) {
+        assert.isFalse("runtimeMode" in row);
+        assert.isFalse("interactionMode" in row);
+        assert.isFalse("providerInstanceId" in row);
+        assert.isFalse("archivedAt" in row);
+        assert.strictEqual(typeof row.projectId, "number");
+      }
+      assert.isBelow(JSON.stringify(compactWire).length, JSON.stringify(plainWire).length);
+
+      const plainDecoded = yield* decodeWireThreadFamily(plainWire);
+      const compactDecoded = yield* decodeWireThreadFamily(compactWire);
+      assert.deepEqual(compactDecoded, plainDecoded);
+      assert.deepEqual(
+        compactDecoded.threads.map((thread) => thread.id).toSorted(),
+        [activeChildId, rootId].toSorted(),
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerOmittableShellTest)), Effect.scoped),
+);
+
+it.effect("getWorktreeThreadIds returns both active and archived threads owning a worktree", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:worktree-owners");
+    const instanceId = ProviderInstanceId.make("codex-worktree-instance");
+    const sharedWorktree = "/worktrees/shared-feature";
+    const archivedOnlyWorktree = "/worktrees/archived-only";
+    const activeOwnerId = ThreadId.make("thread:worktree-active");
+    const archivedOwnerId = ThreadId.make("thread:worktree-archived");
+    const archivedOnlyOwnerId = ThreadId.make("thread:worktree-archived-only");
+    const deletedThreadId = ThreadId.make("thread:worktree-deleted");
+    const otherWorktreeId = ThreadId.make("thread:worktree-other");
+
+    yield* seedOmittableShellThread({
+      id: activeOwnerId,
+      projectId,
+      instanceId,
+      worktreePath: sharedWorktree,
+    });
+    yield* seedOmittableShellThread({
+      id: archivedOwnerId,
+      projectId,
+      instanceId,
+      worktreePath: sharedWorktree,
+      archived: true,
+    });
+    yield* seedOmittableShellThread({
+      id: archivedOnlyOwnerId,
+      projectId,
+      instanceId,
+      worktreePath: archivedOnlyWorktree,
+      archived: true,
+    });
+    yield* seedOmittableShellThread({
+      id: deletedThreadId,
+      projectId,
+      instanceId,
+      worktreePath: sharedWorktree,
+      deleted: true,
+    });
+    yield* seedOmittableShellThread({
+      id: otherWorktreeId,
+      projectId,
+      instanceId,
+      worktreePath: "/worktrees/other",
+    });
+
+    const call = yield* makeOmittableShellWireCaller();
+    const sharedResult = yield* decodeWireWorktreeThreadIds(
+      yield* call(ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds, {
+        worktreePath: sharedWorktree,
+      }),
+    );
+    assert.deepEqual(
+      sharedResult.threadIds.toSorted(),
+      [activeOwnerId, archivedOwnerId].toSorted(),
+    );
+
+    const archivedOnlyResult = yield* decodeWireWorktreeThreadIds(
+      yield* call(ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds, {
+        worktreePath: archivedOnlyWorktree,
+      }),
+    );
+    assert.deepEqual(archivedOnlyResult.threadIds, [archivedOnlyOwnerId]);
+  }).pipe(Effect.provide(Layer.fresh(layerOmittableShellTest)), Effect.scoped),
 );

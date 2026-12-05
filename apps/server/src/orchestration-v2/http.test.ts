@@ -10,6 +10,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   OrchestrationV2AppThread,
   OrchestrationV2Run,
+  OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2TurnItem,
   OrchestrationV2ThreadTranscript,
@@ -51,6 +52,9 @@ class TranscriptTestApi extends HttpApi.make("environment").add(
 ) {}
 const decodeTranscript = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadTranscript),
+);
+const decodeShellHttp = Schema.decodeUnknownEffect(
+  Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
 );
 
 const now = DateTime.makeUnsafe("2026-09-29T00:00:00.000Z");
@@ -481,5 +485,26 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     for (const cursor of [full.snapshotSequence + 1, "x"]) {
       expect((yield* shell(`?omitOlderSettled=1&resumeFrom=${cursor}`)).threads).toHaveLength(26);
     }
+
+    const readText = (query: string) =>
+      Effect.promise(async () => {
+        const response = await handler(
+          new Request(`http://localhost/api/orchestration/shell${query}`, {
+            headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+          }),
+        );
+        expect(response.status).toBe(200);
+        return await response.text();
+      });
+    const plainText = yield* readText("?omitOlderSettled=1");
+    const compactText = yield* readText("?omitOlderSettled=1&compactShell=1&compactIds=1");
+    const plainJson = JSON.parse(plainText) as Record<string, unknown>;
+    const compactJson = JSON.parse(compactText) as Record<string, unknown>;
+    expect(plainJson.compactShell).toBeUndefined();
+    expect(plainJson.ids).toBeUndefined();
+    expect(compactJson.compactShell).toBe(true);
+    expect(Array.isArray(compactJson.ids)).toBe(true);
+    expect(compactText.length).toBeLessThanOrEqual(plainText.length * 0.4);
+    expect(yield* decodeShellHttp(compactJson)).toEqual(yield* decodeShellHttp(plainJson));
   }),
 );
