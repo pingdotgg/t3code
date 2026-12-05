@@ -12,6 +12,7 @@ import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   decodeLinkedThreadSurface,
   linkedThreadSurface,
@@ -139,7 +140,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 16;
+const RIGHT_PANEL_STORAGE_VERSION = 17;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -431,6 +432,20 @@ function issueSurface(target: IssueSurfaceTarget): IssueSurface {
   };
 }
 
+/**
+ * A host-less pull request (a legacy thread link, an old saved tab) still names its host in its
+ * URL, which need not be the project's: a Source PR in a GitHub checkout is not a GitHub PR.
+ */
+export function withPullRequestUrlHost<
+  T extends { readonly host?: string | undefined; readonly url?: string; readonly number: number },
+>(target: T): T {
+  if (typeof target.host === "string" || typeof target.url !== "string") return target;
+  const link = sourceControlClients.parseChangeRequestUrl(target.url)?.link;
+  return link === undefined || link.number !== target.number
+    ? target
+    : { ...target, host: (link.authority ?? link.host).toLowerCase() };
+}
+
 export function pullRequestSurface(target: {
   environmentId?: string;
   projectId: string;
@@ -694,7 +709,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
             .map(([threadKey, threadState]) => {
               const validThreadState =
                 threadState && typeof threadState === "object" ? threadState : null;
-              const surfaces = Array.isArray(validThreadState?.surfaces)
+              const renamedSurfaceIds = new Map<unknown, string>();
+              const savedIdOf = new Map<RightPanelSurface, unknown>();
+              const migratedSurfaces = Array.isArray(validThreadState?.surfaces)
                 ? validThreadState.surfaces.flatMap<RightPanelSurface>((surface) => {
                     if (!surface || typeof surface !== "object") return [];
                     const kind = (surface as { kind?: string }).kind;
@@ -741,12 +758,16 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         return [];
                       }
                       const { environmentId, ...rest } = surface;
-                      return [
-                        pullRequestSurface({
+                      const migrated = pullRequestSurface(
+                        withPullRequestUrlHost({
                           ...rest,
                           ...(typeof environmentId === "string" ? { environmentId } : {}),
                         }),
-                      ];
+                      );
+                      if (migrated.id !== surface.id)
+                        renamedSurfaceIds.set(surface.id, migrated.id);
+                      savedIdOf.set(migrated, surface.id);
+                      return [migrated];
                     }
                     if (surface.kind === "issue") {
                       if (
@@ -800,11 +821,22 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                   })
                 : [];
               const savedActiveSurfaceId = validThreadState?.activeSurfaceId;
+              // A host-less tab and a hosted one for the same pull request now share an id; one
+              // stays, the saved active one when it is among them.
+              const surfacesById = new Map<string, RightPanelSurface>();
+              for (const surface of migratedSurfaces) {
+                if (
+                  !surfacesById.has(surface.id) ||
+                  savedIdOf.get(surface) === savedActiveSurfaceId
+                )
+                  surfacesById.set(surface.id, surface);
+              }
+              const surfaces = [...surfacesById.values()];
               const rawActiveSurfaceId =
                 typeof savedActiveSurfaceId === "string" &&
                 savedActiveSurfaceId.startsWith("side-chat:")
                   ? `thread:${savedActiveSurfaceId.slice("side-chat:".length)}`
-                  : savedActiveSurfaceId;
+                  : (renamedSurfaceIds.get(savedActiveSurfaceId) ?? savedActiveSurfaceId);
               const persistedActiveSurfaceId = surfaces.some(
                 (surface) => surface.id === rawActiveSurfaceId,
               )

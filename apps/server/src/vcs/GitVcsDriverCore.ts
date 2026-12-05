@@ -5139,24 +5139,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { concurrency: 2 },
     );
     let upstreamRef = currentUpstreamRef;
-    // `@{upstream}` needs the tracking ref, which an unborn branch's first pull has not fetched.
+    // `@{upstream}` needs the tracking ref, which `git pull` fetches when it is missing
+    // (an unborn branch's first pull, or a deleted or pruned ref).
     if (upstreamRef === null && refName) {
-      const head = yield* executeGit(
-        "GitVcsDriver.pullCurrentBranch.head",
-        cwd,
-        ["rev-parse", "--verify", "--quiet", "HEAD"],
-        { allowNonZeroExit: true },
-      );
-      if (head.exitCode !== 0) {
-        const [configuredRemote, mergeRef] = yield* Effect.all([
-          readConfigValue(cwd, `branch.${refName}.remote`),
-          readConfigValue(cwd, `branch.${refName}.merge`),
-        ]);
-        const mergeBranch = mergeRef?.replace(/^refs\/heads\//, "");
-        if (configuredRemote && mergeBranch) {
-          upstreamRef =
-            configuredRemote === "." ? mergeBranch : `${configuredRemote}/${mergeBranch}`;
-        }
+      const [configuredRemote, mergeRef] = yield* Effect.all([
+        readConfigValue(cwd, `branch.${refName}.remote`),
+        readConfigValue(cwd, `branch.${refName}.merge`),
+      ]);
+      const mergeBranch = mergeRef?.replace(/^refs\/heads\//, "");
+      if (configuredRemote && mergeBranch) {
+        upstreamRef = configuredRemote === "." ? mergeBranch : `${configuredRemote}/${mergeBranch}`;
       }
     }
     if (!refName) {
@@ -7671,7 +7663,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const fetchRefIntoBranch: GitVcsDriver.GitVcsDriver["Service"]["fetchRefIntoBranch"] = Effect.fn(
     "GitVcsDriver.fetchRefIntoBranch",
   )(function* (input) {
-    const remoteName = yield* resolvePrimaryRemoteName(input.cwd);
+    const remoteName = input.remoteName ?? (yield* resolvePrimaryRemoteName(input.cwd));
     yield* executeGit(
       "GitVcsDriver.fetchRefIntoBranch",
       input.cwd,
@@ -7704,7 +7696,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const fetchRefCommit: GitVcsDriver.GitVcsDriver["Service"]["fetchRefCommit"] = Effect.fn(
     "GitVcsDriver.fetchRefCommit",
   )(function* (input) {
-    const remoteName = yield* resolvePrimaryRemoteName(input.cwd);
+    const remoteName = input.remoteName ?? (yield* resolvePrimaryRemoteName(input.cwd));
     // No refspec destination: the ref lands in FETCH_HEAD (per worktree) instead of a branch,
     // which is the only way to read it while that branch is checked out somewhere.
     yield* executeGit(
