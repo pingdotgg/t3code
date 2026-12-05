@@ -195,6 +195,7 @@ export function A2uiSurfaceView(props: {
         value={{
           components,
           dataModel,
+          serverDataModel: surface.dataModel as A2uiDataModel,
           readOnly,
           locale,
           idPrefix,

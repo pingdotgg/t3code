@@ -120,13 +120,11 @@ export function A2uiSurfaceCard(props: {
       <Text className="font-sans text-xs text-foreground-muted">
         {surface.status === "submitted"
           ? gt`Answer sent.`
-          : surface.status !== "open"
-            ? gt`This form is closed.`
-            : answerable
-              ? surface.waiting
-                ? gt`The agent is waiting for your answer.`
-                : null
-              : gt`Answer this form in T3 Code on desktop or the web.`}
+          : answerable
+            ? surface.waiting
+              ? gt`The agent is waiting for your answer.`
+              : null
+            : gt`Answer this form in T3 Code on desktop or the web.`}
       </Text>
       {notice ? <Text className="font-sans text-xs text-foreground-muted">{notice}</Text> : null}
     </View>

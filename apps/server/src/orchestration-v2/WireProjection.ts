@@ -16,8 +16,11 @@ import {
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
+import { A2UI_RENDER_TOOL_NAME } from "@t3tools/shared/a2ui/protocol";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
   commandIndicatesFailure,
+  a2uiRenderInputForWire,
   compactDynamicToolOutput,
   omitToolOutputImageData,
   toolOutputImages,
@@ -198,7 +201,10 @@ export function projectTurnItemForWire(item: OrchestrationV2TurnItem): Orchestra
       const output = compactDynamicToolOutput(rawOutput, item.toolName);
       return {
         ...projected,
-        input: summarizeDynamicValue(item.input),
+        input:
+          resolveT3McpToolId(item.toolName) === A2UI_RENDER_TOOL_NAME
+            ? a2uiRenderInputForWire(item.input)
+            : summarizeDynamicValue(item.input),
         ...(output === undefined ? {} : { output }),
         ...(hasDynamicValue(rawOutput) ? { outputOmitted: true } : {}),
       };

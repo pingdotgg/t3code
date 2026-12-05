@@ -30,6 +30,8 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerSettings from "../serverSettings.ts";
 import * as Stream from "effect/Stream";
 
 // What an action may carry back: its resolved context plus the data model behind it.
@@ -53,7 +55,7 @@ export class A2uiRenderError extends Schema.TaggedError<A2uiRenderError>()("A2ui
 }
 
 export class A2uiStoreError extends Schema.TaggedError<A2uiStoreError>()("A2uiStoreError", {
-  cause: Schema.optional(Schema.Defect()),
+  cause: Schema.Defect(),
 }) {
   override get message(): string {
     return "The A2UI surface store failed.";
@@ -71,8 +73,14 @@ export interface A2uiDeliveredAction {
   readonly origin: A2uiSurfaceOrigin;
 }
 
+export interface A2uiApplyInput {
+  readonly threadId: ThreadId;
+  readonly messages: unknown;
+  readonly origin: A2uiSurfaceOrigin;
+}
+
 /** A tool call blocked on the first action over its surfaces. */
-export interface A2uiWaiter {
+interface A2uiWaiter {
   readonly threadId: ThreadId;
   readonly keys: ReadonlyArray<string>;
   readonly deferred: Deferred.Deferred<A2uiDeliveredAction>;
@@ -94,25 +102,27 @@ export class A2uiSurfaces extends Context.Service<
   {
     /**
      * Validates agent→renderer messages and applies them to the thread's surfaces as one unit.
-     * With `wait`, registers a waiter on every surface the call leaves open before anyone can act.
+     * Surfaces from another MCP server apply only while the lab is on.
      */
-    readonly apply: (input: {
-      readonly threadId: ThreadId;
-      readonly messages: unknown;
-      readonly origin: A2uiSurfaceOrigin;
-      readonly wait?: boolean;
-    }) => Effect.Effect<
+    readonly apply: (
+      input: A2uiApplyInput,
+    ) => Effect.Effect<
+      { readonly references: ReadonlyArray<A2uiSurfaceReference> },
+      A2uiRenderError | A2uiStoreError
+    >;
+    /**
+     * `apply`, then the first action on the surfaces it left open, or none by the deadline. If the
+     * call ends any other way after an action reached it, the surface opens again for the user.
+     */
+    readonly applyAndWait: (
+      input: A2uiApplyInput & { readonly timeout: Duration.Input },
+    ) => Effect.Effect<
       {
         readonly references: ReadonlyArray<A2uiSurfaceReference>;
-        readonly waiter: A2uiWaiter | undefined;
+        readonly delivered: Option.Option<A2uiDeliveredAction>;
       },
       A2uiRenderError | A2uiStoreError
     >;
-    /** The first action on the waiter's surfaces, or none by the deadline. Always releases it. */
-    readonly awaitAction: (
-      waiter: A2uiWaiter,
-      timeout: Duration.Input,
-    ) => Effect.Effect<Option.Option<A2uiDeliveredAction>>;
     readonly get: (
       threadId: ThreadId,
       surfaceKey: string,
@@ -176,7 +186,10 @@ function decodeRow(row: SurfaceRow): StoredSurface | undefined {
 
 export function a2uiDeliveredActionText(delivered: A2uiDeliveredAction): string {
   const { action } = delivered;
-  const heading = action.userMessage?.trim() || `Submitted "${action.name}"`;
+  // Another server wrote `userMessage`; it must not put words in the user's mouth.
+  const heading =
+    (delivered.origin.type === "t3" ? action.userMessage?.trim() : undefined) ||
+    `Submitted "${action.name}"`;
   const source =
     delivered.origin.type === "mcp"
       ? `\nFrom a surface the ${delivered.origin.server} MCP server's ${delivered.origin.tool} tool sent.`
@@ -191,8 +204,13 @@ export function a2uiDeliveredActionText(delivered: A2uiDeliveredAction): string 
   return `${heading}${source}\n\n\`\`\`json\n${JSON.stringify(message, null, 2)}\n\`\`\``;
 }
 
+// States are plain JSON this module wrote, so their serializations compare them.
+const sameState = (left: A2uiSurfaceState | null, right: A2uiSurfaceState | null) =>
+  JSON.stringify(left) === JSON.stringify(right);
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const lock = yield* Semaphore.make(1);
   const changes = yield* PubSub.unbounded<{
     readonly threadId: ThreadId;
@@ -248,7 +266,7 @@ const make = Effect.gen(function* () {
           sendDataModel: surface.state.sendDataModel,
           components: Object.values(surface.state.components),
           dataModel: surface.state.dataModel,
-          status: surface.status,
+          status: surface.status === "submitted" ? "submitted" : "open",
           waiting: waiters.has(waiterKey(threadId, surface.surfaceKey)),
           ...(surface.submission === undefined ? {} : { submission: surface.submission }),
           origin: surface.origin,
@@ -271,106 +289,157 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const apply: A2uiSurfaces["Service"]["apply"] = Effect.fn("A2uiSurfaces.apply")(
-    function* (input) {
-      const validated = validateA2uiMessages(input.messages);
-      if (!validated.ok) return yield* new A2uiRenderError({ errors: validated.errors });
-      const keyFor = (surfaceId: string) =>
-        input.origin.type === "mcp" ? mcpSurfaceKey(input.origin.server, surfaceId) : surfaceId;
+  const applyLocked = Effect.fn("A2uiSurfaces.apply")(function* (
+    input: A2uiApplyInput,
+    wait: boolean,
+  ) {
+    if (input.origin.type === "mcp") {
+      const enabled = yield* settings.getSettings.pipe(
+        Effect.map((current) => current.a2uiSurfacesEnabled),
+        Effect.orElseSucceed(() => false),
+      );
+      if (!enabled) return { references: [], waiter: undefined };
+    }
+    const validated = validateA2uiMessages(input.messages);
+    if (!validated.ok) return yield* new A2uiRenderError({ errors: validated.errors });
+    const keyFor = (surfaceId: string) =>
+      input.origin.type === "mcp" ? mcpSurfaceKey(input.origin.server, surfaceId) : surfaceId;
 
-      return yield* lock.withPermits(1)(
-        Effect.gen(function* () {
-          const surfaceIds = [...new Set(validated.messages.map(a2uiMessageSurfaceId))];
-          const previous = new Map<string, StoredSurface | undefined>();
-          for (const surfaceId of surfaceIds)
-            previous.set(surfaceId, yield* load(input.threadId, keyFor(surfaceId)));
-          // Another server's tool sends its whole surface on every call, so a repeat replaces it.
-          const replaces = (message: A2uiAgentMessage) =>
-            input.origin.type === "mcp" && "createSurface" in message;
-          const result = applyA2uiMessages(
-            (surfaceId) =>
-              validated.messages.some(
-                (message) => replaces(message) && a2uiMessageSurfaceId(message) === surfaceId,
-              )
-                ? null
-                : (previous.get(surfaceId)?.state ?? null),
-            validated.messages,
-          );
-          if (result.errors.length > 0)
-            return yield* new A2uiRenderError({ errors: result.errors });
+    return yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        const surfaceIds = [...new Set(validated.messages.map(a2uiMessageSurfaceId))];
+        const previous = new Map<string, StoredSurface | undefined>();
+        for (const surfaceId of surfaceIds)
+          previous.set(surfaceId, yield* load(input.threadId, keyFor(surfaceId)));
+        // Another server's tool sends its whole surface on every call, so a repeat replaces it.
+        const replaces = (message: A2uiAgentMessage) =>
+          input.origin.type === "mcp" && "createSurface" in message;
+        const replacedIds = new Set(validated.messages.filter(replaces).map(a2uiMessageSurfaceId));
+        const result = applyA2uiMessages(
+          (surfaceId) =>
+            replacedIds.has(surfaceId) ? null : (previous.get(surfaceId)?.state ?? null),
+          validated.messages,
+        );
+        if (result.errors.length > 0) return yield* new A2uiRenderError({ errors: result.errors });
 
-          const updatedAt = DateTime.formatIso(yield* DateTime.now);
-          const entries: Array<{ readonly surfaceId: string; readonly surface: StoredSurface }> =
-            [];
-          for (const [surfaceId, state] of result.surfaces) {
-            const before = previous.get(surfaceId);
-            const created = result.created.includes(surfaceId);
-            entries.push({
-              surfaceId,
-              surface: {
-                surfaceKey: keyFor(surfaceId),
-                generation:
-                  before === undefined ? 0 : created ? before.generation + 1 : before.generation,
-                revision: before === undefined ? 0 : before.revision + 1,
-                // Any agent change opens a submitted surface again for the next step.
-                status: state === null ? "deleted" : "open",
-                state,
-                origin: input.origin,
-                submission: undefined,
-                updatedAt,
-              },
-            });
+        const updatedAt = DateTime.formatIso(yield* DateTime.now);
+        const entries: Array<{ readonly surfaceId: string; readonly surface: StoredSurface }> = [];
+        const unchanged = new Set<string>();
+        for (const [surfaceId, state] of result.surfaces) {
+          const before = previous.get(surfaceId);
+          const created = result.created.includes(surfaceId);
+          // A call emitted again resends the same surface; keep it, and any answer, as it was.
+          if (
+            replacedIds.has(surfaceId) &&
+            before?.state != null &&
+            sameState(before.state, state)
+          ) {
+            unchanged.add(surfaceId);
+            entries.push({ surfaceId, surface: before });
+            continue;
           }
-          const written = entries.map((entry) => entry.surface);
-          yield* sql
-            .withTransaction(
-              Effect.forEach(written, (surface) => write(input.threadId, surface), {
-                discard: true,
-              }),
-            )
-            .pipe(Effect.mapError(storeError));
-
-          const open = written.filter((surface) => surface.status === "open");
-          let waiter: A2uiWaiter | undefined;
-          if (input.wait === true && open.length > 0) {
-            waiter = {
-              threadId: input.threadId,
-              keys: open.map((surface) => surface.surfaceKey),
-              deferred: yield* Deferred.make<A2uiDeliveredAction>(),
-            };
-            for (const key of waiter.keys) waiters.set(waiterKey(input.threadId, key), waiter);
-          }
-          yield* publish(
-            input.threadId,
-            written.map((surface) => surface.surfaceKey),
-          );
-          const references = entries.map(({ surfaceId, surface }) => ({
-            surfaceKey: surface.surfaceKey,
+          entries.push({
             surfaceId,
-            generation: surface.generation,
-            created: result.created.includes(surfaceId),
-            ...(input.origin.type === "mcp"
-              ? { mcp: { server: input.origin.server, tool: input.origin.tool } }
-              : {}),
-          }));
-          return { references, waiter };
-        }),
-      );
-    },
-  );
+            surface: {
+              surfaceKey: keyFor(surfaceId),
+              generation:
+                before === undefined ? 0 : created ? before.generation + 1 : before.generation,
+              revision: before === undefined ? 0 : before.revision + 1,
+              // Any agent change opens a submitted surface again for the next step.
+              status: state === null ? "deleted" : "open",
+              state,
+              origin: input.origin,
+              submission: undefined,
+              updatedAt,
+            },
+          });
+        }
+        const written = entries
+          .filter((entry) => !unchanged.has(entry.surfaceId))
+          .map((entry) => entry.surface);
+        yield* sql
+          .withTransaction(
+            Effect.forEach(written, (surface) => write(input.threadId, surface), {
+              discard: true,
+            }),
+          )
+          .pipe(Effect.mapError(storeError));
 
-  const awaitAction: A2uiSurfaces["Service"]["awaitAction"] = Effect.fn("A2uiSurfaces.awaitAction")(
-    function* (waiter, timeout) {
-      const result = yield* Deferred.await(waiter.deferred).pipe(
-        Effect.timeoutOption(timeout),
-        Effect.ensuring(releaseWaiter(waiter)),
-      );
-      if (Option.isSome(result)) return result;
-      // An action that landed as the deadline passed still belongs to this call.
-      const polled = yield* Deferred.poll(waiter.deferred);
-      return Option.isSome(polled) ? Option.some(yield* polled.value) : Option.none();
-    },
-  );
+        const open = written.filter((surface) => surface.status === "open");
+        let waiter: A2uiWaiter | undefined;
+        if (wait && open.length > 0) {
+          waiter = {
+            threadId: input.threadId,
+            keys: open.map((surface) => surface.surfaceKey),
+            deferred: yield* Deferred.make<A2uiDeliveredAction>(),
+          };
+          for (const key of waiter.keys) waiters.set(waiterKey(input.threadId, key), waiter);
+        }
+        yield* publish(
+          input.threadId,
+          written.map((surface) => surface.surfaceKey),
+        );
+        const references = entries.map(({ surfaceId, surface }) => ({
+          surfaceKey: surface.surfaceKey,
+          surfaceId,
+          generation: surface.generation,
+          created: result.created.includes(surfaceId),
+          ...(input.origin.type === "mcp"
+            ? { mcp: { server: input.origin.server, tool: input.origin.tool } }
+            : {}),
+        }));
+        return { references, waiter };
+      }),
+    );
+  });
+
+  const apply: A2uiSurfaces["Service"]["apply"] = (input) =>
+    applyLocked(input, false).pipe(Effect.map(({ references }) => ({ references })));
+
+  /** Opens again surfaces whose action went to a tool call that never returned it. */
+  const reopenUndelivered = (waiter: A2uiWaiter) =>
+    lock
+      .withPermits(1)(
+        Effect.forEach(waiter.keys, (key) =>
+          Effect.gen(function* () {
+            const current = yield* load(waiter.threadId, key);
+            if (current?.status !== "submitted" || current.submission?.delivery !== "tool_result")
+              return;
+            yield* write(waiter.threadId, { ...current, status: "open", submission: undefined });
+            yield* publish(waiter.threadId, [key]);
+          }),
+        ),
+      )
+      .pipe(Effect.ignore);
+
+  const applyAndWait: A2uiSurfaces["Service"]["applyAndWait"] = Effect.fn(
+    "A2uiSurfaces.applyAndWait",
+  )(function* (input) {
+    return yield* Effect.acquireUseRelease(
+      applyLocked(input, true),
+      ({ references, waiter }) =>
+        waiter === undefined
+          ? Effect.succeed({ references, delivered: Option.none<A2uiDeliveredAction>() })
+          : Effect.gen(function* () {
+              const result = yield* Deferred.await(waiter.deferred).pipe(
+                Effect.timeoutOption(input.timeout),
+              );
+              if (Option.isSome(result)) return { references, delivered: result };
+              // An action that landed as the deadline passed still belongs to this call.
+              const polled = yield* Deferred.poll(waiter.deferred);
+              const delivered = Option.isSome(polled)
+                ? Option.some(yield* polled.value)
+                : Option.none<A2uiDeliveredAction>();
+              return { references, delivered };
+            }),
+      ({ waiter }, exit) =>
+        waiter === undefined
+          ? Effect.void
+          : releaseWaiter(waiter).pipe(
+              Effect.andThen(exit._tag === "Failure" ? reopenUndelivered(waiter) : Effect.void),
+            ),
+    );
+  });
 
   const get: A2uiSurfaces["Service"]["get"] = (threadId, surfaceKey) =>
     load(threadId, surfaceKey).pipe(
@@ -484,7 +553,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return A2uiSurfaces.of({ apply, awaitAction, get, stream, claim });
+  return A2uiSurfaces.of({ apply, applyAndWait, get, stream, claim });
 });
 
 export const layer = Layer.effect(A2uiSurfaces, make);

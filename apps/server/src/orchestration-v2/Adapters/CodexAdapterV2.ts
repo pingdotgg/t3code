@@ -4904,6 +4904,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ) {
               const key = `${context.projectionThreadId}\u0000${item.id}`;
               if (!a2uiReferences.has(key)) {
+                // Only a re-emitted recent call needs its answer; keep the map bounded.
+                if (a2uiReferences.size >= 256) {
+                  a2uiReferences.delete(a2uiReferences.keys().next().value!);
+                }
                 a2uiReferences.set(
                   key,
                   yield* ingestMcpA2uiSurfaces(a2uiSurfaces.value, {

@@ -66,13 +66,17 @@ export function summarizeA2uiSurface(
   const lines: A2uiSummaryLine[] = [];
   const actions: A2uiSummaryAction[] = [];
   let hasInputs = false;
+  // Only the shown lines are capped; inputs and buttons further down still count.
+  const pushLine = (line: A2uiSummaryLine) => {
+    if (lines.length < MAX_LINES) lines.push(line);
+  };
   const text = (value: unknown, scope: A2uiScope) =>
     a2uiDisplayString(resolve(value, scope, locale));
 
   const visit = (id: unknown, scope: A2uiScope, depth: number, ancestors: ReadonlySet<string>) => {
     if (typeof id !== "string" || depth > A2UI_MAX_TREE_DEPTH || ancestors.has(id)) return;
     const component = components.get(id);
-    if (component === undefined || lines.length >= MAX_LINES) return;
+    if (component === undefined) return;
     const within = new Set(ancestors).add(id);
     const child = (childId: unknown) => visit(childId, scope, depth + 1, within);
     if (INPUTS.has(component.component)) hasInputs = true;
@@ -80,13 +84,13 @@ export function summarizeA2uiSurface(
       case "Text": {
         const value = text(component.text, scope).trim();
         if (value)
-          lines.push({ kind: "text", text: value, caption: component.variant === "caption" });
+          pushLine({ kind: "text", text: value, caption: component.variant === "caption" });
         return;
       }
       case "Image":
       case "Video":
       case "AudioPlayer":
-        lines.push({
+        pushLine({
           kind: "media",
           label: text(component.description, scope) || component.component,
         });
@@ -105,7 +109,7 @@ export function summarizeA2uiSurface(
         for (const tab of Array.isArray(component.tabs)
           ? component.tabs.filter(isA2uiRecord)
           : []) {
-          lines.push({ kind: "text", text: text(tab.title, scope), caption: true });
+          pushLine({ kind: "text", text: text(tab.title, scope), caption: true });
           child(tab.child);
         }
         return;
@@ -128,7 +132,7 @@ export function summarizeA2uiSurface(
         return;
       }
       case "CheckBox":
-        lines.push({
+        pushLine({
           kind: "field",
           label: text(component.label, scope),
           value: coerceA2uiBoolean(resolve(component.value, scope, locale)) ? "✓" : "✗",
@@ -141,7 +145,7 @@ export function summarizeA2uiSurface(
           .filter(isA2uiRecord)
           .filter((option) => chosen.has(String(option.value)))
           .map((option) => text(option.label, scope));
-        lines.push({
+        pushLine({
           kind: "field",
           label: text(component.label, scope),
           value: labels.join(", "),
@@ -149,7 +153,7 @@ export function summarizeA2uiSurface(
         return;
       }
       case "TextField":
-        lines.push({
+        pushLine({
           kind: "field",
           label: text(component.label, scope),
           value: component.variant === "obscured" ? "••••" : text(component.value, scope),
@@ -157,7 +161,7 @@ export function summarizeA2uiSurface(
         return;
       case "Slider":
       case "DateTimeInput":
-        lines.push({
+        pushLine({
           kind: "field",
           label: text(component.label, scope),
           value: text(component.value, scope),

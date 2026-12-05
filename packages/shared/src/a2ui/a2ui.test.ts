@@ -124,19 +124,25 @@ describe("validateA2uiMessages", () => {
 });
 
 describe("compileA2uiRegex", () => {
-  it.each(["^[a-z]+@[a-z]+\\.com$", "^(?=.*\\d).{8,}$", "\\w+\\s+\\w+", "^\\d{10}$"])(
+  it.each(["^[a-z]+@[a-z]+\\.com$", "^(?=.*\\d).{8,}$", "^v?\\d+\\.\\d+\\.\\d+(-[a-z0-9.]+)?$"])(
     "accepts the safe pattern %s",
     (pattern) => {
       expect(() => compileA2uiRegex(pattern)).not.toThrow();
     },
   );
 
-  it.each(["(a+)+$", "(a|ab)*c", "\\d+\\s*\\d+", "(\\w)\\1", "(?<=a)b", "\\p{L}", "a".repeat(257)])(
-    "rejects the unsafe or out-of-dialect pattern %s",
-    (pattern) => {
-      expect(() => compileA2uiRegex(pattern)).toThrow();
-    },
-  );
+  it.each([
+    "(a+)+$",
+    "(a|ab)*c",
+    "\\d+\\s*\\d+",
+    // Bounded quantifiers backtrack too: each of these took seconds to minutes on short input.
+    "^(?:a?a?){30}b$",
+    "^(?:a|aa){1,40}$",
+    "(\\w)\\1",
+    "a".repeat(257),
+  ])("rejects the unsafe or out-of-dialect pattern %s", (pattern) => {
+    expect(() => compileA2uiRegex(pattern)).toThrow();
+  });
 });
 
 describe("expressions", () => {

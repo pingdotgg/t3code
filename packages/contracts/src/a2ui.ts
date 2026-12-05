@@ -7,7 +7,7 @@ import { IsoDateTime, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./
  * another client or a phone shows the same surface; the tool call that created it carries only its
  * key. `submitted` locks it after the first action; an agent update opens it again.
  */
-export const A2uiSurfaceStatus = Schema.Literals(["open", "submitted", "deleted"]);
+export const A2uiSurfaceStatus = Schema.Literals(["open", "submitted"]);
 export type A2uiSurfaceStatus = typeof A2uiSurfaceStatus.Type;
 
 export const A2uiSurfaceOrigin = Schema.Union([
@@ -87,7 +87,10 @@ export const A2uiSubmitActionInput = Schema.Struct({
     userMessage: Schema.optional(Schema.String),
     context: A2uiJsonRecord,
   }),
-  /** The surface's whole data model, sent only when the agent set `sendDataModel`. */
+  /**
+   * The surface's data model when the user acted. The server keeps it so every client shows the
+   * answer; the agent receives it only when it set `sendDataModel`.
+   */
   dataModel: Schema.optional(A2uiJsonRecord),
   creationSource: Schema.Literals(["web", "mobile"]),
 });

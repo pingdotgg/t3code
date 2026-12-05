@@ -103,6 +103,8 @@ import {
 export interface A2uiRenderState {
   readonly components: Readonly<Record<string, A2uiComponent>>;
   readonly dataModel: A2uiDataModel;
+  /** The server's copy, without local edits: media loads only from what the agent sent. */
+  readonly serverDataModel: A2uiDataModel;
   readonly readOnly: boolean;
   readonly locale: string | undefined;
   /** Unique per surface, for ids that tie labels and messages to their inputs. */
@@ -219,6 +221,13 @@ interface NodeProps {
 function useResolve(scope: A2uiScope) {
   const { locale } = use(A2uiRenderCtx);
   return (value: unknown) => resolveA2uiValue(value, scope, locale);
+}
+
+/** A URL bound to an input would otherwise fetch an agent-chosen address on every keystroke. */
+function useResolveMedia(scope: A2uiScope) {
+  const { locale, serverDataModel } = use(A2uiRenderCtx);
+  return (value: unknown) =>
+    resolveA2uiValue(value, { ...scope, dataModel: serverDataModel }, locale);
 }
 
 function scopeKey(scope: A2uiScope) {
@@ -470,7 +479,8 @@ function A2uiText({ component, scope }: LeafProps) {
 
 function A2uiImage({ component, scope }: LeafProps) {
   const resolve = useResolve(scope);
-  const url = safeA2uiImageUrl(resolve(component.url));
+  const resolveMedia = useResolveMedia(scope);
+  const url = safeA2uiImageUrl(resolveMedia(component.url));
   if (url === undefined) return null;
   const description = a2uiDisplayString(resolve(component.description));
   return (
@@ -506,10 +516,10 @@ function A2uiIcon({ component, scope }: LeafProps) {
 }
 
 function A2uiVideo({ component, scope }: LeafProps) {
-  const resolve = useResolve(scope);
-  const url = safeA2uiMediaUrl(resolve(component.url));
+  const resolveMedia = useResolveMedia(scope);
+  const url = safeA2uiMediaUrl(resolveMedia(component.url));
   if (url === undefined) return null;
-  const poster = safeA2uiImageUrl(resolve(component.posterUrl));
+  const poster = safeA2uiImageUrl(resolveMedia(component.posterUrl));
   return (
     <video
       controls
@@ -523,7 +533,8 @@ function A2uiVideo({ component, scope }: LeafProps) {
 
 function A2uiAudio({ component, scope }: LeafProps) {
   const resolve = useResolve(scope);
-  const url = safeA2uiMediaUrl(resolve(component.url));
+  const resolveMedia = useResolveMedia(scope);
+  const url = safeA2uiMediaUrl(resolveMedia(component.url));
   if (url === undefined) return null;
   const description = a2uiDisplayString(resolve(component.description));
   return (

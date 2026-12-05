@@ -52,12 +52,16 @@ export const ingestMcpA2uiSurfaces = Effect.fn("McpA2uiResources.ingest")(functi
       origin: { type: "mcp", server: input.server, tool: input.tool },
     })
     .pipe(
-      Effect.map(({ references }) => references),
+      Effect.map(({ references }) => (references.length === 0 ? undefined : references)),
       Effect.catch((error) =>
         Effect.logWarning("Could not show an MCP tool's A2UI surface; showing a plain tool row.", {
           server: input.server,
           tool: input.tool,
-          error: error.message,
+          // The payload text is the third party's; log only what went wrong.
+          codes:
+            error._tag === "A2uiRenderError"
+              ? [...new Set(error.errors.map((entry) => entry.code))]
+              : [error._tag],
         }).pipe(Effect.as(undefined)),
       ),
     );

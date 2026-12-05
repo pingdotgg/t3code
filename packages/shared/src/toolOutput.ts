@@ -298,7 +298,8 @@ export function a2uiSurfacesFromToolItem(item: {
   // A waiting call returns only after the user acts, and one a restart cut off never returns,
   // so show the surfaces its input names.
   if (renderTool && item.status !== undefined && UNFINISHED_STATUSES.has(item.status)) {
-    return a2uiSurfacesFromRenderInput(item.input);
+    // A call cut off may never have applied its updates, so show only what it created.
+    return a2uiSurfacesFromRenderInput(item.input, !RUNNING_STATUSES.has(item.status));
   }
   if (item.status !== undefined && item.status !== "completed") return undefined;
   const output = compactDynamicToolOutput(item.output);
@@ -314,17 +315,42 @@ export function a2uiSurfacesFromToolItem(item: {
   return owned ? references : undefined;
 }
 
-const UNFINISHED_STATUSES = new Set(["pending", "running", "waiting", "interrupted", "cancelled"]);
+const RUNNING_STATUSES = new Set(["pending", "running", "waiting"]);
+const UNFINISHED_STATUSES = new Set([...RUNNING_STATUSES, "interrupted", "cancelled"]);
+const A2UI_INPUT_KEYS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface"];
+
+/**
+ * What clients need of a `ui_render` call's input: each message's kind and surface id. The full
+ * payload can pass the wire's size cap for tool input, which would hide a waiting form.
+ */
+export function a2uiRenderInputForWire(input: unknown): unknown {
+  const messages =
+    Predicate.isObject(input) && Array.isArray(input.messages) ? input.messages : undefined;
+  if (messages === undefined) return input;
+  return {
+    ...(Predicate.isObject(input) && typeof input.wait === "boolean" ? { wait: input.wait } : {}),
+    messages: messages.slice(0, 64).flatMap((message) => {
+      if (!Predicate.isObject(message)) return [];
+      const key = A2UI_INPUT_KEYS.find((candidate) => Predicate.isObject(message[candidate]));
+      const body = key === undefined ? undefined : (message[key] as Record<string, unknown>);
+      const surfaceId = boundedId(body?.surfaceId);
+      return key === undefined || surfaceId === undefined ? [] : [{ [key]: { surfaceId } }];
+    }),
+  };
+}
 
 function a2uiSurfacesFromRenderInput(
   input: unknown,
+  createdOnly: boolean,
 ): ReadonlyArray<A2uiSurfaceReference> | undefined {
   const messages =
     Predicate.isObject(input) && Array.isArray(input.messages) ? input.messages : undefined;
   const references: A2uiSurfaceReference[] = [];
   for (const message of messages ?? []) {
     const body = Predicate.isObject(message)
-      ? (message.createSurface ?? message.updateComponents ?? message.updateDataModel)
+      ? createdOnly
+        ? message.createSurface
+        : (message.createSurface ?? message.updateComponents ?? message.updateDataModel)
       : undefined;
     const surfaceId = Predicate.isObject(body) ? boundedId(body.surfaceId) : undefined;
     if (surfaceId === undefined || references.some((entry) => entry.surfaceId === surfaceId)) {

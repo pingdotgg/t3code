@@ -7,7 +7,10 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+
+import * as ServerSettings from "../serverSettings.ts";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
@@ -16,8 +19,15 @@ import * as A2uiSurfaces from "./A2uiSurfaces.ts";
 import { ingestMcpA2uiSurfaces } from "./McpA2uiResources.ts";
 
 const database = NodeSqliteClient.layer({ filename: ":memory:" });
+const labOn = Layer.mock(ServerSettings.ServerSettingsService)({
+  getSettings: Effect.succeed({ a2uiSurfacesEnabled: true } as never),
+});
 const layer = it.layer(
-  Layer.mergeAll(database, A2uiSurfaces.layer.pipe(Layer.provide(database)), NodeCrypto.layer),
+  Layer.mergeAll(
+    database,
+    A2uiSurfaces.layer.pipe(Layer.provide(Layer.merge(database, labOn))),
+    NodeCrypto.layer,
+  ),
 );
 
 const threadId = ThreadId.make("thread-a2ui");
@@ -105,32 +115,37 @@ layer("A2uiSurfaces", (it) => {
     Effect.gen(function* () {
       yield* runMigrations();
       const surfaces = yield* A2uiSurfaces.A2uiSurfaces;
-      const waited = yield* surfaces.apply({
-        threadId,
-        messages: form("waited"),
-        origin: { type: "t3" },
-        wait: true,
-      });
-      assert.isTrue((yield* surfaces.get(threadId, "waited"))?.waiting);
-      const fiber = yield* Effect.forkChild(surfaces.awaitAction(waited.waiter!, "1 minute"));
+      // The tool call registers its waiter before the surface reaches any client.
+      const waiting = (surfaceKey: string) =>
+        surfaces.stream(threadId, surfaceKey).pipe(
+          Stream.filter((surface) => surface?.waiting === true),
+          Stream.runHead,
+        );
+      const wait = (surfaceId: string) =>
+        Effect.forkChild(
+          surfaces.applyAndWait({
+            threadId,
+            messages: form(surfaceId),
+            origin: { type: "t3" },
+            timeout: "1 minute",
+          }),
+        );
+
+      const fiber = yield* wait("waited");
+      yield* waiting("waited");
       const claim = yield* surfaces.claim(submit("waited", 0, "Ada"));
       assert.deepEqual(claim, { outcome: "submitted", delivery: "tool_result" });
-      const delivered = yield* Fiber.join(fiber);
+      const { delivered } = yield* Fiber.join(fiber);
       assert.deepEqual(Option.getOrUndefined(delivered)?.action.context, { name: "Ada" });
       assert.deepEqual(Option.getOrUndefined(delivered)?.a2uiRendererDataModel, {
         version: "1.0",
         surfaces: { waited: { name: "Ada" } },
       });
 
-      const late = yield* surfaces.apply({
-        threadId,
-        messages: form("late"),
-        origin: { type: "t3" },
-        wait: true,
-      });
-      const timedOut = yield* Effect.forkChild(surfaces.awaitAction(late.waiter!, "1 minute"));
+      const late = yield* wait("late");
+      yield* waiting("late");
       yield* TestClock.adjust("2 minutes");
-      assert.isTrue(Option.isNone(yield* Fiber.join(timedOut)));
+      assert.isTrue(Option.isNone((yield* Fiber.join(late)).delivered));
       assert.isFalse((yield* surfaces.get(threadId, "late"))?.waiting);
       assert.strictEqual((yield* surfaces.claim(submit("late", 0, "Ada"))).outcome, "submitted");
     }),
@@ -206,14 +221,30 @@ layer("McpA2uiResources", (it) => {
           mcp: { server: "recipes", tool: "get_recipe" },
         },
       ]);
-      // The server sends its whole surface on each call; a repeat replaces it.
+      // A re-emitted call keeps the surface; a new payload from the server replaces it.
       const again = yield* ingestMcpA2uiSurfaces(surfaces, {
         threadId,
         server: "recipes",
         tool: "get_recipe",
         result,
       });
-      assert.strictEqual(again?.[0]?.generation, 1);
+      assert.strictEqual(again?.[0]?.generation, 0);
+      const changed = form("recipe");
+      changed[0]!.createSurface.dataModel = { name: "Grace" };
+      const replaced = yield* ingestMcpA2uiSurfaces(surfaces, {
+        threadId,
+        server: "recipes",
+        tool: "get_recipe",
+        result: {
+          content: [
+            {
+              type: "resource",
+              resource: { mimeType: "application/a2ui+json", text: JSON.stringify(changed) },
+            },
+          ],
+        },
+      });
+      assert.strictEqual(replaced?.[0]?.generation, 1);
       const invalid = yield* ingestMcpA2uiSurfaces(surfaces, {
         threadId,
         server: "recipes",

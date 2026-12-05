@@ -3084,7 +3084,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bs.createdAt &&
         a.sourceThreadId === bs.sourceThreadId &&
         a.surface.surfaceKey === bs.surface.surfaceKey &&
-        a.surface.generation === bs.surface.generation
+        a.surface.generation === bs.surface.generation &&
+        a.surface.pending === bs.surface.pending
       );
     }
 

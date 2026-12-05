@@ -403,16 +403,21 @@ function consumedSet(node: Node): Ranges {
   }
 }
 
-function containsUnbounded(node: Node): boolean {
+// The spec's rules only cover unbounded quantifiers, yet bounded ones backtrack just as badly
+// ((?:a?a?){30}b, (?:a|aa){1,40}). These rules treat every variable-length quantifier (max > min)
+// as the spec treats unbounded ones; a few safe patterns are refused and can be written unrolled.
+const isVariable = (node: Extract<Node, { type: "repeat" }>) => node.max > node.min;
+
+function containsVariable(node: Node): boolean {
   switch (node.type) {
     case "chars":
     case "assert":
       return false;
     case "look":
     case "group":
-      return node.alt.some((branch) => branch.some(containsUnbounded));
+      return node.alt.some((branch) => branch.some(containsVariable));
     case "repeat":
-      return node.max === Infinity || containsUnbounded(node.node);
+      return isVariable(node) || containsVariable(node.node);
   }
 }
 
@@ -425,25 +430,30 @@ function unwrap(node: Node): Node {
   return current;
 }
 
-function unboundedAtom(node: Node): Extract<Node, { type: "repeat" }> | undefined {
+function variableAtom(node: Node): Extract<Node, { type: "repeat" }> | undefined {
   const atom = unwrap(node);
-  return atom.type === "repeat" && atom.max === Infinity ? atom : undefined;
+  return atom.type === "repeat" && isVariable(atom) ? atom : undefined;
 }
+
+const unsafe = (message: string): never => {
+  throw new A2uiRegexError({
+    message: `${message} Write the pattern so each character has one way to match.`,
+  });
+};
 
 function checkSafety(alt: Alternation) {
   for (const branch of alt) {
     for (const node of branch) checkNode(node);
-    // Rule 4: overlapping unbounded atoms with only empty-matching items between them.
+    // Rule 4: overlapping variable atoms with only empty-matching items between them.
     for (let i = 0; i < branch.length; i++) {
-      const left = unboundedAtom(branch[i]!);
+      const left = variableAtom(branch[i]!);
       if (left === undefined) continue;
       for (let j = i + 1; j < branch.length; j++) {
-        const right = unboundedAtom(branch[j]!);
-        if (right !== undefined && overlaps(consumedSet(left), consumedSet(right))) {
-          throw new A2uiRegexError({
-            message:
-              "Two unbounded quantifiers over overlapping characters are adjacent; the pattern could backtrack catastrophically.",
-          });
+        const right = variableAtom(branch[j]!);
+        if (right !== undefined && overlaps(consumedSet(left), firstSet(right))) {
+          unsafe(
+            "Two variable-length quantifiers over overlapping characters are adjacent (as in \\d+\\s*\\d+ or a?a?).",
+          );
         }
         if (!nullable(branch[j]!)) break;
       }
@@ -461,22 +471,20 @@ function checkNode(node: Node) {
       checkSafety(node.alt);
       return;
     case "repeat": {
-      if (node.max > 1 && containsUnbounded(node.node)) {
-        throw new A2uiRegexError({
-          message:
-            "A repeated group contains an unbounded quantifier (as in (a+)+); the pattern could backtrack catastrophically.",
-        });
+      if (node.max > 1 && containsVariable(node.node)) {
+        unsafe(
+          "A repeated group contains a variable-length quantifier (as in (a+)+ or (a{1,3}){2,5}).",
+        );
       }
       const inner = unwrap(node.node);
-      if (node.max === Infinity && inner.type === "group" && inner.alt.length > 1) {
+      if (node.max > 1 && inner.type === "group" && inner.alt.length > 1) {
         const firsts = inner.alt.map((branch) => sequenceFirstSet(branch));
         for (let i = 0; i < firsts.length; i++) {
           for (let j = i + 1; j < firsts.length; j++) {
             if (overlaps(firsts[i]!, firsts[j]!)) {
-              throw new A2uiRegexError({
-                message:
-                  "An unbounded quantifier repeats alternatives that can start with the same character (as in (a|ab)*).",
-              });
+              unsafe(
+                "A quantifier repeats alternatives that can start with the same character (as in (a|ab)*).",
+              );
             }
           }
         }

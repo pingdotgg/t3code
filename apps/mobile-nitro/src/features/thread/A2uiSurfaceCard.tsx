@@ -58,13 +58,11 @@ export function A2uiSurfaceCard(props: {
   const status =
     surface.status === "submitted"
       ? m(msg("Answer sent."))
-      : surface.status !== "open"
-        ? m(msg("This form is closed."))
-        : !answerable
-          ? m(msg("Answer this form in T3 Code on desktop or the web."))
-          : surface.waiting
-            ? m(msg("The agent is waiting for your answer."))
-            : null;
+      : !answerable
+        ? m(msg("Answer this form in T3 Code on desktop or the web."))
+        : surface.waiting
+          ? m(msg("The agent is waiting for your answer."))
+          : null;
 
   return (
     <Card>

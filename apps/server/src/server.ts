@@ -856,7 +856,10 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
       // One store for the MCP tool, the client RPCs and the adapters that ingest MCP surfaces.
-      A2uiSurfaces.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
+      A2uiSurfaces.layer.pipe(
+        Layer.provide(SqlitePersistence.layerConfig),
+        Layer.provide(layerServerSettings),
+      ),
     ),
   ),
   Layer.provideMerge(
