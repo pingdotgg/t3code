@@ -24,6 +24,7 @@ import { threadContextReference } from "../../lib/composerContextRecords";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
+import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -318,7 +319,27 @@ it("sets an image-only custom answer aside when an option replaces it", async ()
   expect(store.getComposerDraft(questionDraft)?.images ?? []).toEqual([]);
 });
 
-it("refuses the option while the composer has no room for the answer's image", async () => {
+function AnswerPanelProbe({ onAdvance, ...props }: ProbeProps & { onAdvance: () => void }) {
+  const state = useProbeRequests(props);
+  useLayoutEffect(() => {
+    requests = state;
+  });
+  return (
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={state.pendingUserInputs}
+      cwd={undefined}
+      threadRef={{ environmentId: props.environmentId, threadId: props.projection.thread.id }}
+      respondingRequestIds={state.respondingRequestIds}
+      answers={state.activePendingDraftAnswers}
+      questionIndex={state.activePendingQuestionIndex}
+      onToggleOption={state.onSelectActivePendingUserInputOption}
+      onAdvance={onAdvance}
+      onDismiss={() => {}}
+    />
+  );
+}
+
+it("refuses the option, without selecting or sending, while the composer has no room for the answer's image", async () => {
   using _timers = fakeTimers();
   const environmentId = EnvironmentId.make("full-composer-environment");
   const projection = questionProjection(threadRef.threadId, ["full-composer"]);
@@ -338,8 +359,13 @@ it("refuses the option while the composer has no room for the answer's image", a
     previewUrl: `blob:${id}`,
     file: new File([id], `${id}.png`, { type: "image/png" }),
   });
-  await using _screen = await render(
-    <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+  const onAdvance = vi.fn();
+  await using screen = await render(
+    <AnswerPanelProbe
+      environmentId={environmentId}
+      projection={projection}
+      onAdvance={onAdvance}
+    />,
   );
   const store = useComposerDraftStore.getState();
   store.addImages(
@@ -348,17 +374,24 @@ it("refuses the option while the composer has no room for the answer's image", a
       image(`full-${index}`),
     ),
   );
+  await act(() =>
+    requests.onChangeActivePendingUserInputCustomAnswer("question-0", "Maybe this shade"),
+  );
   store.addImages(questionDraft, [image("shade")]);
+  const option = screen.getByRole("button", { name: /Incremental/ });
 
-  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  await act(() => option.element().click());
+  await act(() => vi.advanceTimersByTime(500));
 
+  expect(onAdvance).not.toHaveBeenCalled();
+  await expect.element(option).toHaveAttribute("aria-pressed", "false");
+  expect(requests.activePendingDraftAnswers["question-0"]?.customAnswer).toBe("Maybe this shade");
   expect(store.getComposerDraft(questionDraft)?.images).toEqual([
     expect.objectContaining({ id: "shade", previewUrl: "blob:shade" }),
   ]);
   expect(store.getComposerDraft(threadDraft)?.images).toHaveLength(
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   );
-  expect(requests.activePendingDraftAnswers["question-0"]?.selectedOptionValues).toBeUndefined();
 });
 
 it("gives the image back to a custom answer restored with undo, which keeps its thread chip", async () => {

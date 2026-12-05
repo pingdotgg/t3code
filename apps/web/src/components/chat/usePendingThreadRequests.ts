@@ -541,7 +541,7 @@ export function usePendingThreadRequests(input: {
 
   const onSelectActivePendingUserInputOption = (questionId: string, optionValue: string) => {
     if (!activePendingUserInput) {
-      return;
+      return false;
     }
     // The option replaces the custom answer. Anything typed there is the user's text, so it
     // goes back to the thread draft instead of vanishing, with what was attached to it.
@@ -565,7 +565,7 @@ export function usePendingThreadRequests(input: {
         title: m(msg("Make room for this answer's attachments in the composer first.")),
         data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
       });
-      return;
+      return false;
     }
     // An image-only answer leaves the prompt unchanged but must still leave the question.
     const attachmentIds =
@@ -621,6 +621,7 @@ export function usePendingThreadRequests(input: {
     });
     promptRef.current = "";
     composerRef.current?.resetCursorState({ cursor: 0 });
+    return true;
   };
   const onSelectActivePendingUserInputOptionStable = useStableCallback(
     onSelectActivePendingUserInputOption,
