@@ -1508,12 +1508,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         return (yield* store.runs(filter?.status)).map(toRun);
       const where = { status: filter.status, tag: filter.tag, subject: filter.subject };
       if (filter.status !== undefined) return (yield* store.runsWhere(where)).map(toRun);
-      // Skipped runs are counted apart, as in the unfiltered list, so they cannot push out the rest.
+      // As in the unfiltered list, recent runs, top-level skips and runs needing a person each have their own limit.
       const rows = [
         ...(yield* store.runsWhere({ ...where, skippedTopLevel: false })),
         ...(yield* store.runsWhere({ ...where, skippedTopLevel: true })),
+        ...(yield* store.runsWhere({ ...where, waitingOnPerson: true })),
       ];
-      // The two reads are separate, so a run that turned skipped between them can be in both.
+      // A run waiting on a person can also be among the recent runs.
       return [...new Map(rows.map((row) => [row.run_id, row])).values()]
         .toSorted((a, b) => b.started_at.localeCompare(a.started_at))
         .map(toRun);

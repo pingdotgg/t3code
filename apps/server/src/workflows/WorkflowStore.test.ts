@@ -640,6 +640,7 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         listOfWorkflow: store.runsWhere({ workflow: "intake" }),
         listOfWorkflowStatus: store.runsWhere({ workflow: "intake", status: "completed" }),
         listOfKeys: store.runsWhere({ workflow: "intake", keyPrefix: "hook:" }),
+        waitingByTag: store.runsWhere({ tag: "pr", waitingOnPerson: true }),
         listOfStatusTag: store.runsWhere({ status: "completed", tag: "pr" }),
         counts: store.counts,
         unfinished: store.unfinished,

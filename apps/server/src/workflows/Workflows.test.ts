@@ -53,6 +53,7 @@ import {
   Issue,
   PullRequest,
   pullRequestReferenceOf,
+  subjectReference,
   type SubjectInput,
   unavailable,
   WorkflowForge,
@@ -2759,6 +2760,51 @@ it.effect("a list by tag keeps the runs that did something apart from skipped on
           (yield* workflows.list({ tag: "pr" })).map((listed) => listed.runId),
           run.runId,
         );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a tag or subject filter keeps an older run waiting for an answer", () =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const url = "https://example.com/release";
+        const { runId } = yield* workflows.start(
+          "sorter",
+          { tags: ["release"] },
+          {
+            idempotencyKey: "approval",
+            subject: subjectReference("subject", url),
+          },
+        );
+        yield* workflows.waitFor(runId, status("waiting"));
+        yield* Effect.flatMap(
+          SqlClient.SqlClient,
+          (sql) => sql`
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+            INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key,
+              title, status, started_at, updated_at, ended_at, tags_json, subject_url)
+            SELECT 'done-' || i, workflow, version, engine_tag, 'done-' || i, title, 'completed',
+              started_at, updated_at, updated_at, tags_json, subject_url
+            FROM n, workflow_runs WHERE run_id = ${runId}
+          `,
+        ).pipe(Effect.provide(database));
+        const occurrences = Effect.fnUntraced(function* (
+          filter: Parameters<typeof workflows.list>[0],
+        ) {
+          return (yield* workflows.list(filter)).filter((run) => run.runId === runId).length;
+        });
+        assert.equal(yield* occurrences({ tag: "release" }), 1);
+        assert.equal(yield* occurrences({ subject: url }), 1);
+        assert.equal(yield* occurrences({ subject: url, tag: "other" }), 0);
+        assert.equal(yield* occurrences({ tag: "release", status: "completed" }), 0);
+
+        yield* workflows.answer(runId, "sort", { choice: "Yes" });
+        yield* workflows.waitFor(runId, status("completed"));
+        assert.equal(yield* occurrences({ tag: "release" }), 0);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

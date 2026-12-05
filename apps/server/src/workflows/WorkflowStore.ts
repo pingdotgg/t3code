@@ -468,6 +468,8 @@ export class WorkflowStore extends Context.Service<
       readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
       /** Only skipped runs no other run invoked (true), or only the rest (false). */
       readonly skippedTopLevel?: boolean | undefined;
+      /** Only paused runs and runs with an open question, up to their own limit. */
+      readonly waitingOnPerson?: true;
     }) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
     readonly triggerNext: (triggerId: string) => Effect.Effect<string | undefined>;
     readonly triggerSet: (triggerId: string, nextAt: string) => Effect.Effect<void>;
@@ -549,6 +551,8 @@ export const make = Effect.gen(function* () {
   const openQuestionRuns = sql`
     SELECT run_id FROM workflow_waits WHERE request_json IS NOT NULL AND signalled_at IS NULL
   `;
+
+  const waitingOnPerson = sql`(status = 'paused' OR run_id IN (${openQuestionRuns}))`;
 
   /**
    * A run's subject is also among what it touched: when a touch learns that thing's title or web
@@ -1529,14 +1533,14 @@ export const make = Effect.gen(function* () {
       return yield* sql<RunSummaryRow>`
         SELECT ${summaryColumns} FROM workflow_runs
         WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
-          AND (status = 'paused' OR run_id IN (${openQuestionRuns}))
+          AND ${waitingOnPerson}
         ORDER BY started_at DESC, rowid DESC
       `.pipe(Effect.orDie);
     }),
     waitingOnPerson: sql<{ runs: number; questions: number }>`
       SELECT
         (SELECT COUNT(*) FROM workflow_runs
-          WHERE status = 'paused' OR run_id IN (${openQuestionRuns})) AS runs,
+          WHERE ${waitingOnPerson}) AS runs,
         (SELECT COUNT(*) FROM workflow_waits
           WHERE request_json IS NOT NULL AND signalled_at IS NULL) AS questions
     `.pipe(
@@ -1650,6 +1654,7 @@ export const make = Effect.gen(function* () {
         // A range, not LIKE, which would read `%` and `_` in a key as patterns.
         ...(prefix === null ? [] : [sql`idempotency_key >= ${prefix}`]),
         ...(prefixEnd === null ? [] : [sql`idempotency_key < ${prefixEnd}`]),
+        ...(filter.waitingOnPerson ? [waitingOnPerson] : []),
         ...(filter.skippedTopLevel === undefined
           ? []
           : filter.skippedTopLevel
@@ -1683,7 +1688,7 @@ export const make = Effect.gen(function* () {
       return yield* sql<RunSummaryRow>`
         SELECT ${summaryColumns} FROM workflow_runs r ${index}
         WHERE ${where}
-        ORDER BY started_at DESC, rowid DESC LIMIT 500
+        ORDER BY started_at DESC, rowid DESC LIMIT ${filter.waitingOnPerson ? WAITING_LISTED : 500}
       `.pipe(Effect.orDie);
     }),
     runs: Effect.fn("WorkflowStore.runs")(function* (status) {
@@ -1708,7 +1713,7 @@ export const make = Effect.gen(function* () {
               UNION
               SELECT ${summaryColumns} FROM (
                 SELECT ${summaryColumns} FROM workflow_runs
-                WHERE status = 'paused' OR run_id IN (${openQuestionRuns})
+                WHERE ${waitingOnPerson}
                 ORDER BY started_at DESC, rowid DESC LIMIT ${WAITING_LISTED}
               )
               ORDER BY started_at DESC
