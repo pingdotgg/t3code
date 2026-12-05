@@ -166,6 +166,19 @@ function nextManagedTunnelRecoveryCooldown(input: {
 export const MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER = Duration.seconds(30);
 
 /**
+ * Only a stored tunnel that has not started yet has a registration to spread.
+ * A host that released its tunnel on shutdown stores none: it registers
+ * nothing and relinks, so a wait would only delay its new tunnel.
+ */
+export function jittersManagedTunnelRegistration(input: {
+  readonly startedConfirmed: boolean;
+  readonly tunnelStored: boolean;
+  readonly publishOnly: boolean;
+}): boolean {
+  return !input.startedConfirmed && input.tunnelStored && !input.publishOnly;
+}
+
+/**
  * Runs one recovery per request, one at a time: waits out the current
  * cooldown, then calls the relay, retrying it while it stays unavailable.
  */
