@@ -17,7 +17,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.Layout
-import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
@@ -1480,7 +1479,9 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
-    val spanned = text as? Spannable ?: return false
+    // `Spanned`, not `Spannable`: a TextView keeps the text it is given as a read-only SpannedString,
+    // so asking for the mutable kind found nothing and no link or image was ever pressed.
+    val spanned = text as? Spanned ?: return false
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         downX = event.x
@@ -1531,7 +1532,7 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
     return false
   }
 
-  private fun findTargetAt(spanned: Spannable, x: Float, y: Float): Pair<String?, String?> {
+  private fun findTargetAt(spanned: Spanned, x: Float, y: Float): Pair<String?, String?> {
     val layout = layout ?: return null to null
     val tx = (x - totalPaddingLeft + scrollX).toInt()
     val ty = (y - totalPaddingTop + scrollY).toInt()
