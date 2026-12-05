@@ -103,6 +103,7 @@ import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
+import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -1006,6 +1007,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(HostResources.HostResources)({}),
   Layer.mock(McpAppRequests.McpAppRequests)({}),
   Layer.mock(McpSignIn.McpSignIn)({}),
+  Layer.mock(AgentMcpServers.AgentMcpServers)({}),
   Layer.mock(ModelManifest.ModelManifest)({}),
   Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
   Layer.mock(Orchestrator.OrchestratorV2)({}),
@@ -1188,6 +1190,7 @@ it.effect.each([
   "pending",
   "cached",
   "omit-keybindings",
+  "expired-editors",
   "direct-pending",
   "direct-cached",
   "direct-failed",
@@ -1226,12 +1229,18 @@ it.effect.each([
       const configRpcServices = Layer.mergeAll(
         layerUnusedConfigRpcServices,
         Layer.mock(ExternalLauncher.ExternalLauncher)({
+          // An expired cache answers stale at once; only the settled read sees its refresh.
           resolveAvailableEditors: () =>
             Deferred.succeed(discoveryStarted, undefined).pipe(
-              Effect.andThen(Deferred.await(finishDiscovery)),
-              Effect.as(["file-manager"] as const),
+              Effect.andThen(
+                discovery === "expired-editors" ? Effect.void : Deferred.await(finishDiscovery),
+              ),
+              Effect.as(discovery === "expired-editors" ? [] : (["file-manager"] as const)),
             ),
+          resolveSettledAvailableEditors: () =>
+            Deferred.await(finishDiscovery).pipe(Effect.as(["file-manager"] as const)),
           resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
+          resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer"),
         }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed([]),
@@ -1622,7 +1631,9 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       layerUnusedConfigRpcServices,
       Layer.mock(ExternalLauncher.ExternalLauncher)({
         resolveAvailableEditors: () => Effect.succeed([]),
+        resolveSettledAvailableEditors: () => Effect.succeed([]),
         resolveFileManagerRevealKind: () => Effect.undefined,
+        resolveSettledFileManagerRevealKind: () => Effect.undefined,
       }),
       Layer.mock(ProviderRegistry.ProviderRegistry)({
         getProviders: Effect.sync(() => registryProviders),
@@ -3200,7 +3211,12 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
     Layer.mock(Workflows.Workflows)({
       get: (runId) =>
         runId === workflowRun.runId
-          ? Effect.succeed({ run: workflowRun, steps: [workflowStep], references: [] })
+          ? Effect.succeed({
+              run: workflowRun,
+              steps: [workflowStep],
+              references: [],
+              questions: [],
+            })
           : Effect.fail(new Workflows.WorkflowRunNotFoundError({ runId })),
       answer: (runId, name, value, answeredBy) =>
         Effect.sync(() => calls.push({ answer: [runId, name], value, answeredBy })),
@@ -3364,6 +3380,7 @@ it.effect("workflow RPCs read a run and pass an answer, a resume and a cancel to
       run: workflowRun,
       steps: [workflowStep],
       references: [],
+      questions: [],
     });
     const missing = yield* client[WS_METHODS.workflowsGet]({ runId: "gone" }).pipe(Effect.flip);
     assert.deepEqual(

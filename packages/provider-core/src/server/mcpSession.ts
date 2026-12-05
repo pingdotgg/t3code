@@ -61,6 +61,11 @@ export interface McpProviderSessionConfig {
   readonly hasPendingWake?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
+  /**
+   * Labs MCP gateway: whether T3 must sign this routed server in again before it can serve it.
+   * Its failed startup then gets a Sign in card, which a plain gateway refusal never shows.
+   */
+  readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
 }
 
 export function withAgentDeviceEnvironment(

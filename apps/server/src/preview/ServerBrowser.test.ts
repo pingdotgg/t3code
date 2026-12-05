@@ -2360,6 +2360,8 @@ it.effect("a tab whose renderer crashes stays open instead of vanishing", () =>
         input: {},
       });
       expect(status.tabId).toBe(tabId);
+      expect(status.url).toBe(url.slice(0, 2048));
+      expect(status.tabs?.find((entry) => entry.tabId === tabId)?.url).toBe(url.slice(0, 2048));
       expect(status.loadError).toEqual({
         url: url.slice(0, 2048),
         code: -2,
@@ -4242,6 +4244,7 @@ it.effect("preview_open reports a hidden desktop tab it reveals as visible", () 
       });
       const tabId = PreviewTabId.make(created.tabId!);
       expect(created.visible).toBe(false);
+      expect(created.notVisibleReason).toContain("browser panel");
       // Like the desktop renderer, the docked panel reports the tab shown after the reveal arrives.
       yield* Effect.gen(function* () {
         let event;
@@ -4260,6 +4263,7 @@ it.effect("preview_open reports a hidden desktop tab it reveals as visible", () 
       });
 
       expect(opened.visible).toBe(true);
+      expect(opened.notVisibleReason).toBeUndefined();
       expect(opened.tabs).toEqual([expect.objectContaining({ tabId, visible: true })]);
     }),
   ).pipe(Effect.provide(layer)),

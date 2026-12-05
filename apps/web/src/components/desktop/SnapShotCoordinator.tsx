@@ -176,7 +176,11 @@ export async function deliverSnapShot(
   const compressed = await compressImageToByteLimit(original, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES);
   if (!compressed.ok) {
     finishSnapShotAnimation(item.id);
-    throw new Error(m(msg("The captured window is too large to attach.")));
+    throw new Error(
+      compressed.reason === "unreadable"
+        ? m(msg`'${{ name: original.name }}' could not be read as an image.`)
+        : m(msg("The captured window is too large to attach.")),
+    );
   }
   const file = compressed.file;
   await readComposerImageBytes(file);

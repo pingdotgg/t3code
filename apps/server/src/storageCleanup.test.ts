@@ -542,6 +542,9 @@ const cleanupFixture = (
       Effect.provideService(PendingSettleScripts.PendingSettleScripts, {
         has: (threadId) => pendingSettleThreadIds.includes(threadId),
         track: () => (effect) => effect,
+        unstarted: [],
+        enqueue: () => Effect.void,
+        settle: () => Effect.void,
       }),
       Effect.provideService(ServerActivation, Deferred.await(activated)),
       Effect.provideService(TaskFolders.TaskFolders, {
@@ -1319,6 +1322,41 @@ it.live.each([
 
       expect(report.entries.find((entry) => entry.path === root)).toMatchObject({ outcome });
       expect(yield* fs.exists(root)).toBe(outcome === "kept");
+    }),
+  ),
+);
+
+it.live("skips a task folder whose project checkout was already removed", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, setTaskFolders, setThreads, setStoredWorktreePaths } =
+        yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: true,
+        });
+      // The checkout is gone but its empty task folder is still on disk.
+      const root = `${worktree}-task`;
+      const projectCheckout = `${root}/app`;
+      yield* fs.makeDirectory(root, { recursive: true });
+      setTaskFolders({
+        find: () =>
+          Effect.succeed({
+            root,
+            projectId: ProjectId.make("project-1"),
+            projectRoot: repo,
+            anchor: repo,
+            projectPath: projectCheckout,
+            projectIsWorktree: true,
+            repositories: [],
+          }),
+        remove: () => Effect.succeed({ removed: [], kept: [] }),
+      });
+      setStoredWorktreePaths([projectCheckout]);
+      setThreads([shell({ branch: "task", worktreePath: projectCheckout })]);
+
+      const report = yield* service.runNow;
+
+      expect(report.entries.filter((entry) => entry.outcome === "failed")).toEqual([]);
     }),
   ),
 );
