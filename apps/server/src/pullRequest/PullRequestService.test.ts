@@ -2069,6 +2069,32 @@ it.effect("rejects mismatched routing credentials before use and preserves actio
   }),
 );
 
+it.effect("marks a merge observed by a local detail read but not a routed report", () =>
+  Effect.gen(function* () {
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.succeed({ ...hostedChangeRequest("body"), state: "merged" }),
+        }),
+      ],
+    });
+    const changes = yield* service.subscribeStateChanges;
+    yield* service.detail({ ...reference, allowStale: false });
+    yield* service.reportState({ reference, state: "merged" });
+    yield* service.reportState({ reference: { ...reference, number: 2 }, state: "open" });
+    const events = yield* Stream.runCollect(
+      changes.pipe(Stream.takeUntil((event) => event.number === 2, { excludeLast: true })),
+    );
+    assert.deepStrictEqual(events, [
+      { host: "github.com", repository: "acme/web", number: 1, observedMerged: true },
+      { host: "github.com", repository: "acme/web", number: 1 },
+    ]);
+  }),
+);
+
 it.effect("deduplicates routed PR reports without dropping draft changes", () =>
   Effect.gen(function* () {
     const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
