@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -196,6 +197,7 @@ import {
   type ActiveShellIndexEntry,
   type ActiveThreadListEntry,
   type OlderSettledThreadsQuery,
+  type ProjectionStoreV2Shape,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
@@ -535,6 +537,12 @@ export interface OrchestratorV2Shape {
   readonly listActiveThreads: (
     projectId?: ProjectId,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, OrchestratorV2Error>;
+  readonly listRecentDelegatedParents: (
+    query: Parameters<ProjectionStoreV2Shape["listRecentDelegatedParents"]>[0],
+  ) => Effect.Effect<ReadonlyArray<ScopedThreadRef>, OrchestratorV2Error>;
+  readonly listRecentDelegatedThreadIds: (
+    query: Parameters<ProjectionStoreV2Shape["listRecentDelegatedThreadIds"]>[0],
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, OrchestratorV2Error>;
@@ -17282,6 +17290,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .listActiveThreads(projectId)
         .pipe(Effect.mapError(shellProjectionError));
     }),
+    listRecentDelegatedParents: Effect.fn("OrchestratorV2.listRecentDelegatedParents")(
+      projectionStore.listRecentDelegatedParents,
+      Effect.mapError(shellProjectionError),
+    ),
+    listRecentDelegatedThreadIds: Effect.fn("OrchestratorV2.listRecentDelegatedThreadIds")(
+      projectionStore.listRecentDelegatedThreadIds,
+      Effect.mapError(shellProjectionError),
+    ),
     listOlderSettledThreads: Effect.fn("OrchestratorV2.listOlderSettledThreads")(function (query) {
       return projectionStore
         .listOlderSettledThreads(query)

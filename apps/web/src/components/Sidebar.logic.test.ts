@@ -39,7 +39,6 @@ import {
   resolveSidebarFolderDot,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
-  wantedProjectRecentPages,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -108,40 +107,10 @@ describe("project recents with linked parents", () => {
       ),
       scopedProjectKeys: null,
       environments,
+      supportsRefill: (id) => id === localEnvironmentId,
       now,
     });
     expect(scopes).toEqual(new Map([[localEnvironmentId, new Set(projects)]]));
-    expect(
-      wantedProjectRecentPages({ scopes, environments, settled: [], requested: new Map() }),
-    ).toEqual(new Map([[localEnvironmentId, 1]]));
-  });
-
-  it("checks each affected project's third visible row against its environment's page frontier", () => {
-    const atlas = ProjectId.make("atlas");
-    const beacon = ProjectId.make("beacon");
-    const scopes = new Map([[localEnvironmentId, new Set([atlas, beacon])]]);
-    const request = new Map([[localEnvironmentId, 1]]);
-    const visible = [
-      settled(atlas, "first", "2026-06-20T00:09:00.000Z"),
-      settled(atlas, "second", "2026-06-20T00:08:00.000Z"),
-      settled(atlas, "third", "2026-06-20T00:06:00.000Z"),
-      ...["00:12", "00:11", "00:10", "00:09"].map((time) =>
-        settled(beacon, time, `2026-06-20T${time}:00.000Z`),
-      ),
-    ];
-    const pages = (frontier: string | null) =>
-      wantedProjectRecentPages({
-        scopes,
-        environments: environment(
-          [atlas, beacon],
-          frontier === null ? null : { settledAt: frontier },
-        ),
-        settled: visible,
-        requested: request,
-      });
-    expect(pages("2026-06-20T00:07:00.000Z")).toEqual(new Map([[localEnvironmentId, 2]]));
-    expect(pages("2026-06-20T00:06:00.000Z")).toBe(request);
-    expect(pages(null)).toBe(request);
   });
 });
 

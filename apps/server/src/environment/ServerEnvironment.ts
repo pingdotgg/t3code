@@ -307,6 +307,7 @@ export const make = Effect.gen(function* () {
       shellThreadFamilies: true,
       shellOlderSettled: true,
       shellRecentSettledByProject: true,
+      projectRecentDelegatedThreads: true,
     },
   };
 

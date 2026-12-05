@@ -37,6 +37,8 @@ import type {
   OrchestrationV2ContextTransfer,
   OrchestrationV2DomainEvent,
   OrchestrationV2OlderSettledCount,
+  OrchestrationV2RecentDelegatedParentsInput,
+  OrchestrationV2RecentDelegatedThreadsInput,
   OrchestrationV2OlderSettledCursor,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ProviderThread,
@@ -86,6 +88,8 @@ import {
   NodeId,
   ProjectId,
   ProviderInstanceId,
+  ScopedThreadRef,
+  SHELL_RECENT_SETTLED_PER_PROJECT,
 } from "@t3tools/contracts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import {
@@ -642,6 +646,12 @@ export interface ProjectionStoreV2Shape {
   readonly listActiveThreads: (
     projectId?: ProjectId,
   ) => Effect.Effect<ReadonlyArray<ActiveThreadListEntry>, ProjectionStoreV2Error>;
+  readonly listRecentDelegatedParents: (
+    query: OrchestrationV2RecentDelegatedParentsInput,
+  ) => Effect.Effect<ReadonlyArray<ScopedThreadRef>, ProjectionStoreV2Error>;
+  readonly listRecentDelegatedThreadIds: (
+    query: OrchestrationV2RecentDelegatedThreadsInput,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   /** Older settled thread ids below a cursor, newest settle first, and per-project counts. */
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
@@ -1344,6 +1354,9 @@ const shellIndexLineage = (row: {
   ...(row.side_chat === null ? {} : { sideChat: row.side_chat === 1 }),
 });
 
+const encodeScopedThreads = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(ScopedThreadRef)),
+);
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 // Empty filters still scan SQLite rows; short-circuit them, including turnItemTypes: [].
@@ -9704,6 +9717,77 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);
     }, Effect.mapError(shellSnapshotReadError));
 
+    const olderDelegatedCandidates = (
+      { projectIds, before }: OrchestrationV2RecentDelegatedParentsInput,
+      now: DateTime.Utc,
+    ) => sql`
+      SELECT t.thread_id, t.project_id,
+        json_extract(t.payload_json, '$.settledAt') AS settled_at,
+        json_extract(t.payload_json, '$.delegatedFrom.environmentId') AS parent_environment_id,
+        json_extract(t.payload_json, '$.delegatedFrom.threadId') AS parent_thread_id
+      FROM orchestration_v2_projection_threads t
+      WHERE t.deleted_at IS NULL
+        AND t.archived_at IS NULL
+        AND t.project_id IN (SELECT value FROM json_each(${encodeIdList(projectIds)}))
+        AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+        AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+        AND json_extract(t.payload_json, '$.settledOverride') = 'settled'
+        AND json_extract(t.payload_json, '$.settledAt') < ${before}
+        AND (json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+          OR json_extract(t.payload_json, '$.snoozedUntil') <= ${DateTime.formatIso(now)})
+        AND json_type(t.payload_json, '$.delegatedFrom') = 'object'
+    `;
+
+    const listRecentDelegatedParents = Effect.fn("ProjectionStore.listRecentDelegatedParents")(
+      function* (query: OrchestrationV2RecentDelegatedParentsInput) {
+        const candidates = olderDelegatedCandidates(query, yield* DateTime.now);
+        const rows = yield* sql<{
+          readonly parent_environment_id: string;
+          readonly parent_thread_id: string;
+        }>`
+          WITH candidates AS (${candidates})
+          SELECT DISTINCT parent_environment_id, parent_thread_id FROM candidates
+          ORDER BY parent_environment_id, parent_thread_id
+        `;
+        return rows.map((row) => ({
+          environmentId: EnvironmentId.make(row.parent_environment_id),
+          threadId: ThreadId.make(row.parent_thread_id),
+        }));
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
+
+    const listRecentDelegatedThreadIds = Effect.fn("ProjectionStore.listRecentDelegatedThreadIds")(
+      function* (query: OrchestrationV2RecentDelegatedThreadsInput) {
+        if (query.standaloneParents.length === 0) return [];
+        const candidates = olderDelegatedCandidates(query, yield* DateTime.now);
+        const parents = yield* encodeScopedThreads(query.standaloneParents);
+        const rows = yield* sql<{ readonly thread_id: string }>`
+          WITH candidates AS (${candidates}),
+          parents AS (
+            SELECT json_extract(value, '$.environmentId') AS environment_id,
+              json_extract(value, '$.threadId') AS thread_id
+            FROM json_each(${parents})
+          ),
+          ranked AS (
+            SELECT c.thread_id, c.settled_at,
+              ROW_NUMBER() OVER (
+                PARTITION BY c.project_id ORDER BY c.settled_at DESC, c.thread_id ASC
+              ) AS project_rank
+            FROM candidates c
+            WHERE (c.parent_environment_id, c.parent_thread_id) IN (
+              SELECT environment_id, thread_id FROM parents
+            )
+          )
+          SELECT thread_id FROM ranked
+          WHERE project_rank <= ${SHELL_RECENT_SETTLED_PER_PROJECT}
+          ORDER BY settled_at DESC, thread_id ASC
+        `;
+        return rows.map((row) => ThreadId.make(row.thread_id));
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
+
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, limit }) {
@@ -9855,6 +9939,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),
+      listRecentDelegatedParents: readOnReader(listRecentDelegatedParents),
+      listRecentDelegatedThreadIds: readOnReader(listRecentDelegatedThreadIds),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
       getThreadShell: readOnReader(getThreadShell),
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),

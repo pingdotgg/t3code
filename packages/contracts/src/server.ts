@@ -743,6 +743,7 @@ export const ServerConfig = Schema.Struct({
    */
   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
   shellRecentSettledByProject: Schema.optionalKey(Schema.Boolean),
+  projectRecentDelegatedThreads: Schema.optionalKey(Schema.Boolean),
   shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
   threadResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),

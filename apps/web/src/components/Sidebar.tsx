@@ -185,6 +185,7 @@ import {
   readProjectThreadCount,
   useOlderSettledShelf,
   useOlderSettledShelfGrowth,
+  useProjectRecentDelegatedThreads,
 } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -253,7 +254,6 @@ import {
   useSnoozeWakeClock,
   threadShortcutContext,
   useThreadJumpHintsVisible,
-  wantedProjectRecentPages,
   type SidebarListItem,
   type SidebarSection,
 } from "./Sidebar.logic";
@@ -556,8 +556,6 @@ function useSidebarThreads(input: {
     visibleCount: settledVisibleCount,
   });
   const anyEnvironmentHiding = useAnyEnvironmentHiding();
-  // The server cannot tell which linked parents this client displays. Fetch pages for affected
-  // projects together once the parent-aware sidebar filter has been applied.
   const delegatedRecentScopes =
     folderGroups === null || anyEnvironmentHiding
       ? new Map<EnvironmentId, ReadonlySet<ProjectId>>()
@@ -566,30 +564,11 @@ function useSidebarThreads(input: {
           delegatedUnderParent,
           scopedProjectKeys,
           environments: olderSettledShelf.environments,
+          supportsRefill: (environmentId) =>
+            serverConfigs.get(environmentId)?.projectRecentDelegatedThreads === true,
           now: partition.snoozeNow,
         });
-  const {
-    environments: recentEnvironments,
-    pages: recentPages,
-    grow: growRecentPages,
-  } = useOlderSettledShelf({
-    scopes: Array.from(delegatedRecentScopes, ([environmentId, projects]) => ({
-      environmentId,
-      projectIds: [...projects],
-    })),
-    expanded: delegatedRecentScopes.size > 0,
-    visibleCount: 0,
-  });
-  const wantedRecentPages = wantedProjectRecentPages({
-    scopes: delegatedRecentScopes,
-    environments: recentEnvironments,
-    settled: settledThreads,
-    requested: recentPages,
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests another page only for environments whose visible recent rows are still incomplete
-  useEffect(() => {
-    if (wantedRecentPages !== recentPages) growRecentPages(wantedRecentPages);
-  }, [growRecentPages, recentPages, wantedRecentPages]);
+  useProjectRecentDelegatedThreads(delegatedRecentScopes);
   const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);
   const settledCount =

@@ -42,6 +42,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
+import { ScopedThreadRef } from "./environment.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
@@ -4065,6 +4066,8 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
+  getRecentDelegatedParents: "orchestration.getRecentDelegatedParents",
+  getRecentDelegatedThreads: "orchestration.getRecentDelegatedThreads",
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
@@ -4213,6 +4216,20 @@ export const OrchestrationV2ThreadFamily = Schema.Struct({
   threads: Schema.Array(OrchestrationV2ThreadShell),
 });
 export type OrchestrationV2ThreadFamily = typeof OrchestrationV2ThreadFamily.Type;
+
+export const OrchestrationV2RecentDelegatedParentsInput = Schema.Struct({
+  projectIds: Schema.Array(ProjectId),
+  before: IsoDateTime,
+});
+export type OrchestrationV2RecentDelegatedParentsInput =
+  typeof OrchestrationV2RecentDelegatedParentsInput.Type;
+
+export const OrchestrationV2RecentDelegatedThreadsInput = Schema.Struct({
+  ...OrchestrationV2RecentDelegatedParentsInput.fields,
+  standaloneParents: Schema.Array(ScopedThreadRef),
+});
+export type OrchestrationV2RecentDelegatedThreadsInput =
+  typeof OrchestrationV2RecentDelegatedThreadsInput.Type;
 
 export const OrchestrationV2GetThreadTitlesInput = Schema.Struct({
   threadIds: Schema.Array(ThreadId),
@@ -4782,6 +4799,14 @@ export const OrchestrationV2RpcSchemas = {
   getWorktreeThreadIds: {
     input: OrchestrationV2GetWorktreeThreadIdsInput,
     output: OrchestrationV2WorktreeThreadIds,
+  },
+  getRecentDelegatedParents: {
+    input: OrchestrationV2RecentDelegatedParentsInput,
+    output: Schema.Array(ScopedThreadRef),
+  },
+  getRecentDelegatedThreads: {
+    input: OrchestrationV2RecentDelegatedThreadsInput,
+    output: OrchestrationV2ThreadFamily,
   },
   getOlderSettledThreads: {
     input: OrchestrationV2GetOlderSettledThreadsInput,
