@@ -113,14 +113,7 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     "worklet";
     const options = choices.get();
     needle.set(pullNeedleAngle(dx, dy, options.count, options.defaultIndex));
-    const nextPointed = pointPullAction(
-      dx,
-      dy,
-      crossedAt.get() !== null,
-      pointed.get(),
-      options.count,
-      options.defaultIndex,
-    );
+    const nextPointed = pointPullAction(dx, dy, pointed.get(), options.count, options.defaultIndex);
     pointed.set(nextPointed);
     const next = selectedPullAction(nextPointed, options.enabledMask);
     if (next === selected.get()) return;
@@ -174,7 +167,7 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     samples.set(next > 0 ? samplePull(samples.get(), now, dy) : []);
     const nextCrossedAt = trackPull(crossedAt.get(), next, THRESHOLD, now);
     crossedAt.set(nextCrossedAt);
-    steer(dx, dy, true);
+    steer(dx, dy, nextCrossedAt !== null);
     settle(now);
     if (nextCrossedAt !== null) watch();
   };

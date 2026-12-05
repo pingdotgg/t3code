@@ -54,8 +54,7 @@ describe("pull readiness", () => {
 });
 
 describe("pull wheel selection", () => {
-  const pick = (dx: number, dy: number, previous = 1, crossed = true) =>
-    pointPullAction(dx, dy, crossed, previous, 3, 1);
+  const pick = (dx: number, dy: number, previous = 1) => pointPullAction(dx, dy, previous, 3, 1);
   const tilted = (degrees: number, previous = 1) =>
     pick(
       Math.sin((degrees * Math.PI) / 180) * 150,
@@ -78,10 +77,20 @@ describe("pull wheel selection", () => {
     expect(tilted(-6, 0)).toBe(1);
   });
 
-  it("holds the outer action past the fan's edge, and the default until the threshold", () => {
+  it("holds the outer action past the fan's edge", () => {
     expect(pick(400, 10)).toBe(2);
     expect(pick(-400, 10)).toBe(0);
-    expect(pick(-150, 150, 1, false)).toBe(1);
     expect(selectedPullAction(tilted(-45), 0b110)).toBe(-1);
+  });
+
+  it("aims from the start of a pull, well short of the threshold", () => {
+    expect(pick(-14, 14)).toBe(0);
+    expect(pick(14, 14)).toBe(2);
+    expect(pick(0, 20)).toBe(1);
+  });
+
+  it("keeps the default until the finger has travelled far enough to aim", () => {
+    expect(pick(-10, 10)).toBe(1);
+    expect(pick(-10, 10, 0)).toBe(1);
   });
 });

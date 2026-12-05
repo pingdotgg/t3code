@@ -92,17 +92,16 @@ export function isPullActionEnabled(enabledMask: number, index: number) {
   return (enabledMask & (1 << index)) !== 0;
 }
 
-/** The action whose cone the finger is in; the default until the pull crosses the threshold. */
+/** The action whose cone the finger is in; the default while the finger is too close to aim. */
 export function pointPullAction(
   dx: number,
   dy: number,
-  crossed: boolean,
   previous: number,
   count: number,
   defaultIndex: number,
 ) {
   "worklet";
-  if (!crossed || Math.hypot(dx, dy) < PULL_AIM_MIN_TRAVEL) return defaultIndex;
+  if (Math.hypot(dx, dy) < PULL_AIM_MIN_TRAVEL) return defaultIndex;
   const angle = pullNeedleAngle(dx, dy, count, defaultIndex);
   if (previous >= 0 && previous < count) {
     const start = pullConeStart(previous, count, defaultIndex);
