@@ -27,9 +27,11 @@ import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import { voiceGrantAtom, voiceGrantLoadedAtom, voiceRouteAtom } from "./voiceDestination";
+import type { VoiceGrant } from "./voiceGrantStorage";
 import { deviceVoiceMethod, parakeetStateAtom } from "./deviceVoiceMethod";
 import {
   resolveVoiceTranscriber,
+  type VoiceRoute,
   type VoiceTranscriberSources,
 } from "./voiceTranscriberResolution";
 import { parakeetModel } from "../../native/parakeet";
@@ -107,32 +109,97 @@ function waitForAtom<A, B>(
   });
 }
 
+/** How long a tap waits for a chosen environment that is still connecting, or connected but not ready. */
+export const VOICE_ROUTE_CONNECTING_WAIT_MS = 10_000;
+export const VOICE_ROUTE_READY_WAIT_MS = 3_000;
+
+/**
+ * The chosen environment's transcriber, or why it can't be used. A connection that is still
+ * coming up is waited for rather than reported as broken; that wait is never a fallback (D1).
+ * "changed" means the saved choice moved while waiting and the caller should read it again.
+ */
+function waitForVoiceRoute(
+  registry: AtomRegistry.AtomRegistry,
+  grant: VoiceGrant,
+  signal: AbortSignal,
+): Promise<VoiceRoute | "changed"> {
+  const presentation = environmentPresentations.presentationAtom(grant.destination.environmentId);
+  return new Promise((resolve, reject) => {
+    let done = false;
+    let connecting: ReturnType<typeof setTimeout> | null = null;
+    let ready: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribes: Array<() => void> = [];
+    const finish = () => {
+      done = true;
+      if (connecting) clearTimeout(connecting);
+      if (ready) clearTimeout(ready);
+      for (const unsubscribe of unsubscribes) unsubscribe();
+      signal.removeEventListener("abort", abort);
+    };
+    const settle = (route: VoiceRoute | "changed") => {
+      if (done) return;
+      finish();
+      resolve(route);
+    };
+    const abort = () => {
+      if (done) return;
+      finish();
+      reject(signal.reason);
+    };
+    const evaluate = () => {
+      if (done) return;
+      const route = registry.get(voiceRouteAtom);
+      if (registry.get(voiceGrantAtom) !== grant || !route) return settle("changed");
+      if (route.transcriber) return settle({ transcriber: route.transcriber });
+      const environment = registry.get(presentation);
+      if (!environment) {
+        // Environments load from storage at launch; "no longer paired" waits for that.
+        if (registry.get(environmentCatalog.catalogValueAtom).isReady)
+          settle({ problem: { kind: "unpaired" } });
+        return;
+      }
+      const label = environment.entry.target.label;
+      const phase = environment.connection.phase;
+      if (phase === "connected") {
+        ready ??= setTimeout(
+          () => settle({ problem: { kind: "unable", label } }),
+          VOICE_ROUTE_READY_WAIT_MS,
+        );
+        return;
+      }
+      if (ready) clearTimeout(ready);
+      ready = null;
+      if (phase === "connecting" || phase === "reconnecting") {
+        connecting ??= setTimeout(
+          () => settle({ problem: { kind: "disconnected", label } }),
+          VOICE_ROUTE_CONNECTING_WAIT_MS,
+        );
+        return;
+      }
+      settle({ problem: { kind: "disconnected", label } });
+    };
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    unsubscribes.push(
+      registry.subscribe(voiceRouteAtom, evaluate),
+      registry.subscribe(voiceGrantAtom, evaluate),
+      registry.subscribe(presentation, evaluate),
+      registry.subscribe(environmentCatalog.catalogValueAtom, evaluate),
+    );
+    evaluate();
+  });
+}
+
 function voiceTranscriberSources(registry: AtomRegistry.AtomRegistry): VoiceTranscriberSources {
   return {
     route: async (signal) => {
       await waitForAtom(registry, voiceGrantLoadedAtom, (loaded) => loaded || undefined, signal);
-      const grant = registry.get(voiceGrantAtom);
-      const route = registry.get(voiceRouteAtom);
-      if (!grant || !route) return null;
-      if (route.transcriber) return { transcriber: route.transcriber };
-      const id = grant.destination.environmentId;
-      // Environments load from storage at launch; "no longer paired" waits for that.
-      const environment = await waitForAtom(
-        registry,
-        environmentCatalog.catalogValueAtom,
-        (catalog) =>
-          registry.get(environmentPresentations.presentationAtom(id)) ??
-          (catalog.isReady ? null : undefined),
-        signal,
-      );
-      if (!environment) return { problem: { kind: "unpaired" } };
-      const label = environment.entry.target.label;
-      return {
-        problem:
-          environment.connection.phase === "connected"
-            ? { kind: "unable", label }
-            : { kind: "disconnected", label },
-      };
+      for (;;) {
+        const grant = registry.get(voiceGrantAtom);
+        if (!grant) return null;
+        const route = await waitForVoiceRoute(registry, grant, signal);
+        if (route !== "changed") return route;
+      }
     },
     deviceMethod: async (signal) => {
       const preferences = await waitForAtom(
@@ -206,9 +273,17 @@ export const voiceInputAtom = Atom.make((get) => {
     },
   });
   const sources = voiceTranscriberSources(registry);
+  let resolving = 0;
   const session: VoiceInputSession = new VoiceInputSession({
     recorder,
-    getTranscriber: ({ signal }) => resolveVoiceTranscriber(sources, signal),
+    getTranscriber: async ({ signal }) => {
+      resolving += 1;
+      try {
+        return await resolveVoiceTranscriber(sources, signal);
+      } finally {
+        resolving -= 1;
+      }
+    },
     requestPermission: permission.requestPermission,
     configureRecording: async () => {
       const token = acquireAudioSession("recording");
@@ -247,7 +322,11 @@ export const voiceInputAtom = Atom.make((get) => {
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
-  get.subscribe(voiceRouteAtom, () => session.controller.cancel());
+  // A tap still choosing its transcriber reads the route itself (it may be waiting for this very
+  // change); only a dictation that already holds a transcriber is stale when the route moves.
+  get.subscribe(voiceRouteAtom, () => {
+    if (resolving === 0) session.controller.cancel();
+  });
   get.addFinalizer(() => {
     permission.dispose();
     session.dispose();
