@@ -6,16 +6,16 @@ import { expect, it } from "vite-plus/test";
 import { revisionedQuery, workingTreeStatusRevision } from "./revisionedQuery.ts";
 
 const decodeStatus = Schema.decodeSync(VcsStatusResult);
-const status = (insertions: number) =>
+const status = (insertions: number, path = "a.txt", refName = "dev") =>
   decodeStatus({
     isRepo: true,
     hasPrimaryRemote: true,
     isDefaultRef: false,
-    refName: "dev",
+    refName,
     hasWorkingTreeChanges: insertions > 0,
     workingTree: {
       rootPath: "/repo",
-      files: insertions > 0 ? [{ path: "a.txt", insertions, deletions: 0 }] : [],
+      files: insertions > 0 ? [{ path, insertions, deletions: 0 }] : [],
       insertions,
       deletions: 0,
     },
