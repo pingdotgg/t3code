@@ -9,14 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  cliTerminalStep,
-  codexCardProvider,
-  codexNeedsSetup,
-  groupWelcomeAgents,
-  turnedOnInstance,
-  welcomeOffersPhone,
-} from "./welcomePage.logic";
+import { groupWelcomeAgents, turnedOnInstance, welcomeOffersPhone } from "./welcomePage.logic";
 
 function provider(name: string, overrides: Partial<ServerProvider> = {}): ServerProvider {
   return {
@@ -45,7 +38,7 @@ describe("groupWelcomeAgents", () => {
     const groups = groupWelcomeAgents(
       [
         provider("Zeta", { auth: { status: "unauthenticated" }, status: "error" }),
-        provider("Codex"),
+        provider("Kiro"),
         provider("Pi", { enabled: false, status: "disabled" }),
         provider("Grok", { installed: false, status: "error", auth: { status: "unknown" } }),
         provider("Claude"),
@@ -56,7 +49,7 @@ describe("groupWelcomeAgents", () => {
       allowAll,
     );
 
-    expect(names(groups.found)).toEqual(["Claude", "Codex", "Zeta"]);
+    expect(names(groups.found)).toEqual(["Claude", "Kiro", "Zeta"]);
     // Cursor is still being checked; it stays listed instead of disappearing.
     expect(names(groups.available)).toEqual(["Cursor", "Grok", "Pi"]);
     expect(groups.checking).toBe(true);
@@ -68,6 +61,10 @@ describe("groupWelcomeAgents", () => {
     const settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides"> = {
       providerInstances: {
         [ProviderInstanceId.make("pi")]: { driver: ProviderDriverKind.make("pi") },
+        [ProviderInstanceId.make("kiro")]: {
+          driver: ProviderDriverKind.make("kiro"),
+          enabled: true,
+        },
         [ProviderInstanceId.make("registry")]: { driver: acpRegistry },
       },
       projectSettingsOverrides: {
@@ -88,7 +85,7 @@ describe("groupWelcomeAgents", () => {
           unavailableReason: "Invalid config for instance 'broken'.",
         }),
         // Signed in and healthy, but the server knows this CLI version is broken.
-        provider("Codex", {
+        provider("Kiro", {
           compatibilityAdvisory: {
             status: "broken",
             message: "Update Codex to 0.170 or later.",
@@ -109,7 +106,7 @@ describe("groupWelcomeAgents", () => {
       allowAll,
     );
 
-    expect(names(groups.found)).toEqual(["Broken", "Codex", "Registry"]);
+    expect(names(groups.found)).toEqual(["Broken", "Kiro", "Registry"]);
     expect(names(groups.available)).toEqual(["Pi"]);
     expect(groups.readyCount).toBe(0);
     expect(groups.checking).toBe(false);
@@ -117,13 +114,13 @@ describe("groupWelcomeAgents", () => {
 
   it("leaves out agents the computer's policy does not allow, ready or not", () => {
     const groups = groupWelcomeAgents(
-      [provider("Codex"), provider("Blocked")],
+      [provider("Kiro"), provider("Blocked")],
       undefined,
       nameOf,
       (entry) => entry.driver !== "blocked",
     );
 
-    expect(names(groups.found)).toEqual(["Codex"]);
+    expect(names(groups.found)).toEqual(["Kiro"]);
     expect(groups.readyCount).toBe(1);
   });
 
@@ -131,49 +128,37 @@ describe("groupWelcomeAgents", () => {
     expect(groupWelcomeAgents(undefined, undefined, nameOf, allowAll)).toEqual({
       checking: true,
       readyCount: 0,
+      firstClass: [],
       found: [],
       available: [],
     });
   });
-});
 
-describe("cliTerminalStep", () => {
-  it("waits for the CLI's own check, then opens its terminal unless Codex is ready", () => {
-    const codex = (overrides: Partial<ServerProvider> = {}) => provider("Codex", overrides);
-    const step = (overrides?: Partial<ServerProvider>) =>
-      cliTerminalStep(codex(overrides), undefined);
-
-    // Still the ChatGPT sign-in runtime, before the switch to the CLI lands.
-    expect(
-      step({
-        setup: { canAuthenticate: true, canInstall: true },
-        auth: { status: "unauthenticated" },
-      }),
-    ).toBe("wait");
-    expect(step({ installed: false, status: "warning", auth: { status: "unknown" } })).toBe("wait");
-    expect(step({ installed: false, status: "error", auth: { status: "unknown" } })).toBe("open");
-    expect(step({ auth: { status: "unauthenticated" } })).toBe("open");
-    // A check that timed out still gets the sign-in command.
-    expect(step({ status: "error", auth: { status: "unknown" } })).toBe("open");
-    // A broken version is updated from its row in Settings, signed in, signed out, or unchecked.
-    const broken = {
-      status: "broken",
-      message: "Update Codex.",
-      recommendedVersion: null,
-      recommendedRange: null,
-    } as const;
-    expect(step({ compatibilityAdvisory: broken })).toBe("done");
-    expect(step({ compatibilityAdvisory: broken, auth: { status: "unauthenticated" } })).toBe(
-      "done",
+  it("puts Claude Code, Codex, and Antigravity first in that order, whatever their state", () => {
+    const named = (name: string, driver: string, overrides: Partial<ServerProvider> = {}) =>
+      provider(name, { driver: ProviderDriverKind.make(driver), ...overrides });
+    const groups = groupWelcomeAgents(
+      [
+        named("Antigravity", "antigravity", { enabled: false, status: "disabled" }),
+        // A second Codex account is listed like any other agent; the default instance leads.
+        named("Codex_Work", "codex"),
+        named("Codex", "codex", {
+          instanceId: ProviderInstanceId.make("codex"),
+          installed: false,
+          status: "error",
+          auth: { status: "unknown" },
+        }),
+        named("Claude", "claudeAgent", { instanceId: ProviderInstanceId.make("claudeAgent") }),
+        provider("Pi"),
+      ],
+      undefined,
+      nameOf,
+      allowAll,
     );
-    expect(
-      step({ compatibilityAdvisory: broken, status: "error", auth: { status: "unknown" } }),
-    ).toBe("done");
-    // Signed in but needing a look for another reason: a sign-in would not help.
-    expect(step({ status: "warning" })).toBe("done");
-    // Signed in from its home files with the binary gone: the installer.
-    expect(step({ installed: false, status: "error" })).toBe("open");
-    expect(step()).toBe("done");
+
+    expect(names(groups.firstClass)).toEqual(["Claude", "Codex", "Antigravity"]);
+    expect(names(groups.found)).toEqual(["Codex_Work", "Pi"]);
+    expect(groups.readyCount).toBe(3);
   });
 });
 
@@ -184,57 +169,6 @@ describe("turnedOnInstance", () => {
     const migrated = turnedOnInstance({ driver: pi, config: { enabled: false, binaryPath: "pi" } });
     expect(resolveProviderInstanceEnabled(migrated)).toBe(true);
     expect(migrated.config).toEqual({ enabled: true, binaryPath: "pi" });
-  });
-});
-
-describe("codexNeedsSetup", () => {
-  it("opens the setup card only while Codex is not signed in", () => {
-    const setup = (overrides: Partial<ServerProvider>) =>
-      codexNeedsSetup(provider("Codex", overrides), undefined);
-
-    expect(setup({ installed: false, status: "error", auth: { status: "unknown" } })).toBe(true);
-    expect(setup({ auth: { status: "unauthenticated" } })).toBe(true);
-    // A check that timed out can still sign in with ChatGPT.
-    expect(setup({ status: "error", auth: { status: "unknown" } })).toBe(true);
-    // Signed in from its home files but the binary is gone: Install, not the card.
-    expect(setup({ installed: false, status: "error" })).toBe(false);
-    // A broken version gets Update on its row.
-    expect(
-      setup({
-        auth: { status: "unauthenticated" },
-        compatibilityAdvisory: {
-          status: "broken",
-          message: null,
-          recommendedVersion: null,
-          recommendedRange: null,
-        },
-      }),
-    ).toBe(false);
-    expect(setup({})).toBe(false);
-    const claude = provider("Claude", { auth: { status: "unauthenticated" } });
-    expect(codexNeedsSetup(claude, undefined)).toBe(false);
-  });
-});
-
-describe("codexCardProvider", () => {
-  it("keeps the card on Codex's last status while a rebuild drops it, and closes once signed in", () => {
-    const signedOut = provider("Codex", { auth: { status: "unauthenticated" } });
-    const card = (providers: ReadonlyArray<ServerProvider>, last: ServerProvider | null = null) =>
-      codexCardProvider({ providers, instanceId: signedOut.instanceId, last, settings: undefined });
-
-    expect(card([signedOut])).toBe(signedOut);
-    // The instance is missing for one update while it is rebuilt.
-    expect(card([], signedOut)).toBe(signedOut);
-    expect(card([], provider("Other"))).toBeNull();
-    expect(card([provider("Codex")])).toBeNull();
-    expect(
-      codexCardProvider({
-        providers: [signedOut],
-        instanceId: null,
-        last: null,
-        settings: undefined,
-      }),
-    ).toBeNull();
   });
 });
 

@@ -4,7 +4,6 @@ import {
   type ManagedPolicySummary,
   type ProviderInstanceConfig,
   ProviderDriverKind,
-  type ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
   type ServerSettings,
@@ -41,10 +40,16 @@ export function welcomeAgentState(
   return state === "checking" && provider.driver === ACP_REGISTRY_DRIVER ? "attention" : state;
 }
 
+/** Claude Code, Codex, and Antigravity head the Welcome page in this order, whatever their state. */
+const FIRST_CLASS_AGENT_DRIVERS = ["claudeAgent", "codex", "antigravity"] as const;
+export type FirstClassAgentDriver = (typeof FIRST_CLASS_AGENT_DRIVERS)[number];
+export const isFirstClassAgentDriver = (driver: string): driver is FirstClassAgentDriver =>
+  (FIRST_CLASS_AGENT_DRIVERS as ReadonlyArray<string>).includes(driver);
+
 /**
- * Splits a computer's allowed providers into agents already on it and agents the user can add.
- * Order inside each group is by state, then by the name the user sees. Agents still being
- * checked are listed with the ones to add, so a slow check never drops an agent.
+ * Splits allowed providers into first-class agents (each driver's default instance, else its
+ * first), other agents already on the computer, and agents to add. Other groups sort by state,
+ * then name. Agents still being checked go with the ones to add, so a slow check drops none.
  */
 export function groupWelcomeAgents(
   providers: ReadonlyArray<ServerProvider> | null | undefined,
@@ -54,13 +59,20 @@ export function groupWelcomeAgents(
 ) {
   const found: Array<{ readonly provider: ServerProvider; readonly state: FoundState }> = [];
   const available: ServerProvider[] = [];
+  const allowed = (providers ?? []).filter(isAllowed);
+  const firstClass = FIRST_CLASS_AGENT_DRIVERS.flatMap((driver) => {
+    const pick =
+      allowed.find((provider) => provider.instanceId === driver) ??
+      allowed.find((provider) => provider.driver === driver);
+    return pick === undefined ? [] : [pick];
+  });
   let checking = providers == null;
   let readyCount = 0;
-  for (const provider of providers ?? []) {
-    if (!isAllowed(provider)) continue;
+  for (const provider of allowed) {
     const state = welcomeAgentState(provider, settings);
     if (state === "ready") readyCount += 1;
     if (state === "checking") checking = true;
+    if (firstClass.includes(provider)) continue;
     if (isFoundState(state)) found.push({ provider, state });
     else available.push(provider);
   }
@@ -69,7 +81,13 @@ export function groupWelcomeAgents(
     (a, b) => FOUND_ORDER[a.state] - FOUND_ORDER[b.state] || byName(a.provider, b.provider),
   );
   available.sort(byName);
-  return { checking, readyCount, found: found.map((entry) => entry.provider), available };
+  return {
+    checking,
+    readyCount,
+    firstClass,
+    found: found.map((entry) => entry.provider),
+    available,
+  };
 }
 
 /** Older settings can also keep `enabled: false` inside `config`, which still turns the agent off. */
@@ -93,51 +111,6 @@ export function isBrokenVersion(provider: ServerProvider) {
 }
 
 /**
- * What "Use existing CLI" does next for Codex: wait for the CLI's own check, open its terminal,
- * or stop. Only the ChatGPT sign-in runtime reports `setup.canAuthenticate`.
- */
-export function cliTerminalStep(
-  provider: ServerProvider,
-  settings: ComputerSettings | null | undefined,
-) {
-  if (provider.setup?.canAuthenticate === true) return "wait";
-  const state = welcomeAgentState(provider, settings);
-  if (state === "checking") return "wait";
-  // A broken version is updated from its row, and an installed, signed-in CLI needs no terminal.
-  if (isBrokenVersion(provider)) return "done";
-  if (provider.installed && provider.auth.status === "authenticated") return "done";
-  // The terminal shows the command first, so it also helps a CLI whose check failed.
-  const fixable =
-    state === "install" ||
-    state === "signIn" ||
-    (state === "attention" && isProviderAvailable(provider));
-  return fixable ? "open" : "done";
-}
-
-/**
- * Whether Codex's row opens its setup card, which offers ChatGPT sign-in or the CLI. A signed-in
- * or broken Codex gets its plain row action instead, since the card has nothing left for it.
- */
-export function codexNeedsSetup(
-  provider: ServerProvider,
-  settings: ComputerSettings | null | undefined,
-) {
-  if (
-    provider.driver !== "codex" ||
-    provider.auth.status === "authenticated" ||
-    isBrokenVersion(provider)
-  ) {
-    return false;
-  }
-  const state = welcomeAgentState(provider, settings);
-  return (
-    state === "install" ||
-    state === "signIn" ||
-    (state === "attention" && isProviderAvailable(provider))
-  );
-}
-
-/**
  * The phone joins by signing in to T3 Connect, which shares the primary computer. Another
  * computer, a build without T3 Connect, or a policy that turns it off gets no Phone section.
  */
@@ -155,26 +128,4 @@ export function welcomeOffersPhone(input: {
     managedCapabilityDenial(input.policy, "remoteClients") === undefined &&
     managedCapabilityDenial(input.policy, "connect") === undefined
   );
-}
-
-/**
- * The Codex instance the setup card shows, or null when the card is closed. A rebuild briefly
- * drops an instance from the list, so the card keeps its last status meanwhile instead of
- * unmounting and losing a sign-in in progress.
- */
-export function codexCardProvider(input: {
-  readonly providers: ReadonlyArray<ServerProvider> | null | undefined;
-  readonly instanceId: ProviderInstanceId | null;
-  readonly last: ServerProvider | null;
-  readonly settings: ComputerSettings | null | undefined;
-}) {
-  if (input.instanceId === null) return null;
-  const provider =
-    input.providers?.find((candidate) => candidate.instanceId === input.instanceId) ??
-    (input.last?.instanceId === input.instanceId ? input.last : undefined);
-  if (provider === undefined) return null;
-  const open =
-    codexNeedsSetup(provider, input.settings) ||
-    welcomeAgentState(provider, input.settings) === "checking";
-  return open ? provider : null;
 }

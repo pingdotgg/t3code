@@ -8,11 +8,12 @@ The Welcome page runs on a fresh local installation to help you verify an agent,
 
 ## Agents
 
-T3 Code lists detected agents first (ready ones on top), followed by **Add more agents** for all other supported providers:
+Claude Code, Codex, and Antigravity are always listed first. Other agents on the computer follow, then **Add more agents** for everything else.
 
-- **Turn on**: Enables a disabled provider and checks its install and sign-in status.
-- **Claude Code**: **Install** or **Sign in** opens a setup terminal using the vendor's installer (so **Update now** keeps working in Settings).
-- **Codex**: **Set up** offers ChatGPT sign-in or your existing Codex CLI.
+- **Set up**: Turns the agent on, installs its official CLI with the vendor's own installer, then signs you in. Nothing installs until you click it. **Show commands** lists what will run.
+- **Set up all**: Sets up every agent that is not ready. Installs run together; sign-ins run one at a time, because each one opens a browser tab.
+- **Sign-in**: The vendor's page opens in your browser (Claude Code signs in at claude.ai). On another device, paste the code the page shows, or type the code T3 Code shows for Codex. You can pick another sign-in method, such as an API key, or choose **Do it in a terminal instead**.
+- **Older servers**: When the computer cannot install or sign in for you, **Set up** opens a terminal with the command typed in.
 - **Outdated or other agents**: **Update** or selecting the agent opens its page in **Settings → Providers**. **Browse** opens the ACP Registry.
 - **Desktop CLI**: Click **Add to PATH** if the `t3` command isn't yet on your shell `PATH`.
 
