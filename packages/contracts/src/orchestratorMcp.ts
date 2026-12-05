@@ -1099,6 +1099,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "task_not_cancellable",
       "thread_not_found",
       "run_not_found",
+      "queued_message_changed",
       "thread_not_sendable",
       "thread_not_interruptible",
       "invalid_request",
