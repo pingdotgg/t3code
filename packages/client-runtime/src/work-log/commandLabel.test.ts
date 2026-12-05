@@ -161,11 +161,20 @@ describe("commandProgramName", () => {
     ['env -vS "FOO=1 git status"', "git"],
     ['env -S"FOO=1" git status', "git"],
     ["env - git status", "git"],
+    ["env -a app git status", "git"],
+    ["env --argv0 app git status", "git"],
     ["sudo --preserve-env=PATH vp test run", "vp"],
     ["sudo --preserve-env vp test run", "vp"],
     ["sudo --prompt='' --command-timeout=30 vp test run", "vp"],
     ["sudo -Sp '' vp test run", "vp"],
     ["sudo --non-interactive --stdin --login vp test run", "vp"],
+    ["exec -ca myname git status", "git"],
+    ["exec -cla myname git status", "git"],
+    ["exec -camyname git status", "git"],
+    ["exec -ca >out myname git status", "git"],
+    ["exec -ca <<<'first\nsecond' myname git status", "git"],
+    ["exec >out -ca myname git status", "git"],
+    ["exec -ca '>out' git status", "git"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -180,6 +189,9 @@ describe("commandProgramName", () => {
   it.each([
     "command -v git",
     "exec > output.log",
+    "exec -ca",
+    "exec -ca myname",
+    "exec -ca >out myname",
     "env CI=1 cd /tmp && npm test",
     "$PY scripts/check.py",
     "& { Get-Process }",
@@ -209,6 +221,15 @@ describe("commandProgramName", () => {
 
   it("uses the command after leading shell comments", () => {
     expect(commandProgramName("# first comment\n  # second comment\ngit status")).toBe("git");
+  });
+
+  it.each([
+    ["echo ${a:- #1}", "echo"],
+    ["x=${a:-$( # '\n printf hi\n) #1} # comment; npm test\ngit status", "git"],
+    ["x=${a:-<( # '\n printf hi\n) #1}; git status", "git"],
+    ["x=${a:-$(printf %s }) #1}; git status", "git"],
+  ])("keeps hashes inside unquoted parameter expansions: %j", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
   });
 
   it.each([

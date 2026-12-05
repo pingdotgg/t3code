@@ -1,4 +1,8 @@
-import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_SNOOZE_PRESETS,
+  DEFAULT_UNIFIED_SETTINGS,
+  type UnifiedSettings,
+} from "@t3tools/contracts/settings";
 import { useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -46,15 +50,32 @@ describe("Restore device defaults", () => {
       ...DEFAULT_UNIFIED_SETTINGS,
       sidebarRowLayout: { top: ["time", "projectName"], middle: ["title"] },
       threadDetailsOrder: ["git", "branch"],
+      fontSmoothing: false,
     } as UnifiedSettings;
     await using screen = await render(<RestoreProbe />);
 
     await expect
       .element(screen.getByRole("button", { name: /Sidebar thread rows/ }))
       .toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: /Font smoothing/ }))
+      .toBeInTheDocument();
     await screen.getByRole("button").click();
     await expect.element(screen.getByRole("button", { name: "Restore: nothing" })).toBeVisible();
     expect(state.settings?.sidebarRowLayout).toEqual({});
     expect(state.settings?.threadDetailsOrder).toEqual([]);
+    expect(state.settings?.fontSmoothing).toBe(true);
+  });
+
+  it("does not list snooze options that only differ from the defaults in row order", async () => {
+    // After 3 PM the Snooze row lists "Today 6 PM" before "In 3 hours" and saves in that order.
+    const [oneHour, threeHours, today, ...later] = DEFAULT_SNOOZE_PRESETS;
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      snoozePresets: [oneHour!, today!, threeHours!, ...later],
+    } as UnifiedSettings;
+    await using screen = await render(<RestoreProbe />);
+
+    await expect.element(screen.getByRole("button", { name: "Restore: nothing" })).toBeVisible();
   });
 });
