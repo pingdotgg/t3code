@@ -179,6 +179,7 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
+import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
@@ -682,6 +683,49 @@ describe("mobile composer drafts", () => {
         "Look at ![photo.png](t3-context://v1/image/photo) ",
       );
     });
+  });
+
+  it("keeps a question's image when the thread draft has no room left for its chip", async () => {
+    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    onTestFinished(() => outboxLoad.mockRestore());
+    const records = Array.from({ length: 200 }, (_, index) => ({
+      version: 1 as const,
+      kind: "terminal" as const,
+      contextId: ComposerContextId.make(`terminal-${index}`),
+      label: `Output ${index}`,
+      terminalId: "main",
+      terminalLabel: "Terminal",
+      lineStart: 1,
+      lineEnd: 1,
+      text: "Build failed",
+    }));
+    const threadKey = "environment-1:full-context-thread";
+    const text = records.map(formatComposerContextReference).join(" ");
+    appAtomRegistry.set(composerDraftsAtom, {
+      [threadKey]: { text, attachments: [], context: { version: 1, records } },
+    });
+    const image = {
+      id: "shade",
+      type: "image" as const,
+      name: "shade.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      fileUri: "file:///shade.png",
+      previewUri: "file:///shade.png",
+    };
+    const questionKey = "environment-1:question-draft";
+    appendComposerDraftAttachments(questionKey, [image]);
+
+    expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe(false);
+    expect(getComposerDraftSnapshot(threadKey).attachments).toEqual([]);
+    expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([image]);
+    await releaseUnusedComposerAttachmentFiles([image]);
+    expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+
+    setComposerDraftText(threadKey, "");
+    expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe(true);
+    expect(getComposerDraftSnapshot(threadKey).attachments).toEqual([image]);
+    expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([]);
   });
 
   it.each(["attachment"])("releases a selected file when replaced by %s", async (kind) => {
