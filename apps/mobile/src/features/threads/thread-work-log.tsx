@@ -38,6 +38,7 @@ import {
 import {
   Animated as NativeAnimated,
   type ColorValue,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text as RNText,
@@ -166,6 +167,48 @@ function WorkLogIcon(props: {
       {...(colorClassName ? { tintColorClassName: colorClassName } : { tintColor: props.color })}
       type="monochrome"
     />
+  );
+}
+
+export function LiveActivityDots(props: { readonly animate?: boolean }) {
+  const appIsActive = useAppActive();
+  const reducedMotion = useReduceMotionEnabled();
+  const screenIsFocused = useIsFocused();
+  const animate = props.animate !== false;
+  const phase = useAnimatedValue(0, { useNativeDriver: true });
+
+  // Stepped 2-state pulse via native driver avoids per-frame commits while visible.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- toggles the native-driven dot opacity on a coarse timer while live and visible
+  useEffect(() => {
+    phase.setValue(0);
+    if (!animate || reducedMotion || !appIsActive || !screenIsFocused) return;
+    let state = 0;
+    const timer = setInterval(() => {
+      state = state === 0 ? 1 : 0;
+      phase.setValue(state);
+    }, 450);
+    return () => clearInterval(timer);
+  }, [animate, appIsActive, phase, reducedMotion, screenIsFocused]);
+
+  const firstOpacity = phase.interpolate({ inputRange: [0, 1], outputRange: [1, 0.35] });
+  const secondOpacity = phase.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] });
+
+  return (
+    <View
+      accessible={false}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className="flex-row items-center gap-[3px]"
+    >
+      <NativeAnimated.View
+        className="h-[5px] w-[5px] rounded-full bg-adaptive-sky-600-400"
+        style={{ opacity: firstOpacity }}
+      />
+      <NativeAnimated.View
+        className="h-[5px] w-[5px] rounded-full bg-adaptive-sky-600-400"
+        style={{ opacity: secondOpacity }}
+      />
+    </View>
   );
 }
 
@@ -445,8 +488,6 @@ const WORK_LOG_BOTTOM_MARGIN = 3.5;
 const WORK_GROUP_MAX_HEIGHT = 256;
 const WORK_GROUP_EDGE_FADE_HEIGHT = 12;
 
-export const WORK_GROUP_TOGGLE_HEIGHT = THREAD_WORK_ROW_MIN_HEIGHT;
-
 function workLogRowsHeight(
   activities: ReadonlyArray<ThreadFeedActivity>,
   rowHeight = WORK_ROW_HEIGHT,
@@ -551,7 +592,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
           renderRow={
             reasoningGroup
               ? (row) => (
-                  <View className="ml-7 py-0.5">
+                  <View className="ml-1 border-l border-border py-1 pl-3">
                     {props.renderReasoning(
                       row.workEntry.detail ?? "",
                       row.lifecycleStatus === "inProgress",
@@ -1221,7 +1262,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           entering={WORK_LOG_DETAIL_ENTER_TRANSITION}
           exiting={WORK_LOG_DETAIL_EXIT_TRANSITION}
           layout={WORK_LOG_LAYOUT_TRANSITION}
-          className={reasoning ? "ml-7 py-1" : "pb-1 pt-0.5"}
+          className={reasoning ? "ml-1 border-l border-border py-1 pl-3" : "pb-1 pt-0.5"}
         >
           {row.workEntry.questionAnswer ? (
             <QuestionAnswerHistory
@@ -1362,17 +1403,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
 };
 
 export function ThreadWorkGroupToggle(props: {
-  readonly environmentId: EnvironmentId;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly expanded: boolean;
   readonly hiddenCount: number;
   readonly iconSubtleColor: import("react-native").ColorValue;
   readonly summary: string;
   readonly summaryKind: ToolGroupSummaryKind;
-  readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request";
   readonly themeAppearance: "light" | "dark";
-  readonly toolSurface?: import("@t3tools/contracts").ToolActivitySurface;
-  readonly toolIcon?: ToolActivityIcon;
   readonly hasFailure: boolean;
   readonly shimmer: boolean;
   readonly currentOperation?: string | undefined;
@@ -1386,98 +1423,75 @@ export function ThreadWorkGroupToggle(props: {
   const accessibilityLabel = props.currentOperation
     ? `${statusLabel}. ${props.currentOperation}`
     : statusLabel;
-  const icon =
-    props.summaryToolIcon ??
-    (props.toolSurface
-      ? workRowSymbolName(props.toolSurface)
-      : toolGroupSummarySymbolName(props.summaryKind));
+  const isThought = props.summaryKind === "reasoning";
 
   return (
     <WorkLogBlock layout="group-header">
-      <View className="flex-row items-center">
-        <View className="min-w-0 flex-1">
-          <WorkLogPressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: props.expanded }}
-            accessibilityLabel={accessibilityLabel}
-            accessibilityHint={
-              props.expanded
-                ? gt(
-                    "{count, plural, one {Double tap to hide {count} tool call.} other {Double tap to hide {count} tool calls.}}",
-                    { count: props.hiddenCount },
-                  )
-                : gt(
-                    "{count, plural, one {Double tap to show {count} tool call.} other {Double tap to show {count} tool calls.}}",
-                    { count: props.hiddenCount },
-                  )
-            }
-            onPress={() => {
-              void Haptics.selectionAsync();
-              props.onToggle();
-            }}
-            rowSizing={props.rowSizing}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: props.expanded }}
+        accessibilityLabel={accessibilityLabel}
+        accessibilityHint={
+          isThought
+            ? props.expanded
+              ? gt("Double tap to hide thought process.")
+              : gt("Double tap to show thought process.")
+            : props.expanded
+              ? gt(
+                  "{count, plural, one {Double tap to hide {count} tool call.} other {Double tap to hide {count} tool calls.}}",
+                  { count: props.hiddenCount },
+                )
+              : gt(
+                  "{count, plural, one {Double tap to show {count} tool call.} other {Double tap to show {count} tool calls.}}",
+                  { count: props.hiddenCount },
+                )
+        }
+        hitSlop={6}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onToggle();
+        }}
+        className="max-w-full self-start justify-center py-0.5 active:opacity-70"
+        style={{ minHeight: props.rowSizing.estimatedRowHeight }}
+      >
+        <View className="max-w-full flex-row items-center gap-1.5">
+          <Text
+            numberOfLines={1}
+            className={cn(
+              "shrink text-sm",
+              props.hasFailure ? "text-danger-foreground" : "text-foreground-muted",
+            )}
           >
-            <WorkLogIconSlot>
-              <ToolActivityIconView
-                environmentId={props.environmentId}
-                icon={props.toolIcon}
-                fallback={icon}
-                fallbackColor={props.iconSubtleColor}
-                fallbackColorClassName={props.hasFailure ? "accent-danger-foreground" : undefined}
+            {props.summary}
+          </Text>
+          <ThreadDisclosureChevron
+            expanded={props.expanded}
+            collapsedDirection="right"
+            size={11}
+            tintColor={props.iconSubtleColor}
+          />
+        </View>
+        {props.currentOperation ? (
+          <View className="mt-0.5 max-w-full flex-row items-center gap-1.5">
+            {props.shimmer ? (
+              <ShimmeringWorkContent
+                animate={visible}
+                className="flex-none shrink"
+                compact
+                icon="ellipsis"
+                iconSubtleColor={props.iconSubtleColor}
+                label={props.currentOperation}
+                showIcon={false}
                 themeAppearance={props.themeAppearance}
               />
-            </WorkLogIconSlot>
-            <View className="min-w-0 flex-1">
-              <Text
-                numberOfLines={1}
-                className={cn(
-                  "text-sm",
-                  props.hasFailure ? "text-danger-foreground" : "text-foreground-muted",
-                )}
-              >
-                {props.summary}
+            ) : (
+              <Text numberOfLines={1} className="shrink text-xs text-foreground-muted">
+                {props.currentOperation}
               </Text>
-              {props.currentOperation ? (
-                props.shimmer ? (
-                  <ShimmeringWorkContent
-                    animate={visible}
-                    compact
-                    icon={icon}
-                    iconSubtleColor={props.iconSubtleColor}
-                    label={props.currentOperation}
-                    showIcon={false}
-                    themeAppearance={props.themeAppearance}
-                  />
-                ) : (
-                  <Text numberOfLines={1} className="text-xs text-foreground-muted">
-                    {props.currentOperation}
-                  </Text>
-                )
-              ) : null}
-            </View>
-            {props.hasFailure && props.toolIcon !== undefined ? (
-              <View
-                className="h-4 w-4 items-center justify-center"
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-              >
-                <SymbolView
-                  name="xmark"
-                  size={11}
-                  tintColorClassName="accent-danger-foreground"
-                  type="monochrome"
-                />
-              </View>
-            ) : null}
-            <ThreadDisclosureChevron
-              expanded={props.expanded}
-              collapsedDirection="down"
-              size={11}
-              tintColor={props.iconSubtleColor}
-            />
-          </WorkLogPressable>
-        </View>
-      </View>
+            )}
+          </View>
+        ) : null}
+      </Pressable>
     </WorkLogBlock>
   );
 }
@@ -1500,7 +1514,7 @@ export function ThreadThinkingRow(props: {
     <View
       accessible
       accessibilityLabel={label}
-      className="-mx-1 min-h-8 flex-row items-center px-1.5 py-0"
+      className="min-h-8 flex-row items-center gap-2 px-1 py-0.5"
       style={{ minHeight: props.rowSizing.estimatedRowHeight }}
     >
       {props.pausedLabel ? (
@@ -1508,20 +1522,23 @@ export function ThreadThinkingRow(props: {
           {label}
         </Text>
       ) : (
-        <ShimmeringWorkContent
-          animate={visible}
-          icon="ellipsis"
-          iconNode={
-            driver === undefined ? undefined : (
-              <View style={{ opacity: 0.7 }}>
-                <ProviderIcon provider={driver} size={14} />
-              </View>
-            )
-          }
-          iconSubtleColor={props.iconSubtleColor}
-          label={label}
-          showIcon
-        />
+        <>
+          {driver === undefined ? (
+            <LiveActivityDots animate={visible} />
+          ) : (
+            <View style={{ opacity: 0.7 }}>
+              <ProviderIcon provider={driver} size={14} />
+            </View>
+          )}
+          <ShimmeringWorkContent
+            animate={visible}
+            className="flex-none shrink"
+            icon="ellipsis"
+            iconSubtleColor={props.iconSubtleColor}
+            label={label}
+            showIcon={false}
+          />
+        </>
       )}
     </View>
   );
@@ -1661,43 +1678,4 @@ function ToolActivityImage(props: {
       ) : null}
     </View>
   );
-}
-
-function toolGroupSummarySymbolName(kind: ToolGroupSummaryKind): AppSymbolName {
-  switch (kind) {
-    case "pull-request":
-    case "link-pr":
-    case "unlink-pr":
-    case "list-prs":
-    case "watch-pr":
-    case "unwatch-pr":
-      return PullRequestGlyph.pullRequest;
-    case "read":
-      return { ios: "eye", android: "visibility" };
-    case "edit":
-      return { ios: "square.and.pencil", android: "edit" };
-    case "thread-create":
-      return { ios: "bubble.left", android: "chat" };
-    case "command":
-      return { ios: "terminal", android: "terminal" };
-    case "device":
-      return { ios: "iphone", android: "smartphone" };
-    case "browser":
-    case "search":
-      return { ios: "globe", android: "public" };
-    case "code-search":
-      return "magnifyingglass";
-    case "other":
-      return { ios: "wrench", android: "build" };
-    case "reasoning":
-      return "ellipsis";
-    case "agent-tool":
-      return "robot";
-    case "tone-tool":
-      return { ios: "bolt", android: "bolt" };
-    case "dynamic-tool":
-    case "update":
-    case "mixed":
-      return { ios: "hammer", android: "construction" };
-  }
 }

@@ -493,16 +493,31 @@ describe("buildThreadFeed", () => {
       run("cmd-c"),
       run("cmd-d"),
     ];
-    const present = (input: ReadonlyArray<OrchestrationV2TurnItem>, expanded = new Set<RunId>()) =>
+    const present = (
+      input: ReadonlyArray<OrchestrationV2TurnItem>,
+      expanded = new Set<RunId>(),
+      expandedWorkGroups = new Set<string>(),
+    ) =>
       deriveThreadFeedPresentation(
         buildThreadFeed(input.map((item, index) => projected(item, index))),
         null,
         expanded,
+        expandedWorkGroups,
       );
     const rows = present(items);
-    expect(rows).toMatchObject([{ type: "run-fold", expanded: false, label: "Worked" }]);
-    const expanded = present(items, new Set([runId]));
+    expect(rows).toMatchObject([
+      {
+        type: "work-toggle",
+        expanded: false,
+        summary: "Thought process",
+        summaryKind: "reasoning",
+      },
+      { type: "run-fold", expanded: false, label: "Worked" },
+    ]);
+    const expanded = present(items, new Set([runId]), new Set([`thought:${runId}`]));
     expect(expanded[0]).toMatchObject({ id: rows[0]?.id, expanded: true });
+    const toolFold = expanded.find((row) => row.type === "run-fold");
+    expect(toolFold).toMatchObject({ id: rows[1]?.id, expanded: true });
     const activities = expanded.flatMap((row) =>
       row.type === "activity-group" ? row.activities : [],
     );
@@ -1948,6 +1963,7 @@ describe("subagent continued by a later turn", () => {
     const settled = present(false);
     expect(settled.map((entry) => entry.id)).toEqual([
       "prompt-1",
+      `work-toggle:thought:${runId}`,
       `run-fold:${runId}`,
       "answer-1",
       "prompt-2",
@@ -2416,15 +2432,23 @@ describe("streamed feed updates", () => {
     ];
     const feed = buildThreadFeed(items);
     const collapsed = deriveThreadFeedPresentation(feed, null, new Set());
-    expect(collapsed.map((row) => row.type)).toEqual(["message", "run-fold", "message"]);
-    const expanded = deriveThreadFeedPresentation(feed, null, new Set([runs[0]]));
+    expect(collapsed.map((row) => row.type)).toEqual([
+      "message",
+      "run-fold",
+      "work-toggle",
+      "message",
+    ]);
+    const expanded = deriveThreadFeedPresentation(
+      feed,
+      null,
+      new Set([runs[0]]),
+      new Set([`thought:${runs[0]}`]),
+    );
     expect(expanded[1]).toMatchObject({ id: collapsed[1]?.id, expanded: true });
     const details = expanded.flatMap((row) =>
       row.type === "activity-group" ? row.activities : [],
     );
-    expect(details.map((detail) => detail.projectedItem.sourceItemId)).toEqual(
-      tools.map((tool) => tool.id),
-    );
+    expect(details).toHaveLength(tools.length);
     expect(details[0]?.detail).toBe("echo work-0");
     expect(details.at(-1)?.getCopyText()).toContain("work-1999");
     expect(new Set(expanded.map(({ id }) => id)).size).toBe(expanded.length);
@@ -2777,7 +2801,13 @@ it.each([
     const working = present([prompt, first, runningGit, thought]);
     expect(working.at(-1)).toMatchObject({ type: "run-fold", currentOperation: "Running git" });
     const streaming = present([prompt, first, git, thought, runningUpdate]);
-    expect(streaming.map((row) => row.type)).toEqual(["message", "message", "run-fold", "message"]);
+    expect(streaming.map((row) => row.type)).toEqual([
+      "message",
+      "message",
+      "run-fold",
+      "work-toggle",
+      "message",
+    ]);
     expect(streaming.at(-1)).toMatchObject({
       message: { text: runningUpdate.text, streaming: true },
     });
@@ -2788,20 +2818,22 @@ it.each([
       "message",
       "message",
       "run-fold",
+      "work-toggle",
       "message",
       "run-fold",
       "message",
     ]);
     expect(reopened[2]).toMatchObject({ activitySummary: { label: "Ran 1 command" } });
-    expect(reopened[3]?.id).toBe(streaming.at(-1)?.id);
-    expect(reopened[4]).toMatchObject({ activitySummary: { label: "Explored 1 file" } });
+    expect(reopened[3]).toMatchObject({ summary: "Thought process", summaryKind: "reasoning" });
+    expect(reopened[4]?.id).toBe(streaming.at(-1)?.id);
+    expect(reopened[5]).toMatchObject({ activitySummary: { label: "Explored 1 file" } });
     const expanded = present(settledItems, true, new Set([runId]));
     expect(expanded.map((row) => row.type)).toEqual([
       "message",
       "message",
       "run-fold",
       "activity-group",
-      "activity-group",
+      "work-toggle",
       "message",
       "run-fold",
       "message",
@@ -2961,4 +2993,54 @@ it("propagates tool failure state onto run-fold activitySummary.hasFailure", () 
     type: "run-fold",
     activitySummary: { hasFailure: true },
   });
+});
+
+it("labels reasoning-only settled blocks as Thought process and ignores blank thoughts", () => {
+  const startedAt = "2026-06-20T00:00:01.000Z";
+  const thoughtAt = "2026-06-20T00:00:02.000Z";
+  const endAt = "2026-06-20T00:00:03.000Z";
+  const thought: OrchestrationV2TurnItem = {
+    ...base("thought-only", thoughtAt, 1),
+    type: "reasoning",
+    text: "Checking the scroll container padding first.",
+    streaming: false,
+  };
+  const blankThought: OrchestrationV2TurnItem = {
+    ...base("blank-thought", thoughtAt, 1),
+    type: "reasoning",
+    text: "   \n  ",
+    streaming: false,
+  };
+  const settledRun = {
+    runId,
+    status: "completed" as const,
+    startedAt,
+    completedAt: endAt,
+  };
+  const thoughtOnly = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(startedAt), 0),
+      projected(thought, 1),
+      projected(assistantMessage(endAt), 2),
+    ]),
+    settledRun,
+    new Set(),
+  );
+  expect(thoughtOnly.map((row) => row.type)).toEqual(["message", "run-fold", "message"]);
+  expect(thoughtOnly[1]).toMatchObject({
+    type: "run-fold",
+    activitySummary: { label: "Thought process", kind: "reasoning", count: 1, hasFailure: false },
+  });
+
+  const blankWithTool = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(startedAt), 0),
+      projected(blankThought, 1),
+      projected(command(thoughtAt), 2),
+      projected(assistantMessage(endAt), 3),
+    ]),
+    settledRun,
+    new Set(),
+  );
+  expect(blankWithTool.map((row) => row.type)).toEqual(["message", "run-fold", "message"]);
 });

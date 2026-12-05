@@ -262,13 +262,13 @@ import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { type ThreadWorkGroupScrollPosition } from "./thread-feed-scroll-position";
 import {
   collapsedWorkLogHeight,
+  LiveActivityDots,
   ShimmeringWorkContent,
   ThreadDisclosureChevron,
   THREAD_DISCLOSURE_TRANSITION_MS,
   ThreadWorkGroupToggle,
   ThreadThinkingRow,
   ThreadWorkLog,
-  WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
 import {
   appendGuestPendingMessages,
@@ -1881,31 +1881,28 @@ function RunFoldWorking({
   const messages = useMessages();
   const duration =
     seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt("{seconds}s", { seconds: 0 });
+  if (pausedLabel !== null) {
+    return (
+      <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
+        {pausedLabel}
+      </Text>
+    );
+  }
   return (
-    <View className="min-w-0 flex-1 flex-row items-center gap-1">
-      {pausedLabel !== null || currentOperation === undefined ? (
-        <Text
-          numberOfLines={1}
-          className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
-        >
-          {pausedLabel ?? gt("Working for {duration}", { duration })}
-        </Text>
-      ) : (
-        <>
-          <ShimmeringWorkContent
-            animate={visible}
-            icon="ellipsis"
-            iconSubtleColor={iconColor}
-            label={currentOperation}
-            showIcon={false}
-            textClassName="font-t3-medium"
-            themeAppearance={themeAppearance}
-          />
-          <Text numberOfLines={1} className="shrink-0 text-xs tabular-nums text-foreground-muted">
-            · {duration}
-          </Text>
-        </>
-      )}
+    <View className="min-w-0 shrink flex-row items-center gap-2">
+      <LiveActivityDots animate={visible} />
+      <ShimmeringWorkContent
+        animate={visible}
+        className="flex-none shrink"
+        icon="ellipsis"
+        iconSubtleColor={iconColor}
+        label={currentOperation ?? gt("Working")}
+        showIcon={false}
+        themeAppearance={themeAppearance}
+      />
+      <Text numberOfLines={1} className="shrink-0 text-sm tabular-nums text-foreground-muted">
+        {duration}
+      </Text>
     </View>
   );
 }
@@ -1968,7 +1965,6 @@ function RunFoldRow({
     return (
       <View className="min-w-0 flex-1">
         <ThreadWorkGroupToggle
-          environmentId={environmentId}
           rowSizing={rowSizing}
           expanded={entry.expanded}
           hiddenCount={entry.activitySummary.count}
@@ -1985,7 +1981,6 @@ function RunFoldRow({
   }
 
   const minHeight = Math.max(TURN_FOLD_HEIGHT - 3.5, rowSizing.estimatedRowHeight);
-  const rowClassName = "min-h-11 min-w-0 flex-1 flex-row items-center gap-2";
   const content =
     entry.workingSince !== undefined && error === null ? (
       <RunFoldWorking
@@ -2001,38 +1996,52 @@ function RunFoldRow({
         key={rowSizing.textSizeKey}
         numberOfLines={1}
         className={cn(
-          "shrink font-t3-medium text-sm tabular-nums",
-          entry.failed ? "text-danger-foreground" : "text-foreground-muted",
+          "shrink text-sm tabular-nums",
+          entry.failed ? "font-t3-medium text-danger-foreground" : "text-foreground-muted",
         )}
       >
         {entry.label}
         {error ? ` · ${error}` : ""}
       </Text>
     );
+  const accessibilityLabel =
+    entry.workingSince !== undefined && error === null
+      ? (pausedLabel ?? entry.currentOperation ?? entry.label)
+      : error
+        ? `${entry.label} · ${error}`
+        : entry.label;
 
   return (
-    <View className="min-w-0 flex-1">
-      <View className={rowClassName} style={{ minHeight }}>
-        <View className="min-w-0 flex-1 flex-row items-center">{content}</View>
-        {entry.canExpand === false ? null : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Activity")}
-            accessibilityState={{ expanded: entry.expanded, busy: loading }}
-            onPress={toggle}
-            hitSlop={4}
-            className="min-h-11 shrink-0 flex-row items-center gap-1.5"
-          >
-            <Text className="font-t3-medium text-sm text-foreground-muted">{gt("Activity")}</Text>
-            <ThreadDisclosureChevron
-              expanded={entry.expanded}
-              collapsedDirection="right"
-              size={15}
-              tintColor={iconColor}
-            />
-          </Pressable>
-        )}
-      </View>
+    <View className="min-w-0 flex-1 px-1">
+      {entry.canExpand === false ? (
+        <View
+          className="max-w-full self-start flex-row items-center gap-1.5 py-0.5"
+          style={{ minHeight }}
+        >
+          {content}
+        </View>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={accessibilityLabel}
+          accessibilityState={{ expanded: entry.expanded, busy: loading }}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            toggle();
+          }}
+          hitSlop={6}
+          className="max-w-full self-start flex-row items-center gap-1.5 py-0.5 active:opacity-70"
+          style={{ minHeight }}
+        >
+          {content}
+          <ThreadDisclosureChevron
+            expanded={entry.expanded}
+            collapsedDirection="right"
+            size={11}
+            tintColor={iconColor}
+          />
+        </Pressable>
+      )}
       {loading ? (
         <View
           accessible={false}
@@ -2146,7 +2155,7 @@ function renderFeedEntry(
 
   if (entry.type === "pending-fold") {
     return (
-      <View className="mb-1 flex-row items-center px-2">
+      <View className="mb-1 flex-row items-center px-1">
         <View
           className="min-h-11 min-w-0 flex-1 flex-row items-center"
           style={{
@@ -2156,7 +2165,7 @@ function renderFeedEntry(
           <Text
             key={props.workRowSizing.textSizeKey}
             numberOfLines={1}
-            className="shrink font-t3-medium text-sm text-foreground-muted"
+            className="shrink text-sm text-foreground-muted"
           >
             {props.activityPauseLabel ?? entry.label}
           </Text>
@@ -2167,7 +2176,7 @@ function renderFeedEntry(
 
   if (entry.type === "run-fold") {
     return (
-      <View className="mb-1 flex-row items-center px-2">
+      <View className="mb-1 flex-row items-center">
         <RunFoldRow
           key={entry.id}
           entry={entry}
@@ -2275,7 +2284,6 @@ function renderFeedEntry(
   if (entry.type === "work-toggle") {
     return (
       <ThreadWorkGroupToggle
-        environmentId={props.environmentId}
         rowSizing={props.workRowSizing}
         expanded={entry.expanded}
         hiddenCount={entry.hiddenCount}
@@ -2283,9 +2291,6 @@ function renderFeedEntry(
         summary={entry.summary}
         summaryKind={entry.summaryKind}
         themeAppearance={props.themeAppearance}
-        toolSurface={entry.toolSurface}
-        toolIcon={entry.toolIcon}
-        summaryToolIcon={entry.summaryToolIcon}
         hasFailure={entry.hasFailure}
         shimmer={entry.shimmer && props.activityPauseLabel === null}
         currentOperation={props.activityPauseLabel === null ? entry.currentOperation : undefined}
@@ -2354,9 +2359,7 @@ function renderFeedEntry(
               ? labels.compacting
               : compactionLabel(label, labels?.title, item, m)
         }
-        icon={
-          item.status === "failed" ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"
-        }
+        icon={item.status === "failed" ? "exclamationmark.circle" : undefined}
         iconColor={iconSubtleColor}
         active={active}
         failed={item.status === "failed"}
@@ -2407,7 +2410,6 @@ function renderFeedEntry(
                 ? m(msg("Compacting context"))
                 : props.m(IDLE_COMPACTING_LABELS[reason])
           }
-          icon="arrow.down.right.and.arrow.up.left"
           iconColor={iconSubtleColor}
           active={active}
         />
@@ -4244,11 +4246,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         }
         return resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
-        return entry.currentOperation && activityPauseLabel === null
-          ? undefined
-          : WORK_GROUP_TOGGLE_HEIGHT;
       case "thinking":
-        return WORK_GROUP_TOGGLE_HEIGHT;
+        return undefined;
       case "activity-group":
         if (entry.activities[0]?.projectedItem.item.type === "subagent") {
           return undefined;

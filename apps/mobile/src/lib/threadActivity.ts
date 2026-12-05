@@ -1808,6 +1808,7 @@ export function deriveThreadFeedPresentation(
 
   const blockByEntry = new Map<string, ActivityBlock>();
   for (const block of blocks) for (const entry of block.entries) blockByEntry.set(entry.id, block);
+  const splitThoughtBlocks = new Set<RunId>();
 
   for (let sourceIndex = 0; sourceIndex < sourceFeed.length; sourceIndex += 1) {
     const entry = sourceFeed[sourceIndex]!;
@@ -1816,7 +1817,10 @@ export function deriveThreadFeedPresentation(
     const block = blockByEntry.get(entry.id);
     if (block && entry.type === "activity-group") {
       const expanded = expandedRunIds.has(block.id);
-      if (entry === block.entries[0]) {
+      const isFirstEntry = entry === block.entries[0];
+      const isLastEntry = entry === block.entries.at(-1);
+      let trailingThoughts: ReadonlyArray<ThreadFeedActivity> | null = null;
+      if (isFirstEntry) {
         const live = block === activeBlock;
         const currentOperation = live ? liveLabel : undefined;
         const activities = block.entries.flatMap((group) => group.activities);
@@ -1826,6 +1830,39 @@ export function deriveThreadFeedPresentation(
         );
         const failed = block === failedBlock;
         const interrupted = !live && !failed && isInterruptedActivityBlock(block, latestRun);
+        const thoughtActivities =
+          !live &&
+          !failed &&
+          !interrupted &&
+          deferredWorkItemIds.length === 0 &&
+          activitySummary !== undefined &&
+          activitySummary.kind !== "reasoning"
+            ? activities.filter(isVisibleThoughtActivity)
+            : [];
+        const splitsThoughts = thoughtActivities.length > 0;
+        if (splitsThoughts) splitThoughtBlocks.add(block.id);
+        const firstVisibleActivity = splitsThoughts
+          ? activities.find(
+              (activity) =>
+                isVisibleThoughtActivity(activity) ||
+                (activity.toolLike && activity.workEntry.itemType !== "reasoning"),
+            )
+          : undefined;
+        const thoughtFirst =
+          splitsThoughts &&
+          firstVisibleActivity !== undefined &&
+          isVisibleThoughtActivity(firstVisibleActivity);
+        if (splitsThoughts && thoughtFirst) {
+          appendBlockThoughtProcess(
+            result,
+            block,
+            thoughtActivities,
+            expandedWorkGroupIds,
+            resolve,
+          );
+        } else if (splitsThoughts) {
+          trailingThoughts = thoughtActivities;
+        }
         const label = failed
           ? resolve(msg("Failed", { $context: "thread status" }))
           : live
@@ -1869,7 +1906,24 @@ export function deriveThreadFeedPresentation(
           result.push(nextRow);
         }
       }
-      if (expanded) appendCompactActivityDetails(result, entry);
+      const excludeReasoning = splitThoughtBlocks.has(block.id);
+      if (expanded) appendCompactActivityDetails(result, entry, excludeReasoning);
+      if (isLastEntry && excludeReasoning) {
+        const thoughts =
+          trailingThoughts ??
+          block.entries.flatMap((group) => group.activities).filter(isVisibleThoughtActivity);
+        const firstVisible = block.entries
+          .flatMap((group) => group.activities)
+          .find(
+            (activity) =>
+              isVisibleThoughtActivity(activity) ||
+              (activity.toolLike && activity.workEntry.itemType !== "reasoning"),
+          );
+        const thoughtFirst = firstVisible !== undefined && isVisibleThoughtActivity(firstVisible);
+        if (!thoughtFirst && thoughts.length > 0) {
+          appendBlockThoughtProcess(result, block, thoughts, expandedWorkGroupIds, resolve);
+        }
+      }
       continue;
     }
     if (
@@ -2104,9 +2158,61 @@ function thinkingRow(
 const compactDetailRows = new WeakMap<ThreadFeedActivity, ThreadFeedActivityGroup>();
 const compactActivityImages = new WeakMap<ThreadFeedActivityGroup, ThreadFeedEntry | null>();
 
-function appendCompactActivityDetails(result: ThreadFeedEntry[], entry: ThreadFeedActivityGroup) {
+function isVisibleThoughtActivity(activity: ThreadFeedActivity): boolean {
+  return (
+    activity.workEntry.itemType === "reasoning" &&
+    !activity.projectedItem.item.deferredWork &&
+    Boolean(activity.detail?.trim())
+  );
+}
+
+function appendBlockThoughtProcess(
+  result: ThreadFeedEntry[],
+  block: ActivityBlock,
+  thoughts: ReadonlyArray<ThreadFeedActivity>,
+  expandedWorkGroupIds: ReadonlySet<string>,
+  resolve: MessageResolver,
+): void {
+  const anchor = thoughts[0];
+  if (!anchor) return;
+  const groupId = `thought:${block.id}`;
+  const expanded = expandedWorkGroupIds.has(groupId);
+  result.push({
+    type: "work-toggle",
+    id: `work-toggle:${groupId}`,
+    createdAt: anchor.createdAt,
+    runId: block.runId,
+    groupId,
+    hiddenCount: thoughts.length,
+    expanded,
+    summary: resolve(msg("Thought process")),
+    summaryKind: "reasoning",
+    hasFailure: false,
+    live: false,
+    shimmer: false,
+  });
+  if (!expanded) return;
+  result.push({
+    type: "activity-group",
+    id: `work-details:${groupId}`,
+    createdAt: anchor.createdAt,
+    runId: block.runId,
+    activities: thoughts.map((activity) => ({
+      ...activity,
+      groupedToolDetail: true,
+    })),
+  });
+}
+
+function appendCompactActivityDetails(
+  result: ThreadFeedEntry[],
+  entry: ThreadFeedActivityGroup,
+  excludeReasoning = false,
+) {
   const activities = entry.activities.filter(
-    (activity) => !activity.projectedItem.item.deferredWork,
+    (activity) =>
+      !activity.projectedItem.item.deferredWork &&
+      (!excludeReasoning || !isVisibleThoughtActivity(activity)),
   );
   if (activities.length === 0) return;
   if (activities.every(({ projectedItem }) => projectedItem.item.type === "subagent")) {
@@ -2469,7 +2575,16 @@ function summarizeActivityBlock(
       activity.workEntry.itemType !== "reasoning" &&
       !activity.projectedItem.item.deferredWork,
   );
-  if (operations.length === 0) return undefined;
+  if (operations.length === 0) {
+    const thoughts = activities.filter(isVisibleThoughtActivity);
+    if (thoughts.length === 0) return undefined;
+    return {
+      label: resolve(msg("Thought process")),
+      kind: "reasoning" as const,
+      count: thoughts.length,
+      hasFailure: false,
+    };
+  }
   const exploration: ThreadFeedActivity[] = [];
   const other: WorkLogPresentationEntry[] = [];
   let ranTests = false;
@@ -2516,7 +2631,7 @@ function appendToolGroupRows(
   const workEntries = activities.map((activity) => activity.workEntry);
   const summary =
     category === "reasoning"
-      ? resolve(msg("Reasoning"))
+      ? resolve(msg("Thought process"))
       : category === "exploration"
         ? explorationSummary(activities, live, resolve)
         : category === "test"
