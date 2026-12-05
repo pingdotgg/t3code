@@ -2549,6 +2549,339 @@ describe("AcpAdapterV2", () => {
   );
 
   it.live(
+    "keeps delivered ACP instructions across adapters for one native session, resending after compaction",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-instruction-reattach");
+        const threadId = ThreadId.make("thread-acp-instruction-reattach");
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-acp-instruction-reattach"),
+          threadId,
+          providerSessionId: "mcp-session-acp-instruction-reattach",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer instruction-reattach-token",
+          browserToolsAvailable: false,
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const policy = () =>
+          ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+          });
+        const now = yield* DateTime.now;
+        let ordinal = 0;
+        // Each attach is a new adapter, as after an app restart or an idle release:
+        // nothing in memory, and the provider thread as its last update left it.
+        const attach = Effect.fnUntraced(function* (environment: Record<string, string> = {}) {
+          const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+          const adapter = yield* makeAcpAdapterV2({
+            instanceId,
+            flavor: {
+              driver: ACP_TEST_DRIVER,
+              capabilities: AcpProviderCapabilitiesV2,
+              supportsCompaction: true,
+              makeRuntime: makeMockRuntime({
+                childProcessSpawner,
+                mockAgentPath,
+                protocolEvents,
+                environment,
+                wrapRuntime: (runtime) => ({
+                  ...runtime,
+                  // Updates sent during the prompt land before it settles.
+                  prompt: (payload, options) =>
+                    runtime.prompt(payload, options).pipe(Effect.tap(() => runtime.drainEvents)),
+                }),
+              }),
+            },
+            selfInvocation,
+          });
+          const runtime = yield* adapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make(
+              `provider-session-acp-instruction-reattach-${ordinal}`,
+            ),
+            modelSelection,
+            runtimePolicy: policy(),
+          });
+          const runTurn = Effect.fnUntraced(function* (
+            providerThread: OrchestrationV2ProviderThread,
+            messageText: string,
+            options?: {
+              readonly agentFeedback?: "auto";
+              readonly nativeThreadHasTurns?: boolean;
+            },
+          ) {
+            yield* runtime.startTurn({
+              ...makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy: policy(),
+                now,
+                ordinal: ++ordinal,
+                messageText,
+              }),
+              nativeThreadHasTurns: options?.nativeThreadHasTurns ?? true,
+              ...(options?.agentFeedback === undefined
+                ? {}
+                : { agentFeedback: options.agentFeedback }),
+            });
+            // The thread as the run persists it: its last update.
+            let persisted = providerThread;
+            yield* runtime.events.pipe(
+              Stream.tap((event) =>
+                Effect.sync(() => {
+                  if (event.type === "provider_thread.updated") persisted = event.providerThread;
+                }),
+              ),
+              Stream.takeUntil((event) => event.type === "turn.terminal"),
+              Stream.runDrain,
+            );
+            while (true) {
+              const event = yield* Queue.take(protocolEvents);
+              if (event.direction === "outgoing" && rawProtocolMethod(event) === "session/prompt") {
+                return {
+                  prompt: rawProtocolPromptTextBlocks(event)
+                    .map((block) => block.text)
+                    .join("\n"),
+                  providerThread: persisted,
+                };
+              }
+            }
+          });
+          return { runTurn, ensureThread: runtime.ensureThread };
+        });
+        const instructionsSent = (turn: { readonly prompt: string }) =>
+          turn.prompt.includes("<t3_code_instructions>");
+        const runtimeNotesSent = (turn: { readonly prompt: string }) =>
+          turn.prompt.includes("<runtime_info>");
+
+        const first = yield* attach();
+        const created = yield* first.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: policy(),
+        });
+        const conversation = (nativeId: string): OrchestrationV2ProviderThread => ({
+          ...created,
+          nativeThreadRef: { driver: ACP_TEST_DRIVER, nativeId, strength: "strong" },
+        });
+        const delivered = yield* first.runTurn(conversation("native-1"), "First request.", {
+          nativeThreadHasTurns: false,
+        });
+        assert.isTrue(instructionsSent(delivered));
+        assert.isTrue(runtimeNotesSent(delivered));
+        let thread = delivered.providerThread;
+
+        // The native conversation still holds them, so a new adapter sends none.
+        const reattached = yield* (yield* attach()).runTurn(thread, "After a restart.");
+        assert.equal(reattached.prompt, "After a restart.");
+        thread = reattached.providerThread;
+
+        // A changed part is resent alone.
+        const withFeedback = yield* (yield* attach()).runTurn(thread, "Go on.", {
+          agentFeedback: "auto",
+        });
+        assert.isFalse(instructionsSent(withFeedback));
+        assert.isTrue(runtimeNotesSent(withFeedback));
+        thread = withFeedback.providerThread;
+
+        // A compaction before the re-attach still owes everything.
+        const compacted = yield* (yield* attach()).runTurn(thread, "/compact");
+        assert.equal(compacted.prompt, "/compact");
+        const resent = yield* (yield* attach()).runTurn(
+          compacted.providerThread,
+          "After compaction.",
+          { agentFeedback: "auto" },
+        );
+        assert.isTrue(instructionsSent(resent));
+        assert.isTrue(runtimeNotesSent(resent));
+        thread = resent.providerThread;
+        assert.equal(
+          (yield* (yield* attach()).runTurn(thread, "Steady.", { agentFeedback: "auto" })).prompt,
+          "Steady.",
+        );
+        // A compaction during a prompt keeps that prompt from being recorded as delivered.
+        const midTurn = yield* (yield* attach({ T3_ACP_COMPACTION_PROMPT_ORDINALS: "1" })).runTurn(
+          thread,
+          "Work until the agent compacts.",
+          { agentFeedback: "auto" },
+        );
+        assert.isTrue(
+          instructionsSent(
+            yield* (yield* attach()).runTurn(
+              midTurn.providerThread,
+              "After a mid-turn compaction.",
+              {
+                agentFeedback: "auto",
+              },
+            ),
+          ),
+        );
+
+        // Without a record, delivery is unknown: send once, then record it.
+        const { acpInstructions: _record, ...unrecorded } = thread.nativeMetadata ?? {};
+        const unknown = yield* (yield* attach()).runTurn(
+          { ...thread, nativeMetadata: unrecorded },
+          "Record missing.",
+          { agentFeedback: "auto" },
+        );
+        assert.isTrue(instructionsSent(unknown));
+        assert.equal(
+          (yield* (yield* attach()).runTurn(unknown.providerThread, "Recorded again.", {
+            agentFeedback: "auto",
+          })).prompt,
+          "Recorded again.",
+        );
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.live("resends ACP instructions after the agent silently summarizes its context", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const instanceId = ProviderInstanceId.make("acp-test-silent-compaction");
+      const threadId = ThreadId.make("thread-acp-silent-compaction");
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-acp-silent-compaction"),
+        threadId,
+        providerSessionId: "mcp-session-acp-silent-compaction",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer silent-compaction-token",
+        browserToolsAvailable: false,
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const now = yield* DateTime.now;
+      let ordinal = 0;
+      // Context sizes the agent reports, one per prompt, in a new adapter.
+      const attach = Effect.fnUntraced(function* (usedTokens: ReadonlyArray<number>) {
+        const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              protocolEvents,
+              environment: { T3_ACP_USAGE_USED_TOKENS: usedTokens.join(",") },
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                prompt: (payload, options) =>
+                  runtime.prompt(payload, options).pipe(Effect.tap(() => runtime.drainEvents)),
+              }),
+            }),
+          },
+          selfInvocation,
+        });
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(
+            `provider-session-acp-silent-compaction-${ordinal}`,
+          ),
+          modelSelection,
+          runtimePolicy,
+        });
+        return {
+          ensureThread: runtime.ensureThread({ threadId, modelSelection, runtimePolicy }),
+          runTurn: Effect.fnUntraced(function* (
+            providerThread: OrchestrationV2ProviderThread,
+            messageText: string,
+          ) {
+            yield* runtime.startTurn({
+              ...makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now,
+                ordinal: ++ordinal,
+                messageText,
+              }),
+              nativeThreadHasTurns: providerThread.contextUsage != null,
+            });
+            let persisted = providerThread;
+            yield* runtime.events.pipe(
+              Stream.tap((event) =>
+                Effect.sync(() => {
+                  if (event.type === "provider_thread.updated") persisted = event.providerThread;
+                }),
+              ),
+              Stream.takeUntil((event) => event.type === "turn.terminal"),
+              Stream.runDrain,
+            );
+            while (true) {
+              const event = yield* Queue.take(protocolEvents);
+              if (event.direction === "outgoing" && rawProtocolMethod(event) === "session/prompt") {
+                const prompt = rawProtocolPromptTextBlocks(event)
+                  .map((block) => block.text)
+                  .join("\n");
+                return { sent: prompt.includes("<t3_code_instructions>"), thread: persisted };
+              }
+            }
+          }),
+        };
+      });
+      const conversation = (
+        created: OrchestrationV2ProviderThread,
+        nativeId: string,
+      ): OrchestrationV2ProviderThread => ({
+        ...created,
+        nativeThreadRef: { driver: ACP_TEST_DRIVER, nativeId, strength: "strong" },
+      });
+
+      // Readings from an agent that summarized its own history without a compaction notice.
+      const silent = yield* attach([511_423, 31_382]);
+      let turn = yield* silent.runTurn(
+        conversation(yield* silent.ensureThread, "native-silent"),
+        "Long work.",
+      );
+      assert.isTrue(turn.sent);
+      turn = yield* silent.runTurn(turn.thread, "Summarized during this prompt.");
+      assert.isFalse(turn.sent);
+      turn = yield* silent.runTurn(turn.thread, "After the summary.");
+      assert.isTrue(turn.sent);
+      assert.isFalse((yield* silent.runTurn(turn.thread, "Steady.")).sent);
+
+      // A drop across a re-attach compares with the reading persisted on the thread.
+      const beforeRestartAdapter = yield* attach([509_335]);
+      const beforeRestart = yield* beforeRestartAdapter.runTurn(
+        conversation(yield* beforeRestartAdapter.ensureThread, "native-silent-restart"),
+        "Long work before a restart.",
+      );
+      assert.equal(beforeRestart.thread.contextUsage?.usedTokens, 509_335);
+      const reattached = yield* attach([49_244]);
+      const summarized = yield* reattached.runTurn(beforeRestart.thread, "Work after the restart.");
+      assert.isFalse(summarized.sent);
+      assert.isTrue((yield* reattached.runTurn(summarized.thread, "After the summary.")).sent);
+
+      // Ordinary swings, and small contexts, are not summaries.
+      const steady = yield* attach([100_000, 50_000, 26_000, 19_000, 6_000]);
+      turn = yield* steady.runTurn(
+        conversation(yield* steady.ensureThread, "native-steady"),
+        "Work.",
+      );
+      for (const text of ["Work on.", "Still working.", "Nearly done.", "Done."]) {
+        turn = yield* steady.runTurn(turn.thread, text);
+        assert.isFalse(turn.sent, text);
+      }
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.live(
     "reinjects ACP instructions after successful native compact, but not failed compact",
     () =>
       Effect.gen(function* () {
