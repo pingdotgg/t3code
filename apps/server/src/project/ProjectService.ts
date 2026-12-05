@@ -397,6 +397,8 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  // Accepted commands whose follow-up write failed; retrying one finishes that write.
+  const unfinishedCommits = new Set<CommandId>();
   const commit = Effect.fn("ProjectService.commit")(function* (
     initial: ProjectCommand,
     // Decides the command from the row as it is under the project's lock; null commits nothing.
@@ -404,9 +406,9 @@ export const make = Effect.gen(function* () {
     refine?: (
       current: ProjectStore.ProjectRow | undefined,
     ) => Effect.Effect<ProjectCommand | null, ProjectServiceError>,
-    // Runs under the same lock only when this call commits, so retries skip it and writes keep
-    // the commit order.
-    onCommitted?: Effect.Effect<void, ProjectOperationError>,
+    // Runs under the same lock with the committed row only when this call commits, or when a
+    // retry follows a run of it that failed, so a retry cannot undo a later Settings edit.
+    onCommitted?: (row: ProjectStore.ProjectRow) => Effect.Effect<void, ProjectOperationError>,
   ) {
     const { projectId } = initial;
     const dispatchError = (cause: unknown) =>
@@ -447,7 +449,15 @@ export const make = Effect.gen(function* () {
           acceptedAt: now,
           event: planned.success,
         });
-        if (committed && onCommitted !== undefined) yield* onCommitted;
+        if (onCommitted !== undefined && (committed || unfinishedCommits.has(command.commandId))) {
+          const row = yield* readRow(projectId);
+          if (Option.isSome(row)) {
+            yield* onCommitted(row.value).pipe(
+              Effect.tapError(() => Effect.sync(() => unfinishedCommits.add(command.commandId))),
+              Effect.tap(() => Effect.sync(() => unfinishedCommits.delete(command.commandId))),
+            );
+          }
+        }
         return { receipt };
       }
       const receipt = yield* eventSink.commitRejectedProjectCommand({
@@ -562,49 +572,55 @@ export const make = Effect.gen(function* () {
   });
 
   // Once project settings are folded, project defaults resolve from Settings only, where the app's editor saves them.
-  const saveProjectSettings = (
-    projectId: ProjectId,
-    input: Pick<
-      ProjectUpdateInput,
-      "scripts" | "defaultModelSelection" | "defaultThreadEnvMode" | "autoPull"
-    >,
-  ) =>
-    input.scripts === undefined &&
-    input.defaultModelSelection === undefined &&
-    input.defaultThreadEnvMode === undefined &&
-    input.autoPull === undefined
-      ? Effect.void
-      : serverSettings.getSettings.pipe(
-          // A patch replaces the project's whole entry, so its other overrides are carried over.
-          Effect.flatMap(({ projectSettingsOverrides }) => {
-            const entry = {
-              ...projectSettingsOverrides[projectId],
-              ...(input.scripts === undefined ? {} : { defaultProjectScripts: input.scripts }),
-              ...(input.defaultModelSelection == null
-                ? {}
-                : { defaultModelSelection: input.defaultModelSelection }),
-              ...(input.defaultThreadEnvMode == null
-                ? {}
-                : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
-              ...(input.autoPull === undefined ? {} : { defaultAutoPull: input.autoPull }),
-            };
-            // A cleared project default inherits the machine's setting again.
-            if (input.defaultModelSelection === null) delete entry.defaultModelSelection;
-            if (input.defaultThreadEnvMode === null) delete entry.defaultThreadEnvMode;
-            return serverSettings.updateSettings({
-              projectSettingsOverrides: { [projectId]: entry },
-            });
-          }),
-          Effect.asVoid,
-          Effect.mapError(
-            (cause) =>
-              new ProjectOperationError({
-                operation: "dispatch-project-command",
-                projectId,
-                cause,
-              }),
-          ),
-        );
+  // Each field the input sets is written as the committed row now holds it.
+  const saveProjectSettings =
+    (
+      projectId: ProjectId,
+      input: Pick<
+        ProjectUpdateInput,
+        "scripts" | "defaultModelSelection" | "defaultThreadEnvMode" | "autoPull"
+      >,
+    ) =>
+    (row: ProjectStore.ProjectRow) => {
+      const scripts = input.scripts === undefined ? undefined : row.scripts;
+      const defaultModelSelection =
+        input.defaultModelSelection === undefined ? undefined : row.defaultModelSelection;
+      const defaultThreadEnvMode =
+        input.defaultThreadEnvMode === undefined ? undefined : row.defaultThreadEnvMode;
+      const autoPull = input.autoPull === undefined ? undefined : row.autoPull;
+      return scripts === undefined &&
+        defaultModelSelection === undefined &&
+        defaultThreadEnvMode === undefined &&
+        autoPull === undefined
+        ? Effect.void
+        : serverSettings.getSettings.pipe(
+            // A patch replaces the project's whole entry, so its other overrides are carried over.
+            Effect.flatMap(({ projectSettingsOverrides }) => {
+              const entry = {
+                ...projectSettingsOverrides[projectId],
+                ...(scripts === undefined ? {} : { defaultProjectScripts: scripts }),
+                ...(defaultModelSelection == null ? {} : { defaultModelSelection }),
+                ...(defaultThreadEnvMode == null ? {} : { defaultThreadEnvMode }),
+                ...(autoPull === undefined ? {} : { defaultAutoPull: autoPull }),
+              };
+              // A cleared project default inherits the machine's setting again.
+              if (defaultModelSelection === null) delete entry.defaultModelSelection;
+              if (defaultThreadEnvMode === null) delete entry.defaultThreadEnvMode;
+              return serverSettings.updateSettings({
+                projectSettingsOverrides: { [projectId]: entry },
+              });
+            }),
+            Effect.asVoid,
+            Effect.mapError(
+              (cause) =>
+                new ProjectOperationError({
+                  operation: "dispatch-project-command",
+                  projectId,
+                  cause,
+                }),
+            ),
+          );
+    };
 
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
