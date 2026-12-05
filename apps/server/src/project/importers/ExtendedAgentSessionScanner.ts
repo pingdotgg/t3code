@@ -57,6 +57,7 @@ export interface ScannedUnifiedThread {
   readonly workspacePath: string;
   readonly normalizedWorkspacePath: string;
   readonly title: string;
+  readonly codexSavedName?: string;
   readonly model: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -387,8 +388,9 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
 
         // A rewound rollout filename can end in the rollout ID instead of the chat ID.
         const sessionId = parsed.thread.sessionId;
+        const codexSavedName = savedCodexNames.get(sessionId);
         const savedName =
-          savedCodexNames.get(sessionId) ??
+          codexSavedName ??
           (source === "codex" && sessionId === fallbackId
             ? savedCodexNames.get(CODEX_ROLLOUT_ID_PATTERN.exec(fallbackId)?.[1] ?? "")
             : undefined);
@@ -398,6 +400,7 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
           workspacePath,
           normalizedWorkspacePath: importPathComparisonKey(workspacePath),
           title: savedName ?? parsed.thread.title,
+          ...(codexSavedName === undefined ? {} : { codexSavedName }),
           model: parsed.thread.model,
           createdAt: normalized.messages[0]?.createdAt ?? parsed.thread.createdAt,
           updatedAt: normalized.messages.at(-1)?.createdAt ?? parsed.thread.updatedAt,

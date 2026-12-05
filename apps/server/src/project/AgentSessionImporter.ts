@@ -41,6 +41,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
+import * as ImportedCodexThreadTitle from "./ImportedCodexThreadTitle.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 const isProjectionStoreThreadNotFoundError = Schema.is(
@@ -204,6 +205,7 @@ const make = Effect.gen(function* () {
   const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const settingsService = yield* ServerSettings.ServerSettingsService;
+  const refreshImportedTitle = yield* ImportedCodexThreadTitle.make;
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
     input: AgentSessionImportInput,
@@ -278,6 +280,20 @@ const make = Effect.gen(function* () {
           `import:${source.providerInstanceId}:${source.providerSessionId}`,
         );
         if (outcome._tag === "AlreadyImported") {
+          if (outcome.codexSavedName !== undefined) {
+            yield* refreshImportedTitle({
+              projectId: input.projectId,
+              threadId,
+              title: outcome.codexSavedName,
+            }).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not update the imported Codex thread name", {
+                  threadId,
+                  cause,
+                }),
+              ),
+            );
+          }
           importedThreadIds.add(threadId);
           return;
         }
@@ -333,6 +349,13 @@ const make = Effect.gen(function* () {
             }
             if (existing.value.thread.historyOrigin !== "v1_import") {
               return yield* new AgentSessionThreadModifiedError({ threadId });
+            }
+            if (outcome.codexSavedName !== undefined) {
+              yield* refreshImportedTitle({
+                projectId: input.projectId,
+                threadId,
+                title: outcome.codexSavedName,
+              });
             }
             // A transcript can change after the import, so record it only when the
             // thread already holds exactly its messages.
