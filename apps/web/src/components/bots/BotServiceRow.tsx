@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type {
+  BotMcpAuthMode,
   BotMcpBotSwitch,
   BotMcpConnection,
   BotMcpConnectionState,
@@ -8,7 +9,7 @@ import type {
   EnvironmentId,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { Trash2Icon } from "lucide-react";
+import { RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -27,6 +28,12 @@ const STATE_BADGES: Readonly<
   needs_sign_in: { label: msg("Needs sign-in"), variant: "warning" },
   sign_in_expired: { label: msg("Sign-in expired"), variant: "warning" },
   unreachable: { label: msg("Unreachable"), variant: "error" },
+};
+
+const AUTH_MODE_LABELS: Readonly<Record<Exclude<BotMcpAuthMode, "none">, string>> = {
+  oauth: msg("OAuth"),
+  bearer: msg("Bearer"),
+  headers: msg("Headers"),
 };
 
 export function BotServiceRow({
@@ -54,10 +61,13 @@ export function BotServiceRow({
     botPlatformEnvironment.connectionsSetBotSwitch.permissionAtom(environmentId),
   );
   const setSwitch = useAtomCommand(botPlatformEnvironment.connectionsSetBotSwitch);
+  const refresh = useAtomCommand(botPlatformEnvironment.connectionsRefresh);
   const signInStart = useAtomCommand(botPlatformEnvironment.signInStart);
   const remove = useAtomCommand(botPlatformEnvironment.connectionsRemove);
   const badge = STATE_BADGES[connection.state];
-  const shownCard = card ?? (canOperate ? liveCard : null);
+  const authMode = connection.authMode ?? "none";
+  const isStaticAuth = authMode === "bearer" || authMode === "headers";
+  const shownCard = card ?? (canOperate && !isStaticAuth ? liveCard : null);
   const enabledFor = (botId: string) =>
     switches.some(
       (entry) => entry.botId === botId && entry.connectionId === connection.id && entry.enabled,
@@ -72,6 +82,12 @@ export function BotServiceRow({
     });
     setBusy(false);
     if (result._tag === "Success") setCard(result.value.card);
+  };
+
+  const refreshConnection = async () => {
+    setBusy(true);
+    await refresh({ environmentId, input: { connectionId: connection.id } });
+    setBusy(false);
   };
 
   const confirmRemove = async () => {
@@ -96,6 +112,11 @@ export function BotServiceRow({
             <Badge variant={badge.variant} size="sm">
               {m(badge.label)}
             </Badge>
+            {authMode !== "none" ? (
+              <Badge variant="outline" size="sm">
+                {m(AUTH_MODE_LABELS[authMode])}
+              </Badge>
+            ) : null}
           </div>
           <span className="truncate font-mono text-xs text-muted-foreground">
             {connection.serverUrl}
@@ -109,7 +130,18 @@ export function BotServiceRow({
             <span className="text-xs text-destructive-foreground">{connection.lastError}</span>
           ) : null}
         </div>
-        {canOperate && connection.state !== "connected" && shownCard === null ? (
+        {canOperate ? (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            disabled={busy}
+            aria-label={gt("Refresh {name}", { name: connection.name })}
+            onClick={() => void refreshConnection()}
+          >
+            <RefreshCwIcon />
+          </Button>
+        ) : null}
+        {canOperate && !isStaticAuth && connection.state !== "connected" && shownCard === null ? (
           <Button size="xs" variant="outline" disabled={busy} onClick={() => void startSignIn()}>
             <T>Sign in</T>
           </Button>

@@ -19,9 +19,10 @@ function AddServiceForm(props: { readonly environmentId: EnvironmentId }) {
   const add = useAtomCommand(botPlatformEnvironment.connectionsAdd, { reportFailure: false });
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
+  const [bearerToken, setBearerToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const draft = botServiceDraft(name, url);
+  const draft = botServiceDraft(name, url, bearerToken);
   const submit = async () => {
     if (draft.kind !== "ready") return;
     setBusy(true);
@@ -31,6 +32,7 @@ function AddServiceForm(props: { readonly environmentId: EnvironmentId }) {
     if (result._tag === "Success") {
       setName("");
       setUrl("");
+      setBearerToken("");
     } else setError(botCommandError(result, m));
   };
   return (
@@ -61,6 +63,20 @@ function AddServiceForm(props: { readonly environmentId: EnvironmentId }) {
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="url"
+          spellCheck={false}
+        />
+        <TextInput
+          accessibilityLabel={gt("Bearer token (optional)")}
+          placeholder={gt("Bearer token (optional)")}
+          value={bearerToken}
+          onChangeText={(next) => {
+            setBearerToken(next);
+            setError(null);
+          }}
+          editable={!busy}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
           spellCheck={false}
         />
         {draft.kind === "insecure" ? (

@@ -29,9 +29,10 @@ function isLoopbackOrTailnetHost(hostname: string): boolean {
 }
 
 /** Shared services use HTTPS on the public internet, or HTTP/HTTPS on loopback and Tailscale Tailnet. */
-export function botServiceDraft(name: string, url: string): BotServiceDraft {
+export function botServiceDraft(name: string, url: string, bearerToken?: string): BotServiceDraft {
   const trimmedName = name.trim();
   const trimmedUrl = url.trim();
+  const trimmedToken = bearerToken?.trim() ?? "";
   const serviceKey = botServiceKey(trimmedName);
   if (trimmedName.length === 0 || trimmedUrl.length === 0 || serviceKey.length === 0) {
     return { kind: "incomplete" };
@@ -48,6 +49,11 @@ export function botServiceDraft(name: string, url: string): BotServiceDraft {
   if (!allowed) return { kind: "insecure" };
   return {
     kind: "ready",
-    input: { serviceKey, name: trimmedName, serverUrl: trimmedUrl },
+    input: {
+      serviceKey,
+      name: trimmedName,
+      serverUrl: trimmedUrl,
+      ...(trimmedToken.length > 0 ? { bearerToken: trimmedToken } : {}),
+    },
   };
 }

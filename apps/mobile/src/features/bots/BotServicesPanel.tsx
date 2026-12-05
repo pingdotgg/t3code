@@ -44,13 +44,26 @@ function ConnectionCard(props: {
   const setSwitch = useAtomCommand(botPlatformEnvironment.connectionsSetBotSwitch, {
     reportFailure: false,
   });
+  const refresh = useAtomCommand(botPlatformEnvironment.connectionsRefresh, {
+    reportFailure: false,
+  });
   const remove = useAtomCommand(botPlatformEnvironment.connectionsRemove, {
     reportFailure: false,
   });
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { connection, environmentId } = props;
+  const isStaticAuth = connection.authMode === "bearer" || connection.authMode === "headers";
   const needsSignIn =
-    connection.state === "needs_sign_in" || connection.state === "sign_in_expired";
+    !isStaticAuth &&
+    (connection.state === "needs_sign_in" || connection.state === "sign_in_expired");
+  const refreshService = async () => {
+    setRefreshing(true);
+    setError(null);
+    const result = await refresh({ environmentId, input: { connectionId: connection.id } });
+    setRefreshing(false);
+    setError(botCommandError(result, m));
+  };
   const toggle = async (botId: BotId, enabled: boolean) => {
     setError(null);
     const result = await setSwitch({
@@ -112,9 +125,28 @@ function ConnectionCard(props: {
           {...(props.threadId === undefined ? {} : { threadId: props.threadId })}
         />
       ) : null}
-      {props.removable ? (
-        <Button label={gt("Remove service")} tone="danger" size="compact" onPress={removeService} />
-      ) : null}
+      <View className="flex-row gap-2">
+        <View className="flex-1">
+          <Button
+            label={gt("Refresh tools")}
+            tone="secondary"
+            size="compact"
+            loading={refreshing}
+            disabled={refreshing}
+            onPress={() => void refreshService()}
+          />
+        </View>
+        {props.removable ? (
+          <View className="flex-1">
+            <Button
+              label={gt("Remove service")}
+              tone="danger"
+              size="compact"
+              onPress={removeService}
+            />
+          </View>
+        ) : null}
+      </View>
       {error === null ? null : (
         <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">
           {error}

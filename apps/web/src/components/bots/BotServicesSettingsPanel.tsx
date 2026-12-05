@@ -10,6 +10,7 @@ import { useSettingsScope } from "../settings/SettingsScopeContext";
 import { SettingsPageContainer, SettingsSection } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
 import { BotServiceRow } from "./BotServiceRow";
 import { useBotList } from "./useBotPlatform";
 
@@ -47,6 +48,23 @@ function parseServiceUrl(value: string): URL | null {
   }
 }
 
+function parseCustomHeaders(raw: string): Record<string, string> | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return {};
+  const headers: Record<string, string> = {};
+  for (const line of trimmed.split(/\r?\n/)) {
+    const clean = line.trim();
+    if (clean.length === 0) continue;
+    const colon = clean.indexOf(":");
+    if (colon <= 0) return null;
+    const key = clean.slice(0, colon).trim();
+    const value = clean.slice(colon + 1).trim();
+    if (key.length === 0 || !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(key)) return null;
+    headers[key] = value;
+  }
+  return headers;
+}
+
 function AddServiceForm({
   environmentId,
   bots,
@@ -57,14 +75,20 @@ function AddServiceForm({
   const gt = useGT();
   const [name, setName] = useState("");
   const [serverUrl, setServerUrl] = useState("");
+  const [bearerToken, setBearerToken] = useState("");
+  const [headersText, setHeadersText] = useState("");
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
   const add = useAtomCommand(botPlatformEnvironment.connectionsAdd);
   const url = parseServiceUrl(serverUrl);
   const trimmedName = name.trim();
-  const canAdd = !busy && trimmedName.length > 0 && url !== null;
+  const trimmedToken = bearerToken.trim();
+  const parsedHeaders = parseCustomHeaders(headersText);
+  const hasHeaders = parsedHeaders !== null && Object.keys(parsedHeaders).length > 0;
+  const canAdd = !busy && trimmedName.length > 0 && url !== null && parsedHeaders !== null;
 
   const submit = async () => {
-    if (!canAdd) return;
+    if (!canAdd || parsedHeaders === null) return;
     setBusy(true);
     const result = await add({
       environmentId,
@@ -73,38 +97,73 @@ function AddServiceForm({
         serverUrl: url.toString(),
         serviceKey: serviceKeyFor(trimmedName, url.toString()),
         enabledBotIds: bots.filter((bot) => bot.isPrimary).map((bot) => bot.id),
+        ...(trimmedToken.length > 0 ? { bearerToken: trimmedToken } : {}),
+        ...(hasHeaders ? { headers: parsedHeaders } : {}),
       },
     });
     setBusy(false);
     if (result._tag !== "Success") return;
     setName("");
     setServerUrl("");
+    setBearerToken("");
+    setHeadersText("");
+    setShowAdvanced(false);
   };
 
   return (
     <form
-      className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:px-4"
+      className="flex flex-col gap-2 px-3 py-3 sm:px-4"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
     >
-      <Input
-        aria-label={gt("Service name")}
-        placeholder={gt("For example, Linear")}
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-      />
-      <Input
-        aria-label={gt("MCP server URL")}
-        placeholder="https://mcp.example.com/mcp"
-        value={serverUrl}
-        onChange={(event) => setServerUrl(event.target.value)}
-        aria-invalid={serverUrl.trim().length > 0 && url === null ? true : undefined}
-      />
-      <Button type="submit" disabled={!canAdd}>
-        <T>Add service</T>
-      </Button>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Input
+          aria-label={gt("Service name")}
+          placeholder={gt("For example, Linear")}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Input
+          aria-label={gt("MCP server URL")}
+          placeholder="https://mcp.example.com/mcp"
+          value={serverUrl}
+          onChange={(event) => setServerUrl(event.target.value)}
+          aria-invalid={serverUrl.trim().length > 0 && url === null ? true : undefined}
+        />
+        <Button type="submit" disabled={!canAdd}>
+          <T>Add service</T>
+        </Button>
+      </div>
+      <div className="flex items-center gap-2">
+        <Input
+          type="password"
+          autoComplete="off"
+          aria-label={gt("Bearer token (optional)")}
+          placeholder={gt("Bearer token (optional, leave empty for OAuth or Tailnet)")}
+          value={bearerToken}
+          onChange={(event) => setBearerToken(event.target.value)}
+        />
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          onClick={() => setShowAdvanced((open) => !open)}
+        >
+          {showAdvanced ? gt("Hide headers") : gt("Custom headers")}
+        </Button>
+      </div>
+      {showAdvanced ? (
+        <Textarea
+          rows={3}
+          aria-label={gt("Custom headers")}
+          placeholder={gt("One header per line, e.g. X-API-Key: secret")}
+          value={headersText}
+          onChange={(event) => setHeadersText(event.target.value)}
+          aria-invalid={parsedHeaders === null ? true : undefined}
+        />
+      ) : null}
     </form>
   );
 }
