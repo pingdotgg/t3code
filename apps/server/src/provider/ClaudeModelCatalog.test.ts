@@ -610,4 +610,54 @@ describe("Claude model catalog", () => {
       "Max (capped to Medium)",
     );
   });
+
+  it("exposes an Ultracode toggle for bundled Claude Mythos models", () => {
+    for (const slug of ["claude-mythos-5-1", "claude-mythos-5-2"]) {
+      assert.deepStrictEqual(
+        getClaudeCatalogModelCapabilities(
+          BUNDLED_CLAUDE_MODEL_CATALOG,
+          slug,
+        ).optionDescriptors?.map((descriptor) =>
+          descriptor.type === "select"
+            ? `${descriptor.id}:${descriptor.options.map((option) => option.id).join(",")}`
+            : `${descriptor.id}:${descriptor.type}`,
+        ),
+        ["effort:low,medium,high,xhigh,max", "ultracode:boolean"],
+      );
+      assert.strictEqual(
+        resolveClaudeCatalogEffort(BUNDLED_CLAUDE_MODEL_CATALOG, slug, undefined),
+        "medium",
+      );
+      // Released servers still read Ultracode as an effort level and send the mapped value.
+      assert.strictEqual(
+        normalizeClaudeCatalogEffort(BUNDLED_CLAUDE_MODEL_CATALOG, "ultracode", slug),
+        "xhigh",
+      );
+    }
+
+    // A Claude Code report must not replace the catalog entry with an effort-only model.
+    assert.deepStrictEqual(
+      claudeReportedModels(
+        BUNDLED_CLAUDE_MODEL_CATALOG,
+        [],
+        [
+          {
+            value: "claude-mythos-5-2",
+            displayName: "Claude Mythos 5.2",
+            description: "",
+            supportsEffort: true,
+            supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+          },
+          {
+            value: "claude-mythos-5-1",
+            displayName: "Claude Mythos 5.1",
+            description: "",
+            supportsEffort: true,
+            supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+          },
+        ],
+      ),
+      { models: [], hasNonCatalogModels: false },
+    );
+  });
 });
