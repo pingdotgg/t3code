@@ -1490,3 +1490,28 @@ describe("ChatMarkdown copy of line breaks", () => {
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe("first line\nsecond line");
   });
 });
+
+describe("ChatMarkdown external links", () => {
+  it("adds slash break points to formatted external links rendered through ChatMarkdown", async () => {
+    setup();
+    await using screen = await renderText(
+      "[https://example.com/team/docs **details**](https://example.com/team/docs)\n\n[https://example.com/**team**/docs](https://example.com/team/docs)",
+    );
+    const [leadingAnchor, splitAnchor] = Array.from(screen.container.querySelectorAll("a"));
+    expect(
+      Array.from(leadingAnchor!.querySelectorAll("wbr")).map(
+        (node) => node.previousSibling?.textContent,
+      ),
+    ).toEqual(["example.com/", "team/"]);
+    expect(leadingAnchor!.querySelector("strong")?.textContent).toBe("details");
+    expect(leadingAnchor!.textContent).toBe("https://example.com/team/docs details");
+
+    expect(
+      Array.from(splitAnchor!.querySelectorAll("wbr")).map(
+        (node) => node.previousSibling?.textContent,
+      ),
+    ).toEqual(["example.com/", "/"]);
+    expect(splitAnchor!.querySelector("strong")?.textContent).toBe("team");
+    expect(splitAnchor!.textContent).toBe("https://example.com/team/docs");
+  });
+});
