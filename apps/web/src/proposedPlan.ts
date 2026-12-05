@@ -12,7 +12,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
 ): string {
   const maxLines = options?.maxLines ?? 8;
   const { markdown, separatorLine } = displayedPlanMarkdown(planMarkdown);
-  const lines = markdown.trimEnd().split(/\r?\n/);
+  const lines = markdown.split(/\r?\n/);
   const previewLines: string[] = [];
   let visibleLineCount = 0;
   let hasMoreContent = false;

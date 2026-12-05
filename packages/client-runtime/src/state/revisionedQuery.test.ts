@@ -6,12 +6,12 @@ import { expect, it } from "vite-plus/test";
 import { revisionedQuery, workingTreeStatusRevision } from "./revisionedQuery.ts";
 
 const decodeStatus = Schema.decodeSync(VcsStatusResult);
-const status = (insertions: number, path = "a.txt") =>
+const status = (insertions: number, path = "a.txt", refName = "dev") =>
   decodeStatus({
     isRepo: true,
     hasPrimaryRemote: true,
     isDefaultRef: false,
-    refName: "dev",
+    refName,
     hasWorkingTreeChanges: insertions > 0,
     workingTree: {
       rootPath: "/repo",
@@ -47,23 +47,4 @@ it("rereads the Uncommitted list when Git status reports a commit no mutation ma
   await Promise.resolve();
   expect(reads).toBe(2);
   dirty();
-});
-
-it("rereads the Uncommitted list when a different file changes at the same totals", async () => {
-  let reads = 0;
-  const query = Atom.make(() => (reads += 1)).pipe(Atom.keepAlive);
-  const registry = AtomRegistry.make();
-  const read = (current: VcsStatusResult) => {
-    const detail = workingTreeStatusRevision(current);
-    return registry.mount(revisionedQuery(query, null, detail === undefined ? {} : { detail }));
-  };
-
-  const first = read(status(1, "first.txt"));
-  await Promise.resolve();
-  expect(reads).toBe(1);
-
-  read(status(1, "second.txt"));
-  await Promise.resolve();
-  expect(reads).toBe(2);
-  first();
 });

@@ -24,6 +24,11 @@ import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { assetImageCacheKey } from "../../lib/assetImageSource";
 import { filePreviewSourceIdentifier } from "../../lib/filePreviewGallery";
 import {
+  decodeDataUriComponent,
+  INLINE_SVG_DATA_URL,
+  SVG_BASE64_MARKER,
+} from "../../lib/svgDataUrl";
+import {
   MARKDOWN_IMAGE_MAX_WIDTH,
   type MarkdownImageDisplaySize,
   resolveMarkdownImageDisplaySize,
@@ -40,11 +45,10 @@ class SvgLoadError extends Schema.TaggedError<SvgLoadError>()("SvgLoadError", {
 }) {}
 
 async function readSvgXml(uri: string, signal: AbortSignal): Promise<string> {
-  if (uri.startsWith("data:image/svg+xml")) {
+  if (INLINE_SVG_DATA_URL.test(uri)) {
     const comma = uri.indexOf(",");
-    if (comma < 0) throw new Error("SVG data URI has no content");
     const content = uri.slice(comma + 1);
-    if (!/;base64[\t\n\f\r ]*$/i.test(uri.slice(0, comma))) return decodeURIComponent(content);
+    if (!SVG_BASE64_MARKER.test(uri.slice(0, comma))) return decodeDataUriComponent(content);
     const base64 = decodeURIComponent(content.split("#", 1)[0]!);
     return new TextDecoder().decode(
       Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)),
@@ -151,9 +155,9 @@ export function ThreadMarkdownImageView(props: {
         <MediaActionsMenu media={mediaActions}>
           <Pressable
             accessibilityRole="imagebutton"
-            accessibilityLabel={props.alt ?? gt("Markdown image")}
+            accessibilityLabel={props.alt ?? gt`Markdown image`}
             accessibilityHint={
-              mediaActions.actions.length > 0 ? gt("Touch and hold for media actions") : undefined
+              mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
             }
             className="items-center justify-center rounded-[10px] bg-md-code-bg"
             style={frameStyle}
@@ -161,8 +165,8 @@ export function ThreadMarkdownImageView(props: {
             {failed ? (
               <Text className="px-3 text-center text-xs text-foreground-muted">
                 {props.unavailableDetail
-                  ? gt("Image unavailable. {detail}", { detail: props.unavailableDetail })
-                  : gt("Image unavailable")}
+                  ? gt`Image unavailable. ${{ detail: props.unavailableDetail }}`
+                  : gt`Image unavailable`}
               </Text>
             ) : (
               <AppActivityIndicator />
@@ -175,16 +179,16 @@ export function ThreadMarkdownImageView(props: {
             <ZoomableImagePressable
               key={props.sourceKey}
               accessibilityRole="imagebutton"
-              accessibilityLabel={props.alt ?? gt("Markdown image")}
+              accessibilityLabel={props.alt ?? gt`Markdown image`}
               accessibilityHint={
-                mediaActions.actions.length > 0 ? gt("Touch and hold for media actions") : undefined
+                mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
               }
               onPress={() =>
                 props.onPressPreview(
                   withGallery({
                     kind: "image",
                     uri: props.uri!,
-                    name: props.actionsSource?.name ?? props.alt ?? gt("Image"),
+                    name: props.actionsSource?.name ?? props.alt ?? gt`Image`,
                     sourceIdentifier,
                     actionsSource: props.actionsSource,
                   }),
@@ -322,7 +326,7 @@ export function ThreadMarkdownImage(props: {
       unavailable={assetUrl._tag === "Failure"}
       unavailableDetail={
         assetUrl._tag === "Failure" && assetUrl.reason === "missing-file-access"
-          ? gt("This connection cannot read host files. Pair again with a new link to view it.")
+          ? gt`This connection cannot read host files. Pair again with a new link to view it.`
           : undefined
       }
       knownSize={assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined}
