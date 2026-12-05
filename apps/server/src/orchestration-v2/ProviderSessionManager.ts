@@ -1879,8 +1879,15 @@ export const layerWithOptions = (
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
+          const keepsSessionAlive =
+            probedRuntime.keepsIdleSessionAlive === undefined
+              ? false
+              : yield* probedRuntime.keepsIdleSessionAlive.pipe(
+                  Effect.catchCause(() => Effect.succeed(false)),
+                );
           const hasPendingWork =
             hasPendingRuntimeWork ||
+            keepsSessionAlive ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
