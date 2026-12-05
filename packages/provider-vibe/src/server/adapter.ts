@@ -1209,15 +1209,16 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       const items = yield* readAllPages((cursor) =>
         connection.client.sessionHistoryList({ sessionId: nativeSessionId, limit: 500, cursor }),
       ).pipe(
-        Effect.timeout("30 seconds"),
-        Effect.catchTag("TimeoutError", () =>
-          Effect.fail(
-            new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: VIBE_PROVIDER,
-              detail: "Timed out reading Vibe session history.",
-            }),
-          ),
-        ),
+        Effect.timeoutOrElse({
+          duration: "30 seconds",
+          orElse: () =>
+            Effect.fail(
+              new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: VIBE_PROVIDER,
+                detail: "Timed out reading Vibe session history.",
+              }),
+            ),
+        }),
       );
       return items.flatMap((item) => {
         const entry = asRecord(item);
