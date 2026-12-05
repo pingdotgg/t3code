@@ -1,5 +1,8 @@
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import {
+  knownProviderFailureMessage,
+  makeProviderFailure,
+} from "@t3tools/provider-core/server/failure";
 import {
   makeProviderTextDeltaCoalescer,
   type ProviderTextDeltaUpdate,
@@ -1515,7 +1518,12 @@ describe("CodexAdapterV2 session initialize", () => {
       yield* TestClock.adjust("30 seconds");
 
       // The session manager discards a session whose open fails.
-      assert.instanceOf(yield* Fiber.join(opened), ProviderAdapter.ProviderAdapterOpenSessionError);
+      const failure = yield* Fiber.join(opened);
+      assert.instanceOf(failure, ProviderAdapter.ProviderAdapterOpenSessionError);
+      assert.equal(
+        knownProviderFailureMessage(failure),
+        "Codex app-server did not answer initialize within 30 seconds.",
+      );
     }).pipe(
       Effect.scoped,
       Effect.provide(

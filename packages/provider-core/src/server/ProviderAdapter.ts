@@ -278,6 +278,8 @@ export class ProviderAdapterOpenSessionError extends Schema.TaggedError<Provider
   }
 }
 
+export const isProviderAdapterOpenSessionError = Schema.is(ProviderAdapterOpenSessionError);
+
 export class ProviderAdapterCloseSessionError extends Schema.TaggedError<ProviderAdapterCloseSessionError>()(
   "ProviderAdapterCloseSessionError",
   {

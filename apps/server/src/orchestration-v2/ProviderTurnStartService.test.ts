@@ -3905,7 +3905,8 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
         status: "failed",
         failure: {
           class: "provider_error",
-          message: "Failed to open antigravity provider session new-provider-session.",
+          message:
+            "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
         },
       },
     ]);
