@@ -1,5 +1,6 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { getCloneDirectoryName } from "@t3tools/client-runtime/operations/projects";
+import { resolveHandoffProjectSelection } from "@t3tools/client-runtime/state/peerLinks";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -36,25 +37,16 @@ export function useHandoffProject(
   const mayClone = useEnvironmentScope(targetId ?? null, AuthSourceControlWriteScope);
   const mayCreate = useEnvironmentScope(targetId ?? null, AuthOrchestrationOperateScope);
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-  const synced = needsProject
-    ? projects.filter((project) => project.environmentId === targetId)
-    : [];
-  const candidates =
-    needsProject && projectChoices
-      ? [
-          ...projectChoices,
-          ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
-        ]
-      : synced;
-  const key = source?.repositoryIdentity?.canonicalKey;
-  const matches =
-    key && !projectChoices
-      ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
-      : [];
-  const project =
-    candidates.find(
-      (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,
-    ) ?? (matches.length === 1 ? matches[0] : undefined);
+
+  const { candidates, selected } = resolveHandoffProjectSelection({
+    targetId,
+    needsProject,
+    projects,
+    source,
+    ...(projectChoices === undefined ? {} : { projectChoices }),
+    ...(picked === undefined ? {} : { picked }),
+  });
+
   const remoteUrl = withoutRemoteUrlCredentials(
     source?.repositoryIdentity?.origin?.remoteUrl ??
       source?.repositoryIdentity?.locator.remoteUrl ??
@@ -62,9 +54,9 @@ export function useHandoffProject(
   );
 
   return {
-    projectId: project?.id,
+    projectId: selected?.id,
     clone:
-      needsProject && project === undefined && targetId && mayClone && mayCreate && remoteUrl
+      needsProject && selected === undefined && targetId && mayClone && mayCreate && remoteUrl
         ? () =>
             navigation.dispatch(
               StackActions.push("AddProjectDestination", {
@@ -82,9 +74,9 @@ export function useHandoffProject(
           {candidates.map((candidate, index) => (
             <ListChoiceRow
               key={candidate.id}
-              label={candidate.title}
-              description={candidate.workspaceRoot}
-              selected={project?.id === candidate.id}
+              label={candidate.isScratch ? gt`No project` : candidate.title}
+              {...(candidate.showPath ? { description: candidate.workspaceRoot } : {})}
+              selected={selected?.id === candidate.id}
               separated={index > 0}
               disabled={disabled}
               onPress={() => {

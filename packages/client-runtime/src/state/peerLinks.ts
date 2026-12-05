@@ -5,6 +5,8 @@ import {
   type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
   type PeerLinkThreadInput,
+  type ProjectId,
+  type ThreadHandoffProjectChoice,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -258,6 +260,120 @@ export const defaultHandoffTarget = <
     (movable.length === 1 ? movable[0] : undefined)
   );
 };
+
+export interface HandoffProjectLike {
+  readonly id: ProjectId;
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly archivedAt?: string | null | undefined;
+  readonly pinnedAt?: string | null | undefined;
+  readonly isScratch?: boolean | undefined;
+  readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+}
+
+export interface HandoffProjectCandidate<TProject extends HandoffProjectLike = HandoffProjectLike> {
+  readonly id: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly project: TProject | null;
+  readonly isScratch: boolean;
+  readonly isChoice: boolean;
+  readonly showPath: boolean;
+}
+
+export function resolveHandoffProjectSelection<TProject extends HandoffProjectLike>(input: {
+  readonly targetId: EnvironmentId | undefined;
+  readonly needsProject: boolean;
+  readonly projects: ReadonlyArray<TProject>;
+  readonly source: Pick<HandoffProjectLike, "isScratch" | "repositoryIdentity"> | null;
+  readonly projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>;
+  readonly picked?: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId };
+}): {
+  readonly candidates: ReadonlyArray<HandoffProjectCandidate<TProject>>;
+  readonly selected: HandoffProjectCandidate<TProject> | undefined;
+} {
+  if (!input.needsProject || input.targetId === undefined) {
+    return { candidates: [], selected: undefined };
+  }
+  const synced = input.projects.filter((project) => project.environmentId === input.targetId);
+  const syncedById = new Map(synced.map((project) => [project.id, project] as const));
+  const choiceIds = new Set<ProjectId>();
+  const choiceNonScratch: Array<Omit<HandoffProjectCandidate<TProject>, "showPath">> = [];
+  const scratchItems: Array<Omit<HandoffProjectCandidate<TProject>, "showPath">> = [];
+
+  for (const choice of input.projectChoices ?? []) {
+    if (choiceIds.has(choice.id)) continue;
+    choiceIds.add(choice.id);
+    const project = syncedById.get(choice.id) ?? null;
+    const item = {
+      id: choice.id,
+      title: project?.title ?? choice.title,
+      workspaceRoot: project?.workspaceRoot ?? choice.workspaceRoot,
+      project,
+      isScratch: project?.isScratch === true,
+      isChoice: true,
+    };
+    if (item.isScratch) scratchItems.push(item);
+    else choiceNonScratch.push(item);
+  }
+
+  const otherPinned: Array<Omit<HandoffProjectCandidate<TProject>, "showPath">> = [];
+  const otherRegular: Array<Omit<HandoffProjectCandidate<TProject>, "showPath">> = [];
+  for (const project of synced) {
+    if (choiceIds.has(project.id) || project.archivedAt != null) continue;
+    const item = {
+      id: project.id,
+      title: project.title,
+      workspaceRoot: project.workspaceRoot,
+      project,
+      isScratch: project.isScratch === true,
+      isChoice: false,
+    };
+    if (item.isScratch) scratchItems.push(item);
+    else if (project.pinnedAt != null) otherPinned.push(item);
+    else otherRegular.push(item);
+  }
+
+  const ordered =
+    input.source?.isScratch === true
+      ? [...scratchItems, ...choiceNonScratch, ...otherPinned, ...otherRegular]
+      : [...choiceNonScratch, ...otherPinned, ...otherRegular, ...scratchItems];
+
+  const titleCounts = new Map<string, number>();
+  for (const candidate of ordered) {
+    if (candidate.isScratch) continue;
+    titleCounts.set(candidate.title, (titleCounts.get(candidate.title) ?? 0) + 1);
+  }
+
+  const candidates = ordered.map((candidate) => ({
+    ...candidate,
+    showPath:
+      !candidate.isScratch && (candidate.isChoice || (titleCounts.get(candidate.title) ?? 0) > 1),
+  }));
+
+  const pickedCandidate = candidates.find(
+    (candidate) =>
+      input.picked !== undefined &&
+      input.picked.environmentId === input.targetId &&
+      input.picked.projectId === candidate.id,
+  );
+  const sourceKey = input.source?.repositoryIdentity?.canonicalKey;
+  const repoMatches =
+    sourceKey && (input.projectChoices?.length ?? 0) === 0
+      ? candidates.filter(
+          (candidate) => candidate.project?.repositoryIdentity?.canonicalKey === sourceKey,
+        )
+      : [];
+  const selected =
+    pickedCandidate ??
+    (repoMatches.length === 1 ? repoMatches[0] : undefined) ??
+    (input.source?.isScratch === true
+      ? candidates.find((candidate) => candidate.isScratch)
+      : undefined);
+
+  return { candidates, selected };
+}
 
 /** The copy left behind takes no messages once the move is under way. */
 export const threadHandoffClosesComposer = (

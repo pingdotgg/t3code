@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   PeerLinkThreadReadError,
+  ProjectId,
   WS_METHODS,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadStreamItem,
@@ -30,7 +31,12 @@ import type { LinkedThreadView } from "../linkedThread.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  linkThroughRoutes,
+  resolveHandoffProjectSelection,
+  type HandoffProjectLike,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -266,4 +272,131 @@ describe("refreshNamesLacking", () => {
       ).toEqual([id("known"), id("new")]);
     }).pipe(Effect.scoped),
   );
+});
+
+describe("resolveHandoffProjectSelection", () => {
+  const target = id("box");
+  const project = (
+    name: string,
+    overrides: Partial<HandoffProjectLike> = {},
+  ): HandoffProjectLike => ({
+    id: ProjectId.make(`project:${name}`),
+    environmentId: target,
+    title: name,
+    workspaceRoot: `/workspace/${name}`,
+    archivedAt: null,
+    pinnedAt: null,
+    isScratch: false,
+    repositoryIdentity: null,
+    ...overrides,
+  });
+
+  it("orders server choices, pinned, regular, and scratch, filters archived, and disambiguates paths", () => {
+    const syncedChoice = project("t3code", {
+      id: ProjectId.make("choice-synced"),
+      workspaceRoot: "/workspace/repos/t3code",
+    });
+    const archivedChoice = project("t3code-old", {
+      id: ProjectId.make("choice-archived"),
+      workspaceRoot: "/workspace/old/t3code",
+      archivedAt: "2026-11-01T00:00:00.000Z",
+    });
+    const archivedOther = project("archived", {
+      archivedAt: "2026-11-01T00:00:00.000Z",
+    });
+    const scratch = project("No project", {
+      id: ProjectId.make("scratch"),
+      workspaceRoot: "/home/user/.t3/scratch",
+      isScratch: true,
+    });
+    const pinned = project("blitzdiff", { pinnedAt: "2026-11-02T00:00:00.000Z" });
+    const dupA = project("app-a", { title: "app", workspaceRoot: "/workspace/a/app" });
+    const dupB = project("app-b", { title: "app", workspaceRoot: "/workspace/b/app" });
+    const regular = project("dsci311");
+
+    const { candidates, selected } = resolveHandoffProjectSelection({
+      targetId: target,
+      needsProject: true,
+      projects: [scratch, regular, archivedOther, dupA, pinned, syncedChoice, archivedChoice, dupB],
+      source: { isScratch: false, repositoryIdentity: null },
+      projectChoices: [
+        {
+          id: ProjectId.make("choice-unsynced"),
+          title: "t3code",
+          workspaceRoot: "/workspace/worktrees/t3code",
+        },
+        {
+          id: syncedChoice.id,
+          title: syncedChoice.title,
+          workspaceRoot: syncedChoice.workspaceRoot,
+        },
+        {
+          id: archivedChoice.id,
+          title: archivedChoice.title,
+          workspaceRoot: archivedChoice.workspaceRoot,
+        },
+      ],
+    });
+
+    expect(selected).toBeUndefined();
+    expect(candidates.map((candidate) => [candidate.id, candidate.showPath])).toEqual([
+      [ProjectId.make("choice-unsynced"), true],
+      [syncedChoice.id, true],
+      [archivedChoice.id, true],
+      [pinned.id, false],
+      [regular.id, false],
+      [dupA.id, true],
+      [dupB.id, true],
+      [scratch.id, false],
+    ]);
+  });
+
+  it("places and preselects scratch first when moving a scratch thread", () => {
+    const regular = project("dsci311");
+    const scratch = project("Scratch", {
+      id: ProjectId.make("scratch"),
+      workspaceRoot: "/home/user/.t3/scratch",
+      isScratch: true,
+    });
+
+    const { candidates, selected } = resolveHandoffProjectSelection({
+      targetId: target,
+      needsProject: true,
+      projects: [regular, scratch],
+      source: { isScratch: true, repositoryIdentity: null },
+    });
+
+    expect(candidates.map((candidate) => candidate.id)).toEqual([scratch.id, regular.id]);
+    expect(selected?.id).toBe(scratch.id);
+  });
+
+  it("auto-selects a unique repo match when projectChoices is absent and respects explicit picks", () => {
+    const match = project("t3code", {
+      repositoryIdentity: { canonicalKey: "github.com/pingdotgg/t3code" },
+    });
+    const otherProject = project("other");
+
+    const autoSelected = resolveHandoffProjectSelection({
+      targetId: target,
+      needsProject: true,
+      projects: [otherProject, match],
+      source: {
+        isScratch: false,
+        repositoryIdentity: { canonicalKey: "github.com/pingdotgg/t3code" },
+      },
+    });
+    expect(autoSelected.selected?.id).toBe(match.id);
+
+    const explicitPick = resolveHandoffProjectSelection({
+      targetId: target,
+      needsProject: true,
+      projects: [otherProject, match],
+      source: {
+        isScratch: false,
+        repositoryIdentity: { canonicalKey: "github.com/pingdotgg/t3code" },
+      },
+      picked: { environmentId: target, projectId: otherProject.id },
+    });
+    expect(explicitPick.selected?.id).toBe(otherProject.id);
+  });
 });
