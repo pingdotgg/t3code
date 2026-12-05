@@ -11089,6 +11089,11 @@
   "4c70e3e7b3e6c493": "Segredos",
   "79b768229c9ef672": "Manutenção",
   "54b188d65247e42f": "Labs",
+  "4c407be0b218ac5e": "Detectar minhas publicações nos meus repositórios",
+  "098bdbe23184d2a1": "Inclui publicações da conta do GitHub que monitora o PR quando ela é proprietária direta do repositório de destino.",
+  "eec2d25b83d205e4": "Detectar minhas publicações em todos os repositórios",
+  "02fd31185f5f02a6": "Inclui publicações da conta do GitHub em todos os PRs monitorados, independentemente do proprietário do repositório.",
+  "bc23d5fbad5766e7": "beta monitoramento PR GitHub comentários revisões",
   "f41ea186c275b56e": "Sobre",
   "af4b7734da1d5ce7": "Voz",
   "4ec62c39ca3192bf": "Versões e issues",
@@ -13136,10 +13141,5 @@
   "63c9c5d51a923eee": "Todas as conversas",
   "a7133a04c11b724c": "Todas as conversas em {project}",
   "8e96e844c031d3e0": "Plugin",
-  "4532ebb7ce1d3257": "Nenhuma menção correspondente.",
-  "4c407be0b218ac5e": "Detectar minhas publicações nos meus repositórios",
-  "098bdbe23184d2a1": "Inclui publicações da conta do GitHub que monitora o PR quando ela é proprietária direta do repositório de destino.",
-  "eec2d25b83d205e4": "Detectar minhas publicações em todos os repositórios",
-  "02fd31185f5f02a6": "Inclui publicações da conta do GitHub em todos os PRs monitorados, independentemente do proprietário do repositório.",
-  "bc23d5fbad5766e7": "beta monitoramento PR GitHub comentários revisões"
+  "4532ebb7ce1d3257": "Nenhuma menção correspondente."
 }

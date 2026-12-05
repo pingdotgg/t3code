@@ -3062,6 +3062,10 @@
   "ab8a2dbe399792fc": "Feedback umsetzen",
   "fa9012d7acfe1205": "Konflikte auflösen",
   "6e45b380d5850b5c": "{term, select, mr {MR beobachten} cr {Änderungsanfrage beobachten} other {PR beobachten}}",
+  "4c407be0b218ac5e": "Eigene Beiträge in meinen Repositorys erkennen",
+  "098bdbe23184d2a1": "Beiträge des überwachenden GitHub-Kontos berücksichtigen, wenn ihm das Ziel-Repository des PRs direkt gehört.",
+  "eec2d25b83d205e4": "Eigene Beiträge in allen Repositorys erkennen",
+  "02fd31185f5f02a6": "Beiträge des überwachenden GitHub-Kontos in allen überwachten GitHub-PRs berücksichtigen, unabhängig davon, wem das Repository gehört.",
   "77c61ac22770f619": "Video",
   "4276743ee60a3c62": "{count, plural, one {{count} Kommentar} other {{count} Kommentare}}",
   "a5b611e6548652c1": "Alte Zeile {line}",
@@ -5540,9 +5544,5 @@
   "5b2b9f7296cddea8": "Blöcke",
   "980ced59ef134a1a": "Keine Agentenarbeit an diesem Tag.",
   "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}",
-  "8e96e844c031d3e0": "Plug-in",
-  "4c407be0b218ac5e": "Eigene Beiträge in meinen Repositorys erkennen",
-  "098bdbe23184d2a1": "Beiträge des überwachenden GitHub-Kontos berücksichtigen, wenn ihm das Ziel-Repository des PRs direkt gehört.",
-  "eec2d25b83d205e4": "Eigene Beiträge in allen Repositorys erkennen",
-  "02fd31185f5f02a6": "Beiträge des überwachenden GitHub-Kontos in allen überwachten GitHub-PRs berücksichtigen, unabhängig davon, wem das Repository gehört."
+  "8e96e844c031d3e0": "Plug-in"
 }

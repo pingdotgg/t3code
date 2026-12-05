@@ -11087,6 +11087,11 @@
   "4c70e3e7b3e6c493": "Secretos",
   "79b768229c9ef672": "Mantenimiento",
   "54b188d65247e42f": "Experimentos",
+  "4c407be0b218ac5e": "Detectar mis publicaciones en mis repositorios",
+  "098bdbe23184d2a1": "Incluye las publicaciones de la cuenta de GitHub que supervisa la PR si es propietaria directa del repositorio de destino.",
+  "eec2d25b83d205e4": "Detectar mis publicaciones en todos los repositorios",
+  "02fd31185f5f02a6": "Incluye las publicaciones de la cuenta de GitHub en todas las PR supervisadas, sea quien sea el propietario del repositorio.",
+  "bc23d5fbad5766e7": "beta seguimiento PR GitHub comentarios revisiones",
   "f41ea186c275b56e": "Acerca de",
   "af4b7734da1d5ce7": "Voz",
   "4ec62c39ca3192bf": "Versiones e issues",
@@ -13131,10 +13136,5 @@
   "63c9c5d51a923eee": "Todas las conversaciones",
   "a7133a04c11b724c": "Todas las conversaciones de {project}",
   "8e96e844c031d3e0": "Complemento",
-  "4532ebb7ce1d3257": "No hay menciones coincidentes.",
-  "4c407be0b218ac5e": "Detectar mis publicaciones en mis repositorios",
-  "098bdbe23184d2a1": "Incluye las publicaciones de la cuenta de GitHub que supervisa la PR si es propietaria directa del repositorio de destino.",
-  "eec2d25b83d205e4": "Detectar mis publicaciones en todos los repositorios",
-  "02fd31185f5f02a6": "Incluye las publicaciones de la cuenta de GitHub en todas las PR supervisadas, sea quien sea el propietario del repositorio.",
-  "bc23d5fbad5766e7": "beta seguimiento PR GitHub comentarios revisiones"
+  "4532ebb7ce1d3257": "No hay menciones coincidentes."
 }

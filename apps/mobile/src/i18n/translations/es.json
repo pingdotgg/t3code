@@ -3057,6 +3057,10 @@
   "ab8a2dbe399792fc": "Atender los comentarios",
   "fa9012d7acfe1205": "Resolver conflictos",
   "6e45b380d5850b5c": "Seguir la {term, select, mr {MR} cr {solicitud de cambios} other {PR}}",
+  "4c407be0b218ac5e": "Detectar mis publicaciones en mis repositorios",
+  "098bdbe23184d2a1": "Incluye las publicaciones de la cuenta de GitHub que supervisa la PR si es propietaria directa del repositorio de destino.",
+  "eec2d25b83d205e4": "Detectar mis publicaciones en todos los repositorios",
+  "02fd31185f5f02a6": "Incluye las publicaciones de la cuenta de GitHub en todas las PR supervisadas, sea quien sea el propietario del repositorio.",
   "77c61ac22770f619": "Vídeo",
   "4276743ee60a3c62": "{count, plural, one {{count} comentario} other {{count} comentarios}}",
   "a5b611e6548652c1": "Línea anterior {line}",
@@ -5534,9 +5538,5 @@
   "5b2b9f7296cddea8": "Bloques",
   "980ced59ef134a1a": "Sin trabajo de agentes este día.",
   "6e84ecf5a4e51f07": "{count, plural, one {Al menos {count} hilo} other {Al menos {count} hilos}}",
-  "8e96e844c031d3e0": "Complemento",
-  "4c407be0b218ac5e": "Detectar mis publicaciones en mis repositorios",
-  "098bdbe23184d2a1": "Incluye las publicaciones de la cuenta de GitHub que supervisa la PR si es propietaria directa del repositorio de destino.",
-  "eec2d25b83d205e4": "Detectar mis publicaciones en todos los repositorios",
-  "02fd31185f5f02a6": "Incluye las publicaciones de la cuenta de GitHub en todas las PR supervisadas, sea quien sea el propietario del repositorio."
+  "8e96e844c031d3e0": "Complemento"
 }
