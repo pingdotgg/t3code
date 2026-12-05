@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
-import { issueListTargets } from "./issuesSearch.logic";
+import { issueListTargets, issueProjectRowFilter } from "./issuesSearch.logic";
 
 describe("issueListTargets", () => {
   it("leaves hidden projects out and skips an environment with every project hidden", () => {
@@ -30,5 +30,31 @@ describe("issueListTargets", () => {
       { environmentId: laptop, input },
       { environmentId: vps, input },
     ]);
+  });
+});
+
+describe("issueProjectRowFilter", () => {
+  const env = EnvironmentId.make("env");
+  const [a, b, c] = ["a", "b", "c"].map((id) => ({ id: ProjectId.make(id), environmentId: env }));
+  const projects = [a!, b!, c!];
+
+  it("is active only when every other project is hidden", () => {
+    expect(issueProjectRowFilter(projects, undefined, a!.id, env)?.active).toBe(false);
+    expect(
+      issueProjectRowFilter(
+        projects,
+        [
+          [env, b!.id],
+          [env, c!.id],
+        ],
+        a!.id,
+        env,
+      )?.active,
+    ).toBe(true);
+    expect(issueProjectRowFilter(projects, [[env, b!.id]], a!.id, env)?.active).toBe(false);
+  });
+
+  it("offers nothing when the row's project is the only one", () => {
+    expect(issueProjectRowFilter([a!], undefined, a!.id, env)).toBeUndefined();
   });
 });

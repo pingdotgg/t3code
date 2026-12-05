@@ -12,7 +12,13 @@ import { readLocalApi } from "~/localApi";
 
 import { toastManager } from "../ui/toast";
 
-export type PullRequestLinkContextMenuAction = "copy-link" | "open-external";
+export type PullRequestLinkContextMenuAction = "copy-link" | "open-external" | `filter:${number}`;
+
+/** A list filter offered from a row's own values, such as its repository or a label. */
+export interface RowFilterAction {
+  readonly label: string;
+  readonly apply: () => void;
+}
 
 export const openOnHostLabel = (
   host: SourceControlDefinition,
@@ -22,12 +28,18 @@ export const openOnHostLabel = (
     ? resolve(msg("Open on host"))
     : resolve(msg`Open on ${{ host: host.label }}`);
 
-function pullRequestLinkContextMenuItems(
+export function pullRequestLinkContextMenuItems(
   openLabel: string,
+  filters: ReadonlyArray<RowFilterAction> = [],
 ): readonly ContextMenuItem<PullRequestLinkContextMenuAction>[] {
   return [
     { id: "copy-link", label: m(msg("Copy link")), icon: "copy" },
     { id: "open-external", label: openLabel },
+    ...filters.map((filter, index) => ({
+      id: `filter:${index}` as const,
+      label: filter.label,
+      ...(index === 0 ? { separatorBefore: true } : {}),
+    })),
   ];
 }
 
@@ -36,8 +48,10 @@ export async function showPullRequestLinkContextMenu({
   openLabel,
   position,
   source,
+  filters = [],
 }: {
   readonly url: string;
+  readonly filters?: ReadonlyArray<RowFilterAction>;
   readonly openLabel: string;
   readonly position: { readonly x: number; readonly y: number };
   readonly source: ContextMenuSource;
@@ -47,11 +61,15 @@ export async function showPullRequestLinkContextMenu({
   let action: PullRequestLinkContextMenuAction | null = null;
   try {
     action = await api.contextMenu.show(
-      pullRequestLinkContextMenuItems(openLabel),
+      pullRequestLinkContextMenuItems(openLabel, filters),
       position,
       source,
     );
   } catch {
+    return;
+  }
+  if (action?.startsWith("filter:")) {
+    filters[Number(action.slice("filter:".length))]?.apply();
     return;
   }
   try {

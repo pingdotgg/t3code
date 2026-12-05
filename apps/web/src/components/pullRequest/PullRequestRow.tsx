@@ -17,7 +17,11 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import type { EnvironmentPullRequestEntry } from "./pullRequestList.logic";
-import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
+import {
+  openOnHostLabel,
+  type RowFilterAction,
+  showPullRequestLinkContextMenu,
+} from "./pullRequestLinkContextMenu";
 import {
   PULL_REQUEST_PAGE_ROW_CLASS,
   PULL_REQUEST_ROW_CLASS,
@@ -87,6 +91,7 @@ function PullRequestRowImpl({
   closing = false,
   sweeping = false,
   onCloseSweepStart,
+  filtersOf,
 }: {
   entry: EnvironmentPullRequestEntry;
   selected: boolean;
@@ -105,6 +110,8 @@ function PullRequestRowImpl({
   closing?: boolean;
   sweeping?: boolean;
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
+  /** List filters the row's right-click menu offers, read when the menu opens. */
+  filtersOf?: (entry: EnvironmentPullRequestEntry) => ReadonlyArray<RowFilterAction>;
 }) {
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
   return (
@@ -112,6 +119,17 @@ function PullRequestRowImpl({
       ref={statsRef}
       data-pull-request-stats-key={statsKey}
       data-pull-request-key={statsKey}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void showPullRequestLinkContextMenu({
+          url: entry.url,
+          openLabel: openOnHostLabel(sourceControlClients.get(entry.provider)),
+          position: { x: event.clientX, y: event.clientY },
+          source: contextMenuSourceOf(event),
+          filters: filtersOf?.(entry) ?? [],
+        });
+      }}
       className={cn(
         "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
         selected ? "bg-accent" : "hover:bg-accent/60",
@@ -139,23 +157,7 @@ function PullRequestRowImpl({
           className="mt-0.75 self-start"
         />
         <PullRequestRowLines
-          number={
-            <span
-              className={PULL_REQUEST_ROW_NUMBER_CLASS}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                void showPullRequestLinkContextMenu({
-                  url: entry.url,
-                  openLabel: openOnHostLabel(sourceControlClients.get(entry.provider)),
-                  position: { x: event.clientX, y: event.clientY },
-                  source: contextMenuSourceOf(event),
-                });
-              }}
-            >
-              #{entry.number}
-            </span>
-          }
+          number={<span className={PULL_REQUEST_ROW_NUMBER_CLASS}>#{entry.number}</span>}
           title={entry.title}
           signals={
             <>

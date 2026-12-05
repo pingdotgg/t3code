@@ -1,7 +1,11 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
+import { msg } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 import { memo } from "react";
 
+import { contextMenuSourceOf } from "~/contextMenuSource";
+
+import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 
 import {
@@ -15,6 +19,10 @@ import {
   PullRequestLabelChip,
   PullRequestActorAvatar,
 } from "../pullRequest/pullRequestPresentation";
+import {
+  type RowFilterAction,
+  showPullRequestLinkContextMenu,
+} from "../pullRequest/pullRequestLinkContextMenu";
 import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 
 export type IssueRowTarget = Pick<
@@ -31,6 +39,7 @@ function IssueRowImpl({
   environmentLabel,
   onSelect,
   onIntent,
+  filtersOf,
 }: {
   entry: EnvironmentIssueEntry;
   selected: boolean;
@@ -42,10 +51,22 @@ function IssueRowImpl({
   environmentLabel?: string | undefined;
   onSelect: (entry: IssueRowTarget) => void;
   onIntent?: (entry: IssueRowTarget | null) => void;
+  /** List filters the row's right-click menu offers, read when the menu opens. */
+  filtersOf: (entry: EnvironmentIssueEntry) => ReadonlyArray<RowFilterAction>;
 }) {
   const tracker = issueTrackerPresentation(entry.tracker);
   return (
     <div
+      onContextMenu={(event) => {
+        event.preventDefault();
+        void showPullRequestLinkContextMenu({
+          url: entry.url,
+          openLabel: m(msg`Open on ${{ host: tracker.providerName }}`),
+          position: { x: event.clientX, y: event.clientY },
+          source: contextMenuSourceOf(event),
+          filters: filtersOf(entry),
+        });
+      }}
       className={cn(
         "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
         // The browser anchors scrolling on the selected row; a write that moves it to the top

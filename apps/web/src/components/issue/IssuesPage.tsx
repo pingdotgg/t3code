@@ -8,6 +8,7 @@ import {
   issueFilterScopes,
   issueTrackerKey,
   createIssuePageRereader,
+  type EnvironmentIssueEntry,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -70,10 +71,16 @@ import {
   PullRequestSearchInput,
   type PullRequestFilterOption,
 } from "~/components/pullRequest/PullRequestListFilters";
+import type { RowFilterAction } from "~/components/pullRequest/pullRequestLinkContextMenu";
 import { m, type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
-import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
+import {
+  issueFilterProjects,
+  issueListTargets,
+  issueProjectKeys,
+  issueProjectRowFilter,
+} from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
@@ -253,6 +260,47 @@ export function IssuesPage() {
         listInput,
       );
   const list = useIssueList(targets);
+  const rowFiltersOf = (entry: EnvironmentIssueEntry): ReadonlyArray<RowFilterAction> => {
+    const projectFilter = issueProjectRowFilter(
+      filterProjects,
+      search.hideProjects,
+      entry.projectId,
+      entry.environmentId,
+    );
+    const labels = search.label ?? [];
+    return [
+      ...(projectFilter === undefined
+        ? []
+        : [
+            projectFilter.active
+              ? {
+                  label: resolve(msg("Show all projects")),
+                  apply: () => updateSearch({ hideProjects: undefined }),
+                }
+              : {
+                  label: resolve(msg`Only show ${{ project: projectFilter.own.title }}`),
+                  apply: () =>
+                    // shortcut: hides the projects known now, so a project added later shows again; switch to an include-list filter if that matters.
+                    updateSearch({
+                      hideProjects: projectFilter.others.map(
+                        (project) => [project.environmentId, project.id] as const,
+                      ),
+                    }),
+                },
+          ]),
+      ...entry.labels.map(({ name }) =>
+        labels.includes(name)
+          ? {
+              label: resolve(msg`Remove the ${{ label: name }} filter`),
+              apply: () => updateSearch({ label: labels.filter((held) => held !== name) }),
+            }
+          : {
+              label: resolve(msg`Only show ${{ label: name }}`),
+              apply: () => updateSearch({ label: [...labels, name] }),
+            },
+      ),
+    ];
+  };
   // Refreshing a list still loading would cancel it and start over, losing the scopes already read.
   useLiveRefresh(
     () => {
@@ -678,6 +726,7 @@ export function IssuesPage() {
                     : {})}
                   onSelect={selectEntry}
                   onIntent={prefetchEntry}
+                  filtersOf={rowFiltersOf}
                 />
               );
             })}
