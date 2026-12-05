@@ -1702,6 +1702,23 @@ Third}`;
     });
   });
 
+  it("keeps ODT footnote citations inline on styled paragraphs", async () => {
+    const archive = new JSZip()
+      .file(
+        "styles.xml",
+        '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:styles><style:style style:name="Footnote" style:family="paragraph"><style:text-properties fo:font-weight="normal"/></style:style></office:styles></office:document-styles>',
+      )
+      .file(
+        "content.xml",
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Footnote"><style:text-properties fo:font-style="normal"/></style:style></office:automatic-styles><office:body><office:text><text:p>Body<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p text:style-name="Footnote">Parent style</text:p></text:note-body></text:note><text:note text:id="ftn2" text:note-class="footnote"><text:note-citation>2</text:note-citation><text:note-body><text:p text:style-name="P1">Child style</text:p></text:note-body></text:note></text:p></office:text></office:body></office:document-content>',
+      );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p>Body<sup>1</sup><sup>2</sup></p><hr><p data-odf-normal-weight><sup>1</sup>Parent style</p><p data-odf-normal-weight data-odf-normal-style><sup>2</sup>Child style</p>",
+    );
+  });
+
   it("keeps OpenDocument image descriptions in image alt text", async () => {
     const archive = new JSZip()
       .file(
