@@ -125,14 +125,6 @@ export function carryDisplacedAnswer(prompt: string, displaced: string): string 
   return `${prompt.trimEnd()}${DISPLACED_ANSWER_SEPARATOR}${text}`;
 }
 
-/** Typed text an option set aside, by the question it was typed for, in the order set aside. */
-export const SetAsideAnswer = Schema.Struct({
-  requestId: RuntimeRequestId,
-  questionId: Schema.String,
-  text: Schema.String,
-});
-export type SetAsideAnswer = typeof SetAsideAnswer.Type;
-
 /**
  * apps/web withdrawDisplacedCustomAnswerFromPrompt: undo put set-aside text back into the answer,
  * so it leaves the draft's end again, keeping any set aside after it; otherwise it would be sent

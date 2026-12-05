@@ -30,7 +30,7 @@ import {
   UploadedAttachment,
 } from "../../model.ts";
 import { HeldSendFailure } from "./heldSends.ts";
-import { QuestionDraft, SetAsideAnswer } from "../../domain/composer/pendingQuestion.ts";
+import { QuestionDraft } from "../../domain/composer/pendingQuestion.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { ResetCreditChoiceView } from "../../domain/usage/usageModel.ts";
 import {
@@ -433,6 +433,18 @@ export const QuestionAttachment = Schema.Struct({
   previewUrl: Schema.NullOr(Schema.String),
 });
 export type QuestionAttachment = typeof QuestionAttachment.Type;
+
+/**
+ * Typed text an option set aside, by the question it was typed for, in the order set aside, with
+ * the files given to that answer, which went to the thread's draft with it.
+ */
+export const SetAsideAnswer = Schema.Struct({
+  requestId: RuntimeRequestId,
+  questionId: Schema.String,
+  text: Schema.String,
+  attachments: Schema.Array(QuestionAttachment),
+});
+export type SetAsideAnswer = typeof SetAsideAnswer.Type;
 
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,

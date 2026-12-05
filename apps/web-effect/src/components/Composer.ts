@@ -253,6 +253,7 @@ import {
   promptSuggestionKey,
   type PendingAttachment,
   type QuestionAttachment,
+  type SetAsideAnswer,
   type VoiceError,
   type VoiceSetupModel,
 } from "./composer/composerState.ts";
@@ -5104,14 +5105,129 @@ const withdrawRestoredAnswer = (
   if (displaced === undefined) return $.evolve({ questionDraft });
   const later = entries.slice(index + 1).map((entry) => entry.text);
   const next = withdrawDisplacedAnswer($.model.draft, displaced.text, later);
+  const files = takeBackSetAsideFiles($.model, displaced);
   const fields = {
     questionDraft,
     setAsideAnswers: entries.filter((entry) => entry !== displaced),
+    ...files,
   };
-  return next === $.model.draft ? $.evolve(fields) : writeDraft($, next, null).evolve(fields);
+  if (files === null) {
+    return next === $.model.draft ? $.evolve(fields) : writeDraft($, next, null).evolve(fields);
+  }
+  const stored = {
+    attachments: files.attachments,
+    previews: files.previews,
+    files: draftFiles({ reattach: $.model.reattach, pending: files.pending }, next),
+  };
+  if (next !== $.model.draft) return writeDraft($, next, null, { stored }).evolve(fields);
+  const key = persistKeyOf($);
+  return $.evolve(fields).run(
+    ...(key === null
+      ? []
+      : [
+          PersistDraft.make({
+            key,
+            draft: storedDraft(next, stored.attachments, stored.previews, stored.files),
+          }),
+        ]),
+  );
 };
 
-/** apps/web: picking an option replaces typed text, which goes back to the thread's draft. */
+/** A question's file as the thread's draft stages it: a tile, with no chip in the text. */
+const draftPendingOf = (entry: QuestionAttachment): PendingAttachment => ({
+  id: entry.id,
+  file: entry.file,
+  type: entry.type,
+  status: entry.status === "failed" ? "failed" : "uploading",
+  error: entry.error,
+  uploaded: entry.uploaded,
+  previewUrl: entry.previewUrl,
+  dedupKey: null,
+  inlineChip: false,
+  pastedText: false,
+  annotation: null,
+  replaces: [],
+  dataUrl: null,
+  notSaved: false,
+});
+
+/**
+ * apps/web's undo of a set-aside answer: the files that went to the thread's draft with its text
+ * and are still there go back to the question, as they are now.
+ */
+const takeBackSetAsideFiles = (model: ComposerModel, entry: SetAsideAnswer) => {
+  const back: Array<QuestionAttachment> = [];
+  const staged = new Set<string>();
+  const landed = new Set<string>();
+  let inFlight = 0;
+  for (const file of entry.attachments) {
+    const pending = model.pending.find((candidate) => candidate.id === file.id);
+    if (pending !== undefined) {
+      staged.add(pending.id);
+      if (pending.status === "uploading" && pending.uploaded === null) inFlight += 1;
+      back.push({
+        ...file,
+        status:
+          pending.status === "failed"
+            ? "failed"
+            : pending.uploaded === null
+              ? "uploading"
+              : "ready",
+        error: pending.error,
+        uploaded: pending.uploaded,
+        previewUrl: pending.previewUrl,
+      });
+      continue;
+    }
+    const uploaded = file.uploaded;
+    const attachment =
+      uploaded === null ? undefined : model.attachments.find((a) => a.id === uploaded.id);
+    if (attachment === undefined) continue;
+    landed.add(attachment.id);
+    back.push({
+      ...file,
+      status: "ready",
+      error: null,
+      uploaded: attachment,
+      previewUrl: model.previews[attachment.id] ?? file.previewUrl,
+    });
+  }
+  if (back.length === 0) return null;
+  return {
+    questionAttachments: [...model.questionAttachments, ...back],
+    pending: model.pending.filter((candidate) => !staged.has(candidate.id)),
+    uploading: Math.max(0, model.uploading - inFlight),
+    attachments: model.attachments.filter((attachment) => !landed.has(attachment.id)),
+    previews: Object.fromEntries(Object.entries(model.previews).filter(([id]) => !landed.has(id))),
+  };
+};
+
+/** A set-aside file that finished uploading in the thread's draft, so undo can find it there. */
+const noteSetAsideUpload = (
+  $: ComposerStep,
+  pendingId: string,
+  uploaded: UploadedAttachment,
+  previewUrl: string | null,
+) =>
+  $.model.setAsideAnswers.some((entry) => entry.attachments.some((file) => file.id === pendingId))
+    ? $.evolve({
+        setAsideAnswers: (entries) =>
+          entries.map((entry) => ({
+            ...entry,
+            attachments: entry.attachments.map((file) =>
+              file.id === pendingId
+                ? { ...file, status: "ready" as const, error: null, uploaded, previewUrl }
+                : file,
+            ),
+          })),
+      })
+    : $.model;
+
+/**
+ * apps/web: picking an option replaces typed text, which goes back to the thread's draft with the
+ * files given to it; left on the question, they would be sent with the option. One the draft has
+ * no room for is released.
+ */
 const pickQuestionOption = (
   $: ComposerStep,
   m: Messages,
@@ -5121,17 +5237,65 @@ const pickQuestionOption = (
   const picked = { questionDraft: pickOption(progress, value) };
   const displaced = progress.customAnswer;
   const setAside = () => {
-    const step = writeDraft($, carryDisplacedAnswer($.model.draft, displaced), null).evolve({
-      ...picked,
-      setAsideAnswers: [
-        ...$.model.setAsideAnswers,
-        {
-          requestId: progress.pending.requestId,
-          questionId: progress.question.id,
-          text: displaced,
-        },
-      ],
-    });
+    const files = $.model.questionAttachments.filter(
+      (entry) =>
+        entry.requestId === progress.pending.requestId && entry.questionId === progress.question.id,
+    );
+    const room = Math.max(
+      0,
+      PROVIDER_SEND_TURN_MAX_ATTACHMENTS - $.model.attachments.length - $.model.pending.length,
+    );
+    const moved = files.slice(0, room);
+    const released = files.slice(room);
+    const landed = moved.flatMap((entry) =>
+      entry.status === "ready" && entry.uploaded !== null ? [entry.uploaded] : [],
+    );
+    const attachments = [...$.model.attachments, ...landed];
+    const previews = { ...$.model.previews };
+    for (const entry of moved) {
+      if (entry.uploaded !== null && entry.previewUrl !== null) {
+        previews[entry.uploaded.id] = entry.previewUrl;
+      }
+    }
+    const pending = [
+      ...$.model.pending,
+      ...moved.filter((entry) => entry.status !== "ready").map(draftPendingOf),
+    ];
+    const text = carryDisplacedAnswer($.model.draft, displaced);
+    const step = writeDraft($, text, null, {
+      stored: {
+        attachments,
+        previews,
+        files: draftFiles({ reattach: $.model.reattach, pending }, text),
+      },
+    })
+      .evolve({
+        ...picked,
+        attachments,
+        previews,
+        pending,
+        uploading: $.model.uploading + moved.filter((entry) => entry.status === "uploading").length,
+        questionAttachments: (list) => list.filter((entry) => !files.includes(entry)),
+        setAsideAnswers: [
+          ...$.model.setAsideAnswers,
+          {
+            requestId: progress.pending.requestId,
+            questionId: progress.question.id,
+            text: displaced,
+            attachments: moved,
+          },
+        ],
+      })
+      .run(
+        ...revokeQuestionPreviews(released),
+        ...released.map((entry) =>
+          ReleaseUpload.make({
+            id: entry.id,
+            environmentId: $.props.environmentId,
+            uploaded: false,
+          }),
+        ),
+      );
     const toast: Toast.ToastInput = {
       id: "composer-question-set-aside",
       variant: "info",
@@ -6620,6 +6784,10 @@ export const ComposerNoDeps = ComposerDef.make({
               });
         },
         ($) => endSnapShotLanding($, payload.snapShotId),
+        ($) =>
+          payload.pendingId === undefined
+            ? $.model
+            : noteSetAsideUpload($, payload.pendingId, payload.attachment, payload.previewUrl),
         ($) => (sendArmed($) ? submit($, false) : $.model),
         ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
       );

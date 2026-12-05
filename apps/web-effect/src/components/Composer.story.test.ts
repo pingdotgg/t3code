@@ -678,6 +678,54 @@ describe("Composer question", () => {
     assert.strictEqual(s.current.model.questionDraft?.answers["db"]?.customAnswer, "Maybe both?");
   });
 
+  it("an option picked over typed text sets the answer's files aside with it, as apps/web", () => {
+    const s = startAsked().loaded("catalog", MEMORY_COMPOSER_CATALOG);
+    const settle = () => {
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+    };
+    s.send(ComposerMessage.EditedPrompt({ value: "Maybe this", cursor: 10, textChanged: true }));
+    s.send(ComposerMessage.ChoseFiles({ files: [new File(["hi"], "shade.sql")] }));
+    const [staged] = s.current.model.questionAttachments;
+    assert.isDefined(staged);
+    settle();
+    s.send(ComposerMessage.PickedQuestionOption({ value: "Postgres" })).sent(
+      Toast.ScopedOwner,
+      Toast.addScoped(threadScope, {
+        id: "composer-question-set-aside",
+        variant: "info",
+        title: "Your typed text was set aside",
+        description: "It will be back in the composer once the question is answered.",
+      }),
+    );
+    settle();
+    assert.lengthOf(s.current.model.questionAttachments, 0);
+    const attachment = {
+      type: "file" as const,
+      id: ChatAttachmentId.make("att-shade"),
+      name: "shade.sql",
+      mimeType: "application/sql",
+      sizeBytes: 2,
+    };
+    // It was still uploading, so it lands in the thread's draft.
+    s.send(
+      ComposerMessage.SucceededUploadFile({ attachment, previewUrl: null, pendingId: staged.id }),
+    );
+    settle();
+    assert.strictEqual(s.current.model.draft, "Maybe this");
+    assert.deepStrictEqual(s.current.model.attachments, [attachment]);
+
+    // The editor's undo brings the typed answer back, and its file with it.
+    s.send(ComposerMessage.EditedPrompt({ value: "Maybe this", cursor: 10, textChanged: true }));
+    settle();
+    assert.lengthOf(s.current.model.attachments, 0);
+    assert.deepInclude(s.current.model.questionAttachments[0], {
+      id: staged.id,
+      questionId: "db",
+      status: "ready",
+      uploaded: attachment,
+    });
+  });
+
   it("dictating while a question is open fills its answer, not the thread's draft", () => {
     const s = startAsked();
     const settle = () => {
