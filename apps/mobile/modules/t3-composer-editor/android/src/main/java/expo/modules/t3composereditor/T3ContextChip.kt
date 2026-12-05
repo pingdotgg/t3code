@@ -1,5 +1,6 @@
 package expo.modules.t3composereditor
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -67,10 +68,10 @@ class T3ContextChip(
     TextUtils.TruncateAt.MIDDLE
   ).toString()
 
-  fun draw(canvas: Canvas, x: Float, y: Float) {
+  fun draw(canvas: Canvas, x: Float, y: Float, icon: Bitmap?) {
     canvas.save()
     canvas.translate(x, y)
-    T3ChipIcons.cached(iconUri)?.let {
+    icon?.let {
       val top = (height - em) / 2
       canvas.drawBitmap(it, null, RectF(padding, top, padding + em, top + em), iconPaint)
     }
