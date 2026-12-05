@@ -1,6 +1,25 @@
 {
   "3f1fe660127f73f7": "L3 Code kunde inte starta",
   "4b8ac555cee941d3": "Den här L3-hemkatalogen är inte tillgänglig",
+  "423134af5d2a7eb6": ["Data från ", ["product"], " hittades. Hur ska L3 Code använda den?"],
+  "4f97a3b0dc421c22": [
+    "Använd på plats: L3 Code använder datan i ",
+    ["legacyHome"],
+    ". Bara en av de två apparna kan köras åt gången.\n\nKopiera: L3 Code kopierar datan till ",
+    ["l3Home"],
+    ". Filerna i ",
+    ["product"],
+    " ändras inte.\n\nBörja om: L3 Code startar utan data.\n\nDu kan ändra detta senare med kommandot l3 data."
+  ],
+  "43d42753da66ca12": ["Använd data från ", ["product"], " på plats"],
+  "797058479d9e6abb": "Kopiera till L3 Code",
+  "f414a262d92484df": "Börja om",
+  "f0a4283faf8a9b3e": "Avsluta",
+  "b995bb386754807a": ["Avsluta ", ["product"], " och välj sedan Försök igen."],
+  "e967bfdf2e440e09": [["product"], " körs och använder ", ["legacyHome"], "."],
+  "6958c12e7c5bf16f": "Försök igen",
+  "dacf5e91681c0bf1": "Tillbaka",
+  "37f49574df813818": "L3 Code kunde inte använda den här datan.",
   "0d4569fb5cff90e0": "Söker efter en nyare version…",
   "be924a534cb8ecc5": [
     "Version ",
@@ -145,7 +164,6 @@
   "3d4f5cfdfbc1ee83": "Stäng utvecklarverktyg",
   "2fc9e196cf9b50a6": "Stäng fönster",
   "e0475c1e40e72822": "Avsluta",
-  "f0a4283faf8a9b3e": "Avsluta",
   "77e5b4caff8b68af": "Redigera",
   "cb7c384358c99ef5": "Ångra",
   "8b7c108f4c450ea9": "Gör om",

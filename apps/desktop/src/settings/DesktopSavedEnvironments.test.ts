@@ -45,7 +45,7 @@ const encodeSavedEnvironmentRegistryDocumentProbe = Schema.encodeEffect(
 const seedSavedEnvironmentRegistry = Effect.fn(function* (encryptedBearerToken?: string) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
-  yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+  yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
   const encoded = yield* encodeSavedEnvironmentRegistryDocumentProbe({
     version: 1,
     records: [
@@ -159,7 +159,7 @@ describe("DesktopSavedEnvironments", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const savedEnvironments = yield* DesktopSavedEnvironments.DesktopSavedEnvironments;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
         yield* fileSystem.writeFileString(
           environment.savedEnvironmentRegistryPath,
           `{

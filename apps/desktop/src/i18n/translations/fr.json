@@ -1,6 +1,29 @@
 {
   "3f1fe660127f73f7": "Échec du démarrage de L3 Code",
   "4b8ac555cee941d3": "Ce home L3 n’est pas disponible",
+  "423134af5d2a7eb6": [
+    "Des données de ",
+    ["product"],
+    " ont été trouvées. Comment L3 Code doit-il les utiliser ?"
+  ],
+  "4f97a3b0dc421c22": [
+    "Utiliser sur place : L3 Code utilise les données de ",
+    ["legacyHome"],
+    ". Une seule des deux apps peut fonctionner à la fois.\n\nCopier : L3 Code copie les données dans ",
+    ["l3Home"],
+    ". Les fichiers de ",
+    ["product"],
+    " ne sont pas modifiés.\n\nRepartir de zéro : L3 Code démarre sans données.\n\nVous pourrez changer cela plus tard avec la commande l3 data."
+  ],
+  "43d42753da66ca12": ["Utiliser les données de ", ["product"], " sur place"],
+  "797058479d9e6abb": "Copier dans L3 Code",
+  "f414a262d92484df": "Repartir de zéro",
+  "f0a4283faf8a9b3e": "Quitter",
+  "b995bb386754807a": ["Quittez ", ["product"], ", puis cliquez sur Réessayer."],
+  "e967bfdf2e440e09": [["product"], " est en cours d’exécution et utilise ", ["legacyHome"], "."],
+  "6958c12e7c5bf16f": "Réessayer",
+  "dacf5e91681c0bf1": "Retour",
+  "37f49574df813818": "L3 Code n’a pas pu utiliser ces données.",
   "0d4569fb5cff90e0": "Recherche d’une version plus récente…",
   "be924a534cb8ecc5": [
     "La version ",
@@ -148,7 +171,6 @@
   "3d4f5cfdfbc1ee83": "Fermer les outils de développement",
   "2fc9e196cf9b50a6": "Fermer la fenêtre",
   "e0475c1e40e72822": "Quitter",
-  "f0a4283faf8a9b3e": "Quitter",
   "77e5b4caff8b68af": "Édition",
   "cb7c384358c99ef5": "Annuler",
   "8b7c108f4c450ea9": "Rétablir",

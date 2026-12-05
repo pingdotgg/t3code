@@ -411,6 +411,10 @@
       "types": "./src/httpReadiness.ts",
       "import": "./src/httpReadiness.ts"
     },
+    "./dataHome": {
+      "types": "./src/dataHome.ts",
+      "import": "./src/dataHome.ts"
+    },
     "./devHome": {
       "types": "./src/devHome.ts",
       "import": "./src/devHome.ts"

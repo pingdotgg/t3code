@@ -1,6 +1,25 @@
 {
   "3f1fe660127f73f7": "L3 Code no pudo iniciarse",
   "4b8ac555cee941d3": "Este directorio de L3 no está disponible",
+  "423134af5d2a7eb6": ["Se encontraron datos de ", ["product"], ". ¿Cómo debe usarlos L3 Code?"],
+  "4f97a3b0dc421c22": [
+    "Usar en su lugar: L3 Code usa los datos de ",
+    ["legacyHome"],
+    ". Solo una de las dos apps puede ejecutarse a la vez.\n\nCopiar: L3 Code copia los datos a ",
+    ["l3Home"],
+    ". Los archivos de ",
+    ["product"],
+    " no se modifican.\n\nEmpezar de cero: L3 Code empieza sin datos.\n\nPuedes cambiarlo más tarde con el comando l3 data."
+  ],
+  "43d42753da66ca12": ["Usar los datos de ", ["product"], " en su lugar"],
+  "797058479d9e6abb": "Copiar a L3 Code",
+  "f414a262d92484df": "Empezar de cero",
+  "f0a4283faf8a9b3e": "Salir",
+  "b995bb386754807a": ["Cierra ", ["product"], " y pulsa Reintentar."],
+  "e967bfdf2e440e09": [["product"], " se está ejecutando y usa ", ["legacyHome"], "."],
+  "6958c12e7c5bf16f": "Reintentar",
+  "dacf5e91681c0bf1": "Atrás",
+  "37f49574df813818": "L3 Code no pudo usar estos datos.",
   "0d4569fb5cff90e0": "Buscando una versión más reciente…",
   "be924a534cb8ecc5": [
     "La versión ",
@@ -145,7 +164,6 @@
   "3d4f5cfdfbc1ee83": "Cerrar las herramientas de desarrollo",
   "2fc9e196cf9b50a6": "Cerrar ventana",
   "e0475c1e40e72822": "Salir",
-  "f0a4283faf8a9b3e": "Salir",
   "77e5b4caff8b68af": "Edición",
   "cb7c384358c99ef5": "Deshacer",
   "8b7c108f4c450ea9": "Rehacer",
