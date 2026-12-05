@@ -18,11 +18,13 @@ import {
 } from "@t3tools/client-runtime/state/terminal";
 import {
   Plus,
-  Square,
+  ChevronDown,
+  ChevronRight,
   SquareSplitHorizontal,
   SquareSplitVertical,
   TerminalSquare,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   AuthPreviewOperateScope,
@@ -53,6 +55,8 @@ import {
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Button } from "~/components/ui/button";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "~/components/ui/collapsible";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
@@ -87,6 +91,7 @@ import { useClientSettings } from "../hooks/useSettings";
 import { getFileMetadataQueryAtom } from "../hooks/useFileMetadata";
 import { FileMetadataThreadContext } from "../hooks/FileMetadataThreadProvider";
 import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { attachedTerminalSessionAtom } from "../state/terminalSessions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
@@ -1479,102 +1484,124 @@ function TerminalSplitPanes({
 function TerminalSidebarGroup({
   terminalGroup,
   activeTerminalId,
-  showHeader,
   terminalLabelById,
   closeShortcutLabel,
   canOperateTerminal,
   onActiveTerminalChange,
   onCloseTerminal,
+  onCloseGroup,
 }: {
   terminalGroup: ThreadTerminalGroup;
   activeTerminalId: string;
-  showHeader: boolean;
   terminalLabelById: ReadonlyMap<string, string>;
   closeShortcutLabel: string | undefined;
   canOperateTerminal: boolean;
   onActiveTerminalChange: (terminalId: string) => void;
   onCloseTerminal: (terminalId: string) => void;
+  onCloseGroup: (terminalIds: readonly string[]) => void;
 }) {
   const gt = useGT();
   const isGroupActive = terminalGroup.terminalIds.includes(activeTerminalId);
-  const groupActiveTerminalId = isGroupActive
-    ? activeTerminalId
-    : (terminalGroup.terminalIds[0] ?? activeTerminalId);
   const terminalCount = terminalGroup.terminalIds.length;
   const isSplitGroup = terminalCount > 1;
-  const groupLabel = !isSplitGroup
-    ? gt({ context: "terminal group with one terminal" })`Single`
-    : terminalGroup.splitDirection === "vertical"
+  const [expanded, setExpanded] = useState(true);
+  const [previousActiveTerminal, setPreviousActiveTerminal] = useState(activeTerminalId);
+  if (previousActiveTerminal !== activeTerminalId) {
+    setPreviousActiveTerminal(activeTerminalId);
+    if (isGroupActive) setExpanded(true);
+  }
+  const groupLabel =
+    terminalGroup.splitDirection === "vertical"
       ? gt({ context: "terminals split vertically" })`Stacked`
       : gt({ context: "terminals split horizontally" })`Side by side`;
-  const GroupIcon = !isSplitGroup
-    ? Square
-    : terminalGroup.splitDirection === "vertical"
-      ? SquareSplitVertical
-      : SquareSplitHorizontal;
+  const GroupIcon =
+    terminalGroup.splitDirection === "vertical" ? SquareSplitVertical : SquareSplitHorizontal;
 
   return (
-    <div className="pb-0.5">
-      {showHeader && (
-        <button
-          type="button"
-          className={`flex h-[22px] w-full cursor-pointer items-center gap-1 rounded px-1.5 text-2xs ${
-            isGroupActive
-              ? "bg-accent/50 text-foreground"
-              : "text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-          }`}
-          onClick={() => onActiveTerminalChange(groupActiveTerminalId)}
+    <Collapsible open={!isSplitGroup || expanded} onOpenChange={setExpanded} className="mb-1">
+      {isSplitGroup && (
+        <div
+          className={cn(
+            "flex h-6 items-center gap-0.5 rounded px-1 text-2xs",
+            isGroupActive ? "bg-accent/50 text-foreground" : "text-muted-foreground",
+          )}
         >
-          <GroupIcon className="size-3 shrink-0" />
-          <span className="min-w-0 flex-1 truncate text-left">{groupLabel}</span>
-          <span className="text-muted-foreground/70 text-3xs tabular-nums">{terminalCount}</span>
-        </button>
-      )}
-
-      <div className="flex flex-col gap-0.5">
-        {terminalGroup.terminalIds.map((terminalId) => {
-          const isActive = terminalId === activeTerminalId;
-          const terminalLabel = terminalLabelById.get(terminalId) ?? gt`Terminal`;
-          const closeTerminalLabel =
-            isActive && closeShortcutLabel
-              ? gt`Close ${{ terminal: terminalLabel }} (${{ shortcut: closeShortcutLabel }})`
-              : gt`Close ${{ terminal: terminalLabel }}`;
-          return (
-            <div
-              key={terminalId}
-              onClick={(event) => {
-                if (event.target === event.currentTarget) onActiveTerminalChange(terminalId);
-              }}
-              className={cn(
-                "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs",
-                isActive
-                  ? "bg-accent text-foreground"
-                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-              )}
-            >
-              {canOperateTerminal ? (
-                <PanelTabCloseButton
-                  label={closeTerminalLabel}
-                  onClick={() => onCloseTerminal(terminalId)}
-                  tooltip={closeTerminalLabel}
-                >
-                  <TerminalSquare className="size-3 shrink-0" />
-                </PanelTabCloseButton>
-              ) : (
-                <TerminalSquare className="size-3 shrink-0" />
-              )}
+          <CollapsibleTrigger
+            render={
               <button
                 type="button"
-                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 self-stretch pr-2 text-left"
-                onClick={() => onActiveTerminalChange(terminalId)}
+                className="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+            }
+          >
+            <ChevronRight aria-hidden className={cn("size-3 shrink-0", expanded && "rotate-90")} />
+            <GroupIcon aria-hidden className="size-3 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{groupLabel}</span>
+            <span className="text-muted-foreground/70 text-3xs tabular-nums">{terminalCount}</span>
+          </CollapsibleTrigger>
+          {canOperateTerminal ? (
+            <PanelTabCloseButton
+              label={gt`Close terminal group`}
+              tooltip={gt`Close terminal group`}
+              onClick={() => onCloseGroup(terminalGroup.terminalIds)}
+            >
+              <X aria-hidden className="size-3" />
+            </PanelTabCloseButton>
+          ) : null}
+        </div>
+      )}
+
+      <CollapsibleContent animate={false}>
+        <div
+          className={cn(
+            "flex flex-col gap-0.5",
+            isSplitGroup && "mt-1 ml-2 border-l border-border/70 pl-2",
+          )}
+        >
+          {terminalGroup.terminalIds.map((terminalId) => {
+            const isActive = terminalId === activeTerminalId;
+            const terminalLabel = terminalLabelById.get(terminalId) ?? gt`Terminal`;
+            const closeTerminalLabel =
+              isActive && closeShortcutLabel
+                ? gt`Close ${{ terminal: terminalLabel }} (${{ shortcut: closeShortcutLabel }})`
+                : gt`Close ${{ terminal: terminalLabel }}`;
+            return (
+              <div
+                key={terminalId}
+                onClick={(event) => {
+                  if (event.target === event.currentTarget) onActiveTerminalChange(terminalId);
+                }}
+                className={cn(
+                  "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs",
+                  isActive
+                    ? "bg-accent text-foreground"
+                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                )}
               >
-                <span className="truncate">{terminalLabel}</span>
-              </button>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+                {canOperateTerminal ? (
+                  <PanelTabCloseButton
+                    label={closeTerminalLabel}
+                    onClick={() => onCloseTerminal(terminalId)}
+                    tooltip={closeTerminalLabel}
+                  >
+                    <TerminalSquare className="size-3 shrink-0" />
+                  </PanelTabCloseButton>
+                ) : (
+                  <TerminalSquare className="size-3 shrink-0" />
+                )}
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 self-stretch pr-2 text-left"
+                  onClick={() => onActiveTerminalChange(terminalId)}
+                >
+                  <span className="truncate">{terminalLabel}</span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -1754,9 +1781,6 @@ export default function ThreadTerminalDrawer({
   const splitDirection =
     resolvedTerminalGroups[resolvedActiveGroupIndex]?.splitDirection ?? "horizontal";
   const hasTerminalSidebar = normalizedTerminalIds.length > 1;
-  const showGroupHeaders =
-    resolvedTerminalGroups.length > 1 ||
-    resolvedTerminalGroups.some((terminalGroup) => terminalGroup.terminalIds.length > 1);
   const hasReachedSplitLimit = visibleTerminalIds.length >= MAX_TERMINALS_PER_GROUP;
   const resolveTerminalLaunchLocation = (terminalId: string): TerminalLaunchLocation =>
     terminalLaunchLocationsById?.get(terminalId) ?? {
@@ -1792,15 +1816,21 @@ export default function ThreadTerminalDrawer({
     if (!canOperateTerminal) return;
     onNewTerminal();
   };
-  const confirmCloseTerminal = (terminalId: string) => {
+  const confirmCloseTerminals = (terminalIds: readonly string[]) => {
     if (!canOperateTerminal) return;
-    const label = terminalLabelById.get(terminalId) ?? getTerminalLabel(terminalId, m);
-    void confirmTerminalClose([label]).then((confirmed) => {
+    const targets = [...new Set(terminalIds)];
+    const [first, ...rest] = targets.map(
+      (id) => terminalLabelById.get(id) ?? getTerminalLabel(id, m),
+    );
+    if (first === undefined) return;
+    void confirmTerminalClose([first, ...rest]).then((confirmed) => {
       if (confirmed && readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)) {
-        onCloseTerminal(terminalId, threadRef);
+        for (const terminalId of targets) onCloseTerminal(terminalId, threadRef);
       }
     });
   };
+  const confirmCloseTerminal = (terminalId: string) => confirmCloseTerminals([terminalId]);
+  const confirmCloseTerminalGroup = useStableCallback(confirmCloseTerminals);
 
   const handleResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -2070,6 +2100,31 @@ export default function ThreadTerminalDrawer({
                   >
                     <Trash2 className="size-3.25" />
                   </TerminalActionButton>
+                  <Menu>
+                    <MenuTrigger
+                      disabled={!canOperateTerminal}
+                      aria-label={gt`Terminal actions`}
+                      render={
+                        <button
+                          type="button"
+                          className="inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 outline-none hover:bg-accent/70 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-64"
+                        />
+                      }
+                    >
+                      <ChevronDown aria-hidden className="size-3.25" />
+                    </MenuTrigger>
+                    <MenuPopup align="end" side="top">
+                      <MenuItem
+                        disabled={visibleTerminalIds.length < 2}
+                        onClick={() => confirmCloseTerminals(visibleTerminalIds)}
+                      >
+                        <T>Close terminal group</T>
+                      </MenuItem>
+                      <MenuItem onClick={() => confirmCloseTerminals(normalizedTerminalIds)}>
+                        <T>Close all</T>
+                      </MenuItem>
+                    </MenuPopup>
+                  </Menu>
                 </div>
               </div>
 
@@ -2079,12 +2134,12 @@ export default function ThreadTerminalDrawer({
                     key={terminalGroup.id}
                     terminalGroup={terminalGroup}
                     activeTerminalId={resolvedActiveTerminalId}
-                    showHeader={showGroupHeaders}
                     terminalLabelById={terminalLabelById}
                     closeShortcutLabel={closeShortcutLabel}
                     canOperateTerminal={canOperateTerminal}
                     onActiveTerminalChange={onActiveTerminalChange}
                     onCloseTerminal={confirmCloseTerminal}
+                    onCloseGroup={confirmCloseTerminalGroup}
                   />
                 ))}
               </div>

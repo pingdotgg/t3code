@@ -18,6 +18,7 @@ import type { GhosttyTerminalSurfaceOptions } from "~/terminal/ghostty/surface";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import type { ThreadTerminalGroup } from "../types";
 import { extractTerminalLinks } from "../terminal-links";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -25,6 +26,8 @@ import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
 const fixture = vi.hoisted(() => ({
+  canOperate: true,
+  confirm: null as ((message: string) => Promise<boolean>) | null,
   statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
   supportsConditionalWrites: true,
   pendingSurfaces: [] as Array<() => void>,
@@ -185,8 +188,8 @@ vi.mock("../state/terminalSessions", async () => {
   };
 });
 vi.mock("../state/session", () => ({
-  useEnvironmentScope: () => true,
-  readEnvironmentScope: () => true,
+  useEnvironmentScope: () => fixture.canOperate,
+  readEnvironmentScope: () => fixture.canOperate,
 }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand:
@@ -246,7 +249,9 @@ vi.mock("../state/projects", async () => {
 });
 vi.mock("../editorPreferences", () => ({ useOpenInPreferredEditor: () => () => {} }));
 vi.mock("./preview/openTerminalLinkInPreview", () => ({ openTerminalLinkInPreview: () => {} }));
-vi.mock("~/localApi", () => ({ readLocalApi: () => null }));
+vi.mock("~/localApi", () => ({
+  readLocalApi: () => (fixture.confirm ? { dialogs: { confirm: fixture.confirm } } : null),
+}));
 vi.mock("../hooks/useSettings", async () => {
   const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
   return {
@@ -263,10 +268,11 @@ function Drawer(props: {
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   keybindings?: ResolvedKeybindingsConfig;
   terminalIds?: string[];
+  groups?: ThreadTerminalGroup[];
   activeTerminalId?: string;
   onActiveTerminalChange?: (terminalId: string) => void;
 }) {
-  const terminalIds = props.terminalIds ?? ["term-1"];
+  const groups = props.groups ?? [{ id: "group-1", terminalIds: props.terminalIds ?? ["term-1"] }];
   const activeTerminalId = props.activeTerminalId ?? "term-1";
   return (
     <ThreadTerminalDrawer
@@ -274,9 +280,9 @@ function Drawer(props: {
       threadId={props.threadRef.threadId}
       cwd={props.cwd ?? "/repo"}
       height={240}
-      terminalIds={terminalIds}
+      terminalIds={groups.flatMap((group) => group.terminalIds)}
       activeTerminalId={activeTerminalId}
-      terminalGroups={[{ id: "group-1", terminalIds }]}
+      terminalGroups={groups}
       activeTerminalGroupId="group-1"
       onSplitTerminal={() => {}}
       onSplitTerminalVertical={() => {}}
@@ -291,6 +297,8 @@ function Drawer(props: {
 }
 
 function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
+  fixture.canOperate = true;
+  fixture.confirm = null;
   fixture.resetSessions();
   const original: ScopedThreadRef = {
     environmentId: EnvironmentId.make(`environment-a-${expect.getState().currentTestName}`),
@@ -320,6 +328,43 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   useTerminalUiStateStore.setState(useTerminalUiStateStore.getInitialState());
   return { original, other };
 }
+
+it.each(["confirm", "cancel", "permission revoked"])(
+  "closes only the requested group after a pending confirmation: %s",
+  async (outcome) => {
+    const { original, other } = setup("starting");
+    const decision = Promise.withResolvers<boolean>();
+    const confirm = vi.fn((_message: string) => decision.promise);
+    fixture.confirm = confirm;
+    const onCloseTerminal = vi.fn();
+    const groups = [
+      { id: "group-1", terminalIds: ["term-1", "term-2"] },
+      { id: "group-2", terminalIds: ["term-3"] },
+    ];
+    await using screen = await render(
+      <Drawer threadRef={original} onCloseTerminal={onCloseTerminal} groups={groups} />,
+    );
+    await act(async () => {
+      screen.container
+        .querySelector<HTMLButtonElement>('[aria-label="Close terminal group"]')!
+        .click();
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0]?.[0]).toContain('"Terminal 1", "Terminal 2"');
+    expect(onCloseTerminal).not.toHaveBeenCalled();
+    await screen.rerender(<Drawer threadRef={other} onCloseTerminal={onCloseTerminal} />);
+    if (outcome === "permission revoked") fixture.canOperate = false;
+    await act(async () => decision.resolve(outcome !== "cancel"));
+    expect(onCloseTerminal.mock.calls).toEqual(
+      outcome === "confirm"
+        ? [
+            ["term-1", original],
+            ["term-2", original],
+          ]
+        : [],
+    );
+  },
+);
 
 it("drops input until the shell runs instead of failing a write for every key", async () => {
   const { original } = setup("starting");

@@ -8311,7 +8311,10 @@
     ["message"],
     ". Schließe das Terminal und öffne es erneut, um es noch einmal zu versuchen."
   ],
-  "7ddf4a6c388df5f9": "Einzeln",
+  "8e35febe9aab9f46": "Terminalgruppe schließen",
+  "3d3c56bb4466ac41": "Terminalaktionen",
+  "56bf1a5648547723": "Terminalgruppe schließen",
+  "d87129d4d373add0": "Alle schließen",
   "8439849a7c713585": "Gestapelt",
   "bceed73aed25e9b6": "Nebeneinander",
   "d3b0cba53b777347": [["terminal"], " schließen (", ["shortcut"], ")"],
