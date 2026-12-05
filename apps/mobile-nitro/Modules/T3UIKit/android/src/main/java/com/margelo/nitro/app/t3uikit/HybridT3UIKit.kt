@@ -59,6 +59,8 @@ import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.HybridViewController
 import com.margelo.nitro.renderer.HybridViewControllerSpec
 import com.margelo.nitro.renderer.ListScrollActivity
+import com.margelo.nitro.renderer.TextInputColors
+import com.margelo.nitro.renderer.TextInputTheme
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -73,6 +75,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import org.json.JSONObject
 
 class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   init {
@@ -1083,9 +1086,23 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun setAndroidNavigationStyle(style: String) {
     mainHandler.post {
+      applyTextInputColors(style)
       val activity = runCatching { AndroidHost.activity }.getOrNull()
       AndroidNavigationChrome.applyNavigationConfig(style, activity)
     }
+  }
+
+  // Nitro UI's TextInput takes no color props, so the theme's colors ride on the chrome config.
+  // A bundle that predates them leaves the inputs on the Activity theme.
+  private fun applyTextInputColors(config: String) {
+    fun color(json: JSONObject, key: String): Int? =
+      json.optString(key).takeIf { it.isNotEmpty() }?.let(HybridComposerEditorView::parseColor)
+    val json = runCatching { JSONObject(config) }.getOrNull() ?: return
+    val text = color(json, "inputText") ?: return
+    val placeholder = color(json, "inputPlaceholder") ?: return
+    val cursor = color(json, "inputCursor") ?: return
+    val selection = (cursor and 0x00FFFFFF) or (0x52 shl 24)
+    TextInputTheme.colors = TextInputColors(text, placeholder, cursor, selection)
   }
 
   override fun chromePosture(): String = "phone"
