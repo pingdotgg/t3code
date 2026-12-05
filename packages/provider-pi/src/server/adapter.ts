@@ -368,6 +368,8 @@ type PiMessageTokenUsage = Pick<
 interface ActivePiTurn {
   readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly providerTurn: OrchestrationV2ProviderTurn;
+  /** Keys Pi's synthetic item ids; the derived turn id would nest and re-encode in each. */
+  readonly nativeTurnKey: string;
   readonly startedAt: DateTime.Utc;
   readonly itemOrdinals: Map<string, number>;
   nextItemOrdinal: number;
@@ -1206,7 +1208,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       });
 
       const compactionNativeItemId = (turn: ActivePiTurn): string =>
-        `compaction:${turn.providerTurn.id}:${turn.nextItemOrdinal}`;
+        `compaction:${turn.nativeTurnKey}:${turn.nextItemOrdinal}`;
 
       const emitCompaction = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
@@ -1338,7 +1340,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         });
 
       const streamItemId = (turn: ActivePiTurn, contentIndex: number) =>
-        `${turn.providerTurn.id}:m${turn.messageOrdinal}:c${contentIndex}`;
+        `${turn.nativeTurnKey}:m${turn.messageOrdinal}:c${contentIndex}`;
 
       const streamItemFor = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
@@ -1813,7 +1815,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           threadState?.activeTurn === turn
             ? emitSystemNotice(
                 turn,
-                `queue-cleared:${turn.providerTurn.id}`,
+                `queue-cleared:${turn.nativeTurnKey}`,
                 [
                   `Stop cleared ${cleared.length} queued ${cleared.length === 1 ? "message" : "messages"} Pi had not read:`,
                   // Image-only messages come back as empty text.
@@ -1838,7 +1840,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const notifyType = recordString(event, "notifyType");
           yield* emitSystemNotice(
             turn,
-            `notify:${turn.providerTurn.id}:${turn.nextItemOrdinal}`,
+            `notify:${turn.nativeTurnKey}:${turn.nextItemOrdinal}`,
             message,
             notifyType === "warning" || notifyType === "error" ? notifyType : "info",
           );
@@ -2016,7 +2018,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           return;
         }
         const emittedAt = yield* DateTime.now;
-        const nativeItemId = `extension-error:${turn.providerTurn.id}:${turn.nextItemOrdinal}`;
+        const nativeItemId = `extension-error:${turn.nativeTurnKey}:${turn.nextItemOrdinal}`;
         const extensionName = piExtensionDisplayName(recordString(event, "extensionPath"));
         const extensionEvent = recordString(event, "event");
         const detail = recordString(event, "error")?.trim();
@@ -3548,7 +3550,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 ? yield* resolvePromptPayload(turnInput.message.text, turnInput.message.attachments)
                 : null;
             const startedAt = yield* DateTime.now;
-            const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
+            const syntheticNativeTurnId = IdAllocator.digestNativeId(
+              `${state.providerThread.id}:attempt:${turnInput.attemptId}`,
+            );
             const providerTurn: OrchestrationV2ProviderTurn = {
               id: idAllocator.derive.providerTurn({
                 driver: PI_PROVIDER,
@@ -3569,6 +3573,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const activeTurn: ActivePiTurn = {
               turnInput,
               providerTurn,
+              nativeTurnKey: syntheticNativeTurnId,
               startedAt,
               itemOrdinals: new Map(),
               nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
