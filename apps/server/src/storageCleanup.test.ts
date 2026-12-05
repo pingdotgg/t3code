@@ -870,6 +870,9 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
           ]);
         }
         if (kind === "uppercase") yield* fs.rename(`${nested}/.git`, `${nested}/.GIT`);
+        // Without a remote, the bare repository's history has no other copy.
+        if (kind === "bare")
+          yield* command(repo, [`--git-dir=${nested}`, "remote", "remove", "origin"]);
         yield* fs.writeFileString(`${nested}/uncommitted.txt`, "irreplaceable work\n");
         expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
         const report = yield* service.runNow;
@@ -898,12 +901,13 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
 
 it.live.each([
   "clean",
-  "bare mirror",
-  "push mirror",
+  "swiftpm mirror",
+  "local mirror branch",
   "paused rebase",
   "reflog-only commit",
   "local tag",
   "assume-unchanged edit",
+  "executable bit",
   "dirty inner clone",
   "stored submodule",
   "uppercase marker",
@@ -931,29 +935,35 @@ it.live.each([
         "-m",
         "local only",
       ]);
-      if (kind === "bare mirror") {
-        // SwiftPM and Xcode keep a `--mirror` clone of each dependency beside its checkout.
-        yield* command(repo, [
-          "clone",
-          "--mirror",
-          "--no-hardlinks",
-          repo,
-          `${worktree}/dist/repositories/package`,
-        ]);
+      const mirror = `${worktree}/dist/repositories/package`;
+      if (kind === "swiftpm mirror") {
+        // Upstream tags a release no branch reaches; SwiftPM pins it through its in-tree mirror.
+        const release = (yield* command(repo, [
+          "commit-tree",
+          "HEAD^{tree}",
+          "-p",
+          "HEAD",
+          "-m",
+          "release",
+        ])).stdout.trim();
+        yield* command(repo, ["tag", "1.0.0", release]);
+        yield* command(repo, ["clone", "--mirror", "--no-hardlinks", repo, mirror]);
+        const pinned = `${checkouts}/pinned`;
+        yield* command(repo, ["clone", "--shared", "--no-checkout", mirror, pinned]);
+        yield* command(pinned, ["checkout", "--quiet", "--detach", "1.0.0"]);
       }
-      if (kind === "push mirror") {
-        // A push mirror also sets `remote.<name>.mirror`, but holds commits its remote may lack.
-        const mirror = `${worktree}/dist/repositories/package`;
-        yield* command(repo, ["init", "--bare", "-b", "main", mirror]);
-        yield* command(repo, ["push", mirror, "main"]);
-        yield* command(repo, [
+      if (kind === "local mirror branch") {
+        yield* command(repo, ["clone", "--mirror", "--no-hardlinks", repo, mirror]);
+        const local = (yield* command(repo, [
           `--git-dir=${mirror}`,
-          "remote",
-          "add",
-          "--mirror=push",
-          "origin",
-          repo,
-        ]);
+          "commit-tree",
+          "HEAD^{tree}",
+          "-p",
+          "HEAD",
+          "-m",
+          "local only",
+        ])).stdout.trim();
+        yield* command(repo, [`--git-dir=${mirror}`, "update-ref", "refs/heads/local-work", local]);
       }
       if (kind === "paused rebase") {
         // An interrupted `rebase --autostash` keeps its stash outside every ref and reflog.
@@ -973,6 +983,10 @@ it.live.each([
         yield* command(checkout, ["update-index", "--assume-unchanged", "tracked.txt"]);
         yield* fs.writeFileString(`${checkout}/tracked.txt`, "irreplaceable work\n");
       }
+      if (kind === "executable bit") {
+        yield* command(checkout, ["update-index", "--assume-unchanged", "tracked.txt"]);
+        yield* fs.chmod(`${checkout}/tracked.txt`, 0o755);
+      }
       if (kind === "dirty inner clone") {
         yield* fs.writeFileString(`${checkout}/.git/info/exclude`, "inner/\n");
         yield* command(repo, ["clone", "--no-hardlinks", repo, `${checkout}/inner`]);
@@ -980,13 +994,18 @@ it.live.each([
       }
       if (kind === "stored submodule") {
         // A deinitialized submodule leaves its history only in the clone's `.git/modules`.
-        yield* command(repo, [
-          "clone",
-          "--bare",
-          "--no-hardlinks",
-          repo,
-          `${checkout}/.git/modules/sub`,
-        ]);
+        const store = `${checkout}/.git/modules/sub`;
+        yield* command(repo, ["clone", "--bare", "--no-hardlinks", repo, store]);
+        const local = (yield* command(repo, [
+          `--git-dir=${store}`,
+          "commit-tree",
+          "HEAD^{tree}",
+          "-p",
+          "HEAD",
+          "-m",
+          "local only",
+        ])).stdout.trim();
+        yield* command(repo, [`--git-dir=${store}`, "update-ref", "refs/heads/local-work", local]);
       }
       if (kind === "uppercase marker") {
         // On a case-sensitive disk Git does not read `.GIT` and finds the parent worktree instead.
@@ -1006,7 +1025,7 @@ it.live.each([
       }
       expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
       const report = yield* service.runNow;
-      const removable = kind === "clean" || kind === "bare mirror";
+      const removable = kind === "clean" || kind === "swiftpm mirror";
       expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject(
         removable
           ? { outcome: "removed" }

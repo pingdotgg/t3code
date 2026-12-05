@@ -448,7 +448,14 @@ const make = Effect.gen(function* () {
           Effect.map((target) => ({ ...entry, type: "SymbolicLink", target })),
           Effect.catchIf(
             (error) => errorCode(error) === "EINVAL",
-            () => fs.stat(file).pipe(Effect.map((info) => ({ ...entry, type: info.type }))),
+            () =>
+              fs.stat(file).pipe(
+                Effect.map((info) => ({
+                  ...entry,
+                  type: info.type,
+                  executable: (info.mode & 0o100) !== 0,
+                })),
+              ),
           ),
           Effect.catchIf(
             (error) => errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR",
@@ -463,8 +470,18 @@ const make = Effect.gen(function* () {
     const linkFiles: typeof files = [];
     for (const entry of onDisk) {
       if (entry === null) continue;
-      if (entry.type === "File") (entry.mode === "120000" ? linkFiles : files).push(entry);
-      else if (!("target" in entry) || entry.mode !== "120000") return reason(entry.file);
+      if (entry.type === "File") {
+        // Hashing compares contents only. A changed executable bit is a change too where the
+        // filesystem has one, even with core.fileMode off: keeping is the safe answer.
+        if (
+          !isWindows &&
+          "executable" in entry &&
+          entry.mode !== "120000" &&
+          entry.executable !== (entry.mode === "100755")
+        )
+          return reason(entry.file);
+        (entry.mode === "120000" ? linkFiles : files).push(entry);
+      } else if (!("target" in entry) || entry.mode !== "120000") return reason(entry.file);
       // Hashing a link's path would hash the file it points to.
       else if (
         (yield* inspect(["hash-object", "--stdin"], entry.target)).stdout.trim() !== entry.id
@@ -486,10 +503,10 @@ const make = Effect.gen(function* () {
     return changed === undefined ? null : reason(changed.file);
   });
 
-  // Complete clones inside one of the worktree's ignored folders (SwiftPM checkouts and their bare
-  // mirrors, vendored dependencies) are regenerable: no local changes, and every commit, reflog
-  // included, is on a remote-tracking ref. Local tags do not count; they can be the only copy of a
-  // commit. A fetch mirror's own refs are the remote's.
+  // Clones in an ignored folder are regenerable when clean and every commit, reflog included, is
+  // reached by a remote-tracking ref or a remote that is a local repository (SwiftPM checks out
+  // from an in-tree mirror). A network remote cannot be read offline, so a fetch mirror's own refs
+  // and local tags prove nothing.
   const regenerableClone = Effect.fn("storageCleanup.regenerableClone")(
     function* (root: string, target: string) {
       const relative = path.relative(root, target);
@@ -516,16 +533,51 @@ const make = Effect.gen(function* () {
         "rev-parse",
         "--show-toplevel",
       ]);
-      const unpushedCommits = (gitDir: string[]) =>
-        inspect("nestedRepositoryUnpushed", target, [
+      const unpushedCommits = Effect.fnUntraced(function* (gitDir: string[]) {
+        const remotes = yield* inspect("nestedRepositoryRemotes", target, [
           ...gitDir,
-          "rev-list",
-          "--all",
-          "--reflog",
-          "--not",
-          "--remotes",
-          "--count",
-        ]).pipe(Effect.map((result) => result.exitCode !== 0 || result.stdout.trim() !== "0"));
+          "config",
+          "--get-regexp",
+          "^remote\\..*\\.url$",
+        ]);
+        const published: string[] = [];
+        for (const line of remotes.stdout.split("\n")) {
+          const url = line.slice(line.indexOf(" ") + 1).replace(/^file:\/\//, "");
+          // Statting a network path makes Windows sign in to its host with the user's credentials.
+          if (!line.includes(" ") || !path.isAbsolute(url) || isNetworkPath(url)) continue;
+          if (!(yield* fs.exists(url))) continue;
+          const refs = yield* git.execute({
+            operation: "StorageCleanup.nestedRepositoryRemoteRefs",
+            cwd: target,
+            args: [...gitDir, "ls-remote", "--", url],
+            allowNonZeroExit: true,
+            maxOutputBytes: 4 * 1024 * 1024,
+          });
+          if (refs.exitCode !== 0 || refs.stdoutTruncated) continue;
+          for (const ref of refs.stdout.split("\n"))
+            if (ref !== "") published.push(`^${ref.split("\t")[0]}\n`);
+        }
+        const result = yield* git.execute({
+          operation: "StorageCleanup.nestedRepositoryUnpushed",
+          cwd: target,
+          args: [
+            ...gitDir,
+            "rev-list",
+            "--all",
+            "--reflog",
+            "--not",
+            "--remotes",
+            "--not",
+            "--ignore-missing",
+            "--stdin",
+            "--count",
+          ],
+          stdin: published.join(""),
+          allowNonZeroExit: true,
+          maxOutputBytes: 1024,
+        });
+        return result.exitCode !== 0 || result.stdout.trim() !== "0";
+      });
       if (toplevel.exitCode !== 0) {
         // Named explicitly: a bare repository has no work tree, and safe.bareRepository can refuse
         // to discover one.
@@ -536,15 +588,6 @@ const make = Effect.gen(function* () {
           "--is-bare-repository",
         ]);
         if (bare.exitCode !== 0 || bare.stdout.trim() !== "true") return false;
-        // A fetch mirror (`clone --mirror`) copies every remote ref over its own. A push mirror
-        // sets `mirror` too but fetches nothing, so only the refspec tells them apart.
-        const fetch = yield* inspect("nestedRepositoryMirror", target, [
-          ...gitDir,
-          "config",
-          "--get-regexp",
-          "^remote\\..*\\.fetch$",
-        ]);
-        if (fetch.stdout.split("\n").some((line) => line.endsWith(" +refs/*:refs/*"))) return true;
         return !(yield* unpushedCommits(gitDir));
       }
       if (pathKey(toplevel.stdout.trim()) !== pathKey(target)) return false;
