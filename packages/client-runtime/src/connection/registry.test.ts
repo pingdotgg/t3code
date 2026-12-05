@@ -1639,35 +1639,7 @@ describe("EnvironmentRegistry routes", () => {
     }),
   );
 
-  it.effect("re-pairing the same address replaces that route rather than adding another", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness(
-        [LAN_TARGET, RELAY_TARGET],
-        [LAN_PROFILE],
-        [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
-      );
-      yield* Effect.gen(function* () {
-        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-        const repaired = new BearerConnectionTarget({
-          ...LAN_TARGET,
-          connectionId: "bearer:lan-again",
-        });
-        yield* registry.register(
-          lanRegistration(
-            repaired,
-            new BearerConnectionProfile({ ...LAN_PROFILE, connectionId: repaired.connectionId }),
-          ),
-        );
-
-        expect(routesOf(yield* Ref.get(harness.storedTargets), LAN_TARGET.environmentId)).toEqual([
-          repaired,
-          RELAY_TARGET,
-        ]);
-      }).pipe(Effect.provide(harness.layer), Effect.scoped);
-    }),
-  );
-
-  it.effect("re-pairing an address removes the routes that borrowed its old token", () =>
+  it.effect("re-pairing an address replaces its route and the routes borrowing its token", () =>
     Effect.gen(function* () {
       const tailnetOrigin = "https://desk.tail1234.ts.net";
       const learnedId = `learned:${LAN_TARGET.environmentId}:${tailnetOrigin}@${LAN_TARGET.connectionId}`;
