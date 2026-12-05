@@ -752,15 +752,23 @@ function PullRequestCodeTab({
     fileHeadShas,
     sourceFileVersions,
   } = diffModel(loadedSlices, `pull-request:${scopeKey}:${ignoreWhitespace}`, ignoreWhitespace);
-  const diffSettled = !diffQuery.isPending;
+  // A failed refetch keeps showing the cached page, which may predate the head it is tagged with.
+  const diffFresh = !diffQuery.isPending && diffQuery.error === null;
+  const latestHeadSha = detail.headSha;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves persisted comments to a newer head once their file's loaded diff proves the lines unchanged
   useEffect(() => {
-    if (commit !== null || !diffSettled) return;
-    const moves = unchangedCommentMoves(pendingComments, fileHeadShas, sourceFileVersions);
-    for (const [headSha, ids] of moves) moveComments(reviewKey, ids, headSha);
+    if (commit !== null || !diffFresh || latestHeadSha === undefined) return;
+    const moved = unchangedCommentMoves(
+      pendingComments,
+      latestHeadSha,
+      fileHeadShas,
+      sourceFileVersions,
+    );
+    if (moved.length > 0) moveComments(reviewKey, moved, latestHeadSha);
   }, [
     commit,
-    diffSettled,
+    diffFresh,
+    latestHeadSha,
     pendingComments,
     fileHeadShas,
     sourceFileVersions,
@@ -1463,8 +1471,7 @@ function PullRequestCodeTab({
           kind="draft"
           rangeLabel={`${draft.path}:${getReviewPositionAnchor(draft.position).line}`}
           completionScope={canCommentOnLines ? completionScope : null}
-          // A cached page shows until its refetch lands and may predate the head it is tagged with.
-          pending={canCommentOnLines && diffQuery.isPending}
+          pending={canCommentOnLines && !diffFresh}
           submitLabel={canCommentOnLines ? gt`Add to review` : gt`Add to agent`}
           {...(canCommentOnLines && onAddToAgentSelection
             ? {
@@ -1490,7 +1497,7 @@ function PullRequestCodeTab({
               }
               return;
             }
-            if (diffQuery.isPending) return;
+            if (!diffFresh) return;
             const fileVersion = sourceFileVersions.get(draft.path);
             addComment(reviewKey, {
               id: nextPendingReviewCommentId(),

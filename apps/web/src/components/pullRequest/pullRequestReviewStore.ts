@@ -178,21 +178,21 @@ export function isOutdatedReviewComment(
   return comment.headSha !== undefined && comment.headSha !== headSha;
 }
 
-/** Comments whose file diff is unchanged at a newer page head, grouped by the head they move to. */
+/** Comments from an older head whose file diff is unchanged on a page at `headSha`. */
 export function unchangedCommentMoves(
   comments: ReadonlyArray<PendingReviewComment>,
+  headSha: string,
   fileHeadShas: ReadonlyMap<string, string | undefined>,
   fileVersions: ReadonlyMap<string, number>,
-): ReadonlyMap<string, ReadonlyArray<string>> {
-  const moves = new Map<string, Array<string>>();
-  for (const comment of comments) {
-    const headSha = fileHeadShas.get(comment.path);
+): ReadonlyArray<string> {
+  return comments.flatMap((comment) => {
     const fileVersion = fileVersions.get(comment.path);
-    if (comment.headSha === undefined || headSha === undefined || headSha === comment.headSha) {
-      continue;
-    }
-    if (fileVersion === undefined || comment.fileVersion !== fileVersion) continue;
-    moves.set(headSha, [...(moves.get(headSha) ?? []), comment.id]);
-  }
-  return moves;
+    return comment.headSha !== undefined &&
+      comment.headSha !== headSha &&
+      fileHeadShas.get(comment.path) === headSha &&
+      fileVersion !== undefined &&
+      comment.fileVersion === fileVersion
+      ? [comment.id]
+      : [];
+  });
 }
