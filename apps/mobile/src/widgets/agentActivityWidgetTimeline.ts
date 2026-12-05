@@ -3,7 +3,7 @@ import { msg, plural, part } from "gt-react-native";
 
 import { m, type MessageResolver } from "../i18n/messages";
 
-import type { AgentActivityProps, AgentActivityText } from "./AgentActivity";
+import type { AgentActivityPhase, AgentActivityProps, AgentActivityText } from "./AgentActivity";
 
 // The widget only refreshes while the app is open, so after this long it stops
 // claiming an agent is still working. Matches the Live Activity's stale date.
@@ -83,6 +83,49 @@ export function agentActivityText(
   };
 }
 
+/** The relay's snapshot statuses are English; the widget shows the app's language instead. */
+function agentActivityStatus(phase: AgentActivityPhase, resolve: MessageResolver): string {
+  switch (phase) {
+    case "starting":
+      return resolve(msg({ context: "agent status" })`Connecting`);
+    case "running":
+      return resolve(msg({ context: "agent status" })`Working`);
+    case "waiting_for_approval":
+      return resolve(msg({ context: "agent waits for an approval" })`Approval`);
+    case "waiting_for_input":
+      return resolve(msg({ context: "agent waits for user input" })`Input`);
+    case "completed":
+      return resolve(msg({ context: "agent work status" })`Done`);
+    case "failed":
+      return resolve(msg({ context: "agent work status" })`Failed`);
+    case "stale":
+      return resolve(msg({ context: "agent status" })`Waiting`);
+  }
+}
+
+/** Card and widget props for a relay snapshot, in the app's language. */
+export function agentActivityProps(
+  aggregate: RelayAgentActivityAggregateState,
+  resolve: MessageResolver = m,
+): AgentActivityProps {
+  return {
+    text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), resolve),
+    title: aggregate.title,
+    subtitle:
+      aggregate.activeCount > 0
+        ? resolve(msg("Agent work in progress"))
+        : aggregate.activities[0]?.phase === "failed"
+          ? resolve(msg("Agent work failed"))
+          : resolve(msg("Agent work completed")),
+    activeCount: aggregate.activeCount,
+    updatedAt: aggregate.updatedAt,
+    activities: aggregate.activities.map((row) => ({
+      ...row,
+      status: agentActivityStatus(row.phase, resolve),
+    })),
+  };
+}
+
 export function agentActivityWidgetTimeline(
   source: AgentActivityWidgetSource,
   now: number,
@@ -108,15 +151,7 @@ export function agentActivityWidgetTimeline(
     return [{ date: new Date(now), props }];
   }
 
-  const { aggregate } = source;
-  const props: AgentActivityProps = {
-    text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), resolve),
-    title: aggregate.title,
-    subtitle: aggregate.subtitle,
-    activeCount: aggregate.activeCount,
-    updatedAt: aggregate.updatedAt,
-    activities: aggregate.activities,
-  };
+  const props = agentActivityProps(source.aggregate, resolve);
   const hasInFlightRows = props.activities.some(
     (row) => row.phase !== "completed" && row.phase !== "failed",
   );

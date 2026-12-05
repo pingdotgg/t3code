@@ -33,6 +33,7 @@ import {
 } from "../../persistence/mobile-preferences";
 import { MobileSecureStorageError } from "../../persistence/mobile-secure-storage";
 import * as MobileStorage from "../../persistence/mobile-storage";
+import { setActiveLocale } from "../../i18n/messages";
 import {
   __resetAgentAwarenessRemoteRegistrationForTest,
   agentAwarenessNotificationsReady,
@@ -463,6 +464,142 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
     }).pipe(Effect.provide(layerRelayTest));
   });
+
+  it.effect("re-registers in a language switched while a registration is in flight", () => {
+    const fetchMock = stubRelayFetch();
+    Constants.expoConfig!.extra = {
+      relay: {
+        url: "https://relay.example.test/",
+      },
+    };
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+
+    const registeredLocales = () =>
+      Effect.promise(() =>
+        Promise.all(
+          fetchMock.mock.calls
+            .map((call) => call as unknown as [unknown, RequestInit | undefined])
+            .filter(([request]) =>
+              (request instanceof Request ? request.url : String(request)).endsWith(
+                "/v1/mobile/devices",
+              ),
+            )
+            .map(async ([request, init]) => {
+              const body =
+                request instanceof Request
+                  ? await request.clone().text()
+                  : (init?.body as string | undefined);
+              return (JSON.parse(body ?? "{}") as { locale?: string }).locale;
+            }),
+        ),
+      );
+
+    const isDeviceRequest = (request: RequestInfo | URL) =>
+      (request instanceof Request ? request.url : String(request)).endsWith("/v1/mobile/devices");
+    const stubbed = fetchMock.getMockImplementation()!;
+    let releaseFirst: (() => void) | undefined;
+    const firstStarted = Promise.withResolvers<void>();
+    fetchMock.mockImplementation((request: RequestInfo | URL) => {
+      if (!isDeviceRequest(request) || releaseFirst) return stubbed(request);
+      const held = Promise.withResolvers<void>();
+      releaseFirst = held.resolve;
+      firstStarted.resolve();
+      return held.promise.then(() => stubbed(request));
+    });
+
+    return Effect.gen(function* () {
+      const background = yield* Effect.forkChild(runBackgroundOperations());
+      yield* Effect.promise(() => firstStarted.promise);
+      // The switch lands while the English registration is still in flight.
+      setActiveLocale("zh");
+      releaseFirst!();
+      yield* Fiber.join(background);
+      yield* runBackgroundOperations();
+      expect(yield* registeredLocales()).toEqual(["en", "zh"]);
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => setActiveLocale("en"))),
+      Effect.provide(layerRelayTest),
+    );
+  });
+
+  it.effect(
+    "replaces a pending locale when switching back to the active locale and away again",
+    () => {
+      const fetchMock = stubRelayFetch();
+      Constants.expoConfig!.extra = {
+        relay: {
+          url: "https://relay.example.test/",
+        },
+      };
+      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+
+      const isDeviceRequest = (request: RequestInfo | URL) =>
+        (request instanceof Request ? request.url : String(request)).endsWith("/v1/mobile/devices");
+      const stubbed = fetchMock.getMockImplementation()!;
+      let deviceRequestCount = 0;
+      const secondStarted = Promise.withResolvers<void>();
+      let releaseSecond: (() => void) | undefined;
+      const recordedLocales: Array<string | undefined> = [];
+      fetchMock.mockImplementation(async (request: RequestInfo | URL, init?: RequestInit) => {
+        if (!isDeviceRequest(request)) return stubbed(request);
+        deviceRequestCount += 1;
+        const body =
+          request instanceof Request
+            ? await request.clone().text()
+            : (init?.body as string | undefined);
+        recordedLocales.push((JSON.parse(body ?? "{}") as { locale?: string }).locale);
+        if (deviceRequestCount === 2) {
+          const held = Promise.withResolvers<void>();
+          releaseSecond = held.resolve;
+          secondStarted.resolve();
+          await held.promise;
+        }
+        return stubbed(request);
+      });
+
+      const thirdLookupStarted = Promise.withResolvers<void>();
+      let releaseThirdLookup: (() => void) | undefined;
+      let tokenLookups = 0;
+      vi.mocked(Notifications.getDevicePushTokenAsync).mockImplementation(async () => {
+        tokenLookups += 1;
+        if (tokenLookups === 3) {
+          const held = Promise.withResolvers<void>();
+          releaseThirdLookup = held.resolve;
+          thirdLookupStarted.resolve();
+          await held.promise;
+        }
+        return { type: "ios", data: "apns-device-token" };
+      });
+
+      return Effect.gen(function* () {
+        yield* runBackgroundOperations();
+        expect(recordedLocales).toEqual(["en"]);
+
+        // Start a zh registration and hold it in flight.
+        setActiveLocale("zh");
+        const secondRun = yield* Effect.forkChild(runBackgroundOperations());
+        yield* Effect.promise(() => secondStarted.promise);
+
+        // Queue pending en, then switch back to zh while zh is still active.
+        setActiveLocale("en");
+        setActiveLocale("zh");
+        releaseSecond!();
+
+        // The pending registration starts with active input zh (not stale en);
+        // switching to en while it is still running must queue an en registration.
+        yield* Effect.promise(() => thirdLookupStarted.promise);
+        setActiveLocale("en");
+        releaseThirdLookup!();
+
+        yield* Fiber.join(secondRun);
+        yield* runBackgroundOperations();
+        expect(recordedLocales.at(-1)).toBe("en");
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => setActiveLocale("en"))),
+        Effect.provide(layerRelayTest),
+      );
+    },
+  );
 
   it.effect("keeps a registered status when a later refresh fails", () => {
     stubRelayFetch();
