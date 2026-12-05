@@ -833,6 +833,15 @@ const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOut
     Effect.retry(settlement, { schedule: lockRetrySchedule, while: isLockTimeout }),
   );
 
+const steerSettlementRetrySchedule = Schedule.exponential("100 millis").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+  ),
+);
+// Only this worker knows the steer may have been delivered until the marker is saved.
+const retrySteerSettlement = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOutboxError>) =>
+  Effect.interruptible(Effect.retry(settlement, { schedule: steerSettlementRetrySchedule }));
+
 type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId">;
 
 export interface OrchestrationEffectWorkerV2Shape {
@@ -883,37 +892,40 @@ export const layerWithOptions = (
       const requeueClaim = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
-      ) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.void
-          : outbox
-              .retry({
-                effectId: effect.id,
-                workerId,
-                error: `Worker failed before settling the claimed effect: ${Cause.pretty(cause)}`,
-                delayMs: 0,
-              })
-              .pipe(
-                retryWhileLocked,
-                Effect.flatMap((requeued) =>
-                  requeued
-                    ? Effect.logWarning("Requeued effect after unexpected worker failure", {
-                        effectId: effect.id,
-                        effectType: effect.request.type,
-                      })
-                    : Effect.logWarning("Could not requeue effect after worker lost its lease", {
-                        effectId: effect.id,
-                        effectType: effect.request.type,
-                      }),
-                ),
-                Effect.catchCause((requeueCause) =>
-                  Effect.logError("Failed to requeue effect after unexpected worker failure", {
+      ) => {
+        if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+        const steerBookkeeping = isSteerBookkeeping(effect);
+        return outbox
+          .retry({
+            effectId: effect.id,
+            workerId,
+            error: steerBookkeeping
+              ? EffectOutbox.UNCONFIRMED_STEER_DELIVERY
+              : `Worker failed before settling the claimed effect: ${Cause.pretty(cause)}`,
+            delayMs: 0,
+          })
+          .pipe(
+            steerBookkeeping ? retrySteerSettlement : retryWhileLocked,
+            Effect.flatMap((requeued) =>
+              requeued
+                ? Effect.logWarning("Requeued effect after unexpected worker failure", {
                     effectId: effect.id,
                     effectType: effect.request.type,
-                    error: Cause.pretty(requeueCause),
+                  })
+                : Effect.logWarning("Could not requeue effect after worker lost its lease", {
+                    effectId: effect.id,
+                    effectType: effect.request.type,
                   }),
-                ),
-              );
+            ),
+            Effect.catchCause((requeueCause) =>
+              Effect.logError("Failed to requeue effect after unexpected worker failure", {
+                effectId: effect.id,
+                effectType: effect.request.type,
+                error: Cause.pretty(requeueCause),
+              }),
+            ),
+          );
+      };
       const terminalizeClaim = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
@@ -1019,7 +1031,7 @@ export const layerWithOptions = (
           if (Exit.isSuccess(exit)) {
             return yield* Effect.gen(function* () {
               const completed = yield* steerBookkeeping
-                ? retryWhileLocked(
+                ? retrySteerSettlement(
                     outbox.fail({
                       effectId: effect.id,
                       workerId,
@@ -1062,7 +1074,7 @@ export const layerWithOptions = (
           });
           const updated =
             uncertainSteer || steerBookkeeping
-              ? yield* retryWhileLocked(
+              ? yield* retrySteerSettlement(
                   outbox.retry({
                     effectId: effect.id,
                     workerId,

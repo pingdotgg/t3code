@@ -269,6 +269,28 @@ const isTurnTerminalNotification = (method: string) =>
 const unconfirmedRequest = (cause: VibeAppServerError.VibeAppServerError) =>
   cause._tag !== "VibeAppServerRequestError" || cause.code === "terminated";
 
+const isOpenHistoryEntry = (entry: Record<string, unknown>) =>
+  entry["type"] === "effect"
+    ? !vibeEffectSettled(entry)
+    : (entry["type"] === "message" || entry["type"] === "reasoning") &&
+      entry["generationStatus"] === "in_progress";
+
+const settledHistoryEntry = (
+  entry: Record<string, unknown>,
+  turn: Pick<OrchestrationV2ProviderTurn, "status"> & { readonly completedAt: DateTime.Utc },
+) => ({
+  ...entry,
+  ...(entry["type"] === "effect"
+    ? {
+        state: {
+          ...asRecord(entry["state"]),
+          status: turn.status === "interrupted" ? "cancelled" : turn.status,
+        },
+      }
+    : { generationStatus: "completed" }),
+  updatedAt: DateTime.toEpochMillis(turn.completedAt),
+});
+
 const unconfirmedStart = (cause?: VibeAppServerError.VibeAppServerError) =>
   new ProviderAdapter.ProviderAdapterProtocolError({
     driver: VIBE_PROVIDER,
@@ -453,13 +475,8 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     const rememberHistoryEntry = (id: string, entry: Record<string, unknown>, eventId?: number) => {
       state.entries.set(id, entry);
       if (eventId !== undefined) state.historyEventIds.set(id, eventId);
-      const open =
-        entry["type"] === "effect"
-          ? !vibeEffectSettled(entry)
-          : (entry["type"] === "message" || entry["type"] === "reasoning") &&
-            entry["generationStatus"] === "in_progress";
       state.settledEntries.delete(id);
-      if (open) {
+      if (isOpenHistoryEntry(entry)) {
         state.openEntries.add(id);
         return;
       }
@@ -648,6 +665,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     const sessionIdOf = () => state.thread?.nativeThreadRef?.nativeId ?? undefined;
     const historyReloads = new Map<string, { revision: number }>();
     const historyReloadLock = yield* Semaphore.make(1);
+    const notificationProjectionLock = yield* Semaphore.make(1);
     const hasLiveChild = () =>
       [...state.childSessions.values()].includes(true) ||
       [...state.callbackByRequest.values()].some(({ sessionId }) => sessionId !== sessionIdOf());
@@ -828,18 +846,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         for (const entryId of state.openEntries) {
           const entry = state.entries.get(entryId);
           if (entry?.["turnId"] !== nativeTurnId) continue;
-          const finalEntry = {
-            ...entry,
-            ...(entry["type"] === "effect"
-              ? {
-                  state: {
-                    ...asRecord(entry["state"]),
-                    status: terminalStatus === "interrupted" ? "cancelled" : terminalStatus,
-                  },
-                }
-              : { generationStatus: "completed" }),
-            updatedAt: DateTime.toEpochMillis(completedAt),
-          };
+          const finalEntry = settledHistoryEntry(entry, { status: terminalStatus, completedAt });
           rememberHistoryEntry(entryId, finalEntry);
           yield* projectHistoryEntry(finalEntry, entryId, input.threadId);
         }
@@ -914,7 +921,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         yield* projectHistoryEntry(patched, entryId, input.threadId, { previous: stored, patch });
         return;
       }
-    });
+    }, notificationProjectionLock.withPermits(1));
     const recoverNotification = Effect.fn("VibeAdapterV2.recoverNotification")(function* (
       sessionId: string,
       method: string,
@@ -1373,27 +1380,44 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             Stream.filter((item) => item["id"] === entryId),
             Stream.runHead,
           );
-          if (
-            historyReloads.get(entryId) !== reload ||
-            attached.closing ||
-            state.entries.has(entryId)
-          )
-            return;
-          if (revision !== reload.revision) continue;
-          if (Option.isNone(entry))
-            return yield* protocolError("Vibe history no longer contains the updated entry.");
-          if (
-            childSession &&
-            (entry.value["type"] !== "callback" || !state.childSessions.has(sessionId))
-          )
-            return;
-          // Native history already includes the patch. A later patch needs another read
-          // because this page does not include an event watermark for incremental updates.
-          yield* projectHistoryEntry(entry.value, entryId, input.threadId, {
-            previous: undefined,
-            replaceOutput: true,
-          });
-          return;
+          const reread = yield* notificationProjectionLock.withPermits(1)(
+            Effect.gen(function* () {
+              if (
+                historyReloads.get(entryId) !== reload ||
+                attached.closing ||
+                state.entries.has(entryId)
+              )
+                return false;
+              // The page has no watermark, so a patch received during the read needs another read.
+              if (revision !== reload.revision) return true;
+              if (Option.isNone(entry))
+                return yield* protocolError("Vibe history no longer contains the updated entry.");
+              if (
+                childSession &&
+                (entry.value["type"] !== "callback" || !state.childSessions.has(sessionId))
+              )
+                return false;
+              const nativeTurnId = str(entry.value["turnId"]);
+              const turn =
+                nativeTurnId === undefined
+                  ? undefined
+                  : state.observedTurns.get(nativeTurnId)?.turn;
+              const recovered =
+                turn?.completedAt != null && isOpenHistoryEntry(entry.value)
+                  ? settledHistoryEntry(entry.value, {
+                      status: turn.status,
+                      completedAt: turn.completedAt,
+                    })
+                  : entry.value;
+              rememberHistoryEntry(entryId, recovered);
+              yield* projectHistoryEntry(recovered, entryId, input.threadId, {
+                previous: undefined,
+                replaceOutput: true,
+              });
+              return false;
+            }),
+          );
+          if (!reread) return;
         }
       }).pipe(
         historyReloadLock.withPermits(1),
@@ -2160,7 +2184,9 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
                 }
               }),
             ),
-            Effect.mapError(protocolError),
+            Effect.mapError((cause) =>
+              unconfirmedRequest(cause) ? unconfirmedStop() : protocolError(cause),
+            ),
             Effect.timeoutOrElse({
               duration: timeoutMs,
               orElse: () => Effect.fail(unconfirmedStop()),

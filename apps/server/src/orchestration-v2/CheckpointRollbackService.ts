@@ -468,6 +468,18 @@ export const layer: Layer.Layer<
         );
         if (Exit.isFailure(restored) && !rewindsInPlace)
           return yield* Effect.failCause(restored.cause);
+        const preservedCheckpoints = Exit.isFailure(restored)
+          ? staleCheckpoints.filter((candidate) =>
+              restoreTargets.some(
+                ({ scope, checkpoint }) =>
+                  scope.id === candidate.scopeId &&
+                  checkpoint.ordinalWithinScope === candidate.ordinalWithinScope,
+              ),
+            )
+          : [];
+        const discardedCheckpoints = staleCheckpoints.filter(
+          (candidate) => !preservedCheckpoints.includes(candidate),
+        );
         // Lock against full-row thread writes that could restore the old native session after rollback.
         yield* threadCommands.withLock(
           input.threadId,
@@ -521,16 +533,7 @@ export const layer: Layer.Layer<
                 },
               }),
             );
-            for (const staleCheckpoint of staleCheckpoints) {
-              if (
-                Exit.isFailure(restored) &&
-                restoreTargets.some(
-                  ({ scope, checkpoint }) =>
-                    scope.id === staleCheckpoint.scopeId &&
-                    checkpoint.ordinalWithinScope === staleCheckpoint.ordinalWithinScope,
-                )
-              )
-                continue;
+            for (const staleCheckpoint of discardedCheckpoints) {
               events.push(
                 yield* makeEvent({
                   type: "checkpoint.captured",
@@ -575,6 +578,33 @@ export const layer: Layer.Layer<
             yield* eventSink.write({ events });
           }),
         );
+        // The discarded run ordinals disappear from the next rollback read once it commits.
+        const staleScopeCheckpoints = discardedCheckpoints.filter(
+          (stale) => stale.scopeId === scope.id,
+        );
+        if (staleScopeCheckpoints.length > 0) {
+          yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Edit from here kept stale checkpoint refs", {
+                threadId: input.threadId,
+                cause,
+              }),
+            ),
+          );
+        }
+        yield* checkpoints.discardRepositorySnapshots({
+          rootScope: scope,
+          thread: context.thread,
+          ordinals: [
+            ...new Set([
+              ...runsToRollback.map((run) => run.ordinal),
+              ...discardedCheckpoints.flatMap((stale) =>
+                stale.scopeId === scope.id ? [] : [stale.ordinalWithinScope],
+              ),
+            ]),
+          ],
+          preserve: preservedCheckpoints,
+        });
         if (Exit.isFailure(restored)) {
           return yield* new CheckpointRollbackExecutionError({
             reason: "files-restore-failed-after-rewind",
@@ -587,26 +617,6 @@ export const layer: Layer.Layer<
       });
       // Vibe rewinds in place. Once it receives the request, keep it and the local commit together.
       yield* rewindsInPlace ? Effect.uninterruptible(commitRollback) : commitRollback;
-
-      // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
-      // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
-      // is taken after them.
-      const staleScopeCheckpoints = staleCheckpoints.filter((stale) => stale.scopeId === scope.id);
-      if (staleScopeCheckpoints.length > 0) {
-        yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints }).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Edit from here kept stale checkpoint refs", {
-              threadId: input.threadId,
-              cause,
-            }),
-          ),
-        );
-      }
-      yield* checkpoints.discardRepositorySnapshots({
-        rootScope: scope,
-        thread: context.thread,
-        ordinals: runsToRollback.map((run) => run.ordinal),
-      });
     }, Effect.scoped);
 
     return CheckpointRollbackServiceV2.of({

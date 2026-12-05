@@ -3,6 +3,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  MessageId,
   NodeId,
   ProjectId,
   ProviderInstanceId,
@@ -372,6 +373,99 @@ it.effect("keeps requeueing a failed claim while the database is locked", () =>
 
     assert.isTrue(yield* Ref.get(requeued));
   }),
+);
+
+it.effect.each(["retry", "fail"] as const)(
+  "keeps the steer claim while %s settlement has a storage error",
+  (operation) =>
+    Effect.gen(function* () {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const effectId = "effect:uncertain-steer-settlement";
+      const workerId = "worker-uncertain-steer-settlement";
+      const claimedEffect: EffectOutbox.OrchestrationEffectV2 = {
+        id: effectId,
+        commandId: CommandId.make("command:uncertain-steer-settlement"),
+        threadId,
+        request: {
+          type: "provider-turn.steer",
+          providerSessionId: oldSessionId,
+          providerThreadId,
+          providerTurnId,
+          messageId: MessageId.make("message:uncertain-steer-settlement"),
+        },
+        status: "running",
+        attemptCount: 1,
+        availableAt: now,
+        leaseOwner: workerId,
+        createdAt: now,
+        updatedAt: now,
+        completedAt: null,
+        lastError: operation === "fail" ? EffectOutbox.UNCONFIRMED_STEER_DELIVERY : null,
+      };
+      const blocked = yield* Deferred.make<void>();
+      const writes = yield* Ref.make(0);
+      const executions = yield* Ref.make(0);
+      const settle = (input: {
+        readonly error: string;
+        readonly effectId: string;
+        readonly workerId: string;
+      }) =>
+        Effect.gen(function* () {
+          assert.equal(input.effectId, effectId);
+          assert.equal(input.workerId, workerId);
+          assert.equal(input.error, EffectOutbox.UNCONFIRMED_STEER_DELIVERY);
+          if ((yield* Ref.getAndUpdate(writes, (count) => count + 1)) === 0) {
+            yield* Deferred.succeed(blocked, undefined);
+            return yield* new EffectOutbox.EffectOutboxError({
+              operation,
+              effectId,
+              cause: "storage unavailable",
+            });
+          }
+          return true;
+        });
+      const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+        claimNext: () => Effect.succeedSome(claimedEffect),
+        get: () => Effect.succeedSome(claimedEffect),
+        awaitCancellation: () => Effect.never,
+        clearCancellation: () => Effect.void,
+        [operation]: settle,
+      });
+      const layerExecutor = Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+        execute: () =>
+          Ref.update(executions, (count) => count + 1).pipe(
+            Effect.andThen(
+              operation === "fail"
+                ? Effect.void
+                : Effect.fail(
+                    new EffectWorker.OrchestrationEffectExecutionError({
+                      effectId,
+                      effectType: "provider-turn.steer",
+                      cause: new ProviderTurnControlService.ProviderTurnControlError({
+                        threadId,
+                        operation: "steer",
+                        providerTurnId,
+                        outcomeUnknown: true,
+                      }),
+                    }),
+                  ),
+            ),
+          ),
+      });
+      const layerWorker = EffectWorker.layerWithOptions({ workerId }).pipe(
+        Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
+      );
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+        Effect.flatMap((service) => service.runOnce()),
+        Effect.provide(layerWorker),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(blocked);
+      yield* TestClock.adjust("1 second");
+      assert.isTrue(yield* Fiber.join(worker));
+      assert.equal(yield* Ref.get(writes), 2);
+      assert.equal(yield* Ref.get(executions), 1);
+    }),
 );
 
 it.effect("arms cancellation before the durable pre-execution check", () =>

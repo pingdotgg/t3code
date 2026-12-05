@@ -70,6 +70,7 @@ const layerTest = Layer.mergeAll(
 type FakeReply = (
   | { readonly result: unknown }
   | { readonly error: { readonly code: string; readonly message: string; readonly data?: unknown } }
+  | { readonly malformedReply: true }
   | { readonly noReply: true }
   | { readonly disconnect: true }
 ) & { readonly notifications?: ReadonlyArray<{ id?: number; method: string; params: unknown }> };
@@ -1191,64 +1192,68 @@ describe("Vibe adapter against an in-memory app-server", () => {
       ),
   );
 
-  it.effect.each(["terminal notification", "state read", "late terminal"] as const)(
-    "stops a recorded running turn missing from the resume snapshot (%s)",
-    (mode) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          let stops = 0;
-          let stateReads = 0;
-          const terminal = {
-            sessionId: "native-session",
-            turn: { id: "orphan", sessionId: "native-session", status: "interrupted" },
-          };
-          const vibe = yield* openFakeVibe((method, params) => {
-            if (method === "session/read") {
-              stateReads++;
-              if (mode !== "state read")
-                return { error: { code: "internal_error", message: "Unexpected state read" } };
-              return {
-                result: { state: { session: { id: "native-session" }, turns: [terminal.turn] } },
-              };
-            }
-            if (method !== "turn/interrupt") return undefined;
-            stops++;
-            expect(params).toEqual({ sessionId: "native-session", expectedTurnId: "orphan" });
-            if (mode === "late terminal") return { noReply: true };
+  it.effect.each([
+    "terminal notification",
+    "state read",
+    "late terminal",
+    "malformed reply",
+  ] as const)("stops a recorded running turn missing from the resume snapshot (%s)", (mode) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let stops = 0;
+        let stateReads = 0;
+        const terminal = {
+          sessionId: "native-session",
+          turn: { id: "orphan", sessionId: "native-session", status: "interrupted" },
+        };
+        const vibe = yield* openFakeVibe((method, params) => {
+          if (method === "session/read") {
+            stateReads++;
+            if (mode !== "state read")
+              return { error: { code: "internal_error", message: "Unexpected state read" } };
             return {
-              result: { accepted: true },
-              notifications:
-                mode === "terminal notification"
-                  ? [{ method: "turn/interrupted", params: terminal }]
-                  : [],
+              result: { state: { session: { id: "native-session" }, turns: [terminal.turn] } },
             };
-          });
-          const settled = checkpointTurn(vibe.providerThread, "orphan", 1);
-          yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
-          const stop = { providerThread: vibe.providerThread, providerTurnId: settled.id };
-          yield* vibe.runtime.interruptTurn({ ...stop, providerTurn: settled });
-          expect(stops).toBe(0);
-          const interrupt = yield* vibe.runtime
-            .interruptTurn({ ...stop, providerTurn: { ...settled, status: "running" } })
-            .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
-          yield* vibe.takeRequest("turn/interrupt");
-          if (mode === "late terminal") {
-            yield* TestClock.adjust("10 seconds");
-            expect(yield* Fiber.join(interrupt)).toMatchObject({
-              failure: { _tag: "ProviderAdapterInterruptTimeoutError" },
-            });
-            yield* vibe.notify("turn/interrupted", terminal);
-          } else {
-            expect((yield* Fiber.join(interrupt))._tag).toBe("Success");
           }
-          expect(stops).toBe(1);
-          expect(stateReads).toBe(mode === "state read" ? 1 : 0);
-          expect(yield* vibe.takeEvent("turn.terminal")).toMatchObject({
-            providerTurnId: settled.id,
-            status: "interrupted",
+          if (method !== "turn/interrupt") return undefined;
+          stops++;
+          expect(params).toEqual({ sessionId: "native-session", expectedTurnId: "orphan" });
+          if (mode === "late terminal") return { noReply: true };
+          if (mode === "malformed reply") return { malformedReply: true };
+          return {
+            result: { accepted: true },
+            notifications:
+              mode === "terminal notification"
+                ? [{ method: "turn/interrupted", params: terminal }]
+                : [],
+          };
+        });
+        const settled = checkpointTurn(vibe.providerThread, "orphan", 1);
+        yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
+        const stop = { providerThread: vibe.providerThread, providerTurnId: settled.id };
+        yield* vibe.runtime.interruptTurn({ ...stop, providerTurn: settled });
+        expect(stops).toBe(0);
+        const interrupt = yield* vibe.runtime
+          .interruptTurn({ ...stop, providerTurn: { ...settled, status: "running" } })
+          .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+        yield* vibe.takeRequest("turn/interrupt");
+        if (mode === "late terminal" || mode === "malformed reply") {
+          if (mode === "late terminal") yield* TestClock.adjust("10 seconds");
+          expect(yield* Fiber.join(interrupt)).toMatchObject({
+            failure: { _tag: "ProviderAdapterInterruptTimeoutError" },
           });
-        }).pipe(Effect.provide(layerTest)),
-      ),
+          yield* vibe.notify("turn/interrupted", terminal);
+        } else {
+          expect((yield* Fiber.join(interrupt))._tag).toBe("Success");
+        }
+        expect(stops).toBe(1);
+        expect(stateReads).toBe(mode === "state read" ? 1 : 0);
+        expect(yield* vibe.takeEvent("turn.terminal")).toMatchObject({
+          providerTurnId: settled.id,
+          status: "interrupted",
+        });
+      }).pipe(Effect.provide(layerTest)),
+    ),
   );
 
   it.effect("publishes a question card, returns the answer, and resolves the card", () =>
@@ -1750,6 +1755,46 @@ describe("Vibe adapter against an in-memory app-server", () => {
         });
       }).pipe(Effect.provide(layerTest)),
     ),
+  );
+
+  it.effect.each(["running", "settled"] as const)(
+    "settles a reloaded in-progress history entry for a %s turn",
+    (status) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const entry = {
+            id: "missing-answer",
+            type: "message",
+            role: "assistant",
+            turnId: "native-turn",
+            generationStatus: "in_progress",
+            content: [{ type: "text", text: "Recovered answer" }],
+          };
+          const vibe = yield* openFakeVibe((method) =>
+            method === "session/history/list" ? { result: { items: [entry] } } : undefined,
+          );
+          yield* vibe.notify("turn/started", { turn: { id: entry.turnId } });
+          yield* vibe.takeEvent("provider_turn.updated");
+          const complete = vibe.notify("turn/completed", { turn: { id: entry.turnId } });
+          if (status === "settled") {
+            yield* complete;
+            yield* vibe.takeEvent("turn.terminal");
+          }
+          yield* vibe.notify("history/entryUpdated", { entryId: entry.id, patch: [] });
+          const { message } = yield* vibe.takeEvent("message.updated");
+          expect(message).toMatchObject({
+            text: "Recovered answer",
+            streaming: status === "running",
+          });
+          if (status === "running") {
+            yield* complete;
+            expect((yield* vibe.takeEvent("message.updated")).message).toMatchObject({
+              id: message.id,
+              streaming: false,
+            });
+          }
+        }).pipe(Effect.provide(layerTest)),
+      ),
   );
 
   it.effect.each(["completed", "interrupted"] as const)(

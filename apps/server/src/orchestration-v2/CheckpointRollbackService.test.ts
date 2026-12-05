@@ -854,6 +854,7 @@ const seedRollbackHistory = Effect.fnUntraced(function* (
   const restored: CheckpointId[] = [];
   const deletedRefs: CheckpointId[] = [];
   const discardedRepositoryOrdinals: number[] = [];
+  const preservedRepositoryOrdinals: number[] = [];
   const committed: OrchestrationV2DomainEvent[] = [];
   // Stands in for the folder lock a running turn-end capture holds.
   const cleanupLock = { wait: Effect.void };
@@ -901,11 +902,18 @@ const seedRollbackHistory = Effect.fnUntraced(function* (
                 }),
               ),
             ),
-          discardRepositorySnapshots: ({ ordinals }) =>
+          discardRepositorySnapshots: ({ ordinals, preserve }) =>
             Effect.suspend(() => cleanupLock.wait).pipe(
               Effect.andThen(
                 Effect.sync(() => {
                   discardedRepositoryOrdinals.push(...ordinals);
+                  preservedRepositoryOrdinals.push(
+                    ...(preserve ?? []).flatMap((checkpoint) =>
+                      checkpoint.scopeId === repositoryScopeId
+                        ? [checkpoint.ordinalWithinScope]
+                        : [],
+                    ),
+                  );
                 }),
               ),
             ),
@@ -968,6 +976,7 @@ const seedRollbackHistory = Effect.fnUntraced(function* (
     restored,
     deletedRefs,
     discardedRepositoryOrdinals,
+    preservedRepositoryOrdinals,
     repositoryScopeId,
     repositoryCheckpoint,
     committed,
@@ -1012,10 +1021,14 @@ it.effect("commits a Vibe rewind when files fail to restore and only retries the
           event.payload.status === "rolled_back",
       ),
     );
+    assert.sameMembers(history.deletedRefs, [3, 4, 5, 6].map(history.checkpointId));
+    assert.deepEqual(history.discardedRepositoryOrdinals, [3, 4, 5, 6]);
+    assert.deepEqual(history.preservedRepositoryOrdinals, [3]);
     fails = false;
     yield* history.rollback(2);
     assert.lengthOf(history.rollbackCounts, 1);
     assert.deepEqual(history.restored, [history.checkpointId(2), history.repositoryCheckpoint(3)]);
+    assert.deepEqual(history.discardedRepositoryOrdinals, [3, 4, 5, 6, 3]);
   }).pipe(Effect.provide(layerProjections)),
 );
 
