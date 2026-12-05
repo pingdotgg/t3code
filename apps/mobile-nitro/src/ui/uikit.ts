@@ -259,6 +259,15 @@ export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean>
   return native.shareFile(Base64.encode(bytes), fileName);
 }
 
+/**
+ * The system share sheet for the file at `url`, downloaded natively to a temporary file, so a file
+ * of any size reaches the share target as a file. Rejects when it could not be downloaded or shown.
+ */
+export function shareFileFromUrl(url: string, fileName: string): Promise<void> {
+  native ??= new T3UIKit();
+  return native.shareFileFromURL(url, fileName);
+}
+
 const LIBRARY_IMAGE_MIME_TYPE = /^image\/(png|jpe?g|gif|webp|heic|heif)$/i;
 // Photos only takes the containers AVFoundation reads; Android's MediaStore takes any of these.
 const LIBRARY_VIDEO_MIME_TYPE =

@@ -210,6 +210,49 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func shareFileFromURL(url: String, fileName: String) throws -> any Promise<Void> {
+    return .async {
+      guard let target = URL(string: url) else {
+        throw RuntimeError("Invalid file URL.")
+      }
+      let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+      let name = (fileName as NSString).lastPathComponent
+      let file = directory.appendingPathComponent(name.isEmpty ? "file" : name)
+      let (downloaded, response) = try await URLSession.shared.download(from: target)
+      do {
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+          throw RuntimeError("Could not download the file (\(http.statusCode)).")
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: downloaded, to: file)
+      } catch {
+        try? FileManager.default.removeItem(at: downloaded)
+        try? FileManager.default.removeItem(at: directory)
+        throw error
+      }
+      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        DispatchQueue.main.async {
+          guard let presenter = topViewController() else {
+            try? FileManager.default.removeItem(at: directory)
+            continuation.resume()
+            return
+          }
+          let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+          share.popoverPresentationController?.sourceView = presenter.view
+          share.popoverPresentationController?.sourceRect = CGRect(
+            x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
+          share.popoverPresentationController?.permittedArrowDirections = []
+          share.completionWithItemsHandler = { _, _, _, _ in
+            try? FileManager.default.removeItem(at: directory)
+            continuation.resume()
+          }
+          presenter.present(share, animated: true)
+        }
+      }
+    }
+  }
+
   func saveToMediaLibrary(url: String, mimeType: String, name: String, toastMessage: String) throws
     -> any Promise<Void>
   {
