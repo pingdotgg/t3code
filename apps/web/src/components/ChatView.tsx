@@ -502,6 +502,7 @@ const ignoreComposerFocus = () => {};
 interface PromptHistoryCache {
   readonly threadKey: string;
   readonly anchor: string;
+  readonly rollbackKey: string;
   readonly cursor: string | null;
   readonly entries: ReadonlyArray<ComposerPromptHistoryEntry>;
 }
@@ -517,6 +518,14 @@ function createPromptHistoryReader(input: {
     threadRef && appAtomRegistry.get(environmentThreadDetails.historyAtom(threadRef));
   const historyCursor = (history: ReturnType<typeof getHistory>) =>
     history?.gaps?.at(-1)?.cursor ?? (history?.hasMoreHistory ? history.historyCursor : null);
+  const getRollbackKey = () => {
+    const thread =
+      threadRef && appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef));
+    return (thread?.projection.runs ?? EMPTY_RUNS)
+      .filter((run) => run.status === "rolled_back")
+      .map((run) => run.id)
+      .join("\u0000");
+  };
   return (
     cache: { current: PromptHistoryCache | null },
     currentThreadKey: { readonly current: string | null },
@@ -539,9 +548,14 @@ function createPromptHistoryReader(input: {
     // Prompts on the far side of a gap are ordered by the history lookup.
     const gap = history?.gaps?.at(-1);
     const anchor = historyCursor(history);
+    const rollbackKey = anchor === null ? "" : getRollbackKey();
     const previous = cache.current;
     const cached =
-      previous?.threadKey === threadKey && previous.anchor === anchor ? previous : null;
+      previous?.threadKey === threadKey &&
+      previous.anchor === anchor &&
+      previous.rollbackKey === rollbackKey
+        ? previous
+        : null;
     const cursor = cached === null ? anchor : cached.cursor;
     return {
       entries: prependComposerPromptHistoryEntries(
@@ -575,7 +589,8 @@ function createPromptHistoryReader(input: {
                   result._tag !== "Success" ||
                   currentThreadKey.current !== threadKey ||
                   cache.current !== previous ||
-                  historyCursor(getHistory()) !== anchor
+                  historyCursor(getHistory()) !== anchor ||
+                  getRollbackKey() !== rollbackKey
                 )
                   return;
                 const { items, nextCursor, hasMoreHistory } = result.value;
@@ -586,6 +601,7 @@ function createPromptHistoryReader(input: {
                 cache.current = {
                   threadKey,
                   anchor,
+                  rollbackKey,
                   cursor: hasMoreHistory ? nextCursor : null,
                   entries: prependComposerPromptHistoryEntries(
                     buildComposerPromptHistoryEntries(
