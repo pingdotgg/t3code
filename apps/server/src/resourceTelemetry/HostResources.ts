@@ -321,6 +321,10 @@ export function heaviestAgents(
 
 const CGROUP_ROOT = "/sys/fs/cgroup";
 const MAX_REPORTED_DISKS = 32;
+// Node's default libuv threadpool has 4 workers; bound uncancelable native FS probes to at most 2 so
+// stalled network mounts never starve unrelated file I/O (such as `/proc` reads or SQLite).
+const MAX_IN_FLIGHT_FS_PROBES = 2;
+const MAX_IN_FLIGHT_REALPATH = 1;
 
 export interface DiscoveredMount {
   readonly mount: string;
@@ -402,7 +406,7 @@ const linuxMountDedupKey = (
     const pool = mountSource.split("/")[0];
     if (pool) return `zfs:${pool}`;
   }
-  if (majorMinor && !majorMinor.startsWith("0:")) return `dev:${majorMinor}`;
+  if (majorMinor && (!majorMinor.startsWith("0:") || fsType === "9p")) return `dev:${majorMinor}`;
   if (mountSource.startsWith("/dev/")) return `src:${mountSource}`;
   return `mount:${mountPoint}`;
 };
@@ -429,6 +433,8 @@ export function parseLinuxMounts(
   t3Dirs: ReadonlyArray<string>,
 ): ReadonlyArray<DiscoveredMount> {
   interface RawLinuxMount {
+    readonly mountId: string;
+    readonly parentId: string;
     readonly mount: string;
     readonly root: string;
     readonly fsType: string;
@@ -444,6 +450,8 @@ export function parseLinuxMounts(
     const fields = line.split(" ");
     const separator = fields.indexOf("-", 6);
     if (separator === -1) continue;
+    const mountId = fields[0] ?? "";
+    const parentId = fields[1] ?? "";
     const majorMinor = fields[2] ?? "";
     const root = unescapeMountField(fields[3] ?? "");
     const mount = normalizePosixPath(unescapeMountField(fields[4] ?? ""));
@@ -453,6 +461,8 @@ export function parseLinuxMounts(
     const source = unescapeMountField(fields[separator + 2] ?? "");
     const superOptions = (fields[separator + 3] ?? "").split(/[,;]/);
     parsed.push({
+      mountId,
+      parentId,
       mount,
       root,
       fsType,
@@ -463,10 +473,27 @@ export function parseLinuxMounts(
     });
   }
 
+  // Discard stacked mounts shadowed by a child at the same mount point before matching or reporting.
+  const mountsById = new Map(parsed.map((entry) => [entry.mountId, entry]));
+  const shadowedIds = new Set<string>();
+  for (const entry of parsed) {
+    if (entry.parentId === entry.mountId) continue;
+    const parent = mountsById.get(entry.parentId);
+    if (parent !== undefined && parent.mount === entry.mount) {
+      shadowedIds.add(parent.mountId);
+    }
+  }
+  const visibleByMount = new Map<string, RawLinuxMount>();
+  for (const entry of parsed) {
+    if (shadowedIds.has(entry.mountId)) continue;
+    visibleByMount.set(entry.mount, entry);
+  }
+  const visible = [...visibleByMount.values()];
+
   const t3Keys = new Set<string>();
   for (const dir of t3Dirs) {
     let deepest: RawLinuxMount | null = null;
-    for (const entry of parsed) {
+    for (const entry of visible) {
       if (!posixPathContains(entry.mount, dir)) continue;
       if (deepest === null || entry.mount.length > deepest.mount.length) deepest = entry;
     }
@@ -474,7 +501,7 @@ export function parseLinuxMounts(
   }
 
   const kept = new Map<string, RawLinuxMount>();
-  for (const entry of parsed) {
+  for (const entry of visible) {
     const isWslDrive =
       entry.fsType === "9p" &&
       entry.superOptions.includes("aname=drvfs") &&
@@ -695,16 +722,29 @@ const make = Effect.fn("makeHostResources")(function* () {
     } satisfies CpuReading;
   });
 
-  // libuv cannot cancel a started `statfs`, so a hung mount gets at most one in flight.
+  // libuv cannot cancel started `statfs`/`realpath` calls; share one in-flight worker budget across both.
   const pendingStatfs = new Set<string>();
+  const pendingRealPath = new Set<string>();
+  let inFlightFsProbes = 0;
+
   const readDiskSpace = (directory: string) =>
     Effect.promise(() => {
-      if (pendingStatfs.has(directory)) return Promise.resolve(null);
+      if (
+        pendingStatfs.has(directory) ||
+        pendingRealPath.has(directory) ||
+        inFlightFsProbes >= MAX_IN_FLIGHT_FS_PROBES
+      ) {
+        return Promise.resolve(null);
+      }
       pendingStatfs.add(directory);
+      inFlightFsProbes++;
       // An unreadable volume is reported as unknown, not as an error.
       return NodeFSP.statfs(directory)
         .catch(() => null)
-        .finally(() => pendingStatfs.delete(directory));
+        .finally(() => {
+          pendingStatfs.delete(directory);
+          inFlightFsProbes--;
+        });
     }).pipe(
       // A hung network mount must not hold the sample.
       Effect.timeoutOption("1 second"),
@@ -743,41 +783,52 @@ const make = Effect.fn("makeHostResources")(function* () {
     const volumes = yield* Effect.forEach(
       [...new Set([config.baseDir, config.worktreesDir])],
       readDiskSpace,
-      { concurrency: "unbounded" },
+      { concurrency: MAX_IN_FLIGHT_FS_PROBES },
     );
     return pickWorstDiskSpace(previous, volumes);
   });
 
   const t3DiskDirs = [...new Set([config.baseDir, config.worktreesDir])];
 
-  // libuv cannot cancel a started `realpath`, so a hung mount gets at most one in flight.
-  const pendingRealPath = new Set<string>();
   const readRealPath = (directory: string) =>
-    Effect.promise<string | null>(() => {
-      if (pendingRealPath.has(directory)) return Promise.resolve(null);
+    Effect.promise<
+      { readonly status: "skipped" } | { readonly status: "done"; readonly value: string | null }
+    >(() => {
+      if (
+        pendingRealPath.has(directory) ||
+        pendingStatfs.has(directory) ||
+        pendingRealPath.size >= MAX_IN_FLIGHT_REALPATH ||
+        inFlightFsProbes >= MAX_IN_FLIGHT_FS_PROBES
+      ) {
+        return Promise.resolve({ status: "skipped" });
+      }
       pendingRealPath.add(directory);
+      inFlightFsProbes++;
       return NodeFSP.realpath(directory)
-        .catch(() => null)
-        .finally(() => pendingRealPath.delete(directory));
+        .then(
+          (value) => ({ status: "done" as const, value }),
+          () => ({ status: "done" as const, value: null }),
+        )
+        .finally(() => {
+          pendingRealPath.delete(directory);
+          inFlightFsProbes--;
+        });
     }).pipe(Effect.timeoutOption("500 millis"));
 
   // Resolve symlinks (e.g. `~/.t3 -> /work/.t3`) before matching mounts; walk up when a directory does not exist yet.
   const resolveStorageDir = Effect.fnUntraced(function* (dir: string) {
     let current: string | null = dir;
     for (let depth = 0; depth < 8 && current !== null; depth++) {
-      if (pendingRealPath.has(current)) return dir;
       const result = yield* readRealPath(current);
-      if (result._tag === "None") return dir;
-      if (result.value !== null) return result.value;
+      if (result._tag === "None" || result.value.status === "skipped") return dir;
+      if (result.value.value !== null) return result.value.value;
       current = parentDirectory(current);
     }
     return dir;
   });
 
   const discoverSubprocessMounts = Effect.fn("HostResources.discoverMounts")(function* () {
-    const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, {
-      concurrency: "unbounded",
-    });
+    const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, { concurrency: 1 });
     if (platform === "darwin") {
       const output = yield* spawner
         .string(ChildProcess.make("/sbin/mount", [], { stdin: "ignore", stderr: "ignore" }))
@@ -819,9 +870,7 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const discoverMounts = Effect.gen(function* () {
     if (platform === "linux") {
-      const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, {
-        concurrency: "unbounded",
-      });
+      const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, { concurrency: 1 });
       return parseLinuxMounts(yield* readFile("/proc/self/mountinfo"), resolvedDirs);
     }
     return yield* Cache.get(subprocessMountCache, "mounts");
@@ -834,8 +883,11 @@ const make = Effect.fn("makeHostResources")(function* () {
       ...discovered.filter((entry) => entry.isT3Storage),
       ...discovered.filter((entry) => !entry.isT3Storage),
     ].slice(0, MAX_REPORTED_DISKS);
-    const paths = [...new Set([...t3DiskDirs, ...mounts.map((entry) => entry.mount)])];
-    const statsList = yield* Effect.forEach(paths, readDiskSpace, { concurrency: "unbounded" });
+    // Probe local mount points before T3 dirs so a stalled T3 path cannot exhaust the probe budget first.
+    const paths = [...new Set([...mounts.map((entry) => entry.mount), ...t3DiskDirs])];
+    const statsList = yield* Effect.forEach(paths, readDiskSpace, {
+      concurrency: MAX_IN_FLIGHT_FS_PROBES,
+    });
     const statsByPath = new Map(paths.map((path, index) => [path, statsList[index] ?? null]));
     const disk = pickWorstDiskSpace(
       previous,

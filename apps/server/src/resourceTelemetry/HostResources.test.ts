@@ -362,27 +362,26 @@ describe("HostResources.layer", () => {
     }).pipe(Effect.provide(layerConfig)),
   );
 
-  it.effect("falls back to configured paths without hanging when realpath stalls", () =>
+  it.effect("bounds total in-flight native FS probes when realpath and statfs stall", () =>
     Effect.gen(function* () {
       setup();
       host.hangRealPath = true;
-      host.disksByPath = {
-        "/": { bavail: 20 * 1024 * 1024, blocks: 100 * 1024 * 1024, bsize: 1024 },
-      };
+      host.hangStatfs = true;
       const hostResources = yield* HostResources.HostResources;
       const first = yield* Effect.forkChild(hostResources.read);
-      yield* TestClock.adjust("700 millis");
+      yield* TestClock.adjust("2 seconds");
       const snapshot = yield* Fiber.join(first);
       expect(snapshot.cpuCount).toBe(8);
-      expect(snapshot.disks).toEqual([
-        { mount: "/", freeBytes: 20 * GiB, totalBytes: 100 * GiB, isT3Storage: true },
-      ]);
-      // Expire the 5 s sample cache and sample again: hung paths stay guarded at one realpath each.
+      // Shared budget caps combined stalled realpath + statfs calls at 2 so libuv workers stay free.
+      expect(host.realpathCalls + host.statfsCalls).toBe(2);
+      expect(host.realpathCalls).toBe(1);
+      expect(host.statfsCalls).toBe(1);
+      // Expire the 5 s sample cache and sample again: no additional native probes start while stalled.
       yield* TestClock.adjust("6 seconds");
       const second = yield* Effect.forkChild(hostResources.read);
       yield* TestClock.adjust("200 millis");
       yield* Fiber.join(second);
-      expect(host.realpathCalls).toBe(2);
+      expect(host.realpathCalls + host.statfsCalls).toBe(2);
     }).pipe(
       Effect.provide(
         linuxHost({
@@ -413,6 +412,7 @@ describe("host mount parsers", () => {
       "430 48 0:60 / /tank/projects rw,noatime - zfs tank/projects rw",
       "431 48 0:61 / /tank/media rw,noatime - zfs tank/media rw",
       "440 48 0:70 / /mnt/c rw,noatime - 9p drvfs rw,aname=drvfs;path=C:\\;symlinkroot=/mnt/",
+      "441 48 0:70 /Users /mnt/win-users rw,noatime - 9p drvfs rw,aname=drvfs;path=C:\\;symlinkroot=/mnt/",
     ].join("\n");
 
     expect(
@@ -424,6 +424,21 @@ describe("host mount parsers", () => {
       { mount: "/mnt/btrfs", isT3Storage: false },
       { mount: "/tank/media", isT3Storage: false },
       { mount: "/mnt/c", isT3Storage: false },
+    ]);
+  });
+
+  it("discards stacked mounts shadowed at the same mount point before matching or reporting", () => {
+    const mountInfo = [
+      "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/vg-root rw",
+      "50 48 259:1 / /mnt/data rw,relatime - ext4 /dev/nvme0n1p1 rw",
+      "51 48 259:1 / /mnt/underneath rw,relatime - ext4 /dev/nvme0n1p1 rw",
+      "60 50 259:2 / /mnt/data rw,relatime - xfs /dev/nvme1n1p1 rw",
+    ].join("\n");
+
+    expect(HostResources.parseLinuxMounts(mountInfo, ["/mnt/data/.t3"])).toEqual([
+      { mount: "/", isT3Storage: false },
+      { mount: "/mnt/underneath", isT3Storage: false },
+      { mount: "/mnt/data", isT3Storage: true },
     ]);
   });
 
