@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  directPairingEndpoints,
+  endpointDefaultPreferenceKey,
+  isQrShareableEndpoint,
   isServerNetworkAccessible,
+  resolveAdvertisedEndpointPairingUrl,
   resolveCurrentOriginPairingUrl,
+  selectPairingEndpoint,
   selectQrEndpointOption,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
@@ -83,5 +88,39 @@ describe("isServerNetworkAccessible", () => {
     { authPolicy: "loopback-browser", directEndpoints: served, expected: true },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
+  });
+});
+
+describe("directPairingEndpoints", () => {
+  const defaults = (endpoints: ReturnType<typeof directPairingEndpoints>) => ({
+    link: selectPairingEndpoint(endpoints)?.label,
+    qr: selectQrEndpointOption(
+      endpoints.map((endpoint) => ({
+        id: endpoint.id,
+        label: endpoint.label,
+        preferenceKey: endpointDefaultPreferenceKey(endpoint),
+        qrShareable: isQrShareableEndpoint(endpoint),
+      })),
+      null,
+      null,
+    )?.label,
+  });
+
+  it("pairs a saved environment at the addresses its server reports, preferring Tailscale Serve", () => {
+    const endpoints = directPairingEndpoints([
+      { kind: "lan", httpBaseUrl: "http://192.168.1.20:3773/" },
+      { kind: "tailnet", httpBaseUrl: "https://box.example.ts.net/" },
+    ]);
+    const [serveUrl, lanUrl] = endpoints.map((endpoint) =>
+      resolveAdvertisedEndpointPairingUrl(endpoint, "PAIRCODE"),
+    );
+
+    expect(new URL(serveUrl!).searchParams.get("host")).toBe("https://box.example.ts.net/");
+    expect(lanUrl).toBe("http://192.168.1.20:3773/pair#token=PAIRCODE");
+    expect(defaults(endpoints)).toEqual({ link: "box.example.ts.net", qr: "box.example.ts.net" });
+    expect(defaults(endpoints.slice(1))).toEqual({
+      link: "192.168.1.20:3773",
+      qr: "192.168.1.20:3773",
+    });
   });
 });
