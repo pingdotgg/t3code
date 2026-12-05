@@ -250,7 +250,7 @@ it.effect("ignores metadata that names another issuer", () =>
       name: "spoofed",
       transport: { type: "http", url: mock.url, headers: [] },
     };
-    assert.isUndefined(yield* oauth.status(server));
+    assert.strictEqual(yield* oauth.status(server), "noSignIn");
     assert.deepStrictEqual(mock.grants, []);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
@@ -425,7 +425,10 @@ it.effect("reads no metadata past its size limit", () =>
       name: "huge",
       transport: { type: "http", url: mock.url, headers: [] },
     };
-    assert.isUndefined(yield* oauth.status(server));
+    assert.strictEqual(yield* oauth.status(server), "noSignIn");
+    // Nothing listening is told apart from a server without a sign-in.
+    mock.close();
+    assert.strictEqual(yield* oauth.status(server), "unreachable");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
