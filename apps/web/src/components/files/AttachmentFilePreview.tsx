@@ -15,6 +15,7 @@ import {
   ChevronRightIcon,
   DownloadIcon,
   FolderOpenIcon,
+  MessageSquarePlusIcon,
   Trash2Icon,
   WrapTextIcon,
   XIcon,
@@ -41,6 +42,8 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
 
+import type { AttachPreviewFile } from "../media/mediaContent";
+import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
 import { PreviewImage } from "./PreviewImage";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
@@ -115,8 +118,11 @@ export function AttachmentFilePreview(props: {
         resource: Extract<AssetResource, { _tag: "media-file" | "draft-workspace-file" }>;
       };
   htmlRender?: boolean;
+  /** Shows the source only, for a host that owns the rendered view and its toggle. */
+  sourceOnly?: boolean;
   threadRef?: ScopedThreadRef;
   origin?: string;
+  onAttachFile?: AttachPreviewFile | undefined;
   onRemove?: () => void;
   onClose?: () => void;
   /**
@@ -129,8 +135,9 @@ export function AttachmentFilePreview(props: {
   const kind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
-  const renderedMode =
-    kind === "mermaid"
+  const renderedMode = props.sourceOnly
+    ? null
+    : kind === "mermaid"
       ? "mermaid"
       : kind === "markdown"
         ? "markdown"
@@ -190,23 +197,42 @@ export function AttachmentFilePreview(props: {
   );
   const prepareDownload = useAssetUrlRefresh(props.asset?.environmentId ?? null, downloadResource);
   const [saving, setSaving] = useState(false);
-  const [localUrl, setLocalUrl] = useState<string | null>(null);
+  const [attaching, setAttaching] = useState(false);
+  const [localUrl, setLocalUrl] = useState<{ file: Blob; url: string } | null>(null);
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
-  const [rendered, setRendered] = useState(true);
+  const [renderedPreferred, setRendered] = useState(true);
+  const rendered = renderedPreferred && props.sourceOnly !== true;
   const [revision, setRevision] = useState(0);
   const [content, setContent] = useState<{ text: string; truncated: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [contentError, setContentError] = useState<string | null>(null);
   const copyContents = useRef<(() => Promise<string>) | null>(null);
   const authorizedAt = useRef(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates an object URL for the local file and revokes it on cleanup
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
   useEffect(() => {
-    if (!props.file) return;
-    const url = URL.createObjectURL(props.file);
-    // oxlint-disable-next-line react/set-state-in-effect -- Publish an object URL only after its cleanup is registered for this Blob.
-    setLocalUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [props.file]);
+    const file = props.file;
+    if (!file) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- A new local file clears a failed read of the previous one.
+    setError(null);
+    let revoke: (() => void) | undefined;
+    let disposed = false;
+    void localFileUrl(file, props.name).then(
+      (local) => {
+        if (disposed) return local.revoke();
+        revoke = local.revoke;
+        setLocalUrl({ file, url: local.url });
+      },
+      () => {
+        if (!disposed) setError(m(msg("The attachment is unavailable.")));
+      },
+    );
+    return () => {
+      disposed = true;
+      revoke?.();
+      setLocalUrl(null);
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must read the local file again.
+  }, [props.file, props.name, revision]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
   useEffect(() => {
     if (props.file) return;
@@ -230,7 +256,7 @@ export function AttachmentFilePreview(props: {
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
   }, [props.file, refresh, revision]);
-  const url = props.file ? localUrl : remoteUrl;
+  const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
   const streamsText =
     kind === "text" &&
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
@@ -284,17 +310,19 @@ export function AttachmentFilePreview(props: {
     !(delimiter && rendered) &&
     !((kind === "markdown" || kind === "mermaid") && rendered);
 
+  const readFile = async () => {
+    if (props.file) return props.file;
+    const target = await prepareDownload();
+    if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
+    const response = await fetch(target);
+    if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
+    return response.blob();
+  };
+
   const save = () => {
     setSaving(true);
     void settlePromise(async () => {
-      let file = props.file;
-      if (!file) {
-        const target = await prepareDownload();
-        if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
-        const response = await fetch(target);
-        if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
-        file = await response.blob();
-      }
+      const file = await readFile();
       // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
       const downloadUrl = URL.createObjectURL(file);
       // Scheduled before the click so the URL is revoked even if the click throws.
@@ -469,6 +497,15 @@ export function AttachmentFilePreview(props: {
   );
   const actions = (
     <>
+      {showsRawText ? (
+        <FileSurfaceAction
+          label={wordWrap ? gt`Disable word wrap` : gt`Enable word wrap`}
+          pressed={wordWrap}
+          onPress={() => setWordWrapOverride(!wordWrap)}
+        >
+          <WrapTextIcon className="size-3.5" />
+        </FileSurfaceAction>
+      ) : null}
       {renderedMode ? (
         <FileSurfaceAction
           label={renderedToggleLabel(renderedMode, rendered, messages)}
@@ -482,15 +519,6 @@ export function AttachmentFilePreview(props: {
           ) : (
             <EyeIcon className="size-3.5" />
           )}
-        </FileSurfaceAction>
-      ) : null}
-      {showsRawText ? (
-        <FileSurfaceAction
-          label={wordWrap ? gt`Disable word wrap` : gt`Enable word wrap`}
-          pressed={wordWrap}
-          onPress={() => setWordWrapOverride(!wordWrap)}
-        >
-          <WrapTextIcon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
       {failure === null && (content || streamsText) ? (
@@ -536,6 +564,23 @@ export function AttachmentFilePreview(props: {
           onPress={save}
         >
           <DownloadIcon className="size-3.5" />
+        </FileSurfaceAction>
+      ) : null}
+      {props.onAttachFile && url ? (
+        <FileSurfaceAction
+          label={gt`Add to chat`}
+          disabled={attaching}
+          onPress={() => {
+            setAttaching(true);
+            void props
+              .onAttachFile?.(async () => {
+                const blob = await readFile();
+                return new File([blob], props.name, { type: props.mimeType });
+              })
+              .finally(() => setAttaching(false));
+          }}
+        >
+          <MessageSquarePlusIcon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
       {props.onRemove ? (

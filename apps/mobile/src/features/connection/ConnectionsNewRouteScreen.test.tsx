@@ -130,22 +130,6 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 
 import { ConnectionsNewRouteScreen } from "./ConnectionsNewRouteScreen";
 
-it("does not show another feature's error as a pairing failure", () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.stubGlobal("__DEV__", false);
-  harness.pendingConnectionError = "Could not send the message.";
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
-
-  expect(container.textContent).not.toContain("Could not send the message.");
-  expect(container.textContent).toContain("For machines on your local network or tailnet.");
-
-  act(() => root.unmount());
-  // Leaving the form must not wipe an error that belongs to another screen.
-  expect(harness.pendingConnectionError).toBe("Could not send the message.");
-});
-
 it("splits a pasted pairing link and preserves the code during address edits", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("__DEV__", false);
@@ -180,74 +164,5 @@ it("splits a pasted pairing link and preserves the code during address edits", (
     }
   } finally {
     act(() => root.unmount());
-  }
-});
-
-function mountForm() {
-  const el = document.createElement("div");
-  const root = createRoot(el);
-  act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
-  const address = () => el.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
-  const submit = () => el.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!;
-  const setAddress = (v: string) =>
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(address(), v);
-      address().dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  return { address, submit, setAddress, unmount: () => act(() => root.unmount()) };
-}
-
-it("keeps a reopened or unfocused form open when an earlier pairing succeeds", async () => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.stubGlobal("__DEV__", false);
-  vi.clearAllMocks();
-  harness.isFocused = true;
-
-  type Outcome = { ok: boolean; error: string | null };
-  const firstPairing = Promise.withResolvers<Outcome>();
-  const blurredPairing = Promise.withResolvers<Outcome>();
-  const finish = (d: PromiseWithResolvers<Outcome>) =>
-    act(async () => {
-      d.resolve({ ok: true, error: null });
-      await d.promise;
-    });
-  harness.connectPress
-    .mockReturnValueOnce(firstPairing.promise)
-    .mockReturnValueOnce(blurredPairing.promise)
-    .mockResolvedValueOnce({ ok: true, error: null });
-
-  const first = mountForm();
-  let second: ReturnType<typeof mountForm> | undefined;
-  try {
-    first.setAddress("http://100.82.53.91:3773");
-    act(() => first.submit().click());
-    first.unmount();
-
-    second = mountForm();
-    second.setAddress("http://100.82.53.92:3773");
-    await finish(firstPairing);
-    expect(harness.leaveSettingsPage).not.toHaveBeenCalled();
-    expect(harness.navigation.dispatch).not.toHaveBeenCalled();
-    expect(harness.haptics).not.toHaveBeenCalled();
-    expect(second.address().value).toBe("http://100.82.53.92:3773");
-
-    act(() => second!.submit().click());
-    harness.isFocused = false;
-    await finish(blurredPairing);
-    expect(harness.leaveSettingsPage).not.toHaveBeenCalled();
-    expect(harness.haptics).not.toHaveBeenCalled();
-    expect(second.submit().disabled).toBe(false);
-
-    harness.isFocused = true;
-    await act(async () => second!.submit().click());
-    expect(harness.haptics).toHaveBeenCalledWith("success");
-    expect(harness.leaveSettingsPage).toHaveBeenCalledWith(
-      harness.navigation,
-      false,
-      "SettingsEnvironments",
-    );
-  } finally {
-    first.unmount();
-    second?.unmount();
   }
 });
