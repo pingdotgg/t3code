@@ -4718,6 +4718,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
+    let settleCancellation:
+      | {
+          readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
+          readonly reason: string;
+        }
+      | undefined;
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
         (cause) =>
@@ -4965,9 +4971,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const automaticQueuedRuns = projection.runs.filter(
         (run) => run.status === "queued" && automaticMessageIds.has(run.userMessageId),
       );
-      const runningRunExists = projection.runs.some((run) =>
-        ["preparing", "starting", "running", "waiting"].includes(run.status),
-      );
+      const activeRuns = projection.runs.filter(isActiveRun);
+      // The shell hides idle compactions and their Stop action. Settlement owns their interrupt.
+      const silentRunIds = yield* projectionStore
+        .getSilentRunIds(
+          command.threadId,
+          activeRuns.map((run) => run.id),
+        )
+        .pipe(mapDispatchError(command));
+      const runningRunExists = activeRuns.some((run) => !silentRunIds.has(run.id));
       const queuedMessageExists = projection.runs.some(
         (run) => run.status === "queued" && !automaticQueuedRuns.includes(run),
       );
@@ -4983,7 +4995,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !runningRunExists &&
         backgroundWorkHoldsCompletion(
           derivePendingBackgroundWork({
-            latestRun: projection.runs.findLast((run) => run.status !== "queued"),
+            latestRun: projection.runs.findLast(
+              (run) => run.status !== "queued" && !silentRunIds.has(run.id),
+            ),
+            hasActiveRun: false,
             providerThreads: projection.providerThreads,
             turnItems: projection.turnItems.filter(
               (item) => item.type !== "subagent" || item.origin !== "app_owned",
@@ -5009,6 +5024,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
+      for (const runId of silentRunIds) {
+        const cancellation = yield* dispatchRunInterrupt(
+          {
+            type: "run.interrupt",
+            commandId: command.commandId,
+            threadId: command.threadId,
+            runId,
+            reason: "Thread settled.",
+          },
+          events,
+          effects,
+        );
+        if (cancellation !== undefined) settleCancellation = cancellation;
+      }
       for (const request of pendingRequests) {
         yield* dispatchRuntimeRequestRespond(
           {
@@ -6309,6 +6338,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         } satisfies PendingOrchestrationEffectV2,
       ]);
     }
+    return settleCancellation;
   });
 
   const dispatchProviderSessionDetach = Effect.fn("orchestrationV2.dispatch.providerSessionDetach")(
@@ -17034,7 +17064,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Thread ${command.threadId} has a queued run that may still start.`,
           });
         }
-        yield* dispatchThreadMutation(
+        cancelUnsettledEffects = yield* dispatchThreadMutation(
           {
             type: "thread.settle",
             commandId: command.commandId,
@@ -17176,7 +17206,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.interaction-mode.set":
       case "thread.model-selection.set":
       case "provider.switch":
-        yield* dispatchThreadMutation(command, events, effects);
+        cancelUnsettledEffects = yield* dispatchThreadMutation(command, events, effects);
         break;
       case "thread.metadata.update": {
         const continuation = metadataUpdateContinuation(command);
