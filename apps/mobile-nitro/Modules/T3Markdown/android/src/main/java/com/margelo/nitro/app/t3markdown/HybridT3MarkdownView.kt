@@ -590,6 +590,7 @@ private constructor(
     // The blockquote's BorderWidth and GapWidth.
     private const val QUOTE_BAR_DP = 2f
     private const val QUOTE_INDENT_DP = 14f
+    private const val MAX_QUOTE_DEPTH = 8
     private const val CODE_PADDING_DP = 12f
     // An icon and the text it covers are one unbreakable unit, kept this narrow so a long token wraps.
     private const val ICON_RUN_EMS = 8f
@@ -778,7 +779,9 @@ private constructor(
           while (i < lines.size) {
             val candidate = lines[i].trimStart()
             if (!candidate.startsWith(">")) break
-            quoted.add(candidate.substring(1).removePrefix(" "))
+            val body = candidate.substring(1).removePrefix(" ")
+            // Past this depth the markers are dropped, so a line of them cannot exhaust the stack.
+            quoted.add(if (quoteDepth + 1 >= MAX_QUOTE_DEPTH) body.trimStart('>', ' ') else body)
             i++
           }
           appendBlockBreak()
@@ -1129,10 +1132,10 @@ private constructor(
             setBaseColor(sb, start, end, style.strongColor)
           }
           strike != null -> {
-            sb.append(strike)
+            appendInline(sb, strike, context)
             val end = sb.length
             sb.setSpan(StrikethroughSpan(), start, end, EXCLUSIVE)
-            sb.setSpan(ForegroundColorSpan(style.strikethroughColor), start, end, EXCLUSIVE)
+            setBaseColor(sb, start, end, style.strikethroughColor)
           }
           italic != null -> {
             appendInline(sb, italic, context)
