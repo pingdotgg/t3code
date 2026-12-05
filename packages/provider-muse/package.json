@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-muse",
+  "name": "@l3tools/provider-muse",
   "private": true,
   "type": "module",
   "exports": {
@@ -29,16 +29,16 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
+    "@l3tools/contracts": "workspace:*",
+    "@l3tools/provider-core": "workspace:*",
+    "@l3tools/shared": "workspace:*",
     "@muse-code/sdk": "1.4.6",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
-    "@t3tools/provider-testing": "workspace:*",
+    "@l3tools/provider-testing": "workspace:*",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

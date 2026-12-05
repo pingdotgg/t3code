@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["L3ComposerEditorModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.l3composereditor.L3ComposerEditorModule"]
+  }
+}

@@ -3,7 +3,7 @@
  * Scenarios drive one flow on the device and return metrics. Cases in `cases.ts` name a
  * scenario and check its metrics, so one flow can serve several issues.
  */
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@l3tools/contracts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

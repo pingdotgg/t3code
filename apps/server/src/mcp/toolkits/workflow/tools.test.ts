@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { WorkflowToolkit } from "./tools.ts";
 
 it("keeps exact wait names, store keys and channels", () => {
-  const decode = Schema.decodeUnknownSync(WorkflowToolkit.tools.t3_workflow.parametersSchema);
+  const decode = Schema.decodeUnknownSync(WorkflowToolkit.tools.l3_workflow.parametersSchema);
   expect(decode({ action: "signal", runId: "run-1", wait: "review " }).wait).toBe("review ");
   expect(() => decode({ action: "signal", runId: "run-1", wait: " " })).toThrow();
   expect(decode({ action: "store", key: "team " }).key).toBe("team ");

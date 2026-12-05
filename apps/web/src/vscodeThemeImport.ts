@@ -18,7 +18,7 @@ import {
   type ThemeColorRole,
   type ThemeDefinition,
 } from "./themePalette";
-import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
+import type { ThemeSyntax } from "@l3tools/shared/themePalettes";
 
 type VsCodeRgba = { r: number; g: number; b: number; a: number };
 type VsCodeRgb = { r: number; g: number; b: number };

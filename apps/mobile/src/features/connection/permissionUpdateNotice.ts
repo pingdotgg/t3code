@@ -1,5 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { sessionHasLegacyPermissions } from "@t3tools/contracts";
+import { sessionHasLegacyPermissions } from "@l3tools/contracts";
 import { Atom } from "effect/reactivity";
 import * as SecureStore from "expo-secure-store";
 import { msg } from "gt-react-native";
@@ -11,7 +11,7 @@ import { projectEnvironmentPresentation } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
 
-const storageKey = "t3code.permission-update.v1";
+const storageKey = "l3code.permission-update.v1";
 
 const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
   [...get(environmentPresentations.presentationsAtom).entries()].flatMap(

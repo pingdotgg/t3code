@@ -1,5 +1,5 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import { ProjectId, type PullRequestSummary, type VcsStatusResult } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@l3tools/contracts";
+import { ProjectId, type PullRequestSummary, type VcsStatusResult } from "@l3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
@@ -49,7 +49,7 @@ function pullRequestSummary(
   return {
     provider: SourceControlProviderKind.make("github"),
     projectId: ProjectId.make("project-1"),
-    repository: "pingdotgg/t3code",
+    repository: "luinbytes/l3code",
     number: 42,
     title: "Feature PR",
     url: "https://github.com/pingdotgg/t3code/pull/42",
@@ -81,7 +81,7 @@ describe("resolveDisplayedThreadPr", () => {
   const mergedPr = mergedFeaturePr();
   const linkedPullRequest = {
     projectId: ProjectId.make("project-1"),
-    repository: "pingdotgg/t3code",
+    repository: "luinbytes/l3code",
     number: 42,
     url: "https://github.com/pingdotgg/t3code/pull/42",
   };
@@ -123,7 +123,7 @@ describe("resolveDisplayedThreadPr", () => {
     const branchPr = { ...mergedPr, state: "open" as const };
     const dismissed = {
       host: "github.com",
-      repository: "pingdotgg/t3code",
+      repository: "luinbytes/l3code",
       number: branchPr.number,
       url: branchPr.url,
       source: "stack-dismissed" as const,

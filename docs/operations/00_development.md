@@ -12,7 +12,7 @@ curl -fsSL https://vite.plus | bash
 On Windows, clone with long paths enabled so `.repos/` checks out cleanly:
 
 ```powershell
-git clone -c core.longpaths=true https://github.com/pingdotgg/t3code.git
+git clone -c core.longpaths=true https://github.com/luinbytes/l3code.git
 ```
 
 From the repository root:
@@ -26,11 +26,11 @@ Open the pairing URL printed by the dev runner (the bare origin does not authent
 
 ## Forge mirror (optional)
 
-GitHub is the source of truth; [source.tanstack.com/@pingdotgg/t3code](https://source.tanstack.com/@pingdotgg/t3code) is a two-way mirror for parallel agent work:
+GitHub is the source of truth; [source.tanstack.com/@luinbytes/l3code](https://source.tanstack.com/@luinbytes/l3code) is a two-way mirror for parallel agent work:
 
 ```sh
-git remote set-url origin https://source.tanstack.com/@pingdotgg/t3code.git
-git remote add github https://github.com/pingdotgg/t3code.git
+git remote set-url origin https://source.tanstack.com/@luinbytes/l3code.git
+git remote add github https://github.com/luinbytes/l3code.git
 src auth login --web && src auth setup-git
 ```
 
@@ -39,11 +39,11 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 ## Running dev servers
 
 - `vp run dev` (server + web), `vp run dev:desktop` (Electron), `vp run dev:server`, `vp run dev:web`. See [apps/mobile/README.md](../../apps/mobile/README.md) for mobile.
-- Pass flags directly after the task name (e.g. `vp run dev --home-dir /tmp/t3code-dev`, `--browser`).
-- **State and ports:** Linked worktrees default to `<worktree>/.t3/userdata` (outranking `T3CODE_HOME`) and seed on first start from a read-only snapshot of `~/.t3/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `T3CODE_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.t3/dev`. Never point a dev server at `~/.t3/userdata`. Read actual ports from `[dev-runner]` output (`T3CODE_PORT_OFFSET` / `T3CODE_DEV_INSTANCE` override).
+- Pass flags directly after the task name (e.g. `vp run dev --home-dir /tmp/l3code-dev`, `--browser`).
+- **State and ports:** Linked worktrees default to `<worktree>/.l3/userdata` (outranking `L3CODE_HOME`) and seed on first start from a read-only snapshot of `~/.l3/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `L3CODE_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.l3/dev`. Never point a dev server at `~/.l3/userdata`. Read actual ports from `[dev-runner]` output (`L3CODE_PORT_OFFSET` / `L3CODE_DEV_INSTANCE` override).
 - **Resource monitor:** First start builds `native/resource-monitor` via Cargo when missing; without Rust, dev starts without process telemetry.
 - **Sharing:** `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `vp build --watch` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—Vite proxies `/api` and `/ws` single-origin.
-- **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.t3/startup-profiles/<timestamp>`.
+- **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.l3/startup-profiles/<timestamp>`.
 
 ### Replay provider
 
@@ -51,11 +51,11 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 
 ### Reusable dev credential
 
-Only use this on a hostname where you trust every service (browsers share cookies across ports on the same hostname). Generate one secret once and put it in the main checkout's gitignored `.env` (which `t3.json` links into worktrees):
+Only use this on a hostname where you trust every service (browsers share cookies across ports on the same hostname). Generate one secret once and put it in the main checkout's gitignored `.env` (which `l3.json` links into worktrees):
 
 ```sh
 openssl rand -hex 32
-# Add to .env: T3CODE_DEV_AUTH_TOKEN=<value>
+# Add to .env: L3CODE_DEV_AUTH_TOKEN=<value>
 ```
 
 Restart `vp run dev --share` and open its printed pairing URL once per browser profile. Never commit or publish the token or startup URLs. Desktop and non-dev servers ignore it; see [environment auth](../internals/04_environment-auth.md#reusable-dev-credential).

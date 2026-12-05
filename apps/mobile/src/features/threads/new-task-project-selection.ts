@@ -1,12 +1,12 @@
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import type { EnvironmentConnectionPhase } from "@l3tools/client-runtime/connection";
+import { availableScratchWorkspaceRoot } from "@l3tools/client-runtime/operations/projects";
 import {
   isPickableProjectMember,
   isRepositoryRootProject,
-} from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@t3tools/contracts";
-import { fileBasename } from "@t3tools/shared/path";
+} from "@l3tools/client-runtime/state/project-grouping";
+import type { EnvironmentProject } from "@l3tools/client-runtime/state/shell";
+import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@l3tools/contracts";
+import { fileBasename } from "@l3tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";

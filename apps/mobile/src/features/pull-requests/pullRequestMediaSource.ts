@@ -1,5 +1,5 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { SOURCE_CONTROL_MEDIA_ASSET, type EnvironmentId } from "@t3tools/contracts";
+import { sourceControlClients } from "@l3tools/client-runtime/source-control-clients";
+import { SOURCE_CONTROL_MEDIA_ASSET, type EnvironmentId } from "@l3tools/contracts";
 import type { FilePreviewItem } from "../../components/ui/FilePreviewModal.types";
 import type { AssetUrlState } from "../../state/asset-url-state";
 

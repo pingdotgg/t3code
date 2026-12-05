@@ -8,7 +8,7 @@ import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-import type { OtlpEndpointSource } from "@t3tools/contracts";
+import type { OtlpEndpointSource } from "@l3tools/contracts";
 import { sweepStalePendingAttachments } from "./attachmentStore.ts";
 import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
 import {
@@ -16,19 +16,19 @@ import {
   nodeProcessRuntimeAttributes,
   processServiceInstanceId,
   type SignalExport,
-} from "@t3tools/shared/observability";
-import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
+} from "@l3tools/shared/observability";
+import * as OtelEnvironment from "@l3tools/shared/otelEnvironment";
 import {
   type ReleaseChannel,
   releaseChannelOf,
   releaseResourceAttributes,
-} from "@t3tools/shared/releaseResource";
+} from "@l3tools/shared/releaseResource";
 import packageJson from "../package.json" with { type: "json" };
 
 // Only bundled builds define this; source runs report dev.
-declare const __T3CODE_BUILD_CHANNEL__: string | undefined;
+declare const __L3CODE_BUILD_CHANNEL__: string | undefined;
 export const releaseChannel: ReleaseChannel =
-  typeof __T3CODE_BUILD_CHANNEL__ === "undefined" ? "dev" : releaseChannelOf(packageJson.version);
+  typeof __L3CODE_BUILD_CHANNEL__ === "undefined" ? "dev" : releaseChannelOf(packageJson.version);
 
 export const DEFAULT_PORT = 3773;
 
@@ -114,7 +114,7 @@ export class ServerConfig extends Context.Service<
     readonly tailscaleServeEnabled: boolean;
     readonly tailscaleServePort: number;
   }
->()("t3/config/ServerConfig") {
+>()("l3/config/ServerConfig") {
   static readonly layerTest = (
     cwd: string,
     baseDirOrPrefix: string | { readonly prefix: string },
@@ -127,12 +127,12 @@ export const otlpResource = (
   config: Pick<ServerConfig["Service"], "mode" | "otelEnvironment">,
   hostName: string,
 ) => ({
-  serviceName: "t3code-server",
+  serviceName: "l3code-server",
   serviceVersion: packageJson.version,
   attributes: {
-    "service.namespace": "t3code",
-    "service.runtime": "t3-server",
-    "t3code.server.managed_by": config.mode === "desktop" ? "desktop" : "standalone",
+    "service.namespace": "l3code",
+    "service.runtime": "l3-server",
+    "l3code.server.managed_by": config.mode === "desktop" ? "desktop" : "standalone",
     "service.instance.id": processServiceInstanceId(config.otelEnvironment.resourceAttributes),
     ...releaseResourceAttributes(releaseChannel, config.otelEnvironment.resourceAttributes),
     "host.name": config.otelEnvironment.resourceAttributes["host.name"] || hostName,

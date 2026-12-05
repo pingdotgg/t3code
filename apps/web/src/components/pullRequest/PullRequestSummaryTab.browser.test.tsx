@@ -2,8 +2,8 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   SourceControlProviderKind,
   type ClientSettings,
-} from "@t3tools/contracts";
-import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@t3tools/contracts";
+} from "@l3tools/contracts";
+import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@l3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -343,7 +343,7 @@ it("keeps an opened resolved conversation open when the right panel remounts the
     ],
   };
   localStorage.setItem(
-    "t3code:pull-request-comment-filter:v1",
+    "l3code:pull-request-comment-filter:v1",
     JSON.stringify({ bots: false, resolved: true }),
   );
   try {
@@ -367,7 +367,7 @@ it("keeps an opened resolved conversation open when the right panel remounts the
     await expect.element(resolved).toBeVisible();
     expect(resolved.element().getAttribute("aria-expanded")).toBe("false");
   } finally {
-    localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+    localStorage.removeItem("l3code:pull-request-comment-filter:v1");
   }
 });
 
@@ -475,7 +475,7 @@ it("opens comment timestamps through the link-target setting, not a popup", asyn
   });
   // The dismissed review renders as a collapsed card; show it with the resolved filter on.
   localStorage.setItem(
-    "t3code:pull-request-comment-filter:v1",
+    "l3code:pull-request-comment-filter:v1",
     JSON.stringify({ bots: false, resolved: true }),
   );
   try {
@@ -497,7 +497,7 @@ it("opens comment timestamps through the link-target setting, not a popup", asyn
       expect(state.openLink).toHaveBeenCalledWith(href, { event: expect.anything() });
     }
   } finally {
-    localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+    localStorage.removeItem("l3code:pull-request-comment-filter:v1");
   }
 });
 

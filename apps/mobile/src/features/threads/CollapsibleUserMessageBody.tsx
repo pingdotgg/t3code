@@ -25,7 +25,7 @@ export function CollapsibleUserMessageBody(props: {
   const gradientId = `user-message-fade-${useId().replaceAll(":", "")}`;
   const contentRef = useRef<ViewInstance>(null);
   const [tallEnough, setTallEnough] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the fold depends on the rendered height; measuring before paint avoids one unfolded frame
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- the fold depends on the rendered height; measuring before paint avoids one unfolded frame
   useLayoutEffect(() => {
     const height = contentRef.current?.getBoundingClientRect().height;
     if (height !== undefined) setTallEnough(isTallEnoughToFold(height));
@@ -66,7 +66,7 @@ export function CollapsibleUserMessageBody(props: {
           onPress={props.onToggle}
           className="mt-1.5 min-h-11 items-end justify-center active:opacity-70"
         >
-          <Text className="font-t3-medium text-xs text-user-bubble-foreground-muted">
+          <Text className="font-l3-medium text-xs text-user-bubble-foreground-muted">
             {props.expanded ? <T>Show less</T> : <T>Show full message</T>}
           </Text>
         </Pressable>

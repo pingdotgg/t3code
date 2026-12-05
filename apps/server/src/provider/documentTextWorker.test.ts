@@ -41,7 +41,7 @@ it.each([
     remainder: "\nOutput:\nFinished\n\n\n",
   },
 ])("$name", async ({ source, outputs, remainder, lastCell }) => {
-  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-notebook-budget-"));
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "l3-notebook-budget-"));
   try {
     const path = NodePath.join(folder, "output.ipynb");
     await NodeFSP.writeFile(

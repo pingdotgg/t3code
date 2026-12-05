@@ -5,7 +5,7 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -114,7 +114,7 @@ it("uses a thread read's saved link and keeps unfinished calls in their requeste
   const read = {
     ...toolItem(undefined),
     type: "dynamic_tool",
-    toolName: "mcp__t3-code__t3_thread_read",
+    toolName: "mcp__l3-code__l3_thread_read",
     input: { args: { threadId, environmentId: remote } },
   } as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
   expect(threadReadTarget(read, source)).toEqual({
@@ -130,7 +130,7 @@ it("uses a thread read's saved link and keeps unfinished calls in their requeste
           thread: {
             threadId,
             title: "Saved title",
-            link: "[Saved title](<t3-thread://v2/remote/task(1)>)",
+            link: "[Saved title](<l3-thread://v2/remote/task(1)>)",
           },
         },
       },
@@ -225,7 +225,7 @@ describe("tool text output formatting", () => {
     const payload = { projects: [{ id: "project-1", title: "Example" }], nextCursor: 20 };
     const output = {
       content: JSON.stringify(payload),
-      _meta: { "io.modelcontextprotocol/serverInfo": { name: "T3 Code", version: "0.1.14" } },
+      _meta: { "io.modelcontextprotocol/serverInfo": { name: "L3 Code", version: "0.1.14" } },
       structuredContent: payload,
     };
     expect(turnItemOutputText(toolItem(output))).toBe(JSON.stringify(payload, null, 2));
@@ -290,7 +290,7 @@ describe("MCP app tool output", () => {
   it("shows the tool result, not the app wrapper", () => {
     const text = "Notice\nview\tcount\n/home\t42";
     const item = toolItem({
-      t3McpApp: {
+      l3McpApp: {
         attachmentId: "app-html",
         server: "repro",
         tool: "aggregate_rum_events",
@@ -303,7 +303,7 @@ describe("MCP app tool output", () => {
 
   it("reads a result with metadata and marks images it cannot preview", () => {
     const item = toolItem({
-      t3McpApp: {
+      l3McpApp: {
         attachmentId: "app-html",
         server: "repro",
         tool: "chart",
@@ -320,7 +320,7 @@ describe("MCP app tool output", () => {
     expect(turnItemOutputText(item)).toBe("chart\n[image]");
 
     const bounded = toolItem({
-      t3McpApp: {
+      l3McpApp: {
         attachmentId: "app-html",
         server: "repro",
         tool: "chart",

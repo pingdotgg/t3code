@@ -15,7 +15,7 @@
     },
     "scripts": {
       // Knip loads its preprocessor through a CLI option; native verification and
-      // worktree setup (from t3.json) run directly. release-desktop.yml bundles the
+      // worktree setup (from l3.json) run directly. release-desktop.yml bundles the
       // Windows verify script with esbuild through a path knip does not trace,
       // electron-builder loads the macOS signer and the Linux afterPack hook by path, and mobile-e2e.ts runs
       // agent-device's CLI by path, and mobile-behavior.ts spawns its runner by path.
@@ -65,7 +65,7 @@
       // CLI archive and desktop sidecar stage them from this manifest.
       "ignoreDependencies": [
         "@effect/platform-node-shared",
-        "@t3tools/web",
+        "@l3tools/web",
         "ffi-rs",
         "transcribe-cpp",
       ],
@@ -110,8 +110,8 @@
     },
     "apps/marketing": {
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
-      // The build task in vite.config.ts depends on @t3tools/docs#build and copies its output.
-      "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
+      // The build task in vite.config.ts depends on @l3tools/docs#build and copies its output.
+      "ignoreDependencies": ["@astrojs/check", "@l3tools/docs"],
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
@@ -126,17 +126,17 @@
       // Fonts are configured as asset paths; Expo autolinks the native packages.
       "ignoreDependencies": [
         "@expo-google-fonts/dm-sans",
-        "@t3tools/mobile-review-diff-native",
-        "@t3tools/mobile-terminal-native",
+        "@l3tools/mobile-review-diff-native",
+        "@l3tools/mobile-terminal-native",
       ],
       // Unused until the rebrand's direct Expo push job (P1) registers the device token.
       "ignore": ["src/features/agent-awareness/pushToken.ts"],
     },
-    "apps/mobile/modules/t3-highlights": {
+    "apps/mobile/modules/l3-highlights": {
       // Nitrogen discovers HybridObject specifications by filename.
       "entry": ["src/*.nitro.ts!"],
     },
-    "apps/mobile/modules/t3-source-text": {
+    "apps/mobile/modules/l3-source-text": {
       // React Native codegen discovers component specifications by filename.
       "entry": ["src/*NativeComponent.ts!"],
     },

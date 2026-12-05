@@ -57,7 +57,7 @@ export const ServerProviderUsageLimits = Schema.Struct({
       url: TrimmedNonEmptyString,
     }),
   ),
-  /** Limits need T3 to read the provider's sign-in, and the user has not allowed usage access yet. */
+  /** Limits need L3 to read the provider's sign-in, and the user has not allowed usage access yet. */
   needsUsageAccess: Schema.optional(Schema.Literal(true)),
   unavailable: Schema.optional(
     Schema.Struct({
@@ -117,7 +117,7 @@ export const UsageLimitSourceSnapshot = Schema.Struct({
   checkedAt: IsoDateTime,
   accounts: ForwardCompatibleArray(UsageLimitSourceAccount),
   quotaAccounts: Schema.optional(ForwardCompatibleArray(HttpQuotaAccount)),
-  /** Hub provider names of enabled accounts that T3 Code cannot read. */
+  /** Hub provider names of enabled accounts that L3 Code cannot read. */
   unreadProviders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   error: Schema.optional(TrimmedNonEmptyString),
 });

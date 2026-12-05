@@ -2,18 +2,18 @@
 import { expect } from "e2e";
 import * as FileSystem from "effect/FileSystem";
 
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./l3.ts";
 
-test("Changes restores the end of the diff", WEB, async ({ t3, app, browser, screen }) => {
+test("Changes restores the end of the diff", WEB, async ({ l3, app, browser, screen }) => {
   const lines = (label: string) =>
     Array.from({ length: 100 }, (_, index) => `${label} line ${index + 1}\n`).join("");
-  const project = await t3.project("demo", { "notes.txt": lines("Original") });
-  const thread = await t3.thread({ project, title: "Read a long diff", messages: ["Start"] });
+  const project = await l3.project("demo", { "notes.txt": lines("Original") });
+  const thread = await l3.thread({ project, title: "Read a long diff", messages: ["Start"] });
   await runPromise(
     FileSystem.FileSystem.use((fs) => fs.writeFileString(`${project}/notes.txt`, lines("Changed"))),
   );
 
-  await t3.open(thread);
+  await l3.open(thread);
   await screen.getByRole("button", "Toggle right panel").tap();
   await screen.getByText("Diff", { exact: true }).tap();
   await screen.getByRole("button", "Expand notes.txt").tap();

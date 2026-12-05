@@ -12,7 +12,7 @@ import {
   type IssueListEntry,
   type IssueListResult,
   WS_METHODS,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -399,7 +399,7 @@ describe("createMergedIssueListAtoms", () => {
         return new WeakRef(targets);
       });
       // Let the registry remove all three unmounted queries and the WeakRefs leave their creation job.
-      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
+      // oxlint-disable-next-line l3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
       await NodeTimersPromises.setImmediate();
       gc();
 

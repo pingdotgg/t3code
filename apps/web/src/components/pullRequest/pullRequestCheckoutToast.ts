@@ -1,4 +1,4 @@
-import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
+import type { ChangeRequestTerminology } from "@l3tools/client-runtime/source-control-clients";
 import { msg, select } from "gt-react";
 
 import { m } from "~/i18n/messages";

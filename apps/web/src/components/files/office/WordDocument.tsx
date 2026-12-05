@@ -40,7 +40,7 @@ export default function WordDocument(props: {
     pending?: string | undefined;
     top?: number | undefined;
   }>({ request: 0, laidOut: false });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the document worker and cancel its layout and painting requests when the document changes or unmounts.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Own the document worker and cancel its layout and painting requests when the document changes or unmounts.
   useEffect(() => {
     const controller = new AbortController();
     const bookmarks = following.current;
@@ -215,7 +215,7 @@ function WordTextLayer(props: {
 }) {
   const { engine, index, page, follow } = props;
   const [spans, setSpans] = useState<readonly WordSpan[]>([]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Request selectable text from the document worker and cancel the request when its page leaves the viewport.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Request selectable text from the document worker and cancel the request when its page leaves the viewport.
   useEffect(() => {
     if (!page) return;
     const controller = new AbortController();

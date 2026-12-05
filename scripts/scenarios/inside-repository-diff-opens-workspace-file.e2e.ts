@@ -1,19 +1,19 @@
-import { CommandId, EnvironmentHttpApi } from "@t3tools/contracts";
+import { CommandId, EnvironmentHttpApi } from "@l3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { L3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./l3.ts";
 
 test(
   "A file inside the workspace opens in the right panel from a tracked repository diff",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", { ".gitignore": "/api/\n" });
+  async ({ l3, app, browser, screen }) => {
+    const project = await l3.project("demo", { ".gitignore": "/api/\n" });
     const repository = `${project}/api`;
     const file = "api-notes.txt";
     await runPromise(
@@ -36,11 +36,11 @@ test(
         yield* fs.writeFileString(`${repository}/${file}`, "Updated API notes\n");
       }),
     );
-    await t3.open("/");
+    await l3.open("/");
     await screen.getByRole("textbox").waitFor();
     await runPromise(
       Effect.gen(function* () {
-        const { stdout } = yield* makeState(T3_HOME).cli([
+        const { stdout } = yield* makeState(L3_HOME).cli([
           "auth",
           "session",
           "issue",
@@ -62,8 +62,8 @@ test(
         });
       }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
-    const thread = await t3.thread({ project, title: "Inspect API changes", messages: ["first"] });
-    await t3.open(thread);
+    const thread = await l3.thread({ project, title: "Inspect API changes", messages: ["first"] });
+    await l3.open(thread);
 
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByText("Diff", { exact: true }).tap();

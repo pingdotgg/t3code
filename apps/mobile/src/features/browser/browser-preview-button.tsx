@@ -31,7 +31,7 @@ export function BrowserPreviewButton(props: {
     >
       <SymbolView name="globe" size={20} tintColorClassName="accent-icon" type="monochrome" />
       {!compact ? (
-        <AppText className="font-t3-medium text-xs text-foreground">
+        <AppText className="font-l3-medium text-xs text-foreground">
           <T>
             <Select value={props.count === 1 ? "singular" : "other"} singular="One tab open">
               <Var>{props.count}</Var> tabs open
@@ -40,7 +40,7 @@ export function BrowserPreviewButton(props: {
         </AppText>
       ) : props.count > 1 ? (
         <View className="absolute right-1.5 top-1.5 min-w-4 items-center rounded-full bg-primary px-1">
-          <AppText className="text-2xs font-t3-bold text-primary-foreground">{props.count}</AppText>
+          <AppText className="text-2xs font-l3-bold text-primary-foreground">{props.count}</AppText>
         </View>
       ) : null}
     </Pressable>

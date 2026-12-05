@@ -3,14 +3,14 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { L3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./l3.ts";
 
 test(
   "Returning to a draft offers a new worktree after a tracked folder becomes a Git repository",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ l3, app, browser, screen }) => {
     const root = await runPromise(
       FileSystem.FileSystem.use((fs) => fs.makeTempDirectory({ prefix: "tracked-git-" })),
     );
@@ -28,13 +28,13 @@ test(
       ),
     );
     const added = await runPromise(
-      makeState(T3_HOME).cli(["project", "add", workspace, "--track", tracked, "--title", "demo"]),
+      makeState(L3_HOME).cli(["project", "add", workspace, "--track", tracked, "--title", "demo"]),
     );
     const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!projectId) throw new Error("The scenario project was not added");
-    t3.trackProject(projectId);
+    l3.trackProject(projectId);
 
-    await t3.open("/");
+    await l3.open("/");
     const workspacePicker = browser
       .locator('[data-composer-shortcut~="composer.workspace"]:visible')
       .first();

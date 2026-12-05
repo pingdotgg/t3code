@@ -1,14 +1,14 @@
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { PrimaryConnectionTarget } from "@l3tools/client-runtime/connection";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
+import { createEnvironmentThreadShellAtoms } from "@l3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
   createEnvironmentSnapshotAtom,
   EMPTY_SHELL_STATE,
   type EnvironmentShellState,
   type EnvironmentShellStatus,
-} from "@t3tools/client-runtime/state/shell";
+} from "@l3tools/client-runtime/state/shell";
 import {
   v2ShellSnapshot,
   v2ThreadShell,
@@ -28,7 +28,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { onTestFinished, vi } from "vite-plus/test";
 
 import { buildIncomingShareDraft } from "../features/sharing/incoming-share-model";
@@ -160,7 +160,7 @@ vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "0000" })
 vi.mock("./assets", () => ({ assetEnvironment: {} }));
 vi.mock("./attachments", () => ({ attachmentEnvironment: {} }));
 vi.mock("./session", () => ({ environmentSession: {} }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+vi.mock("@l3tools/client-runtime/state/runtime", () => ({
   createEnvironmentRpcCommand: () => Symbol("rpc-command"),
   executeAtomQuery: () => {
     throw new Error("Unexpected network query in the inline read test");
@@ -183,7 +183,7 @@ import type { DraftComposerAttachment } from "../lib/composerImages";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-} from "@t3tools/shared/composerContextReferences";
+} from "@l3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { questionAttachmentDraftKey } from "./question-attachments";
@@ -337,7 +337,7 @@ function contextDraft(start: number, count: number): ComposerDraft {
     name: "skill",
   }));
   return {
-    text: records.map((record) => `[Skill](t3-context://v1/skill/${record.contextId})`).join(" "),
+    text: records.map((record) => `[Skill](l3-context://v1/skill/${record.contextId})`).join(" "),
     context: { version: 1, records },
     attachments: [],
   };
@@ -454,7 +454,7 @@ describe("mobile composer drafts", () => {
     const legacy = { text: "Review these", attachments: [file, image, video] };
     const document = { schemaVersion: 1, drafts: { thread: legacy } };
     const restored = decodePersistedComposerState(document).drafts.thread;
-    expect(restored?.text).toBe("Review these [notes.txt](t3-context://v1/file/legacy-file) ");
+    expect(restored?.text).toBe("Review these [notes.txt](l3-context://v1/file/legacy-file) ");
     expect(restored?.attachments).toEqual(legacy.attachments);
     expect(restored?.context?.records).toEqual([
       expect.objectContaining({ kind: "file", attachmentId: file.id }),
@@ -499,7 +499,7 @@ describe("mobile composer drafts", () => {
       expect(restored?.context?.records).toHaveLength(2);
       expect(restored?.context?.records).toContainEqual(skill);
       expect(restored?.text).toBe(
-        `[notes.txt](t3-context://v1/file/${records.length === 2 ? "original" : "file_2"}) `,
+        `[notes.txt](l3-context://v1/file/${records.length === 2 ? "original" : "file_2"}) `,
       );
     }
   });
@@ -513,7 +513,7 @@ describe("mobile composer drafts", () => {
         name: "notes.txt",
         mimeType: "text/plain",
         sizeBytes: 1,
-        fileUri: "file:///documents/t3-composer-attachments/undo-file.txt",
+        fileUri: "file:///documents/l3-composer-attachments/undo-file.txt",
         ...(uploaded
           ? {
               uploadedAttachmentId: "pending-upload",
@@ -710,9 +710,9 @@ describe("mobile composer drafts", () => {
     const existing = contextDraft(0, 2);
     const incoming = contextDraft(2, 2);
     const merged = mergeComposerDraftContentState(
-      { key: { ...existing, text: "[Skill](t3-context://v1/skill/skill-0)" } },
+      { key: { ...existing, text: "[Skill](l3-context://v1/skill/skill-0)" } },
       "key",
-      { ...incoming, text: "[Skill](t3-context://v1/skill/skill-2)" },
+      { ...incoming, text: "[Skill](l3-context://v1/skill/skill-2)" },
     );
     expect(merged.key?.context?.records.map((record) => record.contextId)).toEqual([
       "skill-0",
@@ -790,7 +790,7 @@ describe("mobile composer drafts", () => {
     appAtomRegistry.set(composerDraftsAtom, {
       [key]: {
         text: records
-          .map((record) => `[Skill](t3-context://v1/skill/${record.contextId})`)
+          .map((record) => `[Skill](l3-context://v1/skill/${record.contextId})`)
           .join(" "),
         context: { version: 1, records },
         attachments: [],
@@ -838,7 +838,7 @@ describe("mobile composer drafts", () => {
       write.resolve(file);
       expect(await pending).toBe(0);
       const draft = getComposerDraftSnapshot(key);
-      expect(draft.text).toBe("before [pasted-text.txt](t3-context://v1/file/paste) after");
+      expect(draft.text).toBe("before [pasted-text.txt](l3-context://v1/file/paste) after");
       expect(draft.attachments).toEqual([file]);
     },
   );
@@ -875,7 +875,7 @@ describe("mobile composer drafts", () => {
     rememberComposerDraftSelection(key, "Before yaz", { start: 10, end: 10 });
     write.resolve();
     expect(await pending).toBe(0);
-    const link = "[picture.png](t3-context://v1/file/image)";
+    const link = "[picture.png](l3-context://v1/file/image)";
     expect(getComposerDraftSnapshot(key).text).toBe(`Before ${link} yaz`);
     const caret = `Before ${link} yaz`.length;
     expect(captureComposerDraftInsertion(key)).toMatchObject({ start: caret, end: caret });
@@ -924,7 +924,7 @@ describe("mobile composer drafts", () => {
       );
       const empty = getComposerDraftSnapshot(key);
       expect(empty.text).toBe(
-        "[clip.mp4](t3-context://v1/file/clip) [notes.txt](t3-context://v1/file/notes) ",
+        "[clip.mp4](l3-context://v1/file/clip) [notes.txt](l3-context://v1/file/notes) ",
       );
       expect(empty.attachments).toEqual([image, pickedImage, video, notes]);
 
@@ -933,7 +933,7 @@ describe("mobile composer drafts", () => {
       const insertion = captureComposerDraftInsertion(textKey, { start: 8, end: 8 });
       expect(appendComposerDraftAttachments(textKey, [image], { ...options, insertion })).toBe(0);
       expect(getComposerDraftSnapshot(textKey).text).toBe(
-        "Look at ![photo.png](t3-context://v1/image/photo) ",
+        "Look at ![photo.png](l3-context://v1/image/photo) ",
       );
     });
 
@@ -958,7 +958,7 @@ describe("mobile composer drafts", () => {
       const key = "environment-1:duplicate-file-with-image-draft";
       appendComposerDraftAttachments(key, [notes, video], options);
       const before = getComposerDraftSnapshot(key);
-      const notesChip = "[notes.txt](t3-context://v1/file/notes)";
+      const notesChip = "[notes.txt](l3-context://v1/file/notes)";
       const start = before.text.indexOf(notesChip);
       const insertion = captureComposerDraftInsertion(key, {
         start,
@@ -997,7 +997,7 @@ describe("mobile composer drafts", () => {
         fileUri: `file:///notes-${index}.txt`,
       }));
       appendComposerDraftAttachments(key, files, { appendReference: true });
-      const firstLink = "[notes-0.txt](t3-context://v1/file/file-0)";
+      const firstLink = "[notes-0.txt](l3-context://v1/file/file-0)";
       const insertion = captureComposerDraftInsertion(key, { start: 0, end: firstLink.length });
       expect(countComposerDraftAttachmentsAfterSelection(key, insertion)).toBe(99);
       expect(getComposerDraftAfterSelection(key, insertion).context?.records).toHaveLength(99);
@@ -1067,7 +1067,7 @@ describe("mobile composer drafts", () => {
       fileUri: `file:///notes-${index}.txt`,
     }));
     appendComposerDraftAttachments(key, files, { appendReference: true });
-    const firstLink = "[notes-0.txt](t3-context://v1/file/existing-0)";
+    const firstLink = "[notes-0.txt](l3-context://v1/file/existing-0)";
     const insertion = captureComposerDraftInsertion(key, { start: 0, end: firstLink.length });
     setComposerDraftText(key, `New edit ${insertion.text}`);
     const edited = getComposerDraftSnapshot(key);
@@ -1135,7 +1135,7 @@ describe("mobile composer drafts", () => {
       lineEnd: 1,
       text: "Build failed",
     };
-    const reference = "[Build output](t3-context://v1/terminal/context-terminal)";
+    const reference = "[Build output](l3-context://v1/terminal/context-terminal)";
     setComposerDraftText(draftKey, "Fix this next");
     rememberComposerDraftSelection(draftKey, "Fix this next", { start: 4, end: 8 });
     insertComposerDraftContext(draftKey, {
@@ -1168,7 +1168,7 @@ describe("mobile composer drafts", () => {
     rememberComposerDraftSelection(threadKey, "Fix this next", { start: 4, end: 8 });
     rememberComposerDraftSelection(newTaskKey, "Another task", { start: 2, end: 2 });
     insertComposerDraftContext(threadKey, {
-      text: "[Build output](t3-context://v1/terminal/caret-terminal)",
+      text: "[Build output](l3-context://v1/terminal/caret-terminal)",
       context: {
         version: 1,
         records: [
@@ -1187,7 +1187,7 @@ describe("mobile composer drafts", () => {
       },
     });
     expect(getComposerDraftSnapshot(threadKey).text).toBe(
-      "Fix [Build output](t3-context://v1/terminal/caret-terminal) next",
+      "Fix [Build output](l3-context://v1/terminal/caret-terminal) next",
     );
   });
 
@@ -1204,7 +1204,7 @@ describe("mobile composer drafts", () => {
       name: `${id}.mov`,
       mimeType: "video/quicktime",
       sizeBytes: 42,
-      fileUri: `file:///documents/t3-composer-attachments/${id}.mov`,
+      fileUri: `file:///documents/l3-composer-attachments/${id}.mov`,
     });
     const draftKey = "new-task:environment-1:project-cap";
     const existing = Array.from({ length: 99 }, (_, index) => makeAttachment(`held-${index}`));
@@ -1248,7 +1248,7 @@ describe("mobile composer drafts", () => {
       name: "clip.mov",
       mimeType: "video/quicktime",
       sizeBytes: 42,
-      fileUri: `file:///documents/t3-composer-attachments/${id}.mov`,
+      fileUri: `file:///documents/l3-composer-attachments/${id}.mov`,
     });
     const draftKey = "new-task:environment-1:project-duplicates";
     appAtomRegistry.set(composerDraftsAtom, {
@@ -1294,8 +1294,8 @@ describe("mobile composer drafts", () => {
       name: "pasted-image.png",
       mimeType: "image/png",
       sizeBytes: 3,
-      fileUri: `file:///documents/t3-composer-attachments/${id}-pasted-image.png`,
-      previewUri: `file:///documents/t3-composer-attachments/${id}-pasted-image.png`,
+      fileUri: `file:///documents/l3-composer-attachments/${id}-pasted-image.png`,
+      previewUri: `file:///documents/l3-composer-attachments/${id}-pasted-image.png`,
       ...(contentDigest === undefined ? {} : { contentDigest }),
     });
     const storedKey = "new-task:environment-1:project-stored-pastes";
@@ -1328,7 +1328,7 @@ describe("mobile composer drafts", () => {
       name: "report.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/report.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/report.pdf",
     };
     appAtomRegistry.set(composerDraftsAtom, {
       source: { text: "First draft", attachments: [file] },
@@ -1358,8 +1358,8 @@ describe("mobile composer drafts", () => {
       name: "photo.png",
       mimeType: "image/png",
       sizeBytes: 3,
-      fileUri: "file:///documents/t3-composer-attachments/photo.png",
-      previewUri: "file:///documents/t3-composer-attachments/photo.png",
+      fileUri: "file:///documents/l3-composer-attachments/photo.png",
+      previewUri: "file:///documents/l3-composer-attachments/photo.png",
     };
     appAtomRegistry.set(composerDraftsAtom, {
       "environment-1:thread-1": { text: "look at this", attachments: [image] },
@@ -1401,8 +1401,8 @@ describe("mobile composer drafts", () => {
         name: "photo.png",
         mimeType: "image/png",
         sizeBytes: 3,
-        fileUri: "file:///documents/t3-composer-attachments/photo.png",
-        previewUri: "file:///documents/t3-composer-attachments/photo.png",
+        fileUri: "file:///documents/l3-composer-attachments/photo.png",
+        previewUri: "file:///documents/l3-composer-attachments/photo.png",
       };
       const readStarted = Promise.withResolvers<void>();
       const read = Promise.withResolvers<void>();
@@ -1461,7 +1461,7 @@ describe("mobile composer drafts", () => {
       name: "report.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/failed-send.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/failed-send.pdf",
       uploadedAttachmentId: "pending-failed-send",
       uploadEnvironmentId: EnvironmentId.make("environment-1"),
     };
@@ -1522,7 +1522,7 @@ describe("mobile composer drafts", () => {
         name,
         mimeType: type === "image" ? "image/png" : "video/mp4",
         sizeBytes: 42,
-        fileUri: `file:///private/var/mobile/Containers/Data/Application/11111111-1111-4111-8111-111111111111/Documents/t3-composer-attachments/${fileName}`,
+        fileUri: `file:///private/var/mobile/Containers/Data/Application/11111111-1111-4111-8111-111111111111/Documents/l3-composer-attachments/${fileName}`,
       };
       const file =
         type === "image"
@@ -1530,7 +1530,7 @@ describe("mobile composer drafts", () => {
           : { ...metadata, type };
       const currentFile = {
         ...file,
-        fileUri: `file:///var/mobile/Containers/Data/Application/22222222-2222-4222-8222-222222222222/Documents/t3-composer-attachments/${fileName}`,
+        fileUri: `file:///var/mobile/Containers/Data/Application/22222222-2222-4222-8222-222222222222/Documents/l3-composer-attachments/${fileName}`,
       };
       const releasePlayback = retainComposerAttachmentFileForPreview(file);
       const releaseShareCopy = retainComposerAttachmentFileForPreview(currentFile);
@@ -1566,7 +1566,7 @@ describe("mobile composer drafts", () => {
       name: "recording.mp4",
       mimeType: "video/mp4",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/recording.mp4",
+      fileUri: "file:///documents/l3-composer-attachments/recording.mp4",
     };
     const ownershipReadStarted = Promise.withResolvers<void>();
     const ownershipRead = Promise.withResolvers<[]>();
@@ -1602,7 +1602,7 @@ describe("mobile composer drafts", () => {
       name: "harbor-notes.txt",
       mimeType: "text/plain",
       sizeBytes: 1,
-      fileUri: "file:///documents/t3-composer-attachments/cut-file.txt",
+      fileUri: "file:///documents/l3-composer-attachments/cut-file.txt",
       uploadedAttachmentId: "server-cut-file",
       uploadEnvironmentId: environmentId,
     };
@@ -1645,7 +1645,7 @@ describe("mobile composer drafts", () => {
       name: "report.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/discarded.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/discarded.pdf",
       uploadedAttachmentId: "pending-discarded",
       uploadEnvironmentId: environmentId,
     };
@@ -1668,14 +1668,14 @@ describe("mobile composer drafts", () => {
       name: "report.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/discarded-copy.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/discarded-copy.pdf",
       uploadedAttachmentId: "pending-shared",
       uploadEnvironmentId: environmentId,
     };
     const retained = {
       ...discarded,
       id: "file-retained-copy",
-      fileUri: "file:///documents/t3-composer-attachments/retained-copy.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/retained-copy.pdf",
     };
     appAtomRegistry.set(composerDraftsAtom, {
       "environment-1:thread-1": { text: "Keep this copy", attachments: [retained] },
@@ -1701,7 +1701,7 @@ describe("mobile composer drafts", () => {
       name: "report.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/delete-failed.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/delete-failed.pdf",
       uploadedAttachmentId: "pending-delete-failed",
       uploadEnvironmentId: EnvironmentId.make("environment-1"),
     };
@@ -1722,7 +1722,7 @@ describe("mobile composer drafts", () => {
       name: "report.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/report.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/report.pdf",
     };
     appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {
       "environment-1:thread-1": [
@@ -1750,7 +1750,7 @@ describe("mobile composer drafts", () => {
       name: "report.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/report.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/report.pdf",
     };
     const load = vi.spyOn(threadOutboxManager, "load").mockImplementation(async () => {
       appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {
@@ -1788,7 +1788,7 @@ describe("mobile composer drafts", () => {
       name: "report.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/incoming.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/incoming.pdf",
     };
     incomingShareStorageMocks.load
       .mockResolvedValueOnce([
@@ -1823,7 +1823,7 @@ describe("mobile composer drafts", () => {
       name: "report.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/incoming-unknown.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/incoming-unknown.pdf",
     };
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     incomingShareStorageMocks.load.mockRejectedValueOnce(new Error("inbox unavailable"));
@@ -1845,11 +1845,11 @@ describe("mobile composer drafts", () => {
         name: "report.pdf",
         mimeType: "application/pdf",
         sizeBytes: 42,
-        fileUri: `file:///private/var/mobile/Containers/Data/Application/11111111-1111-4111-8111-111111111111/Documents/t3-composer-attachments/${fileName}`,
+        fileUri: `file:///private/var/mobile/Containers/Data/Application/11111111-1111-4111-8111-111111111111/Documents/l3-composer-attachments/${fileName}`,
       };
       const currentFile = {
         ...oldFile,
-        fileUri: `file:///var/mobile/Containers/Data/Application/22222222-2222-4222-8222-222222222222/Documents/t3-composer-attachments/${fileName}`,
+        fileUri: `file:///var/mobile/Containers/Data/Application/22222222-2222-4222-8222-222222222222/Documents/l3-composer-attachments/${fileName}`,
       };
       const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
       onTestFinished(() => outboxLoad.mockRestore());
@@ -1910,7 +1910,7 @@ describe("mobile composer drafts", () => {
       name: "report.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/report.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/report.pdf",
     };
     setComposerDraftText("environment-1:thread-1", "Unsaved draft");
     composerDraftFileMocks.setWriteError(new Error("storage unavailable"));
@@ -2237,7 +2237,7 @@ describe("mobile composer drafts", () => {
         name: "report.pdf",
         mimeType: "application/pdf",
         sizeBytes: 42,
-        fileUri: "file:///documents/t3-composer-attachments/report.pdf",
+        fileUri: "file:///documents/l3-composer-attachments/report.pdf",
       };
       composerDraftFileMocks.setDocument({
         schemaVersion: failure === "decode" ? 999 : 1,
@@ -2690,7 +2690,7 @@ describe("mobile composer drafts", () => {
       name: "kept.pdf",
       mimeType: "application/pdf",
       sizeBytes: 1,
-      fileUri: "file:///documents/t3-composer-attachments/kept.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/kept.pdf",
     };
     const insertedAttachment = {
       id: "inserted",
@@ -2698,7 +2698,7 @@ describe("mobile composer drafts", () => {
       name: "inserted.pdf",
       mimeType: "application/pdf",
       sizeBytes: 1,
-      fileUri: "file:///documents/t3-composer-attachments/inserted.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/inserted.pdf",
     };
     const userAttachment = { ...keptAttachment, id: "user-added" };
     const snapshot: ComposerDraft = { text: "typed before", attachments: [keptAttachment] };
@@ -2765,7 +2765,7 @@ describe("mobile composer drafts", () => {
       name: `${id}.pdf`,
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: `file:///documents/t3-composer-attachments/${id}.pdf`,
+      fileUri: `file:///documents/l3-composer-attachments/${id}.pdf`,
     });
     const first = fileFor("file-first");
     const reowned = fileFor("file-reowned");
@@ -2798,7 +2798,7 @@ describe("mobile composer drafts", () => {
       name: "shared.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/shared.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/shared.pdf",
       uploadEnvironmentId: EnvironmentId.make("environment-1"),
       uploadedAttachmentId: "pending-partial-outbox",
     };
@@ -2873,7 +2873,7 @@ describe("mobile composer drafts", () => {
       name: "report.pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-      fileUri: "file:///documents/t3-composer-attachments/report.pdf",
+      fileUri: "file:///documents/l3-composer-attachments/report.pdf",
     };
     composerDraftFileMocks.setDocument({
       schemaVersion: 1,
@@ -2889,7 +2889,7 @@ describe("mobile composer drafts", () => {
 
     expect(freshRegistry.get(fresh.composerDraftsAtom)).toEqual({
       "environment-1:thread-1": {
-        text: "Persisted draft [report.pdf](t3-context://v1/file/file-cold-start) ",
+        text: "Persisted draft [report.pdf](l3-context://v1/file/file-cold-start) ",
         attachments: [file],
         context: {
           version: 1,

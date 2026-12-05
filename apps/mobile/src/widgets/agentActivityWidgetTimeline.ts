@@ -91,7 +91,7 @@ export function agentActivityWidgetTimeline(
   if (source.kind !== "snapshot" || !source.aggregate) {
     const props: AgentActivityProps = {
       text: agentActivityText(0, resolve),
-      title: "T3 Code",
+      title: "L3 Code",
       subtitle:
         source.kind === "loading"
           ? resolve(msg("Loading agents…"))

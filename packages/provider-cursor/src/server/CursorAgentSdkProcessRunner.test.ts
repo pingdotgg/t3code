@@ -1,8 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ProviderSessionId, ThreadId } from "@l3tools/contracts";
+import { AgentScope } from "@l3tools/shared/AgentScope";
+import * as HostProcess from "@l3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -249,27 +249,27 @@ describe("CursorAgentSdkWorkerProtocol", () => {
       new Error("Inline mcpServers were rejected by team MCP policy and were not started"),
       {
         name: "InlineMcpServersBlockedError",
-        servers: [{ name: "t3-code", reason: "teamPolicy", message: "Blocked by team policy" }],
+        servers: [{ name: "l3-code", reason: "teamPolicy", message: "Blocked by team policy" }],
       },
     );
     const wrapped = Object.assign(new Error(blocked.message, { cause: blocked }), {
       name: "UnknownAgentError",
     });
     const restored = deserializeWorkerError(serializeWorkerError(wrapped));
-    assert.deepEqual(CursorAgentSdk.blockedInlineMcpServers(restored), ["t3-code"]);
+    assert.deepEqual(CursorAgentSdk.blockedInlineMcpServers(restored), ["l3-code"]);
   });
 });
 
 describe("scrubCursorWorkerEnvironment", () => {
   it("removes the AppImage runtime env the worker inherited before agent shells see it", () => {
     const env: NodeJS.ProcessEnv = {
-      APPIMAGE: "/home/ada/T3-Code.AppImage",
-      APPDIR: "/tmp/.mount_T3-test",
-      ARGV0: "T3-Code.AppImage",
+      APPIMAGE: "/home/ada/L3-Code.AppImage",
+      APPDIR: "/tmp/.mount_L3-test",
+      ARGV0: "L3-Code.AppImage",
       OWD: "/home/ada",
       ELECTRON_RUN_AS_NODE: "1",
-      LD_LIBRARY_PATH: "/tmp/.mount_T3-test/usr/lib",
-      PATH: "/tmp/.mount_T3-test/usr/bin:/usr/bin",
+      LD_LIBRARY_PATH: "/tmp/.mount_L3-test/usr/lib",
+      PATH: "/tmp/.mount_L3-test/usr/bin:/usr/bin",
       CURSOR_API_KEY: "key",
     };
     scrubCursorWorkerEnvironment(env);
@@ -281,7 +281,7 @@ describe("CursorAgentSdkProcessRunner", () => {
   const writeFakeWorker = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-worker-test-" });
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "l3-cursor-worker-test-" });
     const scriptPath = path.join(dir, "fake-worker.cjs");
     yield* fs.writeFileString(scriptPath, FAKE_WORKER_SCRIPT);
     return scriptPath;

@@ -1,4 +1,4 @@
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@l3tools/contracts";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
 import { scopedThreadKey } from "../lib/scopedEntities";

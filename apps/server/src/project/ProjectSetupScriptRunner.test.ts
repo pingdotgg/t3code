@@ -7,8 +7,8 @@ import {
   type TerminalEvent,
   type TerminalOpenInput,
   type TerminalSessionSnapshot,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@l3tools/contracts";
+import * as HostProcess from "@l3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -31,7 +31,7 @@ const event = { threadId, terminalId, sequence: 1, createdAt: "2026-01-01T00:00:
 const openSnapshot = (history: string): TerminalSessionSnapshot => ({
   threadId,
   terminalId,
-  cwd: "/repo/.t3/worktrees/feature",
+  cwd: "/repo/.l3/worktrees/feature",
   worktreePath: null,
   status: "running",
   pid: 123,
@@ -111,7 +111,7 @@ const makeHarness = Effect.fn(function* (options: {
   );
   const start = runner.runForThread({
     threadId,
-    worktreePath: "/repo/.t3/worktrees/feature",
+    worktreePath: "/repo/.l3/worktrees/feature",
     ...(options.trigger ? { trigger: options.trigger } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project: {
@@ -154,7 +154,7 @@ describe("ProjectSetupScriptRunner", () => {
   it.effect("keeps setup scripts independent of the interactive shell preference", () =>
     Effect.gen(function* () {
       const { opens } = yield* setup();
-      expect(opens[0]?.env?.T3CODE_TERMINAL_SHELL).toBe("");
+      expect(opens[0]?.env?.L3CODE_TERMINAL_SHELL).toBe("");
     }),
   );
 
@@ -180,16 +180,16 @@ describe("ProjectSetupScriptRunner", () => {
       expect(yield* Queue.size(writes)).toBe(0);
       yield* emit({ ...event, type: "output", data: "> \x1b[?2004h" });
       const written = yield* Queue.take(writes);
-      const sentinel = written.match(/__T3_SETUP_DONE___[0-9a-f]{32}:/)?.[0];
+      const sentinel = written.match(/__L3_SETUP_DONE___[0-9a-f]{32}:/)?.[0];
       expect(sentinel).toBeDefined();
       expect(written).toBe(
         ` ${[
           "$env.LAST_EXIT_CODE = 0",
-          "let __t3f = try { mktemp --tmpdir-path $env.T3CODE_WORKTREE_PATH --suffix .nu .t3-setup-XXXXXXXX } catch {|e| print -e $e.msg; null }",
-          `if $__t3f == null { $env.LAST_EXIT_CODE = 1 } else { try { [$"rm --permanent ($__t3f | to nuon)" "${escaped}"] | str join (char newline) | save --force --raw $__t3f; ^$nu.current-exe --login --commands $"cd $env.T3CODE_WORKTREE_PATH; source ($__t3f | to nuon)" } catch {|e| if $e != null and $e.exit_code? == null { print -e $e.msg }; if $env.LAST_EXIT_CODE == 0 { $env.LAST_EXIT_CODE = 1 } } }`,
-          "let __t3c = $env.LAST_EXIT_CODE",
-          "try { if $__t3f != null and ($__t3f | path exists) { rm --permanent $__t3f } } catch {|e| print -e $e.msg }",
-          `print $"\\n${sentinel}($__t3c)"`,
+          "let __l3f = try { mktemp --tmpdir-path $env.L3CODE_WORKTREE_PATH --suffix .nu .l3-setup-XXXXXXXX } catch {|e| print -e $e.msg; null }",
+          `if $__l3f == null { $env.LAST_EXIT_CODE = 1 } else { try { [$"rm --permanent ($__l3f | to nuon)" "${escaped}"] | str join (char newline) | save --force --raw $__l3f; ^$nu.current-exe --login --commands $"cd $env.L3CODE_WORKTREE_PATH; source ($__l3f | to nuon)" } catch {|e| if $e != null and $e.exit_code? == null { print -e $e.msg }; if $env.LAST_EXIT_CODE == 0 { $env.LAST_EXIT_CODE = 1 } } }`,
+          "let __l3c = $env.LAST_EXIT_CODE",
+          "try { if $__l3f != null and ($__l3f | path exists) { rm --permanent $__l3f } } catch {|e| print -e $e.msg }",
+          `print $"\\n${sentinel}($__l3c)"`,
         ].join("; ")}\r`,
       );
     }),
@@ -219,7 +219,7 @@ describe("ProjectSetupScriptRunner", () => {
       const command = yield* Queue.take(writes);
       expect(command).toContain("vp i");
       expect(yield* Fiber.join(written)).toBe(true);
-      const sentinel = command.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+      const sentinel = command.match(/__L3_SETUP_DONE___[a-f0-9]+:/)?.[0];
       expect(sentinel).toBeDefined();
       yield* emit({ ...event, type: "output", data: `${sentinel}0\r\n% ` });
       expect(yield* completion).toMatchObject({ exitCode: 0 });
@@ -232,7 +232,7 @@ describe("ProjectSetupScriptRunner", () => {
       if (result.status !== "started") return yield* Effect.die("settle did not start");
       const settleEvent = { ...event, terminalId: result.terminalId };
       yield* emit({ ...settleEvent, type: "output", data: "% \x1b[?2004h" });
-      const sentinel = (yield* Queue.take(writes)).match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+      const sentinel = (yield* Queue.take(writes)).match(/__L3_SETUP_DONE___[a-f0-9]+:/)?.[0];
       // No prompt follows: the prompt hook is still running when the wait for it ends.
       yield* emit({ ...settleEvent, type: "output", data: `\r\n${sentinel}0\r\n` });
       const done = yield* completion.pipe(Effect.forkChild({ startImmediately: true }));
@@ -275,7 +275,7 @@ describe("ProjectSetupScriptRunner", () => {
       expect(submitted).not.toContain("\x1b[200~");
 
       // A program the script ran left bracketed paste off; this shell's prompt never turns it on.
-      const sentinel = submitted.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+      const sentinel = submitted.match(/__L3_SETUP_DONE___[a-f0-9]+:/)?.[0];
       yield* emit({
         ...event,
         type: "output",

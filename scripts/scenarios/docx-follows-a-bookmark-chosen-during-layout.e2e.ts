@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 import JSZip from "jszip";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./l3.ts";
 
 async function documentWithContents() {
   const opening =
@@ -34,8 +34,8 @@ async function documentWithContents() {
 test(
   "A slow DOCX contents link jumps to the appendix only if the reader has stayed put",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo", { "guide.docx": await documentWithContents() });
+  async ({ l3, app, browser, screen }) => {
+    await l3.project("demo", { "guide.docx": await documentWithContents() });
     await browser.addInitScript(() => {
       const postMessage = Worker.prototype.postMessage;
       Worker.prototype.postMessage = function (
@@ -57,7 +57,7 @@ test(
         Reflect.apply(postMessage, this, [request, options]);
       };
     });
-    await t3.open();
+    await l3.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill("guide.docx");
@@ -87,7 +87,7 @@ test(
       await app.screenshot("position-after-following-the-contents-link");
     }
 
-    await t3.open();
+    await l3.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill("guide.docx");

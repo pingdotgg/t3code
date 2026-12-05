@@ -3,7 +3,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   UploadChatImageAttachment,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { ResolvedSharePayload, SharePayload } from "expo-sharing";
 
@@ -67,7 +67,7 @@ describe("incoming native shares", () => {
     };
     const removeOwnedFile = vi.fn(() => Promise.resolve());
     const readBase64 = vi.fn(async () => "YWJj");
-    const persistedUri = "file:///documents/t3-composer-attachments/Screenshot.png";
+    const persistedUri = "file:///documents/l3-composer-attachments/Screenshot.png";
     const persistFile = vi.fn(async () => persistedUri);
 
     const result = await buildIncomingShareDraft({
@@ -112,7 +112,7 @@ describe("incoming native shares", () => {
     header.set([0x49, 0x48, 0x44, 0x52], 12);
     header.writeUInt32BE(3000, 16);
     header.writeUInt32BE(1500, 20);
-    const persistedUri = "file:///documents/t3-composer-attachments/screenshot.png";
+    const persistedUri = "file:///documents/l3-composer-attachments/screenshot.png";
     const persistFile = vi.fn(async () => persistedUri);
     const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
 
@@ -154,7 +154,7 @@ describe("incoming native shares", () => {
       value: "file:///shared/photo.png",
       mimeType: "image/png",
     };
-    const persistedUri = "file:///documents/t3-composer-attachments/photo.png";
+    const persistedUri = "file:///documents/l3-composer-attachments/photo.png";
     const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
     const result = await buildIncomingShareDraft({
       id: "share-unmeasured",
@@ -692,7 +692,7 @@ describe("incoming native shares", () => {
       value: "content://shared/report",
       mimeType: "application/pdf",
     };
-    const persistedUri = "file:///documents/t3-composer-attachments/report.pdf";
+    const persistedUri = "file:///documents/l3-composer-attachments/report.pdf";
     const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
 
     const result = await buildIncomingShareDraft({
@@ -734,7 +734,7 @@ describe("share cleanup ownership", () => {
     ).toBe(true);
     expect(
       isShareFileUriUnderOwnedRoots(
-        "file:///var/mobile/Containers/Data/Application/APP/Documents/t3-composer-attachments/a.pdf",
+        "file:///var/mobile/Containers/Data/Application/APP/Documents/l3-composer-attachments/a.pdf",
         ["file:///private/var/mobile/Containers/Data/Application/APP/Documents/"],
       ),
     ).toBe(true);
@@ -771,7 +771,7 @@ describe("share cleanup ownership", () => {
   });
 
   it("deletes only the resolver's share copies on Android", () => {
-    const data = "file:///data/user/0/codes.t3.app";
+    const data = "file:///data/user/0/codes.l3.app";
     const owned = (uri: string, platform = "android") =>
       isOwnedShareFileUri(uri, {
         platform,
@@ -782,11 +782,11 @@ describe("share cleanup ownership", () => {
     expect(owned(`file:${copy.slice("file://".length)}/report.pdf`)).toBe(true);
     expect(
       owned(
-        "file:///data/data/codes.t3.app/cache/expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11/a.png",
+        "file:///data/data/codes.l3.app/cache/expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11/a.png",
       ),
     ).toBe(true);
     for (const uri of [
-      `${data}/files/t3-composer-attachments/id-report.pdf`,
+      `${data}/files/l3-composer-attachments/id-report.pdf`,
       `${data}/files/SQLite/state.db`,
       `${data}/cache/http-cache/journal`,
       `${data}/cache/expo-sharing/notes/notes.txt`,

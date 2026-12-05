@@ -1,6 +1,6 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey } from "@l3tools/client-runtime/environment";
+import { settlePromise } from "@l3tools/client-runtime/state/runtime";
+import { EnvironmentId, ThreadId } from "@l3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

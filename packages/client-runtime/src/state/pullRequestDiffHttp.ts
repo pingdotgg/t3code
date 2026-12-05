@@ -4,7 +4,7 @@ import {
   EnvironmentAuthInvalidError,
   type PullRequestDiffInput,
   type PullRequestDiffResult,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,7 +33,7 @@ export class PullRequestDiffCredentialRejectedError extends Schema.TaggedError<P
   get i18nMessage(): MarkedText {
     return [
       msg(
-        "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen T3 Code.",
+        "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen L3 Code.",
       ),
     ];
   }
@@ -78,7 +78,7 @@ export class PullRequestDiffLoader extends Context.Service<
       input: PullRequestDiffInput,
     ) => Effect.Effect<PullRequestDiffResult, PullRequestDiffLoadError>;
   }
->()("@t3tools/client-runtime/state/pullRequestDiffHttp/PullRequestDiffLoader") {}
+>()("@l3tools/client-runtime/state/pullRequestDiffHttp/PullRequestDiffLoader") {}
 
 export const layer: Layer.Layer<PullRequestDiffLoader, never, HttpClient.HttpClient> = Layer.effect(
   PullRequestDiffLoader,

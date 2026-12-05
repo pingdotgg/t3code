@@ -1,4 +1,4 @@
-import { DesktopSshEnvironmentTargetSchema, EnvironmentId } from "@t3tools/contracts";
+import { DesktopSshEnvironmentTargetSchema, EnvironmentId } from "@l3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

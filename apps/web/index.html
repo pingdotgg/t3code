@@ -14,11 +14,11 @@
       (() => {
         const LIGHT_BACKGROUND = "#ffffff";
         const DARK_BACKGROUND = "#000000";
-        const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
-        const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
-        const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
-        const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
-        const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
+        const CUSTOM_THEMES_STORAGE_KEY = "l3code:themes:v1";
+        const ENVIRONMENT_THEMES_STORAGE_KEY = "l3code:environment-themes:v1";
+        const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "l3code:theme-follow-system";
+        const THEME_APPEARANCE_MODE_STORAGE_KEY = "l3code:theme-appearance-mode";
+        const THEME_HALVES_STORAGE_KEY = "l3code:theme-halves:v1";
         const SPLASH_COLORS = {
           light: {
             background: "#ffffff",
@@ -139,11 +139,11 @@
           "ember",
           "iris",
           "t3-chat-dark",
-          "t3-grove",
-          "t3-ocean",
-          "t3-ember",
-          "t3-iris",
         ];
+        // [tl]3-: built-in ids from before the plain ids, in either spelling (see legacyT3.ts).
+        const LEGACY_BUILT_IN_THEME_ID = /^[tl]3-(?=(?:grove|ocean|ember|iris)$)/;
+        const isReservedThemeId = (id) =>
+          RESERVED_THEME_IDS.includes(id) || LEGACY_BUILT_IN_THEME_ID.test(id);
         const setThemeColor = (color) => {
           for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
             meta.setAttribute("content", color);
@@ -183,7 +183,7 @@
           if (
             !isRecord(value) ||
             !isThemeId(value.id) ||
-            RESERVED_THEME_IDS.includes(value.id) ||
+            isReservedThemeId(value.id) ||
             !isThemeLabel(value.label) ||
             !isThemeAppearance(value.appearance) ||
             !isRecord(value.colors)
@@ -211,7 +211,7 @@
         };
         // Same precedence as getThemeDefinition: saved custom themes, then published ones.
         const findCustomTheme = (themeId) => {
-          if (RESERVED_THEME_IDS.includes(themeId)) return null;
+          if (isReservedThemeId(themeId)) return null;
           return (
             findStoredTheme(CUSTOM_THEMES_STORAGE_KEY, themeId) ??
             findStoredTheme(ENVIRONMENT_THEMES_STORAGE_KEY, themeId)
@@ -219,18 +219,12 @@
         };
 
         try {
-          const storedTheme = window.localStorage.getItem("t3code:theme");
+          const storedTheme = window.localStorage.getItem("l3code:theme");
           const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-          const LEGACY_THEME_IDS = {
-            "t3-chat-dark": "t3-chat",
-            "t3-grove": "grove",
-            "t3-ocean": "ocean",
-            "t3-ember": "ember",
-            "t3-iris": "iris",
-          };
+          const legacyThemeId = (id) =>
+            id === "t3-chat-dark" ? "t3-chat" : id.replace(LEGACY_BUILT_IN_THEME_ID, "");
           const isLegacyT3ChatDark = storedTheme === "t3-chat-dark";
-          const themeId =
-            storedTheme === null ? "" : (LEGACY_THEME_IDS[storedTheme] ?? storedTheme);
+          const themeId = storedTheme === null ? "" : legacyThemeId(storedTheme);
           const legacyMode = isLegacyT3ChatDark ? "dark" : null;
           const builtInModes = BUILT_IN_THEME_MODES[themeId] ?? null;
           const customTheme = builtInModes ? null : findCustomTheme(themeId);
@@ -277,7 +271,7 @@
             );
             const candidate = isRecord(halvesRaw) ? halvesRaw[wantedMode] : null;
             if (typeof candidate === "string") {
-              const halfId = LEGACY_THEME_IDS[candidate] ?? candidate;
+              const halfId = legacyThemeId(candidate);
               const halfBuiltIn = BUILT_IN_THEME_MODES[halfId] ?? null;
               const halfCustom = halfBuiltIn ? null : findCustomTheme(halfId);
               const halfModes =
@@ -690,13 +684,13 @@
       if (desktopDisplayName) document.title = desktopDisplayName;
     </script>
     <!-- vite.config.ts stamps the web build's channel into this title. -->
-    <title>T3 Code</title>
+    <title>L3 Code</title>
   </head>
   <body>
     <div id="root">
       <div id="boot-shell">
-        <div id="boot-shell-card" aria-label="T3 Code splash screen">
-          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="T3 Code" />
+        <div id="boot-shell-card" aria-label="L3 Code splash screen">
+          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="L3 Code" />
           <p id="boot-shell-progress" role="status" aria-live="polite"></p>
         </div>
       </div>

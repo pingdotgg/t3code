@@ -3,7 +3,7 @@ import {
   sessionGrantsScope,
   type AuthSessionState,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 export function canMaintainEnvironment(session: AuthSessionState | null, connected: boolean) {
   return (
     connected &&

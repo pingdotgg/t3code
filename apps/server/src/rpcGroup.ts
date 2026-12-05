@@ -1,4 +1,4 @@
-import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts";
+import { WS_METHODS, WsRpcGroup } from "@l3tools/contracts";
 
 export const ServedWsRpcGroup = WsRpcGroup.omit(
   WS_METHODS.serverGetNpmRelease,

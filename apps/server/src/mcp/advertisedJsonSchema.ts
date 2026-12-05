@@ -125,7 +125,7 @@ const compact = (schema: Json, optional: boolean): Json => {
 };
 
 /**
- * The input schema T3 advertises for a tool. Drops JSON noise that every thread pays for:
+ * The input schema L3 advertises for a tool. Drops JSON noise that every thread pays for:
  * `additionalProperties: true`, safe-integer bounds, nested `anyOf`, JSON-string fallbacks, and
  * the `null` branch of optional properties. A tagged union of objects becomes one object.
  * An array-or-object map union advertises only the object map. Decoding still uses the full schema.

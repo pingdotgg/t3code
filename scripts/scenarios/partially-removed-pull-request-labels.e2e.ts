@@ -1,9 +1,9 @@
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { writeFakeCli } from "@l3tools/provider-testing/fakeCli";
 import { expect } from "e2e";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { L3_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./t3.ts";
+import { makeState, runPromise, test, WEB } from "./l3.ts";
 
 const HOST = "forgejo.scenario.invalid";
 
@@ -61,12 +61,12 @@ switch (url.pathname) {
 test(
   "A partially successful label removal shows the labels still on the pull request",
   WEB,
-  async ({ t3, app, screen }) => {
-    const seed = await t3.project("Label fixture");
+  async ({ l3, app, screen }) => {
+    const seed = await l3.project("Label fixture");
     // The server and its home outlive one attempt, so this attempt's files sit by its seed.
     const repository = `${seed}/../labels`;
     writeFakeCli({
-      directory: `${T3_HOME}/bin`,
+      directory: `${L3_HOME}/bin`,
       name: "gt",
       source: forgejoCli,
       env: { FIRST_LABEL_REMOVED: `${seed}/../first-label-removed` },
@@ -77,11 +77,11 @@ test(
         cwd: repository,
       }),
     );
-    const added = await runPromise(makeState(T3_HOME).cli(["project", "add", repository]));
+    const added = await runPromise(makeState(L3_HOME).cli(["project", "add", repository]));
     const id = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!id) throw new Error("The fixture project was not added.");
-    t3.trackProject(id);
-    await t3.open("/pull-requests");
+    l3.trackProject(id);
+    await l3.open("/pull-requests");
     await screen.getByText("Document the release", { exact: true }).tap();
     const picker = screen.getByRole("combobox", "Change labels");
     await picker.tap();

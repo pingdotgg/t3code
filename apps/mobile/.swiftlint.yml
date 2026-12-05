@@ -1,15 +1,15 @@
 included:
-  - ios/T3Code
-  - modules/t3-composer-editor/ios
-  - modules/t3-native-controls/ios
-  - modules/t3-terminal/ios
-  - modules/t3-review-diff/ios
-  - modules/t3-voice-transcription/ios
+  - ios/L3Code
+  - modules/l3-composer-editor/ios
+  - modules/l3-native-controls/ios
+  - modules/l3-terminal/ios
+  - modules/l3-review-diff/ios
+  - modules/l3-voice-transcription/ios
 
 excluded:
   - ios/Pods
   - ios/build
-  - modules/t3-terminal/Vendor
+  - modules/l3-terminal/Vendor
 
 reporter: xcode
 

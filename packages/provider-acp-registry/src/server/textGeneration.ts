@@ -1,5 +1,5 @@
-import { TextGenerationError } from "@t3tools/contracts";
-import { readCustomModelEntries } from "@t3tools/shared/model";
+import { TextGenerationError } from "@l3tools/contracts";
+import { readCustomModelEntries } from "@l3tools/shared/model";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
@@ -7,10 +7,10 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
-import { findModelConfigOption } from "@t3tools/provider-acp/server/runtimeModel";
-import { flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
+import type { ProviderTextGeneration } from "@l3tools/provider-core/server/textGeneration";
+import * as TextGenerationOperations from "@l3tools/provider-core/server/textGenerationOperations";
+import { findModelConfigOption } from "@l3tools/provider-acp/server/runtimeModel";
+import { flattenSelectChoices } from "@l3tools/provider-acp/server/sessionConfig";
 
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
@@ -30,7 +30,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
   const fs = yield* FileSystem.FileSystem;
   const run: TextGenerationOperations.Runner = Effect.fn("AcpRegistryTextGeneration.run")(
     function* (request) {
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-text-" });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "l3-acp-text-" });
       const runtime = yield* makeAcpRegistryManagementRuntime({ ...input, cwd });
       // ACP replaces and clears messages by ID, so each message keeps its own text.
       const messages = yield* Ref.make(new Map<string, string>());

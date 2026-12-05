@@ -6,7 +6,7 @@ import { getQuestionAnswerPreview, getQuestionAnswerText } from "./userInput.js"
 const answerWithReviewComment = [
   "See my note: [Review comment: notes.md L2; ref=review-comment_c1]",
   "",
-  '<t3_context version="1">',
+  '<l3_context version="1">',
   '<context kind="review-comment" id="review-comment_c1">',
   "file: notes.md",
   "range: L2 (2-2)",
@@ -15,7 +15,7 @@ const answerWithReviewComment = [
   "diff:",
   "  +line changed",
   "</context>",
-  "</t3_context>",
+  "</l3_context>",
 ].join("\n");
 
 describe("question answer display", () => {
@@ -30,10 +30,10 @@ describe("question answer display", () => {
 
     expect(history).toBe("See my note: [Review comment: notes.md L2]");
     expect(preview).toContain("See my note:");
-    expect(preview).not.toContain("<t3_context");
+    expect(preview).not.toContain("<l3_context");
 
     const typedXml =
-      'Use this XML literally: <t3_context version="1"><context kind="review-comment" id="example">keep me</context></t3_context>';
+      'Use this XML literally: <l3_context version="1"><context kind="review-comment" id="example">keep me</context></l3_context>';
     expect(getQuestionAnswerText(typedXml)).toBe(typedXml);
   });
 });

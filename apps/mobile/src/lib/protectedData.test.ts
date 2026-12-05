@@ -42,7 +42,7 @@ vi.mock("../persistence/layer", async () => {
   return { layer: Layer.effectDiscard(Effect.promise(mocks.readStorage)) };
 });
 vi.mock("expo-crypto", () => ({ getRandomBytes: (size: number) => new Uint8Array(size) }));
-vi.mock("@t3tools/client-runtime/rpc", async () => {
+vi.mock("@l3tools/client-runtime/rpc", async () => {
   const Layer = await import("effect/Layer");
   return { layerRemoteHttpClient: () => Layer.empty };
 });

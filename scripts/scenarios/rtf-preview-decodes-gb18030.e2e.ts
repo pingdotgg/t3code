@@ -1,6 +1,6 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./l3.ts";
 
 // A Simplified Chinese RTF saved with the GB18030 code page (\ansicpg54936).
 const GB18030_RTF = String.raw`{\rtf1\ansi\ansicpg54936 Quarterly notes: \'d6\'d0\'ce\'c4 \'95\'32\'82\'36 \'82\'35\'8f\'33 \uc2\u20320\'c4\'e3 done\par}`;
@@ -8,10 +8,10 @@ const GB18030_RTF = String.raw`{\rtf1\ansi\ansicpg54936 Quarterly notes: \'d6\'d
 test(
   "An RTF preview decodes text saved with the GB18030 code page",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    const project = await t3.project("demo", { "notes.rtf": GB18030_RTF });
-    const thread = await t3.thread({ project, title: "Review notes", messages: ["Start"] });
-    await t3.open(thread);
+  async ({ l3, app, screen, browser }) => {
+    const project = await l3.project("demo", { "notes.rtf": GB18030_RTF });
+    const thread = await l3.thread({ project, title: "Review notes", messages: ["Start"] });
+    await l3.open(thread);
     await screen.getByText("fixture turn complete", { exact: false }).waitFor();
 
     await browser.keyboard.press("Control+p");

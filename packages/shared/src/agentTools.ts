@@ -1,4 +1,4 @@
-import type { ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
+import type { ServerSettings, ThreadToolOverrides } from "@l3tools/contracts";
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 

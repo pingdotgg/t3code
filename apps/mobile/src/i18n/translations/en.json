@@ -16,10 +16,10 @@
   "ece7c59acc26a52f": "Resolving deltas",
   "72ff7998c0bc5796": "Checking out files",
   "f999afca00c8768e": "Stalled",
-  "1c0b60942485e277": [["organization"], " manages T3 Code updates."],
-  "3790963245580be2": [
+  "af59861a03e64ba6": [["organization"], " manages L3 Code updates."],
+  "d832adc6c7dd2354": [
     ["organization"],
-    " manages T3 Code updates. Only stable releases can be installed."
+    " manages L3 Code updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " limits threads to Supervised."],
   "3d01047596ba4f86": [["organization"], " limits threads to Auto-accept edits."],
@@ -47,7 +47,7 @@
   "173fdc5b4643db9d": "Not installed on this machine.",
   "844111bf06abda7b": "Needs Keychain access to read its cookies.",
   "5200d1e06ba2b6af": "No encryption key in your Keychain. Sign in to that browser once, then retry.",
-  "5ca851d41763ed6e": "Give T3 Code Full Disk Access in System Settings → Privacy & Security, then retry.",
+  "c6477512f0a6e89e": "Give L3 Code Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Quit the browser first so its cookie database can be read.",
   "a9c9b92f663fa340": "Importing from this browser isn't possible on this platform.",
   "d8429a8868b599d8": "The system keyring could not be accessed. Make sure your desktop keyring is running and unlocked, then retry.",
@@ -214,219 +214,6 @@
   "1436d705d1050f37": "changed the state",
   "1076a1951e6b3b7a": "Writing to this tracker needs the source-control write scope.",
   "926484cbb3c88023": "This issue is outside every project's own scope, so it is read-only here.",
-  "9cc3c721b0c8d818": "Not known yet whether it is linked",
-  "e4a5c813644623b8": "Already linked",
-  "925784e5630d12ab": "This app is not connected to it",
-  "e4e3a0e32860a38a": "Your session there cannot create pairing codes",
-  "82410ee7e0b0a43f": "No address another machine can reach",
-  "16dce40186d05bc8": [["target"], " cannot link back: Linked environments is off there."],
-  "84ba1ade86e347d3": [["target"], " cannot link back: your session there cannot create links."],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " cannot link back: your session on ",
-    ["source"],
-    " cannot create pairing codes."
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " cannot link back: this app has no address for ",
-    ["source"],
-    " it can reach."
-  ],
-  "4cc505ac3795d0e4": "Unreachable",
-  "9734646e5b74dc5a": "Pairing code refused",
-  "b85b2b5b53c9a874": "Another environment answered",
-  "8e4409d2062d8f3d": "Could not get a pairing code there",
-  "123b603bb41f3798": "Could not link",
-  "778771cda9fabf61": "a machine",
-  "3286abe604774ebb": "Waiting for an answer in the original thread",
-  "c2214771bde36125": "Linked a machine",
-  "2cf067643b7be5e5": ["Linked ", ["target"]],
-  "19b00cde38765136": ["Linked a machine · ", ["access"]],
-  "e6555a3c44282e13": ["Linked ", ["target"], " · ", ["access"]],
-  "20f581223726cde5": "Could not link: the other environment refused",
-  "d68415f421614d0b": ["Could not link: ", ["failure"]],
-  "008aed57fa05dfe6": "Request ended",
-  "27fa584b3d179633": "Could not answer the request. Try again.",
-  "19f516bedbfd712b": ["Could not read this thread through ", ["via"]],
-  "7f700cec3baf64a3": [["via"], " may need an update before it can read linked threads."],
-  "7e59fcb08a09e02e": ["Linked environments is off on ", ["via"]],
-  "568fddcf0fabb55d": [
-    "Turn it on in ",
-    ["via"],
-    "'s Settings → Labs to read threads on the machines it links to."
-  ],
-  "8c390d604223f58f": [["via"], " is no longer linked to ", ["label"]],
-  "3a6f11d4be6c0bfe": [
-    "Link it again in ",
-    ["via"],
-    "'s Settings → Connections to read its threads from here."
-  ],
-  "47719334d5ef34c0": ["The link from ", ["via"], " to ", ["label"], " expired"],
-  "35cbc86f31fe3919": [
-    "Link it again in ",
-    ["via"],
-    "'s Settings → Connections with a new pairing code."
-  ],
-  "f77fafdba4d1a4d0": [["label"], " refused the read"],
-  "0d6574bb41b3c877": ["This thread is no longer on ", ["label"]],
-  "c60676440f8e2566": "It may have been deleted there.",
-  "0127d42a4267b052": [["label"], " needs an update"],
-  "f1db5aba0c2017ff": [["label"], " is not answering ", ["via"]],
-  "961568ec31c542e9": [["first"], " and ", ["second"]],
-  "ece098da718ddc46": [["first"], ", and ", ["last"]],
-  "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
-  "ecc6d3027eee509d": "Normal",
-  "4d4fa2e9cff279f9": [["label"], " On"],
-  "c3ebf54d06929c29": [["label"], " Off"],
-  "a4656c0da1840e7b": [
-    "Using ",
-    ["names"],
-    " requires ",
-    ["providerName"],
-    " ",
-    ["version"],
-    " or newer, but the claude-code Homebrew cask only has ",
-    ["latestVersion"],
-    ". Switch to the claude-code@latest cask: ",
-    ["command"]
-  ],
-  "20538d70a2b66a9f": [
-    [
-      "runtime",
-      "select",
-      {
-        "codex": [
-          "Using ",
-          ["names"],
-          " requires the Codex CLI ",
-          ["version"],
-          " or newer, but the newest this install can update to is ",
-          ["latestVersion"],
-          ". Install the Codex CLI another way or wait for a newer release."
-        ],
-        "other": [
-          "Using ",
-          ["names"],
-          " requires ",
-          ["providerName"],
-          " ",
-          ["version"],
-          " or newer, but the newest this install can update to is ",
-          ["latestVersion"],
-          ". Install ",
-          ["providerName"],
-          " another way or wait for a newer release."
-        ]
-      }
-    ]
-  ],
-  "0cf800d9fc9b0151": [
-    [
-      "runtime",
-      "select",
-      {
-        "codex": ["Update the Codex CLI to ", ["version"], " or newer to use ", ["names"], "."],
-        "other": [
-          "Update ",
-          ["providerName"],
-          " to ",
-          ["version"],
-          " or newer to use ",
-          ["names"],
-          "."
-        ]
-      }
-    ]
-  ],
-  "59f4536684883ae6": [
-    "No project in this environment can read ",
-    ["host"],
-    "/",
-    ["repository"],
-    "."
-  ],
-  "932382623564401f": "Paste the full pull request URL; this thread has no repository to resolve the number against.",
-  "5bff70a6466d1937": [
-    "Paste a full URL; this project's host has no known ",
-    ["changeRequest"],
-    " URL."
-  ],
-  "9ce864da2f04844a": "thumbs up",
-  "2509339fe338e38f": "thumbs down",
-  "4ab3f217246fe953": "laugh",
-  "6b82a3a8c225b8ea": "hooray",
-  "9bae66086b8f8021": "confused",
-  "36169bf1500b6eec": "heart",
-  "15c880499b66f931": "rocket",
-  "4bfa5e884d46125d": "eyes",
-  "59601915851e1f9c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " other"],
-        "other": [["count"], " others"]
-      }
-    ]
-  ],
-  "8627a289f40dea43": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " person"],
-        "other": [["count"], " people"]
-      }
-    ]
-  ],
-  "ff4b7df4c8768bb9": [["names"], " reacted with thumbs up emoji"],
-  "08c7ad8e62cb1049": [["names"], " reacted with thumbs down emoji"],
-  "c576ae38108ad78e": [["names"], " reacted with laugh emoji"],
-  "28b1dbe7f0bc5e45": [["names"], " reacted with hooray emoji"],
-  "1d9e702fc079d8e7": [["names"], " reacted with confused emoji"],
-  "6202b53c1fd879cc": [["names"], " reacted with heart emoji"],
-  "3b19d691f2c79ea8": [["names"], " reacted with rocket emoji"],
-  "b54f5b24c2e54e66": [["names"], " reacted with eyes emoji"],
-  "282ea8ade30077e7": "You",
-  "fdd298e5952bda51": "Answer the question to edit queued messages",
-  "84207cfdd492fd97": "Context, no code",
-  "79ffc779b271fe0b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " file"],
-        "other": [["count"], " files"]
-      }
-    ]
-  ],
-  "ea21c65daf87e2cb": "Enter a name for this view.",
-  "e904762129dd1de6": ["Use ", ["max"], " characters or fewer."],
-  "171d2bd28d10fcc1": "A view with this name already exists.",
-  "e72bf3694ce42fdd": "equals",
-  "128f0ff976464016": "does not equal",
-  "5b87f053a6eade85": "is one of",
-  "6423fe9168b2edb6": "starts with",
-  "05c1655392b7b6f4": "exists",
-  "6c14f01f5493a9d3": ["Use at most ", ["max"], " filters."],
-  "bfb70041503745f6": ["Filter ", ["number"], " needs a path under body, headers or query."],
-  "997200b2ed842ff1": [
-    "Filter ",
-    ["number"],
-    " needs a path under body, headers or query, and at least one value."
-  ],
-  "448bc0ed8f61f0f1": [
-    "Filter ",
-    ["number"],
-    " needs a path under body, headers or query, and a value."
-  ],
-  "56bee13ecd65205d": "Stored securely, never shown to the agent",
-  "8e204ff0a93b163a": "Kept out of chat, in a private file this agent's commands can read for 24 hours",
-  "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
-  "a5d0450a81e31cfa": "Paste the secret",
-  "5b9acf8a434c232e": "Saved securely and kept private",
-  "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
   "449bdf8b5897d197": [
     [
       "count",
@@ -2506,6 +2293,219 @@
       }
     ]
   ],
+  "9cc3c721b0c8d818": "Not known yet whether it is linked",
+  "e4a5c813644623b8": "Already linked",
+  "925784e5630d12ab": "This app is not connected to it",
+  "e4e3a0e32860a38a": "Your session there cannot create pairing codes",
+  "82410ee7e0b0a43f": "No address another machine can reach",
+  "16dce40186d05bc8": [["target"], " cannot link back: Linked environments is off there."],
+  "84ba1ade86e347d3": [["target"], " cannot link back: your session there cannot create links."],
+  "8568ddd1a91a3dc7": [
+    ["target"],
+    " cannot link back: your session on ",
+    ["source"],
+    " cannot create pairing codes."
+  ],
+  "228db7a2da45aef5": [
+    ["target"],
+    " cannot link back: this app has no address for ",
+    ["source"],
+    " it can reach."
+  ],
+  "4cc505ac3795d0e4": "Unreachable",
+  "9734646e5b74dc5a": "Pairing code refused",
+  "b85b2b5b53c9a874": "Another environment answered",
+  "8e4409d2062d8f3d": "Could not get a pairing code there",
+  "123b603bb41f3798": "Could not link",
+  "778771cda9fabf61": "a machine",
+  "3286abe604774ebb": "Waiting for an answer in the original thread",
+  "c2214771bde36125": "Linked a machine",
+  "2cf067643b7be5e5": ["Linked ", ["target"]],
+  "19b00cde38765136": ["Linked a machine · ", ["access"]],
+  "e6555a3c44282e13": ["Linked ", ["target"], " · ", ["access"]],
+  "20f581223726cde5": "Could not link: the other environment refused",
+  "d68415f421614d0b": ["Could not link: ", ["failure"]],
+  "008aed57fa05dfe6": "Request ended",
+  "27fa584b3d179633": "Could not answer the request. Try again.",
+  "19f516bedbfd712b": ["Could not read this thread through ", ["via"]],
+  "7f700cec3baf64a3": [["via"], " may need an update before it can read linked threads."],
+  "7e59fcb08a09e02e": ["Linked environments is off on ", ["via"]],
+  "568fddcf0fabb55d": [
+    "Turn it on in ",
+    ["via"],
+    "'s Settings → Labs to read threads on the machines it links to."
+  ],
+  "8c390d604223f58f": [["via"], " is no longer linked to ", ["label"]],
+  "3a6f11d4be6c0bfe": [
+    "Link it again in ",
+    ["via"],
+    "'s Settings → Connections to read its threads from here."
+  ],
+  "47719334d5ef34c0": ["The link from ", ["via"], " to ", ["label"], " expired"],
+  "35cbc86f31fe3919": [
+    "Link it again in ",
+    ["via"],
+    "'s Settings → Connections with a new pairing code."
+  ],
+  "f77fafdba4d1a4d0": [["label"], " refused the read"],
+  "0d6574bb41b3c877": ["This thread is no longer on ", ["label"]],
+  "c60676440f8e2566": "It may have been deleted there.",
+  "0127d42a4267b052": [["label"], " needs an update"],
+  "f1db5aba0c2017ff": [["label"], " is not answering ", ["via"]],
+  "961568ec31c542e9": [["first"], " and ", ["second"]],
+  "ece098da718ddc46": [["first"], ", and ", ["last"]],
+  "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "ecc6d3027eee509d": "Normal",
+  "4d4fa2e9cff279f9": [["label"], " On"],
+  "c3ebf54d06929c29": [["label"], " Off"],
+  "a4656c0da1840e7b": [
+    "Using ",
+    ["names"],
+    " requires ",
+    ["providerName"],
+    " ",
+    ["version"],
+    " or newer, but the claude-code Homebrew cask only has ",
+    ["latestVersion"],
+    ". Switch to the claude-code@latest cask: ",
+    ["command"]
+  ],
+  "20538d70a2b66a9f": [
+    [
+      "runtime",
+      "select",
+      {
+        "codex": [
+          "Using ",
+          ["names"],
+          " requires the Codex CLI ",
+          ["version"],
+          " or newer, but the newest this install can update to is ",
+          ["latestVersion"],
+          ". Install the Codex CLI another way or wait for a newer release."
+        ],
+        "other": [
+          "Using ",
+          ["names"],
+          " requires ",
+          ["providerName"],
+          " ",
+          ["version"],
+          " or newer, but the newest this install can update to is ",
+          ["latestVersion"],
+          ". Install ",
+          ["providerName"],
+          " another way or wait for a newer release."
+        ]
+      }
+    ]
+  ],
+  "0cf800d9fc9b0151": [
+    [
+      "runtime",
+      "select",
+      {
+        "codex": ["Update the Codex CLI to ", ["version"], " or newer to use ", ["names"], "."],
+        "other": [
+          "Update ",
+          ["providerName"],
+          " to ",
+          ["version"],
+          " or newer to use ",
+          ["names"],
+          "."
+        ]
+      }
+    ]
+  ],
+  "59f4536684883ae6": [
+    "No project in this environment can read ",
+    ["host"],
+    "/",
+    ["repository"],
+    "."
+  ],
+  "932382623564401f": "Paste the full pull request URL; this thread has no repository to resolve the number against.",
+  "5bff70a6466d1937": [
+    "Paste a full URL; this project's host has no known ",
+    ["changeRequest"],
+    " URL."
+  ],
+  "9ce864da2f04844a": "thumbs up",
+  "2509339fe338e38f": "thumbs down",
+  "4ab3f217246fe953": "laugh",
+  "6b82a3a8c225b8ea": "hooray",
+  "9bae66086b8f8021": "confused",
+  "36169bf1500b6eec": "heart",
+  "15c880499b66f931": "rocket",
+  "4bfa5e884d46125d": "eyes",
+  "59601915851e1f9c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " other"],
+        "other": [["count"], " others"]
+      }
+    ]
+  ],
+  "8627a289f40dea43": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " person"],
+        "other": [["count"], " people"]
+      }
+    ]
+  ],
+  "ff4b7df4c8768bb9": [["names"], " reacted with thumbs up emoji"],
+  "08c7ad8e62cb1049": [["names"], " reacted with thumbs down emoji"],
+  "c576ae38108ad78e": [["names"], " reacted with laugh emoji"],
+  "28b1dbe7f0bc5e45": [["names"], " reacted with hooray emoji"],
+  "1d9e702fc079d8e7": [["names"], " reacted with confused emoji"],
+  "6202b53c1fd879cc": [["names"], " reacted with heart emoji"],
+  "3b19d691f2c79ea8": [["names"], " reacted with rocket emoji"],
+  "b54f5b24c2e54e66": [["names"], " reacted with eyes emoji"],
+  "282ea8ade30077e7": "You",
+  "fdd298e5952bda51": "Answer the question to edit queued messages",
+  "84207cfdd492fd97": "Context, no code",
+  "79ffc779b271fe0b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " file"],
+        "other": [["count"], " files"]
+      }
+    ]
+  ],
+  "ea21c65daf87e2cb": "Enter a name for this view.",
+  "e904762129dd1de6": ["Use ", ["max"], " characters or fewer."],
+  "171d2bd28d10fcc1": "A view with this name already exists.",
+  "e72bf3694ce42fdd": "equals",
+  "128f0ff976464016": "does not equal",
+  "5b87f053a6eade85": "is one of",
+  "6423fe9168b2edb6": "starts with",
+  "05c1655392b7b6f4": "exists",
+  "6c14f01f5493a9d3": ["Use at most ", ["max"], " filters."],
+  "bfb70041503745f6": ["Filter ", ["number"], " needs a path under body, headers or query."],
+  "997200b2ed842ff1": [
+    "Filter ",
+    ["number"],
+    " needs a path under body, headers or query, and at least one value."
+  ],
+  "448bc0ed8f61f0f1": [
+    "Filter ",
+    ["number"],
+    " needs a path under body, headers or query, and a value."
+  ],
+  "56bee13ecd65205d": "Stored securely, never shown to the agent",
+  "8e204ff0a93b163a": "Kept out of chat, in a private file this agent's commands can read for 24 hours",
+  "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
+  "a5d0450a81e31cfa": "Paste the secret",
+  "5b9acf8a434c232e": "Saved securely and kept private",
+  "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
   "5887433c45d03e78": "Thread copied",
   "f8dd92a3549f906f": "Failed to copy thread",
   "86dc00963b0c0848": "PR link copied",
@@ -2561,19 +2561,19 @@
     ["host"],
     "."
   ],
-  "c74f5d4944999841": [
-    "This client requires a newer server. Update T3 Code on ",
+  "efe2b21b0b02edd7": [
+    "This client requires a newer server. Update L3 Code on ",
     ["host"],
     " to connect."
   ],
   "061db4286660c980": "This device is offline",
-  "48914c27b7c236c1": [["host"], " runs an older T3 Code"],
+  "09e6e59809dce8c8": [["host"], " runs an older L3 Code"],
   "0e7c41f9168ff3d4": "This device could not prepare the connection",
-  "51ae508ed80acee6": ["T3 Code on ", ["host"], " did not accept this device"],
-  "0bdc021cb93821d7": ["T3 Code on ", ["host"], " did not answer"],
-  "b3fb340aca1c3cf1": "Connect this device to the internet. T3 Code reconnects on its own.",
-  "2cdb53a074eaf3e2": ["Update T3 Code on ", ["host"], "."],
-  "66be29976146fa46": "Restart T3 Code on this device.",
+  "570d90ee8c41d0b9": ["L3 Code on ", ["host"], " did not accept this device"],
+  "0c6a7cb6c9495e70": ["L3 Code on ", ["host"], " did not answer"],
+  "5d695b985a1b191f": "Connect this device to the internet. L3 Code reconnects on its own.",
+  "74d79560d63e60d5": ["Update L3 Code on ", ["host"], "."],
+  "6ac3f6f013161982": "Restart L3 Code on this device.",
   "a06bdd94d9a766d7": [
     "If it keeps failing, remove ",
     ["host"],
@@ -2586,10 +2586,10 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Make sure T3 Code is running on ", ["host"], "."],
+  "129d0acfb436a10e": ["Make sure L3 Code is running on ", ["host"], "."],
   "908211dc25baaa25": "Retry. If it keeps failing, copy the diagnostics.",
   "d794ec1b0592d85a": "This device",
-  "77cf0dd437e97fc8": ["T3 Code on ", ["host"]],
+  "a48e048bf27a3e99": ["L3 Code on ", ["host"]],
   "19525502f7f9d83d": "Cause",
   "142615b813f083e3": "HTTP status",
   "5097e97ca9105f0b": "Attempts",
@@ -2603,8 +2603,8 @@
   "1a0b465bc6ae14a6": [["host"], " did not answer on any saved route."],
   "f5ab5f07f6647836": ["Connection profile ", ["connectionId"], " is unavailable."],
   "1b71a62f4551088c": ["Connection credential ", ["connectionId"], " is unavailable."],
-  "14c3786a3f156c23": [
-    "This address now runs a different T3 Code install (",
+  "9de1bd968423a302": [
+    "This address now runs a different L3 Code install (",
     ["actual"],
     ", not ",
     ["expected"],
@@ -2630,7 +2630,7 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["T3 Code on ", ["host"], " was too busy to answer."],
+  "dcb63d681d0bc9d9": ["L3 Code on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "The pairing details are invalid.",
   "f0d1a3ad1f6a872f": [
     "That address reaches ",
@@ -2784,7 +2784,7 @@
   "805d4132c9755233": "Versions have not been checked. Reconnect the host and check versions.",
   "ee8f10f9673d9aa2": "Update pending. Required tools will install automatically when next used. The host needs network access; an older install is not used as a fallback.",
   "97ecf466ac79272d": "Required tools are installed automatically when needed. Checking versions does not install or start anything.",
-  "6f99299bcc321604": "This environment's T3 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
+  "e0d740dde62b8342": "This environment's L3 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "80f2e896f90df81a": "The environment is not connected.",
   "83297c79d5753217": "This environment is not connected.",
   "e97081b544864b59": "Commit",
@@ -3023,32 +3023,32 @@
   "94e485621988ab44": ["Path: ", ["path"]],
   "ff56417bdb195448": ["Environment: ", ["environment"]],
   "d4c2ae84e841347e": ["This removes ", ["count"], " grouped project entries."],
-  "883dcb0264d65bf1": "Those threads and any archived threads are deleted from T3 Code. Provider sessions are kept.",
-  "f8991a490732b907": "Any archived threads are deleted from T3 Code. Provider sessions are kept.",
+  "61e36dcae8e0fb32": "Those threads and any archived threads are deleted from L3 Code. Provider sessions are kept.",
+  "3733374ee5ac5df4": "Any archived threads are deleted from L3 Code. Provider sessions are kept.",
   "bebcd316dae945d9": "This removes only the project entries, not the files on disk.",
   "35dbd4fa0d95b57e": "Other entries in this grouped project are unaffected.",
   "0e54bead1984a4c7": "This action cannot be undone.",
-  "fc2ffe5f298d89fa": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen T3 Code.",
+  "57e882658d2398f1": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen L3 Code.",
   "f35ed412353e4761": "The environment did not respond to the PR request.",
   "fbd8f6c6e68baa18": "The environment was removed.",
   "d08ccb18ce9f350f": "The environment HTTP connection is not ready.",
   "bc5b3e98befaf0e5": ["Environment ", ["environmentId"], " is offline."],
   "a73d2c3ed489108b": ["Environment ", ["environmentId"], " is blocked."],
   "c1600e511e771dce": ["Environment ", ["environmentId"], " is not connected."],
-  "90164b8a5bf68c9f": [
-    "Could not confirm that the server resumed on t3@",
+  "0ab177cb06a24221": [
+    "Could not confirm that the server resumed on l3@",
     ["version"],
     ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "The t3@",
+  "fca8de1e8a018ec5": [
+    "The l3@",
     ["version"],
     " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "The desktop app resumed without installing the prepared update.",
-  "a39fc2719a7760d6": ["The t3@", ["version"], " update committed."],
-  "94a4108f41bb9fa7": ["The t3@", ["version"], " update rolled-back."],
-  "b0e78051d0f50f7d": ["The t3@", ["version"], " update failed."],
+  "2ee059b50a952c1b": ["The l3@", ["version"], " update committed."],
+  "0530a6bdd6dbab1f": ["The l3@", ["version"], " update rolled-back."],
+  "a911adf78a08ca2f": ["The l3@", ["version"], " update failed."],
   "271334d88b8554f9": "Server update failed.",
   "65a0c52354e19a48": [
     "This ",
@@ -3268,7 +3268,7 @@
   "86fd5e56fce46f08": "Configured hook",
   "983f531acc51c3c2": "Why am I being asked this?",
   "2f74dfe54d8347e3": "Full access skips approvals, but an ask rule in the agent's own settings matches this action, so it still asks. Remove or narrow that rule to stop these prompts.",
-  "ec72bcb7a2beb08b": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. T3 Code can't turn these off, so check the request and approve it if it's what you expect.",
+  "c00a8ef6b42bc15f": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. L3 Code can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -3463,122 +3463,6 @@
   "83d4b58f3b272668": "Voice recordings are limited to five minutes.",
   "e5dd1bc7e06d05c5": "Could not send microphone audio.",
   "2aa7bc5b038bc9b2": "Could not finish live transcription.",
-  "35bce3e0c031e2f9": "Context compaction failed",
-  "e6f8df86f9a695b1": "Context compaction stopped",
-  "9993eae2878cea04": "Compacting context",
-  "652d49a870f94e28": ["Context compacted ", ["before"], " → ", ["after"], " tokens"],
-  "16c02d4e869171fd": "Context compacted",
-  "72161971be7a78f6": "Running command",
-  "0ab0a23e9ef2d537": "Failed command",
-  "f1a5c9265c6696b0": "Declined command",
-  "0e2fac3a29f00795": "Stopped command",
-  "88a050751d858e0e": "Ran command",
-  "c86bded629290a45": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Checked linked pull requests",
-        "other": ["Checked linked pull requests ", ["count"], " times"]
-      }
-    ]
-  ],
-  "79d29ded1c1edcd8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Read ", ["count"], " file"],
-        "other": ["Read ", ["count"], " files"]
-      }
-    ]
-  ],
-  "edfda0363ba491fd": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Changed ", ["count"], " file"],
-        "other": ["Changed ", ["count"], " files"]
-      }
-    ]
-  ],
-  "cb21c831f0c34e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Ran ", ["count"], " command"],
-        "other": ["Ran ", ["count"], " commands"]
-      }
-    ]
-  ],
-  "77c48c3c35e9fdd6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Searched the web ", ["count"], " time"],
-        "other": ["Searched the web ", ["count"], " times"]
-      }
-    ]
-  ],
-  "87c10abe82b4aaef": "Searched files",
-  "7701f3e9568afec7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Searched code ", ["count"], " time"],
-        "other": ["Searched code ", ["count"], " times"]
-      }
-    ]
-  ],
-  "cccc94379e723aa9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Used ", ["count"], " tool"],
-        "other": ["Used ", ["count"], " tools"]
-      }
-    ]
-  ],
-  "5a7d7ce57f3fea7a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Received ", ["count"], " update"],
-        "other": ["Received ", ["count"], " updates"]
-      }
-    ]
-  ],
-  "55be5bf2ac6ed38e": [["first"], " and ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], ", and ", ["last"]],
-  "645318050ff9cf71": "Thought",
-  "fa44b4c161a9e427": ["Thought (×", ["count"], ")"],
-  "db156f54150910d9": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": ["Used ", ["names"], " integration"],
-        "other": ["Used ", ["names"], " integrations"]
-      }
-    ]
-  ],
-  "46b0d70b1b7b9425": ["Used ", ["names"]],
-  "da4525efcb069c29": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Performed ", ["count"], " other action"],
-        "other": ["Performed ", ["count"], " other actions"]
-      }
-    ]
-  ],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -4013,87 +3897,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "8366f5217052f227": [
     [
       "status",
       "select",
       {
-        "completed": "Created T3 threads",
-        "declined": "Declined to create T3 threads",
-        "failed": "Failed to create T3 threads",
-        "inProgress": "Creating T3 threads",
-        "other": "Creating T3 threads",
-        "stopped": "Stopped creating T3 threads"
+        "completed": "Created L3 threads",
+        "declined": "Declined to create L3 threads",
+        "failed": "Failed to create L3 threads",
+        "inProgress": "Creating L3 threads",
+        "other": "Creating L3 threads",
+        "stopped": "Stopped creating L3 threads"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "09e6f4dc065ec3fe": [
     [
       "status",
       "select",
       {
-        "completed": "Started a T3 thread",
-        "declined": "Declined to start a T3 thread",
-        "failed": "Failed to start a T3 thread",
-        "inProgress": "Starting a T3 thread",
-        "other": "Starting a T3 thread",
-        "stopped": "Stopped starting a T3 thread"
+        "completed": "Started a L3 thread",
+        "declined": "Declined to start a L3 thread",
+        "failed": "Failed to start a L3 thread",
+        "inProgress": "Starting a L3 thread",
+        "other": "Starting a L3 thread",
+        "stopped": "Stopped starting a L3 thread"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "0f79f64155e6a332": [
     [
       "status",
       "select",
       {
-        "completed": "Listed T3 threads",
-        "declined": "Declined to list T3 threads",
-        "failed": "Failed to list T3 threads",
-        "inProgress": "Listing T3 threads",
-        "other": "Listing T3 threads",
-        "stopped": "Stopped listing T3 threads"
+        "completed": "Listed L3 threads",
+        "declined": "Declined to list L3 threads",
+        "failed": "Failed to list L3 threads",
+        "inProgress": "Listing L3 threads",
+        "other": "Listing L3 threads",
+        "stopped": "Stopped listing L3 threads"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "7967b0783acfd3da": [
     [
       "status",
       "select",
       {
-        "completed": "Read a T3 thread",
-        "declined": "Declined to read a T3 thread",
-        "failed": "Failed to read a T3 thread",
-        "inProgress": "Reading a T3 thread",
-        "other": "Reading a T3 thread",
-        "stopped": "Stopped reading a T3 thread"
+        "completed": "Read a L3 thread",
+        "declined": "Declined to read a L3 thread",
+        "failed": "Failed to read a L3 thread",
+        "inProgress": "Reading a L3 thread",
+        "other": "Reading a L3 thread",
+        "stopped": "Stopped reading a L3 thread"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "37bd206015bc886f": [
     [
       "status",
       "select",
       {
-        "completed": "Sent to a T3 thread",
-        "declined": "Declined to send to a T3 thread",
-        "failed": "Failed to send to a T3 thread",
-        "inProgress": "Sending to a T3 thread",
-        "other": "Sending to a T3 thread",
-        "stopped": "Stopped sending to a T3 thread"
+        "completed": "Sent to a L3 thread",
+        "declined": "Declined to send to a L3 thread",
+        "failed": "Failed to send to a L3 thread",
+        "inProgress": "Sending to a L3 thread",
+        "other": "Sending to a L3 thread",
+        "stopped": "Stopped sending to a L3 thread"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "98608c8f595e5b54": [
     [
       "status",
       "select",
       {
-        "completed": "Waited for a T3 thread",
-        "declined": "Declined to wait for a T3 thread",
-        "failed": "Failed to wait for a T3 thread",
-        "inProgress": "Waiting for a T3 thread",
-        "other": "Waiting for a T3 thread",
-        "stopped": "Stopped waiting for a T3 thread"
+        "completed": "Waited for a L3 thread",
+        "declined": "Declined to wait for a L3 thread",
+        "failed": "Failed to wait for a L3 thread",
+        "inProgress": "Waiting for a L3 thread",
+        "other": "Waiting for a L3 thread",
+        "stopped": "Stopped waiting for a L3 thread"
       }
     ]
   ],
@@ -4125,17 +4009,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "e3e74c8ae851bef2": [
     [
       "status",
       "select",
       {
-        "completed": "Requested an interrupt of a T3 thread",
-        "declined": "Declined to interrupt a T3 thread",
-        "failed": "Failed to interrupt a T3 thread",
-        "inProgress": "Interrupting a T3 thread",
-        "other": "Interrupting a T3 thread",
-        "stopped": "Stopped interrupting a T3 thread"
+        "completed": "Requested an interrupt of a L3 thread",
+        "declined": "Declined to interrupt a L3 thread",
+        "failed": "Failed to interrupt a L3 thread",
+        "inProgress": "Interrupting a L3 thread",
+        "other": "Interrupting a L3 thread",
+        "stopped": "Stopped interrupting a L3 thread"
       }
     ]
   ],
@@ -4783,17 +4667,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "dac5349e9cbfdcfb": [
     [
       "status",
       "select",
       {
-        "completed": "Updated T3 thread metadata",
-        "declined": "Declined to update T3 thread metadata",
-        "failed": "Failed to update T3 thread metadata",
-        "inProgress": "Updating T3 thread metadata",
-        "other": "Updating T3 thread metadata",
-        "stopped": "Stopped updating T3 thread metadata"
+        "completed": "Updated L3 thread metadata",
+        "declined": "Declined to update L3 thread metadata",
+        "failed": "Failed to update L3 thread metadata",
+        "inProgress": "Updating L3 thread metadata",
+        "other": "Updating L3 thread metadata",
+        "stopped": "Stopped updating L3 thread metadata"
       }
     ]
   ],
@@ -5119,6 +5003,122 @@
       }
     ]
   ],
+  "35bce3e0c031e2f9": "Context compaction failed",
+  "e6f8df86f9a695b1": "Context compaction stopped",
+  "9993eae2878cea04": "Compacting context",
+  "652d49a870f94e28": ["Context compacted ", ["before"], " → ", ["after"], " tokens"],
+  "16c02d4e869171fd": "Context compacted",
+  "72161971be7a78f6": "Running command",
+  "0ab0a23e9ef2d537": "Failed command",
+  "f1a5c9265c6696b0": "Declined command",
+  "0e2fac3a29f00795": "Stopped command",
+  "88a050751d858e0e": "Ran command",
+  "c86bded629290a45": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Checked linked pull requests",
+        "other": ["Checked linked pull requests ", ["count"], " times"]
+      }
+    ]
+  ],
+  "79d29ded1c1edcd8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read ", ["count"], " file"],
+        "other": ["Read ", ["count"], " files"]
+      }
+    ]
+  ],
+  "edfda0363ba491fd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Changed ", ["count"], " file"],
+        "other": ["Changed ", ["count"], " files"]
+      }
+    ]
+  ],
+  "cb21c831f0c34e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " command"],
+        "other": ["Ran ", ["count"], " commands"]
+      }
+    ]
+  ],
+  "77c48c3c35e9fdd6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched the web ", ["count"], " time"],
+        "other": ["Searched the web ", ["count"], " times"]
+      }
+    ]
+  ],
+  "87c10abe82b4aaef": "Searched files",
+  "7701f3e9568afec7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched code ", ["count"], " time"],
+        "other": ["Searched code ", ["count"], " times"]
+      }
+    ]
+  ],
+  "cccc94379e723aa9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used ", ["count"], " tool"],
+        "other": ["Used ", ["count"], " tools"]
+      }
+    ]
+  ],
+  "5a7d7ce57f3fea7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Received ", ["count"], " update"],
+        "other": ["Received ", ["count"], " updates"]
+      }
+    ]
+  ],
+  "55be5bf2ac6ed38e": [["first"], " and ", ["second"]],
+  "b3b574a4fc90cc14": [["items"], ", and ", ["last"]],
+  "645318050ff9cf71": "Thought",
+  "fa44b4c161a9e427": ["Thought (×", ["count"], ")"],
+  "db156f54150910d9": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": ["Used ", ["names"], " integration"],
+        "other": ["Used ", ["names"], " integrations"]
+      }
+    ]
+  ],
+  "46b0d70b1b7b9425": ["Used ", ["names"]],
+  "da4525efcb069c29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Performed ", ["count"], " other action"],
+        "other": ["Performed ", ["count"], " other actions"]
+      }
+    ]
+  ],
   "49b406b255637447": "Preview limited to files under 50 MB.",
   "ad271893f311ae30": "This archive contains more than 2,048 entries.",
   "81cddad25a0e45f4": "An archive path is too long to preview.",
@@ -5172,38 +5172,6 @@
   "099eef32a2cf82a1": "Image template",
   "26916b8f5cd2d44b": "Email template",
   "06b52c7c27f85367": "Slack template",
-  "a9fc75232c0c5868": [["ms"], "ms"],
-  "e52d745db2bfc09c": [["minutes"], "m ", ["seconds"], "s"],
-  "69643c4709fff61e": [["hours"], "h ", ["minutes"], "m ", ["seconds"], "s"],
-  "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
-  "a0617ef433010e57": "PR",
-  "419f0d628cf40808": "Branch",
-  "ade9e61c4ba82bd0": "Project",
-  "bbb46141e6b2842e": "ID or link",
-  "b6696b946a92478c": [["name"], " (setup, on settle)"],
-  "28876a1af0f91aaf": [["name"], " (setup)"],
-  "88cabe9d3d76aa3c": [["name"], " (on settle)"],
-  "1d532ae8b2574e59": [
-    "This prompt is longer than ",
-    ["maxLength"],
-    " characters, so T3 Code did not open it."
-  ],
-  "6c259b0d84925fb1": "This prompt had only hidden characters, so it may be malicious. T3 Code did not open it.",
-  "5ce2e1997e265e92": "This link names a pull request T3 Code cannot read.",
-  "7e2a2a42f64ae9aa": "This link has no prompt.",
-  "a1c2c8fb58478ef7": "This link names a repository T3 Code cannot read.",
-  "f6dd82054d2c8b75": [
-    "After you stop, ",
-    ["environment"],
-    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. T3 requests zero data retention; your OpenRouter account may allow safety retention."
-  ],
-  "3dddfb8a85fbfab9": [
-    "After you stop, ",
-    ["environment"],
-    " sends your recording and vocabulary hints, including project names, to ",
-    ["provider"],
-    "."
-  ],
   "dd12e4956281f080": "Link a pull request",
   "ed7f90b692b42cde": "Link pull requests",
   "766eecc1c2a407e8": "Unlink a pull request",
@@ -5240,15 +5208,15 @@
   "40c8e225eed10ca7": "Update a scheduled task",
   "0e50139ae52e8574": "Delete a scheduled task",
   "426e688beafeafb5": "Ask for a secret",
-  "65c6ae1b8c479bd9": "Create T3 threads",
-  "0bf893cf81f4d690": "Start a T3 thread",
-  "991645bf3b64de7e": "List T3 threads",
-  "fd3ad10da61be23e": "Read a T3 thread",
-  "a4ec28193a956093": "Send to a T3 thread",
-  "aff5dac41c1f2c66": "Wait for a T3 thread",
+  "2f2b6c0d7e9bea66": "Create L3 threads",
+  "5ce068d1b440bf86": "Start a L3 thread",
+  "d543c878ef6362b5": "List L3 threads",
+  "d21547d003efae26": "Read a L3 thread",
+  "c8ecfe36deb73932": "Send to a L3 thread",
+  "2cebad6b67b46cb3": "Wait for a L3 thread",
   "6c0f36e93d8e8707": "Stop a workflow",
   "ad9eee7524568002": "Update background waits",
-  "19b48fcc52328f1a": "Interrupt a T3 thread",
+  "060c80aac32e0a6e": "Interrupt a L3 thread",
   "c2df5bdda884d8bc": "Hand off thread to a git worktree",
   "d27ed5407327d529": "Get thread worktree status",
   "fc504215ae399b8d": "Get preview browser status",
@@ -5295,7 +5263,7 @@
   "b8f026420851a65e": "Search thread content",
   "5f92fd5ae0997594": "Read thread transfers",
   "51dba0dc3fafe4af": "Organize a thread",
-  "aabc7679b1936396": "Update T3 thread metadata",
+  "294f3ccd7e11b503": "Update L3 thread metadata",
   "bfe15d7f26aa7012": "List workspace branches",
   "509b376752a0aaac": "List preview tabs",
   "289a225a6b746ff3": "Close a preview tab",
@@ -5319,6 +5287,38 @@
   "80aef62df7099103": "Preview an HTML page",
   "adc1435d48c7bf60": "Render an HTML page",
   "badd5d18a9ce67c5": "Send a message",
+  "a9fc75232c0c5868": [["ms"], "ms"],
+  "e52d745db2bfc09c": [["minutes"], "m ", ["seconds"], "s"],
+  "69643c4709fff61e": [["hours"], "h ", ["minutes"], "m ", ["seconds"], "s"],
+  "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
+  "a0617ef433010e57": "PR",
+  "419f0d628cf40808": "Branch",
+  "ade9e61c4ba82bd0": "Project",
+  "bbb46141e6b2842e": "ID or link",
+  "b6696b946a92478c": [["name"], " (setup, on settle)"],
+  "28876a1af0f91aaf": [["name"], " (setup)"],
+  "88cabe9d3d76aa3c": [["name"], " (on settle)"],
+  "188ca10ba75f87aa": [
+    "This prompt is longer than ",
+    ["maxLength"],
+    " characters, so L3 Code did not open it."
+  ],
+  "46751c1936934a31": "This prompt had only hidden characters, so it may be malicious. L3 Code did not open it.",
+  "900b8702f0ac79ac": "This link names a pull request L3 Code cannot read.",
+  "7e2a2a42f64ae9aa": "This link has no prompt.",
+  "067636747f6ec225": "This link names a repository L3 Code cannot read.",
+  "827fbfb662e4873b": [
+    "After you stop, ",
+    ["environment"],
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. L3 requests zero data retention; your OpenRouter account may allow safety retention."
+  ],
+  "3dddfb8a85fbfab9": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording and vocabulary hints, including project names, to ",
+    ["provider"],
+    "."
+  ],
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "c6fd2848c9e031cd": ["License entry ", ["number"], " is not an object."],
   "2b05c9878fcc5d2a": ["License entry ", ["number"], " has an invalid shape."],
@@ -5480,7 +5480,7 @@
   "5d4dcc8a1fbee6bf": "Preview",
   "11d80d67a8861a8c": "Beta",
   "72204cfcf2944f48": "Mobile control surface for your live coding environments",
-  "4dff75c6cde64b6e": "T3 Code, Threads",
+  "4478585ac902ed76": "L3 Code, Threads",
   "fef8fba3d31d6e90": ["Retry uploading ", ["name"]],
   "c487d01b5d9e8bf4": ["Uploading ", ["name"], ", ", ["percent"], "%"],
   "6958c12e7c5bf16f": "Retry",
@@ -5690,7 +5690,7 @@
   "dd4c9171aa1932db": "Context handed off",
   "93518930036bf744": "Thread forked",
   "680804065f42e3a9": "Thread created",
-  "40a7e6fe2f6fce24": "Feedback for the T3 team",
+  "60a950f5df874ecf": "Feedback for the L3 team",
   "fd895c390f33d87d": "Move this thread",
   "804788512db53b4b": ["Link ", ["target"]],
   "3731506899160dae": "Tool call",
@@ -5754,6 +5754,7 @@
   "a4551afb9f8ca5db": "Cite",
   "121f65863c7ba81c": "Copy",
   "7e1af7e45a4afe12": "Copy code",
+  "08423c29da470aa7": "Send Message",
   "d10c9348f818220f": "The diagram renderer failed to load.",
   "64e950d19d0040cd": "The diagram could not be rendered.",
   "d69220a359d235f6": "Show diagram",
@@ -5769,7 +5770,6 @@
   ],
   "53f8c86c48b6c357": "Assistant quote",
   "6c2de1d96da46394": "Open quote",
-  "08423c29da470aa7": "Send Message",
   "0bb229440fb631b5": "New task",
   "876f4159bfb0513b": "Dismiss keyboard",
   "a0fc44bac27fef26": "Search",
@@ -6437,12 +6437,12 @@
   "82bcca755b3375da": "The preview tunnel is off there, so its local servers only open in the streamed browser.",
   "02149a5e94cf92b9": "This device can't open localhost pages",
   "01e9eeba94f16e47": [["reason"], " You can still use the streamed browser for this tab."],
-  "dfeb121b3d5b58c6": ["Update T3 Code on ", ["environment"]],
+  "3400c6cd67b6005a": ["Update L3 Code on ", ["environment"]],
   "75468727bc97f171": ["Not connected to ", ["environment"]],
   "ef0966762e0bc8a2": ["Can't reach ", ["host"]],
-  "af5b12bdf2165f3d": [
+  "5f1a2ab377c23b69": [
     ["environment"],
-    " runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again."
+    " runs a version of L3 Code that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     "Pages on ",
@@ -6554,10 +6554,10 @@
   "85a52700c61c0ced": "Address",
   "0c883e0c85fa0dc2": "Code",
   "1beaf4a85c14844b": "Pairing code",
-  "063bcb497a48e505": [
+  "80e084efeb3f7b87": [
     "Create a pairing code on ",
     ["environment"],
-    ", in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here."
+    ", in its Settings → Sharing & access or with `l3 auth pairing create`, and enter it here."
   ],
   "db241d2806290873": "For machines on your local network or tailnet. The machine keeps its own provider credentials.",
   "7faad0b047fe4aa9": "Scan QR code",
@@ -6928,9 +6928,9 @@
   "20de429f218cecde": [["name"], " is overloaded"],
   "cc68f10e6c5a1150": "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
   "86bfd4007360f1b2": "Agents fail once the disk is full. Remove worktrees you no longer need.",
-  "54088d2b7b56b87b": [
+  "fd9afc25f248c222": [
     ["free"],
-    " left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
+    " left where L3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "Work waits for a free CPU most of the time, so agents and builds run slowly.",
   "a6932d527b6e3772": "Work waits on disk reads and writes most of the time, so agents run slowly.",
@@ -7194,7 +7194,7 @@
   "a20baba0c6f9c47f": "Connect an environment",
   "ae0851d12d2bdf5d": "Issues from your environments' projects appear here.",
   "d499607681259951": "Reconnect to load issues.",
-  "129754340233135d": "Update the environment's T3 Code server to browse issues.",
+  "2a4b9d5b6fb4d071": "Update the environment's L3 Code server to browse issues.",
   "6302509a41c43566": "Add an environment in Settings to browse its issues.",
   "fc6d5dcb13f10325": "This device isn't allowed to change source control on this environment.",
   "e3637d4c1e914b96": "Reconnect to make changes.",
@@ -9261,14 +9261,14 @@
   ],
   "ad3fe30b154b130f": "Threads",
   "e6535d88f90039cc": "Inherit",
-  "daf7725a67ee91fe": "Use the repository's t3.json, or initialize recursively.",
+  "0eb3fbd2d3000a43": "Use the repository's l3.json, or initialize recursively.",
   "4f2415e4e64f745b": "Recursive",
   "ce56f2b3158d3b23": "Initialize nested submodules too.",
   "6da640c1bb806b85": "Top level only",
   "8049865375899930": "Skip submodules declared inside other submodules.",
   "09df30a74c408235": "Skip",
   "e414418592c89ec9": "Leave submodules empty for a setup script.",
-  "750644884d474a34": "Use the repository's t3.json, or the current checkout.",
+  "0d227e17f12ea54e": "Use the repository's l3.json, or the current checkout.",
   "83a00a8b00f571db": "Current checkout",
   "5d846b3658d199c0": "Start new threads in the existing workspace.",
   "8026905e4e0749c4": "Give each new thread a separate checkout.",
@@ -9432,7 +9432,7 @@
   "1c1929d5704758d3": "Linked environments",
   "c7bf5f50c9f01bd4": "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
   "eaa192350a5a77de": "Fast worktree checkout",
-  "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "0ffbdea67c7a8e57": "On a Mac, clone new worktrees from a checkout cached in the L3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "053874d81eaeaa89": "Usage limits",
   "0b9bf3c26e587da8": "Resume after usage limits",
   "537b13fd9a0e132a": "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
@@ -9453,15 +9453,15 @@
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "30744965b7824336": "Off",
-  "a0027242afc82925": "Agents send no feedback to the T3 team.",
+  "e89e916e8f20bd6a": "Agents send no feedback to the L3 team.",
   "67b629d0f2dcabdb": "When I ask",
   "0c642bfe7530bfda": "When you ask, you see a short report and send it if you approve.",
   "7649181bd2173f19": "Automatic",
-  "1c3550ca6f3e631a": "Agents also report T3 Code problems they hit on their own.",
+  "cc09968cd72e59a0": "Agents also report L3 Code problems they hit on their own.",
   "c8c52fccfab3ed12": "Inactive days",
   "bd1801b4c1402c9f": "Auto-settle defaults differ",
   "a39859173ceced06": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
-  "3a260203f2c67208": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+  "c8c3b256d13ec534": "Reports go to the L3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": ["Download ", ["model"], "?"],
   "99efdf5c165f63db": [
     ["environment"],
@@ -9904,7 +9904,7 @@
   "931fd6b251190295": "Don't send",
   "acb2dde56f6e0bf1": "Hide",
   "ed0e83be5c4c238b": "Show",
-  "4e0710d19dfc2e7e": "Send this report to the T3 team?",
+  "6be55f542547135c": "Send this report to the L3 team?",
   "bddfc683c21e1362": "This is everything that leaves your machine. Nothing is sent unless you tap Send.",
   "bf19826f81484328": "Include the conversation",
   "ddb7e6f8ce99e657": "Only someone who can run agents on this machine can send or decline it.",
@@ -10445,7 +10445,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "a2195e7a986c1341": "Pending",
   "c2cd1abeed1da46d": "Context compaction",
-  "202218c66cf95127": "Sent by T3 Code",
+  "b5ac5cea92ca8412": "Sent by L3 Code",
   "c37f986818531665": "Edit pending message",
   "de5331276861cb54": "Copy message",
   "afe99176d9110617": "Fork from this response",
@@ -11222,7 +11222,7 @@
   ],
   "1f8486f9b5a75976": "Could not save usage access",
   "411d9136c9e0dae3": "Show agent usage?",
-  "b8621dc367f22530": "T3 Code reads these from each agent, system-wide. Pick which agents to allow.",
+  "7354a093c7afdd21": "L3 Code reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "You can change this for each agent in web or desktop Settings → Providers.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Allow",
@@ -11497,7 +11497,7 @@
   "3c3a60f7ed588826": "This recording couldn’t be read. Try recording again.",
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
   "a10ccb794f8ad2a5": "Install a transcription model for this environment in Settings → Voice, then try again.",
-  "8aa3e3ac3bbc5255": "Update T3 Code to transcribe on an environment.",
+  "28e070c0ae5eb0ce": "Update L3 Code to transcribe on an environment.",
   "392ddd7038b5cc2b": "Preparing",
   "357e12a1c75e47a0": ["Recording ", ["time"]],
   "ab3942bf93ba68fc": "Transcribing",

@@ -84,7 +84,7 @@ it("opens a tapped render image in the image viewer with the page's other images
     ),
   );
 
-  expect(harness.injectedJavaScript).toContain("t3/notifications/open-image");
+  expect(harness.injectedJavaScript).toContain("l3/notifications/open-image");
   const images = [
     { src: "data:image/png;base64,AAAA", name: "settings.png" },
     { src: "https://assets.test/profile.png", name: "profile.png" },
@@ -94,7 +94,7 @@ it("opens a tapped render image in the image viewer with the page's other images
       nativeEvent: {
         data: JSON.stringify({
           jsonrpc: "2.0",
-          method: "t3/notifications/open-image",
+          method: "l3/notifications/open-image",
           params: { src: images[1]!.src, name: images[1]!.name, images, index: 1 },
         }),
       },

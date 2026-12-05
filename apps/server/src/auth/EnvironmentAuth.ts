@@ -22,9 +22,9 @@ import {
   DpopFailureReason,
   type DpopFailureReason as DpopFailureReasonType,
   mcpClientScopes,
-} from "@t3tools/contracts";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
-import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
+} from "@l3tools/contracts";
+import { isLocalLoopbackHost } from "@l3tools/shared/hostClassification";
+import { encodeOAuthScope } from "@l3tools/shared/oauthScope";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -58,7 +58,7 @@ import { requestUrl } from "../requestUrl.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
-// T3 Connect, now removed, minted sessions and links under this subject; startup revokes them.
+// L3 Connect, now removed, minted sessions and links under this subject; startup revokes them.
 const LEGACY_CONNECT_SUBJECT = "cloud-connect";
 
 export interface IssuedPairingLink {
@@ -98,7 +98,7 @@ export interface McpClientSession {
   readonly sessionId: AuthSessionId;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
-  /** Another T3 Code environment's link, whose work here stays within it. */
+  /** Another L3 Code environment's link, whose work here stays within it. */
   readonly peerLink: boolean;
   /** When a peer link's session ends unless it is used again; the linking side keeps this. */
   readonly linkExpiresAt?: DateTime.Utc;
@@ -108,7 +108,7 @@ export interface McpClientSession {
 export const clientSessionLabel = (client: AuthClientMetadata | undefined): string =>
   client?.label ??
   ([client?.browser, client?.os].filter((part) => part !== undefined).join(" on ") ||
-    "T3 Code client");
+    "L3 Code client");
 
 export interface AuthenticatedSession {
   readonly sessionId: AuthSessionId;
@@ -531,7 +531,7 @@ export class EnvironmentAuth extends Context.Service<
       ServerAuthMcpApprovalCodeError | ServerAuthInternalError
     >;
   }
->()("t3/auth/EnvironmentAuth") {}
+>()("l3/auth/EnvironmentAuth") {}
 
 type BootstrapExchangeResult = {
   readonly response: AuthBrowserSessionResult;
@@ -1546,7 +1546,7 @@ const mcpApprovalLevel = (subject: string): AuthMcpClientAccess | undefined => {
 /**
  * Revokes sessions and unused links from pairing the policy no longer allows, so a policy rolled
  * out to a machine that already had phones paired takes effect on the next start. Sessions the
- * removed T3 Connect minted always go.
+ * removed L3 Connect minted always go.
  */
 const revokePairedClientsThePolicyDisallows = Effect.fn(
   "EnvironmentAuth.revokePairedClientsThePolicyDisallows",

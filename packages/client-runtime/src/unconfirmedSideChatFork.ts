@@ -1,4 +1,4 @@
-import { CommandId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { CommandId, type ScopedThreadRef, ThreadId } from "@l3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -31,7 +31,7 @@ export const sideChatHasStarted = (shell: {
 export function makeUnconfirmedSideChatForks(storage: () => UnconfirmedSideChatForkStorage) {
   const written = new Map<string, UnconfirmedSideChatFork | null>();
   const keyOf = (parent: ScopedThreadRef) =>
-    `t3code.side-chat-unconfirmed-fork.${parent.environmentId}.${parent.threadId}`;
+    `l3code.side-chat-unconfirmed-fork.${parent.environmentId}.${parent.threadId}`;
 
   const write = (parent: ScopedThreadRef, fork: UnconfirmedSideChatFork | null) => {
     const key = keyOf(parent);

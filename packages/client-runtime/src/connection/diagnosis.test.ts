@@ -1,4 +1,4 @@
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
+import { EnvironmentAuthInvalidError } from "@l3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
@@ -37,7 +37,7 @@ describe("connection diagnosis", () => {
     expect(results(state)?.[0]).toBe("device:failed");
   });
 
-  it("tells a host that refused this device's login to sign in again, not to start T3 Code", () => {
+  it("tells a host that refused this device's login to sign in again, not to start L3 Code", () => {
     const failure = mapRemoteEnvironmentError(
       new EnvironmentAuthInvalidError({
         code: "auth_invalid",
@@ -46,7 +46,7 @@ describe("connection diagnosis", () => {
       }),
     );
     const steps = diagnose(backoff(failure))?.steps.join(" ");
-    expect(steps).not.toContain("Make sure T3 Code is running");
+    expect(steps).not.toContain("Make sure L3 Code is running");
     expect(steps).toMatch(/pair|sign in/i);
   });
 

@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@l3tools/contracts";
 import type {
   EnvironmentId,
   ProjectId,
@@ -6,7 +6,7 @@ import type {
   PullRequestListEntry,
   PullRequestSummary,
   ThreadPullRequestSnapshot,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -65,10 +65,10 @@ function entry(
     provider: SourceControlProviderKind.make("github"),
     host: "github.com",
     projectId: "project-1",
-    projectTitle: "t3code",
-    repository: "pingdotgg/t3code",
+    projectTitle: "l3code",
+    repository: "luinbytes/l3code",
     title: "Add the pull requests page",
-    url: `https://github.com/pingdotgg/t3code/pull/${overrides.number}`,
+    url: `https://github.com/luinbytes/l3code/pull/${overrides.number}`,
     author: { login: "octocat", name: null, avatarUrl: null },
     headBranch: `feat/branch-${overrides.number}`,
     baseBranch: "main",
@@ -98,7 +98,7 @@ describe("visible pull request line-count targets", () => {
       {
         environmentId: ENV_1,
         projectId: "project-1",
-        repository: "pingdotgg/t3code",
+        repository: "luinbytes/l3code",
         number: 1,
         additions: 1,
         deletions: 1,
@@ -113,7 +113,7 @@ describe("visible pull request line-count targets", () => {
     );
     expect([...keys]).toEqual([secondKey]);
     expect(pullRequestStatsBatches(entriesByKey, keys)[0]?.input.refs).toEqual([
-      { projectId: "project-1", host: "github.com", repository: "pingdotgg/t3code", number: 2 },
+      { projectId: "project-1", host: "github.com", repository: "luinbytes/l3code", number: 2 },
     ]);
   });
 
@@ -122,7 +122,7 @@ describe("visible pull request line-count targets", () => {
     const stat = {
       environmentId: ENV_1,
       projectId: "project-1",
-      repository: "pingdotgg/t3code",
+      repository: "luinbytes/l3code",
       number: 42,
       deletions: 0,
     };
@@ -153,7 +153,7 @@ describe("visible pull request line-count targets", () => {
       withDiffStat(
         own,
         mergePullRequestDiffStats(stats, [
-          { ...stat, repository: "PingDotGG/T3Code", additions: 7 },
+          { ...stat, repository: "LuinBytES/L3Code", additions: 7 },
         ]),
       ),
     ).toMatchObject({ additions: 7, deletions: 2 });
@@ -502,7 +502,7 @@ describe("remembered pull request list controls", () => {
   // regression: #9188 corrupt stored list controls broke the page
   it("falls back to the default controls when storage is corrupt", () => {
     const storage = makeStorage();
-    storage.setItem("t3.pullRequests.preferences", "{not json");
+    storage.setItem("l3.pullRequests.preferences", "{not json");
     expect(readPullRequestListPreferences(storage)).toEqual({ involvement: "all", state: "open" });
   });
 
@@ -827,7 +827,7 @@ describe("pull request list overrides", () => {
   const entry = (number: number, state: "open" | "closed" | "merged") =>
     ({
       host: "github.com",
-      repository: "pingdotgg/t3code",
+      repository: "luinbytes/l3code",
       number,
       state,
       isDraft: false,
@@ -935,7 +935,7 @@ describe("linked pull request row details", () => {
   const live = (overrides: Partial<PullRequestSummary>): PullRequestSummary => ({
     provider: SourceControlProviderKind.make("github"),
     projectId: "project-1" as ProjectId,
-    repository: "pingdotgg/t3code",
+    repository: "luinbytes/l3code",
     number: 1,
     url: "https://github.com/pingdotgg/t3code/pull/1",
     title: "Live",

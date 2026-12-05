@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
+import { renderCodexInlineDirectivesAsMarkdown } from "@l3tools/shared/codexMarkdownDirectives";
 import {
   markdownForNativeParsing,
   markdownForNativeRendering,
@@ -13,7 +13,7 @@ import { markdownImageSources } from "./markdownImageSources";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "./markdownMedia";
 import { resolveMarkdownLinkPresentation } from "./markdownLinks";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@l3tools/contracts";
 import { parseEnrichedMarkdown as parseMarkdown } from "./parseEnrichedMarkdown.test-support";
 
 describe("HTML in native Markdown", () => {
@@ -435,10 +435,10 @@ describe("file embeds in native thread and file Markdown", () => {
 });
 
 describe("Windows paths in native Markdown", () => {
-  // regression: #23722 Markdown escapes ate the separator before `.t3` and `_build`
+  // regression: #23722 Markdown escapes ate the separator before `.l3` and `_build`
   it("keeps backslashes in Windows image and link destinations", async () => {
-    const image = String.raw`C:\work\.t3\_build\shot.png`;
-    const link = String.raw`\\server\share\.t3\notes.md`;
+    const image = String.raw`C:\work\.l3\_build\shot.png`;
+    const link = String.raw`\\server\share\.l3\notes.md`;
     const ampLeaf = String.raw`C:\work\&report.pdf`;
     const htmlAmpLeaf = String.raw`C:\work\&report.png`;
     const htmlLeadingNewlineAmp = String.raw`C:\work\a&b.png`;
@@ -448,8 +448,8 @@ describe("Windows paths in native Markdown", () => {
       `[notes](<${link}>)`,
       `[Report](${ampLeaf})`,
       `<img src="${image}">`,
-      String.raw`![amp](C:\R&D\.t3\a&amp;b.png)`,
-      String.raw`<img src="C:\R&amp;D\.t3\b.png">`,
+      String.raw`![amp](C:\R&D\.l3\a&amp;b.png)`,
+      String.raw`<img src="C:\R&amp;D\.l3\b.png">`,
       String.raw`<img src="C:\work\&amp;report.png">`,
       `<img src="\n${String.raw`C:\work\a&amp;b.png`}">`,
       "> ![quoted](\n> " + image + ")",
@@ -465,8 +465,8 @@ describe("Windows paths in native Markdown", () => {
     };
     collect(native);
     const paren = String.raw`C:\a\)b.png`;
-    const amp = String.raw`C:\R&D\.t3\a&b.png`;
-    const htmlAmp = String.raw`C:\R&D\.t3\b.png`;
+    const amp = String.raw`C:\R&D\.l3\a&b.png`;
+    const htmlAmp = String.raw`C:\R&D\.l3\b.png`;
     expect(urls).toEqual([
       image,
       paren,
@@ -491,7 +491,7 @@ describe("Windows paths in native Markdown", () => {
 });
 
 it("keeps backslashes in drive paths in mobile Markdown prose", () => {
-  const path = String.raw`Saved to C:\Users\me\.t3\_build\shot.png and C:/work\.config.`;
+  const path = String.raw`Saved to C:\Users\me\.l3\_build\shot.png and C:/work\.config.`;
 
   expect(parseMarkdownDocument(String.raw`${path} Then \*this\*.`).children).toMatchObject([
     { type: "paragraph", children: [{ type: "text", value: `${path} Then *this*.` }] },

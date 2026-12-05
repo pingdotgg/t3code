@@ -2,18 +2,18 @@ import type { Root, RootContent } from "mdast";
 import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
-import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
+import { remarkKeepWindowsProsePaths } from "@l3tools/shared/markdownWindowsPaths";
 import {
   isBareLink,
   remarkEndAutolinksAtScriptPunctuation,
-} from "@t3tools/shared/markdownScriptPunctuationAutolinks";
+} from "@l3tools/shared/markdownScriptPunctuationAutolinks";
 import {
   absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
   parseMarkdownFileLink,
-} from "@t3tools/shared/markdownLinks";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
-import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
+} from "@l3tools/shared/markdownLinks";
+import { isWindowsAbsolutePath } from "@l3tools/shared/path";
+import { hasRightToLeftLetter, textDirection } from "@l3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
@@ -506,7 +506,7 @@ interface DestinationToken {
 }
 
 /**
- * Markdown reads `C:\work\.t3` as `C:\work.t3`. Web keeps authored Windows destinations
+ * Markdown reads `C:\work\.l3` as `C:\work.l3`. Web keeps authored Windows destinations
  * literally (see `remarkKeepWindowsPaths` in shared), so escape their backslashes to give
  * both parsers here the same path.
  * Expects authored Markdown: already escaped output would be escaped twice.

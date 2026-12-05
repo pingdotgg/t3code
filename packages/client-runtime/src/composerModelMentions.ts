@@ -3,7 +3,7 @@ import { rankModelPickerSearch, type ModelPickerSearchableModel } from "./modelS
 export {
   collectComposerModelMentions,
   type ComposerModelMentionOccurrence,
-} from "@t3tools/shared/composerModelMentions";
+} from "@l3tools/shared/composerModelMentions";
 
 const COMPOSER_MODEL_MENTION_LIMIT = 8;
 

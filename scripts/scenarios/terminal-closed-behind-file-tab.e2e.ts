@@ -1,20 +1,20 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@l3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { L3_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 test(
   "A right-panel terminal closed while viewing a file stays closed",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", { "notes.txt": "Workspace notes" });
-    const thread = await t3.thread({ project, title: "Shared terminals", messages: ["Start"] });
+  async ({ l3, app, browser, screen }) => {
+    const project = await l3.project("demo", { "notes.txt": "Workspace notes" });
+    const thread = await l3.thread({ project, title: "Shared terminals", messages: ["Start"] });
     const threadId = ThreadId.make(thread.threadId);
-    await t3.open(thread);
+    await l3.open(thread);
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
     await screen.getByRole("button", "Terminal T", { exact: true }).tap();
     const input = browser
@@ -29,7 +29,7 @@ test(
 
     const label = await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(L3_HOME, app.baseUrl);
         const terminal = yield* client.subscribeTerminalMetadata({}).pipe(
           Stream.flatMap((event) =>
             Stream.fromIterable(

@@ -5,7 +5,7 @@ import {
   type SessionGrantInput,
   type UsageAccessRequest,
   type UsageSummary,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { mFallback, msg } from "gt-i18n";
@@ -72,7 +72,7 @@ export function unansweredUsageAccessRequests(input: {
   );
 }
 
-/** What usage access lets T3 Code read for an agent, as the short note beside its switch. */
+/** What usage access lets L3 Code read for an agent, as the short note beside its switch. */
 export function usageAccessReadsLabel(driver: string, resolve: M = mFallback): string {
   switch (driver) {
     case "claudeAgent":

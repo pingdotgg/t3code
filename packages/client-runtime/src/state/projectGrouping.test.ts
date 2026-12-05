@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@l3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
@@ -83,16 +83,16 @@ describe("load balancing shared project machines", () => {
   });
 });
 const repositoryIdentity = {
-  canonicalKey: "github.com/t3tools/t3code",
+  canonicalKey: "github.com/l3tools/l3code",
   locator: {
     source: "git-remote" as const,
     remoteName: "upstream",
-    remoteUrl: "https://github.com/t3tools/t3code.git",
+    remoteUrl: "https://github.com/l3tools/l3code.git",
   },
   provider: SourceControlProviderKind.make("github"),
-  owner: "t3tools",
-  name: "t3code",
-  displayName: "T3 Code",
+  owner: "l3tools",
+  name: "l3code",
+  displayName: "L3 Code",
 };
 
 function makeProject(
@@ -252,18 +252,18 @@ describe("buildProjectGroups", () => {
 
   it("preserves every physical clone as a selectable member in repository modes", () => {
     const projects = [
-      makeProject("t3code", "/work/t3code"),
-      makeProject("t3code-2", "/work/t3code-2"),
-      makeProject("t3code-3", "/work/t3code-3"),
+      makeProject("l3code", "/work/l3code"),
+      makeProject("l3code-2", "/work/l3code-2"),
+      makeProject("l3code-3", "/work/l3code-3"),
     ];
 
     for (const mode of ["repository", "repository_path"] as const) {
       const groups = buildProjectGroups({ projects, settings: settings(mode) });
       expect(groups).toHaveLength(1);
       expect(groups[0]?.members.map((member) => member.project.id)).toEqual([
-        "t3code",
-        "t3code-2",
-        "t3code-3",
+        "l3code",
+        "l3code-2",
+        "l3code-3",
       ]);
       expect(groups[0]?.memberProjectRefs).toHaveLength(3);
     }
@@ -318,70 +318,70 @@ describe("buildProjectGroups", () => {
   });
 
   it("keeps a fork apart from its upstream checkout and labels it by its own remote", () => {
-    const fork = makeProject("fork", "/work/t3code-fork", {
+    const fork = makeProject("fork", "/work/l3code-fork", {
       repositoryIdentity: {
         ...repositoryIdentity,
         origin: {
-          canonicalKey: "github.com/julius/t3code-fork",
-          displayName: "julius/t3code-fork",
+          canonicalKey: "github.com/julius/l3code-fork",
+          displayName: "julius/l3code-fork",
         },
       },
     });
-    const forkWorktree = makeProject("fork-2", "/work/t3code-fork-2", {
+    const forkWorktree = makeProject("fork-2", "/work/l3code-fork-2", {
       repositoryIdentity: fork.repositoryIdentity,
     });
-    const projects = [makeProject("t3code", "/work/t3code"), fork, forkWorktree];
+    const projects = [makeProject("l3code", "/work/l3code"), fork, forkWorktree];
 
     const groups = buildProjectGroups({ projects, settings: settings("repository") });
     expect(groups.map((group) => group.key)).toEqual([
-      "github.com/t3tools/t3code",
-      "github.com/julius/t3code-fork",
+      "github.com/l3tools/l3code",
+      "github.com/julius/l3code-fork",
     ]);
     expect(groups[1]?.members.map((member) => member.project.id)).toEqual(["fork", "fork-2"]);
-    expect(groups[1]?.label).toBe("julius/t3code-fork");
+    expect(groups[1]?.label).toBe("julius/l3code-fork");
   });
 
   // regression: #15049 a rename to the repository name snapped back to the display path
   it("labels a renamed group by its title even when it matches the repository name", () => {
     const folderTitles = [
-      makeProject("t3code", "/work/t3code", { title: "t3code" }),
-      makeProject("t3code-2", "/work/t3code-2", { title: "t3code" }),
+      makeProject("l3code", "/work/l3code", { title: "l3code" }),
+      makeProject("l3code-2", "/work/l3code-2", { title: "l3code" }),
     ];
     const renamed = folderTitles.map((project) => ({ ...project, hasCustomTitle: true }));
 
     const label = (projects: ReadonlyArray<EnvironmentProject>) =>
       buildProjectGroups({ projects, settings: settings("repository") })[0]?.label;
-    expect(label(folderTitles)).toBe("T3 Code");
-    expect(label(renamed)).toBe("t3code");
+    expect(label(folderTitles)).toBe("L3 Code");
+    expect(label(renamed)).toBe("l3code");
   });
 
   it("labels a renamed group by its rename after a checkout with a folder title joins it", () => {
     const checkout = (id: string, root: string, overrides: Partial<EnvironmentProject> = {}) =>
       makeProject(id, root, {
-        title: "t3code",
+        title: "l3code",
         repositoryIdentity: { ...repositoryIdentity, rootPath: root },
         ...overrides,
       });
-    const renamed = checkout("renamed", "/work/t3code", { title: "T3", hasCustomTitle: true });
-    const joined = checkout("joined", "/remote/t3code", {
+    const renamed = checkout("renamed", "/work/l3code", { title: "L3", hasCustomTitle: true });
+    const joined = checkout("joined", "/remote/l3code", {
       environmentId: EnvironmentId.make("remote"),
     });
-    const renamedSubfolder = makeProject("web", "/remote/t3code/apps/web", {
+    const renamedSubfolder = makeProject("web", "/remote/l3code/apps/web", {
       title: "Web",
       hasCustomTitle: true,
-      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/t3code" },
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/l3code" },
     });
 
     const label = (projects: ReadonlyArray<EnvironmentProject>) =>
       buildProjectGroups({ projects, settings: settings("repository") })[0]?.label;
-    expect(label([renamed, joined])).toBe("T3");
-    expect(label([joined, renamedSubfolder])).toBe("T3 Code");
+    expect(label([renamed, joined])).toBe("L3");
+    expect(label([joined, renamedSubfolder])).toBe("L3 Code");
     // An older server may not send the repository root; like grouping, read that as the root.
-    expect(label([{ ...renamed, repositoryIdentity }, joined])).toBe("T3");
+    expect(label([{ ...renamed, repositoryIdentity }, joined])).toBe("L3");
 
-    const joinedSubfolder = makeProject("web", "/work/t3code/apps/web", {
+    const joinedSubfolder = makeProject("web", "/work/l3code/apps/web", {
       title: "web",
-      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/t3code" },
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/l3code" },
     });
     const folderGroupLabel = buildProjectGroups({
       projects: [renamedSubfolder, joinedSubfolder],
@@ -397,7 +397,7 @@ describe("buildProjectGroups", () => {
     const root = makeProject("NewCo", "/work/NewCo");
     const lowercasedClone = makeProject("NewCo", "/remote/NewCo", {
       environmentId: EnvironmentId.make("remote"),
-      repositoryIdentity: { ...repositoryIdentity, name: "T3CODE", displayName: "t3 code" },
+      repositoryIdentity: { ...repositoryIdentity, name: "L3CODE", displayName: "l3 code" },
     });
 
     const groups = buildProjectGroups({
@@ -406,32 +406,32 @@ describe("buildProjectGroups", () => {
       preferredEnvironmentId: environmentId,
     });
     expect(groups).toHaveLength(1);
-    expect(groups[0]?.label).toBe("T3 Code");
+    expect(groups[0]?.label).toBe("L3 Code");
 
     // A subfolder group in repository_path mode keeps its own title.
-    const localIdentity = { ...repositoryIdentity, rootPath: "/work/t3code" };
+    const localIdentity = { ...repositoryIdentity, rootPath: "/work/l3code" };
     const pathGroups = buildProjectGroups({
       projects: [
-        makeProject("design", "/work/t3code/design", {
+        makeProject("design", "/work/l3code/design", {
           title: "Design docs",
           hasCustomTitle: true,
           repositoryIdentity: localIdentity,
         }),
-        makeProject("design", "/remote/t3code/design", {
+        makeProject("design", "/remote/l3code/design", {
           environmentId: EnvironmentId.make("remote"),
           repositoryIdentity: {
             ...repositoryIdentity,
-            rootPath: "/remote/t3code",
-            name: "T3CODE",
-            displayName: "t3 code",
+            rootPath: "/remote/l3code",
+            name: "L3CODE",
+            displayName: "l3 code",
           },
         }),
-        makeProject("t3code", "/work/t3code", { repositoryIdentity: localIdentity }),
+        makeProject("l3code", "/work/l3code", { repositoryIdentity: localIdentity }),
       ],
       settings: settings("repository_path"),
       preferredEnvironmentId: environmentId,
     });
-    expect(pathGroups.map((group) => group.label)).toEqual(["Design docs", "t3code"]);
+    expect(pathGroups.map((group) => group.label)).toEqual(["Design docs", "l3code"]);
   });
 
   it.each([
@@ -489,9 +489,9 @@ describe("buildProjectGroups", () => {
   });
 
   it("applies a physical-project override without dropping its siblings", () => {
-    const first = makeProject("t3code", "/work/t3code");
-    const second = makeProject("t3code-2", "/work/t3code-2");
-    const third = makeProject("t3code-3", "/work/t3code-3");
+    const first = makeProject("l3code", "/work/l3code");
+    const second = makeProject("l3code-2", "/work/l3code-2");
+    const third = makeProject("l3code-3", "/work/l3code-3");
     const groups = buildProjectGroups({
       projects: [first, second, third],
       settings: settings("repository", {
@@ -501,18 +501,18 @@ describe("buildProjectGroups", () => {
 
     expect(groups).toHaveLength(2);
     expect(groups.flatMap((group) => group.members.map((member) => member.project.id))).toEqual([
-      "t3code",
-      "t3code-3",
-      "t3code-2",
+      "l3code",
+      "l3code-3",
+      "l3code-2",
     ]);
   });
 
   it("dedupes stale registrations at one physical path using the freshest project", () => {
-    const stale = makeProject("stale", "/work/t3code", {
+    const stale = makeProject("stale", "/work/l3code", {
       repositoryIdentity: null,
       updatedAt: "2026-07-01T00:00:00.000Z",
     });
-    const fresh = makeProject("fresh", "/work/t3code/", {
+    const fresh = makeProject("fresh", "/work/l3code/", {
       updatedAt: "2026-07-02T00:00:00.000Z",
     });
 
@@ -529,18 +529,18 @@ describe("buildProjectGroups", () => {
   it("uses the freshest winner's repository identity when stale duplicates disagree", () => {
     const staleIdentity = {
       ...repositoryIdentity,
-      canonicalKey: "github.com/t3tools/old-repository",
+      canonicalKey: "github.com/l3tools/old-repository",
       name: "old-repository",
       displayName: "Old Repository",
     };
-    const stale = makeProject("stale", "/work/t3code", {
+    const stale = makeProject("stale", "/work/l3code", {
       repositoryIdentity: staleIdentity,
       updatedAt: "2026-07-01T00:00:00.000Z",
     });
-    const fresh = makeProject("fresh", "/work/t3code/", {
+    const fresh = makeProject("fresh", "/work/l3code/", {
       updatedAt: "2026-07-02T00:00:00.000Z",
     });
-    const sibling = makeProject("sibling", "/work/t3code-2");
+    const sibling = makeProject("sibling", "/work/l3code-2");
 
     const groups = buildProjectGroups({
       projects: [stale, fresh, sibling],
@@ -553,22 +553,22 @@ describe("buildProjectGroups", () => {
   it("uses the freshest identity-bearing duplicate when the winner lacks identity", () => {
     const staleIdentity = {
       ...repositoryIdentity,
-      canonicalKey: "github.com/t3tools/old-repository",
+      canonicalKey: "github.com/l3tools/old-repository",
       name: "old-repository",
       displayName: "Old Repository",
     };
-    const staleIdentified = makeProject("stale-identified", "/work/t3code", {
+    const staleIdentified = makeProject("stale-identified", "/work/l3code", {
       repositoryIdentity: staleIdentity,
       updatedAt: "2026-07-01T00:00:00.000Z",
     });
-    const freshIdentified = makeProject("fresh-identified", "/work/t3code/", {
+    const freshIdentified = makeProject("fresh-identified", "/work/l3code/", {
       updatedAt: "2026-07-02T00:00:00.000Z",
     });
-    const winner = makeProject("winner", "/work/t3code", {
+    const winner = makeProject("winner", "/work/l3code", {
       repositoryIdentity: null,
       updatedAt: "2026-07-03T00:00:00.000Z",
     });
-    const sibling = makeProject("sibling", "/work/t3code-2");
+    const sibling = makeProject("sibling", "/work/l3code-2");
 
     const groups = buildProjectGroups({
       projects: [staleIdentified, freshIdentified, winner, sibling],
@@ -586,8 +586,8 @@ describe("project pins and archives", () => {
     buildProjectGroups({ projects, settings: settings("repository") })[0]!;
 
   it("keeps a project visible while its machines disagree", () => {
-    const local = makeProject("local", "/work/t3code");
-    const other = makeProject("remote", "/work/t3code", { environmentId: remote });
+    const local = makeProject("local", "/work/l3code");
+    const other = makeProject("remote", "/work/l3code", { environmentId: remote });
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
@@ -639,9 +639,9 @@ describe("sortProjectsByGroupOrder", () => {
 describe("groupIconFallbacks", () => {
   it("lists the group's other members in order, leaving out its representative", () => {
     const remote = EnvironmentId.make("remote");
-    const root = makeProject("root", "/work/t3code");
-    const web = makeProject("web", "/work/t3code/apps/web");
-    const remoteRoot = makeProject("root", "/work/t3code", { environmentId: remote });
+    const root = makeProject("root", "/work/l3code");
+    const web = makeProject("web", "/work/l3code/apps/web");
+    const remoteRoot = makeProject("root", "/work/l3code", { environmentId: remote });
     expect(groupIconFallbacks([web, root, remoteRoot], root)).toEqual([web, remoteRoot]);
   });
 });
@@ -649,12 +649,12 @@ describe("groupIconFallbacks", () => {
 describe("memberIconFallbacks", () => {
   it("tries the representative first and never the member itself", () => {
     const remote = EnvironmentId.make("remote");
-    const root = makeProject("root", "/work/t3code");
-    const web = makeProject("web", "/work/t3code/apps/web", {
+    const root = makeProject("root", "/work/l3code");
+    const web = makeProject("web", "/work/l3code/apps/web", {
       projectIcon: { kind: "emoji", emoji: "🌐" },
     });
-    const server = makeProject("server", "/work/t3code/apps/server");
-    const remoteRoot = makeProject("root", "/work/t3code", { environmentId: remote });
+    const server = makeProject("server", "/work/l3code/apps/server");
+    const remoteRoot = makeProject("root", "/work/l3code", { environmentId: remote });
     const members = [web, server, root, remoteRoot];
     expect(memberIconFallbacks(members, root, server)).toEqual([root, web, remoteRoot]);
     expect(memberIconFallbacks(members, root, root)).toEqual([web, server, remoteRoot]);
@@ -666,29 +666,29 @@ describe("resolveProjectDisplayTitle", () => {
     const remote = EnvironmentId.make("remote");
     const checkout = (id: string, root: string, overrides: Partial<EnvironmentProject> = {}) =>
       makeProject(id, root, {
-        title: "t3code",
+        title: "l3code",
         repositoryIdentity: { ...repositoryIdentity, rootPath: root },
         ...overrides,
       });
-    const renamed = checkout("renamed", "/work/t3code", { title: "T3", hasCustomTitle: true });
-    const otherRename = checkout("other-rename", "/work/t3code-other", {
+    const renamed = checkout("renamed", "/work/l3code", { title: "L3", hasCustomTitle: true });
+    const otherRename = checkout("other-rename", "/work/l3code-other", {
       title: "Other",
       hasCustomTitle: true,
     });
-    const joined = checkout("joined", "/remote/t3code", { environmentId: remote });
-    const renamedSubfolder = makeProject("web", "/remote/t3code/apps/web", {
+    const joined = checkout("joined", "/remote/l3code", { environmentId: remote });
+    const renamedSubfolder = makeProject("web", "/remote/l3code/apps/web", {
       environmentId: remote,
       title: "Web",
       hasCustomTitle: true,
-      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/t3code" },
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/l3code" },
     });
-    const joinedSubfolder = makeProject("web", "/work/t3code/apps/web", {
+    const joinedSubfolder = makeProject("web", "/work/l3code/apps/web", {
       title: "web",
-      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/t3code" },
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/l3code" },
     });
 
     expect(resolveProjectDisplayTitle(joined, [renamed, joined], settings("repository"))).toBe(
-      "T3",
+      "L3",
     );
     expect(
       resolveProjectDisplayTitle(
@@ -699,9 +699,9 @@ describe("resolveProjectDisplayTitle", () => {
     ).toBe("Web");
     const unrenamed = checkout("unrenamed", "/work/alt-folder", { title: "alt-folder" });
     expect(resolveProjectDisplayTitle(joined, [unrenamed, joined], settings("repository"))).toBe(
-      "t3code",
+      "l3code",
     );
-    const identitylessSubfolder = makeProject("web-newer", "/work/t3code/apps/web", {
+    const identitylessSubfolder = makeProject("web-newer", "/work/l3code/apps/web", {
       title: "web",
       repositoryIdentity: null,
       updatedAt: "2026-07-02T00:00:00.000Z",
@@ -715,7 +715,7 @@ describe("resolveProjectDisplayTitle", () => {
     ).toBe("web");
     const identitylessRenamedSubfolder = makeProject(
       "web-renamed-newer",
-      "/remote/t3code/apps/web",
+      "/remote/l3code/apps/web",
       {
         environmentId: remote,
         title: "Web",
@@ -727,22 +727,22 @@ describe("resolveProjectDisplayTitle", () => {
     const subfolderRenameGroupProjects = [joined, renamedSubfolder, identitylessRenamedSubfolder];
     expect(
       resolveProjectDisplayTitle(joined, subfolderRenameGroupProjects, settings("repository")),
-    ).toBe("t3code");
+    ).toBe("l3code");
     expect(
       buildProjectGroups({
         projects: subfolderRenameGroupProjects,
         settings: settings("repository"),
       })[0]?.label,
-    ).toBe("T3 Code");
-    const staleDuplicate = checkout("stale", "/work/t3code", {
-      title: "t3code",
+    ).toBe("L3 Code");
+    const staleDuplicate = checkout("stale", "/work/l3code", {
+      title: "l3code",
       updatedAt: "2025-12-31T00:00:00.000Z",
     });
     expect(
       resolveProjectDisplayTitle(staleDuplicate, [staleDuplicate, renamed], settings("separate")),
-    ).toBe("t3code");
+    ).toBe("l3code");
     expect(
       resolveProjectDisplayTitle(joined, [renamed, otherRename, joined], settings("repository")),
-    ).toBe("t3code");
+    ).toBe("l3code");
   });
 });

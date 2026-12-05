@@ -1,7 +1,7 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { createContext, use } from "react";
 
-import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
+import { resolveMobileSideThreadPresentation } from "@l3tools/client-runtime/side-thread";
 
 import { useWorkspacePaneState } from "../layout/AdaptiveWorkspaceLayout";
 

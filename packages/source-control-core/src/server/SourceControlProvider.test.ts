@@ -34,17 +34,17 @@ it("keeps clipped repository error details valid Unicode across surrogate bounda
 });
 
 it.each([
-  ["git@github.com:T3Tools/t3code.git", "T3Tools/t3code"],
-  ["git@github.com:/T3Tools/t3code.git", "T3Tools/t3code"],
-  ["github.com:T3Tools/t3code.git", "T3Tools/t3code"],
-  ["github.com:/T3Tools/t3code.git", "T3Tools/t3code"],
-  ["gitlab.com:T3Tools/platform/t3code", "T3Tools/platform/t3code"],
+  ["git@github.com:L3Tools/l3code.git", "L3Tools/l3code"],
+  ["git@github.com:/L3Tools/l3code.git", "L3Tools/l3code"],
+  ["github.com:L3Tools/l3code.git", "L3Tools/l3code"],
+  ["github.com:/L3Tools/l3code.git", "L3Tools/l3code"],
+  ["gitlab.com:L3Tools/platform/l3code", "L3Tools/platform/l3code"],
   ["hg::user@host:Owner/Repo.git", null],
-  ["https://github.com/T3Tools/t3code.git", "T3Tools/t3code"],
-  ["https://github.com/T3Tools/t3code.git?view=compact", "T3Tools/t3code"],
-  ["https://github.com/T3Tools/t3code.git#section", "T3Tools/t3code"],
-  ["C:/repos/t3code", null],
-  ["file:///tmp/T3Tools/t3code.git", null],
+  ["https://github.com/L3Tools/l3code.git", "L3Tools/l3code"],
+  ["https://github.com/L3Tools/l3code.git?view=compact", "L3Tools/l3code"],
+  ["https://github.com/L3Tools/l3code.git#section", "L3Tools/l3code"],
+  ["C:/repos/l3code", null],
+  ["file:///tmp/L3Tools/l3code.git", null],
 ])("reads the repository path of %s", (remoteUrl, expected) => {
   assert.strictEqual(repositoryPathFromRemoteUrl(remoteUrl), expected);
 });

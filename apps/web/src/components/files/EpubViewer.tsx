@@ -1,4 +1,4 @@
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { formatAttachmentSize } from "@l3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
   ChevronLeftIcon,
@@ -50,7 +50,7 @@ function ReadingFrame(props: {
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [media, setMedia] = useState<readonly HTMLMediaElement[]>([]);
   const [openMedia, setOpenMedia] = useState<HTMLMediaElement | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fit the authored viewport to its container as the preview resizes.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Fit the authored viewport to its container as the preview resizes.
   useEffect(() => {
     const element = container.current;
     if (!element || !fixed) return;
@@ -61,7 +61,7 @@ function ReadingFrame(props: {
   const scale = fixed
     ? Math.min(size.width / fixed.width, size.height / fixed.height) * props.zoom
     : 1;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Change the sandboxed document's reading size without reloading or losing position.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Change the sandboxed document's reading size without reloading or losing position.
   useEffect(() => {
     if (!fixed)
       frame.current?.contentDocument?.documentElement?.style.setProperty(
@@ -71,7 +71,7 @@ function ReadingFrame(props: {
       );
   }, [fixed, props.zoom]);
   const anchor = props.location.anchor;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A table-of-contents entry can change the anchor within the current document.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- A table-of-contents entry can change the anchor within the current document.
   useEffect(() => {
     const doc = frame.current?.contentDocument;
     if (doc?.body) goToAnchor(doc, anchor);
@@ -182,7 +182,7 @@ export default function EpubViewer(props: {
   const [zoom, setZoom] = useState(1);
   const { index, anchor } = location;
   const loadPage = props.loadPage;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Request the selected section from the EPUB worker.
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- Request the selected section from the EPUB worker.
   useEffect(() => loadPage(index), [index, loadPage]);
   const result = props.response?.index === index ? props.response.result : undefined;
   const page = result && "html" in result ? result : undefined;

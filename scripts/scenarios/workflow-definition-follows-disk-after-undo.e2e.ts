@@ -3,32 +3,32 @@ import { afterEach, expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { L3_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./l3.ts";
 
-const FILE = `${T3_HOME}/workflows/notes.ts`;
+const FILE = `${L3_HOME}/workflows/notes.ts`;
 let workflowsEnabled: boolean | undefined;
 afterEach(({ app }) =>
   runPromise(
     Effect.gen(function* () {
       yield* (yield* FileSystem.FileSystem).remove(FILE, { force: true });
       if (workflowsEnabled === undefined) return;
-      const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+      const client = yield* rpcClient(L3_HOME, app.baseUrl ?? "");
       yield* client["server.updateSettings"]({ patch: { workflowsEnabled } });
       workflowsEnabled = undefined;
     }).pipe(Effect.scoped),
   ),
 );
 const definition = (comment: string) => `// ${comment}
-export default T3.workflow("notes", { version: 1, payload: Schema.Struct({}) },
+export default L3.workflow("notes", { version: 1, payload: Schema.Struct({}) },
   Effect.fn(function* () { return "Done"; }));
 `;
 
 test(
   "Undoing all edits shows the current workflow definition from disk",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo");
+  async ({ l3, app, browser, screen }) => {
+    await l3.project("demo");
     const write = (comment: string) =>
       runPromise(
         Effect.flatMap(FileSystem.FileSystem, (fs) =>
@@ -37,18 +37,18 @@ test(
       );
     await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) =>
-        fs.makeDirectory(`${T3_HOME}/workflows`, { recursive: true }),
+        fs.makeDirectory(`${L3_HOME}/workflows`, { recursive: true }),
       ),
     );
     await write("Original notes");
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(L3_HOME, app.baseUrl ?? "");
         workflowsEnabled = (yield* client["server.getSettings"]({})).workflowsEnabled;
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
       }).pipe(Effect.scoped),
     );
-    await t3.open("/workflows?definitions=true&file=notes.ts");
+    await l3.open("/workflows?definitions=true&file=notes.ts");
     await screen.getByRole("button", "Save", { exact: true }).waitFor();
     const focusEditor = () =>
       browser.evaluate(() => {

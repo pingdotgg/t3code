@@ -1,4 +1,4 @@
-import type { PreviewAnnotationPayload } from "@t3tools/contracts";
+import type { PreviewAnnotationPayload } from "@l3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
@@ -83,12 +83,12 @@ it("switches tools from the keyboard after a toolbar button is clicked", () => {
 
   region.focus();
   region.click();
-  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("marquee");
+  expect(document.documentElement.getAttribute("data-l3code-annotation-tool")).toBe("marquee");
 
   region.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true, composed: true }));
 
   expect(
-    document.documentElement.getAttribute("data-t3code-annotation-tool"),
+    document.documentElement.getAttribute("data-l3code-annotation-tool"),
     "V should switch to Select while focus is on a toolbar button",
   ).toBe("select");
 });
@@ -112,7 +112,7 @@ it("keeps the tool while typing a tool key in the comment", () => {
   comment.focus();
   comment.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, composed: true }));
 
-  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  expect(document.documentElement.getAttribute("data-l3code-annotation-tool")).toBe("select");
 });
 
 it("keeps comment keystrokes away from the page's capture-phase shortcuts", () => {

@@ -44,7 +44,7 @@ describe("turnFoldReplies", () => {
         id: "m1",
         text: "Please create the Cloudflare API token with the link and paste it below.",
       },
-      { kind: "work", toolName: "mcp__t3-code__request_secret" },
+      { kind: "work", toolName: "mcp__l3-code__request_secret" },
       { kind: "interactive-pause" },
       { kind: "steer" },
       { kind: "work" },
@@ -66,7 +66,7 @@ describe("turnFoldReplies", () => {
       id: "answer",
       text: "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.",
     } as const;
-    const watch = { kind: "work", toolName: "mcp__t3-code__watch_pull_request" } as const;
+    const watch = { kind: "work", toolName: "mcp__l3-code__watch_pull_request" } as const;
     const retained = (...entries: TurnFoldReplyEntry[]) => [
       ...selectRetainedTurnFoldAssistantIds([
         ...entries,
@@ -103,7 +103,7 @@ describe("turnFoldReplies", () => {
         "real work ran in between": [answer, { kind: "work" }],
         "a delegation ran in between": [
           answer,
-          { kind: "work", toolName: "mcp__t3-code__delegate_task" },
+          { kind: "work", toolName: "mcp__l3-code__delegate_task" },
         ],
         "too many housekeeping tools ran in between": [answer, watch, watch, watch, watch, watch],
         "the provider tagged it as commentary": [{ ...answer, phase: "commentary" }, watch],

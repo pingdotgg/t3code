@@ -61,8 +61,8 @@ describe("FilesystemBrowseInput", () => {
 describe("FilesystemBrowseResult", () => {
   it("round-trips the exact parent path when it ends in a space", () => {
     const result = {
-      parentPath: "/tmp/t3-browse/repo ",
-      entries: [{ name: "child", fullPath: "/tmp/t3-browse/repo /child" }],
+      parentPath: "/tmp/l3-browse/repo ",
+      entries: [{ name: "child", fullPath: "/tmp/l3-browse/repo /child" }],
     };
     const encoded = encodeBrowseResult(result);
 
@@ -88,8 +88,8 @@ describe("FilesystemBrowseError", () => {
   });
 
   it("round-trips the exact parent path and cwd when reading the directory fails", () => {
-    const cwd = "/tmp/t3-browse/project ";
-    const parentPath = "/tmp/t3-browse/missing ";
+    const cwd = "/tmp/l3-browse/project ";
+    const parentPath = "/tmp/l3-browse/missing ";
     const error = new FilesystemBrowseError({
       cwd,
       partialPath: `${parentPath}/`,

@@ -56,7 +56,7 @@ function headline(
     case "offline":
       return resolve(msg("This device is offline"));
     case "outdated":
-      return resolve(msg`${{ host }} runs an older T3 Code`);
+      return resolve(msg`${{ host }} runs an older L3 Code`);
     case null:
       break;
   }
@@ -65,8 +65,8 @@ function headline(
       return resolve(msg("This device could not prepare the connection"));
     case "server":
       return failure?.reason === "authentication" || failure?.reason === "permission"
-        ? resolve(msg`T3 Code on ${{ host }} did not accept this device`)
-        : resolve(msg`T3 Code on ${{ host }} did not answer`);
+        ? resolve(msg`L3 Code on ${{ host }} did not accept this device`)
+        : resolve(msg`L3 Code on ${{ host }} did not answer`);
   }
 }
 
@@ -78,16 +78,16 @@ function steps(
 ): string[] {
   switch (located.cause) {
     case "offline":
-      return [resolve(msg("Connect this device to the internet. T3 Code reconnects on its own."))];
+      return [resolve(msg("Connect this device to the internet. L3 Code reconnects on its own."))];
     case "outdated":
-      return [resolve(msg`Update T3 Code on ${{ host }}.`)];
+      return [resolve(msg`Update L3 Code on ${{ host }}.`)];
     case null:
       break;
   }
   switch (located.hop) {
     case "device":
       return [
-        resolve(msg("Restart T3 Code on this device.")),
+        resolve(msg("Restart L3 Code on this device.")),
         resolve(msg`If it keeps failing, remove ${{ host }} from this device and add it again.`),
       ];
     case "server":
@@ -98,7 +98,7 @@ function steps(
             ),
           ]
         : [
-            resolve(msg`Make sure T3 Code is running on ${{ host }}.`),
+            resolve(msg`Make sure L3 Code is running on ${{ host }}.`),
             resolve(msg("Retry. If it keeps failing, copy the diagnostics.")),
           ];
   }
@@ -109,7 +109,7 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
     case "device":
       return resolve(msg("This device"));
     case "server":
-      return resolve(msg`T3 Code on ${{ host }}`);
+      return resolve(msg`L3 Code on ${{ host }}`);
   }
 }
 
@@ -179,7 +179,7 @@ const HOP_MARK = { ok: "ok", failed: "FAILED", unchecked: "not checked" } as con
 /** One plain-text block for bug reports. */
 export function connectionDiagnosisText(hostLabel: string, diagnosis: ConnectionDiagnosis): string {
   return [
-    `T3 Code connection to ${hostLabel}: ${diagnosis.headline}`,
+    `L3 Code connection to ${hostLabel}: ${diagnosis.headline}`,
     "",
     ...diagnosis.hops.map((hop) => `${hop.label}: ${HOP_MARK[hop.result]}`),
     "",

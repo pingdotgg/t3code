@@ -12,7 +12,7 @@ import {
   type RunId,
   type ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -64,7 +64,7 @@ export interface UnpromptedReport {
  */
 export class FeedbackDelivery extends Context.Reference<
   (properties: Readonly<Record<string, unknown>>) => Effect.Effect<boolean>
->("t3/feedback/FeedbackDelivery", { defaultValue: () => () => Effect.succeed(false) }) {}
+>("l3/feedback/FeedbackDelivery", { defaultValue: () => () => Effect.succeed(false) }) {}
 
 export class FeedbackStore extends Context.Service<
   FeedbackStore,
@@ -85,7 +85,7 @@ export class FeedbackStore extends Context.Service<
       input: AgentFeedbackAnswerInput,
     ) => Effect.Effect<void, AgentFeedbackRequestError>;
   }
->()("t3/feedback/FeedbackStore") {}
+>()("l3/feedback/FeedbackStore") {}
 
 const storageError = (cause: unknown) => new FeedbackStorageError({ cause });
 const TraceJson = Schema.NullOr(Schema.fromJsonString(FeedbackTrace));

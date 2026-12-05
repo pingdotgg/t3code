@@ -3,7 +3,7 @@ import {
   ThreadId,
   type DeviceServiceState,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import type { ReactNode } from "react";
 import { page } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";

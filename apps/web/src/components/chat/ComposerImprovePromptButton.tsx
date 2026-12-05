@@ -1,8 +1,8 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@l3tools/contracts";
 import {
   promptImprovementFailureDetail,
   watchPromptImprovement,
-} from "@t3tools/client-runtime/prompt-improvement";
+} from "@l3tools/client-runtime/prompt-improvement";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -37,7 +37,7 @@ export function ComposerImprovePromptButton(props: {
 }) {
   const gt = useGT();
   const activeRun = useRef<ReturnType<typeof watchPromptImprovement> | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the caller keys this by draft, so unmounting also covers showing another draft; a late result must not touch it
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- the caller keys this by draft, so unmounting also covers showing another draft; a late result must not touch it
   useLayoutEffect(
     () => () => {
       activeRun.current?.dispose();

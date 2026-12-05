@@ -1,4 +1,4 @@
-import type { McpServerVariable, ResolvedMcpServer } from "@t3tools/contracts";
+import type { McpServerVariable, ResolvedMcpServer } from "@l3tools/contracts";
 
 // `${NAME}` and `${NAME:-default}` as in Claude Code's .mcp.json, and `${env:NAME}` as in Cursor's.
 const REFERENCE = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;

@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/desktop",
+  "name": "@l3tools/desktop",
   "version": "0.1.13",
   "private": true,
   "type": "module",
@@ -13,12 +13,12 @@
   "dependencies": {
     "@crowecawcaw/xa11y": "0.15.4",
     "@effect/platform-node": "catalog:",
+    "@l3tools/client-runtime": "workspace:*",
+    "@l3tools/contracts": "workspace:*",
+    "@l3tools/shared": "workspace:*",
+    "@l3tools/ssh": "workspace:*",
+    "@l3tools/tailscale": "workspace:*",
     "@napi-rs/keyring": "^1.3.0",
-    "@t3tools/client-runtime": "workspace:*",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/shared": "workspace:*",
-    "@t3tools/ssh": "workspace:*",
-    "@t3tools/tailscale": "workspace:*",
     "dbus-next": "0.10.2",
     "effect": "catalog:",
     "electron": "44.10.1",
@@ -39,5 +39,5 @@
     "tailwindcss": "^4.0.0",
     "vite-plus": "catalog:"
   },
-  "productName": "T3 Code (Beta)"
+  "productName": "L3 Code (Beta)"
 }

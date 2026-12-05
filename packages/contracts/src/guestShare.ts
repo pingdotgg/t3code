@@ -124,7 +124,7 @@ export const GUEST_SHARE_PARAM = "share";
  * One session cookie per share, so a guest keeps every link they joined on a host, and a page
  * for one share never acts with another share's session.
  */
-export const guestSessionCookieName = (shareId: string) => `t3_guest_${shareId}`;
+export const guestSessionCookieName = (shareId: string) => `l3_guest_${shareId}`;
 /** Serves one HTML render in the shared thread: `?share=<share id>&item=<turn item id>`. */
 export const GUEST_RENDER_ROUTE = `${GUEST_ROUTE_PREFIX}/render`;
 /** One item of the shared thread, as an expanded row loads it: `?share=<share id>&item=<id>`. */

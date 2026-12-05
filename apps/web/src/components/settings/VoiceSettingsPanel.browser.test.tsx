@@ -2,12 +2,12 @@ import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
+} from "@l3tools/client-runtime/connection";
 import {
   EnvironmentId,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
@@ -31,7 +31,7 @@ vi.mock(import("../../state/session"), { spy: true });
 
 vi.mock("../../connection/runtime", async () => {
   const [rpc, { Atom }] = await Promise.all([
-    import("@t3tools/client-runtime/rpc"),
+    import("@l3tools/client-runtime/rpc"),
     import("effect/reactivity"),
   ]);
   return {
@@ -531,7 +531,7 @@ it.each([
 it("tells an unchosen destination apart from a saved Off", async () => {
   using cleanup = new DisposableStack();
   cleanup.defer(() => chooseAudioDestination(null));
-  window.localStorage.removeItem("t3code:voice-audio-grant:v1");
+  window.localStorage.removeItem("l3code:voice-audio-grant:v1");
   await using screen = await render(
     <SettingsScopeProvider search={{}} onChange={() => {}}>
       <VoiceSettingsPanel />
@@ -542,7 +542,7 @@ it("tells an unchosen destination apart from a saved Off", async () => {
   await userEvent.click(destination);
   await userEvent.click(screen.getByRole("option", { name: "Off" }));
   await vi.waitFor(() =>
-    expect(window.localStorage.getItem("t3code:voice-audio-grant:v1")).toBe('"off"'),
+    expect(window.localStorage.getItem("l3code:voice-audio-grant:v1")).toBe('"off"'),
   );
   await expect.element(destination).toHaveTextContent("Off");
 });

@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - Stands in for an Electron debugger.
 import { describe, expect, it, vi } from "@effect/vitest";
-import { DesktopBrowserEvent } from "@t3tools/contracts";
+import { DesktopBrowserEvent } from "@l3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -48,7 +48,7 @@ const command = (
     encodeJson({
       type: "cdp",
       ...key,
-      message: encodeJson({ id, method, params: { id }, sessionId: "t3-preview-page" }),
+      message: encodeJson({ id, method, params: { id }, sessionId: "l3-preview-page" }),
     }),
   );
 
@@ -155,7 +155,7 @@ const makeDebuggee = (
 };
 
 /** Commands wait behind a focus emulation change; it settles within a macrotask. */
-// oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
+// oxlint-disable-next-line l3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
 const settle = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
 const takeEvents = (host: DesktopBrowserHost.DesktopBrowserHost["Service"], count: number) =>
@@ -393,7 +393,7 @@ describe("DesktopBrowserHost", () => {
           encodeJson({
             type: "cdp",
             ...key,
-            message: encodeJson({ id, method, sessionId: "t3-preview-page" }),
+            message: encodeJson({ id, method, sessionId: "l3-preview-page" }),
           }),
         );
       yield* command(1, "Page.captureScreenshot");
@@ -808,7 +808,7 @@ describe("DesktopBrowserHost", () => {
       yield* turn(true);
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect(yield* Queue.take(replies)).toBe(1);
-      yield* raw({ id: 2, method: "Runtime.evaluate", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 2, method: "Runtime.evaluate", sessionId: "l3-preview-page-1" });
       yield* settle;
       yield* turn(false);
       yield* TestClock.adjust("1 minute");
@@ -818,7 +818,7 @@ describe("DesktopBrowserHost", () => {
       yield* turn(true);
       yield* raw({ id: 3, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect(yield* Queue.take(replies)).toBe(3);
-      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "t3-preview-page-2" });
+      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "l3-preview-page-2" });
       yield* settle;
       yield* turn(false);
       yield* TestClock.adjust("1 minute");
@@ -838,12 +838,12 @@ describe("DesktopBrowserHost", () => {
 
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect(yield* Queue.take(replies)).toBe(1);
-      yield* raw({ id: 2, method: "Page.captureScreenshot", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 2, method: "Page.captureScreenshot", sessionId: "l3-preview-page-1" });
       yield* settle;
       yield* raw({
         id: 3,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-1" },
+        params: { sessionId: "l3-preview-page-1" },
       });
       expect(yield* Queue.take(replies)).toBe(3);
       expect(painting).toEqual([true]);
@@ -883,13 +883,13 @@ describe("DesktopBrowserHost", () => {
       yield* turn(false);
       yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect(yield* Queue.take(replies)).toBe(2);
-      yield* raw({ id: 3, method: "Page.captureScreenshot", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 3, method: "Page.captureScreenshot", sessionId: "l3-preview-page-1" });
       yield* settle;
       expect(painting).toEqual([true]);
       yield* raw({
         id: 4,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-1" },
+        params: { sessionId: "l3-preview-page-1" },
       });
       expect(yield* Queue.take(replies)).toBe(4);
 
@@ -914,11 +914,11 @@ describe("DesktopBrowserHost", () => {
 
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect(yield* Queue.take(replies)).toBe(1);
-      yield* raw({ id: 2, method: "Page.captureScreenshot", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 2, method: "Page.captureScreenshot", sessionId: "l3-preview-page-1" });
       yield* raw({
         id: 3,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-1" },
+        params: { sessionId: "l3-preview-page-1" },
       });
       expect(yield* Queue.take(replies)).toBe(3);
       debuggee.settleFocus();
@@ -969,7 +969,7 @@ describe("DesktopBrowserHost", () => {
 
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect(yield* Queue.take(replies)).toBe(1);
-      yield* raw({ id: 2, method: "Page.startScreencast", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 2, method: "Page.startScreencast", sessionId: "l3-preview-page-1" });
       expect(yield* Queue.take(replies)).toBe(2);
       yield* settle;
       expect(painting).toEqual([true, false]);
@@ -992,14 +992,14 @@ describe("DesktopBrowserHost", () => {
       );
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect(yield* Queue.take(replies)).toBe(1);
-      yield* raw({ id: 2, method: "Page.startScreencast", sessionId: "t3-preview-page-1" });
-      yield* raw({ id: 3, method: "Input.dispatchMouseEvent", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 2, method: "Page.startScreencast", sessionId: "l3-preview-page-1" });
+      yield* raw({ id: 3, method: "Input.dispatchMouseEvent", sessionId: "l3-preview-page-1" });
       yield* settle;
       debuggee.release();
       yield* raw({
         id: 4,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-1" },
+        params: { sessionId: "l3-preview-page-1" },
       });
       yield* settle;
       yield* TestClock.adjust("1 minute");
@@ -1043,10 +1043,10 @@ describe("DesktopBrowserHost", () => {
       yield* raw({
         id: 2,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-1" },
+        params: { sessionId: "l3-preview-page-1" },
       });
       expect(yield* Queue.take(replies)).toBe(2);
-      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "l3-preview-page-1" });
       yield* settle;
       debuggee.release();
       yield* settle;
@@ -1067,7 +1067,7 @@ describe("DesktopBrowserHost", () => {
       // A viewer's own CDP session, closed while its still of a hidden guest is pending.
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect(yield* Queue.take(replies)).toBe(1);
-      yield* raw({ id: 2, method: "Page.captureScreenshot", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 2, method: "Page.captureScreenshot", sessionId: "l3-preview-page-1" });
       yield* settle;
       yield* TestClock.adjust("1 minute");
       expect(debuggee.focusEmulation).toEqual([true]);
@@ -1075,7 +1075,7 @@ describe("DesktopBrowserHost", () => {
       yield* raw({
         id: 3,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-1" },
+        params: { sessionId: "l3-preview-page-1" },
       });
       yield* TestClock.adjust("1 minute");
       expect(debuggee.focusEmulation).toEqual([true, false]);
@@ -1094,11 +1094,11 @@ describe("DesktopBrowserHost", () => {
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect(yield* Queue.take(replies)).toBe(1);
       yield* command(host, 2, "Page.captureScreenshot");
-      yield* raw({ id: 3, method: "Page.captureScreenshot", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 3, method: "Page.captureScreenshot", sessionId: "l3-preview-page-1" });
       yield* raw({
         id: 4,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-1" },
+        params: { sessionId: "l3-preview-page-1" },
       });
       yield* settle;
       debuggee.release();
@@ -1155,9 +1155,9 @@ describe("DesktopBrowserHost", () => {
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect([yield* Queue.take(replies), yield* Queue.take(replies)]).toEqual([1, 2]);
-      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "t3-preview-page-1" });
-      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "t3-preview-page-2" });
-      yield* raw({ id: 5, method: "Page.stopScreencast", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "l3-preview-page-1" });
+      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "l3-preview-page-2" });
+      yield* raw({ id: 5, method: "Page.stopScreencast", sessionId: "l3-preview-page-1" });
       yield* settle;
       debuggee.release();
       yield* settle;
@@ -1167,7 +1167,7 @@ describe("DesktopBrowserHost", () => {
       yield* raw({
         id: 6,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-2" },
+        params: { sessionId: "l3-preview-page-2" },
       });
       yield* TestClock.adjust("1 minute");
       expect(debuggee.focusEmulation).toEqual([true, false]);
@@ -1188,7 +1188,7 @@ describe("DesktopBrowserHost", () => {
               id,
               method: "Input.dispatchMouseEvent",
               params: { id, type: "mouseMoved", x: 5, y: 5 },
-              sessionId: "t3-preview-page",
+              sessionId: "l3-preview-page",
             }),
           }),
         );
@@ -1312,7 +1312,7 @@ describe("DesktopBrowserHost", () => {
               id,
               method: "Input.dispatchMouseEvent",
               params: { id, type, x: 5, y: 5 },
-              sessionId: "t3-preview-page",
+              sessionId: "l3-preview-page",
             }),
           }),
         );
@@ -1419,9 +1419,9 @@ describe("DesktopBrowserHost", () => {
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect([yield* Queue.take(replies), yield* Queue.take(replies)]).toEqual([1, 2]);
-      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "t3-preview-page-1" });
-      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "t3-preview-page-2" });
-      yield* raw({ id: 5, method: "Page.stopScreencast", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "l3-preview-page-1" });
+      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "l3-preview-page-2" });
+      yield* raw({ id: 5, method: "Page.stopScreencast", sessionId: "l3-preview-page-1" });
       yield* settle;
       debuggee.release();
       yield* settle;
@@ -1430,7 +1430,7 @@ describe("DesktopBrowserHost", () => {
       yield* raw({
         id: 6,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-2" },
+        params: { sessionId: "l3-preview-page-2" },
       });
       yield* settle;
       expect(painting).toEqual([true, false]);
@@ -1455,20 +1455,20 @@ describe("DesktopBrowserHost", () => {
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect([yield* Queue.take(replies), yield* Queue.take(replies)]).toEqual([1, 2]);
-      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "t3-preview-page-1" });
-      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "t3-preview-page-2" });
+      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "l3-preview-page-1" });
+      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "l3-preview-page-2" });
       yield* settle;
       debuggee.release();
-      yield* raw({ id: 5, method: "Page.stopScreencast", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 5, method: "Page.stopScreencast", sessionId: "l3-preview-page-1" });
       yield* settle;
       expect(nativeStops(), "stopped the screencast another session still streams").toBe(0);
       debuggee.emit("Page.screencastFrame", { data: "frame", sessionId: 1 });
       yield* settle;
       expect(frames, "sent a stopped or idle session the screencast's frames").toEqual([
-        "t3-preview-page-2",
+        "l3-preview-page-2",
       ]);
 
-      yield* raw({ id: 6, method: "Page.stopScreencast", sessionId: "t3-preview-page-2" });
+      yield* raw({ id: 6, method: "Page.stopScreencast", sessionId: "l3-preview-page-2" });
       yield* settle;
       expect(nativeStops()).toBe(1);
     }),
@@ -1492,13 +1492,13 @@ describe("DesktopBrowserHost", () => {
         id: 2,
         method: "Page.startScreencast",
         params: { id: 2 },
-        sessionId: "t3-preview-page-1",
+        sessionId: "l3-preview-page-1",
       });
       yield* raw({
         id: 3,
         method: "Page.startScreencast",
         params: { id: 3 },
-        sessionId: "t3-preview-page-1",
+        sessionId: "l3-preview-page-1",
       });
       yield* settle;
       debuggee.refuse(2);
@@ -1508,7 +1508,7 @@ describe("DesktopBrowserHost", () => {
       expect(debuggee.methods).not.toContain("Page.stopScreencast");
       debuggee.emit("Page.screencastFrame", { data: "frame", sessionId: 1 });
       yield* settle;
-      expect(frames).toContain("t3-preview-page-1");
+      expect(frames).toContain("l3-preview-page-1");
 
       // A refused replacement leaves the session's running stream, shared with another session.
       yield* raw({ id: 4, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
@@ -1517,13 +1517,13 @@ describe("DesktopBrowserHost", () => {
         id: 5,
         method: "Page.startScreencast",
         params: { id: 5 },
-        sessionId: "t3-preview-page-2",
+        sessionId: "l3-preview-page-2",
       });
       yield* raw({
         id: 6,
         method: "Page.startScreencast",
         params: { id: 6 },
-        sessionId: "t3-preview-page-1",
+        sessionId: "l3-preview-page-1",
       });
       yield* settle;
       debuggee.refuse(6);
@@ -1533,14 +1533,14 @@ describe("DesktopBrowserHost", () => {
         id: 7,
         method: "Page.screencastFrameAck",
         params: { sessionId: 1 },
-        sessionId: "t3-preview-page-1",
+        sessionId: "l3-preview-page-1",
       });
       expect(yield* Queue.take(replies)).toBe(7);
       yield* settle;
       frames.length = 0;
       debuggee.emit("Page.screencastFrame", { data: "frame", sessionId: 2 });
       yield* settle;
-      expect(frames).toEqual(["t3-preview-page-1", "t3-preview-page-2"]);
+      expect(frames).toEqual(["l3-preview-page-1", "l3-preview-page-2"]);
     }),
   );
 
@@ -1558,22 +1558,22 @@ describe("DesktopBrowserHost", () => {
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect([yield* Queue.take(replies), yield* Queue.take(replies)]).toEqual([1, 2]);
-      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "t3-preview-page-1" });
-      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "t3-preview-page-2" });
+      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "l3-preview-page-1" });
+      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "l3-preview-page-2" });
       yield* settle;
       debuggee.release();
       // Streamers go without stopping, such as viewers that closed.
       yield* raw({
         id: 5,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-1" },
+        params: { sessionId: "l3-preview-page-1" },
       });
       yield* settle;
       expect(nativeStops(), "stopped the screencast another session still streams").toBe(0);
       yield* raw({
         id: 6,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-2" },
+        params: { sessionId: "l3-preview-page-2" },
       });
       const answered = [];
       for (let reply = 0; reply < 4; reply++) answered.push(yield* Queue.take(replies));
@@ -1595,11 +1595,11 @@ describe("DesktopBrowserHost", () => {
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect(yield* Queue.take(replies)).toBe(1);
       // The start waits on focus emulation while the viewer closes.
-      yield* raw({ id: 2, method: "Page.startScreencast", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 2, method: "Page.startScreencast", sessionId: "l3-preview-page-1" });
       yield* raw({
         id: 3,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-1" },
+        params: { sessionId: "l3-preview-page-1" },
       });
       expect(yield* Queue.take(replies)).toBe(3);
       debuggee.settleFocus();
@@ -1805,14 +1805,14 @@ describe("DesktopBrowserHost", () => {
       const raw = (message: Record<string, unknown>) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
       const viewer = (id: number, method: string, type: string) =>
-        raw({ id, method, params: { type }, sessionId: "t3-preview-page-1" });
+        raw({ id, method, params: { type }, sessionId: "l3-preview-page-1" });
       const led = () => host.agentLedPage(debuggee.tab.webContents);
 
       yield* command(host, 1, "DOM.getDocument");
       expect(led()).toBe(false);
       yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect(yield* Queue.take(replies)).toBe(2);
-      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "l3-preview-page-1" });
 
       for (const [method, type] of [
         ["Input.dispatchKeyEvent", "rawKeyDown"],
@@ -1861,7 +1861,7 @@ describe("DesktopBrowserHost", () => {
         id: 10,
         method: "Input.dispatchKeyEvent",
         params: { id: 10, type: "rawKeyDown" },
-        sessionId: "t3-preview-page-1",
+        sessionId: "l3-preview-page-1",
       });
       yield* command(host, 11, "Input.insertText");
       yield* command(host, 12, "Input.dispatchKeyEvent");
@@ -1961,7 +1961,7 @@ describe("DesktopBrowserHost", () => {
             id: 2,
             method: "Target.setAutoAttach",
             params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
-            sessionId: "t3-preview-page",
+            sessionId: "l3-preview-page",
           }),
         }),
       );

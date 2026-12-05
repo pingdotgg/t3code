@@ -38,7 +38,7 @@ Item {
         next.call();
     }
 
-    // A cached, bounded PNG is shared by each output. Nothing repaints while waiting for T3.
+    // A cached, bounded PNG is shared by each output. Nothing repaints while waiting for L3.
     Image {
         id: snapshot
         visible: false
@@ -134,8 +134,8 @@ Item {
     DBusCall {
         id: next
         service: root.bus
-        path: "/com/t3tools/KdeCapture/Feedback"
-        dbusInterface: "com.t3tools.KdeCapture.Feedback"
+        path: "/com/l3tools/KdeCapture/Feedback"
+        dbusInterface: "com.l3tools.KdeCapture.Feedback"
         method: "Next"
         onFailed: root.finish()
         onFinished: (values) => {
@@ -161,8 +161,8 @@ Item {
     DBusCall {
         id: ready
         service: root.bus
-        path: "/com/t3tools/KdeCapture/Feedback"
-        dbusInterface: "com.t3tools.KdeCapture.Feedback"
+        path: "/com/l3tools/KdeCapture/Feedback"
+        dbusInterface: "com.l3tools.KdeCapture.Feedback"
         method: "Event"
         arguments: [JSON.stringify({event: "ready", animate: root.options.animate})]
         onFailed: root.finish()
@@ -170,8 +170,8 @@ Item {
     DBusCall {
         id: landed
         service: root.bus
-        path: "/com/t3tools/KdeCapture/Feedback"
-        dbusInterface: "com.t3tools.KdeCapture.Feedback"
+        path: "/com/l3tools/KdeCapture/Feedback"
+        dbusInterface: "com.l3tools.KdeCapture.Feedback"
         method: "Event"
         arguments: ['{"event":"landed"}']
         onFailed: root.finish()
@@ -179,8 +179,8 @@ Item {
     DBusCall {
         id: done
         service: root.bus
-        path: "/com/t3tools/KdeCapture/Feedback"
-        dbusInterface: "com.t3tools.KdeCapture.Feedback"
+        path: "/com/l3tools/KdeCapture/Feedback"
+        dbusInterface: "com.l3tools.KdeCapture.Feedback"
         method: "Event"
         arguments: ['{"event":"done"}']
         onFinished: unload.call()

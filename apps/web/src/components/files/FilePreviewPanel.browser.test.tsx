@@ -5,7 +5,7 @@ import {
   type ClientSettings,
   ProjectReadFileError,
   type ProjectReadFileResult,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import JSZip from "jszip";
 import { StrictMode, type ReactNode } from "react";
@@ -31,14 +31,14 @@ const state = vi.hoisted(() => ({
   assetUrlForRevision: null as
     | ((revision: string | null | undefined) => import("~/assets/assetUrls").AssetUrlState)
     | null,
-  assetResources: [] as Array<import("@t3tools/contracts").AssetResource>,
+  assetResources: [] as Array<import("@l3tools/contracts").AssetResource>,
   mintUrl: vi.fn<() => Promise<string | null>>(),
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
 }));
 
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
+vi.mock(import("@l3tools/client-runtime/state/runtime"), async (original) => ({
   ...(await original()),
   runAtomCommand: ((_registry: unknown, _command: unknown, request: unknown) =>
     state.writeFile(request)) as never,
@@ -83,7 +83,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   useAssetUrlRefresh: () => state.mintUrl,
   useAssetUrlState: (
     _environmentId: unknown,
-    resource: import("@t3tools/contracts").AssetResource | null,
+    resource: import("@l3tools/contracts").AssetResource | null,
     revision?: string | null,
   ) => {
     if (resource) state.assetResources.push(resource);
@@ -209,12 +209,12 @@ import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { PreviewPositionKey } from "./previewPosition";
 import VirtualTablePreview from "./VirtualTablePreview";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { splitMarkdown } from "@l3tools/shared/markdownChunks";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 function setup() {
-  const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown"];
+  const keys = ["l3code.fileExplorerOpen", "l3code.renderMarkdown"];
   const previous = keys.map((key) => localStorage.getItem(key));
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
@@ -353,7 +353,7 @@ describe("source file focus", () => {
 
   it("focuses the editor when a file row is clicked or activated with Enter", async () => {
     using _settings = setup();
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    localStorage.setItem("l3code.fileExplorerOpen", "true");
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);
@@ -687,7 +687,7 @@ describe("source file scroll", () => {
       expectedIncludedLine,
     }) => {
       using _settings = setup();
-      localStorage.setItem("t3code.renderMarkdown", "false");
+      localStorage.setItem("l3code.renderMarkdown", "false");
       const style = document.createElement("style");
       style.textContent = appCss;
       document.head.append(style);
@@ -1002,7 +1002,7 @@ describe("workspace browser preview refresh", () => {
   ])("$label", async ({ relativePath, workspaceMutationId, withFileRevision }) => {
     using _settings = setup();
     using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    localStorage.setItem("l3code.fileExplorerOpen", "true");
     const isPdf = relativePath.endsWith(".pdf");
     const mediaType = isPdf ? "application/pdf" : "text/html";
     const v1Url = `data:${mediaType},v1`;
@@ -1057,7 +1057,7 @@ describe("workspace large file preview refresh", () => {
     },
   ])("$label", async ({ workspaceMutationId, withFileRevision, assetPath }) => {
     using _settings = setup();
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    localStorage.setItem("l3code.fileExplorerOpen", "true");
     state.file = {
       relativePath: "large.md",
       contents: "Initial preview.\n",
@@ -1153,14 +1153,14 @@ describe("binary file previews", () => {
   it("switches an HTML page that is not UTF-8 to source with its one source toggle", async () => {
     using _settings = setup();
     using _style = withAppCss();
-    const previous = localStorage.getItem("t3code.renderBrowserFile");
+    const previous = localStorage.getItem("l3code.renderBrowserFile");
     using _rendered = {
       [Symbol.dispose]: () =>
         previous === null
-          ? localStorage.removeItem("t3code.renderBrowserFile")
-          : localStorage.setItem("t3code.renderBrowserFile", previous),
+          ? localStorage.removeItem("l3code.renderBrowserFile")
+          : localStorage.setItem("l3code.renderBrowserFile", previous),
     };
-    localStorage.removeItem("t3code.renderBrowserFile");
+    localStorage.removeItem("l3code.renderBrowserFile");
     // "张三" in GBK, which the server cannot read as text.
     const html = new Blob(
       [
@@ -1232,7 +1232,7 @@ describe("workspace image previews", () => {
 describe("workspace image preview refresh", () => {
   it("reloads an open image when workspace files refresh", async () => {
     using _settings = setup();
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    localStorage.setItem("l3code.fileExplorerOpen", "true");
     state.file = null;
     const seenRevisions: Array<string | null | undefined> = [];
     state.assetUrlForRevision = (revision) => {
@@ -1641,7 +1641,7 @@ describe("rendered Markdown relative images", () => {
 describe("rendered Markdown image refresh", () => {
   it("re-mints embedded workspace images when workspace files refresh", async () => {
     using _settings = setup();
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    localStorage.setItem("l3code.fileExplorerOpen", "true");
     const seenRevisions: Array<string | null | undefined> = [];
     state.assetUrlForRevision = (revision) => {
       seenRevisions.push(revision);
@@ -1667,7 +1667,7 @@ describe("rendered Markdown image refresh", () => {
 describe("large rendered Markdown image refresh", () => {
   it("re-mints embedded workspace images when workspace files refresh", async () => {
     using _settings = setup();
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    localStorage.setItem("l3code.fileExplorerOpen", "true");
     const imageRevisions: Array<string | null | undefined> = [];
     state.assetUrlForRevision = (revision) => {
       if (!JSON.stringify(state.assetResources.at(-1)).includes("diagram.png")) {

@@ -6,7 +6,7 @@ describe("projectCloneDisplayName", () => {
     projectCloneDisplayName({ repository: null, destinationPath });
 
   it("keeps literal backslashes in POSIX destination names", () => {
-    expect(name("/tmp/t3-clone/team\\repo")).toBe("team\\repo");
+    expect(name("/tmp/l3-clone/team\\repo")).toBe("team\\repo");
   });
 
   it("splits Windows drive and UNC paths on either separator", () => {

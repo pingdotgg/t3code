@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./l3.ts";
 
 const rows = Array.from({ length: 6500 }, (_, index) => `Event ${index + 1} ${"x".repeat(180)}`);
 const csv = `Event,Status\n${rows.map((row) => `${row},complete`).join("\n")}`;
@@ -11,10 +11,10 @@ const log = `Event 1\n${"x\n".repeat(1_200_000)}Last event`;
 test(
   "Streamed previews copy the full file, including when the browser rejects an async write",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("logs", { "events.csv": csv, "events.log": log });
-    const thread = await t3.thread({ project, title: "Review events", messages: ["Start"] });
-    await t3.open(thread);
+  async ({ l3, app, browser, screen }) => {
+    const project = await l3.project("logs", { "events.csv": csv, "events.log": log });
+    const thread = await l3.thread({ project, title: "Review events", messages: ["Start"] });
+    await l3.open(thread);
     await screen.getByRole("textbox", "Message Review events").waitFor();
 
     await browser.evaluate(() => {

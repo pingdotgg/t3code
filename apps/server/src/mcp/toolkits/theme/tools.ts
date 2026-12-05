@@ -3,7 +3,7 @@ import {
   EnvironmentThemeFile,
   EnvironmentThemeId,
   OrchestratorMcpFailure,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 import * as EnvironmentTheme from "../../../environmentTheme.ts";
@@ -24,10 +24,10 @@ const shared = {
   ],
 };
 
-const ThemeReadTool = Tool.make("t3_theme_read", {
+const ThemeReadTool = Tool.make("l3_theme_read", {
   ...shared,
   description:
-    "Read T3 Code's own themes and the guide to restyle it: color roles and CSS selectors. Call before `t3_theme_set`.",
+    "Read L3 Code's own themes and the guide to restyle it: color roles and CSS selectors. Call before `l3_theme_set`.",
   parameters: Schema.Struct({
     themeId: Schema.optionalKey(
       EnvironmentThemeId.annotate({ description: "Also return this published theme's file." }),
@@ -52,10 +52,10 @@ const ThemeReadTool = Tool.make("t3_theme_read", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
-const ThemeSetTool = Tool.make("t3_theme_set", {
+const ThemeSetTool = Tool.make("l3_theme_set", {
   ...shared,
   description:
-    "Restyle T3 Code itself, only when the user asks. With `theme`, publish it as `themeId` (same id updates it) and switch this server's web app and this machine's desktop app to it, not remote desktop apps. Without `theme`, switch to a built-in or published `themeId`. `appearance` sets light, dark, or system mode. Live full-access or default caller thread only.",
+    "Restyle L3 Code itself, only when the user asks. With `theme`, publish it as `themeId` (same id updates it) and switch this server's web app and this machine's desktop app to it, not remote desktop apps. Without `theme`, switch to a built-in or published `themeId`. `appearance` sets light, dark, or system mode. Live full-access or default caller thread only.",
   parameters: Schema.Struct({
     themeId: Schema.optionalKey(EnvironmentThemeId),
     theme: Schema.optionalKey(EnvironmentThemeFile),

@@ -199,7 +199,7 @@ export function useSwipeableScrollGate(options?: {
     },
     [clearSettle, settleScroll],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the scroll settle timer and active scroll gate on unmount
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- clears the scroll settle timer and active scroll gate on unmount
   useEffect(
     () => () => {
       clearSettle();
@@ -356,7 +356,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     [finishDismiss],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the row's Reanimated animations and settles a pending dismissal on unmount
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- cancels the row's Reanimated animations and settles a pending dismissal on unmount
   useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -370,7 +370,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   }, [actionOpacity, collapse, fallbackTranslation, finishDismiss]);
 
   // Reset recycled rows in place so their child views stay mounted.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets the swipeable and its shared values when the list recycles this row for new content
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- resets the swipeable and its shared values when the list recycles this row for new content
   useLayoutEffect(() => {
     if (contentRef.current === content) return;
     contentRef.current = content;
@@ -378,7 +378,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     restoreRow();
   }, [content, finishDismiss, restoreRow]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the open swipeable and resets its shared values when the row goes dormant
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- closes the open swipeable and resets its shared values when the row goes dormant
   useLayoutEffect(() => {
     if (props.dormant && actionsFor !== null && dismissalRef.current === null) {
       restoreRow();
@@ -423,7 +423,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       rowWidth,
     ],
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this row's animated dismissal in the module-level thread dismissal registry
+  // oxlint-disable-next-line l3code/no-unreasoned-state-sync -- registers this row's animated dismissal in the module-level thread dismissal registry
   useLayoutEffect(
     () =>
       props.dormant
@@ -821,7 +821,7 @@ function SwipeActionButton(props: {
         ]}
       >
         <Text
-          className="text-3xs font-t3-medium text-foreground-muted"
+          className="text-3xs font-l3-medium text-foreground-muted"
           maxFontSizeMultiplier={ACTION_LABEL_MAX_FONT_SCALE}
           numberOfLines={1}
           style={labelTextStyle}

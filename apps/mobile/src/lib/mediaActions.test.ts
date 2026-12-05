@@ -3,7 +3,7 @@ import {
   EnvironmentId,
   ThreadId,
   type AuthSessionState,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -244,5 +244,5 @@ it("saves a video to the library instead of only offering the share sheet", asyn
   await disposed.promise;
 
   expect(state.saveImage).toHaveBeenCalledWith("file:///cache/clip.mp4", "video/mp4", "clip.mp4");
-  expect(state.toast).toHaveBeenCalledWith("Saved to Movies/T3 Code", 0);
+  expect(state.toast).toHaveBeenCalledWith("Saved to Movies/L3 Code", 0);
 });

@@ -10,7 +10,7 @@ import type {
   McpServerVariable,
   ProjectSettingsOverrides,
   ServerSettings,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 
 /** Where a server lives: the environment, or one project's overrides. */
 type McpServerOwner = { readonly kind: "environment" } | { readonly kind: "project"; id: string };

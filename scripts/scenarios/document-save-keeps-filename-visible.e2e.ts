@@ -2,12 +2,12 @@
 import { expect } from "e2e";
 import JSZip from "jszip";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./l3.ts";
 
 test(
   "Save appearing in the document toolbar keeps the filename visible",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ l3, app, browser, screen }) => {
     const filename = "december-backup.zip";
     const path =
       "finance-and-operations/quarterly-reports/approved-for-publication/archived-deliverables/" +
@@ -15,8 +15,8 @@ test(
     const archive = await new JSZip()
       .file("notes.txt", "Backup notes")
       .generateAsync({ type: "uint8array" });
-    await t3.project("demo", { [path]: archive });
-    await t3.open();
+    await l3.project("demo", { [path]: archive });
+    await l3.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
 
     await browser.keyboard.press("Control+p");

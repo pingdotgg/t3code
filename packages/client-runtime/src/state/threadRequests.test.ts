@@ -11,7 +11,7 @@ import {
   RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@l3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
@@ -170,7 +170,7 @@ describe("a push hooks approval", () => {
       ],
     }).approvals[0]!;
 
-  it("carries what T3 Code names and no app, and another server's request its app", () => {
+  it("carries what L3 Code names and no app, and another server's request its app", () => {
     const own = pending({ pushHooks });
     expect(own.pushHooks).toEqual(pushHooks);
     expect(own).not.toHaveProperty("appName");

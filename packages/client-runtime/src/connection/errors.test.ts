@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
+import { EnvironmentAuthInvalidError } from "@l3tools/contracts";
 
 import { mapRemoteEnvironmentError } from "./errors.ts";
 

@@ -3,32 +3,32 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { L3_HOME } from "../e2e.config.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./l3.ts";
 
 test(
   "Workflow panels restore focus to the control that can reopen them",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo");
+  async ({ l3, app, browser, screen }) => {
+    await l3.project("demo");
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const directory = path.join(T3_HOME, "workflows");
+        const directory = path.join(L3_HOME, "workflows");
         yield* fs.makeDirectory(directory, { recursive: true });
         yield* fs.writeFileString(
           path.join(directory, "keyboard-report.ts"),
-          `export default T3.workflow("keyboard-report", { version: 1, payload: Schema.Struct({}) },
-          Effect.fn(function* () { yield* T3.subject("https://example.com/report"); yield* T3.title("Nightly report"); }));`,
+          `export default L3.workflow("keyboard-report", { version: 1, payload: Schema.Struct({}) },
+          Effect.fn(function* () { yield* L3.subject("https://example.com/report"); yield* L3.title("Nightly report"); }));`,
         );
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(L3_HOME, app.baseUrl ?? "");
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
-        yield* makeState(T3_HOME).cli(["workflow", "start", "keyboard-report", "--key", "one"]);
+        yield* makeState(L3_HOME).cli(["workflow", "start", "keyboard-report", "--key", "one"]);
       }).pipe(Effect.scoped),
     );
 
-    await t3.open("/workflows");
+    await l3.open("/workflows");
     const tab = screen.getByRole("button", "Nightly report", { exact: true });
     await tab.waitFor();
     const toggle = screen.getByRole("button", "Toggle right panel");

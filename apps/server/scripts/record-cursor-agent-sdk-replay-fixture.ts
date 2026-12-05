@@ -11,13 +11,13 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { Command, Flag } from "effect/cli";
-import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
+import * as CursorSdk from "@l3tools/provider-cursor/server/CursorSdk";
 
 import {
   recordCursorAgentSdkReplayTranscript,
   type CursorAgentSdkReplayTranscript,
 } from "../src/orchestration-v2/Adapters/CursorAdapterV2.testkit.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { checkpointWorkspace } from "@l3tools/provider-testing/replayWorkspace";
 import {
   CURSOR_MODEL_SELECTION,
   MESSAGE_STEERING_INITIAL_PROMPT,
@@ -146,10 +146,10 @@ const recordScenario = Effect.fn("recordScenario")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const apiKey = yield* Config.Redacted("CURSOR_API_KEY");
-  const model = yield* Config.NonEmptyString("T3_CURSOR_REPLAY_MODEL").pipe(
+  const model = yield* Config.NonEmptyString("L3_CURSOR_REPLAY_MODEL").pipe(
     Config.withDefault(CURSOR_MODEL_SELECTION.model),
   );
-  const configuredCwd = yield* Config.NonEmptyString("T3_CURSOR_REPLAY_CWD").pipe(Config.option);
+  const configuredCwd = yield* Config.NonEmptyString("L3_CURSOR_REPLAY_CWD").pipe(Config.option);
   const recording = RECORDINGS[scenario];
 
   const owned = Option.isNone(configuredCwd);
@@ -203,8 +203,8 @@ const recordCursorReplayCommand = Command.make(
   "record-cursor-agent-sdk-replay-fixture",
   {
     scenario: Flag.Literals("scenario", RECORDING_NAMES).pipe(
-      Flag.withDescription("Scenario to record (or T3_CURSOR_REPLAY_SCENARIO)."),
-      Flag.withFallbackConfig(Config.Literals(RECORDING_NAMES, "T3_CURSOR_REPLAY_SCENARIO")),
+      Flag.withDescription("Scenario to record (or L3_CURSOR_REPLAY_SCENARIO)."),
+      Flag.withFallbackConfig(Config.Literals(RECORDING_NAMES, "L3_CURSOR_REPLAY_SCENARIO")),
     ),
     out: Flag.String("out").pipe(
       Flag.optional,
@@ -214,7 +214,7 @@ const recordCursorReplayCommand = Command.make(
   ({ scenario, out }) => recordScenario(scenario, Option.getOrUndefined(out)),
 ).pipe(
   Command.withDescription(
-    "Record a Cursor Agent SDK replay fixture live. Reads CURSOR_API_KEY, plus optional T3_CURSOR_REPLAY_MODEL and T3_CURSOR_REPLAY_CWD.",
+    "Record a Cursor Agent SDK replay fixture live. Reads CURSOR_API_KEY, plus optional L3_CURSOR_REPLAY_MODEL and L3_CURSOR_REPLAY_CWD.",
   ),
 );
 

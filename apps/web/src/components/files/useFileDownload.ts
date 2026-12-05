@@ -1,6 +1,6 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
+import { thrownErrorMessage } from "@l3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@l3tools/client-runtime/state/runtime";
+import { AuthFilesystemReadScope, type EnvironmentId } from "@l3tools/contracts";
 import { useGT } from "gt-react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
