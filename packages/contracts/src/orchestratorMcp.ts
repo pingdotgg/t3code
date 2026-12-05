@@ -732,6 +732,8 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
   continuationPrompt: Schema.optional(OrchestratorMcpPrompt),
+  /** Auto machine selection placed the thread where it came from, so it stays Auto-placed here. */
+  autoPlaced: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImportInput.Type;
 

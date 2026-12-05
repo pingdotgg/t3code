@@ -17552,7 +17552,7 @@
   "cba32673d613be50": "Désactivé",
   "7cbf6648fc51999c": "Répartir automatiquement la charge",
   "0437f14dc850d81d": ["Préférence de charge de ", ["environment"]],
-  "a49a651079f9664d": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine.",
+  "a0c7af8a419328b4": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine. Désactiver une machine la rend manuelle uniquement et déplace vers une autre machine les fils qu'Auto y a démarrés ; les fils que vous y avez démarrés vous-même restent.",
   "eee9cceb562f819c": "Impossible de modifier ce paramètre.",
   "d05c902c7595fac6": "Exécute des agents sur cet ordinateur. Désactivez l’option pour utiliser T3 Code uniquement avec des environnements distants.",
   "6dae9abc78e31699": "Désactivé. Les agents ne s’exécutent que dans des environnements distants.",
@@ -22856,5 +22856,56 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "d78f8a5899b5fa86": ["Déplacement de ", ["thread"], " vers ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " reste sur ", ["machine"]],
+  "867c76cfbe1c4f99": "Aucune autre machine disponible pour Auto ne peut le reprendre.",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil est en cours de déplacement vers une autre machine."],
+        "other": [["count"], " fils sont en cours de déplacement vers d'autres machines."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil sera déplacé à la fin de son tour."],
+        "other": [["count"], " fils seront déplacés à la fin de leurs tours."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " fil reste : aucune autre machine disponible pour Auto ne peut le reprendre."
+        ],
+        "other": [
+          ["count"],
+          " fils restent : aucune autre machine disponible pour Auto ne peut les reprendre."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil n'a pas pu être déplacé."],
+        "other": [["count"], " fils n'ont pas pu être déplacés."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Déplacement des fils Auto hors de ", ["machine"]],
+  "434efb7f70521f75": ["Utiliser ", ["environment"], " pour le choix automatique de la machine"]
 }

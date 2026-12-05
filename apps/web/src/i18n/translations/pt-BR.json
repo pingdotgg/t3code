@@ -17499,7 +17499,7 @@
   "cba32673d613be50": "Desativado",
   "7cbf6648fc51999c": "Balancear carga automaticamente",
   "0437f14dc850d81d": ["Preferência de carga de ", ["environment"]],
-  "a49a651079f9664d": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina.",
+  "a0c7af8a419328b4": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina. Desligar uma máquina a deixa apenas manual e move para outra máquina as threads que o Automático iniciou nela; as threads que você mesmo iniciou nela continuam lá.",
   "eee9cceb562f819c": "Não foi possível alterar esta configuração.",
   "d05c902c7595fac6": "Executa agentes neste computador. Desative para usar o T3 Code só com ambientes remotos.",
   "6dae9abc78e31699": "Desativado. Os agentes só rodam em ambientes remotos.",
@@ -22761,5 +22761,56 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "d78f8a5899b5fa86": ["Movendo ", ["thread"], " para ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " continua em ", ["machine"]],
+  "867c76cfbe1c4f99": "Nenhuma outra máquina disponível para o Automático pode recebê-la.",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread está sendo movida para outra máquina."],
+        "other": [["count"], " threads estão sendo movidas para outras máquinas."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread será movida quando o turno terminar."],
+        "other": [["count"], " threads serão movidas quando os turnos terminarem."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread continua: nenhuma outra máquina disponível para o Automático pode recebê-la."
+        ],
+        "other": [
+          ["count"],
+          " threads continuam: nenhuma outra máquina disponível para o Automático pode recebê-las."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread não pôde ser movida."],
+        "other": [["count"], " threads não puderam ser movidas."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Movendo threads automáticas de ", ["machine"]],
+  "434efb7f70521f75": ["Usar ", ["environment"], " na seleção automática de máquina"]
 }

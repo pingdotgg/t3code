@@ -17539,7 +17539,7 @@
   "cba32673d613be50": "Aus",
   "7cbf6648fc51999c": "Last automatisch verteilen",
   "0437f14dc850d81d": ["Lastpräferenz für ", ["environment"]],
-  "a49a651079f9664d": "Neue Threads in gemeinsamen Projekten starten auf dem Rechner mit der meisten freien CPU und dem meisten freien Speicher, gewichtet nach der Präferenz jedes Rechners.",
+  "a0c7af8a419328b4": "Neue Threads in gemeinsamen Projekten starten auf dem Rechner mit der meisten freien CPU und dem meisten freien Speicher, gewichtet nach der Präferenz jedes Rechners. Schaltest du einen Rechner aus, ist er nur noch manuell wählbar, und die Threads, die Auto dort gestartet hat, ziehen auf einen anderen Rechner um; Threads, die du selbst dort gestartet hast, bleiben.",
   "eee9cceb562f819c": "Diese Einstellung konnte nicht geändert werden.",
   "d05c902c7595fac6": "Agenten auf diesem Computer ausführen. Ausschalten, um T3 Code nur mit Remote-Umgebungen zu nutzen.",
   "6dae9abc78e31699": "Ausgeschaltet. Agenten laufen nur in Remote-Umgebungen.",
@@ -22813,5 +22813,50 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "d78f8a5899b5fa86": ["Verschiebe ", ["thread"], " nach ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " bleibt auf ", ["machine"]],
+  "867c76cfbe1c4f99": "Kein anderer Rechner für Auto kann ihn übernehmen.",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread wird auf einen anderen Rechner verschoben."],
+        "other": [["count"], " Threads werden auf andere Rechner verschoben."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread wird verschoben, sobald sein Turn endet."],
+        "other": [["count"], " Threads werden verschoben, sobald ihre Turns enden."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread bleibt: Kein anderer Rechner für Auto kann ihn übernehmen."],
+        "other": [["count"], " Threads bleiben: Kein anderer Rechner für Auto kann sie übernehmen."]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht verschoben werden."],
+        "other": [["count"], " Threads konnten nicht verschoben werden."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Verschiebe Auto-Threads von ", ["machine"]],
+  "434efb7f70521f75": [["environment"], " für die automatische Rechnerauswahl verwenden"]
 }

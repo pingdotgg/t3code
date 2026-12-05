@@ -17370,7 +17370,7 @@
   "cba32673d613be50": "Av",
   "7cbf6648fc51999c": "Balansera belastningen automatiskt",
   "0437f14dc850d81d": ["Belastningsinställning för ", ["environment"]],
-  "a49a651079f9664d": "Nya trådar i delade projekt startar på den dator som har mest ledig CPU och minne, viktat efter varje dators inställning.",
+  "a0c7af8a419328b4": "Nya trådar i delade projekt startar på den dator som har mest ledig CPU och minne, viktat efter varje dators inställning. Om du stänger av en dator kan den bara väljas manuellt, och trådarna som Auto startade där flyttas till en annan dator; trådar som du själv startade där stannar.",
   "eee9cceb562f819c": "Det gick inte att ändra inställningen.",
   "d05c902c7595fac6": "Kör agenter på den här datorn. Stäng av för att bara använda T3 Code med fjärrmiljöer.",
   "6dae9abc78e31699": "Avstängd. Agenter körs bara i fjärrmiljöer.",
@@ -22598,5 +22598,56 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "d78f8a5899b5fa86": ["Flyttar ", ["thread"], " till ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " stannar på ", ["machine"]],
+  "867c76cfbe1c4f99": "Ingen annan dator som är tillgänglig för Auto kan ta över den.",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd flyttas till en annan dator."],
+        "other": [["count"], " trådar flyttas till andra datorer."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd flyttas när dess tur är klar."],
+        "other": [["count"], " trådar flyttas när deras turer är klara."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tråd stannar: ingen annan dator som är tillgänglig för Auto kan ta över den."
+        ],
+        "other": [
+          ["count"],
+          " trådar stannar: ingen annan dator som är tillgänglig för Auto kan ta över dem."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd kunde inte flyttas."],
+        "other": [["count"], " trådar kunde inte flyttas."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Flyttar Auto-trådar från ", ["machine"]],
+  "434efb7f70521f75": ["Använd ", ["environment"], " för automatiskt val av dator"]
 }
