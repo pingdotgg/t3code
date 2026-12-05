@@ -606,6 +606,74 @@ it.effect("backs off only baseline retries after repeated workspace capture time
   }),
 );
 
+// A project can hold dozens of repositories with work in progress that a turn never touches.
+it.effect("copies the baseline of a repository whose uncommitted work a turn left alone", () =>
+  Effect.gen(function* () {
+    const repository: OrchestrationV2CheckpointScope = {
+      id: CheckpointScopeId.make("checkpoint-scope:untouched"),
+      threadId: ThreadId.make("thread:untouched"),
+      runId: RunId.make("run:untouched:1"),
+      nodeId: NodeId.make("node:untouched:1"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:untouched"),
+      kind: "manual",
+      ordinalWithinParent: 1,
+      advancesAppRunCount: false,
+      cwd: "/wrapper/untouched",
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    };
+    const untouched = yield* Ref.make(true);
+    const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+    const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
+    const ordinal = (checkpointRef: string) => checkpointRef.slice(checkpointRef.lastIndexOf("/"));
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            resolveCleanHead: () => Effect.succeed(null),
+            hasCheckpointRef: () => Effect.succeed(true),
+            copyCheckpointRefIfUnchanged: ({ fromCheckpointRef, toCheckpointRef, excludePaths }) =>
+              record(
+                `copy ${ordinal(fromCheckpointRef)} to ${ordinal(toCheckpointRef)} without ${excludePaths?.join()}`,
+              ).pipe(Effect.andThen(Ref.get(untouched))),
+            captureCheckpoint: () => record("snapshot").pipe(Effect.as(null)),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const captureTurn = (ordinalWithinScope: number) =>
+        checkpoints.captureRepository({
+          scope: repository,
+          runId: repository.runId!,
+          nodeId: repository.nodeId!,
+          ordinalWithinScope,
+          capturedAt: repository.createdAt,
+          baselineCapturedAt: repository.createdAt,
+          baselineRecorded: true,
+          excludePaths: ["nested"],
+        });
+
+      assert.isTrue(Option.isNone(yield* captureTurn(1)));
+      assert.deepEqual(yield* Ref.get(calls), ["copy /0 to /1 without nested"]);
+
+      // Once a turn changes it, the repository is snapshotted as before.
+      yield* Ref.set(untouched, false);
+      yield* captureTurn(2);
+      assert.deepEqual((yield* Ref.get(calls)).slice(1), [
+        "copy /1 to /2 without nested",
+        "snapshot",
+      ]);
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
 it.effect("skips post-turn captures that waited out another capture's timeout in the folder", () =>
   Effect.gen(function* () {
     const scopeFor = (name: string): OrchestrationV2CheckpointScope => ({
@@ -634,6 +702,7 @@ it.effect("skips post-turn captures that waited out another capture's timeout in
             isGitRepository: () => Effect.succeed(true),
             hasCheckpointRef: () => Effect.succeed(false),
             resolveCleanHead: () => Effect.succeed(null),
+            copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
             captureCheckpoint: ({ cwd }) =>
               Effect.gen(function* () {
                 yield* Ref.update(attempts, (count) => count + 1);

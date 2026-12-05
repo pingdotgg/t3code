@@ -35,6 +35,7 @@ import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   buildPendingUserInputAnswers,
   formatQueuedQuestionAnswers,
+  questionAllowsCustomAnswer,
   questionSetUsesCustomAnswer,
   selectPendingUserInputCustomAnswer,
   setPendingUserInputCustomAnswer,
@@ -611,7 +612,7 @@ export function usePendingThreadRequests(input: {
     if (!activePendingUserInput) return;
     setPendingUserInputAnswersByRequestId((existing) => {
       const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
-      if (!question || question.allowCustomAnswer === false) return existing;
+      if (!question || !questionAllowsCustomAnswer(question)) return existing;
       return {
         ...existing,
         [activePendingRequestKey]: {

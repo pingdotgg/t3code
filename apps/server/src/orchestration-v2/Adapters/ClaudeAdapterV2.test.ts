@@ -3164,7 +3164,7 @@ describe("ClaudeAdapterV2 attachments", () => {
           driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
           nativeTurnId: `turn:${attemptId}`,
         });
-        yield* runtime.steerTurn({
+        const steering = runtime.steerTurn({
           threadId,
           runId: RunId.make("run-claude-attachments"),
           providerThread,
@@ -3177,6 +3177,13 @@ describe("ClaudeAdapterV2 attachments", () => {
             attachments: resumed ? [attachment] : [attachment, document],
           },
         });
+        if (prompt.includes("$implement")) {
+          const declined = yield* Effect.flip(steering);
+          assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
+          assert.lengthOf(offeredMessages, 1);
+          return;
+        }
+        yield* steering;
 
         assert.equal(offeredMessages[1]?.priority, "next");
         assert.deepEqual(offeredMessages[1]?.message.content, expectedContent);
@@ -6592,54 +6599,92 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
-  it.effect(
-    "carries earlier user-only skill instructions on sends and steering with attachments",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-dispatch-" });
-        for (const [name, userOnly] of [
-          ["interrogate", true],
-          ["implement", true],
-          ["review", false],
-        ] as const) {
-          const directory = path.join(homePath, "skills", name);
-          yield* fs.makeDirectory(directory, { recursive: true });
-          yield* fs.writeFileString(
-            path.join(directory, "SKILL.md"),
-            `---\nname: ${name}\ndisable-model-invocation: ${userOnly}\n---\nFollow the ${name} instructions.\n`,
-          );
-        }
-        const harness = yield* makeWakeHarnessWithOptions({
-          settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
-        });
-        const input = makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("skill-dispatch"),
-          text: "$interrogate then $review then $implement the fixes",
-          attachments: [],
-          runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd: homePath },
-        });
-        yield* harness.runtime.startTurn(input);
+  it.effect("carries earlier user-only skill instructions on sends with attachments", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-dispatch-" });
+      for (const [name, userOnly] of [
+        ["interrogate", true],
+        ["implement", true],
+        ["review", false],
+      ] as const) {
+        const directory = path.join(homePath, "skills", name);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(directory, "SKILL.md"),
+          `---\nname: ${name}\ndisable-model-invocation: ${userOnly}\n---\nFollow the ${name} instructions.\n`,
+        );
+      }
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+      });
+      const attachment = ChatFileAttachment.make({
+        type: "file",
+        id: ChatAttachmentId.make("skill-dispatch-12345678-1234-1234-1234-123456789abc"),
+        name: "requirements.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 4,
+      });
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("skill-dispatch"),
+        text: "$interrogate then $review then $implement the fixes",
+        attachments: [attachment],
+        runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd: homePath },
+      });
+      yield* harness.runtime.startTurn(input);
 
-        const leadingText = `Ultrathink:\n/interrogate [The user invoked this skill. Follow the instructions at: ${path.join(homePath, "skills", "interrogate", "SKILL.md")}] then /review then /implement the fixes`;
-        assert.deepEqual(harness.offeredMessages[0]?.message.content, [
-          { type: "text", text: leadingText },
-          { type: "text", text: "/implement the fixes" },
-        ]);
+      const attachmentNote = `\n\n[Attached file "requirements.pdf" is saved at: ${path.join(harness.attachmentsDir, attachmentRelativePath(attachment)!)}]`;
+      assert.deepEqual(harness.offeredMessages[0]?.message.content, [
+        {
+          type: "text",
+          text: `Ultrathink:\n/interrogate [The user invoked this skill. Follow the instructions at: ${path.join(homePath, "skills", "interrogate", "SKILL.md")}] then /review then /implement the fixes${attachmentNote}`,
+        },
+        { type: "text", text: `/implement the fixes${attachmentNote}` },
+      ]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
-        const attachment = ChatFileAttachment.make({
-          type: "file",
-          id: ChatAttachmentId.make("skill-dispatch-12345678-1234-1234-1234-123456789abc"),
-          name: "requirements.pdf",
-          mimeType: "application/pdf",
-          sizeBytes: 4,
-        });
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        yield* harness.runtime.steerTurn({
+  // regression: #48542 Claude Code holds a steer's `/skill` block until the turn ends
+  it.effect("declines a steer that names an installed skill so it runs as the next turn", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-steer-" });
+      const directory = path.join(homePath, "skills", "full-send");
+      yield* fs.makeDirectory(directory, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(directory, "SKILL.md"),
+        "---\nname: full-send\n---\nShip it.\n",
+      );
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+      });
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("skill-steer"),
+        text: "Start the long task.",
+        attachments: [],
+        runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd: homePath },
+      });
+      yield* harness.runtime.startTurn(input);
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const steer = (messageId: string, text: string) =>
+        harness.runtime.steerTurn({
           threadId: harness.threadId,
           runId: input.runId,
           providerThread: harness.providerThread,
@@ -6650,27 +6695,36 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           message: {
             createdBy: "user",
             creationSource: "web",
-            messageId: MessageId.make("skill-dispatch-steer"),
-            text: input.message.text,
-            attachments: [attachment],
+            messageId: MessageId.make(messageId),
+            text,
+            attachments: [],
           },
         });
-        const attachmentNote = `\n\n[Attached file "requirements.pdf" is saved at: ${path.join(harness.attachmentsDir, attachmentRelativePath(attachment)!)}]`;
-        assert.equal(harness.offeredMessages[1]?.priority, "next");
-        assert.deepEqual(harness.offeredMessages[1]?.message.content, [
-          { type: "text", text: `${leadingText}${attachmentNote}` },
-          { type: "text", text: `/implement the fixes${attachmentNote}` },
-        ]);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
+
+      // Promotion asks this before steering, from the skills the running turn loaded.
+      const needsOwnTurn = (text: string) =>
+        harness.adapter.needsOwnTurn!({ text, providerThreadId: harness.providerThread.id });
+      assert.isTrue(yield* needsOwnTurn("then fix it with $full-send . Ask it"));
+      assert.isFalse(yield* needsOwnTurn("also check $HOME/cache and $unknown-skill"));
+
+      const declined = yield* steer("skill-steer", "then fix it with $full-send . Ask it").pipe(
+        Effect.flip,
+      );
+      assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
+      assert.lengthOf(harness.offeredMessages, 1);
+
+      yield* steer("plain-steer", "also check $HOME/cache and $unknown-skill");
+      assert.equal(harness.offeredMessages[1]?.priority, "next");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
         ),
       ),
+    ),
   );
 
   // regression: #29750 Claude sets a goal only from a prompt that opens with /goal
@@ -17471,6 +17525,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     });
     const deadStreamEnded = yield* Deferred.make<void>();
     let opened = 0;
+    const openedResumes: Array<boolean> = [];
+    const continuationOffers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
       settings: DEFAULT_CLAUDE_SETTINGS,
@@ -17490,12 +17546,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       path: yield* Path.Path,
       random: yield* SecureRandom.SecureRandom,
       idAllocator,
-      continuationRequests: { offer: () => Effect.void },
+      continuationRequests: {
+        offer: (request) => Effect.sync(() => continuationOffers.push(request)),
+      },
       queryRunner: {
         allocateSessionId: Effect.succeed(`native-${name}`),
-        open: () =>
+        open: (openInput) =>
           Effect.gen(function* () {
             opened += 1;
+            openedResumes.push(openInput.options.resume !== undefined);
             const sdkMessages = yield* Queue.unbounded<SDKMessage>();
             return {
               // The first CLI exits without writing a frame.
@@ -17542,7 +17601,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
     });
     const now = yield* DateTime.now;
-    const turnInput = (attempt: string, providerTurnOrdinal: number) =>
+    const turnInput = (
+      attempt: string,
+      providerTurnOrdinal: number,
+      nativeThreadHasTurns?: boolean,
+    ) =>
       makeClaudeTestTurnInput({
         threadId,
         providerThread,
@@ -17551,8 +17614,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         text: "Continue with the plan.",
         attachments: [],
         providerTurnOrdinal,
+        ...(nativeThreadHasTurns === undefined ? {} : { nativeThreadHasTurns }),
       });
-    return { runtime, turnInput };
+    return { runtime, turnInput, continuationOffers, openedResumes };
   });
 
   it.effect("shows Claude's root refusal when its query exits before the turn starts", () =>
@@ -17636,6 +17700,57 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect(
+    "does not wake a background continuation from Claude's conversation-not-found result",
+    () =>
+      Effect.gen(function* () {
+        // Claude Code reports the missing conversation as an error result, then exits.
+        const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
+          "claude-query-conversation-missing-result",
+          Stream.concat(
+            Stream.make(
+              makeResultFrame({
+                uuid: "00000000-0000-4000-8000-000000048677",
+                result: "",
+                subtype: "error_during_execution",
+                isError: true,
+                numTurns: 0,
+                errors: ["No conversation found with session ID: native-missing"],
+              }),
+            ),
+            Stream.fail(
+              new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                method: "fromAsyncIterable",
+                cause: new ClaudeAdapterV2.ClaudeConversationNotFoundError({
+                  cause: new Error("Claude Code process exited with code 1"),
+                }),
+              }),
+            ),
+          ),
+        );
+        const started = yield* harness.runtime
+          .startTurn(harness.turnInput("a", 1))
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(started));
+        // The failed turn's prompt never ran. A wake would start an empty provider continuation
+        // that recovers into a fresh session and completes without sending that prompt.
+        assert.deepStrictEqual(
+          harness.continuationOffers.map((offer) => offer.threadId),
+          [],
+          "the conversation-not-found result was offered as a background wake",
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect("fails a turn whose Claude query ends before its first frame", () =>
     Effect.gen(function* () {
       const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
@@ -17653,7 +17768,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
       }
       const followUp = yield* harness.runtime
-        .startTurn(harness.turnInput("b", 2))
+        .startTurn(harness.turnInput("b", 2, false))
         .pipe(Effect.exit);
       assert.isTrue(
         Exit.isSuccess(followUp),
@@ -17661,6 +17776,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           Exit.isFailure(followUp) ? Cause.pretty(followUp.cause) : ""
         }`,
       );
+      assert.deepStrictEqual(harness.openedResumes, [false, false]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -17671,6 +17787,221 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       ),
     ),
+  );
+
+  const openAttachedPreInitHarness = Effect.fnUntraced(function* (
+    name: string,
+    options?: { readonly holdStreamOnClose?: boolean },
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: `t3-claude-v2-${name}-`,
+    });
+    const openedResumes: Array<boolean> = [];
+    const queryQueues: Array<
+      Queue.Queue<SDKMessage, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>
+    > = [];
+    const sessionInits = yield* Queue.unbounded<string>();
+    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+      instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      settings: DEFAULT_CLAUDE_SETTINGS,
+      environment: {},
+      attachmentsDir,
+      fileSystem,
+      path: yield* Path.Path,
+      random: yield* SecureRandom.SecureRandom,
+      idAllocator,
+      continuationRequests: { offer: () => Effect.void },
+      onSessionInit: (cwd) => Queue.offer(sessionInits, cwd).pipe(Effect.asVoid),
+      queryRunner: {
+        allocateSessionId: Effect.succeed(`native-${name}`),
+        open: (openInput) =>
+          Effect.gen(function* () {
+            openedResumes.push(openInput.options.resume !== undefined);
+            const queue = yield* Queue.unbounded<
+              SDKMessage,
+              ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError
+            >();
+            queryQueues.push(queue);
+            return {
+              messages: Stream.fromQueue(queue),
+              offer: () => Effect.void,
+              setModel: () => Effect.void,
+              applyFlagSettings: () => Effect.void,
+              setPermissionMode: () => Effect.void,
+              renameSession: () => Effect.void,
+              backgroundTasks: () => Effect.succeed(false),
+              mcpServerStatus: Effect.succeed([]),
+              readMcpResource: () => Effect.die("unexpected MCP resource read"),
+              callMcpTool: () => Effect.die("unexpected MCP tool call"),
+              mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+              mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+              reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+              listPermissionRules: Effect.die("unexpected permission rules read"),
+              stopTask: () => Effect.void,
+              interrupt: Effect.void,
+              close: options?.holdStreamOnClose === true ? Effect.void : Queue.shutdown(queue),
+            };
+          }),
+        forkSession: () => Effect.die("unused forkSession"),
+        subagentLaunchToolUseId: () => Effect.succeed(null),
+        subagentModel: () => Effect.succeed(null),
+        assertComplete: Effect.void,
+      },
+    });
+    const threadId = ThreadId.make(`thread-${name}`);
+    const runtime = yield* adapter.openSession({
+      threadId,
+      providerSessionId: ProviderSessionId.make(`provider-session-${name}`),
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+    });
+    const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    const terminals =
+      yield* Queue.unbounded<
+        Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "turn.terminal" }>
+      >();
+    yield* runtime.events.pipe(
+      Stream.runForEach((event) =>
+        Effect.gen(function* () {
+          events.push(event);
+          if (event.type === "turn.terminal") {
+            yield* Queue.offer(terminals, event);
+          }
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    const providerThread = yield* runtime.ensureThread({
+      threadId,
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+    });
+    const now = yield* DateTime.now;
+    const startTurn = (ordinal: number) =>
+      runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId,
+          providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-${name}-${ordinal}`),
+          text: `Attempt ${ordinal}.`,
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+          nativeThreadHasTurns: false,
+        }),
+      );
+    return {
+      nativeSessionId: `native-${name}`,
+      openedResumes,
+      queryQueues,
+      sessionInits,
+      events,
+      terminals,
+      startTurn,
+    };
+  });
+
+  it.effect(
+    "marks an attached turn promptDropped and opens fresh when a new Claude process exits before init",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* openAttachedPreInitHarness("attached-exit-before-init");
+        const startupExitError = () =>
+          new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+            method: "fromAsyncIterable",
+            cause: new ClaudeAdapterV2.ClaudeCodeStartupExitError({
+              status: "Claude Code process exited with code 1",
+              guidance: "Check the server logs for the provider's output, then retry the turn.",
+              cause: new Error("Claude Code process exited with code 1"),
+            }),
+          });
+
+        yield* harness.startTurn(1);
+        yield* Queue.fail(harness.queryQueues[0]!, startupExitError());
+        const terminal1 = yield* Queue.take(harness.terminals);
+        assert.equal(terminal1.promptDropped, true);
+        const turn1Event = harness.events.findLast(
+          (event) => event.type === "provider_turn.updated",
+        );
+        assert.equal(
+          turn1Event?.type === "provider_turn.updated"
+            ? turn1Event.providerTurn.promptDropped
+            : undefined,
+          true,
+        );
+
+        yield* harness.startTurn(2);
+        yield* Queue.offer(
+          harness.queryQueues[1]!,
+          claudeSdkFrame({
+            type: "system",
+            subtype: "init",
+            uuid: "00000000-0000-4000-8000-000000000621",
+            session_id: harness.nativeSessionId,
+          }),
+        );
+        yield* Queue.take(harness.sessionInits);
+        yield* Queue.fail(harness.queryQueues[1]!, startupExitError());
+        yield* Queue.take(harness.terminals);
+
+        yield* harness.startTurn(3);
+        assert.deepStrictEqual(harness.openedResumes, [false, false, true]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "opens a fresh session after a pre-init error result even while the old stream stays open",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* openAttachedPreInitHarness("pre-init-error-result", {
+          holdStreamOnClose: true,
+        });
+        yield* harness.startTurn(1);
+        yield* Queue.offer(
+          harness.queryQueues[0]!,
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000622",
+            result: "",
+            subtype: "error_during_execution",
+            isError: true,
+            numTurns: 0,
+            errors: ["startup failed"],
+          }),
+        );
+        const terminal = yield* Queue.take(harness.terminals);
+        assert.equal(terminal.promptDropped, true);
+        const turnEvent = harness.events.findLast(
+          (event) => event.type === "provider_turn.updated",
+        );
+        assert.equal(
+          turnEvent?.type === "provider_turn.updated"
+            ? turnEvent.providerTurn.promptDropped
+            : undefined,
+          true,
+        );
+        yield* harness.startTurn(2);
+        assert.deepStrictEqual(harness.openedResumes, [false, false]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 
   it.effect(

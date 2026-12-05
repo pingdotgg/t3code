@@ -14,7 +14,10 @@ import {
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
-import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  questionAllowsCustomAnswer,
+  type PendingUserInputDraftAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { Button } from "../ui/button";
 import { CheckboxMark } from "../ui/checkbox";
@@ -212,7 +215,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       const optionIndex = digit - 1;
       if (
         optionIndex === activeQuestion.options.length &&
-        activeQuestion.allowCustomAnswer !== false &&
+        questionAllowsCustomAnswer(activeQuestion) &&
         activeQuestion.options.length > 0
       ) {
         event.preventDefault();
@@ -246,7 +249,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   );
   const questionTextAlign = promptDirection === "rtl" ? "text-right" : "text-left";
   const showCustomAnswerOption =
-    activeQuestion.allowCustomAnswer !== false && activeQuestion.options.length > 0;
+    questionAllowsCustomAnswer(activeQuestion) && activeQuestion.options.length > 0;
 
   return (
     <Collapsible

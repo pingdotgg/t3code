@@ -1,3 +1,4 @@
+import { questionAllowsCustomAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   type EnvironmentId,
   type ModelSelection,
@@ -74,7 +75,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard(props: {
     props.activeThreadId &&
     activePendingUserInput &&
     activeQuestion &&
-    activeQuestion.allowCustomAnswer !== false &&
+    questionAllowsCustomAnswer(activeQuestion) &&
     canRespond &&
     !props.disabled,
   );
