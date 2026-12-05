@@ -36,15 +36,18 @@ import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentPro
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
+  providerOptionDescriptors,
   resolveInteractionMode,
   resolveRuntimeMode,
   taskPrompt,
+  withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -156,6 +159,7 @@ const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
+  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
@@ -316,11 +320,29 @@ const make = Effect.gen(function* () {
           message: "Pass target.model from orchestrator_capabilities with this environmentId.",
         });
       }
+      const inheritedOptions =
+        instanceId === inherited.instanceId && model === inherited.model
+          ? inherited.options
+          : undefined;
+      // Only full access may pick an agent's own mode there, and the other side cannot see
+      // that this thread already runs in one. Below that the task starts in the agent's default.
       const options =
         target.options ??
-        (instanceId === inherited.instanceId && model === inherited.model
-          ? inherited.options
-          : undefined);
+        (inheritedOptions === undefined ||
+        (parent.thread.runtimeMode === "full-access" &&
+          (yield* links.get(target.environmentId).pipe(
+            Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
+            Effect.orElseSucceed(() => false),
+          )))
+          ? inheritedOptions
+          : withoutAgentModePicks(
+              inheritedOptions,
+              providerOptionDescriptors(
+                (yield* providerRegistry.getProviders).find(
+                  (provider) => provider.instanceId === instanceId,
+                ),
+              ),
+            ));
       // Modes asked for are checked against this thread. Omitted ones are left
       // to the other side, which inherits this thread's modes capped by the
       // link's access, so a narrower link still takes the task.
@@ -605,6 +627,44 @@ const make = Effect.gen(function* () {
       .pipe(Effect.asVoid);
 
   /**
+   * Stops the task there. A follow-up whose run there is still queued shares the thread with
+   * other runs, so only that run is cancelled; anything else is stopped as `stopThere` does.
+   */
+  const stopTaskThere = (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+    key: string,
+    reason?: string,
+  ) => {
+    const runId = remote.runId;
+    if (runId === undefined) return stopThere(scope, remote, key, reason);
+    return forwarding
+      .readThread(scope, remote.environmentId, {
+        threadId: remote.threadId,
+        limit: 1,
+        runLimit: 50,
+      })
+      .pipe(
+        Effect.map((read) =>
+          read.recentRuns.some((run) => run.runId === runId && run.status === "queued"),
+        ),
+        Effect.orElseSucceed(() => false),
+        Effect.flatMap((queued) =>
+          queued
+            ? forwarding
+                .interruptThread(scope, remote.environmentId, {
+                  threadId: remote.threadId,
+                  runId,
+                  ...(reason === undefined ? {} : { reason }),
+                  clientRequestId: `${key}:${remote.threadId}`,
+                })
+                .pipe(Effect.asVoid)
+            : stopThere(scope, remote, key, reason),
+        ),
+      );
+  };
+
+  /**
    * The last reply `runId` gave on the task's thread there, which is its
    * result, read whole however long it is. A failed run prefers its error
    * from the activity view over an earlier reply, without taking another run's.
@@ -619,7 +679,10 @@ const make = Effect.gen(function* () {
   ) {
     let reply: OrchestratorMcpThreadTimelineItem | undefined;
     let error: OrchestratorMcpThreadTimelineItem | undefined;
-    let afterPosition: number | undefined;
+    // Linked peers read newest first without a cursor, so this scan runs forward. It starts
+    // after position 0, the message that started the thread, which no run's reply can precede;
+    // older peers refuse -1.
+    let afterPosition = 0;
     let run: OrchestratorMcpThreadRun | undefined;
     let remainingItems = 0;
     let tailProbed = false;
@@ -632,7 +695,7 @@ const make = Effect.gen(function* () {
         // Keep the first and expected final activity pages whole. A result on a
         // middle page then needs an extra text read after the scan.
         maxCharsPerItem: failed && remainingItems > 100 ? 1 : 20_000,
-        ...(afterPosition === undefined ? {} : { afterPosition }),
+        afterPosition,
       });
       run ??= read.recentRuns.find((candidate) => candidate.runId === runId);
       reply =
@@ -794,7 +857,7 @@ const make = Effect.gen(function* () {
         const count = remote.stopCount === undefined ? "stop" : `stop-${remote.stopCount}`;
         // Named for its run too: a follow-up task shares the thread there and counts its own stops.
         const key = remote.runId === undefined ? count : `${count}:${remote.runId}`;
-        yield* stopThere(scope, remote, key).pipe(
+        yield* stopTaskThere(scope, remote, key).pipe(
           // Its thread there now runs above what this side may touch, say
           // because the parent here was lowered since; no retry changes that.
           Effect.catchIf(isModeRefusal, (error) =>
@@ -993,7 +1056,7 @@ const make = Effect.gen(function* () {
       }
       // A link that is gone or a machine that is down still cancels the task
       // here; its follower keeps trying to stop it there, across restarts.
-      const unstopped = yield* stopThere(there, remote, key, reason).pipe(
+      const unstopped = yield* stopTaskThere(there, remote, key, reason).pipe(
         Effect.as(undefined),
         Effect.catch((error) => Effect.succeed(error.message)),
       );

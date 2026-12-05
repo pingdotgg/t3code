@@ -11,6 +11,7 @@ import {
   type PreviewStreamInput,
   type PreviewStreamMouseButton,
   type PreviewStreamPointer,
+  type PreviewStreamSelectMenu,
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
@@ -38,8 +39,10 @@ import { AgentCursorMark } from "~/components/preview/AgentBrowserCursor";
 import { CommandBlock } from "~/components/CommandBlock";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
@@ -118,7 +121,7 @@ async function copyPageText(text: string) {
       type: "info",
       title: m(msg("The page copied text")),
       actionProps: {
-        children: m(msg("Copy", { $context: "verb, copies text to the clipboard" })),
+        children: m(msg({ context: "verb, copies text to the clipboard" })`Copy`),
         onClick: () => {
           toastManager.close(id);
           void navigator.clipboard.writeText(text).catch(() => undefined);
@@ -131,9 +134,9 @@ async function copyPageText(text: string) {
 function offerDownload(download: PreviewStreamDownload) {
   const id = toastManager.add({
     type: "info",
-    title: m(msg("Downloaded {fileName}", { fileName: download.fileName })),
+    title: m(msg`Downloaded ${{ fileName: download.fileName }}`),
     actionProps: {
-      children: m(msg("Save", { $context: "verb, saves a downloaded file" })),
+      children: m(msg({ context: "verb, saves a downloaded file" })`Save`),
       onClick: () => {
         toastManager.close(id);
         const anchor = document.createElement("a");
@@ -189,9 +192,11 @@ export function ServerBrowserSurface(props: {
   const controlRef = useRef<PreviewStreamControl | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
   const [promptText, setPromptText] = useState("");
+  const [password, setPassword] = useState("");
   const [fileChooser, setFileChooser] = useState<PreviewStreamFileChooser | null>(null);
   const [agentCursor, setAgentCursor] = useState<AgentCursorPlacement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
   const answerFileChooser = (files: ReadonlyArray<File>) => {
     const chooser = fileChooser;
     if (!chooser) return;
@@ -199,7 +204,7 @@ export function ServerBrowserSurface(props: {
     void uploadPreviewStreamFiles(chooser, files).catch((cause: unknown) =>
       toastManager.add({
         type: "error",
-        title: gt("Could not send the files to the page"),
+        title: gt`Could not send the files to the page`,
         description: thrownErrorMessage(cause, m) ?? undefined,
       }),
     );
@@ -315,6 +320,11 @@ export function ServerBrowserSurface(props: {
   };
 
   const focusInput = () => inputRef.current?.focus({ preventScroll: true });
+  const focusAuthUsername = useStableCallback((field: HTMLInputElement | null) => {
+    if (field && document.activeElement === inputRef.current) {
+      field.focus({ preventScroll: true });
+    }
+  });
 
   useImperativeHandle(
     ref,
@@ -420,6 +430,7 @@ export function ServerBrowserSurface(props: {
         onDownload: offerDownload,
         onPopup: popupOpened,
         onFileChooser: setFileChooser,
+        onSelectMenu: setSelectMenu,
         onViewport: (viewport) => {
           viewportRef.current = viewport;
           viewportChanged(viewport);
@@ -430,11 +441,16 @@ export function ServerBrowserSurface(props: {
           setControl(next);
           controlChanged(next);
           if (
+            next.dialog?.type !== previous?.dialog?.type ||
+            next.dialog?.authChallengeId !== previous?.dialog?.authChallengeId ||
             next.dialog?.message !== previous?.dialog?.message ||
             next.dialog?.defaultValue !== previous?.dialog?.defaultValue
-          )
+          ) {
             setPromptText(next.dialog?.defaultValue ?? "");
+            setPassword("");
+          }
           if (next.controller !== "you") {
+            setSelectMenu(null);
             clearInput();
           } else if (previous?.controller !== "you") {
             const size = sizeRef.current;
@@ -802,7 +818,7 @@ export function ServerBrowserSurface(props: {
           <embed
             src={pdfUrl}
             type="application/pdf"
-            title={gt("PDF document")}
+            title={gt`PDF document`}
             className="absolute inset-0 z-10 size-full border-0"
           />
         ) : null}
@@ -825,8 +841,8 @@ export function ServerBrowserSurface(props: {
         {/* Pin top-left to avoid focus scrolling; 16px prevents iOS focus zoom. */}
         <textarea
           ref={inputRef}
-          aria-label={gt("Browser page")}
-          aria-description={gt("Press Shift+Escape to leave the browser page.")}
+          aria-label={gt`Browser page`}
+          aria-description={gt`Press Shift+Escape to leave the browser page.`}
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"
@@ -851,7 +867,39 @@ export function ServerBrowserSurface(props: {
             if (text) send({ type: "text", text });
           }}
         />
-        {visible && framesStalled && !pdfUrl ? (
+        {selectMenu && control?.controller === "you" ? (
+          <Menu open modal={false} onOpenChange={(open) => !open && setSelectMenu(null)}>
+            <MenuPopup
+              anchor={() => selectMenuAnchor(selectMenu, canvasRef.current, viewportRef.current)}
+              align="start"
+              sideOffset={0}
+              finalFocus={inputRef}
+              aria-label={gt`Page select options`}
+            >
+              <MenuRadioGroup
+                value={selectMenu.selectedIndex}
+                onValueChange={(index: number) => {
+                  setSelectMenu(null);
+                  send({ type: "selectMenu", id: selectMenu.id, index });
+                }}
+              >
+                {selectMenu.options
+                  .map((option, index) => ({ ...option, index }))
+                  .map((option) => (
+                    <MenuRadioItem
+                      key={option.index}
+                      value={option.index}
+                      disabled={option.disabled}
+                      closeOnClick
+                    >
+                      {option.label}
+                    </MenuRadioItem>
+                  ))}
+              </MenuRadioGroup>
+            </MenuPopup>
+          </Menu>
+        ) : null}
+        {visible && framesStalled && !pdfUrl && control?.dialog?.type !== "auth" ? (
           <div className="absolute inset-0 flex items-center justify-center bg-background p-4 text-center">
             <p role="alert" className="max-w-sm text-sm text-muted-foreground">
               <T>
@@ -865,7 +913,7 @@ export function ServerBrowserSurface(props: {
           <div
             className="absolute inset-x-2 top-2 z-10 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-lg"
             role="dialog"
-            aria-label={gt("Choose files for the page")}
+            aria-label={gt`Choose files for the page`}
           >
             <p className="text-sm">
               {fileChooser.multiple ? (
@@ -900,23 +948,50 @@ export function ServerBrowserSurface(props: {
           <div
             className="absolute inset-x-2 top-2 z-10 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 shadow-lg"
             role="dialog"
-            aria-label={gt("Browser dialog")}
+            aria-label={gt`Browser dialog`}
           >
             <p className="break-words text-sm">{control.dialog.message}</p>
             {control.controller === "you" ? (
               <>
                 {control.dialog.type === "prompt" ? (
                   <Input
-                    aria-label={gt("Dialog response")}
+                    aria-label={gt`Dialog response`}
                     value={promptText}
                     onChange={(event) => setPromptText(event.target.value)}
                   />
+                ) : null}
+                {control.dialog.type === "auth" ? (
+                  <>
+                    <Input
+                      key={control.dialog.authChallengeId}
+                      ref={focusAuthUsername}
+                      aria-label={gt`Username`}
+                      placeholder={gt`Username`}
+                      autoComplete="off"
+                      value={promptText}
+                      onChange={(event) => setPromptText(event.target.value)}
+                    />
+                    <Input
+                      aria-label={gt`Password`}
+                      placeholder={gt`Password`}
+                      type="password"
+                      autoComplete="off"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                    />
+                  </>
                 ) : null}
                 <div className="flex justify-end gap-2">
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => send({ type: "dialog", accept: false })}
+                    onClick={() =>
+                      send({
+                        type: "dialog",
+                        accept: false,
+                        authChallengeId: control.dialog?.authChallengeId,
+                      })
+                    }
                   >
                     <T>Dismiss</T>
                   </Button>
@@ -927,6 +1002,13 @@ export function ServerBrowserSurface(props: {
                         type: "dialog",
                         accept: true,
                         ...(control.dialog?.type === "prompt" ? { promptText } : {}),
+                        ...(control.dialog?.type === "auth"
+                          ? {
+                              authChallengeId: control.dialog.authChallengeId,
+                              username: promptText,
+                              password,
+                            }
+                          : {}),
                       })
                     }
                   >
@@ -974,6 +1056,28 @@ export function ServerBrowserSurface(props: {
       ) : null}
     </div>
   );
+}
+
+function selectMenuAnchor(
+  menu: PreviewStreamSelectMenu,
+  canvas: HTMLCanvasElement | null,
+  viewport: PreviewStreamViewport | null,
+) {
+  if (!canvas || !viewport || canvas.width < 1 || canvas.height < 1) return null;
+  return {
+    getBoundingClientRect: () => {
+      const rect = canvas.getBoundingClientRect();
+      const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+      const scaleX = (canvas.width * fit) / viewport.width;
+      const scaleY = (canvas.height * fit) / viewport.height;
+      return DOMRect.fromRect({
+        x: rect.left + (rect.width - canvas.width * fit) / 2 + menu.x * scaleX,
+        y: rect.top + (rect.height - canvas.height * fit) / 2 + menu.y * scaleY,
+        width: menu.width * scaleX,
+        height: menu.height * scaleY,
+      });
+    },
+  };
 }
 
 interface AgentCursorPlacement {

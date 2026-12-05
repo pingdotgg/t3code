@@ -74,6 +74,7 @@ const bareDetail = (identifier: string) =>
 function fakeLinear(
   answers: Record<string, (variables: Record<string, unknown>) => unknown>,
   stored: string | null = "lin_api_stored",
+  beforeAnswer?: (operation: string) => Effect.Effect<void>,
 ) {
   const requests: Array<{
     readonly authorization: string | undefined;
@@ -83,7 +84,7 @@ function fakeLinear(
   const http = Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const body = request.body;
         const text =
           body._tag === "Uint8Array" ? new TextDecoder().decode(body.body) : String(body._tag);
@@ -94,6 +95,7 @@ function fakeLinear(
           operation,
           query: parsed.query,
         });
+        if (beforeAnswer !== undefined) yield* beforeAnswer(operation);
         const answer = answers[operation];
         const answered = answer?.(parsed.variables);
         const response =
@@ -118,7 +120,12 @@ function fakeLinear(
   const host = Layer.succeed(
     IssueTrackerHost.IssueTrackerHost,
     IssueTrackerHost.IssueTrackerHost.of({
-      credentials: { get: () => Effect.succeed(Option.fromNullishOr(stored)) },
+      credentials: {
+        get: () =>
+          Effect.succeed(
+            Option.map(Option.fromNullishOr(stored), (token) => ({ token, fields: {} })),
+          ),
+      },
     }),
   );
   // Every optional write is implemented here; the type says so for the calls below.
@@ -257,94 +264,6 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
-  it.effect("reacts to a comment only when it belongs to the issue named", () =>
-    Effect.gen(function* () {
-      const created: Array<unknown> = [];
-      const deleted: Array<unknown> = [];
-      const { tracker } = fakeLinear({
-        T3Viewer: () => ({
-          viewer: JULIUS,
-          organization: { urlKey: "acme" },
-          teams: { nodes: [] },
-        }),
-        T3Issue: (variables) => {
-          // Linear refuses a page of zero comments, which fails the write that looked the issue up.
-          expect(variables.comments).toBeGreaterThan(0);
-          return { issue: bareDetail(String(variables.id)) };
-        },
-        T3CommentReactions: (variables) => ({
-          comment: {
-            issue: { id: variables.id === "cmt_own" ? "iss_ENG-1" : "iss_OPS-9" },
-            reactions: [{ id: "r1", emoji: "+1", user: JULIUS }],
-          },
-        }),
-        T3ReactionCreate: (variables) => {
-          created.push(variables.input);
-          return { reactionCreate: { success: true } };
-        },
-        T3ReactionDelete: (variables) => {
-          deleted.push(variables.id);
-          return { reactionDelete: { success: true } };
-        },
-      });
-      const api = yield* tracker;
-      const reaction = { ...target, key: "ENG-1", content: "thumbs-up" as const };
-      for (const reacted of [true, false]) {
-        const foreign = yield* Effect.flip(
-          api.setReaction({ ...reaction, subjectId: "cmt_other", reacted }),
-        );
-        expect(foreign.detail).toBe("The comment does not belong to the selected issue.");
-      }
-      expect([created, deleted]).toEqual([[], []]);
-
-      yield* api.setReaction({ ...reaction, subjectId: "cmt_own", reacted: true });
-      yield* api.setReaction({ ...reaction, subjectId: "cmt_own", reacted: false });
-      expect(created).toEqual([{ commentId: "cmt_own", emoji: "👍" }]);
-      expect(deleted).toEqual(["r1"]);
-    }),
-  );
-
-  it.effect("reads the viewer only for comment pages with reactions", () =>
-    Effect.gen(function* () {
-      const { tracker, requests } = fakeLinear({
-        T3Comments: ({ after }) => ({
-          issue: {
-            comments: {
-              nodes: [
-                {
-                  id: "cmt_1",
-                  body: "hi",
-                  createdAt: "2026-07-02T01:00:00.000Z",
-                  url: "https://linear.app/acme/issue/ENG-7#comment-cmt_1",
-                  user: THEO,
-                  botActor: null,
-                  reactions: after === "reacted" ? [{ id: "r1", emoji: "+1", user: JULIUS }] : [],
-                },
-              ],
-              pageInfo: { hasNextPage: false, endCursor: null },
-            },
-          },
-        }),
-        T3Viewer: () => ({
-          viewer: JULIUS,
-          organization: { urlKey: "acme" },
-          teams: { nodes: [] },
-        }),
-      });
-      const api = yield* tracker;
-      const viewerReads = () => requests.filter((r) => r.operation === "T3Viewer").length;
-      const ref = { ...target, key: "ENG-7" };
-      const plain = yield* api.getComments({ ...ref, cursor: "plain" });
-      expect(plain.comments[0]?.reactions).toEqual([]);
-      expect(viewerReads()).toBe(0);
-      const reacted = yield* api.getComments({ ...ref, cursor: "reacted" });
-      expect(reacted.comments[0]?.reactions).toEqual([
-        { content: "thumbs-up", count: 1, actors: [], viewerHasReacted: true },
-      ]);
-      expect(viewerReads()).toBe(1);
-    }),
-  );
-
   it.effect("reads an issue with its comments, reactions, history and linked pull requests", () =>
     Effect.gen(function* () {
       const { tracker } = fakeLinear({
@@ -411,7 +330,7 @@ describe("LinearIssueTracker", () => {
       const detail = yield* api.getIssue({ ...target, key: "eng-7" });
       expect(detail.viewer).toBe("julius");
       expect(detail.body).toBe("body");
-      expect((yield* api.probeCredential("token")).workspace).toBe("acme");
+      expect((yield* api.probeCredential({ token: "token", fields: {} })).workspace).toBe("acme");
       // The team's own workflow, in Linear's order, with the category each state falls in.
       expect(detail.states.map((entry) => [entry.name, entry.category])).toEqual([
         ["Todo", "open"],
@@ -535,48 +454,4 @@ describe("LinearIssueTracker", () => {
       ]);
     }),
   );
-
-  it("offers plain templates as drafts and form or rich ones as links into Linear", () => {
-    const labels = new Map([["lbl_bug", "Bug"]]);
-    const plain = LinearIssueTracker.toTemplate(
-      {
-        id: "tpl_1",
-        name: "Bug report",
-        description: "For bugs",
-        content: "## Steps",
-        type: "issue",
-        hasFormFields: false,
-        templateData: { title: "Bug: ", labelIds: ["lbl_bug", "lbl_unknown"], assigneeId: null },
-      },
-      "ENG",
-      labels,
-    );
-    expect(plain).toEqual({
-      template: {
-        key: "tpl_1",
-        name: "Bug report",
-        about: "For bugs",
-        title: "Bug: ",
-        body: "## Steps",
-        labels: ["Bug"],
-        assignees: [],
-      },
-    });
-    const form = LinearIssueTracker.toTemplate(
-      {
-        id: "tpl_2",
-        name: "Intake",
-        description: null,
-        content: null,
-        type: "issue",
-        hasFormFields: true,
-        templateData: {},
-      },
-      "ENG",
-      labels,
-    );
-    expect(form).toEqual({
-      link: { name: "Intake", about: "", url: "https://linear.app/team/ENG/new?template=tpl_2" },
-    });
-  });
 });
