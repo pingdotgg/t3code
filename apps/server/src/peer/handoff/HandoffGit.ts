@@ -332,6 +332,21 @@ const make = Effect.gen(function* () {
       Effect.forEach(undo.toReversed(), (step) => step, { discard: true }),
     );
     return yield* Effect.gen(function* () {
+      // The branch name comes from the other machine and is passed to git as an argument below:
+      // "-Bmain" would be read as an option and reset a branch here. Refuse it before any ref
+      // is touched.
+      if (
+        input.branch !== null &&
+        (input.branch.startsWith("-") ||
+          !(yield* ok(input.repoRoot, ["check-ref-format", "--branch", input.branch])) ||
+          // --branch expands shorthands such as "@{-1}"; the ref used below is the literal name.
+          !(yield* ok(input.repoRoot, ["check-ref-format", `refs/heads/${input.branch}`])))
+      ) {
+        return yield* new HandoffGitStepError({
+          step: "check-ref-format",
+          detail: "The handed-off branch name is not a valid branch name.",
+        });
+      }
       // The bundle builds on commits the remote has; fetch them if missing.
       if (!(yield* ok(input.repoRoot, ["bundle", "verify", input.bundlePath]))) {
         yield* git(input.repoRoot, ["fetch", "--quiet", "origin"], { allowNonZeroExit: true });
