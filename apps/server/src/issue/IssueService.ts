@@ -746,6 +746,23 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** A clone made before its repository was renamed is registered under the old name. */
+  const findRenamedScope = Effect.fn("IssueService.findRenamedScope")(function* (
+    supported: ReadonlyArray<SupportedProject>,
+    scope: string,
+  ) {
+    const tried = new Set<string>();
+    for (const served of supported) {
+      const key = `${served.tracker}\n${served.host}`;
+      if (tried.has(key)) continue;
+      tried.add(key);
+      const onTracker = supported.filter((candidate) => candidate.tracker === served.tracker);
+      const reconciled = yield* reconcileRepositoryScope(served, onTracker, scope);
+      if (reconciled !== null) return reconciled;
+    }
+    return undefined;
+  });
+
   const projectScope: IssueService["Service"]["projectScope"] = Effect.fn(
     "IssueService.projectScope",
   )(function* (projectId, select) {
@@ -759,7 +776,8 @@ const make = Effect.gen(function* () {
       named === undefined
         ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
           supported[0])
-        : supported.find((candidate) => candidate.scope.toLowerCase() === named);
+        : (supported.find((candidate) => candidate.scope.toLowerCase() === named) ??
+          (yield* findRenamedScope(supported, named)));
     if (own === undefined) {
       return yield* new IssueOperationError({
         operation: "scope",
