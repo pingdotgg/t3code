@@ -14,15 +14,15 @@ export function SettingsProjectOverridesSection(props: {
 }) {
   const gt = useGT();
   return (
-    <SettingsSection title={gt("Project")}>
+    <SettingsSection title={gt`Project`}>
       <View className="min-h-16 flex-row items-center gap-3 px-4 py-3">
         <Text className="min-w-0 flex-1 text-base text-foreground" numberOfLines={2}>
           {props.projectLabel}
         </Text>
         {!props.pending && props.hasOverrides ? (
           <Button
-            label={gt("Use defaults")}
-            accessibilityHint={gt("Use environment defaults for this project")}
+            label={gt`Use defaults`}
+            accessibilityHint={gt`Use environment defaults for this project`}
             tone="text"
             disabled={props.disabled}
             onPress={props.onClear}

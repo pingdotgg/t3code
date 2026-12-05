@@ -56,12 +56,12 @@ export function ProviderTerminalAction({
   readonly onClick: () => void;
 }) {
   const gt = useGT();
-  const label = signIn ? gt("Sign in") : gt("Install");
+  const label = signIn ? gt`Sign in` : gt`Install`;
   return (
     <Button
       size="xs"
       variant="outline"
-      aria-label={gt("{action}: {agent}", { action: label, agent: name })}
+      aria-label={gt`${{ action: label }}: ${{ agent: name }}`}
       disabled={disabled}
       onClick={onClick}
     >
@@ -200,7 +200,7 @@ export function ProviderInstallTerminal({
   ]);
 
   const notice = !canOperateTerminal ? (
-    gt("This connection cannot control terminals.")
+    gt`This connection cannot control terminals.`
   ) : setupState === "writeFailed" ? (
     <T>
       Run{" "}
@@ -210,7 +210,7 @@ export function ProviderInstallTerminal({
       in this terminal.
     </T>
   ) : setupState === "openFailed" ? (
-    gt("Could not open the setup terminal.")
+    gt`Could not open the setup terminal.`
   ) : null;
 
   return (
@@ -230,7 +230,7 @@ export function ProviderInstallTerminal({
             threadRef={threadRef}
             threadId={PROVIDER_SETUP_THREAD_ID}
             terminalId={terminalId}
-            terminalLabel={gt("Install {agent}", { agent: driver })}
+            terminalLabel={gt`Install ${{ agent: driver }}`}
             cwd={cwd}
             {...(providerInstanceId ? { providerInstanceId } : {})}
             advancedTypography={advancedTypography}
@@ -245,7 +245,7 @@ export function ProviderInstallTerminal({
           size="icon-xs"
           variant="ghost-muted"
           className="absolute top-1 right-1 z-10"
-          aria-label={gt("Close terminal")}
+          aria-label={gt`Close terminal`}
           // Without the grant the shell cannot be closed, and dropping it here would orphan it.
           disabled={!canOperateTerminal}
           onClick={onClose}
