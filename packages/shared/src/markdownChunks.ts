@@ -495,6 +495,7 @@ function isDollarMathCloser(
   after: string | undefined,
   openWhitespace: boolean,
 ): boolean {
+  if (before === "\r" || before === "\n") return false;
   if (isAsciiDigit(after)) return false;
   if (
     before === "," &&
@@ -795,8 +796,8 @@ function splitTableCells(line: string): string[] {
   return cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : cells.length);
 }
 
-function indexDollarMathClosers(text: string): ReadonlyMap<number, number> {
-  // A failed closer can still open math. Index the next run of each width once per line.
+function indexDollarMathClosers(text: string, singleLine: boolean): ReadonlyMap<number, number> {
+  // A failed closer can still open math. Index the next run of each width before a barrier.
   const closers = new Map<number, number>();
   const previousRuns = new Map<number, number>();
   for (const { 0: marker, index } of text.matchAll(/\r\n?|\n|`|:\/\/|\\[^\r\n`:]|\$+/g)) {
@@ -804,6 +805,9 @@ function indexDollarMathClosers(text: string): ReadonlyMap<number, number> {
       const previous = previousRuns.get(marker.length);
       if (previous !== undefined) closers.set(previous, index);
       previousRuns.set(marker.length, index);
+    } else if (marker[0] === "\r" || marker[0] === "\n") {
+      if (singleLine) previousRuns.clear();
+      else previousRuns.delete(1);
     } else if (marker[0] !== "\\") {
       previousRuns.clear();
     }
@@ -866,8 +870,8 @@ function extractFootnoteRefs(
       while (text[i + run] === "$") run++;
       const next = text[i + run];
       const openWhitespace = next === " " || next === "\t" || next === ",";
-      if (run > 1 || !openWhitespace) {
-        dollarMathClosers ??= indexDollarMathClosers(text);
+      if (next !== "\r" && next !== "\n" && (run > 1 || !openWhitespace)) {
+        dollarMathClosers ??= indexDollarMathClosers(text, tableCell);
         const closer = dollarMathClosers.get(i);
         if (
           closer !== undefined &&
