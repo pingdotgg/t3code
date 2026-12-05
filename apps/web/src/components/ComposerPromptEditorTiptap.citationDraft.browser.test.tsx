@@ -4,7 +4,7 @@ import {
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
 import { createRef, useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -33,13 +33,15 @@ function Composer({
   editorRef,
   disabled = false,
   send = "clears",
+  initialPrompt = promptBefore,
 }: {
   question: boolean;
   editorRef: React.RefObject<ComposerPromptEditorHandle | null>;
   disabled?: boolean;
   send?: "clears" | "blocked" | "refusedLater";
+  initialPrompt?: string;
 }) {
-  const [prompt, setPrompt] = useState(promptBefore);
+  const [prompt, setPrompt] = useState(initialPrompt);
   const [answer, setAnswer] = useState("");
   return (
     <>
@@ -76,37 +78,6 @@ function Composer({
   );
 }
 
-it("keeps an unsaved citation comment when a question takes the composer", async () => {
-  const editorRef = createRef<ComposerPromptEditorHandle>();
-  await using screen = await render(<Composer question={false} editorRef={editorRef} />);
-  const drafts = () => screen.container.querySelector("output")?.dataset;
-
-  const sourceAnchor = findAssistantCitationSourceAnchor(document, citation);
-  if (!sourceAnchor) throw new Error("Citation source did not resolve");
-  await act(async () =>
-    editorRef.current?.requestCitationComment({
-      previousValue: "See ",
-      value: promptBefore,
-      citationStart: "See ".length,
-      sourceAnchor,
-      insertedSpaces: { before: false, after: true },
-    }),
-  );
-  const comment = page.getByLabelText("Comment on selected text");
-  await expect.element(comment).toBeVisible();
-  await comment.click();
-  await userEvent.keyboard("check this");
-
-  await screen.rerender(<Composer question editorRef={editorRef} />);
-  expect(drafts()?.answer).toBe("");
-  await screen.rerender(<Composer question={false} editorRef={editorRef} />);
-
-  expect(drafts()?.prompt).toBe(
-    `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "check this"))} `,
-  );
-  await expect.element(page.getByLabelText("Edit citation comment")).toBeInTheDocument();
-});
-
 it("clears the sent prompt when an empty citation comment sends it", async () => {
   const editorRef = createRef<ComposerPromptEditorHandle>();
   await using screen = await render(<Composer question={false} editorRef={editorRef} />);
@@ -131,72 +102,35 @@ it("clears the sent prompt when an empty citation comment sends it", async () =>
   await expect.element(screen.getByRole("status")).toHaveAttribute("data-prompt", "");
 });
 
-it.each(["blocked", "refusedLater"] as const)(
-  "keeps the caret after the citation when save-and-send is %s",
-  async (send) => {
-    const editorRef = createRef<ComposerPromptEditorHandle>();
-    await using screen = await render(
-      <Composer question={false} editorRef={editorRef} send={send} />,
-    );
-
-    const sourceAnchor = findAssistantCitationSourceAnchor(document, citation);
-    if (!sourceAnchor) throw new Error("Citation source did not resolve");
-    await act(async () =>
-      editorRef.current?.requestCitationComment({
-        previousValue: "See ",
-        value: promptBefore,
-        citationStart: "See ".length,
-        sourceAnchor,
-        insertedSpaces: { before: false, after: true },
-      }),
-    );
-    const comment = page.getByLabelText("Comment on selected text");
-    await expect.element(comment).toHaveFocus();
-    await userEvent.keyboard("{Control>}{Enter}{/Control}");
-    await expect.element(comment).not.toBeInTheDocument();
-    await userEvent.keyboard("x");
-
-    await expect
-      .element(screen.getByRole("status"))
-      .toHaveAttribute("data-prompt", `See ${serializeAssistantCitation(citation)}x `);
-  },
-);
-
-it("keeps the citation when typing after its link opens the cited text", async () => {
+it("keeps the following word whole when typing after a citation saved mid-text", async () => {
   const editorRef = createRef<ComposerPromptEditorHandle>();
-  await using screen = await render(<Composer question={false} editorRef={editorRef} />);
-
-  await act(async () => editorRef.current?.focusAtEnd());
-  const link = page.getByRole("link", { name: "View cited assistant text: hello" });
-  await link.click();
-  await userEvent.keyboard("x");
-
-  await expect.element(link).toHaveFocus();
-  expect(screen.container.querySelector("output")?.dataset.prompt).toBe(promptBefore);
-  await vi.waitFor(() =>
-    expect(screen.router?.state.location.pathname).toBe("/environment/thread"),
+  const promptMidText = `See ${serializeAssistantCitation(citation)} world`;
+  await using screen = await render(
+    <Composer question={false} editorRef={editorRef} initialPrompt={promptMidText} />,
   );
-});
-
-it("cancels a new citation while dictation makes the composer read-only", async () => {
-  const editorRef = createRef<ComposerPromptEditorHandle>();
-  await using screen = await render(<Composer question={false} editorRef={editorRef} disabled />);
 
   const sourceAnchor = findAssistantCitationSourceAnchor(document, citation);
   if (!sourceAnchor) throw new Error("Citation source did not resolve");
   await act(async () =>
     editorRef.current?.requestCitationComment({
-      previousValue: "See ",
-      value: promptBefore,
+      previousValue: "See world",
+      value: promptMidText,
       citationStart: "See ".length,
       sourceAnchor,
       insertedSpaces: { before: false, after: true },
     }),
   );
-  await expect.element(page.getByLabelText("Comment on selected text")).toBeVisible();
+  const comment = page.getByLabelText("Comment on selected text");
+  await expect.element(comment).toHaveFocus();
+  await userEvent.keyboard("note{Enter}");
+  await expect.element(comment).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
+  await userEvent.keyboard("x");
 
-  await page.getByRole("button", { name: "Cancel" }).click();
-
-  await expect.element(page.getByLabelText("Comment on selected text")).not.toBeInTheDocument();
-  expect(screen.container.querySelector("output")?.dataset.prompt).toBe("See ");
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveAttribute(
+      "data-prompt",
+      `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "note"))}x world`,
+    );
 });

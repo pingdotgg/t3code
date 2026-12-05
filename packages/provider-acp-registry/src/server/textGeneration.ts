@@ -32,19 +32,24 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
     function* (request) {
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-text-" });
       const runtime = yield* makeAcpRegistryManagementRuntime({ ...input, cwd });
-      const output = yield* Ref.make("");
+      // ACP replaces and clears messages by ID, so each message keeps its own text.
+      const messages = yield* Ref.make(new Map<string, string>());
+      const setMessage = (messageId: string, next: (text: string) => string) =>
+        Ref.update(messages, (current) =>
+          new Map(current).set(messageId, next(current.get(messageId) ?? "")),
+        );
       yield* runtime.handleSessionUpdate(({ update }) => {
-        if (update.sessionUpdate === "agent_message" && update.content != null) {
-          return Ref.set(
-            output,
-            update.content.map((block) => (block.type === "text" ? block.text : "")).join(""),
-          );
+        if (update.sessionUpdate === "agent_message" && update.content !== undefined) {
+          const text = (update.content ?? [])
+            .map((block) => (block.type === "text" ? block.text : ""))
+            .join("");
+          return setMessage(update.messageId, () => text);
         }
         if (update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text") {
           return Effect.void;
         }
         const chunk = update.content.text;
-        return Ref.update(output, (text) => text + chunk);
+        return setMessage(update.messageId ?? "", (text) => text + chunk);
       });
       // A hidden session must never act on the checkout.
       yield* runtime.handleRequestPermission(() =>
@@ -81,7 +86,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
         }
       }
       yield* runtime.prompt({ prompt: [{ type: "text", text: request.prompt }] });
-      const text = (yield* Ref.get(output)).trim();
+      const text = [...(yield* Ref.get(messages)).values()].join("").trim();
       if (text.length === 0) {
         return yield* new TextGenerationError({
           operation: request.operation,
