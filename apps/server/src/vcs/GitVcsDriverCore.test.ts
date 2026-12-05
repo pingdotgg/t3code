@@ -2660,9 +2660,13 @@ it.effect("lists only current working tree roots of the requested repository", (
       const prunable = path.join(root, "prunable");
       const unrelated = path.join(root, "unrelated");
       const subdirectory = path.join(checkout, "subdirectory");
-      for (const folder of [checkout, metadata, bare, prunable, unrelated, subdirectory]) {
+      const replaced = path.join(root, "replaced");
+      const adminDir = path.join(metadata, "worktrees", "linked");
+      for (const folder of [checkout, bare, prunable, unrelated, subdirectory, replaced]) {
         yield* fs.makeDirectory(folder);
       }
+      yield* fs.makeDirectory(adminDir, { recursive: true });
+      yield* fs.writeFileString(path.join(adminDir, "gitdir"), `${path.join(checkout, ".git")}\n`);
 
       const spawner = ChildProcessSpawner.make((command) => {
         if (!ChildProcess.isStandardCommand(command)) {
@@ -2678,6 +2682,7 @@ it.effect("lists only current working tree roots of the requested repository", (
                 `worktree ${prunable}\0prunable reason`,
                 `worktree ${unrelated}\0HEAD deadbeef`,
                 `worktree ${subdirectory}\0HEAD deadbeef`,
+                `worktree ${replaced}\0HEAD deadbeef\0locked`,
                 `worktree ${checkout}\0detached`,
               ].join("\0\0") + "\0\0",
             ),
@@ -2695,6 +2700,9 @@ it.effect("lists only current working tree roots of the requested repository", (
           const worktreeRoot = cwd === subdirectory ? checkout : cwd;
           const insideMetadata = cwd === metadata;
           return Effect.succeed(makeSuccessfulHandle(`${insideMetadata}\ntrue\n${worktreeRoot}\n`));
+        }
+        if (command.args.includes("--absolute-git-dir")) {
+          return Effect.succeed(makeSuccessfulHandle(`${adminDir}\n`));
         }
         return Effect.die("unexpected Git command");
       });
