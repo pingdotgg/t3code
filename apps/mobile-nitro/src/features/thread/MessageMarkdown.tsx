@@ -15,6 +15,7 @@ import {
 } from "@t3tools/shared/path";
 import {
   hostedThreadLink,
+  parseThreadLinkHref,
   type ThreadLink,
   threadLinkCandidates,
 } from "@t3tools/shared/threadLinks";
@@ -383,19 +384,23 @@ function threadLinkMenusJson(
   resolve: MessageResolver,
 ): string {
   // Bare URLs are links too: the renderer autolinks them, minus the sentence's punctuation.
-  const urls = new Set(markdownLinkUrls(markdown));
+  // Each link's URL as the renderer reports it, and the URL that says what kind of link it is.
+  const urls = new Map<string, string>();
+  for (const url of markdownLinkUrls(markdown)) urls.set(url, url);
   if (markdown.includes("://")) {
-    // Both spellings: the renderers differ on which trailing punctuation they leave out.
+    // Both spellings get the menu, since the renderers differ on which trailing punctuation they
+    // leave out; the kind is read without it either way.
     for (const [bare] of markdown.matchAll(BARE_URL)) {
-      urls.add(bare);
-      urls.add(bare.replace(/[.,;:!?]+$/, ""));
+      const trimmed = bare.replace(/[.,;:!?]+$/, "");
+      if (!urls.has(bare)) urls.set(bare, trimmed);
+      if (!urls.has(trimmed)) urls.set(trimmed, trimmed);
     }
   }
   if (urls.size === 0) return "";
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
   const menus = [];
-  for (const url of urls) {
-    const target = messageLinkTarget(url, tunnelOff);
+  for (const [url, kindUrl] of urls) {
+    const target = messageLinkTarget(kindUrl, tunnelOff);
     const ids = messageLinkMenuItems(target, fileLinkPaths(target, directory, workspaceRoot));
     if (ids.length === 0) continue;
     menus.push({
@@ -413,9 +418,18 @@ function runLinkMenuAction(
   directory: string | null,
   open: (url: string) => void,
 ) {
-  const target = messageLinkTarget(url, readEnvironmentPreviewTunnelOff(threadRef.environmentId));
+  const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
+  // A bare thread URL can arrive with the sentence's punctuation still on it (see the menus).
+  const trimmed = url.replace(/[.,;:!?]+$/, "");
+  const written = messageLinkTarget(url, tunnelOff);
+  const target =
+    written.kind !== "thread" && trimmed !== url && parseThreadLinkHref(trimmed) !== null
+      ? messageLinkTarget(trimmed, tunnelOff)
+      : written;
   switch (id as MessageLinkMenuItemId) {
     case "open-thread":
+      open(target === written ? url : trimmed);
+      return;
     case "open-on-device":
     case "open-file":
       open(url);
