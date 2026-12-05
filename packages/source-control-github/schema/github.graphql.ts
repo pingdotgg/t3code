@@ -161,6 +161,17 @@ export const PullRequestReviewDecision = Schema.Literals(["APPROVED", "CHANGES_R
 export type PullRequestReviewDecision = typeof PullRequestReviewDecision.Type
 
 /**
+ * The possible events to perform on a pull request review.
+ *
+ * - `APPROVE`: Submit feedback and approve merging these changes.
+ * - `COMMENT`: Submit general feedback without explicit approval.
+ * - `DISMISS`: Dismiss review so it now longer effects merging.
+ * - `REQUEST_CHANGES`: Submit feedback that must be addressed before merging.
+ */
+export const PullRequestReviewEvent = Schema.Literals(["APPROVE", "COMMENT", "DISMISS", "REQUEST_CHANGES"])
+export type PullRequestReviewEvent = typeof PullRequestReviewEvent.Type
+
+/**
  * The possible states of a pull request review.
  *
  * - `APPROVED`: A review allowing the pull request to merge.

@@ -304,7 +304,10 @@ const ReviewSubmissionSchema = Schema.Struct({
   ),
 });
 
-const REVIEW_EVENTS: Record<PullRequestReviewVerdict, "COMMENT" | "APPROVE" | "REQUEST_CHANGES"> = {
+export const REVIEW_EVENTS: Record<
+  PullRequestReviewVerdict,
+  "COMMENT" | "APPROVE" | "REQUEST_CHANGES"
+> = {
   comment: "COMMENT",
   approve: "APPROVE",
   "request-changes": "REQUEST_CHANGES",

@@ -802,6 +802,108 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  const pendingReviewAnswer = (
+    review: { readonly id: string; readonly commit: string } | null,
+  ) => ({
+    data: {
+      repository: {
+        pullRequest: {
+          reviews: {
+            nodes: review === null ? [] : [{ id: review.id, commit: { oid: review.commit } }],
+          },
+        },
+      },
+    },
+  });
+  const pendingAtHead = [
+    "query ViewerPendingReview",
+    pendingReviewAnswer({ id: "PRR_1", commit: "abc123" }),
+  ] as const;
+  const pendingSubmitted = [
+    "mutation SubmitPendingReview",
+    { data: { submitPullRequestReview: { pullRequestReview: { id: "PRR_1" } } } },
+  ] as const;
+  /** GitHub's answer to creating a review while the viewer already has a pending one. */
+  const pendingReviewConflict = (
+    ...routes: ReadonlyArray<readonly [needle: string, body: unknown]>
+  ) => {
+    route(...routes);
+    const routed = mockedExecute.getMockImplementation();
+    mockedExecute.mockImplementation((call) =>
+      call.kind === "rest" && call.path.endsWith("/reviews")
+        ? Effect.fail(
+            new GitHubRequestPolicy.GitHubApiResponseError({
+              host: call.host,
+              operation: call.operation,
+              status: 422,
+              githubErrors: ["User can only have one pending review per pull request"],
+            }),
+          )
+        : routed!(call),
+    );
+  };
+  const reviewInput = {
+    ...pullRequestInput,
+    verdict: "approve" as const,
+    body: "Looks good",
+    comments: [],
+    expectedHeadSha: "abc123",
+  };
+
+  it.effect("submits the viewer's pending review when GitHub refuses a second one", () =>
+    Effect.gen(function* () {
+      pendingReviewConflict(pendingAtHead, pendingSubmitted);
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      yield* api.submitReview(reviewInput);
+      // A blank summary leaves the one already written on GitHub in place.
+      yield* api.submitReview({ ...reviewInput, body: "" });
+      expect(variablesOf("mutation SubmitPendingReview")).toEqual([
+        { reviewId: "PRR_1", event: "APPROVE", body: "Looks good" },
+        { reviewId: "PRR_1", event: "APPROVE" },
+      ]);
+    }),
+  );
+
+  it.effect("keeps GitHub's refusal when the viewer has no pending review", () =>
+    Effect.gen(function* () {
+      pendingReviewConflict(["query ViewerPendingReview", pendingReviewAnswer(null)]);
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const error = yield* Effect.flip(api.submitReview(reviewInput));
+      expect(error.message).toContain("User can only have one pending review per pull request");
+      expect(variablesOf("mutation SubmitPendingReview")).toEqual([]);
+    }),
+  );
+
+  it.effect("refuses a pending review it cannot submit as reviewed, and writes nothing", () =>
+    Effect.gen(function* () {
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const lineComment = {
+        path: "src/a.ts",
+        position: { kind: "added", newLine: 9 },
+        body: "Line",
+      } as const;
+      pendingReviewConflict(pendingAtHead);
+      const refused = [
+        yield* Effect.flip(api.submitReview({ ...reviewInput, comments: [lineComment] })),
+        yield* Effect.flip(
+          api.submitReview({ ...pullRequestInput, verdict: "comment", body: "", comments: [] }),
+        ),
+      ];
+      pendingReviewConflict([
+        "query ViewerPendingReview",
+        pendingReviewAnswer({ id: "PRR_1", commit: "old111" }),
+      ]);
+      refused.push(
+        yield* Effect.flip(api.submitReview(reviewInput)),
+        yield* Effect.flip(api.submitReview({ ...reviewInput, verdict: "comment" })),
+      );
+      expect(refused.map((error) => error._tag)).toEqual(
+        Array(4).fill("GitHubPendingReviewConflictError"),
+      );
+      expect(variablesOf("mutation SubmitPendingReview")).toEqual([]);
+    }),
+  );
+
   it.effect("tails Actions job logs and re-runs a run's failed jobs together", () =>
     Effect.gen(function* () {
       const runOf: Record<string, number> = {

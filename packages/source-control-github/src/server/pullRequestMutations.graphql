@@ -33,6 +33,15 @@ mutation AddReviewThreadReply($threadId: ID!, $body: String!) {
   }
 }
 
+# Without `$body` GitHub keeps the summary the pending review already has; an empty string clears it.
+mutation SubmitPendingReview($reviewId: ID!, $event: PullRequestReviewEvent!, $body: String) {
+  submitPullRequestReview(input: { pullRequestReviewId: $reviewId, event: $event, body: $body }) {
+    pullRequestReview {
+      id
+    }
+  }
+}
+
 mutation AddReaction($subjectId: ID!, $content: ReactionContent!) {
   addReaction(input: { subjectId: $subjectId, content: $content }) {
     reaction {

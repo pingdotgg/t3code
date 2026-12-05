@@ -205,7 +205,7 @@ export const IssueCommentConnection = Schema.Struct({
 export interface IssueCommentConnection extends Schema.Struct.Type<typeof IssueCommentConnection.fields> {}
 
 /** A review object for a given pull request. */
-export const ReviewsNodesPullRequestReview = Schema.Struct({
+export const ReviewThreadsRepositoryPullRequestReviewsNodesPullRequestReview = Schema.Struct({
   /** The Node ID of the PullRequestReview object */
   id: Shared.ID,
   /** The moment the editor made the last edit */
@@ -215,14 +215,14 @@ export const ReviewsNodesPullRequestReview = Schema.Struct({
   /** A list of reactions grouped by content left on the subject. */
   reactionGroups: Schema.NullOr(Schema.Array(ReactionGroup))
 })
-export interface ReviewsNodesPullRequestReview extends Schema.Struct.Type<typeof ReviewsNodesPullRequestReview.fields> {}
+export interface ReviewThreadsRepositoryPullRequestReviewsNodesPullRequestReview extends Schema.Struct.Type<typeof ReviewThreadsRepositoryPullRequestReviewsNodesPullRequestReview.fields> {}
 
 /** The connection type for PullRequestReview. */
-export const ReviewsPullRequestReviewConnection = Schema.Struct({
+export const ReviewThreadsRepositoryPullRequestReviewsPullRequestReviewConnection = Schema.Struct({
   /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(ReviewsNodesPullRequestReview)))
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(ReviewThreadsRepositoryPullRequestReviewsNodesPullRequestReview)))
 })
-export interface ReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof ReviewsPullRequestReviewConnection.fields> {}
+export interface ReviewThreadsRepositoryPullRequestReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof ReviewThreadsRepositoryPullRequestReviewsPullRequestReviewConnection.fields> {}
 
 /** A user is an individual's account on GitHub that owns repositories and can make new content. */
 export const RequestedReviewerUser = Schema.Struct({
@@ -355,7 +355,7 @@ export const GitActorConnection = Schema.Struct({
 export interface GitActorConnection extends Schema.Struct.Type<typeof GitActorConnection.fields> {}
 
 /** Represents a Git commit. */
-export const Commit = Schema.Struct({
+export const CommitsNodesCommitCommit = Schema.Struct({
   /** The Git object ID */
   oid: Shared.GitObjectID,
   /** The Git commit message headline */
@@ -368,12 +368,12 @@ export const Commit = Schema.Struct({
    */
   authors: GitActorConnection
 })
-export interface Commit extends Schema.Struct.Type<typeof Commit.fields> {}
+export interface CommitsNodesCommitCommit extends Schema.Struct.Type<typeof CommitsNodesCommitCommit.fields> {}
 
 /** Represents a Git commit part of a pull request. */
 export const PullRequestCommit = Schema.Struct({
   /** The Git commit object */
-  commit: Commit
+  commit: CommitsNodesCommitCommit
 })
 export interface PullRequestCommit extends Schema.Struct.Type<typeof PullRequestCommit.fields> {}
 
@@ -399,7 +399,7 @@ export const ReviewThreadsRepositoryPullRequestPullRequest = Schema.Struct({
   /** A list of comments associated with the pull request. */
   comments: IssueCommentConnection,
   /** A list of reviews associated with the pull request. */
-  reviews: Schema.NullOr(ReviewsPullRequestReviewConnection),
+  reviews: Schema.NullOr(ReviewThreadsRepositoryPullRequestReviewsPullRequestReviewConnection),
   /** A list of review requests associated with the pull request. */
   reviewRequests: Schema.NullOr(ReviewRequestConnection),
   /** A list of latest reviews per user associated with the pull request that are not also pending review. */
@@ -633,5 +633,70 @@ export declare namespace ReviewDismissals {
   export type Result = typeof ReviewDismissals.result.Type
 }
 
+/** Represents a Git commit. */
+export const ReviewsNodesCommitCommit = Schema.Struct({
+  /** The Git object ID */
+  oid: Shared.GitObjectID
+})
+export interface ReviewsNodesCommitCommit extends Schema.Struct.Type<typeof ReviewsNodesCommitCommit.fields> {}
+
+/** A review object for a given pull request. */
+export const ViewerPendingReviewRepositoryPullRequestReviewsNodesPullRequestReview = Schema.Struct({
+  /** The Node ID of the PullRequestReview object */
+  id: Shared.ID,
+  /** Identifies the commit associated with this pull request review. */
+  commit: Schema.NullOr(ReviewsNodesCommitCommit)
+})
+export interface ViewerPendingReviewRepositoryPullRequestReviewsNodesPullRequestReview extends Schema.Struct.Type<typeof ViewerPendingReviewRepositoryPullRequestReviewsNodesPullRequestReview.fields> {}
+
+/** The connection type for PullRequestReview. */
+export const ViewerPendingReviewRepositoryPullRequestReviewsPullRequestReviewConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(ViewerPendingReviewRepositoryPullRequestReviewsNodesPullRequestReview)))
+})
+export interface ViewerPendingReviewRepositoryPullRequestReviewsPullRequestReviewConnection extends Schema.Struct.Type<typeof ViewerPendingReviewRepositoryPullRequestReviewsPullRequestReviewConnection.fields> {}
+
+/** A repository pull request. */
+export const ViewerPendingReviewRepositoryPullRequestPullRequest = Schema.Struct({
+  /** A list of reviews associated with the pull request. */
+  reviews: Schema.NullOr(ViewerPendingReviewRepositoryPullRequestReviewsPullRequestReviewConnection)
+})
+export interface ViewerPendingReviewRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof ViewerPendingReviewRepositoryPullRequestPullRequest.fields> {}
+
+/** A repository contains the content for a project. */
+export const ViewerPendingReviewRepositoryRepository = Schema.Struct({
+  /** Returns a single pull request from the current repository by number. */
+  pullRequest: Schema.NullOr(ViewerPendingReviewRepositoryPullRequestPullRequest)
+})
+export interface ViewerPendingReviewRepositoryRepository extends Schema.Struct.Type<typeof ViewerPendingReviewRepositoryRepository.fields> {}
+
+/** `query ViewerPendingReview` */
+export const ViewerPendingReview = GraphQL.query("ViewerPendingReview", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){reviews(states:[PENDING]first:1){nodes{id commit{oid}}}}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(ViewerPendingReviewRepositoryRepository)
+  })
+})
+export declare namespace ViewerPendingReview {
+  export type Variables = typeof ViewerPendingReview.variables.Type
+  export type Result = typeof ViewerPendingReview.result.Type
+}
+
 /** Every operation in pullRequestReviews.graphql. */
-export const PullRequestReviewsGraphQLGroup = GraphQLGroup.make(ReviewThreads, ReviewThreadPages, ReviewThreadComments, ReviewDismissals)
+export const PullRequestReviewsGraphQLGroup = GraphQLGroup.make(ReviewThreads, ReviewThreadPages, ReviewThreadComments, ReviewDismissals, ViewerPendingReview)
