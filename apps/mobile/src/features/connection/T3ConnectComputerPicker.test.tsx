@@ -23,7 +23,6 @@ const { Children, harness } = vi.hoisted(() => {
         version += 1;
         for (const listener of listeners) listener();
       },
-      hasConnections: false,
       connectedEnvironments: [] as Array<{ environmentId: EnvironmentId; isEnabled: boolean }>,
       relayManagedIds: new Set<EnvironmentId>(),
       relayEnvironments: [] as Array<Record<string, unknown>>,
@@ -79,10 +78,11 @@ vi.mock("@effect/atom-react", () => ({
     return harness.presentation;
   },
 }));
+vi.mock("expo-image", () => ({ Image: () => null }));
+vi.mock("../cloud/ConnectSignInButtons", () => ({ ConnectSignInButtons: () => null }));
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
 }));
-vi.mock("../../components/NewThreadButton", () => ({ NewThreadButton: () => null }));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({
   AppActivityIndicator: () => null,
 }));
@@ -106,11 +106,6 @@ vi.mock("../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../../components/ui/Dialog", () => ({ confirm: vi.fn() }));
-vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
-vi.mock("../../components/ui/FloatingActionButton", () => ({
-  FloatingActionButton: () => null,
-}));
-vi.mock("../../components/ui/ScreenContent", () => ({ ScreenContent: Children }));
 vi.mock("../../connection/catalog", () => ({
   environmentCatalog: { stateAtom: () => "catalog" },
 }));
@@ -124,20 +119,7 @@ vi.mock("../../state/shell", () => ({
     return { status: harness.shellStatus };
   },
 }));
-vi.mock("../../state/workspace", () => ({
-  useWorkspaceState: () => {
-    useHarnessVersion();
-    return {
-      state: {
-        isLoadingConnections: false,
-        hasConnections: harness.hasConnections,
-      },
-    };
-  },
-}));
 vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => true }));
-vi.mock("../settings/settings-navigation", () => ({ openSettings: vi.fn() }));
-vi.mock("../layout/workspace/workspace-tabs-state", () => ({ workspaceUsesColumns: () => true }));
 vi.mock("./ConnectionDiagnosisDetails", () => ({
   useConnectionDiagnosis: () => ({ diagnosis: { summary: null } }),
 }));
@@ -172,7 +154,6 @@ vi.mock("./useConnectionController", () => ({
   },
 }));
 
-import { WorkspaceEmptyDetail } from "../layout/WorkspaceEmptyDetail";
 import { T3ConnectComputerPicker } from "./T3ConnectComputerPicker";
 
 const studioId = EnvironmentId.make("env_studio_1111");
@@ -209,7 +190,6 @@ function makeRelayEntry(id: EnvironmentId, label: string) {
 
 function resetHarness() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  harness.hasConnections = false;
   harness.connectedEnvironments = [];
   harness.relayManagedIds = new Set();
   harness.relayEnvironments = [makeRelayEntry(studioId, "Studio Mac")];
@@ -220,10 +200,9 @@ function resetHarness() {
   harness.setEnvironmentEnabled.mockReset().mockResolvedValue(AsyncResult.success(undefined));
 }
 
-it("keeps approval verification code mounted in tablet split view after hasConnections flips true", async () => {
+it("first run opens the account's only computer without a tap, and does not reopen it after going back", async () => {
   resetHarness();
   harness.connectRelayEnvironment.mockImplementation(async () => {
-    harness.hasConnections = true;
     harness.relayManagedIds = new Set([studioId]);
     harness.presentation = {
       entry: { target: { label: "Studio Mac" } },
@@ -242,29 +221,20 @@ it("keeps approval verification code mounted in tablet split view after hasConne
   const root = createRoot(container);
   try {
     await act(async () => {
-      root.render(<WorkspaceEmptyDetail tab="threads" />);
+      root.render(<T3ConnectComputerPicker autoOpenSingleComputer onAdvanced={vi.fn()} />);
     });
-    const openBtn = [...container.querySelectorAll("button")].find((node) =>
-      node.textContent?.includes("Open Studio Mac"),
-    );
-    expect(openBtn).toBeDefined();
-
-    await act(async () => {
-      openBtn!.click();
-    });
+    expect(harness.connectRelayEnvironment).toHaveBeenCalledOnce();
     expect(container.textContent).toContain("Waiting for approval");
     expect(container.textContent).toContain("ABCD-4321");
 
-    // Once approved and live, the detail pane transitions out of first-run setup.
+    const backBtn = [...container.querySelectorAll("button")].find(
+      (node) => node.textContent?.trim() === "Choose another computer",
+    );
     await act(async () => {
-      harness.presentation = {
-        entry: { target: { label: "Studio Mac" } },
-        connection: { phase: "connected", awaitingApproval: false },
-      };
-      harness.shellStatus = "live";
-      harness.notify();
+      backBtn!.click();
     });
-    expect(container.textContent).toContain("Select a thread");
+    expect(container.textContent).toContain("Open Studio Mac");
+    expect(harness.connectRelayEnvironment).toHaveBeenCalledOnce();
   } finally {
     await act(async () => {
       root.unmount();
@@ -275,7 +245,6 @@ it("keeps approval verification code mounted in tablet split view after hasConne
 
 it("registers the T3 Connect relay route even when the computer was already saved by direct pairing", async () => {
   resetHarness();
-  harness.hasConnections = true;
   harness.connectedEnvironments = [{ environmentId: studioId, isEnabled: true }];
   harness.relayManagedIds = new Set(); // Direct-paired only, no relay route yet.
   harness.presentation = {
@@ -383,7 +352,6 @@ it("surfaces relay registration and enable failures and retries the failed comma
 
 it("surfaces enable failures on a disabled computer and repeats enable on retry", async () => {
   resetHarness();
-  harness.hasConnections = true;
   harness.connectedEnvironments = [{ environmentId: studioId, isEnabled: false }];
   harness.relayManagedIds = new Set([studioId]);
   harness.setEnvironmentEnabled

@@ -8,7 +8,7 @@ T3 Connect links your host to your other devices without router port-forwarding.
 
 - **Desktop host**: Open **Connect your phone** from the command palette (`⌘K` / `Ctrl+K`) or **Settings → Sharing & access → Phone** to sign in and share this computer (or toggle **T3 Connect** directly in **Settings → Sharing & access**). Note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access.
 - **CLI / headless host**: Run `t3 up` (or `t3 connect` / `t3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t3 status [--json]`.
-- **Phone and other devices**: Sign in to the same T3 Connect account and open your computer (use **Advanced** to pair over a LAN or Tailscale with a one-time QR code or address and code).
+- **Phone and other devices**: Sign in to the same T3 Connect account and open your computer (use **Connect locally instead** to pair over a LAN or Tailscale with a one-time QR code or address and code).
 
 ### Approve new devices
 

@@ -83,6 +83,7 @@ import {
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
+import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
 import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
 import {
   AddProjectLocalRoute,
@@ -872,6 +873,18 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: SettingsLegalRouteScreen,
       linking: "settings/legal",
       options: modalRoute({ header: "solid" }),
+    }),
+    Welcome: createNativeStackScreen({
+      screen: WelcomeRouteScreen,
+      linking: "welcome",
+      // It opens with no animation so a launch never shows Home first, then fades out when it
+      // closes. Closing is its own button, so a swipe can't drop a sign-in.
+      options: { ...modalRoute(), gestureEnabled: false, animation: "none" },
+      listeners: ({ navigation }) => ({
+        transitionEnd: ({ data }) => {
+          if (!data.closing) navigation.setOptions({ animation: "fade" });
+        },
+      }),
     }),
     ConnectOnboarding: createNativeStackScreen({
       screen: ConnectOnboardingRouteScreen,

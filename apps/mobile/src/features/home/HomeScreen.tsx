@@ -9,10 +9,7 @@ import { environmentCatalog } from "../../connection/catalog";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { environmentPresentations } from "../../state/presentation";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
-import {
-  ApprovalWaitingCard,
-  T3ConnectComputerPicker,
-} from "../connection/T3ConnectComputerPicker";
+import { ApprovalWaitingCard } from "../connection/T3ConnectComputerPicker";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -151,7 +148,7 @@ interface HomeScreenProps {
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAddConnection: () => void;
-  readonly onAddConnectionAdvanced: () => void;
+  readonly onOpenWelcome: () => void;
   readonly onOpenEnvironments: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
@@ -723,101 +720,76 @@ export function HomeScreen(props: HomeScreenProps) {
         "this environment");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
   const firstConnectingId = props.catalogState.connectingEnvironments[0]?.environmentId ?? null;
-  const inSidebar = usePaneRole() === "sidebar";
-  const [setupInProgress, setSetupInProgress] = useState(false);
 
   if (!hasAnyThreads) {
-    const showFirstRunConnect =
-      hasCloudPublicConfig() && !inSidebar && (setupInProgress || emptyState.kind === "first-run");
+    // Welcome signs in and picks the computer; without cloud config only pairing is left.
+    const opensWelcome = hasCloudPublicConfig() && emptyState.kind === "first-run";
     const isRecovery = emptyState.kind === "recovery";
-    const emptyActionLabel = isRecovery ? gt`Manage environments` : gt`Add environment`;
-    const handleEmptyAction = isRecovery ? props.onOpenEnvironments : props.onAddConnection;
+    const emptyActionLabel = isRecovery
+      ? gt`Manage environments`
+      : opensWelcome
+        ? gt`Connect your computer`
+        : gt`Add environment`;
+    const handleEmptyAction = isRecovery
+      ? props.onOpenEnvironments
+      : opensWelcome
+        ? props.onOpenWelcome
+        : props.onAddConnection;
 
     return (
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
-          {showFirstRunConnect ? (
-            <ScrollView
-              contentInsetAdjustmentBehavior="automatic"
-              showsVerticalScrollIndicator={false}
-              className={cn("flex-1", Platform.OS !== "android" && contentBackground)}
-              contentContainerStyle={{
-                flexGrow: 1,
-                justifyContent: "center",
-                alignItems: "center",
-                paddingBottom:
-                  Platform.OS === "ios" ? iosBottomClearance : Math.max(insets.bottom, 24),
-                paddingTop: emptyTopInset,
-                paddingLeft: 24 + (contentSideInsets?.left ?? 0),
-                paddingRight: 24 + (contentSideInsets?.right ?? 0),
-              }}
-            >
-              <View className="w-full max-w-[430px]">
-                <T3ConnectComputerPicker
-                  variant="landing"
-                  active={props.visible}
-                  onSelectionStart={() => setSetupInProgress(true)}
-                  onSelectedLive={() => setSetupInProgress(false)}
-                  onAdvanced={() => {
-                    setSetupInProgress(false);
-                    props.onAddConnectionAdvanced();
-                  }}
+          <View
+            className={cn(
+              "flex-1 items-center justify-center px-8",
+              Platform.OS !== "android" && contentBackground,
+            )}
+            style={{
+              paddingBottom:
+                Platform.OS === "ios" ? iosBottomClearance : Math.max(insets.bottom, 24),
+              paddingTop: emptyTopInset,
+              paddingLeft: 32 + (contentSideInsets?.left ?? 0),
+              paddingRight: 32 + (contentSideInsets?.right ?? 0),
+            }}
+          >
+            <View className="w-full max-w-[430px]">
+              {firstConnectingId !== null && !props.catalogState.hasLoadedShellSnapshot ? (
+                <HomeConnectingOrApprovalState
+                  environmentId={firstConnectingId}
+                  fallbackTitle={emptyState.title}
+                  fallbackDetail={emptyState.detail}
+                  loading={emptyState.loading}
+                  onManageEnvironments={props.onOpenEnvironments}
                 />
-              </View>
-            </ScrollView>
-          ) : (
-            <View
-              className={cn(
-                "flex-1 items-center justify-center px-8",
-                Platform.OS !== "android" && contentBackground,
-              )}
-              style={{
-                paddingBottom:
-                  Platform.OS === "ios" ? iosBottomClearance : Math.max(insets.bottom, 24),
-                paddingTop: emptyTopInset,
-                paddingLeft: 32 + (contentSideInsets?.left ?? 0),
-                paddingRight: 32 + (contentSideInsets?.right ?? 0),
-              }}
-            >
-              <View className="w-full max-w-[430px]">
-                {firstConnectingId !== null && !props.catalogState.hasLoadedShellSnapshot ? (
-                  <HomeConnectingOrApprovalState
-                    environmentId={firstConnectingId}
-                    fallbackTitle={emptyState.title}
-                    fallbackDetail={emptyState.detail}
-                    loading={emptyState.loading}
-                    onManageEnvironments={props.onOpenEnvironments}
+              ) : (
+                <>
+                  <EmptyState
+                    title={emptyState.title}
+                    detail={emptyState.detail}
+                    actionLabel={emptyState.showsAddEnvironment ? emptyActionLabel : undefined}
+                    onAction={emptyState.showsAddEnvironment ? handleEmptyAction : undefined}
+                    action={
+                      Platform.OS === "android" && emptyState.showsAddEnvironment ? (
+                        <FloatingActionButton
+                          label={emptyActionLabel}
+                          icon={isRecovery ? "desktopcomputer" : "plus"}
+                          variant="extended"
+                          tone="primary"
+                          onPress={handleEmptyAction}
+                        />
+                      ) : undefined
+                    }
+                    variant="plain"
                   />
-                ) : (
-                  <>
-                    <EmptyState
-                      title={emptyState.title}
-                      detail={emptyState.detail}
-                      actionLabel={emptyState.showsAddEnvironment ? emptyActionLabel : undefined}
-                      onAction={emptyState.showsAddEnvironment ? handleEmptyAction : undefined}
-                      action={
-                        Platform.OS === "android" && emptyState.showsAddEnvironment ? (
-                          <FloatingActionButton
-                            label={emptyActionLabel}
-                            icon={isRecovery ? "desktopcomputer" : "plus"}
-                            variant="extended"
-                            tone="primary"
-                            onPress={handleEmptyAction}
-                          />
-                        ) : undefined
-                      }
-                      variant="plain"
-                    />
-                    {emptyState.loading ? (
-                      <View className="mt-4 items-center">
-                        <AppActivityIndicator colorClassName="accent-icon-muted" />
-                      </View>
-                    ) : null}
-                  </>
-                )}
-              </View>
+                  {emptyState.loading ? (
+                    <View className="mt-4 items-center">
+                      <AppActivityIndicator colorClassName="accent-icon-muted" />
+                    </View>
+                  ) : null}
+                </>
+              )}
             </View>
-          )}
+          </View>
         </ScreenContent>
       </View>
     );

@@ -1,18 +1,14 @@
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT } from "gt-react-native";
-import { useState } from "react";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { NewThreadButton } from "../../components/NewThreadButton";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { useWorkspaceState } from "../../state/workspace";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
-import { T3ConnectComputerPicker } from "../connection/T3ConnectComputerPicker";
-import { openSettings } from "../settings/settings-navigation";
 import { workspaceUsesColumns, type WorkspaceTab } from "./workspace/workspace-tabs-state";
 
 export function WorkspaceEmptyDetail(props: {
@@ -22,51 +18,13 @@ export function WorkspaceEmptyDetail(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
-  const { state: catalogState } = useWorkspaceState();
-  const [setupInProgress, setSetupInProgress] = useState(false);
+  // Welcome signs in and picks the computer; without cloud config only pairing is left.
+  const opensWelcome = hasCloudPublicConfig();
   const pullRequests = props.tab === "pullRequests";
   const issues = props.tab === "issues";
   const settings = props.tab === "settings";
   if (props.tab !== undefined && props.tab !== "settings" && !workspaceUsesColumns(props.tab))
     return <View className="flex-1 bg-screen" />;
-
-  const showFirstRunConnect =
-    !settings &&
-    hasCloudPublicConfig() &&
-    (setupInProgress || (!catalogState.isLoadingConnections && !catalogState.hasConnections));
-
-  if (showFirstRunConnect) {
-    return (
-      <ScreenContent surface="screen">
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          showsVerticalScrollIndicator={false}
-          className={Platform.OS === "android" ? "flex-1" : "flex-1 bg-screen"}
-          contentContainerStyle={{
-            flexGrow: 1,
-            justifyContent: "center",
-            alignItems: "center",
-            paddingHorizontal: 32,
-            paddingVertical: 24,
-          }}
-        >
-          <View className="w-full max-w-[430px]">
-            <T3ConnectComputerPicker
-              variant="landing"
-              active
-              onSelectionStart={() => setSetupInProgress(true)}
-              onSelectedLive={() => setSetupInProgress(false)}
-              onAdvanced={() => {
-                setSetupInProgress(false);
-                openSettings(navigation, "SettingsEnvironmentNew", { mode: "direct" });
-              }}
-            />
-          </View>
-        </ScrollView>
-      </ScreenContent>
-    );
-  }
-
   return (
     <ScreenContent surface="screen">
       <View
@@ -84,11 +42,13 @@ export function WorkspaceEmptyDetail(props: {
               variant="plain"
               action={
                 <FloatingActionButton
-                  label={gt`Add environment`}
-                  icon="plus"
+                  label={opensWelcome ? gt`Connect your computer` : gt`Add environment`}
+                  icon={opensWelcome ? "desktopcomputer" : "plus"}
                   variant="extended"
                   tone="primary"
-                  onPress={props.onAddConnection}
+                  onPress={
+                    opensWelcome ? () => navigation.navigate("Welcome") : props.onAddConnection
+                  }
                 />
               }
             />

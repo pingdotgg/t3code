@@ -80,6 +80,8 @@ import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
+import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator";
+import { useWelcomeLaunchPending } from "./features/connection/welcomeLaunch";
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
@@ -231,6 +233,8 @@ function SplashScreenCoordinator() {
   const { isReady } = useAppearancePreferences();
   const shellCachesRead = useAtomValue(shellCachesReadAtom);
   const homeRowsPending = useLaunchSplashHomeRowsPending();
+  // Without cloud config no Welcome exists to wait for.
+  const welcomePending = useWelcomeLaunchPending() && hasCloudPublicConfig();
   const [waitEnded, setWaitEnded] = useState(false);
   const hidden = useRef(false);
 
@@ -248,13 +252,14 @@ function SplashScreenCoordinator() {
       // Home holds the splash in a layout effect of the commit that gives it rows. That can be
       // this commit, after this render read the store.
       homeRowsPending: homeRowsPending || launchSplashHomeRowsPending(),
+      welcomePending,
       waitEnded,
     });
     if (!canHide || hidden.current) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
-  }, [isReady, shellCachesRead, homeRowsPending, waitEnded]);
+  }, [isReady, shellCachesRead, homeRowsPending, welcomePending, waitEnded]);
 
   return null;
 }
@@ -300,6 +305,7 @@ function AppContent() {
 
   return (
     <>
+      <WelcomeCoordinator />
       <SplashScreenCoordinator />
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />

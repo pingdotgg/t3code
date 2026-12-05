@@ -6,6 +6,7 @@ const launched = {
   preferencesReady: true,
   shellCachesRead: true,
   homeRowsPending: false,
+  welcomePending: false,
   waitEnded: false,
 };
 

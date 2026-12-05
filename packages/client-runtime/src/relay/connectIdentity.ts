@@ -130,11 +130,28 @@ export interface ClerkAuthClientSource {
   readonly client?: { readonly lastAuthenticationStrategy?: string | null } | null;
 }
 
+/** The sign-up the Clerk client holds, if any. A new attempt replaces it with a new id. */
+export function readClerkSignUpId(
+  clerk:
+    | { readonly client?: { readonly signUp?: { readonly id?: string } | null } | null }
+    | null
+    | undefined,
+): string | null {
+  return clerk?.client?.signUp?.id ?? null;
+}
+
+/** The strategy of the last sign-in on this Clerk client, which outlives a sign-out. */
+export function readClerkLastAuthenticationStrategy(
+  clerk: ClerkAuthClientSource | null | undefined,
+): string | null {
+  return clerk?.client?.lastAuthenticationStrategy ?? null;
+}
+
 export function readClerkAuthMethodLabel(
   clerk: ClerkAuthClientSource | null | undefined,
   resolve: M = mFallback,
 ): string | null {
-  return formatClerkAuthMethodLabel(clerk?.client?.lastAuthenticationStrategy, resolve);
+  return formatClerkAuthMethodLabel(readClerkLastAuthenticationStrategy(clerk), resolve);
 }
 
 /** True for an active remote mobile or tablet client session (excluding the caller's own session). */
