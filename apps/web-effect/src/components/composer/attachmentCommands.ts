@@ -1,4 +1,5 @@
 import { Command, Component } from "effect/ui";
+import { HtmlFiles } from "effect/ui/html";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import {
   executeConnectedEnvironmentHttpRequest,
@@ -15,6 +16,7 @@ import {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { isSvgAttachment } from "@t3tools/shared/image";
 import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -37,15 +39,31 @@ import { folderDropTarget } from "../desktop/drag/composerFolderDrop.ts";
 import { ComposerMessage } from "./composerState.ts";
 import { ThreadMention } from "../../domain/composer/composerSchemas.ts";
 
-/** An object URL for a staged file, to preview or play it before it is sent. */
+/**
+ * apps/web's localFileUrl: a staged SVG previews from a data: URL, whose origin is opaque, and any
+ * other file from an object URL. None when the file can't be read.
+ */
+export const localPreviewUrl = (file: File) =>
+  isSvgAttachment({ name: file.name, mimeType: file.type })
+    ? HtmlFiles.readAsDataUrl(new Blob([file], { type: "image/svg+xml" })).pipe(Effect.option)
+    : Effect.sync(() =>
+        typeof URL.createObjectURL === "function"
+          ? Option.some(URL.createObjectURL(file))
+          : Option.none(),
+      );
+
+/** A URL for a staged file, to preview or play it before it is sent. */
 export const MakeLocalPreview = Command.make(
   "t3/ComposerMakeLocalPreview",
   { args: { id: Schema.String, file: Schema.instanceOf(File), open: Schema.Boolean } },
   ({ id, file, open }) =>
-    Effect.sync(() =>
-      typeof URL.createObjectURL === "function"
-        ? ComposerMessage.ReceivedLocalPreview({ id, url: URL.createObjectURL(file), open })
-        : Component.noop,
+    localPreviewUrl(file).pipe(
+      Effect.map(
+        Option.match({
+          onNone: () => Component.noop,
+          onSome: (url) => ComposerMessage.ReceivedLocalPreview({ id, url, open }),
+        }),
+      ),
     ),
 );
 

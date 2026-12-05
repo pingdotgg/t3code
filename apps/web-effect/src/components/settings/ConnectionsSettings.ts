@@ -139,6 +139,11 @@ import {
 } from "@t3tools/client-runtime/environments-map";
 import { AgentsPeerLinksTag } from "../../domain/settings/AgentsModel.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
+import {
+  LinkAddressPrefill,
+  linkAddressPrefill,
+  linkAddressTarget,
+} from "./connections/linkPrefill.ts";
 
 const LinkDraft = Schema.Struct({
   url: Schema.String,
@@ -151,6 +156,8 @@ const LinkDraft = Schema.Struct({
   mintFailed: Schema.Array(Schema.String),
   /** The environment the link is made on; this page's own when null. */
   source: Schema.optionalKey(Schema.NullOr(EnvironmentId)),
+  /** The address the map knows for the machine the dialog opened for. */
+  prefill: Schema.optionalKey(Schema.NullOr(LinkAddressPrefill)),
 });
 
 const FleetFocusSchema = Schema.Struct({
@@ -467,7 +474,11 @@ const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
     environmentId: EnvironmentId,
   },
   CompletedForgetEdge: { error: Schema.NullOr(Schema.String) },
-  PressedMapAddEnvironment: { host: Schema.NullOr(Schema.String) },
+  PressedMapAddEnvironment: {
+    environmentId: EnvironmentId,
+    label: Schema.String,
+    host: Schema.NullOr(Schema.String),
+  },
   PickedView: { view: EnvironmentsView },
   ChangedMapQuery: { value: Schema.String },
   PressedZoomIn: {},
@@ -1580,6 +1591,7 @@ const linkDraftFor = (
   source: model.environments.some((entry) => entry.environmentId === source && entry.primary)
     ? null
     : source,
+  prefill: offer === null ? null : linkAddressPrefill(offer),
 });
 
 export const ConnectionsSettings = Html.component({
@@ -2019,8 +2031,16 @@ export const ConnectionsSettings = Html.component({
         error === null
           ? $.evolve({ forgettingEdge: null, mapFocus: null })
           : $.evolve({ forgettingEdge: null, error }),
-      PressedMapAddEnvironment: ($, { host }) =>
-        $.evolve({ addDraft: { ...emptyAddDraft(null), host: host ?? "" }, addError: null }),
+      // A machine the map knows only through a link is paired as that machine, at its address.
+      PressedMapAddEnvironment: ($, { environmentId, label, host }) =>
+        $.evolve({
+          addDraft: {
+            ...emptyAddDraft(null),
+            host: host ?? "",
+            connectTarget: { environmentId, label },
+          },
+          addError: null,
+        }),
       PickedView: ($, { view }) => $.evolve({ view }),
       ChangedMapQuery: ($, { value }) => $.evolve({ mapQuery: value }),
       PressedZoomIn: ($) => $.evolve({ zoom: (zoom) => Math.min(MAX_ZOOM, zoom * 1.25) }),
@@ -2635,17 +2655,19 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         const plan = linkPlan(draft, $.model.linkMachines, $.model.linkMintable);
         if (!plan.ready) return $.model;
         const machine = plan.machine;
-        const typed = machine === null || plan.needsAddress;
+        const target =
+          machine === null || plan.needsAddress
+            ? linkAddressTarget(draft.url, draft.prefill ?? null)
+            : {
+                urls: machine.urls,
+                expected: { environmentId: machine.environmentId, label: machine.label },
+              };
         return $.evolve({ linking: true, error: null }).run(
           LinkToMachine.make({
-            urls: typed ? [draft.url.trim()] : [...(machine?.urls ?? [])],
+            urls: [...target.urls],
             pairingCode: draft.pairingCode,
             access: draft.access,
-            // A typed address links alone: only this app's own addresses name a machine.
-            expected:
-              typed || machine === null
-                ? null
-                : { environmentId: machine.environmentId, label: machine.label },
+            expected: target.expected,
             mint: plan.canMint,
             ...(draft.source === null || draft.source === undefined
               ? {}
@@ -3114,8 +3136,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                       sourceId: edge.to,
                       targetId: edge.from,
                     }),
-                  onAddEnvironment: (host) =>
-                    ConnectionsSettingsMessage.PressedMapAddEnvironment({ host }),
+                  onAddEnvironment: (target) =>
+                    ConnectionsSettingsMessage.PressedMapAddEnvironment(target),
                   onReconnect: (environmentId) =>
                     ConnectionsSettingsMessage.PressedRetry({ environmentId }),
                   versionOf: (environmentId) =>

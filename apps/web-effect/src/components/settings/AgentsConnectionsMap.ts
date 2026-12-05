@@ -434,7 +434,12 @@ export interface FleetMapOptions<M, RS, RC = never> {
   readonly onHelp: (open: boolean) => M;
   readonly onForget: (edge: FleetLinkEdge) => M;
   readonly onLinkBack: (edge: FleetLinkEdge) => M;
-  readonly onAddEnvironment: (host: string | null) => M;
+  /** Pairs with a machine seen only through a link, as that machine and at its address. */
+  readonly onAddEnvironment: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly host: string | null;
+  }) => M;
   readonly onReconnect: (environmentId: EnvironmentId) => M;
   /** The server version an environment reports, for its details header. */
   readonly versionOf: (environmentId: EnvironmentId) => string | null;
@@ -2002,7 +2007,11 @@ const NodeDetails = <M, RS, RC>(
         Button(h, {
           size: "xs",
           variant: "outline",
-          onPress: options.onAddEnvironment(node.address),
+          onPress: options.onAddEnvironment({
+            environmentId: node.environmentId,
+            label: node.label,
+            host: node.address,
+          }),
         }).children(LucideIcon(h, Plus, { size: 12 }), m(msg("Add environment"))),
       ),
       h.div
