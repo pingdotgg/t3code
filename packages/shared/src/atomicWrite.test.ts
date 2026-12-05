@@ -251,9 +251,53 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       }),
   );
 
-  // Root ignores the missing read bit, so only a regular user sees the failure.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
-    "saves when the umask removes owner read access",
+  // Root ignores missing permission bits, so only a regular user sees the failure.
+  it.effect.each(
+    HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0
+      ? []
+      : [
+          { label: "0400", umask: 0o400, chmodsDirectory: false },
+          { label: "0200", umask: 0o200, chmodsDirectory: true },
+          { label: "0100", umask: 0o100, chmodsDirectory: true },
+        ],
+  )("saves when the umask is $label", ({ umask, chmodsDirectory }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+      const filePath = path.join(root, "settings.json");
+      yield* fs.writeFileString(filePath, "before");
+      yield* fs.chmod(filePath, 0o600);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => process.umask(umask)),
+        (previous) => Effect.sync(() => process.umask(previous)),
+      );
+      // A chmod by a non-member of a setgid directory's group clears setgid, so skip it when possible.
+      const chmodded: Array<string> = [];
+      const recording = FileSystem.make({
+        ...fs,
+        chmod: (chmodPath, mode) =>
+          fs
+            .chmod(chmodPath, mode)
+            .pipe(Effect.tap(() => Effect.sync(() => chmodded.push(chmodPath)))),
+      });
+
+      yield* writeFileStringAtomically({ filePath, contents: "after" }).pipe(
+        Effect.provideService(FileSystem.FileSystem, recording),
+      );
+
+      assert.strictEqual(yield* fs.readFileString(filePath), "after");
+      assert.strictEqual((yield* fs.stat(filePath)).mode & 0o777, 0o600);
+      assert.strictEqual(
+        chmodded.some((chmodPath) => path.dirname(chmodPath) === root),
+        chmodsDirectory,
+      );
+    }),
+  );
+
+  // Linux clears setgid when a non-member chmods; the save must not publish under another group.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux" || process.getuid?.() === 0)(
+    "fails when restoring owner access clears an inherited setgid group",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -261,16 +305,28 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
         const filePath = path.join(root, "settings.json");
         yield* fs.writeFileString(filePath, "before");
-        yield* fs.chmod(filePath, 0o600);
+        yield* fs.chmod(root, 0o2700);
         yield* Effect.acquireRelease(
-          Effect.sync(() => process.umask(0o400)),
+          Effect.sync(() => process.umask(0o200)),
           (previous) => Effect.sync(() => process.umask(previous)),
         );
+        const nonMember = FileSystem.make({
+          ...fs,
+          chmod: (chmodPath, mode) => fs.chmod(chmodPath, mode & ~0o2000),
+        });
 
-        yield* writeFileStringAtomically({ filePath, contents: "after" });
+        const error = yield* Effect.flip(
+          writeFileStringAtomically({ filePath, contents: "after" }).pipe(
+            Effect.provideService(FileSystem.FileSystem, nonMember),
+          ),
+        );
 
-        assert.strictEqual(yield* fs.readFileString(filePath), "after");
-        assert.strictEqual((yield* fs.stat(filePath)).mode & 0o777, 0o600);
+        assert.strictEqual(error.reason._tag, "PermissionDenied");
+        assert.strictEqual(
+          error.reason.description,
+          "Restoring owner access cleared the directory's setgid group.",
+        );
+        assert.strictEqual(yield* fs.readFileString(filePath), "before");
       }),
   );
 
