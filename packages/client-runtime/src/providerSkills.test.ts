@@ -68,12 +68,9 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
   const slashCommands = [{ name: "pstack:bro", description: "(pstack) bro" }, { name: "compact" }];
 
   it("hides a skill's same-named command when skills are hidden from the slash menu", () => {
-    const visibleSkills = getProviderSkillsForSlashMenu(skills, false);
-
+    expect(getProviderSkillsForSlashMenu(skills, false)).toEqual([]);
     expect(
-      getProviderSlashCommandsForSlashMenu(slashCommands, visibleSkills).map(
-        (command) => command.name,
-      ),
+      getProviderSlashCommandsForSlashMenu(slashCommands, skills).map((command) => command.name),
     ).toEqual(["compact"]);
   });
 });
