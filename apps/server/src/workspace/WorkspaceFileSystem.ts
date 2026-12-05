@@ -161,11 +161,11 @@ export class WorkspaceFileSystem extends Context.Service<
 const UTF8_BOM = "\uFEFF";
 const bom = Buffer.from(UTF8_BOM);
 
-async function readBytes(handle: NodeFSP.FileHandle, length: number) {
+async function readBytes(handle: NodeFSP.FileHandle, length: number, start = 0) {
   const bytes = Buffer.alloc(length);
   let offset = 0;
   while (offset < length) {
-    const { bytesRead } = await handle.read(bytes, offset, length - offset, offset);
+    const { bytesRead } = await handle.read(bytes, offset, length - offset, start + offset);
     if (!bytesRead) break;
     offset += bytesRead;
   }
@@ -175,6 +175,19 @@ async function readBytes(handle: NodeFSP.FileHandle, length: number) {
 function missingAsNull(error: NodeJS.ErrnoException) {
   if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
   throw error;
+}
+
+async function stillNamesFile(requestedPath: string, filePath: string, stat: NodeFS.BigIntStats) {
+  if ((await NodeFSP.realpath(requestedPath).catch(missingAsNull)) !== filePath) return false;
+  const current = await NodeFSP.lstat(filePath, { bigint: true }).catch(missingAsNull);
+  return (
+    current !== null &&
+    current.dev === stat.dev &&
+    current.ino === stat.ino &&
+    current.size === stat.size &&
+    current.mtimeNs === stat.mtimeNs &&
+    current.ctimeNs === stat.ctimeNs
+  );
 }
 
 async function replaceIfUnchanged(
@@ -204,20 +217,7 @@ async function replaceIfUnchanged(
     const next = Buffer.from(
       hasBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents,
     );
-    // The requested path can move while we wait or read. External writers can
-    // still race this last check or see a partial write.
-    if ((await NodeFSP.realpath(requestedPath).catch(missingAsNull)) !== filePath) return false;
-    const current = await NodeFSP.lstat(filePath, { bigint: true }).catch(missingAsNull);
-    if (
-      !current ||
-      current.dev !== stat.dev ||
-      current.ino !== stat.ino ||
-      current.size !== stat.size ||
-      current.mtimeNs !== stat.mtimeNs ||
-      current.ctimeNs !== stat.ctimeNs
-    ) {
-      return false;
-    }
+    if (!(await stillNamesFile(requestedPath, filePath, stat))) return false;
     let offset = 0;
     while (offset < next.length) {
       const { bytesWritten } = await handle.write(next, offset, next.length - offset, offset);
@@ -225,7 +225,17 @@ async function replaceIfUnchanged(
       offset += bytesWritten;
     }
     await handle.truncate(next.length);
-    return true;
+    await handle.sync();
+
+    // The phone clears its draft on success. Another editor can replace the
+    // path or write through a different handle while this one stays open.
+    const saved = await handle.stat({ bigint: true });
+    if (saved.size !== BigInt(next.length)) return false;
+    for (let start = 0; start < next.length; start += PROJECT_READ_FILE_MAX_BYTES) {
+      const chunk = next.subarray(start, start + PROJECT_READ_FILE_MAX_BYTES);
+      if (!(await readBytes(handle, chunk.length, start)).equals(chunk)) return false;
+    }
+    return await stillNamesFile(requestedPath, filePath, saved);
   } finally {
     await handle.close();
   }

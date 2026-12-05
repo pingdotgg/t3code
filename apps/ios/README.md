@@ -37,7 +37,7 @@ If the host file changed, **Save** opens a comparison in the same pane. For each
 
 The app reads the file before saving. If the connection drops during a save, tap **Save** again. When the host already has the exact draft, the app clears the recovery copy without another write.
 
-This server checks the file hash and orders saves to the same resolved path. It checks the path and file again before writing. It writes in place to preserve links and file permissions. An interruption can leave a partial file. If that happens, keep the phone draft and compare it with the server copy. Another program can still change the file during a save. Older servers can overwrite changes after the phone checks the file.
+This server checks the file hash and orders saves to the same resolved path. It checks the path and file again before writing. It writes in place to preserve links and file permissions. Before it reports success, it syncs the file and checks the saved bytes and path. An interruption can leave a partial file. If that happens, keep the phone draft and compare it with the server copy. Another program can still change the file during a save. Older servers can overwrite changes after the phone checks the file.
 
 ## Try the app
 

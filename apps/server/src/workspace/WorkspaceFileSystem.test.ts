@@ -30,14 +30,21 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, realpath: vi.fn(actual.realpath), open: vi.fn(actual.open) };
 });
 
-const interceptReads = Effect.fn("interceptReads")(function* (
+const interceptFile = Effect.fn("interceptFile")(function* (
   target: string,
-  options: { maxLength?: number; onEnd?: () => Promise<void> },
+  options: { maxLength?: number; onEnd?: () => Promise<void>; afterTruncate?: () => Promise<void> },
 ) {
   const native = yield* Effect.promise(() => vi.importActual<typeof NodeFSP>("node:fs/promises"));
   const open = vi.mocked(NodeFSP.open).mockImplementation(async (path, flags, mode) => {
     const handle = await native.open(path, flags, mode);
     if (path === target) {
+      if (options.afterTruncate) {
+        const truncate = handle.truncate.bind(handle);
+        vi.spyOn(handle, "truncate").mockImplementation(async (length) => {
+          await truncate(length);
+          await options.afterTruncate?.();
+        });
+      }
       const read = handle.read.bind(handle);
       Object.defineProperty(handle, "read", {
         value: async (buffer: Uint8Array, offset: number, length: number, position: number) => {
@@ -343,7 +350,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const contents = "A café 🐈\n";
         yield* writeTextFile(cwd, "short.txt", contents);
         const target = yield* fs.realPath(`${cwd}/short.txt`);
-        yield* interceptReads(target, { maxLength: 2 });
+        yield* interceptFile(target, { maxLength: 2 });
         expect(yield* files.readFile({ cwd, relativePath: "short.txt" })).toEqual({
           relativePath: "short.txt",
           contents,
@@ -360,7 +367,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const cwd = yield* makeTempDir;
         yield* writeTextFile(cwd, "short.txt", "ab\0cd");
         const target = yield* fs.realPath(`${cwd}/short.txt`);
-        yield* interceptReads(target, { maxLength: 2 });
+        yield* interceptFile(target, { maxLength: 2 });
         const error = yield* files.readFile({ cwd, relativePath: "short.txt" }).pipe(Effect.flip);
         expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
       }),
@@ -710,6 +717,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       expectedContentSha256: NodeCrypto.hash("sha256", "original"),
     };
 
+    it.effect.each(["edited", "replaced"])(
+      "reports a conflict if another editor %s the file during the write",
+      (change) =>
+        Effect.gen(function* () {
+          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTempDir;
+          const target = `${cwd}/file`;
+          yield* writeTextFile(cwd, "file", "original");
+          yield* interceptFile(yield* fs.realPath(target), {
+            afterTruncate: async () => {
+              if (change === "replaced") await NodeFSP.rename(target, `${cwd}/moved`);
+              await NodeFSP.writeFile(target, "other bytes");
+            },
+          });
+          const error = yield* files.writeFile({ cwd, ...conditionalSave }).pipe(Effect.flip);
+          expect(error._tag).toBe("WorkspaceFileChangedError");
+          expect(yield* fs.readFileString(target)).toBe("other bytes");
+        }),
+    );
+
     it.effect.each(["edited", "replaced", "moved"])(
       "rejects a save if the target is %s while checking its contents",
       (change) =>
@@ -719,7 +747,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const cwd = yield* makeTempDir;
           const target = `${cwd}/file`;
           yield* writeTextFile(cwd, "file", "original");
-          yield* interceptReads(yield* fs.realPath(target), {
+          yield* interceptFile(yield* fs.realPath(target), {
             onEnd: async () => {
               if (change === "edited") {
                 await NodeFSP.writeFile(target, "external");
@@ -752,7 +780,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           yield* writeTextFile(cwd, "first", "original");
           yield* writeTextFile(cwd, "second", "original");
           yield* fs.symlink("first", `${cwd}/file`);
-          yield* interceptReads(yield* fs.realPath(`${cwd}/file`), {
+          yield* interceptFile(yield* fs.realPath(`${cwd}/file`), {
             onEnd: async () => {
               await NodeFSP.unlink(`${cwd}/file`);
               await NodeFSP.symlink("second", `${cwd}/file`);
