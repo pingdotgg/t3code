@@ -102,6 +102,25 @@ export function shortcutKeyFromEvent(
   return physicalKey ?? layoutKey;
 }
 
+const SYMBOL_EVENT_CODES: ReadonlyMap<string, string> = new Map(
+  Object.entries(EVENT_CODE_SHORTCUT_KEYS).map(([code, key]) => [key, code]),
+);
+
+// A custom layout can type a symbol on a letter key while the symbol's own key still types it
+// ("." on KeyH and on Period). The letter key then resolves as its letter so the two stay apart.
+// Dvorak's "," on KeyW has no second key, so it keeps the symbol.
+export function duplicateSymbolLetterKey(
+  event: Pick<ShortcutEventLike, "key" | "code">,
+  keyboardLayoutMap: ShortcutKeyboardLayoutMap | undefined,
+): string | undefined {
+  const symbol = normalizeEventKey(event.key);
+  const symbolCode = SYMBOL_EVENT_CODES.get(symbol);
+  if (!symbolCode || keyboardLayoutMap?.get(symbolCode)?.toLowerCase() !== symbol) {
+    return undefined;
+  }
+  return event.code?.match(/^Key([A-Z])$/)?.[1]?.toLowerCase();
+}
+
 export function resolveEventKeys(
   event: ShortcutEventLike,
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
@@ -151,6 +170,8 @@ export function matchesKeybindingShortcut(
   )
     return false;
   if (!matchesKeybindingShortcutModifiers(event, shortcut, platform)) return false;
+  const letterKey = duplicateSymbolLetterKey(event, keyboardLayoutMap);
+  if (letterKey) return shortcut.key === letterKey;
   return resolveEventKeys(
     event,
     isMacPlatform(platform) && event.altKey ? keyboardLayoutMap : undefined,

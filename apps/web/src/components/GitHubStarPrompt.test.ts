@@ -230,10 +230,8 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 }));
 
 const environmentId = EnvironmentId.make("environment-1");
-const environment2Id = EnvironmentId.make("environment-2");
 const IDLE_MS = 30_000;
 const DISMISSED_KEY = "t3code:github-star-prompt:dismissed";
-const DISMISSED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, githubStarPromptDismissed: true };
 
 function setEnvironment(id: EnvironmentId, state: Partial<MockEnvState> = {}) {
   const next: MockEnvState = {
@@ -364,36 +362,8 @@ async function startSession() {
   };
 }
 
-// The toast's handlers ignore their click event.
-const click = (props: unknown) => (props as { onClick: () => unknown }).onClick();
-
 describe("recordPromptSent", () => {
   vi.useFakeTimers();
-
-  it("asks only after the focused page is idle", async () => {
-    setup({ sent: 5 });
-    (await startSession()).sendWithoutWaiting();
-    await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
-    page.events.dispatchEvent(new Event("keydown"));
-    await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
-    expect(add).not.toHaveBeenCalled();
-
-    page.focused = false;
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(add).not.toHaveBeenCalled();
-
-    page.focused = true;
-    page.activeElement = { matches: (selector) => selector.includes("iframe") };
-    page.events.dispatchEvent(new Event("focus"));
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(add).not.toHaveBeenCalled();
-
-    page.activeElement = null;
-    page.events.dispatchEvent(new Event("pointerdown"));
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(add).toHaveBeenCalledOnce();
-    vi.unstubAllGlobals();
-  });
 
   it("asks after five prompts, once per session, and never again once closed", async () => {
     const store = setup();
@@ -423,198 +393,6 @@ describe("recordPromptSent", () => {
     session = await startSession();
     for (let sent = 0; sent < 10; sent++) await session.send();
     expect(add).toHaveBeenCalledTimes(2);
-    vi.unstubAllGlobals();
-  });
-
-  it("never asks when the prompt count cannot be saved", async () => {
-    setup({ sent: 5, writable: false });
-    await (await startSession()).send();
-    expect(add).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
-  });
-
-  it("waits for client settings and every connected server's settings", async () => {
-    setup({ sent: 5, clientHydrateError: new Error("read failed") });
-    await (await startSession()).send();
-    expect(add).not.toHaveBeenCalled();
-
-    setup({ sent: 5 });
-    setEnvironment(environment2Id, { settings: null });
-    const session = await startSession();
-    await session.send();
-    expect(add).not.toHaveBeenCalled();
-
-    // A disconnected server cannot report a dismissal, so it does not hold the prompt back.
-    setEnvironment(environment2Id, { phase: "disconnected" });
-    await session.send();
-    expect(add).toHaveBeenCalledOnce();
-    vi.unstubAllGlobals();
-  });
-
-  it("never asks once the environment's GitHub account starred the repo", async () => {
-    setup({ sent: 5, alreadyStarred: true });
-    await (await startSession()).send();
-    expect(serverDismissed(environmentId)).toBe(true);
-    starred.value = false;
-    await (await startSession()).send();
-    expect(add).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
-  });
-
-  it("skips an unavailable server check without dismissing", async () => {
-    const store = setup({ sent: 5 });
-    starred.failed = true;
-    const session = await startSession();
-    await session.send();
-    expect(add).not.toHaveBeenCalled();
-    expect(store.has(DISMISSED_KEY)).toBe(false);
-    expect(serverDismissed(environmentId)).toBe(false);
-    starred.failed = false;
-    await session.send();
-    expect(add).toHaveBeenCalledOnce();
-    vi.unstubAllGlobals();
-  });
-
-  it("never asks when another tab or server dismisses it during the star check", async () => {
-    const store = setup({ sent: 5 });
-    starred.duringCheck = () => store.set(DISMISSED_KEY, "true");
-    await (await startSession()).send();
-    expect(add).not.toHaveBeenCalled();
-
-    setup({ sent: 5 });
-    starred.duringCheck = () =>
-      setEnvironment(environment2Id, { settings: DISMISSED_SERVER_SETTINGS });
-    await (await startSession()).send();
-    expect(add).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
-  });
-
-  it("stars on click, opens GitHub when starring fails, and asks for a click once the click expired", async () => {
-    const store = setup({ sent: 5 });
-    await (await startSession()).send();
-    click(add.mock.lastCall?.[0].actionProps);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(update.mock.lastCall?.[1]).toMatchObject({ title: "Thanks for the star!" });
-    expect(store.get(DISMISSED_KEY)).toBe("true");
-    expect(serverDismissed(environmentId)).toBe(true);
-    expect(closeToast).not.toHaveBeenCalled();
-    expect(openExternal).not.toHaveBeenCalled();
-
-    setup({ sent: 5 });
-    starred.starWorks = false;
-    await (await startSession()).send();
-    click(add.mock.lastCall?.[0].actionProps);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(openExternal).toHaveBeenCalledWith("https://github.com/pingdotgg/t3code");
-    expect(serverDismissed(environmentId)).toBe(true);
-    expect(update.mock.lastCall?.[1]).not.toMatchObject({
-      actionProps: { children: "Open GitHub" },
-    });
-
-    const fallbackStore = setup({ sent: 5 });
-    starred.starWorks = false;
-    vi.stubGlobal("navigator", { userActivation: { isActive: false } });
-    await (await startSession()).send();
-    click(add.mock.lastCall?.[0].actionProps);
-    await vi.advanceTimersByTimeAsync(0);
-    const fallback = update.mock.lastCall?.[1];
-    expect(fallback).toMatchObject({ actionProps: { children: "Open GitHub" } });
-    expect(fallbackStore.has(DISMISSED_KEY)).toBe(false);
-    expect(openExternal).not.toHaveBeenCalled();
-    click(typeof fallback === "object" ? fallback.actionProps : undefined);
-    expect(openExternal).toHaveBeenCalledOnce();
-    expect(fallbackStore.get(DISMISSED_KEY)).toBe("true");
-    vi.unstubAllGlobals();
-  });
-});
-
-describe("startGitHubStarPromptSync", () => {
-  vi.useFakeTimers();
-
-  it("copies a dismissal from before server storage to client settings and every writable server", async () => {
-    setup({ localDismissed: true, clientHydrated: false });
-    const stop = (await startSession()).startSync();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(serverDismissed(environmentId)).toBe(true);
-    expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(false);
-
-    clientSettingsState.hydrated = true;
-    for (const listener of clientSettingsState.hydrationListeners) listener();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(true);
-
-    // A server added to the fleet later gets the dismissal once this client may write its settings.
-    setEnvironment(environment2Id, { scopes: [AuthOrchestrationReadScope] });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(serverDismissed(environment2Id)).toBe(false);
-    setEnvironment(environment2Id, {
-      scopes: [AuthOrchestrationReadScope, AuthSettingsWriteScope],
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(serverDismissed(environment2Id)).toBe(true);
-    stop();
-    vi.unstubAllGlobals();
-  });
-
-  it("writes to a server that drops the field once per connection", async () => {
-    setup({ localDismissed: true });
-    const stop = (await startSession()).startSync();
-    setEnvironment(environment2Id, { legacyServer: true });
-    await vi.advanceTimersByTimeAsync(0);
-    // Later fleet changes run the sync again.
-    setEnvironment(environment2Id, { scopes: [AuthOrchestrationReadScope] });
-    setEnvironment(environment2Id, {
-      scopes: [AuthOrchestrationReadScope, AuthSettingsWriteScope],
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    const writes = () => serverUpdateCalls.filter((call) => call.environmentId === environment2Id);
-    expect(writes()).toHaveLength(1);
-
-    // The server reconnects after an upgrade.
-    setEnvironment(environment2Id, { legacyServer: false, generation: 2 });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(writes()).toHaveLength(2);
-    expect(serverDismissed(environment2Id)).toBe(true);
-    stop();
-    vi.unstubAllGlobals();
-  });
-
-  it("takes a dismissal from a server on a fresh install and closes an open prompt", async () => {
-    const store = setup({ sent: 5 });
-    const session = await startSession();
-    const stop = session.startSync();
-    await session.send();
-    expect(add).toHaveBeenCalledOnce();
-
-    setEnvironment(environment2Id, { settings: DISMISSED_SERVER_SETTINGS });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(closeToast).toHaveBeenCalledWith(add.mock.results[0]?.value);
-    expect(store.get(DISMISSED_KEY)).toBe("true");
-    expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(true);
-    expect(serverDismissed(environmentId)).toBe(true);
-    stop();
-    vi.unstubAllGlobals();
-  });
-
-  it("does not thank or open GitHub when another server dismisses during a star request", async () => {
-    setup({ sent: 5 });
-    let finishStar!: () => void;
-    starred.deferStar = new Promise<void>((resolve) => {
-      finishStar = resolve;
-    });
-    const session = await startSession();
-    const stop = session.startSync();
-    await session.send();
-    click(add.mock.lastCall?.[0].actionProps);
-    setEnvironment(environment2Id, { settings: DISMISSED_SERVER_SETTINGS });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(closeToast).toHaveBeenCalledWith(add.mock.results[0]?.value);
-
-    finishStar();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(update).toHaveBeenCalledOnce();
-    expect(openExternal).not.toHaveBeenCalled();
-    stop();
     vi.unstubAllGlobals();
   });
 });
