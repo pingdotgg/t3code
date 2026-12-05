@@ -5,7 +5,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { createForkBotsEnvironmentAtoms } from "@t3tools/client-runtime/state/fork-bots";
-import type { EnvironmentId, ForkBot, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ForkBot,
+  ForkBotsListResult,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
@@ -18,6 +23,7 @@ import {
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { m } from "../i18n/messages";
+import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
 import { newMessageId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "./environments";
@@ -67,8 +73,39 @@ export function useForkBotQueue(environmentId: EnvironmentId | null) {
 const botsListAtom = (environmentId: EnvironmentId) =>
   forkBotsEnvironment.list({ environmentId, input: {} });
 
+const botsListCacheKey = (environmentId: EnvironmentId) => `t3code:fork-bots:list:${environmentId}`;
+
+// Storage can be full, blocked, or hold an old shape; the cache is only a head start.
+const readCachedBots = (environmentId: EnvironmentId) => {
+  try {
+    return getLocalStorageItem(botsListCacheKey(environmentId), ForkBotsListResult);
+  } catch {
+    return null;
+  }
+};
+const writeCachedBots = (environmentId: EnvironmentId, list: ForkBotsListResult) => {
+  try {
+    setLocalStorageItem(botsListCacheKey(environmentId), list, ForkBotsListResult);
+  } catch {}
+};
+
+/**
+ * The environment's bot files, or the last list this device saw until the server first answers,
+ * so a launch draws bot groups and icons from the first frame instead of plain rows.
+ */
+const botsListCachedAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): ForkBotsListResult | null => {
+    const fresh = AsyncResult.getOrElse(get(botsListAtom(environmentId)), () => null);
+    if (fresh === null) return readCachedBots(environmentId);
+    writeCachedBots(environmentId, fresh);
+    return fresh;
+  }),
+);
+
+const noBotsAtom = Atom.make<ForkBotsListResult | null>(null);
+
 export function useForkBots(environmentId: EnvironmentId | null) {
-  return useEnvironmentQuery(environmentId === null ? null : botsListAtom(environmentId)).data;
+  return useAtomValue(environmentId === null ? noBotsAtom : botsListCachedAtom(environmentId));
 }
 
 // ponytail: warms only the primary environment's bots for the first Bot menu; a linked one still loads cold.
@@ -85,8 +122,7 @@ const botsLookupAtom = Atom.family((environmentIds: string) =>
   Atom.make((get) => {
     const lookup = new Map<string, ForkBot>();
     for (const environmentId of environmentIds.split(",").filter(Boolean)) {
-      const list = get(botsListAtom(environmentId as EnvironmentId));
-      for (const bot of AsyncResult.getOrElse(list, () => null)?.bots ?? []) {
+      for (const bot of get(botsListCachedAtom(environmentId as EnvironmentId))?.bots ?? []) {
         lookup.set(`${environmentId}\n${bot.id}`, bot);
       }
     }
