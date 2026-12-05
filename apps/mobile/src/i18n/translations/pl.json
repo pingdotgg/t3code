@@ -1,4 +1,6 @@
 {
+  "20bcb51b72f81d18": "Wczytaj mimo to",
+  "ff043b6f11a3c75e": "Ten plik jest za duży, aby wyświetlić podgląd.",
   "1cddd78588e82fc5": "Czaty",
   "b6bcd5a674924f68": "Pull requesty",
   "fa6d4078ba835d1f": "Zgłoszenia",
@@ -486,11 +488,6 @@
   "af8f2a96e9672196": [["error"], " Zapisz ZIP, aby otworzyć go w innej aplikacji."],
   "7fcd2323ff2d0db8": "Może być niekompletny lub uszkodzony. Zapisz ZIP, aby otworzyć go w innej aplikacji.",
   "c93f1b3dfbe58a92": "Za duży, aby przeglądać tutaj",
-  "c1d2d725cc63205d": [
-    "Przeglądanie działa do ",
-    ["size"],
-    ". Zapisz ZIP, aby otworzyć go w innej aplikacji."
-  ],
   "b401dc3c2f7e61bb": "Nie udało się pobrać tego ZIP-a",
   "8c18fd07bd45995d": "Sprawdź połączenie z tym środowiskiem i spróbuj ponownie.",
   "da7046455e7d4ecb": "Otwieranie ZIP-a...",

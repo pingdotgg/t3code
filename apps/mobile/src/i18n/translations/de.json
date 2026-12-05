@@ -1,4 +1,6 @@
 {
+  "20bcb51b72f81d18": "Trotzdem laden",
+  "ff043b6f11a3c75e": "Diese Datei ist zu groß für die Vorschau.",
   "1cddd78588e82fc5": "Chats",
   "b6bcd5a674924f68": "Pull Requests",
   "fa6d4078ba835d1f": "Issues",
@@ -483,11 +485,6 @@
   ],
   "7fcd2323ff2d0db8": "Sie ist möglicherweise unvollständig oder beschädigt. Speichere die ZIP-Datei, um sie in einer anderen App zu öffnen.",
   "c93f1b3dfbe58a92": "Zu groß zum Durchsuchen",
-  "c1d2d725cc63205d": [
-    "Durchsuchen funktioniert bis ",
-    ["size"],
-    ". Speichere die ZIP-Datei, um sie in einer anderen App zu öffnen."
-  ],
   "b401dc3c2f7e61bb": "Diese ZIP-Datei konnte nicht heruntergeladen werden",
   "8c18fd07bd45995d": "Prüfe die Verbindung zu dieser Umgebung und versuch es erneut.",
   "da7046455e7d4ecb": "ZIP-Datei wird geöffnet...",

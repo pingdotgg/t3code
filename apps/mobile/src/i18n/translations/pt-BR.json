@@ -1,4 +1,6 @@
 {
+  "20bcb51b72f81d18": "Carregar mesmo assim",
+  "ff043b6f11a3c75e": "Este arquivo é grande demais para a prévia.",
   "1cddd78588e82fc5": "Chats",
   "b6bcd5a674924f68": "Pull requests",
   "fa6d4078ba835d1f": "Issues",
@@ -468,11 +470,6 @@
   "af8f2a96e9672196": [["error"], " Salve o ZIP para abri-lo em outro app."],
   "7fcd2323ff2d0db8": "Ele pode estar incompleto ou danificado. Salve o ZIP para abri-lo em outro app.",
   "c93f1b3dfbe58a92": "Grande demais para navegar aqui",
-  "c1d2d725cc63205d": [
-    "A navegação funciona até ",
-    ["size"],
-    ". Salve o ZIP para abri-lo em outro app."
-  ],
   "b401dc3c2f7e61bb": "Não foi possível baixar este ZIP",
   "8c18fd07bd45995d": "Verifique a conexão com este ambiente e tente novamente.",
   "da7046455e7d4ecb": "Abrindo ZIP...",

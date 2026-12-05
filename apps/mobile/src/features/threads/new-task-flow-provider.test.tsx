@@ -271,25 +271,22 @@ function setup() {
     get current() {
       return current;
     },
-    async render(
-      active: boolean,
-      options?: { routeDraftId?: string; pickOnMount?: EnvironmentProject },
-    ) {
+    async render(active: boolean, pickOnMount?: EnvironmentProject, routeDraftId?: string) {
       await act(async () =>
         root.render(
           <RegistryContext.Provider value={registry}>
             <NewTaskFlowProvider
               active={active}
               flowKey="test-flow"
-              {...(options?.routeDraftId ? { routeDraftId: options.routeDraftId } : {})}
+              {...(routeDraftId === undefined ? {} : { routeDraftId })}
             >
-              <Probe pickOnMount={options?.pickOnMount} />
+              <Probe pickOnMount={pickOnMount} />
             </NewTaskFlowProvider>
           </RegistryContext.Provider>,
         ),
       );
       // The draft screen applies a project whenever it shows without a draft.
-      if (active && !options?.routeDraftId && current.draftKey === null) {
+      if (active && !routeDraftId && current.draftKey === null) {
         await act(async () => current.setProject(projects[0]!));
       }
     },
@@ -315,19 +312,68 @@ it("retains the stamped environment while the route draft's project is pending",
     environmentId,
     projectId: ProjectId.make("loading-project"),
   });
-  await screen.render(true, { routeDraftId: draftKey });
+  await screen.render(true, undefined, draftKey);
   expect(screen.current.selectedProject).toBeNull();
   expect(screen.current.stampedEnvironmentId).toBe(environmentId);
 });
 
 it("keeps the draft on a project the screen picks as it mounts", async () => {
   using screen = setup();
-  await screen.render(true, { pickOnMount: screen.projects[2] });
+  await screen.render(true, screen.projects[2]);
   expect(screen.current.selectedProject).toEqual(screen.projects[2]);
   expect(screen.snapshot(screen.current.draftKey).project).toEqual({
     environmentId: "two",
     projectId: "b",
   });
+});
+
+it("does not send a saved draft to another project after its project is removed", async () => {
+  using screen = setup();
+  mocks.serverConfig.mockReturnValue({
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
+      },
+    ],
+  });
+  const originalProject = screen.projects[0]!;
+  const project = screen.projects[1]!;
+  const draftId = mocks.createDraft({
+    environmentId: originalProject.environmentId,
+    projectId: originalProject.id,
+  });
+  mocks.writeSettings(draftId, {
+    text: "Update the billing logic in this repository",
+    modelSelection: { instanceId: "codex", model: "test-model" },
+    workspaceSelection: { mode: "local", branch: "main", worktreePath: null },
+  });
+  await screen.render(true, undefined, draftId);
+  expect(screen.current.selectedProject).toEqual(originalProject);
+  act(() => screen.current.setProject(project));
+  expect(screen.current.selectedProject).toEqual(project);
+  const metadata = {
+    commandId: "command-1",
+    messageId: "message-1",
+    threadId: "thread-1",
+    createdAt: "2026-10-26T00:00:00Z",
+  };
+  expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.projectId).toBe(project.id);
+
+  mocks.projects.mockReturnValue(screen.projects.filter((candidate) => candidate !== project));
+  await screen.render(true, undefined, draftId);
+
+  expect(screen.snapshot(draftId).project).toEqual({
+    environmentId: project.environmentId,
+    projectId: project.id,
+  });
+  expect(screen.current.buildPendingTaskMessage(metadata)).toBeNull();
 });
 
 it("owns a status stream only while the draft is active, retaining draft choices on reopen", async () => {
