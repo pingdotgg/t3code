@@ -3117,6 +3117,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
         resolveClientWorkspaceStrategy: launches.resolveClientWorkspaceStrategy,
         retryPreparation: launches.retryPreparation,
         prepareRun: launches.prepareRun,
+        agentSetupScriptSkipped: launches.agentSetupScriptSkipped,
       }),
       Effect.flip,
     );
@@ -3784,6 +3785,91 @@ it.effect(
 
       yield* launch("full", "full-access");
       assert.equal(harness.runSetup.mock.calls.length, 1);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+const agentAutoWorktreeLaunch = (thread: string) =>
+  Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launched = yield* launches.launch({
+      ...launchInput({
+        command: `launch:${thread}`,
+        thread,
+        message: "Start",
+        workspace: { type: "worktree", baseRef: "main", branch: `feature/${thread}` },
+      }),
+      runtimeMode: "auto",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    yield* preparationSettled(launched.threadId);
+    return launched;
+  });
+
+it.effect("an agent's launch from an Auto thread says the setup script was skipped and why", () => {
+  const harness = makeHarness({
+    serverSettings: {
+      defaultProjectScripts: [
+        {
+          id: "setup",
+          name: "Setup",
+          command: "echo setup",
+          icon: "play",
+          runOnWorktreeCreate: true,
+        },
+      ],
+    },
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+    const launched = yield* agentAutoWorktreeLaunch("thread:auto");
+    const stage = (yield* tracker.get(launched.threadId))?.stages.find(
+      (candidate) => candidate.id === "setup-script",
+    );
+    assert.equal(harness.runSetup.mock.calls.length, 0);
+    // A bare "skipped" is what a project without a setup script records too.
+    assert.match(stage?.detail ?? "", /Full access/);
+    // The setup card goes away after preparation; the thread keeps the reason.
+    const projection = yield* (yield* ThreadManagement.ThreadManagementService).getThreadProjection(
+      launched.threadId,
+    );
+    const notice = projection.turnItems.find((item) => item.type === "system_notice");
+    assert.equal(notice?.type === "system_notice" ? notice.runId : null, projection.runs[0]?.id);
+    assert.match(notice?.type === "system_notice" ? notice.message : "", /Full access/);
+    assert.isTrue(
+      yield* launches.agentSetupScriptSkipped({
+        threadId: launched.threadId,
+        askedByThreadId: undefined,
+      }),
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect(
+  "an agent's launch from an Auto thread says nothing about a setup script the project lacks",
+  () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const launched = yield* agentAutoWorktreeLaunch("thread:auto-no-script");
+      const stage = (yield* tracker.get(launched.threadId))?.stages.find(
+        (candidate) => candidate.id === "setup-script",
+      );
+      assert.equal(stage?.detail, undefined);
+      const projection =
+        yield* (yield* ThreadManagement.ThreadManagementService).getThreadProjection(
+          launched.threadId,
+        );
+      assert.isUndefined(projection.turnItems.find((item) => item.type === "system_notice"));
+      assert.isFalse(
+        yield* launches.agentSetupScriptSkipped({
+          threadId: launched.threadId,
+          askedByThreadId: undefined,
+        }),
+      );
     }).pipe(Effect.provide(harness.layer));
   },
 );

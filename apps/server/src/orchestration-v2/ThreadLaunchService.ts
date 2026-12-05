@@ -1,6 +1,7 @@
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { resolveProjectScripts, setupProjectScript } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -15,6 +16,7 @@ import {
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ThreadProjection,
   type ProviderDriverKind,
+  type ProjectScript,
   type ProviderInteractionMode,
   type ThreadToolOverrides,
   ProjectId,
@@ -134,6 +136,9 @@ export interface ThreadLaunchInput {
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 }
+
+export const AGENT_SETUP_SCRIPT_SKIPPED_NOTE =
+  "Project setup scripts do not run for a worktree an agent starts from a thread below Full access.";
 
 type PreparationInput = Pick<
   ThreadLaunchInput,
@@ -302,6 +307,14 @@ export class ThreadLaunchService extends Context.Service<
       | ThreadManagement.ThreadManagementProviderInstanceDisabledError
     >;
     readonly prepareRun: (input: ThreadLaunchPreparationInput) => Effect.Effect<void>;
+    /**
+     * Whether preparing this thread's worktree skips the project's setup script because the
+     * agent asked from a thread below Full access, for the asking agent's tool result.
+     */
+    readonly agentSetupScriptSkipped: (input: {
+      readonly threadId: ThreadId;
+      readonly askedByThreadId: ThreadId | undefined;
+    }) => Effect.Effect<boolean>;
   }
 >()("t3/orchestration-v2/ThreadLaunchService") {}
 
@@ -365,7 +378,7 @@ const make = Effect.gen(function* () {
    * of the project's code, since fetching and checking out in between can take minutes.
    */
   const projectCommandsFor = Effect.fn("ThreadLaunchService.projectCommandsFor")(function* (
-    input: PreparationInput,
+    input: Pick<PreparationInput, "askedByAgent" | "linkOrigin">,
     threadId: ThreadId,
   ) {
     if (input.askedByAgent === undefined)
@@ -384,6 +397,17 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const hasSetupScript = (project: {
+    readonly id: ProjectId;
+    readonly scripts: ReadonlyArray<ProjectScript>;
+  }) =>
+    serverSettings.getSettings.pipe(
+      Effect.map(
+        (settings) => setupProjectScript(resolveProjectScripts(settings, project)) !== null,
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+
   // Who sent a run's message asked for the run; preparing it again asks for the same run.
   const askedByAgent = (
     thread: Pick<OrchestrationV2ThreadProjection["thread"], "createdBy">,
@@ -393,9 +417,12 @@ const make = Effect.gen(function* () {
       ? { askedByAgent: { threadId: message?.senderThreadId } }
       : {};
 
-  const recordBranchRenameFailure = Effect.fn("ThreadLaunchService.recordBranchRenameFailure")(
-    function* (threadId: ThreadId, runId: RunId, branch: string, cause: Cause.Cause<unknown>) {
-      const error = Cause.squash(cause);
+  const recordRunNotice = Effect.fn("ThreadLaunchService.recordRunNotice")(
+    function* (
+      threadId: ThreadId,
+      runId: RunId,
+      notice: { readonly signal: string; readonly title: string; readonly message: string },
+    ) {
       const now = yield* DateTime.now;
       yield* eventSink.write({
         events: [
@@ -406,7 +433,7 @@ const make = Effect.gen(function* () {
             runId,
             occurredAt: now,
             payload: {
-              id: ids.derive.runSignalTurnItem({ runId, signal: "branch-rename" }),
+              id: ids.derive.runSignalTurnItem({ runId, signal: notice.signal }),
               threadId,
               runId,
               nodeId: null,
@@ -417,21 +444,33 @@ const make = Effect.gen(function* () {
               // EventSink allocates the real position, after the run's existing items.
               ordinal: 0,
               status: "completed",
-              title: "Branch not renamed",
+              title: notice.title,
               startedAt: now,
               completedAt: now,
               updatedAt: now,
               type: "system_notice",
-              message: `Could not rename the worktree branch, so it stays ${branch}. ${error instanceof Error ? error.message : String(error)}`,
+              message: notice.message,
             },
           },
         ],
       });
     },
-    Effect.catchCause((cause) =>
-      Effect.logWarning("Could not record the branch rename failure", { cause }),
-    ),
+    Effect.catchCause((cause) => Effect.logWarning("Could not record a run notice", { cause })),
   );
+
+  const recordBranchRenameFailure = (
+    threadId: ThreadId,
+    runId: RunId,
+    branch: string,
+    cause: Cause.Cause<unknown>,
+  ) => {
+    const error = Cause.squash(cause);
+    return recordRunNotice(threadId, runId, {
+      signal: "branch-rename",
+      title: "Branch not renamed",
+      message: `Could not rename the worktree branch, so it stays ${branch}. ${error instanceof Error ? error.message : String(error)}`,
+    });
+  };
 
   const readReceipt = (input: ThreadLaunchInput, commandId: CommandId) =>
     receipts
@@ -1145,29 +1184,33 @@ const make = Effect.gen(function* () {
       yield* setupTracker.stageStatus(threadId, "setup-script", "running");
       // The saved setup script is the project's code too.
       const setup =
-        worktreePath === null || (yield* projectCommandsNow) === "agent-below-full-access"
+        worktreePath === null
           ? ({ status: "no-script" } as const)
-          : yield* setupScripts
-              .runForThread({
-                threadId,
-                projectId: input.projectId,
-                projectCwd: project.workspaceRoot,
-                worktreePath,
-                ...(tracked
-                  ? {
-                      observeCompletion: {
-                        onOutputLine: (line: string) =>
-                          setupTracker.appendTail(threadId, "setup-script", line),
-                      },
-                    }
-                  : {}),
-                project: {
-                  id: project.id,
-                  workspaceRoot: project.workspaceRoot,
-                  scripts: project.scripts,
-                },
-              })
-              .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
+          : (yield* projectCommandsNow) === "agent-below-full-access"
+            ? (yield* hasSetupScript(project))
+              ? ({ status: "agent-below-full-access" } as const)
+              : ({ status: "no-script" } as const)
+            : yield* setupScripts
+                .runForThread({
+                  threadId,
+                  projectId: input.projectId,
+                  projectCwd: project.workspaceRoot,
+                  worktreePath,
+                  ...(tracked
+                    ? {
+                        observeCompletion: {
+                          onOutputLine: (line: string) =>
+                            setupTracker.appendTail(threadId, "setup-script", line),
+                        },
+                      }
+                    : {}),
+                  project: {
+                    id: project.id,
+                    workspaceRoot: project.workspaceRoot,
+                    scripts: project.scripts,
+                  },
+                })
+                .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
 
       let awaitAsyncSetup = Effect.void;
       if (setup.status === "started") {
@@ -1216,6 +1259,16 @@ const make = Effect.gen(function* () {
         } else {
           yield* setupTracker.stageStatus(threadId, "setup-script", "done");
         }
+      } else if (setup.status === "agent-below-full-access") {
+        const message = AGENT_SETUP_SCRIPT_SKIPPED_NOTE;
+        yield* setupTracker.stageStatus(threadId, "setup-script", "skipped", message);
+        // The setup card is dropped soon after preparation; the run keeps the reason.
+        if (runId !== null)
+          yield* recordRunNotice(threadId, runId, {
+            signal: "setup-script-skipped",
+            title: "Setup script skipped",
+            message,
+          });
       } else {
         yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
       }
@@ -1929,6 +1982,27 @@ const make = Effect.gen(function* () {
       return repositories;
     });
 
+  const agentSetupScriptSkipped: ThreadLaunchService["Service"]["agentSetupScriptSkipped"] =
+    Effect.fn("ThreadLaunchService.agentSetupScriptSkipped")(function* (input) {
+      const thread = yield* threads
+        .getThreadShell(input.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (thread === null) return false;
+      const project = yield* projects.getById(thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (project === undefined || !(yield* hasSetupScript(project))) return false;
+      const asked = yield* projectCommandsFor(
+        {
+          askedByAgent: { threadId: input.askedByThreadId },
+          ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
+        },
+        input.threadId,
+      );
+      return asked === "agent-below-full-access";
+    });
+
   return ThreadLaunchService.of({
     launch,
     checkWorktreeBase,
@@ -1937,6 +2011,7 @@ const make = Effect.gen(function* () {
     resolveClientWorkspaceStrategy,
     retryPreparation,
     prepareRun,
+    agentSetupScriptSkipped,
   });
 });
 

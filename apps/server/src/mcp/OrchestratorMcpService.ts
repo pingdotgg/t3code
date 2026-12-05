@@ -3249,9 +3249,19 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          return yield* input.mode === "wait"
+          const setupSkipped =
+            workspaceStrategy !== undefined &&
+            childThreadId !== null &&
+            (yield* threadLaunch.agentSetupScriptSkipped({
+              threadId: childThreadId,
+              askedByThreadId: scope.thread.threadId,
+            }));
+          const task = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
+          return setupSkipped
+            ? { ...task, note: ThreadLaunchService.AGENT_SETUP_SCRIPT_SKIPPED_NOTE }
+            : task;
         }),
       );
     }),

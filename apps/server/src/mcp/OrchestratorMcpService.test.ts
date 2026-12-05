@@ -2816,6 +2816,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             isNonGitProject: () => Effect.succeed(true),
             childWorktreeRepositories: () => Effect.undefined,
+            agentSetupScriptSkipped: () => Effect.succeed(false),
           }),
         ),
         Layer.provide(
@@ -2924,6 +2925,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
               isNonGitProject: () => Effect.succeed(true),
               childWorktreeRepositories: () => Effect.succeed([{ path: `${workspaceRoot}/a` }]),
+              agentSetupScriptSkipped: () => Effect.succeed(false),
             }),
           ),
           Layer.provide(
@@ -3029,17 +3031,23 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             isNonGitProject: () => Effect.succeed(false),
+            agentSetupScriptSkipped: (input) =>
+              Effect.succeed(
+                input.threadId === childThreadId && input.askedByThreadId === parentThreadId,
+              ),
           }),
           Layer.succeed(GitVcsDriver.GitVcsDriver, git),
         );
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          yield* service.delegateTask(scope, {
+          const delegated = yield* service.delegateTask(scope, {
             task: "Change a and b together.",
             isolation: "worktree",
             mode: "async",
             clientRequestId: "worktree-parent-branch",
           });
+          // Below Full access the child's setup script waits for a person; the caller hears why.
+          assert.equal(delegated.note, ThreadLaunchService.AGENT_SETUP_SCRIPT_SKIPPED_NOTE);
           const workspaceStrategy = (commands[0] as { workspaceStrategy?: unknown })
             .workspaceStrategy;
           assert.include(
