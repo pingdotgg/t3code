@@ -46,6 +46,7 @@ const state = vi.hoisted(() => ({
     workflows: ReadonlyArray<unknown>;
     runs: ReadonlyArray<unknown>;
     questions: ReadonlyArray<unknown>;
+    unlisted?: { runs: number; questions: number };
   },
   /** Runs the list leaves out, as the server reads one on its own. */
   unlisted: {} as Record<string, { run: unknown; questions: ReadonlyArray<unknown> }>,
@@ -253,5 +254,49 @@ describe("WorkflowInbox", () => {
       { runId: "a", name: "triage", choice: "Bug" },
       { runId: "b", name: "triage", choice: "Intended" },
     ]);
+  });
+
+  it("counts the questions the list leaves out, less those of a linked run", async () => {
+    setup();
+    await using _ = await desktop();
+    const inbox = (selectedRunId: string | null) => (
+      <WorkflowInbox
+        environmentId={environmentId}
+        scope="needs-you"
+        selectedRunId={selectedRunId}
+        runOpen={false}
+        onOpenRunDetail={vi.fn()}
+        onCloseRunDetail={vi.fn()}
+        onOpenRun={vi.fn()}
+        shownTab={null}
+        onOpenReference={vi.fn()}
+        onCloseLinked={vi.fn()}
+        onOpenThread={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />
+    );
+
+    // A list full of newer paused runs can leave out every open question.
+    state.snapshot = {
+      workflows: [],
+      runs: [{ ...run("p", "#2 Paused"), status: "paused" }],
+      questions: [],
+      unlisted: { runs: 1, questions: 1 },
+    };
+    {
+      await using screen = await render(inbox(null));
+      await expect.element(screen.getByText("1 older question omitted")).toBeVisible();
+      expect(document.body.textContent).not.toContain("waits on you");
+    }
+
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash")],
+      questions: [question("a", 3)],
+      unlisted: { runs: 2, questions: 2 },
+    };
+    state.unlisted = { old: { run: run("old", "#0 Old"), questions: [question("old", 1)] } };
+    await using screen = await render(inbox("old"));
+    await expect.element(screen.getByText("2 shown · 1 older question omitted")).toBeVisible();
   });
 });
