@@ -182,9 +182,7 @@ function InstanceSessionManagement(
   });
   const logout = useAtomCommand(serverEnvironment.logoutAcpRegistry, { reportFailure: false });
   const canList = props.provider.nativeSessions?.canList === true;
-  const canImport =
-    props.provider.nativeSessions?.canLoad === true ||
-    props.provider.nativeSessions?.canResume === true;
+  const canImport = props.provider.nativeSessions?.canLoad === true;
   const canLogout =
     props.provider.auth.canLogout === true && !props.provider.setup?.canAuthenticate;
   const canDelete = props.provider.nativeSessions?.canDelete === true;

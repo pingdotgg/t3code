@@ -112,6 +112,7 @@ export interface AcpSessionRuntimeOptions {
   readonly spawn: AcpSpawnInput;
   readonly cwd: string;
   readonly resumeSessionId?: string;
+  readonly requireHistoryReplay?: boolean;
   readonly resumeMethod?: "load" | "resume";
   readonly sessionLoadTimeout?: Duration.Input;
   readonly sessionLoadReplayIdleGap?: Duration.Input;
@@ -2478,11 +2479,21 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         | EffectAcpSchema.NewSessionResponse
         | EffectAcpSchema.ResumeSessionResponse;
       const additionalDirectories = sessionSetupFields(initializeResult);
+      if (
+        options.requireHistoryReplay &&
+        (!options.resumeSessionId || !initializeResult.agentCapabilities?.loadSession)
+      ) {
+        return yield* new EffectAcpErrors.AcpRequestError({
+          code: -32601,
+          errorMessage:
+            "Importing native history requires a session ID and ACP history replay support",
+        });
+      }
       if (options.resumeSessionId) {
         sessionId = options.resumeSessionId;
         if (
           initializeResult.agentCapabilities?.loadSession === true &&
-          options.resumeMethod !== "resume"
+          (options.requireHistoryReplay || options.resumeMethod !== "resume")
         ) {
           const loadPayload = {
             sessionId,

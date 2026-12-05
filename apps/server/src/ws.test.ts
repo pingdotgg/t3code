@@ -2563,6 +2563,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
   Effect.gen(function* () {
     const otherProjectId = ProjectId.make("project:acp-other");
     let ownerRoot = "/workspace/acp";
+    let canLoad = true;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
     const pending = yield* seedAcpThread("pending", { imported: false, ran: false });
@@ -2591,9 +2592,9 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     const instance = {
       driverKind: acpDriver,
       snapshot: {
-        getSnapshot: Effect.succeed({
-          nativeSessions: { canList: true, canLoad: true, canDelete: true },
-        }),
+        getSnapshot: Effect.sync(() => ({
+          nativeSessions: { canList: true, canLoad, canResume: true, canDelete: true },
+        })),
       },
       acpSessionManagement: {
         listSessions: ({ cwd }: { readonly cwd: string }) =>
@@ -2747,6 +2748,19 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     });
     assert.strictEqual(retried.imported, true);
     assert.strictEqual(retried.threadId, crossProject);
+    canLoad = false;
+    const alreadyImported = yield* client[WS_METHODS.serverImportAcpRegistrySession]({
+      instanceId: acpInstanceId,
+      projectId: acpProjectId,
+      sessionId: "owned-session",
+    });
+    assert.deepEqual(alreadyImported, { threadId: owned, imported: false });
+    const unsupported = yield* client[WS_METHODS.serverImportAcpRegistrySession]({
+      instanceId: acpInstanceId,
+      projectId: acpProjectId,
+      sessionId: "new",
+    }).pipe(Effect.flip);
+    assert.include(unsupported, { reason: "session_resume_unsupported" });
     assert.deepEqual(repaired, [
       { threadId: pending, workspaceRoot: "/workspace/acp" },
       { threadId: crossProject, workspaceRoot: "/workspace/acp" },

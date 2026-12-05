@@ -341,6 +341,7 @@ function makeMockRuntime(input: {
     | ((runtimeOrdinal: number) => Readonly<Record<string, string>>);
   readonly protocolEvents?: Queue.Queue<EffectAcpProtocol.AcpProtocolLogEvent>;
   readonly cancelBehavior?: AcpSessionRuntime.AcpSessionRuntimeOptions["cancelBehavior"];
+  readonly resumeMethod?: "load" | "resume";
   // Also opts into replay-idle readiness, which runtimes leave off by default.
   readonly sessionLoadReplayIdleGap?: Duration.Input;
   readonly ownDescendantProcessGroups?: boolean;
@@ -382,6 +383,7 @@ function makeMockRuntime(input: {
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
+          ...(input.resumeMethod === undefined ? {} : { resumeMethod: input.resumeMethod }),
           ...(input.cancelBehavior === undefined ? {} : { cancelBehavior: input.cancelBehavior }),
           ...(input.sessionLoadReplayIdleGap === undefined
             ? {}
@@ -4945,7 +4947,7 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.live("preserves new-session fallback when an eager ACP session load is stale", () =>
+  it.live.each([false, true])("handles a stale load with replay required: %s", (replay) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -4962,6 +4964,7 @@ describe("AcpAdapterV2", () => {
             childProcessSpawner,
             mockAgentPath,
             protocolEvents,
+            resumeMethod: replay ? "resume" : "load",
             environment: (runtimeOrdinal) =>
               runtimeOrdinal === 1 ? { T3_ACP_FAIL_LOAD_SESSION: "1" } : {},
           }),
@@ -4975,13 +4978,25 @@ describe("AcpAdapterV2", () => {
         cwd: process.cwd(),
       });
       const modelSelection = { instanceId, model: "default" } as const;
-      const runtime = yield* adapter.openSession({
+      const openSession = adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-acp-stale-eager-resume"),
         modelSelection,
         runtimePolicy,
         initialNativeThreadId: "stale-session",
+        requireHistoryReplay: replay,
       });
+      if (replay) {
+        yield* Effect.flip(openSession);
+        const events = Array.from(yield* Queue.takeAll(protocolEvents));
+        const resume = events.find((event) => rawProtocolMethod(event) === "session/resume");
+        assert.deepEqual(resume && rawProtocolRequestParam(resume, "replayFrom"), {
+          type: "start",
+        });
+        assert.notInclude(events.map(rawProtocolMethod), "session/new");
+        return;
+      }
+      const runtime = yield* openSession;
       const replacementThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,

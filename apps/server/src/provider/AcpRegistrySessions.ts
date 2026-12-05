@@ -149,16 +149,6 @@ const make = Effect.gen(function* () {
   ) {
     const { workspaceRoot } = yield* project(input.projectId);
     const { instance } = yield* sessionManager(input.instanceId);
-    const providerSnapshot = yield* instance.snapshot.getSnapshot;
-    if (
-      providerSnapshot.nativeSessions?.canLoad !== true &&
-      providerSnapshot.nativeSessions?.canResume !== true
-    ) {
-      return yield* new AcpRegistryOperationError({
-        reason: "session_resume_unsupported",
-        message: "The ACP agent cannot load or resume native sessions.",
-      });
-    }
     const sessionKey = {
       driver: instance.driverKind,
       instanceId: input.instanceId,
@@ -185,6 +175,15 @@ const make = Effect.gen(function* () {
         hasRun: existing.latestRunId !== null,
       });
       if (!repairing) return { threadId, imported: false } as const;
+    }
+    const providerSnapshot = yield* instance.snapshot.getSnapshot;
+    if (providerSnapshot.nativeSessions?.canLoad !== true) {
+      return yield* new AcpRegistryOperationError({
+        reason: "session_resume_unsupported",
+        message: "The ACP agent cannot replay native session history.",
+      });
+    }
+    if (existing !== null) {
       yield* agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
         Effect.mapError(
           (cause) =>
