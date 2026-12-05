@@ -8,10 +8,27 @@ const taiThamStack = new RegExp(TAI_THAM_STACK, "gu");
 
 // A Brahmic virama or Khmer coeng joins the next consonant of its own script into one conjunct (क्ष, ক্ষ, ខ្ម, က္က, ᬓ᭄ᬱ, ꦏ꧀ꦱ).
 // Malayalam virama + ZWJ spells a legacy chillu (ര്\u200D = ർ), not a conjunct, so it takes no optional ZWJ.
+const INDIC_CONJUNCTS = [
+  ["Devanagari", "\u094D\u200D?[\u0915-\u0939\u0958-\u095F\u0978-\u097F]"],
+  ["Bengali", "\u09CD\u200D?[\u0995-\u09B9\u09DC-\u09DF\u09F0\u09F1]"],
+  ["Gurmukhi", "\u0A4D\u200D?[\u0A15-\u0A39\u0A59-\u0A5E]"],
+  ["Gujarati", "\u0ACD\u200D?[\u0A95-\u0AB9\u0AF9]"],
+  ["Oriya", "\u0B4D\u200D?[\u0B15-\u0B39\u0B5C-\u0B5F\u0B71]"],
+  ["Telugu", "\u0C4D\u200D?[\u0C15-\u0C39\u0C58-\u0C5A\u0C5D]"],
+  ["Kannada", "\u0CCD\u200D?[\u0C95-\u0CB9\u0CDD\u0CDE]"],
+  ["Malayalam", "\u0D4D[\u0D15-\u0D3A]"],
+] as const;
 const STACKED_CONJUNCT =
   "\u0DCA\u200D[\u0D9A-\u0DC6]|\u1039[\u1000-\u1021]|\u1B44[\u1B0B\u1B0C\u1B13-\u1B33\u1B45-\u1B4C]|\uA9C0[\uA989-\uA98B\uA98F-\uA9B2]";
-const CONJUNCT = `\u094D\u200D?[\u0915-\u0939\u0958-\u095F\u0978-\u097F]|\u09CD\u200D?[\u0995-\u09B9\u09DC-\u09DF\u09F0\u09F1]|\u0A4D\u200D?[\u0A15-\u0A39\u0A59-\u0A5E]|\u0ACD\u200D?[\u0A95-\u0AB9\u0AF9]|\u0B4D\u200D?[\u0B15-\u0B39\u0B5C-\u0B5F\u0B71]|\u0C4D\u200D?[\u0C15-\u0C39\u0C58-\u0C5A\u0C5D]|\u0CCD\u200D?[\u0C95-\u0CB9\u0CDD\u0CDE]|\u0D4D[\u0D15-\u0D3A]|\u17D2[\u1780-\u17A2]|${STACKED_CONJUNCT}`;
-const LONE_STACK = new RegExp(`\u17D2|${STACKED_CONJUNCT}|${TAI_THAM_STACK}`, "u");
+const INDIC_CONJUNCT = INDIC_CONJUNCTS.map(([, pattern]) => pattern).join("|");
+const CONJUNCT = `${INDIC_CONJUNCT}|\u17D2[\u1780-\u17A2]|${STACKED_CONJUNCT}`;
+const LONE_INDIC_CONJUNCT = INDIC_CONJUNCTS.map(
+  ([script, pattern]) => `^\\p{sc=${script}}\\p{M}*${pattern}`,
+).join("|");
+const LONE_STACK = new RegExp(
+  `\u17D2|${STACKED_CONJUNCT}|${TAI_THAM_STACK}|${LONE_INDIC_CONJUNCT}`,
+  "u",
+);
 const GLYPH = new RegExp(`${TAI_THAM_STACK}\\p{M}*|\\P{M}(?:${CONJUNCT}|\\p{M})*`, "gu");
 const WORD = new RegExp(
   `(?:${TAI_THAM_STACK}|[\\p{L}\\p{N}])(?:${TAI_THAM_STACK}|(?=${CONJUNCT})\\p{M}\u200D|[\\p{L}\\p{N}\\p{M}])*`,
@@ -35,7 +52,7 @@ export function projectMonogram(projectName: string): string {
   const glyphs = splitGlyphs(firstWord);
   const first = glyphs[0] ?? "P";
   if (SINGLE_GLYPH_SCRIPT.test(first)) return first;
-  // A lone stacked cluster (ថ្មី, က္က) already holds two consonants; repeating it would double the name.
+  // A lone conjunct cluster (श्री, ថ្មី, က္က) already holds two consonants; repeating it would double the name.
   if (words.length === 1 && glyphs.length === 1 && LONE_STACK.test(first)) return first;
   const second =
     glyphs.slice(1).find((glyph) => /\p{N}/u.test(glyph)) ??

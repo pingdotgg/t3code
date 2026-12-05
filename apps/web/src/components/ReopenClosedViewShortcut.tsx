@@ -37,6 +37,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { blockConfirmationShortcut } from "../shortcuts/dispatcher";
 import { serverEnvironment } from "../state/server";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readThreadShell } from "../state/entities";
@@ -343,6 +344,7 @@ export function ReopenClosedViewShortcut() {
         },
       });
       if (command !== "view.reopenClosed") return;
+      if (blockConfirmationShortcut(event)) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) enqueueReopen();
