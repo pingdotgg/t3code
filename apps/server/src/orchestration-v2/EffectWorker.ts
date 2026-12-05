@@ -400,6 +400,7 @@ export const layerExecutor: Layer.Layer<
                   Effect.gen(function* () {
                     if (
                       !isProviderTurnControlError(error) ||
+                      error.outcomeUnknown ||
                       (!error.turnCompleted && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
                     ) {
@@ -1011,6 +1012,13 @@ export const layerWithOptions = (
 
           const error = Cause.pretty(exit.cause);
           const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
+          const uncertainSteer =
+            effect.request.type === "provider-turn.steer" &&
+            Cause.findErrorOption(exit.cause).pipe(
+              Option.exists(
+                ({ cause }) => isProviderTurnControlError(cause) && cause.outcomeUnknown === true,
+              ),
+            );
           yield* Effect.logWarning("Orchestration effect execution failed", {
             effectId: effect.id,
             effectType: effect.request.type,
@@ -1022,8 +1030,9 @@ export const layerWithOptions = (
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : effect.attemptCount >= maxAttempts &&
-                (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
+            : uncertainSteer ||
+                (effect.attemptCount >= maxAttempts &&
+                  (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause)))
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))

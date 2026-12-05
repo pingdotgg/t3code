@@ -301,7 +301,7 @@ interface AdapterState {
       }
     | undefined;
   turnOrdinals: Map<string, number>;
-  childSessions: Set<string>;
+  childSessions: Map<string, boolean>;
   observedTurns: Map<
     string,
     { readonly turn: OrchestrationV2ProviderTurn; readonly run: RunIdentity | undefined }
@@ -578,7 +578,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       thread: undefined,
       activeTurn: undefined,
       turnOrdinals: new Map(),
-      childSessions: new Set(),
+      childSessions: new Map(),
       observedTurns: new Map(),
       startingRun: undefined,
       adoptingThread: undefined,
@@ -614,6 +614,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       });
     });
 
+    const recordChildSession = (value: unknown) => {
+      const child = asRecord(value);
+      const id = str(child?.["id"]);
+      const status = asRecord(child?.["status"])?.["type"];
+      if (id) state.childSessions.set(id, status === "running" || status === "blocked");
+    };
+
     // Translate app-server notifications into V2 projection events.
     const onNotification = Effect.fn("VibeAdapterV2.onNotification")(function* (
       method: string,
@@ -640,8 +647,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         if (!childSession || entry?.["type"] !== "callback") return;
       }
       if (method === "session/childSessionUpdated") {
-        const childId = str(asRecord(record["childSession"])?.["id"]);
-        if (childId && notificationSessionId === currentSessionId) state.childSessions.add(childId);
+        if (notificationSessionId === currentSessionId) recordChildSession(record["childSession"]);
         return;
       }
       const eventId = record["eventId"];
@@ -1375,7 +1381,9 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       );
       const threadCwd = ensureInput.runtimePolicy.cwd ?? cwd;
       const checkout = yield* Effect.option(fileSystem.realPath(threadCwd));
-      const nativeId = ensureInput.existingProviderThread?.nativeThreadRef?.nativeId ?? undefined;
+      const nativeId = ensureInput.forceNewNativeThread
+        ? undefined
+        : (ensureInput.existingProviderThread?.nativeThreadRef?.nativeId ?? undefined);
       const mcpSession = yield* mcpSessions.read(ensureInput.threadId);
       // No `worktree`: T3 already owns the checkout, so Vibe runs in place at `cwd`. Vibe
       // rejects `worktree` on resume, and `existing` fails outside linked worktrees.
@@ -1448,13 +1456,21 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             adoption.unconfirmedOpen = "interrupted";
           }),
         ),
-        Effect.mapError((cause) =>
-          protocolError(
+        Effect.mapError((cause) => {
+          if (nativeId !== undefined && adoption.unconfirmedOpen === "timeout") {
+            return new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: VIBE_PROVIDER,
+              detail: "Vibe did not confirm the session resume.",
+              outcomeUnknown: true,
+              cause,
+            });
+          }
+          return protocolError(
             cause._tag === "VibeAppServerRequestError" && cause.code === "unauthorized"
               ? new VibeSignInRequiredError()
               : cause,
-          ),
-        ),
+          );
+        }),
       );
       const nativeThreadId = started.state.session.id;
       const sameNativeSession = nativeThreadId === sessionIdOf();
@@ -1498,10 +1514,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         const id = turn.nativeTurnRef?.nativeId;
         if (id != null) state.turnOrdinals.set(id, turn.ordinal);
       }
-      for (const child of started.state.childSessions ?? []) {
-        const childId = str(asRecord(child)?.["id"]);
-        if (childId) state.childSessions.add(childId);
-      }
+      for (const child of started.state.childSessions ?? []) recordChildSession(child);
       const thread: OrchestrationV2ProviderThread = {
         ...(ensureInput.existingProviderThread ?? {
           id: idAllocator.derive.providerThread({
@@ -1789,7 +1802,12 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         providerTurnOrdinal: turnInput.providerTurnOrdinal,
       } satisfies RunIdentity;
       state.startingRun = startingRun;
-      const turn = yield* connection.client
+      const startingConnection = connection;
+      const retireUnconfirmedStart = (error: ProviderAdapter.ProviderAdapterProtocolError) =>
+        retireConnection(startingConnection).pipe(
+          Effect.andThen(Deferred.fail(termination, error)),
+        );
+      const turn = yield* startingConnection.client
         .turnStart({
           sessionId: nativeSessionId,
           clientUserMessageId: turnInput.message.messageId,
@@ -1801,30 +1819,40 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           Effect.timeoutOrElse({
             duration: "10 seconds",
             orElse: () =>
-              Effect.suspend(() =>
-                state.startingRun !== startingRun
-                  ? Effect.undefined
-                  : Effect.fail(
-                      new VibeAppServerError.VibeAppServerProtocolError({
-                        detail: "Timed out waiting for Vibe to start the turn.",
-                      }),
-                    ),
+              Effect.fail(
+                new VibeAppServerError.VibeAppServerProtocolError({
+                  detail: "Timed out waiting for Vibe to start the turn.",
+                }),
               ),
           }),
-          Effect.tapError((cause) =>
-            cause._tag === "VibeAppServerProtocolError"
-              ? retireConnection(connection).pipe(
-                  Effect.andThen(Deferred.fail(termination, protocolError(cause))),
-                )
-              : Effect.void,
-          ),
+          Effect.catchTags({
+            VibeAppServerProtocolError: (cause) =>
+              Effect.suspend(() =>
+                state.startingRun === startingRun
+                  ? retireUnconfirmedStart(protocolError(cause)).pipe(
+                      Effect.andThen(Effect.fail(cause)),
+                    )
+                  : Effect.undefined,
+              ),
+          }),
           Effect.mapError(protocolError),
-          Effect.onExit((exit) =>
-            Exit.isFailure(exit)
-              ? Effect.sync(() => {
-                  state.startingRun = undefined;
-                })
-              : Effect.void,
+          Effect.onInterrupt(() =>
+            Effect.suspend(() =>
+              state.startingRun === startingRun
+                ? retireUnconfirmedStart(
+                    new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver: VIBE_PROVIDER,
+                      detail: "Could not confirm an interrupted Vibe turn start.",
+                      outcomeUnknown: true,
+                    }),
+                  )
+                : Effect.void,
+            ),
+          ),
+          Effect.onError(() =>
+            Effect.sync(() => {
+              if (state.startingRun === startingRun) state.startingRun = undefined;
+            }),
           ),
         );
       if (turn !== undefined) {
@@ -1859,15 +1887,27 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         steerInput.message.text,
         steerInput.message.attachments,
       );
-      yield* Effect.mapError(
-        connection.client.turnSteer({
+      yield* connection.client
+        .turnSteer({
           sessionId: nativeSessionId,
           clientUserMessageId: steerInput.message.messageId,
           expectedTurnId: activeTurn.nativeTurnId,
           message: [{ type: "text", text: message.text }, ...message.images],
-        }),
-        protocolError,
-      );
+        })
+        .pipe(
+          Effect.mapError(protocolError),
+          Effect.timeoutOrElse({
+            duration: "10 seconds",
+            orElse: () =>
+              Effect.fail(
+                new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: VIBE_PROVIDER,
+                  detail: "Vibe did not confirm the steering message.",
+                  outcomeUnknown: true,
+                }),
+              ),
+          }),
+        );
     });
 
     const interruptTurn: ProviderAdapter.ProviderAdapterV2SessionRuntime["interruptTurn"] =
@@ -2242,6 +2282,9 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       resumeTurn: (resumeInput) => startTurn(ProviderAdapter.resumeTurnInput(resumeInput)),
       steerTurn,
       interruptTurn,
+      hasPendingBackgroundWork: Effect.sync(
+        () => !connection.closing && [...state.childSessions.values()].includes(true),
+      ),
       respondToRuntimeRequest,
       readThreadSnapshot,
       rollbackThread,

@@ -1525,6 +1525,7 @@ it.effect.each(["complete", "stop-before-end"] as const)(
 
 const declinedSteerTimings = [
   "complete",
+  "unconfirmed",
   "stop-before-decline",
   "stop-after-decline",
   "queued-model",
@@ -1532,7 +1533,7 @@ const declinedSteerTimings = [
 ] as const;
 
 it.effect.each(declinedSteerTimings)(
-  "persists a declined steer without blocking the worker: %s",
+  "settles a declined or unconfirmed steer without blocking the worker: %s",
   (timing) =>
     Effect.gen(function* () {
       let beforeDecline: Effect.Effect<void> = Effect.void;
@@ -1547,11 +1548,17 @@ it.effect.each(declinedSteerTimings)(
           Effect.suspend(() => beforeDecline).pipe(
             Effect.andThen(
               Effect.fail(
-                new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-                  driver,
-                  providerThreadId: turn.providerThread.id,
-                  providerTurnId: turn.providerTurnId,
-                }),
+                timing === "unconfirmed"
+                  ? new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver,
+                      detail: "The provider did not confirm the steering message.",
+                      outcomeUnknown: true,
+                    })
+                  : new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                      driver,
+                      providerThreadId: turn.providerThread.id,
+                      providerTurnId: turn.providerTurnId,
+                    }),
               ),
             ),
           ),
@@ -1643,6 +1650,15 @@ it.effect.each(declinedSteerTimings)(
         const effects = yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(
           CommandId.make("steer"),
         );
+        if (timing === "unconfirmed") {
+          assert.isUndefined(queued);
+          assert.equal(started.length, 1);
+          assert.deepEqual(
+            effects.map((effect) => [effect.status, effect.attemptCount]),
+            [["failed", 1]],
+          );
+          return;
+        }
         assert.deepEqual(
           effects.map((effect) => [effect.request.type, effect.status]),
           [["provider-turn.steer", "succeeded"]],

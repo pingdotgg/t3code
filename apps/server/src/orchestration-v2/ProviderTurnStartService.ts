@@ -275,6 +275,7 @@ const OUTCOME_UNKNOWN_TAGS = ["CodexAppServerUnresponsiveError"] as const;
 
 const outcomeUnknown = (error: unknown): boolean =>
   OUTCOME_UNKNOWN_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
+  (isProviderAdapterProtocolError(error) && error.outcomeUnknown === true) ||
   (Predicate.hasProperty(error, "cause") && outcomeUnknown(error.cause));
 
 // An ACP agent that restarted under a loaded thread reloads its session when the turn starts, before

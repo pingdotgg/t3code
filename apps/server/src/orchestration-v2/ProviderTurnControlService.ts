@@ -43,6 +43,7 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
     providerTurnId: ProviderTurnId,
     turnCompleted: Schema.optional(Schema.Boolean),
     steerDeclined: Schema.optional(Schema.Boolean),
+    outcomeUnknown: Schema.optional(Schema.Boolean),
     /** The provider never confirmed the stop; Force stop is the way out. */
     unresponsive: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
@@ -498,6 +499,8 @@ export const layer: Layer.Layer<
               Effect.catch((cause) =>
                 Effect.gen(function* () {
                   if (isProviderTurnControlError(cause)) return yield* cause;
+                  const outcomeUnknown =
+                    cause._tag === "ProviderAdapterProtocolError" && cause.outcomeUnknown === true;
                   const current = yield* projections.getProviderControlContext(
                     input.threadId,
                     input,
@@ -508,6 +511,7 @@ export const layer: Layer.Layer<
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
                     turnCompleted: status === "completed",
+                    ...(outcomeUnknown ? { outcomeUnknown: true } : {}),
                     cause,
                   });
                 }),

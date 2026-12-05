@@ -647,7 +647,7 @@ describe("makeManagedServerProvider", () => {
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
-  it.effect.each(["older account", "current account"] as const)(
+  it.effect.each(["older account", "current account", "stale empty allowance"] as const)(
     "merges an in-flight usage refresh for the %s",
     (account) =>
       Effect.scoped(
@@ -666,14 +666,29 @@ describe("makeManagedServerProvider", () => {
             ...oldUsage,
             checkedAt: "2026-04-10T00:02:00.000Z",
             credentialFingerprint: "account-b",
+            windows: [{ ...windows[0], usedPercent: 24 }],
           };
-          const sameAccount = account === "current account";
-          const newerUsage = { ...newUsage, checkedAt: "2026-04-10T00:03:00.000Z" };
+          const newerUsage = {
+            ...newUsage,
+            checkedAt: "2026-04-10T00:03:00.000Z",
+            windows: [{ ...windows[0], usedPercent: 36 }],
+          };
           const fullProbe = yield* Ref.make<ServerProvider>(
-            sameAccount ? { ...refreshedSnapshot, usageLimits: oldUsage } : refreshedSnapshot,
+            account === "older account"
+              ? refreshedSnapshot
+              : { ...refreshedSnapshot, usageLimits: oldUsage },
           );
           const usageProbe = yield* Ref.make<ServerProvider["usageLimits"]>(
-            sameAccount ? newerUsage : oldUsage,
+            account === "current account"
+              ? newerUsage
+              : account === "stale empty allowance"
+                ? {
+                    ...oldUsage,
+                    credentialFingerprint: newUsage.credentialFingerprint,
+                    windows: [],
+                    unavailable: { reason: "unsupported" },
+                  }
+                : oldUsage,
           );
           const provider = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
@@ -704,7 +719,7 @@ describe("makeManagedServerProvider", () => {
           yield* Fiber.join(refresh);
           assert.deepStrictEqual(
             yield* provider.getSnapshot,
-            sameAccount ? { ...newAccount, usageLimits: newerUsage } : newAccount,
+            account === "current account" ? { ...newAccount, usageLimits: newerUsage } : newAccount,
           );
 
           const subsequentUsage = { ...oldUsage, checkedAt: "2026-04-10T00:03:00.000Z" };

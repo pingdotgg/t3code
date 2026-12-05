@@ -1367,7 +1367,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
         yield* vibe.notify("turn/started", { turn: { id: "parent-turn" } });
         const { providerTurn } = yield* vibe.takeEvent("provider_turn.updated");
         yield* vibe.notify("session/childSessionUpdated", {
-          childSession: { id: "child-session" },
+          childSession: { id: "child-session", status: { type: "blocked" } },
         });
         yield* vibe.send({
           jsonrpc: "2.0",
@@ -1396,6 +1396,15 @@ describe("Vibe adapter against an in-memory app-server", () => {
           sessionId: "child-session",
           result: { callbackId: "child-approval" },
         });
+        yield* vibe.notify("turn/completed", { turn: { id: "parent-turn" } });
+        yield* vibe.takeEvent("turn.terminal");
+        expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(true);
+        yield* vibe.notify("session/childSessionUpdated", {
+          childSession: { id: "child-session", status: { type: "idle" } },
+        });
+        yield* vibe.send({ jsonrpc: "2.0", id: 101, method: "unhandled", params: {} });
+        yield* Queue.take(vibe.responses);
+        expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(false);
       }).pipe(Effect.provide(layerTest)),
     ),
   );
@@ -1601,6 +1610,8 @@ describe("Vibe adapter against an in-memory app-server", () => {
       Effect.gen(function* () {
         let modelWrites = 0;
         let starts = 0;
+        let interrupts = 0;
+        let stallSteer = false;
         let failNextResume = false;
         let adoptionFailure: "buffered-terminal" | "snapshot-terminal" | undefined;
         let reconcileFinalAnswer = false;
@@ -1652,6 +1663,8 @@ describe("Vibe adapter against an in-memory app-server", () => {
             return { result: { failures: ["Model unavailable"] } };
           }
           if (method === "turn/start") starts += 1;
+          if (method === "turn/interrupt") interrupts += 1;
+          if (method === "turn/steer" && stallSteer) return { noReply: true };
           if (method === "session/read" && reconcileFinalAnswer) {
             reconcileFinalAnswer = false;
             return {
@@ -1899,6 +1912,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           "ProviderAdapterProtocolError",
         );
         yield* runtime.interruptTurn({ ...stale, requestRuntimeRestart: true });
+        expect(interrupts).toBe(0);
         const steer = {
           ...stale,
           threadId,
@@ -1924,6 +1938,17 @@ describe("Vibe adapter against an in-memory app-server", () => {
             },
           ],
         });
+        stallSteer = true;
+        const steering = yield* runtime
+          .steerTurn({
+            ...steer,
+            providerTurnId: second.id,
+            message: { ...steer.message, messageId: MessageId.make("unconfirmed-steer") },
+          })
+          .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+        yield* takeRequest("turn/steer");
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* Fiber.join(steering)).toMatchObject({ outcomeUnknown: true });
         yield* notify("turn/completed", { turn: { id: "turn-2" } });
         yield* takeEvent("turn.terminal");
         for (const interactionMode of ["plan", "default"] as const) {
@@ -2084,7 +2109,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           threadId,
           modelSelection,
           runtimePolicy,
-          existingProviderThread: { ...resumed, nativeThreadRef: null },
+          existingProviderThread: resumed,
           forceNewNativeThread: true,
         });
         expect(replacement).toMatchObject({
@@ -2110,16 +2135,33 @@ describe("Vibe adapter against an in-memory app-server", () => {
     ),
   );
 
-  it.effect.each(["malformed", "missing", "observed"] as const)(
-    "reconciles an uncertain turn-start reply (%s)",
+  const uncertainStartReplies = [
+    "malformed",
+    "missing",
+    "observed",
+    "observed malformed",
+    "interrupted",
+  ] as const;
+  it.effect.each(uncertainStartReplies)(
+    "reconciles an uncertain turn start or retires the unowned Vibe session (%s)",
     (mode) =>
       Effect.scoped(
         Effect.gen(function* () {
           const vibe = yield* openFakeVibe((method) => {
             if (method === "turn/start") {
-              return mode === "malformed"
-                ? { result: { turn: { id: "unowned-turn" } } }
-                : { noReply: true };
+              if (mode === "observed malformed") {
+                return {
+                  notifications: [
+                    {
+                      method: "turn/started",
+                      params: { sessionId: "native-session", turn: { id: "accepted-turn" } },
+                    },
+                  ],
+                  result: { turn: { id: "accepted-turn" } },
+                };
+              }
+              if (mode === "malformed") return { result: { turn: { id: "unowned-turn" } } };
+              return { noReply: true };
             }
             return undefined;
           });
@@ -2169,11 +2211,21 @@ describe("Vibe adapter against an in-memory app-server", () => {
             expect(yield* vibe.takeRequest("callback/result")).toMatchObject({
               result: { callbackId: "approval" },
             });
+          } else if (mode === "observed malformed") {
+            expect((yield* Fiber.join(start))._tag).toBe("Success");
+            expect((yield* vibe.takeEvent("provider_turn.updated")).providerTurn).toMatchObject({
+              nativeTurnRef: { nativeId: "accepted-turn" },
+              runAttemptId: "start-attempt",
+            });
           } else {
             if (mode === "missing") yield* TestClock.adjust("10 seconds");
-            expect(yield* Fiber.join(start)).toMatchObject({
-              failure: { _tag: "ProviderAdapterProtocolError" },
-            });
+            if (mode === "interrupted") {
+              yield* Fiber.interrupt(start);
+            } else {
+              expect(yield* Fiber.join(start)).toMatchObject({
+                failure: { _tag: "ProviderAdapterProtocolError" },
+              });
+            }
             expect(yield* vibe.takeRequest("session/stop")).toMatchObject({
               sessionId: "native-session",
             });
@@ -2411,6 +2463,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
             yield* TestClock.adjust("30 seconds");
             expect(yield* Fiber.join(resume)).toMatchObject({
               _tag: "ProviderAdapterProtocolError",
+              outcomeUnknown: true,
             });
           }
           if (outcome === "completed") {

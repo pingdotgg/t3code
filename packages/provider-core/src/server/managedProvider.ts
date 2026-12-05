@@ -575,6 +575,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         probed.unavailable?.reason === "unsupported" && probed.windows.length === 0;
       if (
         (accountsConflict(beforeAccount, currentAccount) && !matchesCurrentAccount) ||
+        (unsupported &&
+          matchesCurrentAccount &&
+          Date.parse(probed.checkedAt) < Date.parse(publishedAt)) ||
         (probedSwitched &&
           accountAdvanced &&
           Date.parse(probed.checkedAt) <= Date.parse(publishedAt)) ||
