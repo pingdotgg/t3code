@@ -107,6 +107,8 @@ export function messageLinkMenuItems(
     case "loopback":
       return ["open-on-device", "copy-link"];
     case "file":
+      // A path that does not resolve has nothing to open or copy, so it keeps the default menu.
+      if (file === null) return [];
       return [
         ...(file?.fullPath ? (["copy-full-path"] as const) : []),
         ...(file?.relativePath ? (["copy-relative-path"] as const) : []),

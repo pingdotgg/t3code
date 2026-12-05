@@ -195,7 +195,15 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
     return;
   }
   const open = (label: string | undefined) => {
-    const how = resolveLinkedThreadOpen({ ...reach, linked: label !== undefined });
+    // Read again: the environment may have connected while its links were asked for.
+    const current = appAtomRegistry
+      .get(environmentPresentations.presentationsAtom)
+      .get(ref.environmentId);
+    const how = resolveLinkedThreadOpen({
+      ...reach,
+      own: current && { connected: current.connection.phase === "connected" },
+      linked: label !== undefined,
+    });
     if (how === "linked" && label !== undefined) {
       navigation.push("LinkedThread", {
         viaEnvironmentId: via.environmentId,
@@ -363,7 +371,11 @@ function threadLinkMenusJson(
   // Bare URLs are links too: the renderer autolinks them, minus the sentence's punctuation.
   const urls = new Set(markdownLinkUrls(markdown));
   if (markdown.includes("://")) {
-    for (const [bare] of markdown.matchAll(BARE_URL)) urls.add(bare.replace(/[.,;:!?]+$/, ""));
+    // Both spellings: the renderers differ on which trailing punctuation they leave out.
+    for (const [bare] of markdown.matchAll(BARE_URL)) {
+      urls.add(bare);
+      urls.add(bare.replace(/[.,;:!?]+$/, ""));
+    }
   }
   if (urls.size === 0) return "";
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
