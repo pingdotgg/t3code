@@ -12,7 +12,10 @@ final class GitViewController: UITableViewController {
     private let threadID: String?
     private let environment: SavedEnvironment
     private var permissions: Set<String> { environment.permissions }
-    private var turns: [GitTurn]
+    private var turns: [GitTurn] = []
+    private var changedTurns: [GitTurn] = []
+    private var showAllTurns = false
+    private var visibleTurns: [GitTurn] { showAllTurns ? turns : changedTurns }
     private var local: JSON = .null
     private var remote: JSON = .null
     private var subscription: Task<Void, Never>?
@@ -23,13 +26,22 @@ final class GitViewController: UITableViewController {
     private var result: String?
     private var failedCommit: (branch: String?, draft: GitCommitDraft)?
     private var summary: [Row] = []
-    private var pendingWorkingTree = false
+    private var pendingWorkingTree = false {
+        didSet {
+            guard oldValue != pendingWorkingTree, isViewLoaded else { return }
+            contentUnavailableConfiguration = pendingWorkingTree ? UIContentUnavailableConfiguration.loading() : nil
+            tableView.reloadData()
+        }
+    }
     private var visible = false
 
     private struct Row {
+        enum Style { case standard, path, toggle }
+
         var title: String
         var detail: String?
         var symbol: String
+        var style: Style = .standard
         var action: (() -> Void)?
     }
 
@@ -43,8 +55,8 @@ final class GitViewController: UITableViewController {
         reviewProjectID = project?.id
         self.threadID = threadID
         self.environment = environment
-        turns = GitTurn.summaries(checkpoints)
         super.init(style: .plain)
+        update(checkpoints: checkpoints)
         title = String(localized: "Changes")
     }
 
@@ -75,6 +87,7 @@ final class GitViewController: UITableViewController {
         let next = GitTurn.summaries(checkpoints)
         guard next != turns else { return }
         turns = next
+        changedTurns = next.filter(\.hasFiles)
         if isViewLoaded { tableView.reloadData() }
     }
 
@@ -85,6 +98,7 @@ final class GitViewController: UITableViewController {
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
         refreshControl = UIRefreshControl()
         refreshControl?.addTarget(self, action: #selector(refresh), for: .valueChanged)
+        if pendingWorkingTree { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
         render()
     }
 
@@ -206,6 +220,7 @@ final class GitViewController: UITableViewController {
                         symbol: "plus", action: activity == nil ? { [weak self] in self?.initializeRepository() } : nil))
             }
         } else {
+            if permissions.contains("filesystem:read") { addWorkingTree() }
             var branchRow = Row(title: branch ?? "HEAD", detail: trackingStatus, symbol: "arrow.triangle.branch")
             if canSwitch && activity == nil { branchRow.action = { [weak self] in self?.chooseBranch() } }
             summary.append(branchRow)
@@ -235,8 +250,6 @@ final class GitViewController: UITableViewController {
                         }))
             }
             if permissions.contains("filesystem:read") {
-                let tree = local["workingTree"]
-                summary.append(review(.workingTree, String(localized: "Uncommitted"), "doc.on.doc", counts(tree)))
                 let changes = local["branchChanges"]
                 let title =
                     changes["baseRef"].string.map { String(localized: "Changes since \($0)") }
@@ -269,8 +282,26 @@ final class GitViewController: UITableViewController {
         tableView.reloadData()
     }
 
-    private func counts(_ value: JSON) -> String {
-        "+\((value["insertions"].int ?? 0).formatted())  −\((value["deletions"].int ?? 0).formatted())"
+    private func addWorkingTree() {
+        let tree = local["workingTree"]
+        let files = tree["files"].array ?? []
+        let title = String(localized: "Uncommitted")
+        if files.count != 1 {
+            summary.append(review(.workingTree, title, "doc.on.doc", counts(tree)))
+        }
+        // Status lacks rename metadata. Resolve the exact path in the fresh preview before opening it.
+        for file in files.prefix(3) {
+            guard let path = file["path"].string else { continue }
+            let detail = [files.count == 1 ? title : nil, counts(file)].compactMap { $0 }.joined(separator: "   ")
+            summary.append(Row(title: path, detail: detail.isEmpty ? nil : detail, symbol: "doc", style: .path,
+                               action: { [weak self] in self?.openReview(.workingTree, title, path: path) }))
+        }
+    }
+
+    private func counts(_ value: JSON) -> String? {
+        let added = value["insertions"].int ?? 0
+        let removed = value["deletions"].int ?? 0
+        return added == 0 && removed == 0 ? nil : "+\(added.formatted())  −\(removed.formatted())"
     }
 
     private var trackingStatus: String? {
@@ -288,12 +319,13 @@ final class GitViewController: UITableViewController {
         Row(title: title, detail: detail, symbol: symbol, action: { [weak self] in self?.openReview(page, title) })
     }
 
-    private func openReview(_ page: GitReviewViewController.Page, _ title: String) {
+    private func openReview(_ page: GitReviewViewController.Page, _ title: String, path: String? = nil) {
         let list = GitReviewViewController(call: { [rpc] in try await rpc.call($0, $1) },
                                            cwd: cwd, page: page, title: title, quote: onQuote)
+        list.initialPath = path
         list.workspace = WorkspaceFiles(
             rpc: rpc, environment: environment, cwd: local["workingTree"]["rootPath"].string ?? cwd)
-        navigationController?.pushViewController(list, animated: UIView.areAnimationsEnabled)
+        navigationController?.pushViewController(list, animated: !pendingWorkingTree && UIView.areAnimationsEnabled)
     }
 
     func openWorkingTree() {
@@ -313,12 +345,13 @@ final class GitViewController: UITableViewController {
             nav.popToViewController(self, animated: false)
         }
         pendingWorkingTree = true
+        if visible, statusError != nil { observe() }
         openPendingWorkingTree()
     }
 
     private func openPendingWorkingTree() {
         guard pendingWorkingTree, visible, local != .null, navigationController?.topViewController === self else { return }
-        pendingWorkingTree = false
+        defer { pendingWorkingTree = false }
         guard local["isRepo"].bool == true else { return }
         openReview(.workingTree, String(localized: "Uncommitted"))
     }
@@ -351,21 +384,34 @@ final class GitViewController: UITableViewController {
             })
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { threadID == nil || turns.isEmpty ? 1 : 2 }
+    override func numberOfSections(in tableView: UITableView) -> Int {
+        if pendingWorkingTree { return 0 }
+        return threadID == nil || turns.isEmpty ? 1 : 2
+    }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         section == 0 ? nil : String(localized: "Thread")
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? summary.count : turns.count + 1
+        section == 0 ? summary.count : visibleTurns.count + 1 + (changedTurns.count < turns.count ? 1 : 0)
     }
 
     private func row(at indexPath: IndexPath) -> Row {
         guard indexPath.section > 0, let threadID else { return summary[indexPath.row] }
         if indexPath.row == 0 { return checkpoint(threadID, turns[0].ordinal, full: true) }
-        let turn = turns[indexPath.row - 1]
+        if indexPath.row > visibleTurns.count {
+            return Row(title: showAllTurns ? String(localized: "Show less") : String(localized: "Show all"),
+                       symbol: showAllTurns ? "chevron.up" : "chevron.down", style: .toggle,
+                       action: { [weak self] in
+                           self?.showAllTurns.toggle()
+                           self?.tableView.reloadData()
+                       })
+        }
+        let turn = visibleTurns[indexPath.row - 1]
         var item = checkpoint(threadID, turn.ordinal, full: false)
-        item.detail = "+\(turn.additions.formatted())  −\(turn.deletions.formatted())"
+        if turn.additions > 0 || turn.deletions > 0 {
+            item.detail = "+\(turn.additions.formatted())  −\(turn.deletions.formatted())"
+        }
         return item
     }
 
@@ -376,19 +422,23 @@ final class GitViewController: UITableViewController {
         config.image = UIImage(systemName: row.symbol)
         config.imageProperties.reservedLayoutSize = CGSize(width: 26, height: 0)
         config.text = row.title
+        if row.style == .path {
+            config.textProperties.numberOfLines = 1
+            config.textProperties.lineBreakMode = .byTruncatingMiddle
+        }
         config.secondaryText = row.detail
         config.secondaryTextProperties.color = .secondaryLabel
         cell.backgroundColor = .black
         cell.contentConfiguration = config
         cell.selectionStyle = row.action == nil ? .none : .default
         cell.accessoryView = nil
-        cell.accessoryType = row.action == nil ? .none : .disclosureIndicator
+        cell.accessoryType = row.action == nil || row.style == .toggle ? .none : .disclosureIndicator
         return cell
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        row(at: indexPath).action?()
         tableView.deselectRow(at: indexPath, animated: true)
+        row(at: indexPath).action?()
     }
 }
 

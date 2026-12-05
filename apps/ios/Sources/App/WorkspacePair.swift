@@ -1,10 +1,13 @@
 import Foundation
 
 struct WorkspacePair: Codable, Equatable {
+    enum Pane: String, Codable { case main, second }
+
     let mainMachine: String
     let mainThread: String
     let sideMachine: String
     let sideThread: String
+    var lastUsed: Pane?
 
     private static let key = "openThreadPair"
 

@@ -60,17 +60,27 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                 pairedTool?.close()
                 (inspector?.viewControllers.first as? MachinePane)?.detach()
                 foldedChat = nil
+                returnSwipe.view?.removeGestureRecognizer(returnSwipe)
             }
         }
         didSet {
             guard oldValue !== inspector else { return }
-            prefersMain = false
+            lastUsed = nil
             sessions?.pairChanged()
             chat?.viewIfLoaded?.setNeedsLayout()
         }
     }
-    private var prefersMain = false
+    private var lastUsed: WorkspacePair.Pane?
     private weak var pairedTool: PairedToolPage?
+
+    // A fold keeps the visible tool. A relaunch restores chats, so return to
+    // the machine that owns the tool and its unsaved files.
+    var paneToRestore: WorkspacePair.Pane? {
+        guard let lastUsed, let page = pairedTool, let source = page.tools.source else { return lastUsed }
+        let visible = lastUsed == .main ? chat : sideChat ?? besideMachine?.chat
+        guard visible?.navigationController?.topViewController === page else { return lastUsed }
+        return source === chat ? .main : .second
+    }
     private var pairedRoot: WorkspaceController { parent is MachinePane ? parentMachine ?? self : self }
     var hasInspector: Bool { inspector != nil }
     var isPaired: Bool { pairedRoot.hasChatPair }
@@ -93,7 +103,18 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func used(_ page: ChatController) {
         let root = pairedRoot
-        if root.hasChatPair { root.prefersMain = root.chat === page }
+        if root.hasChatPair { root.remember(root.chat === page ? .main : .second) }
+    }
+
+    func editingTool(_ tools: ThreadTools) {
+        let root = pairedRoot
+        guard let page = root.pairedTool, page.tools === tools else { return }
+        root.remember(root.chat?.navigationController?.topViewController === page ? .main : .second)
+    }
+
+    private func remember(_ pane: WorkspacePair.Pane) {
+        lastUsed = pane
+        sessions?.pairChanged()
     }
 
     // The other stack stays alive while the outer display shows one chat.
@@ -107,7 +128,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func showFoldedChat() {
         guard let foldedChat, presentedViewController == nil else { return }
-        prefersMain = false
+        remember(.second)
         chat?.viewIfLoaded?.endEditing(true)
         presentInspector(foldedChat, animated: UIView.areAnimationsEnabled)
     }
@@ -115,6 +136,16 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func returnFromSecondChat() {
         guard !canShowBesideChat, let inspector, hasChatPair else { closeInspector(); return }
         park(inspector)
+    }
+
+    private lazy var returnSwipe: UISwipeGestureRecognizer = {
+        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swipeToFirstChat))
+        swipe.direction = .down
+        return swipe
+    }()
+
+    @objc private func swipeToFirstChat() {
+        if !canShowBesideChat, presentedViewController === inspector { returnFromSecondChat() }
     }
 
     private lazy var returnButton = UIBarButtonItem(primaryAction: UIAction(
@@ -137,7 +168,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private func park(_ nav: WorkspaceColumn) {
         guard inspector === nav else { return }
-        prefersMain = true
+        remember(.main)
         foldedChat = nav
         if #available(iOS 26, *), viewController(for: .inspector) === nav {
             hide(.inspector)
@@ -269,9 +300,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func splitViewController(_ svc: UISplitViewController, topColumnForCollapsingToProposedTopColumn proposed: Column) -> Column {
-        // UIKit otherwise tries to present the inspector over its own settings sheet.
+        // Own the presentation for a pair. UIKit would automatically put the
+        // second chat in a sheet, leaving two headers on the cover display.
         if #available(iOS 26, *), let nav = inspector, viewController(for: .inspector) === nav,
-           let cover = presentedViewController, cover !== nav {
+           hasChatPair || (presentedViewController != nil && presentedViewController !== nav) {
+            if pairedTool?.navigationController !== chat?.navigationController { pairedTool?.tools.keepInputForMove() }
             setViewController(nil, for: .inspector)
         }
         return chat == nil ? .primary : .secondary
@@ -305,7 +338,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private var keepMainOnFold: Bool {
         let second = sideChat ?? besideMachine?.chat
-        return hasChatPair && (chat?.composer.hasFocus == true || (prefersMain && second?.composer.hasFocus != true))
+        return hasChatPair && (chat?.composer.hasFocus == true || (lastUsed == .main && second?.composer.hasFocus != true))
     }
 
     // Rotation can cross the column threshold without changing the size class.
@@ -543,7 +576,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         return WorkspaceColumn(rootViewController: controller)
     }
 
-    func restorePair(_ thread: ThreadSummary, on machine: WorkspaceController) {
+    func restorePair(_ thread: ThreadSummary, on machine: WorkspaceController, lastUsed: WorkspacePair.Pane?) {
         guard inspector == nil, let project = machine.project(thread.projectId) else { return }
         let nav: WorkspaceColumn
         if machine === self {
@@ -554,11 +587,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             _ = machine.open(thread)
             nav = machineColumn(machine)
         }
-        if canShowBesideChat { presentInspector(nav) }
-        else {
-            inspector = nav
-            park(nav)
-        }
+        inspector = nav
+        remember(lastUsed ?? .main)
+        if canShowBesideChat || lastUsed == .second { presentInspector(nav, animated: false) }
+        else { park(nav) }
     }
 
     func showChat(_ controller: ChatController, linked: Bool) {
@@ -693,11 +725,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let target = canShowBesideChat ? other ?? source : source
         guard let column = target.navigationController else { return }
         if let pairedTool, pairedTool.tools === nav, column.topViewController === pairedTool { return }
+        if pairedTool?.tools === nav { nav.keepInputForMove() }
         pairedTool?.close()
-        used(target)
         let page = PairedToolPage(tools: nav)
         pairedTool = page
         column.pushViewController(page, animated: false)
+        used(target)
     }
 
     func closeTool(from source: ChatController, completion: (() -> Void)? = nil) {
@@ -739,10 +772,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             // UIKit releasing it. A presented controller cannot join a column.
             if presentedViewController === nav || (nav.parent == nil && nav.presentingViewController != nil) {
                 guard !nav.isBeingPresented, !nav.isBeingDismissed else { return }
+                if pairedTool?.navigationController !== chat?.navigationController { pairedTool?.tools.keepInputForMove() }
                 nav.dismiss(animated: false) { [weak self] in self?.adaptInspector() }
                 return
             }
             foldedChat = nil
+            returnSwipe.view?.removeGestureRecognizer(returnSwipe)
+            nav.viewIfLoaded?.accessibilityViewIsModal = false
             if viewController(for: .inspector) !== nav || !isShowing(.inspector) {
                 updateSidebar()
                 if viewController(for: .inspector) !== nav { setViewController(nav, for: .inspector) }
@@ -751,7 +787,16 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             if let page = pairedTool, page.parent != nil { placeTool(page.tools) }
         } else if presentedViewController == nil {
             foldedChat = nil
-            nav.sheetPresentationController?.prefersGrabberVisible = true
+            if hasChatPair {
+                // Keep the split attached so it still receives the next unfold.
+                nav.modalPresentationStyle = .overFullScreen
+                nav.view.accessibilityViewIsModal = true
+                let second = sideChat ?? besideMachine?.chat
+                second?.navigationController?.navigationBar.addGestureRecognizer(returnSwipe)
+                remember(.second)
+            } else {
+                nav.sheetPresentationController?.prefersGrabberVisible = true
+            }
             nav.presentationController?.delegate = self
             present(nav, animated: animated) { [weak self, weak nav] in
                 guard let self, let nav, self.inspector === nav else { return }

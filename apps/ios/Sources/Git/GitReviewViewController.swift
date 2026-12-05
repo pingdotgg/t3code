@@ -29,6 +29,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     private let page: Page
     private let quote: ((String) -> Void)?
     var workspace: WorkspaceFiles?
+    var initialPath: String?
     private var allRows: [Row] = []
     private var rows: [Row] = []
     private(set) var task: Task<Void, Never>?
@@ -67,7 +68,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         visible = true
-        openOnlyFile()
+        if task == nil, !allRows.isEmpty { openRequestedFile() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -85,7 +86,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
                 task = nil
                 refreshControl?.endRefreshing()
                 allRows = entries
-                if entries.count != 1 { firstOpen = false }
+                if openRequestedFile() { return }
                 if entries.count > 1, navigationItem.searchController == nil {
                     let search = UISearchController()
                     search.obscuresBackgroundDuringPresentation = false
@@ -93,7 +94,6 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
                     navigationItem.searchController = search
                 }
                 filter()
-                openOnlyFile()
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 task = nil
@@ -112,14 +112,28 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         }
     }
 
-    // Wait for the push to finish even if the metadata arrived immediately.
-    // Replace the picker so Back goes directly to Changes.
-    private func openOnlyFile() {
-        guard isWorkingTree, visible, firstOpen, task == nil, !allRows.isEmpty,
-              let nav = navigationController, nav.topViewController === self else { return }
+    // Keep the loading state through the push. If the named file disappeared,
+    // show the current list instead of silently opening a different file.
+    @discardableResult
+    private func openRequestedFile() -> Bool {
+        guard isWorkingTree, firstOpen else { return false }
+        let selection: Row?
+        if let initialPath {
+            selection = allRows.first { row in
+                guard case .file(let file) = row else { return false }
+                return file.path == initialPath
+            }
+        } else {
+            selection = allRows.count == 1 ? allRows.first : nil
+        }
+        guard case .file(let file) = selection else {
+            firstOpen = false
+            return false
+        }
+        guard visible, let nav = navigationController, nav.topViewController === self else { return true }
         firstOpen = false
-        guard allRows.count == 1, case .file(let file) = allRows[0] else { return }
         nav.setViewControllers(nav.viewControllers.dropLast() + [diff(for: file)], animated: false)
+        return true
     }
 
     func updateSearchResults(for searchController: UISearchController) { filter() }

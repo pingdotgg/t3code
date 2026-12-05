@@ -158,6 +158,7 @@ struct GitReviewFile: Sendable {
 
 struct GitTurn: Equatable {
     let ordinal: Int
+    var hasFiles = false
     var additions = 0
     var deletions = 0
 
@@ -171,15 +172,14 @@ struct GitTurn: Equatable {
             for record in records {
                 let files = record["files"].array ?? []
                 let totals = record["filesTotal"]
-                if record["status"].string == "ready" || !files.isEmpty || (totals["count"].int ?? 0) > 0 {
-                    available = true
-                }
+                if !files.isEmpty || (totals["count"].int ?? 0) > 0 { turn.hasFiles = true }
+                if record["status"].string == "ready" { available = true }
                 for stat in totals == .null ? files : [totals] {
                     turn.additions += stat["additions"].int ?? 0
                     turn.deletions += stat["deletions"].int ?? 0
                 }
             }
-            return available ? turn : nil
+            return available || turn.hasFiles ? turn : nil
         }.sorted { $0.ordinal > $1.ordinal }
     }
 }

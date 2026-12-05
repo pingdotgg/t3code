@@ -120,7 +120,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
                 config.image = UIImage(systemName: header.failed ? "exclamationmark.circle" : header.icon)
                 config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
                 config.imagePadding = 9
-                config.titleLineBreakMode = .byTruncatingTail
+                config.titleLineBreakMode = header.disclosure != nil || header.title.contains("/") ? .byTruncatingMiddle : .byTruncatingTail
                 config.attributedTitle = AttributedString(header.title, attributes: AttributeContainer().font(metrics.headerFont))
                 config.baseForegroundColor = header.failed ? .systemRed : header.action ? .systemBlue : header.active ? .label : .secondaryLabel
                 headerButton.contentHorizontalAlignment = item?.kind == .user ? .trailing : .leading
@@ -129,6 +129,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
                 headerButton.isEnabled = header.enabled || labelOnly
                 headerButton.isUserInteractionEnabled = !labelOnly
                 headerButton.accessibilityTraits = labelOnly ? .staticText : .button
+                headerButton.accessibilityLabel = header.title
                 headerButton.accessibilityValue = header.disclosure.map { $0 ? String(localized: "Expanded") : String(localized: "Collapsed") }
                 chevron.image = header.disclosure.map { UIImage(systemName: $0 ? "chevron.down" : "chevron.right") } ?? nil
             }

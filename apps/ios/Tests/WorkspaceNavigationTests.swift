@@ -313,11 +313,18 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             root.showTool(.terminal, from: original) { terminal }
             await layout(root)
             XCTAssertNotNil(terminal.viewIfLoaded?.window)
+            let input = UITextView()
+            input.inputView = UIView(frame: .zero)
+            terminal.view.addSubview(input)
+            XCTAssertTrue(input.becomeFirstResponder())
+            let resumed = expectation(forNotification: UITextView.textDidBeginEditingNotification, object: input)
             await resize(root, .regular)
+            await fulfillment(of: [resumed], timeout: 3)
             XCTAssertTrue(root.besideMachine?.chat === second)
             XCTAssertNotNil(original.viewIfLoaded?.window)
             XCTAssertNotNil(terminal.viewIfLoaded?.window)
             XCTAssertEqual(terminal.view.bounds.width, second.view.bounds.width, accuracy: 1)
+            XCTAssertTrue(input.isFirstResponder, "Keep typing when a cover tool moves beside its chat")
             XCTAssertNil(second.viewIfLoaded?.window)
             root.closeTool(from: original)
             await layout(root)
@@ -541,7 +548,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
-    func testUnfoldRestoresTheConversationWhileItsFileEditorStaysOpen() async throws {
+    func testUnfoldRestoresTheConversationWhileASheetCoversItsTool() async throws {
         guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
         try await withDraft { workspace, _, first in
             let second = ChatController(workspace: workspace, project: first.project,

@@ -3,6 +3,65 @@ import XCTest
 @testable import T3Code
 
 final class FilesTests: XCTestCase {
+    func testRecentEditsSurviveRelaunchAndStayInTheirCheckout() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let edits = FileEdits(root: root)
+        let first = FileEdits.Key(environment: "studio", cwd: "/one", path: "./Sources//main.swift")
+        let second = FileEdits.Key(environment: "studio", cwd: "/one", path: "README.md")
+        let draft = FileEdits.Draft(original: "original", text: "changed")
+        let initial = await edits.paths(environment: "studio", cwd: "/one")
+        XCTAssertEqual(initial, [])
+        try await edits.save(draft, for: first)
+        try await edits.save(draft, for: second)
+        try await edits.save(draft, for: .init(environment: "studio", cwd: "/two", path: "other.swift"))
+        try await edits.save(draft, for: .init(environment: "laptop", cwd: "/one", path: "remote.swift"))
+        let recent = await edits.paths(environment: "studio", cwd: "/one")
+        XCTAssertEqual(recent, ["README.md", "Sources/main.swift"])
+
+        try await edits.save(.init(original: "original", text: "again"), for: first)
+        let reordered = await edits.paths(environment: "studio", cwd: "/one")
+        XCTAssertEqual(reordered, ["Sources/main.swift", "README.md"])
+        let older = root.appending(path: second.machine).appending(path: second.file)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: older.path)
+        let relaunched = FileEdits(root: root)
+        let reopened = await relaunched.paths(environment: "studio", cwd: "/one")
+        XCTAssertEqual(reopened, reordered)
+        try await relaunched.save(nil, for: first)
+        let remaining = await relaunched.paths(environment: "studio", cwd: "/one")
+        XCTAssertEqual(remaining, ["README.md"])
+        try await relaunched.remove(environment: "studio")
+        let removed = await relaunched.paths(environment: "studio", cwd: "/one")
+        let laptop = await relaunched.paths(environment: "laptop", cwd: "/one")
+        XCTAssertEqual(removed, [])
+        XCTAssertEqual(laptop, ["remote.swift"])
+    }
+
+    func testLegacyEditBecomesDiscoverableWhenReopenedAndInvalidEntriesAreIgnored() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let edits = FileEdits(root: root)
+        let key = FileEdits.Key(environment: "studio", cwd: "/repo", path: "main.swift")
+        let folder = root.appending(path: key.machine)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let draft = FileEdits.Draft(original: "old", text: "local changes")
+        try JSONEncoder().encode(draft).write(to: folder.appending(path: key.file))
+        let before = await edits.paths(environment: "studio", cwd: "/repo")
+        XCTAssertEqual(before, [])
+        let recovered = try await edits.read(key)
+        XCTAssertEqual(recovered?.text, draft.text)
+        XCTAssertEqual(recovered?.matches("old"), true)
+        let after = await edits.paths(environment: "studio", cwd: "/repo")
+        XCTAssertEqual(after, ["main.swift"])
+
+        try FileManager.default.copyItem(at: folder.appending(path: key.file), to: folder.appending(path: "mismatched"))
+        try Data("broken".utf8).write(to: folder.appending(path: "corrupt"))
+        try await edits.save(draft, for: .init(environment: "studio", cwd: "/repo", path: "../outside.swift"))
+        try await edits.save(draft, for: .init(environment: "studio", cwd: "/repo", path: "Docs/../example.swift"))
+        let reopened = await FileEdits(root: root).paths(environment: "studio", cwd: "/repo")
+        XCTAssertEqual(reopened.sorted(), ["Docs/../example.swift", "main.swift"])
+    }
+
     func testReopeningAnEditKeepsItsOriginalBytesAndCheckout() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

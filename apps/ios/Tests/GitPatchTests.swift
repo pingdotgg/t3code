@@ -101,7 +101,14 @@ final class GitPatchTests: XCTestCase {
                 "filesTotal": ["count": 10, "additions": 20, "deletions": 4],
             ],
             ["runId": "b", "appRunOrdinal": 3, "status": "missing", "files": []],
+            ["runId": "c", "appRunOrdinal": 9, "status": "ready", "files": []],
+            ["runId": "d", "appRunOrdinal": 4, "status": "ready",
+             "files": [["path": "logo.png", "additions": 0, "deletions": 0]]],
         ])
-        XCTAssertEqual(turns, [GitTurn(ordinal: 8, additions: 20, deletions: 4)])
+        XCTAssertEqual(turns.first?.ordinal, 9)
+        XCTAssertEqual(turns.filter(\.hasFiles), [
+            GitTurn(ordinal: 8, hasFiles: true, additions: 20, deletions: 4),
+            GitTurn(ordinal: 4, hasFiles: true),
+        ])
     }
 }

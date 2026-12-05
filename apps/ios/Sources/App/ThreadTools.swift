@@ -10,6 +10,8 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     private var selected: WorkspaceAction?
     private var context: Context?
     private var buttons: [UIBarButtonItem] = []
+    private weak var input: UIView?
+    private weak var movingInput: UIView?
 
     struct Context: Equatable {
         let thread: String?
@@ -23,6 +25,31 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        for name in [UITextView.textDidBeginEditingNotification, UITextField.textDidBeginEditingNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(beganTyping(_:)), name: name, object: nil)
+        }
+    }
+
+    @objc private func beganTyping(_ notification: Notification) {
+        guard let input = notification.object as? UIView, input.isDescendant(of: view) else { return }
+        self.input = input
+        workspace?.editingTool(self)
+    }
+
+    // Moving the stack from the cover to the other column temporarily removes
+    // its input from the window. Keep the keyboard only if it was in use.
+    func keepInputForMove() {
+        if input?.isFirstResponder == true { movingInput = input }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if let movingInput, movingInput.isDescendant(of: view) { movingInput.becomeFirstResponder() }
+        movingInput = nil
+    }
 
     func select(_ action: WorkspaceAction, context: Context, replacing: Bool, preserveStack: Bool = false,
                 make: () -> UIViewController) {
@@ -90,6 +117,8 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     private func configureNavigation(_ page: UIViewController) {
         let item = page.navigationItem
+        // A floating search field can intercept taps on the tool switcher.
+        item.preferredSearchBarPlacement = .stacked
         if #available(iOS 26, *), let workspace {
             let machines = workspace.sessions?.machines.map(\.environment) ?? []
             item.subtitle = MachineInbox.name(workspace.environment, among: machines)

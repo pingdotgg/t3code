@@ -266,6 +266,7 @@
 "Commit message" = "提交信息";
 "Commit, push and open pull request" = "提交、推送并创建拉取请求";
 "Commits" = "提交";
+"Compare with server" = "与服务器版本比较";
 "Completed" = "已完成";
 "Connect" = "连接";
 "Connect to %@" = "连接到 %@";
@@ -455,6 +456,7 @@
 "Earlier steps are not shown." = "更早的步骤未显示。";
 "Edit" = "编辑";
 "Edit Claude account" = "编辑 Claude 账户";
+"Edit against this version?" = "基于此版本编辑？";
 "Edit comment" = "编辑评论";
 "Edit draft" = "编辑草稿";
 "Edit from here" = "从这里编辑";
@@ -999,6 +1001,7 @@
 "Result" = "结果";
 "Resume" = "继续";
 "Resume at reset" = "重置后自动继续";
+"Resume editing %@" = "继续编辑 %@";
 "Resume goal" = "继续目标";
 "Resume now" = "立即继续";
 "Resume queue" = "恢复队列";
@@ -1071,6 +1074,7 @@
 "Save original HTML to Files" = "将原始 HTML 保存到“文件”";
 "Save plan to workspace" = "将计划保存到工作区";
 "Save to workspace…" = "保存到工作区…";
+"Save will replace the server file with your draft. Copy any server changes you want to keep into your draft first." = "保存时，草稿会覆盖服务器上的文件。请先将服务器上要保留的更改复制到草稿中。";
 "Saved %@" = "已保存 %@";
 "Saved address" = "已保存的地址";
 "Saved previews" = "已保存的预览";
@@ -1274,6 +1278,7 @@
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "会话会连同对话和代码一起移动，包括尚未推送的提交和未提交的更改。此副本将变为只读。";
 "The device lease ended." = "设备租期已结束。";
 "The device stream stopped." = "设备画面传输已停止。";
+"The file changed on the server. Your edits are still here." = "服务器上的文件已更改。你的修改仍保留在这里。";
 "The guest loses access and the link stops working." = "访客将失去访问权限，链接将失效。";
 "The guest loses access. Waiting messages and their attachments will be removed." = "访客将失去访问权限。待处理的消息及其附件将被移除。";
 "The host no longer has progress for this clone. Check the project folder." = "主机已没有此次克隆的进度信息。请检查项目文件夹。";
@@ -1346,6 +1351,7 @@
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "当前访客将失去访问权限。新链接允许一人在 24 小时内阅读此会话。";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "这会结束当前会话。如果是 T3 Connect 设备，还会撤销该设备的访问权限并结束其余会话。";
 "This file changed on the server. Copy your edits, then reopen the file." = "服务器上的文件已更改。请复制你的修改，再重新打开文件。";
+"This file is already open for editing." = "此文件已在编辑中。";
 "This file is unavailable in the diff. Open the pull request in the browser." = "无法在差异中查看此文件。请在浏览器中打开拉取请求。";
 "This folder tracks separate repositories." = "此文件夹跟踪多个独立仓库。";
 "This item is no longer available." = "此项已不可用。";
@@ -1446,6 +1452,7 @@
 "Unpin" = "取消置顶";
 "Unpriced" = "未定价";
 "Unread" = "未读";
+"Unsaved files" = "未保存的文件";
 "Unsettle" = "恢复会话";
 "Unsnooze" = "现在处理";
 "Unsupported app request." = "不支持应用发出的此类请求。";
@@ -1489,6 +1496,7 @@
 "View available changes" = "查看可用更改";
 "View name" = "视图名称";
 "View only" = "仅查看";
+"View server file" = "查看服务器上的文件";
 "Viewed" = "已查看";
 "Viewport" = "视口";
 "Views" = "视图";
@@ -1540,3 +1548,4 @@
 " · Conflicts" = " · 有冲突";
 " · Outdated" = " · 已过时";
 " · Resolved" = " · 已解决";
+"− Server file   + Draft" = "− 服务器文件   + 草稿";

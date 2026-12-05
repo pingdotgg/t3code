@@ -3,6 +3,53 @@ import UIKit
 @testable import T3Code
 
 final class ComposerTests: XCTestCase {
+    @MainActor
+    func testNarrowComposerKeepsTheDestinationBesideSendWhileReadingAndTyping() throws {
+        let composer = ComposerViewController()
+        let host = "Build machine in the studio 02"
+        composer.destination = host
+        composer.canReviewChanges = true
+        composer.shortViewport = true
+        composer.view.frame = CGRect(x: 0, y: 0, width: 368, height: 57)
+        composer.update(catalog: nil, selection: ChatSelection(instanceId: "one", model: "test"),
+                        isRunning: true, canSend: true)
+        composer.insert("Ship it")
+        let timeline = TimelineViewController()
+        let tools = composer.tools
+        timeline.hostJump(in: tools)
+        let jump = try XCTUnwrap(tools.arrangedSubviews.first { $0.accessibilityIdentifier == "timeline.jump" })
+        let send = try XCTUnwrap(tools.arrangedSubviews.first { $0.accessibilityIdentifier == "composer.send" } as? UIButton)
+        let label = try XCTUnwrap(tools.arrangedSubviews.first { $0.accessibilityIdentifier == "composer.destination" } as? UILabel)
+        let editor = try XCTUnwrap(tools.superview?.subviews.compactMap { $0 as? ComposerEditor }.first)
+        for visible in [false, true, false] {
+            jump.isHidden = !visible
+            composer.view.layoutIfNeeded()
+            XCTAssertEqual(editor.text, "Ship it")
+            XCTAssertTrue(editor.placeholder.isHidden)
+            XCTAssertGreaterThanOrEqual(editor.bounds.width, 104)
+            XCTAssertTrue(send.isEnabled)
+            XCTAssertEqual(send.accessibilityValue, host)
+            XCTAssertEqual(label.text, host)
+            XCTAssertFalse(label.isHidden)
+            XCTAssertGreaterThanOrEqual(label.bounds.width, 44)
+            XCTAssertEqual(label.frame.maxX, send.frame.minX, accuracy: 1)
+            for button in tools.arrangedSubviews where button is UIButton && !button.isHidden {
+                XCTAssertGreaterThanOrEqual(button.bounds.width, 44)
+                XCTAssertGreaterThanOrEqual(button.bounds.height, 44)
+            }
+        }
+        composer.shortViewport = false
+        composer.view.frame.size.height = 101
+        composer.destination = "Laptop"
+        composer.view.layoutIfNeeded()
+        XCTAssertEqual(label.text, "Laptop")
+        XCTAssertGreaterThanOrEqual(label.bounds.width, label.intrinsicContentSize.width)
+        XCTAssertGreaterThan(tools.frame.minY, editor.frame.minY)
+        composer.destination = nil
+        XCTAssertTrue(label.isHidden)
+        XCTAssertNil(send.accessibilityValue)
+    }
+
     func testOneSendOverridesRespectTheCurrentTurnAndLeaveTheDefaultAlone() {
         let settings = ChatInputPreferences(followUp: .queue)
         XCTAssertEqual(settings.action(running: true, supportsSteer: true, redirectingApproval: false, override: .steer), .steer)

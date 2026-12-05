@@ -266,6 +266,7 @@
 "Commit message" = "Mensagem de commit";
 "Commit, push and open pull request" = "Criar commit, enviar e abrir pull request";
 "Commits" = "Commits";
+"Compare with server" = "Comparar com a versão do servidor";
 "Completed" = "Concluído";
 "Connect" = "Conectar";
 "Connect to %@" = "Conectar a %@";
@@ -455,6 +456,7 @@
 "Earlier steps are not shown." = "As etapas anteriores não são mostradas.";
 "Edit" = "Editar";
 "Edit Claude account" = "Editar conta do Claude";
+"Edit against this version?" = "Usar esta versão como base?";
 "Edit comment" = "Editar comentário";
 "Edit draft" = "Editar rascunho";
 "Edit from here" = "Editar a partir daqui";
@@ -999,6 +1001,7 @@
 "Result" = "Resultado";
 "Resume" = "Retomar";
 "Resume at reset" = "Retomar na renovação";
+"Resume editing %@" = "Continuar editando %@";
 "Resume goal" = "Retomar objetivo";
 "Resume now" = "Retomar agora";
 "Resume queue" = "Retomar fila";
@@ -1071,6 +1074,7 @@
 "Save original HTML to Files" = "Salvar HTML original em Arquivos";
 "Save plan to workspace" = "Salvar plano no workspace";
 "Save to workspace…" = "Salvar no workspace…";
+"Save will replace the server file with your draft. Copy any server changes you want to keep into your draft first." = "Ao salvar, seu rascunho substituirá o arquivo do servidor. Primeiro, copie para o rascunho as alterações do servidor que deseja manter.";
 "Saved %@" = "%@ salvo";
 "Saved address" = "Endereço salvo";
 "Saved previews" = "Prévias salvas";
@@ -1274,6 +1278,7 @@
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.";
 "The device lease ended." = "O período de uso do dispositivo terminou.";
 "The device stream stopped." = "A transmissão do dispositivo parou.";
+"The file changed on the server. Your edits are still here." = "O arquivo mudou no servidor. Suas alterações continuam aqui.";
 "The guest loses access and the link stops working." = "O convidado perde o acesso e o link deixa de funcionar.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "O convidado perderá o acesso. As mensagens pendentes e seus anexos serão removidos.";
 "The host no longer has progress for this clone. Check the project folder." = "O host não tem mais dados de progresso desta clonagem. Verifique a pasta do projeto.";
@@ -1346,6 +1351,7 @@
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "O convidado atual perderá o acesso. O novo link permite que uma pessoa leia esta thread por 24 horas.";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "Isso encerra a sessão. Se for um dispositivo T3 Connect, também revoga o acesso dele e encerra as outras sessões.";
 "This file changed on the server. Copy your edits, then reopen the file." = "O arquivo mudou no servidor. Copie suas edições e abra o arquivo novamente.";
+"This file is already open for editing." = "Este arquivo já está aberto para edição.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "Este arquivo não está disponível no diff. Abra a pull request no navegador.";
 "This folder tracks separate repositories." = "Esta pasta acompanha repositórios separados.";
 "This item is no longer available." = "Este item não está mais disponível.";
@@ -1446,6 +1452,7 @@
 "Unpin" = "Desafixar";
 "Unpriced" = "Sem preço";
 "Unread" = "Não lida";
+"Unsaved files" = "Arquivos não salvos";
 "Unsettle" = "Reabrir";
 "Unsnooze" = "Cancelar adiamento";
 "Unsupported app request." = "Este tipo de solicitação do app não é aceito.";
@@ -1489,6 +1496,7 @@
 "View available changes" = "Ver alterações disponíveis";
 "View name" = "Nome da visualização";
 "View only" = "Somente visualização";
+"View server file" = "Ver arquivo do servidor";
 "Viewed" = "Visualizado";
 "Viewport" = "Viewport";
 "Views" = "Visualizações";
@@ -1540,3 +1548,4 @@
 " · Conflicts" = " · Conflitos";
 " · Outdated" = " · Desatualizado";
 " · Resolved" = " · Resolvido";
+"− Server file   + Draft" = "− Arquivo do servidor   + Rascunho";

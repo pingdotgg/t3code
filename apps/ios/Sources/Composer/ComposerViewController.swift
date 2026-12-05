@@ -8,7 +8,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     var onUsage: (() -> Void)?
     var onChanges: (() -> Void)?
     var toolMenu: (() -> [UIMenuElement])?
-    var canReviewChanges = false { didSet { changes.isHidden = !canReviewChanges } }
+    var canReviewChanges = false { didSet { if oldValue != canReviewChanges { fitTools() } } }
     var destination: String? { didSet { if oldValue != destination, isViewLoaded { renderControls() } } }
     var shortViewport = false {
         didSet { if shortViewport != oldValue { viewIfLoaded?.setNeedsLayout() } }
@@ -76,6 +76,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private let editor = ComposerEditor()
     private let row = UIStackView()
     private var compact: Bool { row.axis == .horizontal }
+    private var fittedWidth: CGFloat = 0
+    private let toolbar = ComposerToolbar()
+    var tools: UIStackView { toolbar }
+    private let spacer = UIView()
+    private let machine = UILabel()
+    private lazy var machineWidth = machine.widthAnchor.constraint(lessThanOrEqualToConstant: 104)
     private let files = ComposerStrip()
     private let suggestions = ComposerStrip()
     private let notice = UILabel()
@@ -389,37 +395,30 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         for button in [add, models, options, changes, mode, stop, send] {
             button.tintColor = .label
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            if button !== models && button !== options {
-                let width = button.widthAnchor.constraint(equalToConstant: 44)
-                width.priority = .init(999)
-                width.isActive = true
-            }
+            let width = button === models || button === options
+                ? button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+                : button.widthAnchor.constraint(equalToConstant: 44)
+            width.priority = .init(999)
+            width.isActive = true
         }
         models.contentHorizontalAlignment = .leading
         models.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         options.setContentCompressionResistancePriority(.defaultLow + 1, for: .horizontal)
         options.widthAnchor.constraint(lessThanOrEqualToConstant: 92).isActive = true
         add.setImage(UIImage(systemName: "plus"), for: .normal)
-        add.accessibilityLabel = String(localized: "Attach")
         add.showsMenuAsPrimaryAction = true
-        add.menu = UIMenu(children: [
-            UIAction(title: String(localized: "Photos"), image: UIImage(systemName: "photo")) { [weak self] _ in
-                if let self { picker.photos(from: self) }
-            },
-            UIAction(title: String(localized: "Files"), image: UIImage(systemName: "folder")) { [weak self] _ in
-                if let self { picker.files(from: self) }
-            },
-        ])
         models.addAction(UIAction { [weak self] _ in self?.showModels() }, for: .touchUpInside)
         options.showsMenuAsPrimaryAction = true
         mode.showsMenuAsPrimaryAction = true
+        mode.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.modeItems() ?? [])
+        }])
         stop.accessibilityLabel = String(localized: "Stop turn")
         stop.setImage(UIImage(systemName: "stop.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28)), for: .normal)
         stop.addAction(UIAction { [weak self] _ in self?.interrupt() }, for: .touchUpInside)
         send.accessibilityIdentifier = "composer.send"
         send.addAction(UIAction { [weak self] _ in self?.submit() }, for: .touchUpInside)
 
-        changes.isHidden = !canReviewChanges
         changes.setImage(UIImage(systemName: "plus.forwardslash.minus"), for: .normal)
         changes.accessibilityLabel = String(localized: "Uncommitted changes")
         changes.accessibilityIdentifier = "chat.changes"
@@ -428,7 +427,15 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         changes.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
             done(self?.toolMenu?() ?? [])
         }])
-        let tools = UIStackView(arrangedSubviews: [add, models, options, changes, mode, stop, send])
+        machine.accessibilityIdentifier = "composer.destination"
+        machine.isAccessibilityElement = false
+        machine.textColor = .label
+        machine.font = .preferredFont(forTextStyle: .subheadline)
+        machine.adjustsFontForContentSizeCategory = true
+        machine.lineBreakMode = .byTruncatingMiddle
+        machineWidth.isActive = true
+        [add, models, options, spacer, changes, mode, stop, machine, send].forEach(tools.addArrangedSubview)
+        toolbar.fit = { [weak self] in self?.fitTools() }
         tools.isLayoutMarginsRelativeArrangement = true
         tools.directionalLayoutMargins = .init(top: 0, leading: 2, bottom: 3, trailing: 3)
         row.axis = .vertical
@@ -485,14 +492,15 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
 
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        guard let height = view.window?.bounds.height else { return }
+        let height = view.window?.bounds.height ?? .infinity
         editor.maximumHeight = min(164, height * 0.19)
         let short = height < 520 || shortViewport
-        guard short != compact else { return }
+        guard short != compact || view.bounds.width != fittedWidth else { return }
+        fittedWidth = view.bounds.width
         // Keep the text view in the same hierarchy so folding does not dismiss the keyboard.
         row.axis = short ? .horizontal : .vertical
         row.alignment = short ? .bottom : .fill
-        renderControls()
+        fitTools()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -613,12 +621,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private func renderControls() {
         let choice = selection
         let name = model?.name ?? choice?.model ?? String(localized: "Model")
-        models.isHidden = compact
         models.configuration = label(name, chevron: true)
         models.accessibilityLabel = String(localized: "Model, \(name)")
         models.isEnabled = catalog?.providers.isEmpty == false
         let settings = model?.options ?? []
-        options.isHidden = compact || settings.isEmpty
         options.menu = nil
         if !settings.isEmpty {
             let option = settings.first { $0.id.localizedCaseInsensitiveContains("effort") } ?? settings[0]
@@ -642,15 +648,17 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         mode.tintColor = plan ? .systemBlue : .label
         mode.accessibilityLabel = String(localized: "Mode and permissions")
         mode.accessibilityValue = [plan ? String(localized: "Plan") : nil, accessLabel(access)].compactMap { $0 }.joined(separator: ", ")
-        mode.menu = modeMenu()
-        mode.isEnabled = choice != nil && !savingEdit
-        mode.isHidden = draft.edit != nil && !compact
+        mode.isEnabled = (choice != nil || models.isEnabled) && !savingEdit
         stop.isHidden = !running || draft.edit != nil
         stop.isEnabled = enabled && !stopping
         editor.placeholder.text = running ? String(localized: "Follow up…") : plan ? String(localized: "What should we plan?") : String(localized: "Message…")
-        if let destination, !running && !plan {
-            editor.placeholder.text = String(localized: "Message \(destination)…")
-        }
+        machine.text = destination
+        machine.isHidden = destination == nil
+        editor.accessibilityLabel = destination.map { String(localized: "Message \($0)…") } ?? String(localized: "Message")
+        add.menu = UIMenu(title: destination ?? "", children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.addItems() ?? [])
+        }])
+        fitTools()
         let followUp = self.followUp
         let offersChoice = followUp != nil && supportsSteer
         editor.submitTitle = draft.edit != nil ? String(localized: "Update queued message") : followUp?.title ?? String(localized: "Send")
@@ -694,16 +702,71 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         }
     }
 
-    private func modeMenu() -> UIMenu {
-        var sections: [UIMenuElement] = []
-        if compact {
-            sections.append(UIAction(title: model?.name ?? selection?.model ?? String(localized: "Model"),
-                                     image: UIImage(systemName: "cpu")) { [weak self] _ in self?.showModels() })
-            if let optionsMenu = options.menu {
-                sections.append(UIMenu(title: String(localized: "Model options"), children: optionsMenu.children))
+    private func fitTools() {
+        guard isViewLoaded, let first = tools.arrangedSubviews.first else { return }
+        // The timeline inserts Jump before Attach. Keep its appearance from covering
+        // the editor or changing the height of a chat the user is reading.
+        let jump = first !== add && !first.isHidden
+        var room = view.bounds.width - 25 - 88 // margins, Attach and Send
+        if jump { room -= 44 }
+        if !stop.isHidden { room -= 44 }
+        if compact { room -= 104 }
+        let label = destination == nil ? 0 : min(104, ceil(machine.intrinsicContentSize.width))
+        let roomForButton = 44 + min(label, 56)
+        let showChanges = canReviewChanges && room >= roomForButton
+        if showChanges { room -= 44 }
+        let showMode = room >= roomForButton
+        if showMode { room -= 44 }
+        let limit = min(104, max(44, room))
+        if machineWidth.constant != limit { machineWidth.constant = limit }
+        room -= min(limit, label)
+        let showModel = !compact && room >= 82
+        let showOptions = showModel && options.menu != nil && room >= 176
+        let needsMode = draft.edit == nil || !showModel || (!showOptions && options.menu != nil)
+        func show(_ control: UIView, _ visible: Bool) {
+            if control.isHidden == visible { control.isHidden = !visible }
+        }
+        show(changes, showChanges)
+        show(mode, needsMode && showMode)
+        show(models, showModel)
+        show(options, showOptions)
+        show(spacer, !compact && !showModel)
+        let labelText = [String(localized: "Attach"), canReviewChanges && !showChanges ? changes.accessibilityLabel : nil,
+                         needsMode && !showMode ? mode.accessibilityLabel : nil].compactMap { $0 }.joined(separator: ", ")
+        if add.accessibilityLabel != labelText { add.accessibilityLabel = labelText }
+    }
+
+    private func addItems() -> [UIMenuElement] {
+        var items: [UIMenuElement] = [
+            UIAction(title: String(localized: "Photos"), image: UIImage(systemName: "photo")) { [weak self] _ in
+                if let self { picker.photos(from: self) }
+            },
+            UIAction(title: String(localized: "Files"), image: UIImage(systemName: "folder")) { [weak self] _ in
+                if let self { picker.files(from: self) }
+            },
+        ]
+        if canReviewChanges && changes.isHidden {
+            items.append(UIAction(title: String(localized: "Uncommitted changes"), image: changes.currentImage) { [weak self] _ in
+                self?.onChanges?()
+            })
+            if let tools = toolMenu?(), !tools.isEmpty {
+                items.append(UIMenu(title: String(localized: "Workspace tools"), children: tools))
             }
         }
-        if draft.edit != nil { return UIMenu(children: sections) }
+        if mode.isHidden && mode.isEnabled { items += modeItems() }
+        return items
+    }
+
+    private func modeItems() -> [UIMenuElement] {
+        var sections: [UIMenuElement] = []
+        if models.isHidden {
+            sections.append(UIAction(title: model?.name ?? selection?.model ?? String(localized: "Model"),
+                                     image: UIImage(systemName: "cpu")) { [weak self] _ in self?.showModels() })
+        }
+        if options.isHidden, let optionsMenu = options.menu {
+            sections.append(UIMenu(title: String(localized: "Model options"), children: optionsMenu.children))
+        }
+        if draft.edit != nil { return sections }
         if provider?.supportsPlan == true {
             let plan = selection?.interactionMode == "plan"
             sections.append(UIAction(title: String(localized: "Plan mode"), image: UIImage(systemName: "list.clipboard"),
@@ -725,7 +788,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             }
             sections.append(UIMenu(title: String(localized: "Default follow-up"), options: .displayInline, children: actions))
         }
-        return UIMenu(children: sections)
+        return sections
     }
 
     private var followUp: ComposerFollowUp? {
@@ -859,6 +922,19 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     }
 
     @objc private func stopFromKeyboard() { interrupt() }
+}
+
+private final class ComposerToolbar: UIStackView {
+    var fit: (() -> Void)?
+    private weak var leadingItem: UIView?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let first = arrangedSubviews.first { !$0.isHidden }
+        guard first !== leadingItem else { return }
+        leadingItem = first
+        fit?()
+    }
 }
 
 private extension ComposerViewController {

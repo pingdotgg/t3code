@@ -62,16 +62,16 @@ struct WorkspaceFiles {
             || path.dropFirst().hasPrefix(":/") || path.dropFirst().hasPrefix(":\\")
     }
 
-    @MainActor func open(path: String, line: Int?, from source: UIViewController) {
+    @MainActor func open(path: String, line: Int?, resumeEdit: Bool = false, from source: UIViewController) {
         let prefix = cwd + (cwd.hasSuffix("/") ? "" : "/")
         let relative = path.utf8.starts(with: prefix.utf8) ? String(path.dropFirst(prefix.count)) : path
         let ext = (relative as NSString).pathExtension.lowercased()
-        if let type = UTType(filenameExtension: ext),
+        if !resumeEdit, let type = UTType(filenameExtension: ext),
             [.image, .audiovisualContent, .pdf, .archive].contains(where: type.conforms(to:))
         {
             AttachmentPreview.presentWorkspaceFile(relative, files: self, from: source)
         } else {
-            let reader = SourceFileViewController(files: self, path: relative, line: line)
+            let reader = SourceFileViewController(files: self, path: relative, line: line, resumeEdit: resumeEdit)
             source.navigationController?.pushViewController(reader, animated: true)
         }
     }
@@ -85,7 +85,10 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     private var showsPaths = false
     private var truncated = false
     private var request: Task<Void, Never>?
-    private var pendingPath: (String, Int?)?
+    private var editsRequest: Task<Void, Never>?
+    private var unsaved: [String] = []
+    private var emptyState: UIContentUnavailableConfiguration?
+    private var pendingPath: (String, Int?, Bool)?
     private var appeared = false
 
     convenience init(rpc: RPCClient, environment: SavedEnvironment, cwd: String) {
@@ -116,6 +119,11 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
             showMessage(String(localized: "File access is disabled"), symbol: "lock")
             return
         }
+        if directory.isEmpty {
+            for name in [FileEdits.didChange, UIApplication.protectedDataDidBecomeAvailableNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(loadEdits), name: name, object: nil)
+            }
+        }
         search.searchBarStyle = .minimal
         search.placeholder = String(localized: "Search workspace")
         search.autocapitalizationType = .none
@@ -131,9 +139,9 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appeared = true
-        if let (path, line) = pendingPath {
+        if let (path, line, resumeEdit) = pendingPath {
             pendingPath = nil
-            open(path: path, line: line)
+            open(path: path, line: line, resumeEdit: resumeEdit)
         }
     }
 
@@ -161,8 +169,29 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
 
     @objc private func refresh() { load(debounce: false) }
 
+    @objc private func loadEdits() {
+        guard directory.isEmpty else { return }
+        editsRequest?.cancel()
+        guard search.text?.isEmpty != false else {
+            if !unsaved.isEmpty { unsaved = []; reload() }
+            return
+        }
+        editsRequest = Task { [weak self, files] in
+            let paths = await FileEdits.shared.paths(environment: files.environment.id, cwd: files.cwd)
+            guard let self, !Task.isCancelled, unsaved != paths else { return }
+            unsaved = paths
+            reload()
+        }
+    }
+
+    private func reload() {
+        contentUnavailableConfiguration = unsaved.isEmpty ? emptyState : nil
+        tableView.reloadData()
+    }
+
     private func load(debounce: Bool) {
         request?.cancel()
+        loadEdits()
         let contents = search.selectedScopeButtonIndex == 1
         let raw = search.text ?? ""
         let query = contents ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -171,7 +200,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
             showMessage(String(localized: "Use a shorter search"), symbol: "magnifyingglass")
             return
         }
-        if entries.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
+        if entries.isEmpty { emptyState = .loading(); reload() }
         request = Task { [weak self, files, directory] in
             do {
                 if debounce && !query.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
@@ -186,11 +215,11 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
                     }
                     return
                 }
-                contentUnavailableConfiguration = nil
+                emptyState = nil
                 entries = page.entries
                 truncated = page.truncated
                 showsPaths = !query.isEmpty
-                tableView.reloadData()
+                reload()
                 if debounce {
                     tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
                 }
@@ -205,7 +234,6 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     private func showMessage(_ title: String, symbol: String, error: Error? = nil) {
         entries = []
         truncated = false
-        tableView.reloadData()
         var state = UIContentUnavailableConfiguration.empty()
         state.text = title
         state.image = UIImage(systemName: symbol)
@@ -214,19 +242,48 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
             state.button.title = String(localized: "Try Again")
             state.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.refresh() }
         }
-        contentUnavailableConfiguration = state
+        emptyState = state
+        reload()
     }
 
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { entries.count }
+    override func numberOfSections(in tableView: UITableView) -> Int { unsaved.isEmpty ? 1 : 2 }
+
+    private func showsEdits(_ section: Int) -> Bool { section == 0 && !unsaved.isEmpty }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        showsEdits(section) ? unsaved.count : entries.count
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard !unsaved.isEmpty else { return nil }
+        return showsEdits(section) ? String(localized: "Unsaved files") : String(localized: "Files")
+    }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        truncated ? String(localized: "Only the first results are shown. Refine your search to see more.") : nil
+        guard !showsEdits(section) else { return nil }
+        if !unsaved.isEmpty, let title = emptyState?.text {
+            return [title, emptyState?.secondaryText].compactMap { $0 }.joined(separator: "\n")
+        }
+        return truncated ? String(localized: "Only the first results are shown. Refine your search to see more.") : nil
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let entry = entries[indexPath.row]
         let cell = tableView.dequeueReusableCell(withIdentifier: "file", for: indexPath)
         var row = cell.defaultContentConfiguration()
+        cell.backgroundColor = .black
+        if showsEdits(indexPath.section) {
+            let path = unsaved[indexPath.row]
+            row.text = path
+            row.textProperties.lineBreakMode = .byTruncatingMiddle
+            row.textProperties.numberOfLines = 1
+            row.image = UIImage(systemName: "square.and.pencil")
+            cell.contentConfiguration = row
+            cell.accessibilityLabel = String(localized: "Resume editing \(path)")
+            cell.accessoryType = .disclosureIndicator
+            return cell
+        }
+        let entry = entries[indexPath.row]
+        cell.accessibilityLabel = nil
         let path = entry.path as NSString
         row.text = path.lastPathComponent
         row.textProperties.numberOfLines = 1
@@ -243,7 +300,6 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         row.imageProperties.tintColor = entry.folder ? .systemBlue : .secondaryLabel
         cell.contentConfiguration = row
         cell.accessoryType = entry.folder ? .disclosureIndicator : .none
-        cell.backgroundColor = .black
         return cell
     }
 
@@ -251,7 +307,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         _ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        let path = entries[indexPath.row].path
+        let path = showsEdits(indexPath.section) ? unsaved[indexPath.row] : entries[indexPath.row].path
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
             UIMenu(children: [
                 UIAction(title: String(localized: "Copy Path"), image: UIImage(systemName: "doc.on.doc")) { _ in
@@ -262,6 +318,12 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        if showsEdits(indexPath.section) {
+            let path = unsaved[indexPath.row]
+            tableView.deselectRow(at: indexPath, animated: true)
+            open(path: path, resumeEdit: true)
+            return
+        }
         let entry = entries[indexPath.row]
         if entry.folder {
             navigationController?.pushViewController(
@@ -272,12 +334,12 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         }
     }
 
-    func open(path: String, line: Int? = nil) {
+    func open(path: String, line: Int? = nil, resumeEdit: Bool = false) {
         guard files.environment.permissions.contains("filesystem:read") else { return }
         guard appeared, let source = navigationController?.topViewController, source.viewIfLoaded?.window != nil else {
-            pendingPath = (path, line)
+            pendingPath = (path, line, resumeEdit)
             return
         }
-        files.open(path: path, line: line, from: source)
+        files.open(path: path, line: line, resumeEdit: resumeEdit, from: source)
     }
 }

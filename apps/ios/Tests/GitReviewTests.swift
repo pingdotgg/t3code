@@ -61,6 +61,48 @@ final class GitReviewTests: XCTestCase, UINavigationControllerDelegate {
     }
 
     @MainActor
+    func testEmptyTurnsStayAvailableWithoutCoveringTheWorkingTreeShortcut() throws {
+        let environment = SavedEnvironment(id: UUID().uuidString, name: "Laptop",
+            baseURL: try XCTUnwrap(URL(string: "https://example.invalid")), isCloud: false,
+            permissions: ["filesystem:read"])
+        let page = GitViewController(rpc: RPCClient(environmentID: environment.id), environment: environment,
+            cwd: "/repo", threadID: "thread", checkpoints: [
+                ["runId": "1", "appRunOrdinal": 1, "status": "ready", "files": []],
+                ["runId": "2", "appRunOrdinal": 2, "status": "ready", "files": [["path": "logo.png"]]],
+                ["runId": "3", "appRunOrdinal": 3, "status": "ready", "files": []],
+            ])
+        page.loadViewIfNeeded()
+        XCTAssertEqual(page.tableView.numberOfRows(inSection: 1), 3)
+        page.tableView(page.tableView, didSelectRowAt: IndexPath(row: 2, section: 1))
+        XCTAssertEqual(page.tableView.numberOfRows(inSection: 1), 5)
+        page.openWorkingTree()
+        XCTAssertEqual(page.tableView.numberOfSections, 0)
+        XCTAssertNotNil(page.contentUnavailableConfiguration)
+    }
+
+    @MainActor
+    func testNamedFileOpensDirectlyButNeverSubstitutesTheLastRemainingFile() async throws {
+        let repo = Repository(["Rules.swift", "Tests.swift"])
+        try await withReview(repo) { nav, list in
+            list.initialPath = "Tests.swift"
+            let diff = try await show(GitDiffViewController.self, in: nav) {
+                nav.pushViewController(list, animated: false)
+            }
+            XCTAssertEqual(diff.title, "Tests.swift")
+            XCTAssertEqual(nav.viewControllers.count, 2)
+            await diff.task?.value
+        }
+        await repo.removeLastFile()
+        try await withReview(repo) { nav, list in
+            list.initialPath = "Tests.swift"
+            _ = try await show(GitReviewViewController.self, in: nav) { nav.pushViewController(list, animated: false) }
+            await list.task?.value
+            XCTAssertTrue(nav.topViewController === list)
+            XCTAssertEqual(list.tableView.numberOfRows(inSection: 0), 1)
+        }
+    }
+
+    @MainActor
     func testSingleFileReplacesPickerAndReturningReloadsOrClearsThePatch() async throws {
         let repo = Repository(["Rules.swift"])
         try await withReview(repo) { nav, list in

@@ -266,6 +266,7 @@
 "Commit message" = "Commit-meddelande";
 "Commit, push and open pull request" = "Checka in, skicka och öppna pull request";
 "Commits" = "Commits";
+"Compare with server" = "Jämför med serverversionen";
 "Completed" = "Slutförd";
 "Connect" = "Anslut";
 "Connect to %@" = "Anslut till %@";
@@ -455,6 +456,7 @@
 "Earlier steps are not shown." = "Tidigare steg visas inte.";
 "Edit" = "Redigera";
 "Edit Claude account" = "Redigera Claude-konto";
+"Edit against this version?" = "Utgå från den här versionen?";
 "Edit comment" = "Redigera kommentar";
 "Edit draft" = "Redigera utkast";
 "Edit from here" = "Redigera härifrån";
@@ -999,6 +1001,7 @@
 "Result" = "Resultat";
 "Resume" = "Återuppta";
 "Resume at reset" = "Återuppta vid återställning";
+"Resume editing %@" = "Fortsätt redigera %@";
 "Resume goal" = "Återuppta mål";
 "Resume now" = "Återuppta nu";
 "Resume queue" = "Återuppta kön";
@@ -1071,6 +1074,7 @@
 "Save original HTML to Files" = "Spara ursprunglig HTML i Filer";
 "Save plan to workspace" = "Spara planen i arbetsytan";
 "Save to workspace…" = "Spara i arbetsytan…";
+"Save will replace the server file with your draft. Copy any server changes you want to keep into your draft first." = "När du sparar ersätts filen på servern med ditt utkast. Kopiera först de ändringar på servern som du vill behålla till utkastet.";
 "Saved %@" = "Sparade %@";
 "Saved address" = "Sparad adress";
 "Saved previews" = "Sparade förhandsvisningar";
@@ -1274,6 +1278,7 @@
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.";
 "The device lease ended." = "Enhetens lånetid har gått ut.";
 "The device stream stopped." = "Strömmen från enheten har stoppats.";
+"The file changed on the server. Your edits are still here." = "Filen har ändrats på servern. Dina ändringar finns kvar här.";
 "The guest loses access and the link stops working." = "Gästen förlorar åtkomsten och länken slutar fungera.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Gästen förlorar åtkomsten. Väntande meddelanden och bilagor tas bort.";
 "The host no longer has progress for this clone. Check the project folder." = "Värddatorn har inte längre status för kloningen. Kontrollera projektmappen.";
@@ -1346,6 +1351,7 @@
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "Nuvarande gäst förlorar åtkomsten. Den nya länken låter en person läsa tråden i 24 timmar.";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "Sessionen avslutas. För en T3 Connect-enhet återkallas även åtkomsten och övriga sessioner avslutas.";
 "This file changed on the server. Copy your edits, then reopen the file." = "Filen har ändrats på servern. Kopiera dina ändringar och öppna filen igen.";
+"This file is already open for editing." = "Filen är redan öppen för redigering.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "Filen finns inte i diffen. Öppna pull requesten i webbläsaren.";
 "This folder tracks separate repositories." = "Mappen följer separata arkiv.";
 "This item is no longer available." = "Det här objektet är inte längre tillgängligt.";
@@ -1446,6 +1452,7 @@
 "Unpin" = "Lossa";
 "Unpriced" = "Utan pris";
 "Unread" = "Oläst";
+"Unsaved files" = "Osparade filer";
 "Unsettle" = "Markera som ej klar";
 "Unsnooze" = "Avsluta snooze";
 "Unsupported app request." = "Den här begäran från appen stöds inte.";
@@ -1489,6 +1496,7 @@
 "View available changes" = "Visa tillgängliga ändringar";
 "View name" = "Vyns namn";
 "View only" = "Endast visning";
+"View server file" = "Visa filen på servern";
 "Viewed" = "Sedd";
 "Viewport" = "Visningsyta";
 "Views" = "Vyer";
@@ -1540,3 +1548,4 @@
 " · Conflicts" = " · Konflikter";
 " · Outdated" = " · Inaktuell";
 " · Resolved" = " · Löst";
+"− Server file   + Draft" = "− Fil på servern   + Utkast";

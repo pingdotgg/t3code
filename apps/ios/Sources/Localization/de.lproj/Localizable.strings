@@ -266,6 +266,7 @@
 "Commit message" = "Commit-Nachricht";
 "Commit, push and open pull request" = "Committen, pushen und Pull Request öffnen";
 "Commits" = "Commits";
+"Compare with server" = "Mit Serverversion vergleichen";
 "Completed" = "Abgeschlossen";
 "Connect" = "Verbinden";
 "Connect to %@" = "Mit %@ verbinden";
@@ -455,6 +456,7 @@
 "Earlier steps are not shown." = "Frühere Schritte werden nicht angezeigt.";
 "Edit" = "Bearbeiten";
 "Edit Claude account" = "Claude-Konto bearbeiten";
+"Edit against this version?" = "Diese Version als Grundlage verwenden?";
 "Edit comment" = "Kommentar bearbeiten";
 "Edit draft" = "Entwurf bearbeiten";
 "Edit from here" = "Ab hier bearbeiten";
@@ -999,6 +1001,7 @@
 "Result" = "Ergebnis";
 "Resume" = "Fortsetzen";
 "Resume at reset" = "Bei Zurücksetzung fortsetzen";
+"Resume editing %@" = "%@ weiter bearbeiten";
 "Resume goal" = "Ziel fortsetzen";
 "Resume now" = "Jetzt fortsetzen";
 "Resume queue" = "Warteschlange fortsetzen";
@@ -1071,6 +1074,7 @@
 "Save original HTML to Files" = "Original-HTML in „Dateien“ sichern";
 "Save plan to workspace" = "Plan im Arbeitsbereich speichern";
 "Save to workspace…" = "Im Arbeitsbereich speichern…";
+"Save will replace the server file with your draft. Copy any server changes you want to keep into your draft first." = "Beim Speichern überschreibst du die Datei auf dem Server mit deinem Entwurf. Kopiere zuerst alle Änderungen vom Server, die du behalten möchtest, in deinen Entwurf.";
 "Saved %@" = "%@ gespeichert";
 "Saved address" = "Gespeicherte Adresse";
 "Saved previews" = "Gespeicherte Vorschauen";
@@ -1274,6 +1278,7 @@
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.";
 "The device lease ended." = "Die Nutzungszeit für das Gerät ist abgelaufen.";
 "The device stream stopped." = "Der Gerätestream wurde beendet.";
+"The file changed on the server. Your edits are still here." = "Die Datei wurde auf dem Server geändert. Deine Änderungen sind weiterhin verfügbar.";
 "The guest loses access and the link stops working." = "Der Gast verliert den Zugriff und der Link funktioniert nicht mehr.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "Der Gast verliert den Zugriff. Wartende Nachrichten und Anhänge werden entfernt.";
 "The host no longer has progress for this clone. Check the project folder." = "Der Host meldet keinen Fortschritt mehr. Prüfe den Projektordner.";
@@ -1346,6 +1351,7 @@
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "Der aktuelle Gast verliert den Zugriff. Über den neuen Link kann eine Person diesen Thread 24 Stunden lang lesen.";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "Die Sitzung wird beendet. Bei einem T3 Connect-Gerät wird auch der Zugriff entzogen und alle weiteren Sitzungen werden beendet.";
 "This file changed on the server. Copy your edits, then reopen the file." = "Die Datei wurde auf dem Server geändert. Kopiere deine Änderungen und öffne die Datei erneut.";
+"This file is already open for editing." = "Diese Datei ist bereits zur Bearbeitung geöffnet.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "Diese Datei ist im Diff nicht verfügbar. Öffne den Pull Request im Browser.";
 "This folder tracks separate repositories." = "Dieser Ordner verfolgt mehrere separate Repositorys.";
 "This item is no longer available." = "Dieser Eintrag ist nicht mehr verfügbar.";
@@ -1446,6 +1452,7 @@
 "Unpin" = "Loslösen";
 "Unpriced" = "Ohne Preis";
 "Unread" = "Ungelesen";
+"Unsaved files" = "Ungespeicherte Dateien";
 "Unsettle" = "Erledigt aufheben";
 "Unsnooze" = "Zurückstellen aufheben";
 "Unsupported app request." = "Diese App-Anfrage wird nicht unterstützt.";
@@ -1489,6 +1496,7 @@
 "View available changes" = "Verfügbare Änderungen anzeigen";
 "View name" = "Name der Ansicht";
 "View only" = "Nur ansehen";
+"View server file" = "Datei auf dem Server anzeigen";
 "Viewed" = "Angesehen";
 "Viewport" = "Viewport";
 "Views" = "Ansichten";
@@ -1540,3 +1548,4 @@
 " · Conflicts" = " · Konflikte";
 " · Outdated" = " · Veraltet";
 " · Resolved" = " · Erledigt";
+"− Server file   + Draft" = "− Serverdatei   + Entwurf";

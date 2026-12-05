@@ -154,7 +154,7 @@ final class WorkspaceSessions {
             return
         }
         pair = WorkspacePair(mainMachine: active.environment.id, mainThread: main,
-                             sideMachine: side.environment.id, sideThread: thread)
+                             sideMachine: side.environment.id, sideThread: thread, lastUsed: active.paneToRestore)
     }
 
     func cancelPairRestore() {
@@ -183,7 +183,7 @@ final class WorkspaceSessions {
                   let row = await restoreThread(pair.sideThread, on: other),
                   canRestore(pair, in: active, beside: other), active.chat?.threadID == pair.mainThread else { return }
             awaitingPair = false
-            active.restorePair(row, on: other)
+            active.restorePair(row, on: other, lastUsed: pair.lastUsed)
         }
     }
 

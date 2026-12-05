@@ -28,6 +28,7 @@ final class ChatController: UIViewController {
     private var canOperate: Bool { canWrite && !showingCache && workspace?.connected == true }
     var canManageGoal: Bool { canOperate && canCompose && streamError == nil && connectionMessage == nil }
     private lazy var goal = ThreadGoalBar(chat: self)
+    private lazy var fileRecovery = FileRecoveryButton(chat: self)
     private let guest = GuestStatusButton()
     private lazy var rewind = ThreadRewind(commands: commands, data: data, environment: environment, composer: composer)
     private let banner = UIButton(type: .system)
@@ -61,7 +62,7 @@ final class ChatController: UIViewController {
     private var keyboardBottom: NSLayoutConstraint!
     private weak var otherPaneInput: UIView?
     private var finding = false
-    private lazy var controls = UIStackView(arrangedSubviews: [banner, guest, agents, queue, goal, prompts, start, composer.view])
+    private lazy var controls = UIStackView(arrangedSubviews: [banner, guest, agents, queue, goal, prompts, start, fileRecovery, composer.view])
     private var controlsCenter: NSLayoutConstraint!
     private var controlsWidth: NSLayoutConstraint!
     private var preferredWidth: NSLayoutConstraint!
@@ -169,6 +170,7 @@ final class ChatController: UIViewController {
             self?.finding = searching
             self?.updateKeyboardAnchor()
             self?.controls.isHidden = searching
+            self?.placeJumpButton()
             (searching ? chatBottom : findBottom).isActive = false
             (searching ? findBottom : chatBottom).isActive = true
         }
@@ -185,6 +187,7 @@ final class ChatController: UIViewController {
             keyboardBottom, restingBottom, bottomClearance
         ])
         composer.view.isHidden = !canCompose
+        placeJumpButton()
         composer.configure(draftID: draftID, rpc: rpc, baseURL: environment.baseURL)
         if threadID == nil { reviewOrigin = composer.reviewOrigin }
         wireActions()
@@ -268,6 +271,7 @@ final class ChatController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        fileRecovery.update()
         subscribeIfNeeded()
     }
 
@@ -681,12 +685,17 @@ final class ChatController: UIViewController {
         banner.accessibilityHint = String(localized: "Retry connection")
     }
 
+    private func placeJumpButton() {
+        timeline.hostJump(in: canCompose && !finding ? composer.tools : nil)
+    }
+
     func refreshComposer() {
         guard isViewLoaded else { return }
         composer.canReviewChanges = canReviewChanges
         agents.update(detail: detail, canOperate: canOperate, catalog: workspace?.catalog)
         prompts.canOperate = canOperate
         composer.view.isHidden = !canCompose
+        placeJumpButton()
         let catalog = workspace?.catalog?.forProject(project)
         goal.catalog = catalog
         let choice = catalog?.selection(modelSelection: thread?.modelSelection,
@@ -700,6 +709,7 @@ final class ChatController: UIViewController {
     }
 
     private func updateWorkspaceTitle() {
+        fileRecovery.update()
         start.isHidden = thread != nil || !canWrite || project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot)
         guard !start.isHidden else { return }
         let useWorktree = workspace?.catalog?.prefersWorktree(for: project) == true

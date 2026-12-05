@@ -109,6 +109,7 @@
 "Reset %@." = "Reset %@.";
 "Resets %@" = "Resets %@";
 "Resets %@." = "Resets %@.";
+"Resume editing %@" = "Resume editing %@";
 "Resumes %@." = "Resumes %@.";
 "Retry %@" = "Retry %@";
 "Retrying clears the unfinished checkout at %@." = "Retrying clears the unfinished checkout at %@.";

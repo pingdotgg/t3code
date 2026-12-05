@@ -34,7 +34,7 @@ final class WorkspaceSessionsTests: XCTestCase {
         let a = host("Studio"), b = host("Laptop")
         let project = Project(id: "project", title: "Orbit")
         let thread = ThreadSummary(id: "same", projectId: project.id, title: "Changes")
-        let pair = WorkspacePair(mainMachine: a.id, mainThread: thread.id, sideMachine: b.id, sideThread: thread.id)
+        var pair = WorkspacePair(mainMachine: a.id, mainThread: thread.id, sideMachine: b.id, sideThread: thread.id)
         for id in [a.id, b.id] {
             let owner = WorkspaceCache.Owner(id)
             await WorkspaceCache.shared.save(.shell(ShellSnapshot(projects: [project], threads: [thread])), owner: owner)
@@ -85,6 +85,14 @@ final class WorkspaceSessionsTests: XCTestCase {
         other.chat?.insert("Keep the Laptop draft")
         root.visit(b, route: .thread(ThreadDestination(id: thread.id))) { _ in other }
         await display(window)
+        root.used(try XCTUnwrap(other.chat))
+        pair.lastUsed = .second
+        XCTAssertEqual(WorkspacePair.load(from: defaults), pair)
+        // The Laptop editor takes Studio's column. A restart drops the tool
+        // stack, so the cover must return to Laptop and its recovery action.
+        other.showTool(.files) { UIViewController() }
+        await display(window)
+        XCTAssertTrue(root.chat?.navigationController?.topViewController is PairedToolPage)
         XCTAssertEqual(WorkspacePair.load(from: defaults), pair)
         root.willMove(toParent: nil)
         root.view.removeFromSuperview()
@@ -101,25 +109,35 @@ final class WorkspaceSessionsTests: XCTestCase {
         XCTAssertTrue(restored.isCollapsed)
         let main = try XCTUnwrap(restored.chat)
         XCTAssertEqual(main.threadID, thread.id)
+        let chat = try XCTUnwrap(restored.besideMachine?.chat)
+        XCTAssertTrue(restored.visibleWorkspace === restored.besideMachine,
+                      "Return to the last active machine when only one chat fits")
+        XCTAssertEqual(restored.presentedViewController?.modalPresentationStyle, .overFullScreen)
+        let observer = AppearanceObserver()
+        observer.attach(to: chat)
+        let hidden = expectation(description: "Return to the first conversation")
+        observer.onDisappear = { hidden.fulfill() }
+        restored.returnFromSecondChat()
+        await fulfillment(of: [hidden], timeout: 3)
+        observer.onDisappear = nil
+        await display(window)
+        pair.lastUsed = .main
         let button = try XCTUnwrap(restored.switchButton(for: main))
         XCTAssertTrue(main.navigationItem.leftBarButtonItem === button)
         XCTAssertNil(restored.presentedViewController)
         XCTAssertTrue(restored.besideMachine === second.machine(b.id))
-        let chat = try XCTUnwrap(restored.besideMachine?.chat)
         XCTAssertEqual(chat.threadID, thread.id)
         XCTAssertEqual(ComposerDrafts.read(chat.draftID).text, "Keep the Laptop draft")
         XCTAssertEqual(WorkspacePair.load(from: defaults), pair)
 
-        let observer = AppearanceObserver()
-        observer.attach(to: chat)
-        let sheet = expectation(description: "Show the restored second chat")
-        observer.onAppear = { sheet.fulfill() }
+        let shown = expectation(description: "Show the restored second chat")
+        observer.onAppear = { shown.fulfill() }
         restored.showFoldedChat()
-        await fulfillment(of: [sheet], timeout: 3)
+        await fulfillment(of: [shown], timeout: 3)
         observer.onAppear = nil
         XCTAssertNotNil(chat.viewIfLoaded?.window)
 
-        // Unfold before UIKit finishes dismissing the sheet. The same stack
+        // Unfold before UIKit finishes dismissing the second chat. The same stack
         // must leave its presenter before it joins the split view.
         let column = expectation(description: "Show the same chat after unfolding")
         observer.onAppear = { [weak restored] in

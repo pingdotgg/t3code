@@ -21,17 +21,21 @@ The app keeps enabled machines connected together. You can mix direct connection
 
 With two or more machines enabled, **All machines** combines their threads and search results. Compose groups projects and drafts by machine. Tap the list title to see one machine. Choose **All machines** to return. You can pin, snooze, settle or archive threads from the combined list. Changing the list leaves other connections open.
 
-On an unfolded Duo or a wide iPad, open a chat. In **All machines**, tap the split icon beside another thread. You can also hold a thread and choose **Open beside**, or press Shift-Command-O to search. The two chats can use different machines. Check the machine name under each title before you send.
+On an unfolded Duo or a wide iPad, open a chat. In **All machines**, tap the split icon beside another thread. You can also hold a thread and choose **Open beside**, or press Shift-Command-O to search. The two chats can use different machines. Check the machine name beside Send.
 
-Bend the Duo like a book to put a chat on each side of the hinge. Turn it upright to type below the fold. The composer uses one row when space is tight. On the outside display, use the two arrows to switch chats. You can also swipe the second chat down to return to the first.
+Bend the Duo like a book to put a chat on each side of the hinge. Turn it upright to type below the fold. The composer uses one row when space is tight. On the outside display, one chat fills the screen. Use the two arrows to switch chats. You can also swipe down on the second chat’s title bar to return to the first.
 
-Unfold in landscape to see both chats again. The app remembers the pair across launches when both threads are available. To end the pairing, tap a chat title and choose **Close second chat**. To keep the second conversation on its own, choose **Open in main column** from its actions.
+Unfold in landscape to see both chats again. The app remembers the pair and the last active chat across launches when both threads are available. If you were using a tool, it returns to the chat that opened it. To end the pairing, tap a chat title and choose **Close second chat**. To keep the second conversation on its own, choose **Open in main column** from its actions.
 
 Tap **+/−** beside the message field to review uncommitted changes. A single changed file opens directly. Reopening a working copy checks for edits. Hold **+/−** for all workspace tools. With two chats side by side, a tool opens opposite its chat. Tap the chat bubbles to return to both conversations.
 
-To try code from a reply, copy the code block and open the file link or **Files**. Tap **Edit**, paste the code and check the machine name before you save. On Duo, the editor opens on the file side. Switch to **Terminal** to run the project checks.
+To try code from a reply, copy the code block and open the file link or **Files**. Tap **Edit** to work in the same pane. You can still scroll the reply or type in chat. Check the machine name before you save. Switch to **Terminal** to run the project checks.
 
-The editor keeps a local recovery copy as you type. After an interruption, open the same file in the same checkout and tap **Draft** to recover it. If the server file changed, copy your edits before you discard the draft. Saving, discarding or removing the machine clears the local copy. Save before you quit because the last edit may still be writing.
+The editor keeps a protected copy as you type. After an interruption, tap **Resume editing** above the composer or see **Unsaved files** in **Files** for that checkout. For drafts from earlier builds, open the original file once and tap **Draft**. Saving, discarding or removing the machine clears the local copy. Save before you quit because the last edit may still be writing.
+
+If the file changed on the host, choose **Compare with server**. Check what your draft would remove or add. You can keep editing against the version you reviewed. Include any host changes you want to keep before you tap **Save** again.
+
+The app reads the file before saving. A server with conditional writes also checks the content hash and orders competing saves to the same resolved path. On older servers, another save can slip in after the app checks. An external editor or a separate server can still write during a save.
 
 ## Try the app
 

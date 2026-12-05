@@ -266,6 +266,7 @@
 "Commit message" = "커밋 메시지";
 "Commit, push and open pull request" = "커밋, 푸시 후 풀 리퀘스트 열기";
 "Commits" = "커밋";
+"Compare with server" = "서버 파일과 비교";
 "Completed" = "완료됨";
 "Connect" = "연결";
 "Connect to %@" = "%@에 연결";
@@ -455,6 +456,7 @@
 "Earlier steps are not shown." = "이전 단계는 표시되지 않습니다.";
 "Edit" = "편집";
 "Edit Claude account" = "Claude 계정 편집";
+"Edit against this version?" = "이 버전을 기준으로 편집할까요?";
 "Edit comment" = "댓글 편집";
 "Edit draft" = "초안 편집";
 "Edit from here" = "여기서부터 편집";
@@ -999,6 +1001,7 @@
 "Result" = "결과";
 "Resume" = "재개";
 "Resume at reset" = "초기화 시 재개";
+"Resume editing %@" = "%@ 계속 편집";
 "Resume goal" = "목표 재개";
 "Resume now" = "지금 재개";
 "Resume queue" = "대기열 재개";
@@ -1071,6 +1074,7 @@
 "Save original HTML to Files" = "원본 HTML을 파일 앱에 저장";
 "Save plan to workspace" = "계획을 작업 영역에 저장";
 "Save to workspace…" = "작업 영역에 저장…";
+"Save will replace the server file with your draft. Copy any server changes you want to keep into your draft first." = "저장하면 초안으로 서버 파일을 덮어씁니다. 서버의 변경 사항 중 유지할 내용은 먼저 초안에 복사하세요.";
 "Saved %@" = "%@ 저장됨";
 "Saved address" = "저장된 주소";
 "Saved previews" = "저장된 미리 보기";
@@ -1274,6 +1278,7 @@
 "The destination gets this conversation, unpushed commits, and uncommitted changes. This copy becomes read-only." = "스레드는 대화와 코드와 함께 이동하며, 푸시하지 않은 커밋과 커밋하지 않은 변경 사항도 포함됩니다. 이 사본은 읽기 전용이 됩니다.";
 "The device lease ended." = "기기 사용 기간이 끝났습니다.";
 "The device stream stopped." = "기기 스트림이 중지되었습니다.";
+"The file changed on the server. Your edits are still here." = "서버에서 파일이 변경되었습니다. 수정 내용은 여기에 그대로 있습니다.";
 "The guest loses access and the link stops working." = "게스트가 액세스 권한을 잃고 링크가 더 이상 작동하지 않습니다.";
 "The guest loses access. Waiting messages and their attachments will be removed." = "게스트의 접근 권한이 사라집니다. 대기 중인 메시지와 첨부 파일이 삭제됩니다.";
 "The host no longer has progress for this clone. Check the project folder." = "호스트에 이 복제의 진행 정보가 없습니다. 프로젝트 폴더를 확인하세요.";
@@ -1346,6 +1351,7 @@
 "This ends the current guest’s access. The new link lets one person read this thread for 24 hours." = "현재 게스트의 접근 권한이 사라집니다. 새 링크로 한 사람이 24시간 동안 이 스레드를 읽을 수 있습니다.";
 "This ends the session. For a T3 Connect device, it also revokes the device and ends its other sessions." = "세션을 종료합니다. T3 Connect 기기라면 접근 권한을 취소하고 다른 세션도 종료합니다.";
 "This file changed on the server. Copy your edits, then reopen the file." = "서버에서 파일이 변경되었습니다. 수정 내용을 복사한 후 파일을 다시 여세요.";
+"This file is already open for editing." = "이 파일은 이미 편집 중입니다.";
 "This file is unavailable in the diff. Open the pull request in the browser." = "변경 사항에서 이 파일을 볼 수 없습니다. 브라우저에서 풀 리퀘스트를 여세요.";
 "This folder tracks separate repositories." = "이 폴더는 별도의 저장소들을 추적합니다.";
 "This item is no longer available." = "이 항목은 더 이상 사용할 수 없습니다.";
@@ -1446,6 +1452,7 @@
 "Unpin" = "고정 해제";
 "Unpriced" = "가격 미확인";
 "Unread" = "읽지 않음";
+"Unsaved files" = "저장하지 않은 파일";
 "Unsettle" = "정리 취소";
 "Unsnooze" = "다시 알림 취소";
 "Unsupported app request." = "지원하지 않는 앱 요청입니다.";
@@ -1489,6 +1496,7 @@
 "View available changes" = "확인 가능한 변경 사항 보기";
 "View name" = "보기 이름";
 "View only" = "보기 전용";
+"View server file" = "서버의 파일 보기";
 "Viewed" = "확인함";
 "Viewport" = "뷰포트";
 "Views" = "보기";
@@ -1540,3 +1548,4 @@
 " · Conflicts" = " · 충돌";
 " · Outdated" = " · 오래됨";
 " · Resolved" = " · 해결됨";
+"− Server file   + Draft" = "− 서버 파일   + 초안";
