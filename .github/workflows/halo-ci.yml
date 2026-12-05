@@ -84,6 +84,8 @@ jobs:
             apps/mobile/src/lib/modelPresets.test.ts \
             apps/mobile/src/features/layout/workspace/workspace-detail-selection.test.ts \
             apps/mobile/src/features/review/reviewModel.test.ts
+      - name: Install Chromium for affected browser tests
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
       - name: Ensure Electron runtime for repository checks
         run: vp run --filter @t3tools/desktop ensure:electron
       - name: Check changed code and affected packages
