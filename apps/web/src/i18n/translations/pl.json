@@ -25479,5 +25479,21 @@
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
   "d474542c17ada902": "Dodaj nadpisanie",
   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
-  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń"
+  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
+  "0c193cdb4d67f233": ["Tryb ", ["label"], " Vima"],
+  "00f1852a110a4daa": "Tryb Vim",
+  "c5c6fc898f39f2fe": "Mapowania Vima",
+  "4d63ca472d1f7c62": "Edytuj prompty klawiszami Vima. Naciśnij Escape, aby przejść do trybu normalnego.",
+  "79dacb61fe768044": "Przywróć domyślny tryb Vim",
+  "719400b4f96246d1": ["Nieznana opcja ", ["subject"]],
+  "b53fe400ae84481b": ["Nieprawidłowa wartość w ", ["subject"]],
+  "f11cd9149605f249": "Mapowania wyrażeń nie są obsługiwane",
+  "8b7347c8029e5ad0": "Mapowanie wymaga klawiszy i ich działania",
+  "58371adb5c141716": ["Brak mapowania dla ", ["subject"], " do usunięcia"],
+  "62fa06a2fb5c6446": [["subject"], " nie jest tu obsługiwane"],
+  "4b4dcc7fa6660b4d": "Mapowania i opcje, po jednym w wierszu, jak w vimrc: polecenia map, unmap, set i let mapleader.",
+  "095d29227250156d": "Przywróć domyślne mapowania Vima",
+  "f163bfc1c810cbf8": ["Wiersz ", ["line"], ": ", ["message"]],
+  "4077c0989b8b31c1": "vim neovim modal keybindings normal insert visual hjkl vimrc",
+  "a717cccca049c96b": "vimrc map nnoremap inoremap leader set vim keys"
 }

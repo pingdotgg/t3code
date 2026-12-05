@@ -22520,5 +22520,21 @@
   "1c62629150f90c20": "이 소유자의 모든 저장소",
   "d474542c17ada902": "재정의 추가",
   "8077d6efcae6cf94": "이슈 목록 불러오는 중",
-  "cd87cdd348f8dc82": "이슈 목록을 불러올 수 없습니다"
+  "cd87cdd348f8dc82": "이슈 목록을 불러올 수 없습니다",
+  "0c193cdb4d67f233": ["Vim ", ["label"], " 모드"],
+  "00f1852a110a4daa": "Vim 모드",
+  "c5c6fc898f39f2fe": "Vim 매핑",
+  "4d63ca472d1f7c62": "Vim 키로 프롬프트를 편집합니다. Escape를 누르면 노멀 모드가 됩니다.",
+  "79dacb61fe768044": "Vim 모드를 기본값으로 재설정",
+  "719400b4f96246d1": ["알 수 없는 옵션 ", ["subject"]],
+  "b53fe400ae84481b": [["subject"], "의 값이 잘못되었습니다"],
+  "f11cd9149605f249": "표현식 매핑은 지원되지 않습니다",
+  "8b7347c8029e5ad0": "매핑에는 키와 그 동작이 필요합니다",
+  "58371adb5c141716": ["제거할 ", ["subject"], " 매핑이 없습니다"],
+  "62fa06a2fb5c6446": [["subject"], "은(는) 여기서 지원되지 않습니다"],
+  "4b4dcc7fa6660b4d": "vimrc처럼 한 줄에 하나씩 매핑과 옵션을 적습니다: map 명령, unmap, set, let mapleader.",
+  "095d29227250156d": "Vim 매핑을 기본값으로 재설정",
+  "f163bfc1c810cbf8": [["line"], "번째 줄: ", ["message"]],
+  "4077c0989b8b31c1": "vim neovim modal keybindings normal insert visual hjkl vimrc",
+  "a717cccca049c96b": "vimrc map nnoremap inoremap leader set vim keys"
 }

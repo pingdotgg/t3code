@@ -22699,5 +22699,21 @@
   "1c62629150f90c20": "このオーナーのすべてのリポジトリ",
   "d474542c17ada902": "上書きを追加",
   "8077d6efcae6cf94": "Issue 一覧を読み込んでいます",
-  "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした"
+  "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした",
+  "0c193cdb4d67f233": ["Vim の ", ["label"], " モード"],
+  "00f1852a110a4daa": "Vim モード",
+  "c5c6fc898f39f2fe": "Vim のマッピング",
+  "4d63ca472d1f7c62": "Vim のキーでプロンプトを編集します。Escape でノーマルモードになります。",
+  "79dacb61fe768044": "Vim モードを既定に戻す",
+  "719400b4f96246d1": ["不明なオプション ", ["subject"]],
+  "b53fe400ae84481b": [["subject"], " の値が無効です"],
+  "f11cd9149605f249": "式マッピングには対応していません",
+  "8b7347c8029e5ad0": "マッピングにはキーとその動作が必要です",
+  "58371adb5c141716": ["削除する ", ["subject"], " のマッピングがありません"],
+  "62fa06a2fb5c6446": [["subject"], " はここでは使えません"],
+  "4b4dcc7fa6660b4d": "vimrc と同じく 1 行に 1 つずつ、マッピングとオプションを書きます：map 系コマンド、unmap、set、let mapleader。",
+  "095d29227250156d": "Vim のマッピングを既定に戻す",
+  "f163bfc1c810cbf8": [["line"], " 行目：", ["message"]],
+  "4077c0989b8b31c1": "vim neovim modal keybindings normal insert visual hjkl vimrc",
+  "a717cccca049c96b": "vimrc map nnoremap inoremap leader set vim keys"
 }

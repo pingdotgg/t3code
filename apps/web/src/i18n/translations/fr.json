@@ -23882,5 +23882,21 @@
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
   "d474542c17ada902": "Ajouter un remplacement",
   "8077d6efcae6cf94": "Chargement des tickets",
-  "cd87cdd348f8dc82": "Impossible de charger les tickets"
+  "cd87cdd348f8dc82": "Impossible de charger les tickets",
+  "0c193cdb4d67f233": ["Mode ", ["label"], " de Vim"],
+  "00f1852a110a4daa": "Mode Vim",
+  "c5c6fc898f39f2fe": "Mappages Vim",
+  "4d63ca472d1f7c62": "Modifiez les prompts avec les touches de Vim. Appuyez sur Échap pour le mode normal.",
+  "79dacb61fe768044": "Rétablir le mode Vim par défaut",
+  "719400b4f96246d1": ["Option inconnue ", ["subject"]],
+  "b53fe400ae84481b": ["Valeur non valide dans ", ["subject"]],
+  "f11cd9149605f249": "Les mappages d’expression ne sont pas pris en charge",
+  "8b7347c8029e5ad0": "Un mappage nécessite des touches et leur action",
+  "58371adb5c141716": ["Aucun mappage pour ", ["subject"], " à supprimer"],
+  "62fa06a2fb5c6446": [["subject"], " n’est pas pris en charge ici"],
+  "4b4dcc7fa6660b4d": "Mappages et options, un par ligne, comme dans un vimrc : commandes map, unmap, set et let mapleader.",
+  "095d29227250156d": "Rétablir les mappages Vim par défaut",
+  "f163bfc1c810cbf8": ["Ligne ", ["line"], " : ", ["message"]],
+  "4077c0989b8b31c1": "vim neovim modal keybindings normal insert visual hjkl vimrc",
+  "a717cccca049c96b": "vimrc map nnoremap inoremap leader set vim keys"
 }

@@ -23783,5 +23783,21 @@
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
   "d474542c17ada902": "Adicionar substituição",
   "8077d6efcae6cf94": "Carregando issues",
-  "cd87cdd348f8dc82": "Não foi possível carregar as issues"
+  "cd87cdd348f8dc82": "Não foi possível carregar as issues",
+  "0c193cdb4d67f233": ["Modo ", ["label"], " do Vim"],
+  "00f1852a110a4daa": "Modo Vim",
+  "c5c6fc898f39f2fe": "Mapeamentos do Vim",
+  "4d63ca472d1f7c62": "Edite prompts com as teclas do Vim. Pressione Escape para o modo normal.",
+  "79dacb61fe768044": "Redefinir o modo Vim para o padrão",
+  "719400b4f96246d1": ["Opção desconhecida ", ["subject"]],
+  "b53fe400ae84481b": ["Valor inválido em ", ["subject"]],
+  "f11cd9149605f249": "Mapeamentos de expressão não são compatíveis",
+  "8b7347c8029e5ad0": "Um mapeamento precisa das teclas e do que elas fazem",
+  "58371adb5c141716": ["Nenhum mapeamento de ", ["subject"], " para remover"],
+  "62fa06a2fb5c6446": [["subject"], " não é compatível aqui"],
+  "4b4dcc7fa6660b4d": "Mapeamentos e opções, um por linha, como em um vimrc: comandos map, unmap, set e let mapleader.",
+  "095d29227250156d": "Redefinir os mapeamentos do Vim para o padrão",
+  "f163bfc1c810cbf8": ["Linha ", ["line"], ": ", ["message"]],
+  "4077c0989b8b31c1": "vim neovim modal keybindings normal insert visual hjkl vimrc",
+  "a717cccca049c96b": "vimrc map nnoremap inoremap leader set vim keys"
 }
