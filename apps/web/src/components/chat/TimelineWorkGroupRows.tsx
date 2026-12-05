@@ -11,6 +11,7 @@ import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/s
 import { useAssetUrls } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -258,21 +259,29 @@ function ExpandedWorkGroupEntries({
     setRestoringPosition(false);
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the list and its content to set the height limit and scroll fades
+  const updateLayout = useStableCallback(() => {
+    const element = listRef.current?.getScrollableNode();
+    if (!element) return;
+    const overflow = element.scrollHeight - element.clientHeight;
+    // Fractional zoom can round scrollHeight 1px above clientHeight on content that fits;
+    // without this slack the allowance toggles on every layout pass.
+    setFitsWithAllowance(overflow <= (fitsWithAllowance ? 1 : workGroupOverflowAllowance - 1));
+    updateScrollFades();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the list and its content on resize to set the height limit and scroll fades
   useLayoutEffect(() => {
     const element = listRef.current?.getScrollableNode();
     if (!element) return;
-    const updateLayout = () => {
-      const overflow = element.scrollHeight - element.clientHeight;
-      // Fractional zoom can round scrollHeight 1px above clientHeight on content that fits;
-      // without this slack the allowance toggles on every layout pass.
-      setFitsWithAllowance(overflow <= (fitsWithAllowance ? 1 : workGroupOverflowAllowance - 1));
-      updateScrollFades();
-    };
-    updateLayout();
     const content = element.firstElementChild;
     return observeResize(content ? [element, content] : element, updateLayout);
-  }, [fitsWithAllowance, updateScrollFades]);
+  }, [updateLayout]);
+  // Content can measure taller with the allowance than without it (rows rewrap as a pane
+  // resizes), so only a resize restores it; re-measuring right after dropping it would loop.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the list once the allowance it set has laid out
+  useLayoutEffect(() => {
+    if (fitsWithAllowance) updateLayout();
+    else updateScrollFades();
+  }, [fitsWithAllowance, updateLayout, updateScrollFades]);
 
   const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
     <SimpleWorkEntryRow key={item.id} workEntry={item} workspaceRoot={workspaceRoot} />
