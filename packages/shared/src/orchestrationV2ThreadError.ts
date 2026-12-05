@@ -1,7 +1,9 @@
 import type {
+  OrchestrationV2LimitRecovery,
   OrchestrationV2ProviderFailure,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
+  RunId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -47,12 +49,23 @@ export function latestRootProviderFailureItem(
 export function threadErrorSummary(
   failure: OrchestrationV2ProviderFailure | null,
   sessionError: string | null,
+  fallback?: {
+    readonly runId: RunId | null;
+    readonly limitRecovery: OrchestrationV2LimitRecovery | null | undefined;
+  },
 ) {
   const currentFailure =
     sessionError !== null && sessionError !== failure?.message ? null : failure;
+  const savedResetAt =
+    currentFailure?.class === "usage_limit" &&
+    fallback?.runId != null &&
+    fallback.limitRecovery?.runId === fallback.runId &&
+    fallback.limitRecovery.waitForReset === true
+      ? fallback.limitRecovery.resetAt
+      : null;
   return {
     usageLimitResetAt:
-      currentFailure?.class === "usage_limit" ? (currentFailure.resetAt ?? null) : null,
+      currentFailure?.class === "usage_limit" ? (currentFailure.resetAt ?? savedResetAt) : null,
     lastError: sessionError ?? failure?.message ?? null,
     lastErrorClass: currentFailure?.class ?? null,
     lastErrorCode: currentFailure?.code ?? null,

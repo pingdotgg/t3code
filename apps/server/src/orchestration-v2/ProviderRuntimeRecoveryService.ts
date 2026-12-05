@@ -605,13 +605,59 @@ export const make = Effect.gen(function* () {
           },
         });
       }
-      const unsentResumeRunIds = runs.flatMap((run) =>
-        run.startedAt === null && run.usageLimitContinuationOfRunId !== undefined ? [run.id] : [],
+      const unsentResumeRuns = runs.filter(
+        (run) => run.startedAt === null && run.usageLimitContinuationOfRunId !== undefined,
       );
+      const unsentResumeRunIds = unsentResumeRuns.map((run) => run.id);
       const limitRecovery = projection.thread.limitRecovery;
       // The unsent resume spent the worker's request id, so a fresh one lets it send again. An
       // untagged resume from an older server stays cancelled: its copy couldn't be hidden.
       if (limitRecovery?.autoResume === true && unsentResumeRunIds.length > 0) {
+        const cancelledEarly = unsentResumeRuns.find(
+          (run) =>
+            run.id === limitRecovery.runId && run.usageLimitContinuationOfRunId !== undefined,
+        );
+        const targetRunId = cancelledEarly?.usageLimitContinuationOfRunId ?? limitRecovery.runId;
+        const { runs: allRuns } = yield* projections
+          .getThreadRecords(projection.thread.id, ["runs"])
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "read-projections",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          );
+        const unsentContinuationIds = new Set([
+          ...allRuns
+            .filter(
+              (run) => run.startedAt === null && run.usageLimitContinuationOfRunId === targetRunId,
+            )
+            .map((run) => run.id),
+          ...unsentResumeRuns
+            .filter((run) => run.usageLimitContinuationOfRunId === targetRunId)
+            .map((run) => run.id),
+        ]);
+        // Cap consecutive crash recoveries per limited run so crashing startups cannot loop forever.
+        const capped = unsentContinuationIds.size > MAX_RESENDS;
+        if (capped) {
+          yield* Effect.logWarning(
+            "Not re-arming a usage-limit continuation that restarts cut too many times",
+            {
+              threadId: projection.thread.id,
+              runId: targetRunId,
+            },
+          );
+        }
+        const { waitForReset: _waitForReset, ...restRecovery } = limitRecovery;
+        // Preserve waitForReset when targetRunId stays on the same retry run; clear it only
+        // when moving recovery back to the parent of an unsent early retry.
+        const baseRecovery =
+          cancelledEarly?.usageLimitContinuationOfRunId !== undefined
+            ? restRecovery
+            : limitRecovery;
         events.push({
           id: yield* allocateEventId(),
           type: "thread.metadata-updated",
@@ -619,7 +665,19 @@ export const make = Effect.gen(function* () {
           occurredAt: now,
           payload: {
             ...projection.thread,
-            limitRecovery: { ...limitRecovery, requestId: commandId },
+            limitRecovery: capped
+              ? {
+                  ...baseRecovery,
+                  runId: targetRunId,
+                  autoResume: false,
+                  snooze: false,
+                  requestId: commandId,
+                }
+              : {
+                  ...baseRecovery,
+                  runId: targetRunId,
+                  requestId: commandId,
+                },
             updatedAt: now,
           },
         });

@@ -209,6 +209,8 @@ export type ProjectionRecoveryKind =
 export type ProjectionLimitRecoveryCandidate = Pick<
   OrchestrationV2ThreadShell,
   | "id"
+  | "providerInstanceId"
+  | "modelSelection"
   | "status"
   | "lastErrorClass"
   | "latestRunId"
@@ -721,6 +723,7 @@ export interface ProjectionStoreV2Shape {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
+    readonly includeEarlyArmed?: boolean;
   }) => Effect.Effect<ReadonlyArray<ProjectionLimitRecoveryCandidate>, ProjectionStoreV2Error>;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
@@ -2069,6 +2072,7 @@ export function threadShellFromProjection(
     ...threadErrorSummary(
       latestRootProviderFailure(latestRun, projection.turnItems),
       providerSession?.lastError ?? null,
+      { runId: latestRun?.id ?? null, limitRecovery: projection.thread.limitRecovery },
     ),
     pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
@@ -5313,6 +5317,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
+        const nowIso = DateTime.formatIso(options.now);
         const rows = yield* sql<{
           readonly payload_json: string;
           readonly run_id: string;
@@ -5320,84 +5325,146 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly failure_payload_json: string;
           readonly last_error: string | null;
         }>`
-          SELECT t.payload_json, r.run_id, r.completed_at,
-            item.payload_json AS failure_payload_json,
-            (
-              SELECT json_extract(session.payload_json, '$.lastError')
-              -- Keep bindings outermost: one provider instance can hold every session.
-              FROM orchestration_v2_projection_provider_session_bindings binding
-              CROSS JOIN orchestration_v2_projection_provider_sessions session
-                ON session.provider_session_id = binding.provider_session_id
-              WHERE binding.thread_id = t.thread_id
-                AND session.provider_instance_id = t.provider_instance_id
-              ORDER BY session.updated_at DESC, session.provider_session_id DESC
+          WITH candidate_rows AS (
+            SELECT t.thread_id, t.payload_json, r.run_id, r.completed_at,
+              item.payload_json AS failure_payload_json,
+              json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
+              json_extract(t.payload_json, '$.modelSelection.model') AS thread_model,
+              json_extract(r.payload_json, '$.providerInstanceId') AS run_instance,
+              COALESCE(
+                json_extract(item.payload_json, '$.failure.resetAt'),
+                CASE
+                  WHEN json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+                    AND json_extract(t.payload_json, '$.limitRecovery.waitForReset') = 1
+                  THEN json_extract(t.payload_json, '$.limitRecovery.resetAt')
+                END
+              ) AS effective_reset_at,
+              json_extract(t.payload_json, '$.limitRecovery.runId') AS limit_recovery_run_id,
+              json_extract(t.payload_json, '$.limitRecovery.resetAt') AS limit_recovery_reset_at,
+              json_extract(t.payload_json, '$.limitRecovery.autoResume') AS limit_recovery_auto_resume,
+              json_extract(t.payload_json, '$.limitRecovery.snooze') AS limit_recovery_snooze,
+              COALESCE(json_extract(t.payload_json, '$.limitRecovery.waitForReset'), 0) AS limit_recovery_wait_for_reset,
+              json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until,
+              (
+                SELECT json_extract(session.payload_json, '$.lastError')
+                -- Keep bindings outermost: one provider instance can hold every session.
+                FROM orchestration_v2_projection_provider_session_bindings binding
+                CROSS JOIN orchestration_v2_projection_provider_sessions session
+                  ON session.provider_session_id = binding.provider_session_id
+                WHERE binding.thread_id = t.thread_id
+                  AND session.provider_instance_id = t.provider_instance_id
+                ORDER BY session.updated_at DESC, session.provider_session_id DESC
+                LIMIT 1
+              ) AS last_error
+            FROM orchestration_v2_projection_threads t
+            INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
+              SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+              WHERE latest.thread_id = t.thread_id
+                AND latest.status <> 'queued'
+                AND NOT (
+                  latest.status = 'cancelled'
+                  AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+                )
+              -- latestExecutedRun: the run that ended last (runRanAfter).
+              ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+                latest.ordinal DESC, latest.run_id DESC
               LIMIT 1
-            ) AS last_error
-          FROM orchestration_v2_projection_threads t
-          INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
-            SELECT latest.run_id FROM orchestration_v2_projection_runs latest
-            WHERE latest.thread_id = t.thread_id
-              AND latest.status <> 'queued'
-              AND NOT (
-                latest.status = 'cancelled'
-                AND json_extract(latest.payload_json, '$.startedAt') IS NULL
-              )
-            -- latestExecutedRun: the run that ended last (runRanAfter).
-            ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
-              latest.ordinal DESC, latest.run_id DESC
-            LIMIT 1
-          ) AND r.status = 'failed'
-          INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
-            SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
-            WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
-              AND error.type = 'error' AND error.status = 'failed'
-              AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
-            ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
-            LIMIT 1
-          )
-          WHERE t.deleted_at IS NULL
-            -- The sweep runs every scheduler tick. Without this list the latest-run
-            -- lookup above sorts every run of every thread, tens of milliseconds
-            -- for one long thread; only threads with a usage-limit failure qualify.
-            AND t.thread_id IN (
-              SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
-              -- Spelled as in 099_BackgroundRecoveryIndexes so the partial index serves it.
-              WHERE failure.type = 'error' AND failure.status = 'failed'
-                AND CASE WHEN json_valid(failure.payload_json) THEN
-                  json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
-                  ELSE 0 END
+            ) AND r.status = 'failed'
+            INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
+              SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
+              WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
+                AND error.type = 'error' AND error.status = 'failed'
+                AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
+              ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+              LIMIT 1
             )
-            AND t.archived_at IS NULL
-            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
-            AND json_valid(item.payload_json)
-            AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
-            AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
-            AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
+            WHERE t.deleted_at IS NULL
+              -- The sweep runs every scheduler tick. Without this list the latest-run
+              -- lookup above sorts every run of every thread, tens of milliseconds
+              -- for one long thread; only threads with a usage-limit failure qualify.
+              AND t.thread_id IN (
+                SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
+                -- Spelled as in 099_BackgroundRecoveryIndexes so the partial index serves it.
+                WHERE failure.type = 'error' AND failure.status = 'failed'
+                  AND CASE WHEN json_valid(failure.payload_json) THEN
+                    json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
+                    ELSE 0 END
+              )
+              AND t.archived_at IS NULL
+              AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+              AND json_valid(item.payload_json)
+              AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
+          )
+          SELECT payload_json, run_id, completed_at, failure_payload_json, last_error
+          FROM candidate_rows c
+          WHERE c.effective_reset_at IS NOT NULL
+            AND julianday(c.effective_reset_at) > julianday(COALESCE(c.completed_at, json_extract(c.payload_json, '$.updatedAt')))
             AND (
               (
-                json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
-                AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
-                AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
+                c.limit_recovery_run_id IS c.run_id
+                AND c.limit_recovery_reset_at IS NOT NULL
+                AND julianday(c.limit_recovery_reset_at) = julianday(c.effective_reset_at)
+                AND c.limit_recovery_auto_resume = 1
                 AND (
-                  json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                  OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
+                  (
+                    julianday(c.effective_reset_at) <= julianday(${nowIso})
+                    AND (
+                      c.snoozed_until IS NULL
+                      OR julianday(c.snoozed_until) <= julianday(${nowIso})
+                    )
+                  )
+                  OR (
+                    ${booleanInt(options.includeEarlyArmed ?? false)}
+                    AND c.limit_recovery_wait_for_reset <> 1
+                    AND c.thread_model IS c.run_model
+                    AND json_extract(c.payload_json, '$.providerInstanceId') IS c.run_instance
+                    AND (
+                      c.snoozed_until IS NULL
+                      OR julianday(c.snoozed_until) <= julianday(${nowIso})
+                      OR (
+                        c.limit_recovery_snooze = 1
+                        AND julianday(c.snoozed_until) = julianday(c.limit_recovery_reset_at)
+                      )
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_threads parent
+                      WHERE json_extract(c.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                        AND parent.thread_id = json_extract(c.payload_json, '$.lineage.parentThreadId')
+                        AND (
+                          json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                          OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+                          OR parent.deleted_at IS NOT NULL
+                        )
+                    )
+                  )
                 )
               )
               OR (
                 (
-                  json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
-                  OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
+                  c.limit_recovery_run_id IS NOT c.run_id
+                  OR c.limit_recovery_reset_at IS NULL
+                  OR julianday(c.limit_recovery_reset_at) IS NOT julianday(c.effective_reset_at)
                 )
                 AND (
                   ${booleanInt(options.autoResume)}
-                  OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                  OR (${booleanInt(options.snooze)} AND julianday(c.effective_reset_at) > julianday(${nowIso}))
+                  OR (
+                    c.limit_recovery_run_id IS c.run_id
+                    AND c.limit_recovery_wait_for_reset = 1
+                    AND (
+                      c.limit_recovery_auto_resume = 1
+                      OR (
+                        c.limit_recovery_snooze = 1
+                        AND julianday(c.effective_reset_at) > julianday(${nowIso})
+                      )
+                    )
+                  )
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
-                  WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                    AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                  WHERE json_extract(c.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                    AND parent.thread_id = json_extract(c.payload_json, '$.lineage.parentThreadId')
                     AND (
                       json_extract(parent.payload_json, '$.settledOverride') = 'settled'
                       OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
@@ -5408,25 +5475,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
-              WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+              WHERE request.thread_id = c.thread_id AND request.status = 'pending'
             )
-          ORDER BY t.thread_id
+          ORDER BY c.thread_id
         `;
         const candidates: Array<ProjectionLimitRecoveryCandidate> = [];
         for (const row of rows) {
           const thread = yield* decodeThreadPayload(row.payload_json);
           const item = yield* decodeTurnItemPayload(row.failure_payload_json);
+          const latestRunId = RunId.make(row.run_id);
           const summary = threadErrorSummary(
             item.type === "error" ? item.failure : null,
             row.last_error,
+            { runId: latestRunId, limitRecovery: thread.limitRecovery },
           );
           if (summary.lastErrorClass !== "usage_limit") continue;
           candidates.push({
             id: thread.id,
+            providerInstanceId: thread.providerInstanceId,
+            modelSelection: thread.modelSelection,
             status: "failed",
             lastErrorClass: summary.lastErrorClass,
             usageLimitResetAt: summary.usageLimitResetAt,
-            latestRunId: RunId.make(row.run_id),
+            latestRunId,
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
             updatedAt: thread.updatedAt,
@@ -9988,6 +10059,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ...threadErrorSummary(
             terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
             row.last_error,
+            { runId: latestRunId, limitRecovery: thread.limitRecovery },
           ),
           pendingRuntimeRequest,
           latestUserMessageAt:

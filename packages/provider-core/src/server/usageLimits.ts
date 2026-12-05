@@ -58,25 +58,46 @@ export function applyUsageLimitsUpdate(input: {
   if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
     return previous;
   }
-  const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
+  const previousById = new Map(previous?.windows.map((window) => [window.id, window] as const));
+  const merged = new Map(
+    previous?.windows.map(
+      (window) =>
+        [
+          window.id,
+          window.checkedAt === undefined ? { ...window, checkedAt: previous.checkedAt } : window,
+        ] as const,
+    ),
+  );
+  const checkedMs = Date.parse(input.checkedAt);
   // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
   let changed = false;
   for (const window of update.windows) {
-    const existing = merged.get(window.id);
+    const existing = previousById.get(window.id);
+    const { checkedAt: _windowCheckedAt, ...windowRest } = window;
+    const inheritedResetMs =
+      existing?.resetsAt === undefined ? Number.NaN : Date.parse(existing.resetsAt);
+    const keepExistingReset =
+      window.resetsAt === undefined &&
+      existing?.resetsAt !== undefined &&
+      (!Number.isFinite(checkedMs) ||
+        !Number.isFinite(inheritedResetMs) ||
+        inheritedResetMs > checkedMs);
     const next: ServerProviderUsageWindow = {
-      ...window,
+      ...windowRest,
       usedPercent: clampPercent(window.usedPercent),
-      ...(window.resetsAt === undefined && existing?.resetsAt !== undefined
-        ? { resetsAt: existing.resetsAt }
-        : {}),
+      ...(keepExistingReset ? { resetsAt: existing.resetsAt } : {}),
       ...(window.windowDurationMins === undefined && existing?.windowDurationMins !== undefined
         ? { windowDurationMins: existing.windowDurationMins }
         : {}),
     };
-    if (existing === undefined || !usageWindowEquals(existing, next)) {
-      merged.set(window.id, next);
+    if (
+      existing === undefined ||
+      !usageWindowEquals(existing, next) ||
+      (existing.checkedAt !== undefined && existing.checkedAt !== input.checkedAt)
+    ) {
       changed = true;
     }
+    merged.set(window.id, next);
   }
   if (!changed && previous !== undefined) {
     return previous;
@@ -112,6 +133,19 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
   );
 }
 
+function withWindowCheckedAt(
+  window: ServerProviderUsageWindow,
+  checkedAt: string,
+  snapshotCheckedAt: string,
+): ServerProviderUsageWindow {
+  if (checkedAt === snapshotCheckedAt) {
+    if (window.checkedAt === undefined) return window;
+    const { checkedAt: _checkedAt, ...rest } = window;
+    return rest;
+  }
+  return window.checkedAt === checkedAt ? window : { ...window, checkedAt };
+}
+
 export function resolveUsageLimitsAfterProbe(input: {
   readonly published: ServerProviderUsageLimits | undefined;
   readonly probed: ServerProviderUsageLimits | undefined;
@@ -127,7 +161,34 @@ export function resolveUsageLimitsAfterProbe(input: {
     !probed.unavailable &&
     Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
   ) {
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    // Reconcile overlapping windows by per-window timestamp so a partial update to one window
+    // cannot keep a carried-forward older reading over a newer probe reading for another window.
+    const merged = new Map<string, ServerProviderUsageWindow>();
+    const probedById = new Map(probed.windows.map((window) => [window.id, window] as const));
+    for (const pubWindow of published.windows) {
+      const pubCheckedAt = pubWindow.checkedAt ?? published.checkedAt;
+      const probedWindow = probedById.get(pubWindow.id);
+      if (probedWindow === undefined) {
+        merged.set(pubWindow.id, withWindowCheckedAt(pubWindow, pubCheckedAt, published.checkedAt));
+        continue;
+      }
+      const probedCheckedAt = probedWindow.checkedAt ?? probed.checkedAt;
+      const pubMs = Date.parse(pubCheckedAt);
+      const probedMs = Date.parse(probedCheckedAt);
+      if (Number.isFinite(probedMs) && (!Number.isFinite(pubMs) || probedMs > pubMs)) {
+        merged.set(
+          probedWindow.id,
+          withWindowCheckedAt(probedWindow, probedCheckedAt, published.checkedAt),
+        );
+      } else {
+        merged.set(pubWindow.id, withWindowCheckedAt(pubWindow, pubCheckedAt, published.checkedAt));
+      }
+    }
+    return {
+      ...probed,
+      checkedAt: published.checkedAt,
+      windows: sortWindows(merged.values()),
+    };
   }
   return probed;
 }
