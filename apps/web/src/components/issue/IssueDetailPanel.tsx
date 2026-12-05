@@ -69,8 +69,10 @@ import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayou
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
 import {
   PullRequestMarkdown,
+  PullRequestMarkdownContext,
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
+import { pullRequestMarkdownContext } from "../pullRequest/pullRequestMarkdown.logic";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
@@ -479,6 +481,12 @@ export function IssueDetailPanel({
   const [changingState, setChangingState] = useState(false);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const panelRef = threadRef ?? listPanelRef;
+  const markdownContext = pullRequestMarkdownContext(
+    detail?.tracker ?? null,
+    detail?.url ?? null,
+    detail?.scope ?? null,
+    threadRef ?? null,
+  );
   const scrollKey =
     detail === null
       ? null
@@ -668,6 +676,7 @@ export function IssueDetailPanel({
     );
 
   return (
+    <PullRequestMarkdownContext value={markdownContext}>
     <div className="relative flex h-full min-h-0 flex-col">
       <div
         ref={scrollRef}
@@ -1075,5 +1084,6 @@ export function IssueDetailPanel({
         />
       ) : null}
     </div>
+    </PullRequestMarkdownContext>
   );
 }

@@ -1,6 +1,22 @@
 import { sourceControlClients, type ReferenceAutolink } from "./sourceControlClients.ts";
 
 /**
+ * Resolves the repository's browser URL from a change request or issue on `provider`.
+ */
+export function changeRequestRepositoryUrl(
+  target: { readonly provider: string; readonly url: string } | null | undefined,
+): string | undefined {
+  if (!target) return undefined;
+  const fromChangeRequest = sourceControlClients.parseChangeRequestUrl(target.url)?.link
+    .repositoryUrl;
+  if (fromChangeRequest !== undefined) return fromChangeRequest;
+  const provider = sourceControlClients.find(target.provider)?.kind;
+  const parsedIssue = sourceControlClients.parseIssueUrl(target.url, provider);
+  if (parsedIssue === null) return undefined;
+  return `${new URL(target.url).origin}/${parsedIssue.link.scope}`;
+}
+
+/**
  * Finds the references the change request's host links in plain text, resolved against the change
  * request's repository. Null when the host links none.
  */
@@ -9,8 +25,7 @@ export function changeRequestReferenceAutolinker(
 ): ((text: string) => ReadonlyArray<ReferenceAutolink>) | null {
   if (!changeRequest) return null;
   const find = sourceControlClients.get(changeRequest.provider).referenceAutolinks;
-  const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
-    .repositoryUrl;
+  const repositoryUrl = changeRequestRepositoryUrl(changeRequest);
   return find === undefined || repositoryUrl === undefined
     ? null
     : (text) => find(text, repositoryUrl);
