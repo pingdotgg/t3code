@@ -74,7 +74,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(HostResources)({}),
   Layer.mock(TaskFolders)({}),
   Layer.mock(IssueService)({}),
-  Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
+  Layer.mock(ManagedProjectFolders)({ resolveNamedProjectsRoot: () => "" }),
   Layer.mock(McpProviderSessions)({}),
   ThreadViewers.layer,
   Layer.mock(OrchestratorV2)({}),

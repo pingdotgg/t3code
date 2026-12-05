@@ -4,6 +4,7 @@ import { T, useGT } from "gt-react";
 import { LayersIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
+import { NewProjectsSettingsSection } from "./NewProjectsSettings";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -68,6 +69,7 @@ export function ProjectsSettings() {
         unavailable
       ) : (
         <SettingsPageContainer className="gap-6">
+          <NewProjectsSettingsSection />
           <ProjectActionsSettings />
           <SettingsScopeNotice inline target="project">
             {gt`Choose a project to manage its name, icon, checkouts and actions.`}
