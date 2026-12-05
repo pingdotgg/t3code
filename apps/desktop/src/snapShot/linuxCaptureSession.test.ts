@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 const electron = vi.hoisted(() => ({
   reply: undefined as string | null | undefined,
   rendererFails: false,
+  rendererSilent: false,
   windows: [] as Array<{ destroyed: boolean }>,
   createFromBuffer: vi.fn(),
 }));
@@ -26,7 +27,9 @@ vi.mock("electron", () => ({
       electron.windows.push(this);
     }
     loadURL() {
-      queueMicrotask(() => (electron.rendererFails ? this.failure?.() : this.listener?.({})));
+      if (!electron.rendererSilent) {
+        queueMicrotask(() => (electron.rendererFails ? this.failure?.() : this.listener?.({})));
+      }
       return Promise.resolve();
     }
     isDestroyed() {
@@ -67,6 +70,7 @@ describe("resizeLinuxCapture", () => {
   beforeEach(() => {
     electron.reply = undefined;
     electron.rendererFails = false;
+    electron.rendererSilent = false;
     electron.windows = [];
     electron.createFromBuffer.mockReset();
   });
@@ -97,6 +101,24 @@ describe("resizeLinuxCapture", () => {
     await expect(resizeLinuxCapture(pngHeader(3840, 2160))).resolves.toEqual(
       Buffer.from("fallback"),
     );
+  });
+
+  it("falls back to nativeImage when the renderer never replies", async () => {
+    vi.useFakeTimers();
+    try {
+      electron.rendererSilent = true;
+      electron.createFromBuffer.mockReturnValue({
+        isEmpty: () => false,
+        getSize: () => ({ width: 3840, height: 2160 }),
+        resize: () => ({ toPNG: () => Buffer.from("fallback") }),
+      });
+      const result = resizeLinuxCapture(pngHeader(3840, 2160));
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(result).resolves.toEqual(Buffer.from("fallback"));
+      expect(electron.windows.map((window) => window.destroyed)).toEqual([true]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps captures that already fit on the existing path", async () => {

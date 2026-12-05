@@ -1,3 +1,4 @@
+// @effect-diagnostics globalTimers:off -- The resize renderer deadline runs at a native async boundary.
 // @effect-diagnostics nodeBuiltinImport:off -- Reads portal-owned screenshot files at the native boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -123,6 +124,7 @@ export function portalShortcutTrigger(shortcut: SnapShotKeyChord): string {
 
 const PNG_HEADER = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const MAX_PNG_BYTES = 32 * 1024 * 1024;
+const RESIZE_RENDERER_TIMEOUT_MS = 10_000;
 
 /**
  * Shrinks a capture with nativeImage in a hidden sandboxed renderer, so the decode, resize and
@@ -141,7 +143,10 @@ function resizeInRenderer(png: Buffer): Promise<string | null> {
       },
     });
     const { webContents } = window;
+    // A renderer that stays alive without replying would otherwise stall the capture forever.
+    const deadline = setTimeout(() => fail(), RESIZE_RENDERER_TIMEOUT_MS);
     const finish = (settle: () => void) => {
+      clearTimeout(deadline);
       settle();
       if (!window.isDestroyed()) window.destroy();
     };
