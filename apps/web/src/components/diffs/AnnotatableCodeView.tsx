@@ -256,16 +256,19 @@ export function AnnotatableCodeView({
       text: "",
     });
     if (!comment) return;
+    const selection = comment.selection ?? range;
     setDraftText("");
     setDraft({
       fileKey: item.id,
       filePath,
       previousFilePath: resolveFileDiffPreviousPath(item.fileDiff),
       annotation: {
-        side: annotationSide(range),
-        lineNumber: range.end,
+        side: annotationSide(selection),
+        lineNumber: selection.end,
         metadata: {
-          entries: [{ id, kind: "draft", range, rangeLabel: comment.rangeLabel, text: "" }],
+          entries: [
+            { id, kind: "draft", range: selection, rangeLabel: comment.rangeLabel, text: "" },
+          ],
         },
       },
     });

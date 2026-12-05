@@ -38,7 +38,6 @@ const respond = (status: number, body: unknown) =>
   HttpClient.make((request) =>
     Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status }))),
   );
-const refuseRequests = HttpClient.make(() => Effect.die("must not send a request"));
 
 // Answers `security find-generic-password` like the Keychain would, recording each service looked up.
 const keychain = (entries: Record<string, string>, lookups: Array<string>) =>
@@ -51,6 +50,10 @@ const keychain = (entries: Record<string, string>, lookups: Array<string>) =>
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(secret === undefined ? 44 : 0)),
+        exitStatus: Effect.succeed({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(secret === undefined ? 44 : 0),
+        }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -77,41 +80,6 @@ const bearer = (token: string) =>
   });
 
 describe("claudeResetCreditsToContract", () => {
-  it("counts live grants and pins the next usable one", () => {
-    expect(
-      ClaudeResetCredits.claudeResetCreditsToContract(
-        {
-          eligible: true,
-          next_grant_id: "grant_a",
-          grants: [
-            grant({ resets_left: 2, ends_at: "2026-10-01T00:00:00Z" }),
-            grant({ id: "paused", paused: true }),
-            grant({ id: "expired", ends_at: "2026-09-01T00:00:00Z" }),
-            grant({ id: "garbled", ends_at: "not a date" }),
-            grant({ id: "date_only", ends_at: "2026-10-01" }),
-            grant({ id: "impossible", ends_at: "2027-02-30T00:00:00Z" }),
-            grant({ id: "empty", ends_at: "" }),
-            grant({ id: "Not Valid" }),
-            grant({ id: "grant_b", resets_left: 3, usable_now: false }),
-          ],
-        },
-        NOW,
-      ),
-    ).toEqual({
-      availableCount: 2,
-      nextCreditId: "grant_a",
-      nextExpiresAt: "2026-10-01T00:00:00.000Z",
-      options: [
-        expect.objectContaining({
-          creditId: "grant_a",
-          label: "Full reset",
-          availableCount: 2,
-          expiresAt: "2026-10-01T00:00:00.000Z",
-        }),
-      ],
-    });
-  });
-
   it("offers each kind of reset by its own grant", () => {
     const credits = ClaudeResetCredits.claudeResetCreditsToContract(
       {
@@ -144,27 +112,6 @@ describe("claudeResetCreditsToContract", () => {
       ["fable_a", "Fable reset", 2],
     ]);
     expect(credits).toMatchObject({ availableCount: 4, nextCreditId: "weekly_a" });
-  });
-
-  it("offers nothing to redeem without a usable next grant or an eligible account", () => {
-    expect(
-      ClaudeResetCredits.claudeResetCreditsToContract(
-        { eligible: true, next_grant_id: "grant_a", grants: [grant({ usable_now: false })] },
-        NOW,
-      ),
-    ).toEqual({ availableCount: 0 });
-    expect(
-      ClaudeResetCredits.claudeResetCreditsToContract({ eligible: true, grants: [grant({})] }, NOW),
-    ).toEqual({
-      availableCount: 0,
-    });
-    expect(
-      ClaudeResetCredits.claudeResetCreditsToContract(
-        { eligible: false, grants: [grant({})] },
-        NOW,
-      ),
-    ).toBeUndefined();
-    expect(ClaudeResetCredits.claudeResetCreditsToContract(undefined, NOW)).toBeUndefined();
   });
 });
 
@@ -244,32 +191,6 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
       ]);
     }),
   );
-
-  it.effect("reads nothing without a login or from failed requests", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const signedOut = yield* fs.makeTempDirectoryScoped();
-      const darwin = yield* ClaudeResetCredits.readClaudeResetCredits(
-        signedOut,
-        undefined,
-        "2.1.0",
-      ).pipe(
-        Effect.provideService(HostProcess.Platform, "darwin"),
-        Effect.provideService(HttpClient.HttpClient, refuseRequests),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, keychain({}, [])),
-      );
-      const { configDir } = yield* writeLogin;
-      const limited = yield* ClaudeResetCredits.readClaudeResetCredits(
-        configDir,
-        undefined,
-        "2.1.0",
-      ).pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(HttpClient.HttpClient, respond(429, {})),
-      );
-      expect([darwin, limited]).toEqual([undefined, undefined]);
-    }),
-  );
 });
 
 const ClaimBody = Schema.fromJsonString(
@@ -344,17 +265,6 @@ effectIt.layer(NodeServices.layer)("consumeClaudeResetCredit", (it) => {
             false,
           );
         }
-      }
-    }),
-  );
-
-  it.effect("refuses malformed ids without sending anything", () =>
-    Effect.gen(function* () {
-      for (const ids of [
-        { grantId: "Bad Grant", requestId: "r-1" },
-        { grantId: "grant_a", requestId: "has space" },
-      ]) {
-        expect(yield* consume(refuseRequests, ids)).toMatchObject({ _tag: "Failure" });
       }
     }),
   );

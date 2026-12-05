@@ -3,16 +3,66 @@ import type {
   OrchestrationV2FileSearchResult,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
+  collectToolFilePaths,
+  isJavaScriptReplTool,
+  truncatedCommandNotificationPrefix,
+} from "@t3tools/shared/toolActivity";
+import {
+  compactDynamicToolOutput,
   mcpToolResultOutput,
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
+
+export function threadReadTarget(
+  item: OrchestrationV2TurnItem | undefined,
+  sourceEnvironmentId: EnvironmentId,
+) {
+  if (item?.type !== "dynamic_tool" || resolveT3McpToolId(item.toolName) !== "t3_thread_read") {
+    return null;
+  }
+  const input = isRecord(item.input) ? item.input : undefined;
+  const args = isRecord(input?.args) ? input.args : input;
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  const returned = output?.isError ? undefined : output?.thread;
+  const id = typeof args?.threadId === "string" ? args.threadId.trim() : "";
+  const threadId = id ? ThreadId.make(id) : returned ? ThreadId.make(returned.threadId) : null;
+  if (threadId === null) return null;
+  const thread = returned?.threadId === threadId ? returned : undefined;
+  let linkedEnvironmentId: EnvironmentId | null = null;
+  if (thread?.link) {
+    replaceThreadLinks(thread.link, (link) => {
+      if (
+        link.environmentId !== null &&
+        threadLinkCandidates(link, sourceEnvironmentId).some((ref) => ref.threadId === threadId)
+      ) {
+        linkedEnvironmentId ??= link.environmentId;
+      }
+      return undefined;
+    });
+  }
+  const inputEnvironment = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
+  const environmentId = inputEnvironment
+    ? EnvironmentId.make(inputEnvironment)
+    : (linkedEnvironmentId ?? sourceEnvironmentId);
+  return {
+    ref: { environmentId, threadId },
+    title:
+      linkedEnvironmentId === null || linkedEnvironmentId === environmentId
+        ? (thread?.title ?? null)
+        : null,
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -48,7 +98,9 @@ function textFromBlocks(
     if (typeof resource.text === "string") return resource.text;
     if (typeof resource.uri === "string") return resource.uri;
   }
-  const keys = Object.keys(value).filter((key) => key !== "isError" && key !== "is_error");
+  const keys = Object.keys(value).filter(
+    (key) => key !== "isError" && key !== "is_error" && key !== "_meta",
+  );
   if (keys.length === 1 && keys[0] === "content")
     return textFromBlocks(value.content, depth + 1, imageBlocks);
   if (keys.length === 2 && keys.includes("content") && keys.includes("structuredContent")) {
@@ -86,18 +138,78 @@ export function isJsonToolText(text: string): boolean {
     .every((line) => /^[[{]/.test(line) && parseJson(line) !== undefined);
 }
 
-// Strings match whole so numbers inside them are skipped. Scan only parsed JSON: every string closes.
-const JSON_STRING_OR_NUMBER = /"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?)(?:[eE][+-]?\d+)?/g;
+interface ToolArgument {
+  readonly key: string;
+  readonly text: string;
+  readonly inlineJson: boolean;
+}
 
-/** Keep raw JSON when numbers are unsafe integers, overflow, or underflow to zero. */
-function hasLossyJsonNumber(json: string): boolean {
-  for (const [token, mantissa] of json.matchAll(JSON_STRING_OR_NUMBER)) {
+export function toolArgumentLanguage(
+  argument: ToolArgument,
+  tool?: Pick<
+    Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+    "toolName" | "nativeItemRef"
+  >,
+): "html" | "typescript" | "json" | null {
+  const { key, inlineJson } = argument;
+  if (inlineJson) return "json";
+  if (key === "html") return "html";
+  if (
+    key === "code" &&
+    (isJavaScriptReplTool(tool?.toolName) ||
+      (tool?.toolName === "execute" && tool.nativeItemRef?.driver === "opencode"))
+  ) {
+    return "typescript";
+  }
+  const text = argument.text.trim();
+  return (/^[[{]/.test(text) || text.includes("\n")) && isJsonToolText(text) ? "json" : null;
+}
+
+// Strings match whole so numbers inside them are skipped. Scan only parsed JSON: every string closes.
+const JSON_TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|[{}[\]]|(-?\d+(?:\.\d+)?)(?:[eE][+-]?\d+)?/g;
+
+/** Normalizes a decimal to `<sign><digits>e<exponent>` so `1.50` and `15e-1` compare equal. */
+function decimalKey(number: string): string {
+  const [, sign = "", whole = "", fraction = "", exponent = "0"] =
+    /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(number) ?? [];
+  const digits = (whole + fraction).replace(/^0+/, "");
+  let end = digits.length;
+  while (end > 0 && digits[end - 1] === "0") end--;
+  if (end === 0) return "0";
+  return `${sign}${digits.slice(0, end)}e${Number(exponent) - fraction.length + digits.length - end}`;
+}
+
+/**
+ * Keep raw JSON when parsing would drop a repeated key or change a number's value, or when
+ * stringifying would move a key: array-index keys always come first, in ascending order.
+ */
+function hasLossyJson(json: string): boolean {
+  const objectKeys: Array<{ keys: Set<unknown>; lastIndex: number } | null> = [];
+  for (const [token, string, colon, mantissa] of json.matchAll(JSON_TOKEN)) {
+    if (token === "{" || token === "[") {
+      objectKeys.push(token === "{" ? { keys: new Set(), lastIndex: -1 } : null);
+    } else if (token === "}" || token === "]") objectKeys.pop();
+    else if (string !== undefined && colon !== undefined) {
+      const object = objectKeys.at(-1);
+      if (object) {
+        const key = parseJson(string);
+        if (object.keys.has(key)) return true;
+        object.keys.add(key);
+        const index =
+          typeof key === "string" && /^(?:0|[1-9]\d*)$/.test(key) && Number(key) < 2 ** 32 - 1
+            ? Number(key)
+            : Infinity;
+        if (index < object.lastIndex) return true;
+        object.lastIndex = index;
+      }
+    }
     if (mantissa === undefined) continue;
     const value = Number(token);
     if (
       !Number.isFinite(value) ||
+      Object.is(value, -0) ||
       (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
-      (value === 0 && /[1-9]/.test(mantissa))
+      decimalKey(token) !== decimalKey(String(value))
     ) {
       return true;
     }
@@ -110,11 +222,11 @@ function prettyJsonText(text: string): string {
   if (!/^[[{]/.test(trimmed)) return text;
   const whole = parseJson(trimmed);
   if (whole !== undefined) {
-    return hasLossyJsonNumber(trimmed) ? text : JSON.stringify(whole, null, 2);
+    return hasLossyJson(trimmed) ? text : JSON.stringify(whole, null, 2);
   }
   const lines = trimmed.split("\n").filter((line) => line.trim());
   const documents = lines.map((line) => parseJson(line.trim()));
-  if (documents.some((document) => document === undefined) || hasLossyJsonNumber(trimmed)) {
+  if (documents.some((document) => document === undefined) || hasLossyJson(trimmed)) {
     return text;
   }
   return documents.map((document) => JSON.stringify(document, null, 2)).join("\n\n");
@@ -139,7 +251,13 @@ function formatToolValue(
   previewedImageBlocks = toolOutputImageBlocks(value),
 ): string | null {
   if (value === undefined || value === null) return null;
-  if (hasImagePreview && isRecord(value) && value.type === "image") return null;
+  if (hasImagePreview && isRecord(value)) {
+    if (value.type === "image") return null;
+    // Claude pairs a structured Read image with the tool_result blocks it came from.
+    if (isRecord(value.structuredContent) && value.structuredContent.type === "image") {
+      return formatToolValue(value.content, true, previewedImageBlocks);
+    }
+  }
   const text = textFromBlocks(value, 0, previewedImageBlocks);
   if (text !== null) return text.trim() ? prettyJsonText(text) : null;
   return formatJsonValue(value);
@@ -150,7 +268,7 @@ export function toolCallLines(input: {
   readonly args?: unknown;
 }): {
   readonly command: string | null;
-  readonly args: ReadonlyArray<readonly [string, string]> | null;
+  readonly args: ReadonlyArray<ToolArgument> | null;
   readonly argsText: string | null;
 } {
   if (input.command !== undefined) {
@@ -159,20 +277,20 @@ export function toolCallLines(input: {
   }
   const args = input.args;
   if (isRecord(args) && !isSummarizedValue(args)) {
-    const entries = Object.entries(args).flatMap(
-      ([key, value]): Array<readonly [string, string]> => {
-        if (value === undefined) return [];
-        // An empty string or null can be the point of a call (a clear or reset), so show it.
-        return [
-          [
-            key,
+    const entries = Object.entries(args).flatMap(([key, value]): ToolArgument[] => {
+      if (value === undefined) return [];
+      // An empty string or null can be the point of a call (a clear or reset), so show it.
+      return [
+        {
+          key,
+          text:
             typeof value === "string" && value !== ""
               ? value
               : (JSON.stringify(value) ?? String(value)),
-          ],
-        ];
-      },
-    );
+          inlineJson: value === null || typeof value === "boolean" || typeof value === "number",
+        },
+      ];
+    });
     return { command: null, args: entries.length > 0 ? entries : null, argsText: null };
   }
   return { command: null, args: null, argsText: formatToolValue(args) };
@@ -203,6 +321,13 @@ export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean
       return item.outputOmitted === true;
     case "dynamic_tool":
       return item.outputOmitted === true || isSummarizedValue(item.input);
+    case "notification":
+      return (
+        item.detailTruncated === true ||
+        (!item.detail?.trim() &&
+          item.runId !== null &&
+          truncatedCommandNotificationPrefix(item) !== undefined)
+      );
     default:
       return false;
   }
@@ -214,10 +339,192 @@ function dynamicToolOutputText(
 ): string | null {
   const output = item.output;
   if (!isRecord(output) || !(MCP_APP_OUTPUT_KEY in output) || !("result" in output)) {
-    return formatToolValue(output, item.viewedImagePath !== undefined);
+    return formatToolValue(output, viewedImagePreviewPath(item.viewedImagePath) !== undefined);
   }
   const result = output.result;
   return formatToolValue(isRecord(result) ? mcpToolResultOutput(result) : result, false, []);
+}
+
+const MAX_FILE_READ_LINES = 2_000;
+
+export interface FileReadExcerpt {
+  readonly path: string;
+  readonly startLine: number | null;
+  readonly lines: ReadonlyArray<string>;
+  readonly note?: string;
+}
+
+function positiveReadLine(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function splitFileReadLines(text: string, expectedCount?: number) {
+  const lines = text.split(/\r?\n/, MAX_FILE_READ_LINES + 2);
+  if (lines.at(-1) === "" && lines.length !== expectedCount) lines.pop();
+  if (
+    lines.length > MAX_FILE_READ_LINES ||
+    (expectedCount !== undefined && lines.length !== expectedCount)
+  ) {
+    return null;
+  }
+  return lines;
+}
+
+function numberedFileReadLines(lines: ReadonlyArray<string>, prefix: RegExp, startLine: number) {
+  if (
+    !Number.isSafeInteger(startLine) ||
+    startLine < 1 ||
+    !Number.isSafeInteger(startLine + lines.length - 1)
+  ) {
+    return null;
+  }
+  const code: string[] = [];
+  for (const line of lines) {
+    const match = prefix.exec(line);
+    if (!match || Number(match[1]) !== startLine + code.length) return null;
+    code.push(match[2] ?? "");
+  }
+  return code;
+}
+
+const COLON_READ_LINE = /^ *(\d+): ?(.*)$/s;
+const TAB_READ_LINE = /^ *(\d+) *\t(.*)$/s;
+
+export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt | null {
+  if (item.type !== "dynamic_tool" || item.status !== "completed" || item.outputOmitted) {
+    return null;
+  }
+  const input = isRecord(item.input) ? item.input : undefined;
+  const paths = collectToolFilePaths({ input: item.input });
+  const path = paths.length === 1 ? paths[0] : undefined;
+  const start =
+    positiveReadLine(input?.offset) ??
+    positiveReadLine(input?.startLine) ??
+    positiveReadLine(input?.start_line) ??
+    positiveReadLine(input?.line) ??
+    1;
+  const bounded =
+    start > 1 ||
+    [input?.limit, input?.endLine, input?.end_line, input?.line_count].some(
+      (value) => positiveReadLine(value) !== undefined,
+    );
+  const output = isRecord(item.output) ? item.output : undefined;
+  const grokFile =
+    output?.type === "ReadFile" && isRecord(output.FileContent) ? output.FileContent : undefined;
+  if (
+    grokFile &&
+    typeof grokFile.absolute_path === "string" &&
+    grokFile.absolute_path &&
+    typeof grokFile.raw_output === "string"
+  ) {
+    const lines = splitFileReadLines(grokFile.raw_output);
+    if (!lines) return null;
+    const first = positiveReadLine(grokFile.offset) ?? start;
+    if (!Number.isSafeInteger(first + lines.length - 1)) return null;
+    // Grok includes the empty line after a trailing newline in total_lines.
+    const returned = lines.length + Number(grokFile.raw_output.endsWith("\n"));
+    const total = positiveReadLine(grokFile.total_lines);
+    const partial =
+      lines.length > 0 && (first > 1 || (total === undefined ? bounded : returned < total));
+    return { path: grokFile.absolute_path, startLine: partial ? first : null, lines };
+  }
+
+  const file = output?.type === "text" && isRecord(output.file) ? output.file : undefined;
+  if (
+    file &&
+    typeof file.filePath === "string" &&
+    file.filePath &&
+    typeof file.content === "string"
+  ) {
+    const startLine = positiveReadLine(file.startLine);
+    const count = typeof file.numLines === "number" ? file.numLines : undefined;
+    const lines = splitFileReadLines(file.content, count);
+    if (!startLine || !lines || !Number.isSafeInteger(startLine + lines.length - 1)) return null;
+    const total = positiveReadLine(file.totalLines);
+    const partial = startLine > 1 || (total !== undefined ? lines.length < total : bounded);
+    return { path: file.filePath, startLine: partial ? startLine : null, lines };
+  }
+
+  if (
+    path &&
+    typeof output?.content === "string" &&
+    typeof output.totalLines === "number" &&
+    typeof output.fileSize === "number"
+  ) {
+    const lines = splitFileReadLines(output.content);
+    return lines ? { path, startLine: null, lines } : null;
+  }
+
+  const raw = textFromBlocks(item.output, 0, []);
+  const envelope =
+    /^<file name="([^"\r\n]+)"(?: language="[^"\r\n]+")?[ \t]*>\r?\n<content>\r?\n([\s\S]*)\r?\n<\/content>\r?\n<\/file>\r?\n?$/.exec(
+      typeof output?.message === "string" ? output.message : (raw ?? ""),
+    );
+  if (envelope?.[1] !== undefined && envelope[2] !== undefined) {
+    const lines = splitFileReadLines(envelope[2]);
+    return lines ? { path: path ?? envelope[1], startLine: bounded ? start : null, lines } : null;
+  }
+  if (raw === null) return null;
+
+  const header = /^Read file (.+), lines (\d+)-(\d+)\r?\n/.exec(raw);
+  if (header?.[1] !== undefined) {
+    const first = Number(header[2]);
+    const text = splitFileReadLines(raw.slice(header[0].length), Number(header[3]) - first + 1);
+    const lines = text ? numberedFileReadLines(text, COLON_READ_LINE, first) : null;
+    return lines
+      ? { path: header[1], startLine: first > 1 || bounded ? first : null, lines }
+      : null;
+  }
+
+  const pathHeader = /^<path>([^\r\n]+)<\/path>\r?\n<content>\r?\n/.exec(raw);
+  if (pathHeader?.[1] !== undefined) {
+    const closed = /(?:\r?\n)?<\/content>(?:\r?\n)?$/.exec(raw);
+    const body = raw.slice(pathHeader[0].length, closed?.index);
+    const note = /(?:^|\r?\n)(\.\.\. \[showing [^\r\n]+\])\r?\n?$/.exec(body);
+    const text = splitFileReadLines(body.slice(0, note?.index));
+    const first = Number(TAB_READ_LINE.exec(text?.[0] ?? "")?.[1] ?? start);
+    const lines = text ? numberedFileReadLines(text, TAB_READ_LINE, first) : null;
+    return lines
+      ? {
+          path: path ?? pathHeader[1],
+          startLine: first > 1 || !closed || note ? first : null,
+          lines,
+          ...(note?.[1] ? { note: note[1] } : {}),
+        }
+      : null;
+  }
+  if (!path) return null;
+
+  const eof = /\r?\n\r?\n\(End of file - total (\d+) lines\)([\s\S]*)$/.exec(raw);
+  const continuation =
+    /\r?\n\r?\n(\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\])\r?\n?$/.exec(
+      raw,
+    );
+  const note = continuation?.[1] ?? eof?.[2]?.trim();
+  const text = splitFileReadLines(raw.slice(0, eof?.index ?? continuation?.index));
+  if (!text) return null;
+
+  const openCodeRead =
+    item.nativeItemRef?.driver === "opencode" &&
+    item.toolName === "read" &&
+    typeof input?.filePath === "string";
+  const prefix =
+    eof ||
+    openCodeRead ||
+    typeof input?.Path === "string" ||
+    typeof input?.AbsolutePath === "string" ||
+    typeof input?.absolute_path === "string"
+      ? COLON_READ_LINE
+      : item.toolName === "Read" && typeof input?.file_path === "string"
+        ? TAB_READ_LINE
+        : undefined;
+  const first = Number(prefix?.exec(text[0] ?? "")?.[1] ?? continuation?.[2] ?? start);
+  const numbered = prefix ? numberedFileReadLines(text, prefix, first) : null;
+  const lines = numbered ?? text;
+  const partial =
+    first > 1 || continuation !== null || (eof ? lines.length < Number(eof[1]) : bounded);
+  const startLine = partial && Number.isSafeInteger(first + lines.length - 1) ? first : null;
+  return { path, startLine, lines, ...(note ? { note } : {}) };
 }
 
 export interface FileSearchResultGroup {
@@ -254,8 +561,28 @@ function fileSearchResultsText(results: ReadonlyArray<OrchestrationV2FileSearchR
     : groups.map((lines) => lines.join("\n")).join("\n\n");
 }
 
+export function fileSearchFailureText(
+  item: Extract<OrchestrationV2TurnItem, { type: "file_search" }>,
+): string | null {
+  if (item.status !== "failed" || item.results?.length !== 1) return null;
+  const result = item.results[0];
+  if (!result || result.line !== undefined || result.column !== undefined) return null;
+  // Adapters record unstructured failures as a single preview under the search root.
+  const preview = result.preview?.trim();
+  if (!preview) return null;
+  const error = preview.startsWith("{") ? parseJson(preview) : undefined;
+  return isRecord(error) &&
+    Object.keys(error).length === 1 &&
+    typeof error.message === "string" &&
+    error.message.trim()
+    ? error.message.trim()
+    : preview;
+}
+
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
+    case "notification":
+      return item.detail?.trim() || null;
     case "command_execution": {
       const output = commandItemOutput(item);
       return output?.trim() ? output : null;
@@ -263,7 +590,10 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
     case "dynamic_tool":
       return item.outputOmitted === true ? null : dynamicToolOutputText(item);
     case "file_search":
-      return item.results?.length ? fileSearchResultsText(item.results) : null;
+      return (
+        fileSearchFailureText(item) ??
+        (item.results?.length ? fileSearchResultsText(item.results) : null)
+      );
     case "web_search":
       return item.results?.length
         ? item.results
@@ -286,7 +616,13 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
 export function turnItemOutputImages(
   item: OrchestrationV2TurnItem,
 ): ReadonlyArray<Extract<AssetResource, { readonly _tag: "tool-output-image" }>> {
-  if (item.type !== "dynamic_tool" || item.outputOmitted === true) return [];
+  if (
+    item.type !== "dynamic_tool" ||
+    item.outputOmitted === true ||
+    viewedImagePreviewPath(item.viewedImagePath) !== undefined
+  ) {
+    return [];
+  }
   return toolOutputImages(item.output).map((_, index) => ({
     _tag: "tool-output-image",
     threadId: item.threadId,
@@ -322,7 +658,7 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
     case "user_input_request":
       return item.questions.length > 0;
     case "notification":
-      return Boolean(item.detail?.trim());
+      return Boolean(item.detail?.trim()) || turnItemNeedsDetailFetch(item);
     case "system_notice":
       return item.message.trim().length > 0;
     case "error":
