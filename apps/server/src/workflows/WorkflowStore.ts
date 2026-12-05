@@ -550,6 +550,8 @@ export class WorkflowStore extends Context.Service<
     readonly placesBack: (runId: string) => Effect.Effect<boolean>;
     /** Whether the run waits for places it gave up when it paused. */
     readonly placesReturning: (runId: string) => Effect.Effect<boolean>;
+    /** Whether the run waits for places it gave up, or for the resume they were given back for. */
+    readonly placesPending: (runId: string) => Effect.Effect<boolean>;
     /** Gives out the places that are free, in every pool, and returns the places given. */
     readonly placesGiven: Effect.Effect<ReadonlyArray<PlaceRow>>;
     /**
@@ -863,6 +865,13 @@ export const make = Effect.gen(function* () {
     placesReturning: Effect.fn("WorkflowStore.placesReturning")(function* (runId) {
       const rows = yield* sql`
         SELECT 1 FROM workflow_pool_places WHERE run_id = ${runId} AND state = 'returning' LIMIT 1
+      `.pipe(Effect.orDie);
+      return rows.length > 0;
+    }),
+    placesPending: Effect.fn("WorkflowStore.placesPending")(function* (runId) {
+      const rows = yield* sql`
+        SELECT 1 FROM workflow_pool_places
+        WHERE run_id = ${runId} AND state IN ('returning', 'back') LIMIT 1
       `.pipe(Effect.orDie);
       return rows.length > 0;
     }),

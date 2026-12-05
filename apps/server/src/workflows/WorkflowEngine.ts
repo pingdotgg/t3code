@@ -722,8 +722,6 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (resumed.has(place.run_id)) continue;
         if (yield* store.placesReturning(place.run_id)) continue;
         resumed.add(place.run_id);
-        // Taken now, so the sweep does not put the run back to paused before the fork starts.
-        resuming.add(place.run_id);
         yield* store.runResumed(place.run_id);
         yield* Effect.forkIn(Effect.ignore(resumeRun(place.run_id)), scope);
       }
@@ -737,14 +735,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     runId: string,
     pause?: WorkflowStore.RunRow,
   ) {
+    const row = yield* requireRun(runId);
+    const engine = byTag.get(row.engine_tag);
+    if (engine === undefined) {
+      return yield* new WorkflowNotRegisteredError({ workflow: row.engine_tag });
+    }
+    if (row.ended_at !== null) return;
     resuming.add(runId);
     const resumed = yield* Effect.gen(function* () {
-      const row = yield* requireRun(runId);
-      const engine = byTag.get(row.engine_tag);
-      if (engine === undefined) {
-        return yield* new WorkflowNotRegisteredError({ workflow: row.engine_tag });
-      }
-      if (row.ended_at !== null) return false;
       // Marked first: once the engine is resumed, the step may fail again and pause the run, and
       // that must be the last word. A crash in between leaves `running`, which the sweep corrects.
       if (row.status === "paused") {
@@ -786,8 +784,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (resuming.has(row.run_id)) return;
     const engine = byTag.get(row.engine_tag);
     if (engine === undefined) return;
-    // Resumed already, and held back until it has its places again.
-    if (yield* store.placesReturning(row.run_id)) return;
+    // Resumed already, and held back until it has its places again or its engine is resumed.
+    if (yield* store.placesPending(row.run_id)) return;
     const result = yield* withEngine(engine.poll(row.run_id));
     if (Option.isNone(result) || result.value._tag !== "Suspended") return;
     if (result.value.failed !== true) return;
