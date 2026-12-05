@@ -114,6 +114,7 @@ function item(
   text: string,
   kind: "user_message" | "assistant_message" | "proposed_plan" = "assistant_message",
   owner = threadId,
+  createdBy: "user" | "agent" = "user",
 ): Extract<
   OrchestrationV2TurnItem,
   { type: "user_message" | "assistant_message" | "proposed_plan" }
@@ -144,7 +145,7 @@ function item(
       text,
       inputIntent: "turn_start",
       attachments: [],
-      createdBy: "user",
+      createdBy,
       creationSource: "web",
     };
   return { ...base, type: kind, messageId: MessageId.make(id), text, streaming: false };
@@ -522,7 +523,7 @@ describe("V2 history materialization", () => {
     Effect.gen(function* () {
       const projection = yield* setup;
       yield* putItems([
-        { ...item("only-agent", 0, "Agent input", "user_message"), createdBy: "agent" as const },
+        item("only-agent", 0, "Agent input", "user_message", threadId, "agent"),
         ...Array.from({ length: 10 }, (_, index) =>
           item(`typed:${index}`, index + 2, `Typed ${index}`, "user_message"),
         ),
