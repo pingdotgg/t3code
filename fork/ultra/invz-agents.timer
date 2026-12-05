@@ -1,0 +1,12 @@
+# Zone @ZONE@'s agents to their newest builds every six hours (invz-@ZONE@-agents.service): a run a CI job skipped, or the
+# machine slept through, is the next one's.
+[Unit]
+Description=Zone @ZONE@'s agents, kept on their newest builds every six hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:00:00
+RandomizedDelaySec=45min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

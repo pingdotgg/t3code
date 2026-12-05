@@ -2,8 +2,8 @@
 # Makes a zone on the server's machine, as root, once and again after a change (fork/ultra/zone.sh names it). Copy fork/ultra/
 # to a root-owned folder there, then: INVAPP_ZONE=<zone> INVAPP_PORT=<port> [INVAPP_PUBLIC_URL=https://<name>:<port>] bash setup.sh
 # It makes: the zone's user (invz-<zone>, no sudo, no docker, a group of its own), its folder /opt/invz-<zone> with a Node
-# checked by its sum, its egress rule and the unit that loads it, its loopback rule (loaded by the zone's own unit),
-# /etc/invz-<zone>/public-url, and the zone's command
+# checked by its sum, its egress rule and the unit that loads it, its loopback rule (loaded by the zone's own unit), the
+# timer that keeps its agents on their newest builds (agents-update.mjs), /etc/invz-<zone>/public-url, and the zone's command
 # (/usr/local/bin/invapp-<zone>, which runs as the zone's user whoever asks). The builders (invbuild, invrelease) are the
 # machine's already. Nothing of another zone, or of the old fork's live server, is touched. The server's own unit comes with
 # its first release (fork/release-ultra.sh).
@@ -59,6 +59,18 @@ mv "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" "/etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now "invz-$INVAPP_ZONE-egress.service"
 nft list table inet "$ZONE_TABLE" > /dev/null
+# The zone's agents kept on their newest builds, once its egress rule is in: its own copy of the updater (root's, in the
+# zone's folder, so one zone's setup changes no other zone's), its unit and its timer.
+install -m 644 "$HERE/agents-update.mjs" "$ZONE_BASE/agents-update.mjs"
+for kind in service timer; do
+  sed -e "s#@ZONE@#$INVAPP_ZONE#g" "$HERE/invz-agents.$kind" > "/etc/systemd/system/.invz-$INVAPP_ZONE-agents.$kind"
+  mv "/etc/systemd/system/.invz-$INVAPP_ZONE-agents.$kind" "/etc/systemd/system/invz-$INVAPP_ZONE-agents.$kind"
+done
+systemctl daemon-reload
+# The agents' timer runs, with the files just written; a pause is the zone's own file ($ZONE_ETC/agents-paused), which
+# every run honours and setup leaves alone.
+systemctl enable "invz-$INVAPP_ZONE-agents.timer"
+systemctl restart "invz-$INVAPP_ZONE-agents.timer"
 [ -z "$PUBLIC" ] || printf '%s\n' "$PUBLIC" > "$ZONE_ETC/public-url"
 
 cat > "/usr/local/bin/.invapp-$INVAPP_ZONE" <<CMD
