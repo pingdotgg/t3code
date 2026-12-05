@@ -51,9 +51,6 @@ it("keeps configured hubs in one place and only shows the empty notice when no h
   expect(usagePortFeedback({ ...found, hubs: [] })).toContain("No hub");
   const unverified = { ...found, hubs: [], scannedPorts: [8317], ownershipUnverifiedPorts: [8317] };
   expect(usageDetectionView(unverified, {})).toEqual({ hubs: [], empty: false });
-  expect(usagePortFeedback(unverified)).toBe(
-    "Could not verify who owns the listener on port 8317.",
-  );
   const looked = { ...found, hubs: [{ ...hub, port: 9000 }] };
   expect(mergeUsageDetection(looked, unverified).hubs).toEqual(looked.hubs);
   const recovered = mergeUsageDetection(unverified, { ...found, scannedPorts: [8317] });

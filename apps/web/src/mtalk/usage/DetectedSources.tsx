@@ -43,7 +43,10 @@ export function DetectedUsageSources({
   const add = useAtomCommand(usageSourceAtoms.addDetected, { reportFailure: false });
   const [found, setFound] = useState<UsageHubDetection | null>(null);
   const [port, setPort] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [running, setRunning] = useState<readonly string[]>([]);
+  const start = (action: string) => setRunning((previous) => [...previous, action]);
+  const finish = (action: string) =>
+    setRunning((previous) => previous.filter((entry) => entry !== action));
   const [completedScanKey, setCompletedScanKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
     text: string;
@@ -59,7 +62,7 @@ export function DetectedUsageSources({
   );
   const scanKey = JSON.stringify([environmentId, sourceIds]);
   const scanning = supported && !readOnly && canAdd && completedScanKey !== scanKey;
-  const pending = busy || scanning;
+  const looking = running.includes("look");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- query the chosen server's local listeners on mount and when its configured source list changes
   useEffect(() => {
     if (readOnly || !canAdd || !supported) return;
@@ -86,8 +89,8 @@ export function DetectedUsageSources({
   const validPort =
     /^\d+$/.test(port) && Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort < 65536;
   const search = async () => {
-    if (!validPort || pending) return;
-    setBusy(true);
+    if (!validPort || looking) return;
+    start("look");
     const result = await detect({ environmentId, input: { port: parsedPort } });
     if (result._tag === "Success") {
       setPortMessage(
@@ -97,10 +100,15 @@ export function DetectedUsageSources({
       setAddError(null);
       setFound((previous) => mergeUsageDetection(previous, result.value, parsedPort));
     } else setPortMessage(usageCommandError(result, m), true);
-    setBusy(false);
+    finish("look");
   };
   return (
     <>
+      {scanning ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          <T>Looking for hubs…</T>
+        </p>
+      ) : null}
       {ownershipNotices.map((notice) => (
         <p key={notice.port} role="alert" className="text-xs text-destructive">
           {notice.message}
@@ -133,9 +141,10 @@ export function DetectedUsageSources({
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={pending}
+                  disabled={running.includes(`add:${hub.port}`)}
+                  aria-busy={running.includes(`add:${hub.port}`)}
                   onClick={async () => {
-                    setBusy(true);
+                    start(`add:${hub.port}`);
                     const result = await add({ environmentId, input: { port: hub.port } });
                     const message = usageCommandError(result, m);
                     setAddError(message ? { port: hub.port, message } : null);
@@ -144,7 +153,7 @@ export function DetectedUsageSources({
                       setPortMessage(null);
                       setFound((previous) => mergeUsageDetection(previous, result.value, hub.port));
                     }
-                    setBusy(false);
+                    finish(`add:${hub.port}`);
                   }}
                 >
                   <T>Add</T>
@@ -181,11 +190,11 @@ export function DetectedUsageSources({
               <Button
                 size="xs"
                 variant="outline"
-                aria-busy={pending}
-                disabled={!validPort || pending}
+                aria-busy={looking}
+                disabled={!validPort || looking}
                 onClick={() => void search()}
               >
-                {pending ? <Spinner /> : null}
+                {looking ? <Spinner /> : null}
                 <T>Look</T>
               </Button>
             </div>
@@ -200,9 +209,13 @@ export function DetectedUsageSources({
         control={
           <Switch
             checked={ownSignIn}
-            disabled={readOnly || !canAdd}
+            disabled={readOnly || !canAdd || running.includes("agy")}
             onCheckedChange={(checked) => {
-              update({ mtalkUsageOwnAgySignIn: checked });
+              start("agy");
+              update(
+                { mtalkUsageOwnAgySignIn: checked },
+                { onSaved: () => finish("agy"), onFailed: () => finish("agy") },
+              );
               setPortMessage(null);
             }}
           />

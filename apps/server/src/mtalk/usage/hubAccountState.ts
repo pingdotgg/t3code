@@ -27,6 +27,7 @@ const StateInput = Schema.Struct({
   disabled: Schema.optional(Schema.Boolean),
   id_token: Schema.optional(
     Schema.Struct({
+      chatgpt_account_id: Schema.optional(Schema.String),
       plan_type: Schema.optional(Schema.String),
       chatgpt_plan_type: Schema.optional(Schema.String),
     }),
@@ -135,11 +136,16 @@ export function hubAccountState(
     typeof value === "string" && value.trim() ? value.trim() : undefined;
   const current = (window: UsageHubAccountState["windows"][number]) =>
     !window.resetsAt || Date.parse(window.resetsAt) > now;
-  const accountWindows = (quota ? quotaWindows(quota, "quota") : []).filter(current);
+  const accountWindows = (
+    quota && Option.isSome(observedAt) ? quotaWindows(quota, "quota") : []
+  ).filter(current);
   return {
     id: account.id,
     driver,
     ...(account.email ? { email: account.email } : {}),
+    ...(account.id_token?.chatgpt_account_id?.trim()
+      ? { workspaceId: account.id_token.chatgpt_account_id.trim() }
+      : {}),
     ...(plan ? { plan } : driver === "claudeAgent" ? { plan: "Claude Subscription" } : {}),
     disabled: account.disabled ?? false,
     priority: numeric(account.priority) ?? 0,

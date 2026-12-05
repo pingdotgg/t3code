@@ -53,7 +53,7 @@ export const makeUsageDetection = Effect.gen(function* () {
       return { status: response.status, version: response.headers["x-cpa-version"], body };
     },
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-    Effect.timeout("10 seconds"),
+    Effect.timeout("3 seconds"),
     Effect.orElseSucceed(() => undefined),
   );
   const findHub = Effect.fn("MtalkUsage.findHub")(function* (
@@ -115,6 +115,10 @@ export const makeUsageDetection = Effect.gen(function* () {
       return { _tag: "Hub", key, label } as const;
     }
   });
+  const ownAgyAvailable = resolveCommandPath("agy", { env }).pipe(
+    Effect.map((path) => path != null),
+    Effect.orElseSucceed(() => false),
+  );
   const detect = Effect.fn("MtalkUsage.detect")(function* (input: { readonly port?: number }) {
     const current = yield* settings.getSettings;
     const accepted = new Set<string>();
@@ -122,7 +126,7 @@ export const makeUsageDetection = Effect.gen(function* () {
     const probes = yield* Effect.forEach(
       scannedPorts,
       (port) => findHub(port, accepted).pipe(Effect.map((hub) => ({ port, hub }))),
-      { concurrency: 1 },
+      { concurrency: 2 },
     );
     const hubs = probes.flatMap(({ port, hub }) =>
       hub?._tag === "Hub"
@@ -142,14 +146,11 @@ export const makeUsageDetection = Effect.gen(function* () {
     const ownershipUnverifiedPorts = probes
       .filter(({ hub }) => hub?._tag === "UnverifiedOwner")
       .map(({ port }) => port);
-    const agy = yield* resolveCommandPath("agy", { env }).pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
     return {
       scannedPorts,
       ownershipUnverifiedPorts,
       hubs: hubs.toSorted((a, b) => a.port - b.port),
-      ownAgyAvailable: agy != null,
+      ownAgyAvailable: yield* ownAgyAvailable,
     } satisfies UsageHubDetection;
   });
   const addDetected = Effect.fn("MtalkUsage.addDetected")(function* (input: {
@@ -188,7 +189,12 @@ export const makeUsageDetection = Effect.gen(function* () {
         },
       });
     }
-    return yield* detect({ port: input.port });
+    return {
+      scannedPorts: [input.port],
+      ownershipUnverifiedPorts: [],
+      hubs: [{ port: input.port, url, label: hub.label, added: true }],
+      ownAgyAvailable: yield* ownAgyAvailable,
+    } satisfies UsageHubDetection;
   });
   const safe = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(

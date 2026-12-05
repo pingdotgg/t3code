@@ -14,7 +14,12 @@ import {
   type LimitPresentations,
 } from "@t3tools/shared/usageLimits";
 import { expect, it } from "vite-plus/test";
-import { collectUsageAccountRows, usageRowLimits, formatUsageNumber } from "./rows.ts";
+import {
+  collectUsageAccountRows,
+  usageRowLimits,
+  usageRowStatus,
+  formatUsageNumber,
+} from "./rows.ts";
 
 const source: UsageLimitSourceSnapshot = {
   id: UsageLimitSourceId.make("hub"),
@@ -242,3 +247,70 @@ it.each([true, false])(
     ).toEqual([]);
   },
 );
+
+it("keeps same-email Codex workspaces paired with their own limits, plan label and error state", () => {
+  const snapshot: UsageLimitSourceSnapshot = {
+    ...source,
+    accounts: [
+      {
+        ...source.accounts[0]!,
+        id: "personal.json",
+        workspaceId: "ws-personal",
+        plan: "ChatGPT Plus",
+        usageLimits: {
+          ...source.accounts[0]!.usageLimits,
+          windows: [{ id: "weekly", label: "Weekly", kind: "weekly", usedPercent: 10 }],
+        },
+      },
+      {
+        ...source.accounts[0]!,
+        id: "team.json",
+        workspaceId: "ws-team",
+        plan: "ChatGPT Business",
+        usageLimits: {
+          ...source.accounts[0]!.usageLimits,
+          windows: [{ id: "weekly", label: "Weekly", kind: "weekly", usedPercent: 90 }],
+        },
+      },
+    ],
+    hubAccountStates: [
+      {
+        id: "personal.json",
+        driver: "codex",
+        email: "account@example.com",
+        workspaceId: "ws-personal",
+        disabled: false,
+        unavailable: false,
+        priority: 0,
+        windows: [],
+      },
+      {
+        id: "team.json",
+        driver: "codex",
+        email: "account@example.com",
+        workspaceId: "ws-team",
+        disabled: false,
+        unavailable: true,
+        priority: 0,
+        status: "error",
+        errorText: "Team workspace error",
+        windows: [],
+      },
+    ],
+  };
+  const selected = presentations(snapshot);
+  const rows = collectUsageAccountRows(selected);
+  expect(rows).toHaveLength(2);
+  expect(new Set(rows.map((row) => row.key)).size).toBe(2);
+  const personal = rows.find((row) => row.state?.id === "personal.json")!;
+  const team = rows.find((row) => row.state?.id === "team.json")!;
+  expect(personal.account?.workspaceId).toBe("ws-personal");
+  expect(team.account?.workspaceId).toBe("ws-team");
+  expect(usageRowLimits(personal, 0).windows[0]?.usedPercent).toBe(10);
+  expect(usageRowLimits(team, 0).windows[0]?.usedPercent).toBe(90);
+  expect(personal.account?.plan).toBe("ChatGPT Plus");
+  expect(team.account?.plan).toBe("ChatGPT Business");
+  expect(usageRowStatus(personal)).toBeNull();
+  expect(usageRowStatus(team)).toBe("error");
+  expect(rows.map((row) => row.account)).toEqual(collectLimitAccounts(selected));
+});

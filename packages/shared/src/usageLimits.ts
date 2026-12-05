@@ -262,7 +262,7 @@ function accountKeyResolver(reports: Iterable<AccountReport>) {
 
 const hubAccountName = (account: { readonly id: string }) => account.id.replace(/\.json$/i, "");
 
-function limitAccountKeyResolver(presentations: LimitPresentations) {
+export function limitAccountKeyResolver(presentations: LimitPresentations) {
   return accountKeyResolver(
     [...presentations.values()].flatMap((presentation) => [
       ...(presentation.serverConfig?.providers ?? [])
@@ -319,6 +319,7 @@ export interface LimitAccount {
   readonly driver: ServerProvider["driver"];
   readonly displayName: string | null;
   readonly email: string | undefined;
+  readonly workspaceId?: string | undefined;
   readonly plan: string | undefined;
   readonly accentColor: string | undefined;
   readonly environments: ReadonlyArray<{
@@ -440,6 +441,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
         email: provider.auth.email,
+        ...(provider.auth.workspaceId ? { workspaceId: provider.auth.workspaceId } : {}),
         plan: provider.auth.label,
         accentColor: provider.accentColor,
         environments: [{ environmentId, label }],
@@ -483,6 +485,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),
           email: account.email,
+          ...(account.workspaceId ? { workspaceId: account.workspaceId } : {}),
           plan: account.plan,
           accentColor: undefined,
           environments: [],

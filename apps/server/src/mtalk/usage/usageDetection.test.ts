@@ -13,6 +13,9 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Queue from "effect/Queue";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -70,7 +73,7 @@ function challenge(response: NodeHttp.ServerResponse) {
 }
 
 it.live(
-  "fingerprints hubs before sending keys, tries previously accepted keys last across ports, labels and adds only on request",
+  "fingerprints hubs before sending keys, stops at accepted keys, labels and adds only on request",
   () =>
     Effect.gen(function* () {
       const auth: string[][] = [[], []];
@@ -101,11 +104,14 @@ it.live(
       );
       const settings = yield* ServerSettings.ServerSettingsService;
       const detected = yield* api.detect({});
-      expect(auth).toEqual([["Bearer first-key"], ["Bearer second-key"]]);
+      expect(auth[0]).toEqual(["Bearer first-key"]);
+      expect(auth[1]?.at(-1)).toBe("Bearer second-key");
+      expect(auth[1]!.length).toBeLessThanOrEqual(2);
       expect(detected.hubs.map((hub) => hub.label).toSorted()).toEqual(["Claude hub", "Codex hub"]);
       expect(JSON.stringify(detected)).not.toContain("first-key");
       expect(Object.keys((yield* settings.getSettings).usageLimitSources)).toHaveLength(0);
       yield* api.addDetected({ port: hubs[0]!.port });
+      expect(auth[0]).toEqual(["Bearer first-key", "Bearer first-key"]);
       const saved = Object.values((yield* settings.getSettings).usageLimitSources);
       expect(saved).toHaveLength(1);
       expect(saved[0]?.label).toBe("Claude hub");
@@ -152,7 +158,9 @@ it.live("detects both hubs when they share one management key", () =>
       ),
     );
     expect((yield* api.detect({})).hubs).toHaveLength(2);
-    expect(auth).toEqual([["Bearer first-key"], ["Bearer second-key", "Bearer first-key"]]);
+    expect(
+      auth.every((attempts) => attempts.at(-1) === "Bearer first-key" && attempts.length <= 2),
+    ).toBe(true);
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, ServerSettings.layerTest()])),
 );
 
@@ -250,4 +258,35 @@ it.live(
       if (platform === "darwin" || platform === "linux") expect(owners).toEqual([uid]);
       else expect(owners).toBeUndefined();
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("starts both default-port ownership probes before either completes", () =>
+  Effect.gen(function* () {
+    const started = yield* Queue.unbounded<number>();
+    const release = yield* Deferred.make<void>();
+    const hubs = yield* Effect.forEach([0, 1], () =>
+      listener((request, response) => {
+        if (!request.headers.authorization) {
+          challenge(response);
+          return;
+        }
+        response.setHeader("Content-Type", "application/json");
+        response.end('{"files":[]}');
+      }),
+    );
+    const make = yield* fixture((port) =>
+      Queue.offer(started, port).pipe(Effect.andThen(Deferred.await(release)), Effect.as([1000])),
+    );
+    const api = yield* make.pipe(
+      Effect.provideService(
+        UsageHubScanPorts,
+        hubs.map((hub) => hub.port),
+      ),
+    );
+    const scan = yield* api.detect({}).pipe(Effect.forkScoped);
+    const ports = [yield* Queue.take(started), yield* Queue.take(started)];
+    expect(new Set(ports)).toEqual(new Set(hubs.map((hub) => hub.port)));
+    yield* Deferred.succeed(release, undefined);
+    expect((yield* Fiber.join(scan)).hubs).toHaveLength(2);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, ServerSettings.layerTest()])),
 );

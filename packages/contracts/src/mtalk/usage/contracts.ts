@@ -13,6 +13,7 @@ export const UsageHubAccountState = Schema.Struct({
   id: Schema.String,
   driver: Schema.Literals(["claudeAgent", "codex"]),
   email: Schema.optional(Schema.String),
+  workspaceId: Schema.optional(Schema.String),
   plan: Schema.optional(Schema.String),
   disabled: Schema.Boolean,
   priority: Schema.Number,

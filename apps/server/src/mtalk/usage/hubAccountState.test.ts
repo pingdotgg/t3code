@@ -157,3 +157,15 @@ it.effect("malformed optional hub details never fail the existing readings", () 
     expect(result.hubAccountStates[0]?.statusMessage).toBeUndefined();
   }).pipe(Effect.provide(NodeCrypto.layer)),
 );
+
+it("carries the Codex workspace and never emits undated or invalidly dated header windows", () => {
+  const raw = recorded.files[1]!;
+  const workspace = hubAccountState({ ...raw, id_token: { chatgpt_account_id: " ws-team " } }, 0)!;
+  expect(workspace.workspaceId).toBe("ws-team");
+  expect(workspace.windows.length).toBeGreaterThan(0);
+  for (const observed_at of [undefined, "", "not-a-date"]) {
+    const state = hubAccountState({ ...raw, quota: { ...raw.quota, observed_at } }, 0)!;
+    expect(state.observedAt).toBeUndefined();
+    expect(state.windows).toEqual([]);
+  }
+});

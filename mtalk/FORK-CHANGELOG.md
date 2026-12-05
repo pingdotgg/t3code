@@ -180,9 +180,12 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   are tried last on subsequent ports so hubs can share one key. Ownership probes allow 10 seconds
   and distinguish unverifiable or other-user ownership from an absent hub; HTTP probes use the same
   budget, and macOS checks each listener address. Mobile waits for settings before scanning;
-  mutations lock only their own controls.
+  mutations lock only their own controls. Default hub probes run concurrently, with 3-second HTTP
+  budgets and one probe per Add. Both clients show scan progress; scan and write failures are separate.
   Account rows are compact, with a disclosure only for the full error. Hub per-model header readings
-  are not carried or displayed. Ownership notices remain keyed by port across scans and Look actions.
+  are not carried or displayed, and undated headers emit no windows. Ownership notices remain keyed
+  by port across scans and Look actions. Codex workspace ids stay attached to account states and rows,
+  using the same identity resolver and plan/display labels as the pooled view.
 - **Upstream files touched:**
   - Contracts: `packages/contracts/src/providerUsageLimits.ts` (optional sibling account states),
     `settings.ts` (default-off agy setting and scopes), `server.ts` (detection capability),
@@ -195,6 +198,8 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   - Shared merge: `packages/shared/src/usageLimits.ts`, `usageLimitsCopy.ts` (one own-agy reading
     per Mac, suppressing its private provider reading while the switch is on; account-state rows
     suppress empty-source and unread-provider notices even when all readings are disabled or filtered).
+    `usageLimits.ts` also exposes its existing identity resolver and preserves workspace metadata on
+    derived accounts for the detailed rows; merge keys and limit windows are unchanged.
   - Package exports: `packages/client-runtime/package.json`, `packages/shared/package.json`
     (shared URL normalization and hub reading keys).
   - Development state: `.gitignore` keeps `.mtalk/` beside the existing `.t3` exclusion.

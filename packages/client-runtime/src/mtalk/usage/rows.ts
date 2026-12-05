@@ -1,7 +1,8 @@
-import type { UsageHubAccountState } from "@t3tools/contracts";
+import { ProviderDriverKind, type UsageHubAccountState } from "@t3tools/contracts";
 import {
   collectLimitAccounts,
   hubAccountReadingKey,
+  limitAccountKeyResolver,
   type LimitAccount,
 } from "@t3tools/shared/usageLimits";
 
@@ -20,25 +21,24 @@ export interface UsageAccountRow {
 export function collectUsageAccountRows(presentations: Presentations): readonly UsageAccountRow[] {
   const readings = collectLimitAccounts(presentations);
   const rows = new Map<string, UsageAccountRow>();
-  const keyFor = (driver: string, email: string | undefined, fallback: string) =>
-    email?.trim() ? `${driver}:${email.trim().toLowerCase()}` : fallback;
+  const resolveKey = limitAccountKeyResolver(presentations);
+  const readingKey = (account: LimitAccount) =>
+    account.driver === "antigravity"
+      ? account.key
+      : (resolveKey({ ...account, usageLimits: account.limits }) ?? account.key);
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       for (const state of source.hubAccountStates ?? []) {
         const listed = source.accounts.find((account) => account.id === state.id) ?? state;
-        const account = readings.find(
-          (reading) =>
-            reading.driver === state.driver &&
-            (state.email
-              ? reading.email?.toLowerCase() === state.email.toLowerCase()
-              : reading.key === hubAccountReadingKey(environmentId, source, listed) ||
-                reading.key === hubAccountReadingKey(environmentId, source, listed, true)),
-        );
-        const key = keyFor(
-          state.driver,
-          state.email,
-          account?.key ?? hubAccountReadingKey(environmentId, source, listed),
-        );
+        const identity = {
+          ...listed,
+          ...state,
+          driver: ProviderDriverKind.make(state.driver),
+          email: state.email ?? listed.email,
+          workspaceId: state.workspaceId ?? listed.workspaceId,
+        };
+        const key = resolveKey(identity) ?? hubAccountReadingKey(environmentId, source, identity);
+        const account = readings.find((reading) => readingKey(reading) === key);
         const previous = rows.get(key);
         if (previous && previous.checkedAt > source.checkedAt) continue;
         rows.set(key, {
@@ -60,7 +60,7 @@ export function collectUsageAccountRows(presentations: Presentations): readonly 
       account.driver !== "antigravity"
     )
       continue;
-    const key = keyFor(account.driver, account.email, account.key);
+    const key = readingKey(account);
     if (rows.has(key)) continue;
     const mac = account.environments.map((entry) => entry.label).join(", ");
     rows.set(key, {
@@ -90,24 +90,16 @@ export function collectUsageAccountRows(presentations: Presentations): readonly 
   );
 }
 
-const ACCOUNT_HEADER_WINDOWS = new Set([
-  "quota:5h",
-  "quota:7d",
-  "quota:weekly",
-  "quota:primary",
-  "quota:secondary",
-]);
 export function usageRowLimits(row: UsageAccountRow, now: number) {
   if (row.account) return row.account.limits;
   return {
     checkedAt: row.state?.observedAt ?? row.checkedAt,
-    windows: row.state?.disabled
-      ? []
-      : (row.state?.windows ?? []).filter(
-          (window) =>
-            ACCOUNT_HEADER_WINDOWS.has(window.id) &&
-            (!window.resetsAt || Date.parse(window.resetsAt) > now),
-        ),
+    windows:
+      row.state?.disabled || !row.state?.observedAt
+        ? []
+        : (row.state?.windows ?? []).filter(
+            (window) => !window.resetsAt || Date.parse(window.resetsAt) > now,
+          ),
   };
 }
 

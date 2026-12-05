@@ -44,6 +44,7 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
     error: boolean;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [addError, setAddError] = useState<{ port: number; message: string } | null>(null);
   const [manual, setManual] = useState<"cliproxy" | "http" | null>(null);
   const [address, setAddress] = useState("");
@@ -70,8 +71,8 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
       setCompletedScanKey(scanKey);
       if (result._tag === "Success") {
         setFound((previous) => mergeUsageDetection(previous, result.value));
-        setError(null);
-      } else setError(commandError(result));
+        setScanError(null);
+      } else setScanError(commandError(result));
     });
     return () => controller.abort();
   }, [environmentId, supported, canManage, detect, scanKey, commandError, settingsReady]);
@@ -143,6 +144,16 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
       <Text className="text-base font-t3-medium text-foreground">
         <T>Usage sources</T>
       </Text>
+      {scanning ? (
+        <Text accessibilityRole="text" className="text-xs text-foreground-muted">
+          <T>Looking for hubs…</T>
+        </Text>
+      ) : null}
+      {scanError ? (
+        <Text accessibilityRole="alert" className="text-xs text-danger-foreground">
+          {scanError}
+        </Text>
+      ) : null}
       {ownershipNotices.map((notice) => (
         <Text
           key={notice.port}
@@ -190,7 +201,7 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
                     const message = usageCommandError(result, m);
                     setAddError(message ? { port: hub.port, message } : null);
                     if (result._tag === "Success") {
-                      setError(null);
+                      setScanError(null);
                       setPortMessage(null);
                       setFound((previous) => mergeUsageDetection(previous, result.value, hub.port));
                     }
@@ -231,7 +242,7 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
                       ? null
                       : usagePortFeedback(result.value, m),
                   );
-                  setError(null);
+                  setScanError(null);
                   setAddError(null);
                   setFound((previous) => mergeUsageDetection(previous, result.value, parsedPort));
                 } else setPortMessage(usageCommandError(result, m), true);

@@ -74,6 +74,7 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
   const state = row.state;
   const email = row.driver === "antigravity" ? undefined : (state?.email ?? row.account?.email);
   const plan = row.account?.plan ?? state?.plan;
+  const workspaceLabel = row.driver === "codex" ? row.account?.displayName : null;
   const limits = usageRowLimits(row, rowNow);
   const status = usageRowStatus(row);
   const statusLabel =
@@ -110,6 +111,9 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
             )}
           </div>
           <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+            {workspaceLabel && workspaceLabel !== plan && workspaceLabel !== email ? (
+              <span>{workspaceLabel}</span>
+            ) : null}
             {plan ? <span>{plan}</span> : null}
             {state?.creditBalance ? (
               <span>{gt`${{ balance: formatUsageNumber(state.creditBalance, locale) }} credits`}</span>
