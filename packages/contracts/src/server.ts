@@ -672,6 +672,17 @@ const EnvironmentThemeColors = Schema.Record(
   TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
 );
 
+const EnvironmentThemeSyntax = Schema.Record(
+  Schema.String.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/)),
+  Schema.Struct({
+    color: Schema.optionalKey(
+      Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/)),
+    ),
+    font_style: Schema.optionalKey(Schema.Literals(["italic", "normal"])),
+    font_weight: Schema.optionalKey(Schema.Literals([400, 700])),
+  }),
+);
+
 export const THEME_CSS_MAX_LENGTH = 100_000;
 
 const environmentThemeFields = {
@@ -686,6 +697,13 @@ const environmentThemeFields = {
     Schema.Struct({
       light: Schema.optional(EnvironmentThemeColors),
       dark: Schema.optional(EnvironmentThemeColors),
+    }),
+  ),
+  /** Code colors by token type, such as `keyword`, per appearance. */
+  syntax: Schema.optional(
+    Schema.Struct({
+      light: Schema.optionalKey(EnvironmentThemeSyntax),
+      dark: Schema.optionalKey(EnvironmentThemeSyntax),
     }),
   ),
   /** Custom styles for web and desktop clients. */
