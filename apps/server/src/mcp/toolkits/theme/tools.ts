@@ -5,6 +5,7 @@ import {
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { Tool, Toolkit } from "effect/ai";
 import * as EnvironmentTheme from "../../../environmentTheme.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -58,7 +59,8 @@ const ThemeSetTool = Tool.make("t3_theme_set", {
     "Restyle T3 Code itself, only when the user asks. With `theme`, publish it as `themeId` (same id updates it) and switch this server's web app and this machine's desktop app to it, not remote desktop apps. Without `theme`, switch to a built-in or published `themeId`. `appearance` sets light, dark, or system mode. Live full-access or default caller thread only.",
   parameters: Schema.Struct({
     themeId: Schema.optionalKey(EnvironmentThemeId),
-    theme: Schema.optionalKey(EnvironmentThemeFile),
+    // Syntax colors come from exported theme files; offering them here costs every agent context.
+    theme: Schema.optionalKey(EnvironmentThemeFile.mapFields(Struct.omit(["syntax"]))),
     appearance: Schema.optionalKey(Appearance),
   }),
   success: Schema.Struct({
