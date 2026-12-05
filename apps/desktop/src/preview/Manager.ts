@@ -132,9 +132,6 @@ export interface PreviewTabState {
 
 type LoginCredentials = { readonly username: string; readonly password: string };
 
-// A new tab's first page can ask before the renderer reports the tab shown.
-const LOGIN_SHOWN_GRACE_MS = 2_000;
-
 /** Mirrors the server browser's sign-in prompt for the same challenge. */
 const authChallengeMessage = (
   details: Electron.AuthenticationResponseDetails,
@@ -1031,6 +1028,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       ] as const;
     });
     if (Option.isSome(next)) yield* emitIfCurrent(tabId, next.value);
+    // Agents and streamed viewers see the sign-in through the server's dialog.
+    const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
+    if (serverTab) browserHost.authChallenge(serverTab, challenge ?? null);
   });
 
   /** Answers the tab's pending sign-in; a stale `challengeId` is ignored. */
@@ -1052,20 +1052,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       login.answer(credentials);
       return setAuthChallenge(tabId, undefined);
     });
-
-  /** Only this window's card can answer, so agents and streamed viewers get the 401 page. */
-  const cancelLoginUnlessShown = (
-    tabId: string,
-    serverTab: NonNullable<PreviewTabState["serverTab"]>,
-    challengeId: string,
-  ) =>
-    Effect.sleep(LOGIN_SHOWN_GRACE_MS).pipe(
-      Effect.andThen(
-        Effect.suspend(() =>
-          browserHost.isShown(serverTab) ? Effect.void : settleLogin(tabId, null, { challengeId }),
-        ),
-      ),
-    );
 
   const respondToAuth = (
     tabId: string,
@@ -1453,15 +1439,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         message: authChallengeMessage(details, authInfo),
       };
       pendingLogins.set(tabId, { id: challenge.id, webContentsId: wc.id, answer });
-      runFork(
-        Effect.gen(function* () {
-          yield* setAuthChallenge(tabId, challenge);
-          const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
-          if (serverTab && !browserHost.isShown(serverTab)) {
-            yield* cancelLoginUnlessShown(tabId, serverTab, challenge.id);
-          }
-        }),
-      );
+      runFork(setAuthChallenge(tabId, challenge));
     };
     const audioStateChanged = (
       event: Electron.Event<Electron.WebContentsAudioStateChangedEventParams>,
@@ -2034,6 +2012,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const closedTab = tab.value;
     if (closedTab.serverTab) {
       browserHost.setShown(closedTab.serverTab, undefined);
+      browserHost.authChallenge(closedTab.serverTab, null);
       browserHost.setCaptureDrawn(closedTab.serverTab, undefined);
     }
     if (closedTab.webContentsId != null) {
@@ -2868,8 +2847,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
     if (!serverTab) return;
     browserHost.setShown(serverTab, shown);
-    const login = pendingLogins.get(tabId);
-    if (!shown && login) runFork(cancelLoginUnlessShown(tabId, serverTab, login.id));
     yield* assertTabAudioMuted(tabId).pipe(Effect.ignore);
   });
 
@@ -3952,6 +3929,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (tab) yield* update(tab.tabId, { viewerSize: viewer.size });
     },
   );
+  const answerServerAuth = Effect.fn("PreviewManager.answerServerAuth")(function* (response: {
+    readonly key: { readonly threadId: string; readonly tabId: string };
+    readonly challengeId: string;
+    readonly credentials: LoginCredentials | null;
+  }) {
+    const tab = [...(yield* SynchronizedRef.get(tabsRef)).values()].find(
+      (candidate) =>
+        candidate.serverTab?.threadId === response.key.threadId &&
+        candidate.serverTab.tabId === response.key.tabId,
+    );
+    if (tab) yield* respondToAuth(tab.tabId, response.challengeId, response.credentials);
+  });
   let browserHostStarted = false;
   // Subscribes before the attach that follows, so no event falls between the two.
   const listenToBrowserHost = Effect.suspend(() => {
@@ -3963,6 +3952,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         browserHost.pointers.pipe(Stream.runForEach(emitAgentPointer), listen),
         browserHost.painting.pipe(Stream.runForEach(updateServerTabCapturing), listen),
         browserHost.viewerSizes.pipe(Stream.runForEach(updateServerTabViewerSize), listen),
+        browserHost.authResponses.pipe(Stream.runForEach(answerServerAuth), listen),
       ],
       { discard: true },
     );
