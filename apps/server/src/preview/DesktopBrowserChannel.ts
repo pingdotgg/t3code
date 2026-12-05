@@ -62,6 +62,12 @@ export class DesktopBrowserChannel extends Context.Service<
     ) => Effect.Effect<void>;
     /** Never fails. A failed write means a broken channel; the next backend starts with no turns. */
     readonly turn: (threadId: string, active: boolean) => Effect.Effect<void>;
+    /** Never fails. Tells the desktop when a mutating agent operation starts or settles on a tab. */
+    readonly operating: (
+      key: DesktopTabKey,
+      operationId: string,
+      active: boolean,
+    ) => Effect.Effect<void>;
   }
 >()("t3/preview/DesktopBrowserChannel") {}
 
@@ -93,6 +99,9 @@ const make = Effect.gen(function* () {
         return Effect.die("No desktop app is attached to this server.");
       }),
       turn: Effect.fn("DesktopBrowserChannel.turn")(function () {
+        return Effect.void;
+      }),
+      operating: Effect.fn("DesktopBrowserChannel.operating")(function () {
         return Effect.void;
       }),
       pointer: Effect.fn("DesktopBrowserChannel.pointer")(function () {
@@ -287,6 +296,9 @@ const make = Effect.gen(function* () {
     endpoint,
     turn: Effect.fn("DesktopBrowserChannel.turn")(function (threadId, active) {
       return command({ type: "turn", threadId, active });
+    }),
+    operating: Effect.fn("DesktopBrowserChannel.operating")(function (key, operationId, active) {
+      return command({ type: "operating", ...key, operationId, active });
     }),
     pointer: Effect.fn("DesktopBrowserChannel.pointer")(function (key, pointer) {
       return command({ type: "pointer", ...key, ...pointer });
