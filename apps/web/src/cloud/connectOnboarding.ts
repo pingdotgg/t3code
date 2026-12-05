@@ -14,8 +14,8 @@ export const EMPTY_CONNECT_ONBOARDING_OPT_OUT_STATE: ConnectOnboardingOptOutStat
   optOutAccounts: [],
 };
 
-// ManagedRelayAuthProvider observes Clerk sign-ins synchronously at startup and posts fresh
-// account requests here so ConnectOnboardingDialog stays deferred until a user signs in.
+// ManagedRelayAuthProvider observes Clerk from startup and posts fresh sign-ins here, so
+// ConnectOnboardingDialog can stay unloaded until a user signs in.
 export const useConnectOnboardingTriggerStore = create<{
   requestedAccount: string | null;
   requestOnboarding: (accountId: string) => void;

@@ -78,6 +78,7 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
   useEffect(() => managedRelayAccountService.attach(clerk), [clerk]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forwards fresh Clerk sign-ins to the deferred onboarding dialog without mounting it eagerly
   useEffect(() => {
+    // A signed-in snapshot without userId is incomplete; recording signed-out would fake a fresh sign-in.
     if (!isLoaded || (isSignedIn && !userId)) return;
     const nextAccount = isSignedIn && userId ? userId : null;
     const previous = observedAccountRef.current;
