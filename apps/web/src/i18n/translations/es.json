@@ -22511,5 +22511,15 @@
   "b693502ec1a40dde": "Inicia sesión con OAuth. Inicia sesión una vez y todos los agentes podrán usarlo.",
   "42c76af5160f47ba": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
   "eda816c2b93ad4bc": "Usa los encabezados definidos aquí. Todos los agentes lo reciben.",
-  "881e38e7ede78c94": "No necesita iniciar sesión. Todos los agentes lo reciben."
+  "881e38e7ede78c94": "No necesita iniciar sesión. Todos los agentes lo reciben.",
+  "29dd981bf838aad1": "Solo si el cliente tiene uno",
+  "89fe223027c57b3e": "Cliente OAuth",
+  "d95c0ec500affcbd": "Ocultar",
+  "a254a688025b295e": "Usar un cliente que registraste",
+  "6985b620fc99422c": "Para servidores, como los de Google, que solo aceptan un cliente registrado con ellos. Déjalo vacío y T3 Code registrará uno donde el servidor lo permita.",
+  "43c1f0f9ff920a00": "ID de cliente",
+  "c684ff9c409fc8c0": "Secreto de cliente",
+  "2645be659a9140fb": "Emisor, si no es el del servidor",
+  "7cdd2d273988c65d": "Endpoint de token, si no está en la dirección del emisor",
+  "7c9b0b2119661b39": "Escribe el ID de cliente que registraste."
 }

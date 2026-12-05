@@ -112,6 +112,7 @@ function McpServerForm({
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [showOAuth, setShowOAuth] = useState(() => draft.oauth.clientId.length > 0);
   const taken = new Set([...names].filter((name) => mode.kind !== "edit" || name !== mode.name));
   const problem = attempted ? draftProblem(draft, taken) : undefined;
 
@@ -277,6 +278,97 @@ function McpServerForm({
               </T>
             </p>
           </div>
+          {http ? (
+            <div className="grid gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <Label render={<span />}>
+                  <T>OAuth client</T>
+                </Label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  aria-expanded={showOAuth}
+                  onClick={() => setShowOAuth((shown) => !shown)}
+                >
+                  {showOAuth ? <T>Hide</T> : <T>Use a client you registered</T>}
+                </Button>
+              </div>
+              {showOAuth ? (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      For servers, such as Google's, that only accept a client you registered with
+                      them. Leave it empty and T3 Code registers one itself where the server allows
+                      it.
+                    </T>
+                  </p>
+                  <Field
+                    label={<T>Client ID</T>}
+                    problem={problem?.field === "clientId" ? problem : undefined}
+                  >
+                    <Input
+                      value={draft.oauth.clientId}
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-invalid={problem?.field === "clientId"}
+                      onChange={(event) =>
+                        update({ oauth: { ...draft.oauth, clientId: event.target.value } })
+                      }
+                    />
+                  </Field>
+                  <Field label={<T>Client secret</T>}>
+                    <Input
+                      type="password"
+                      value={draft.oauth.clientSecret}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={
+                        draft.oauth.secretSaved
+                          ? gt`Saved. Type to replace it.`
+                          : gt`Only if the client has one`
+                      }
+                      onChange={(event) =>
+                        update({ oauth: { ...draft.oauth, clientSecret: event.target.value } })
+                      }
+                    />
+                  </Field>
+                  <Field
+                    label={<T>Issuer, if not the server's own</T>}
+                    problem={problem?.field === "issuer" ? problem : undefined}
+                  >
+                    <Input
+                      value={draft.oauth.issuer}
+                      inputMode="url"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="https://"
+                      aria-invalid={problem?.field === "issuer"}
+                      onChange={(event) =>
+                        update({ oauth: { ...draft.oauth, issuer: event.target.value } })
+                      }
+                    />
+                  </Field>
+                  <Field
+                    label={<T>Token endpoint, if not on the issuer's address</T>}
+                    problem={problem?.field === "tokenEndpoint" ? problem : undefined}
+                  >
+                    <Input
+                      value={draft.oauth.tokenEndpoint}
+                      inputMode="url"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="https://"
+                      aria-invalid={problem?.field === "tokenEndpoint"}
+                      onChange={(event) =>
+                        update({ oauth: { ...draft.oauth, tokenEndpoint: event.target.value } })
+                      }
+                    />
+                  </Field>
+                </>
+              ) : null}
+            </div>
+          ) : null}
           {mode.kind === "import" && mode.server.dropped.length > 0 ? (
             <p className="text-xs text-muted-foreground">
               {gt`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
@@ -336,6 +428,11 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
         ) : (
           <T>Enter an http:// or https:// URL.</T>
         );
+      case "clientId":
+        return <T>Enter the client ID you registered.</T>;
+      case "issuer":
+      case "tokenEndpoint":
+        return <T>Enter an http:// or https:// URL.</T>;
       case "variable":
         return problem.reason === "name" ? (
           <T>Give it a name without spaces.</T>

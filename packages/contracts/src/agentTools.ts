@@ -7,7 +7,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { ProviderInstanceId } from "./providerInstance.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 /**
  * MCP servers and skill switches that T3 applies to every provider session.
@@ -233,6 +233,8 @@ export class AgentToolsListError extends Schema.TaggedError<AgentToolsListError>
 export const AgentMcpServerSource = Schema.Struct({
   /** The agent, as the user knows it: "Claude", "Codex", "Grok Build". */
   agent: Schema.String,
+  /** The provider driver that runs that agent, for its icon. */
+  driver: ProviderDriverKind,
   /** The config file, with the home folder written as `~`. */
   file: Schema.String,
   /** The folder of the one project the agent loads it in. */
@@ -258,6 +260,8 @@ export const AgentMcpServer = Schema.Struct({
   /** Settings T3 keeps no place for, such as a working folder or timeouts. */
   dropped: Schema.Array(Schema.String),
   sources: Schema.Array(AgentMcpServerSource),
+  /** Its icon as a small data URL: the one it advertises, else its site's favicon. */
+  icon: Schema.optionalKey(Schema.String),
 });
 export type AgentMcpServer = typeof AgentMcpServer.Type;
 

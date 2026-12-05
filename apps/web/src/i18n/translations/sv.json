@@ -22364,5 +22364,15 @@
   "b693502ec1a40dde": "Loggar in med OAuth. Logga in en gång så kan alla agenter använda den.",
   "42c76af5160f47ba": "Kunde inte nå den för att kontrollera inloggning.",
   "eda816c2b93ad4bc": "Använder rubrikerna som anges här. Alla agenter får den.",
-  "881e38e7ede78c94": "Behöver ingen inloggning. Alla agenter får den."
+  "881e38e7ede78c94": "Behöver ingen inloggning. Alla agenter får den.",
+  "29dd981bf838aad1": "Bara om klienten har en",
+  "89fe223027c57b3e": "OAuth-klient",
+  "d95c0ec500affcbd": "Dölj",
+  "a254a688025b295e": "Använd en klient du registrerat",
+  "6985b620fc99422c": "För servrar, som Googles, som bara tar emot en klient som registrerats hos dem. Lämna tomt så registrerar T3 Code en själv där servern tillåter det.",
+  "43c1f0f9ff920a00": "Klient-ID",
+  "c684ff9c409fc8c0": "Klienthemlighet",
+  "2645be659a9140fb": "Utfärdare, om det inte är serverns egen",
+  "7cdd2d273988c65d": "Tokenslutpunkt, om den inte finns på utfärdarens adress",
+  "7c9b0b2119661b39": "Ange klient-ID:t du registrerade."
 }

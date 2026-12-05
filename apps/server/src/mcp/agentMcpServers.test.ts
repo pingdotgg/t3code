@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { ProviderDriverKind } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -108,11 +109,29 @@ it.effect("lists a server several agents share once, with each file", () =>
           name: "notes",
           unsupported: undefined,
           sources: [
-            { agent: "Claude", file: "~/.claude.json" },
-            { agent: "Grok Build", file: "~/.cursor/mcp.json" },
+            {
+              agent: "Claude",
+              driver: ProviderDriverKind.make("claudeAgent"),
+              file: "~/.claude.json",
+            },
+            {
+              agent: "Grok Build",
+              driver: ProviderDriverKind.make("cursor"),
+              file: "~/.cursor/mcp.json",
+            },
           ],
         },
-        { name: "old", unsupported: "sse", sources: [{ agent: "Claude", file: "~/.claude.json" }] },
+        {
+          name: "old",
+          unsupported: "sse",
+          sources: [
+            {
+              agent: "Claude",
+              driver: ProviderDriverKind.make("claudeAgent"),
+              file: "~/.claude.json",
+            },
+          ],
+        },
       ],
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

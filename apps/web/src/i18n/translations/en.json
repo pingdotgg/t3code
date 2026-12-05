@@ -22219,5 +22219,15 @@
   "b693502ec1a40dde": "Signs in with OAuth. Sign in once and every agent can use it.",
   "42c76af5160f47ba": "Couldn't reach it to check for a sign-in.",
   "eda816c2b93ad4bc": "Uses the headers set here. Every agent gets it.",
-  "881e38e7ede78c94": "Needs no sign-in. Every agent gets it."
+  "881e38e7ede78c94": "Needs no sign-in. Every agent gets it.",
+  "29dd981bf838aad1": "Only if the client has one",
+  "89fe223027c57b3e": "OAuth client",
+  "d95c0ec500affcbd": "Hide",
+  "a254a688025b295e": "Use a client you registered",
+  "6985b620fc99422c": "For servers, such as Google's, that only accept a client you registered with them. Leave it empty and T3 Code registers one itself where the server allows it.",
+  "43c1f0f9ff920a00": "Client ID",
+  "c684ff9c409fc8c0": "Client secret",
+  "2645be659a9140fb": "Issuer, if not the server's own",
+  "7cdd2d273988c65d": "Token endpoint, if not on the issuer's address",
+  "7c9b0b2119661b39": "Enter the client ID you registered."
 }

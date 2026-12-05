@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
+import * as McpServerIcons from "../mcp/McpServerIcons.ts";
 import { gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -71,6 +72,7 @@ const make = Effect.gen(function* () {
 
   const gateway = yield* Effect.serviceOption(McpGateway.McpGateway);
   const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
+  const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
 
   const fail = (server: string, detail: string) => new ProviderMcpSignInError({ server, detail });
 
@@ -359,6 +361,10 @@ const make = Effect.gen(function* () {
       (server) =>
         Effect.gen(function* () {
           const unavailable = unavailableReason(enabled, switchedOn, server);
+          const icon =
+            Option.isSome(icons) && server.transport.type === "http"
+              ? yield* icons.value.iconFor(server.transport.url)
+              : undefined;
           // A grant T3 holds is a sign-in, through any outage, and it must stay possible to sign
           // out of. Only without one is the server asked: a status check may refresh a held
           // grant, and a timeout cutting that short could lose a rotated token.
@@ -380,6 +386,7 @@ const make = Effect.gen(function* () {
           return {
             name: server.name,
             summary: mcpServerTransportSummary(server.transport),
+            ...(icon === undefined ? {} : { icon }),
             ...(unavailable === undefined ? {} : { unavailable }),
             signIn:
               signIn === "signedIn"

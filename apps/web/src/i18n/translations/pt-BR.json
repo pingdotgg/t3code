@@ -22527,5 +22527,15 @@
   "b693502ec1a40dde": "Faz login com OAuth. Faça login uma vez e todo agente poderá usá-lo.",
   "42c76af5160f47ba": "Não foi possível acessá-lo para verificar se pede login.",
   "eda816c2b93ad4bc": "Usa os cabeçalhos definidos aqui. Todo agente o recebe.",
-  "881e38e7ede78c94": "Não precisa de login. Todo agente o recebe."
+  "881e38e7ede78c94": "Não precisa de login. Todo agente o recebe.",
+  "29dd981bf838aad1": "Só se o cliente tiver um",
+  "89fe223027c57b3e": "Cliente OAuth",
+  "d95c0ec500affcbd": "Ocultar",
+  "a254a688025b295e": "Usar um cliente que você registrou",
+  "6985b620fc99422c": "Para servidores, como os do Google, que só aceitam um cliente registrado com eles. Deixe vazio e o T3 Code registra um sozinho onde o servidor permitir.",
+  "43c1f0f9ff920a00": "ID do cliente",
+  "c684ff9c409fc8c0": "Segredo do cliente",
+  "2645be659a9140fb": "Emissor, se não for o do servidor",
+  "7cdd2d273988c65d": "Endpoint de token, se não estiver no endereço do emissor",
+  "7c9b0b2119661b39": "Digite o ID do cliente que você registrou."
 }

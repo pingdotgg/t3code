@@ -2,6 +2,7 @@ import {
   mcpServerTransportSummary,
   suggestMcpServerName,
   type AgentMcpServer,
+  type AgentMcpServerSource,
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
@@ -9,7 +10,7 @@ import {
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
-import { EllipsisIcon, PlusIcon } from "lucide-react";
+import { EllipsisIcon, GlobeIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
@@ -17,6 +18,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useMcpSignInDialog } from "../chat/McpSignInDialog";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -349,7 +351,13 @@ function McpGatewayServerRow({
   return (
     <>
       <SettingsRow
-        title={server.name}
+        title={
+          <McpServerTitle
+            name={server.name}
+            icon={server.icon}
+            command={config?.transport.type === "stdio"}
+          />
+        }
         description={server.summary}
         status={<McpGatewayServerStatus server={server} config={config} />}
         control={control}
@@ -513,16 +521,25 @@ function AgentMcpServerRows({
     return (
       <SettingsRow
         key={`${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`}
-        title={server.name}
+        title={
+          <McpServerTitle
+            name={server.name}
+            icon={server.icon}
+            command={server.transport?.type === "stdio"}
+          />
+        }
         description={
           server.transport === undefined ? undefined : mcpServerTransportSummary(server.transport)
         }
         status={
-          added
-            ? gt`Already in T3 Code. From ${{ agents: sources }}.`
-            : server.unsupported === "sse"
-              ? gt`Uses SSE, which T3 Code doesn't support. From ${{ agents: sources }}.`
-              : gt`From ${{ agents: sources }}.`
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <AgentIcons sources={server.sources} />
+            {added
+              ? gt`Already in T3 Code. From ${{ agents: sources }}.`
+              : server.unsupported === "sse"
+                ? gt`Uses SSE, which T3 Code doesn't support. From ${{ agents: sources }}.`
+                : gt`From ${{ agents: sources }}.`}
+          </span>
         }
         control={
           added || server.transport === undefined ? null : (
@@ -540,4 +557,46 @@ function AgentMcpServerRows({
       />
     );
   });
+}
+
+/** A server's name with its icon: the one it advertises or its site's, else what kind it is. */
+function McpServerTitle({
+  name,
+  icon,
+  command,
+}: {
+  readonly name: string;
+  readonly icon: string | undefined;
+  readonly command: boolean;
+}) {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      {icon !== undefined ? (
+        <img src={icon} alt="" className="size-4 shrink-0 rounded-sm" />
+      ) : command ? (
+        <TerminalIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      ) : (
+        <GlobeIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      )}
+      <span className="min-w-0 truncate">{name}</span>
+    </span>
+  );
+}
+
+/** The agents whose configs name a server, once each; their names follow in the text. */
+function AgentIcons({ sources }: { readonly sources: ReadonlyArray<AgentMcpServerSource> }) {
+  const agents = [...new Map(sources.map((source) => [source.driver, source])).values()];
+  return (
+    <span aria-hidden className="inline-flex items-center gap-1">
+      {agents.map((source) => (
+        <ProviderInstanceIcon
+          key={source.driver}
+          driverKind={source.driver}
+          displayName={source.agent}
+          badgeContent="none"
+          iconClassName="size-3.5"
+        />
+      ))}
+    </span>
+  );
 }

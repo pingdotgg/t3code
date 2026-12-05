@@ -3,6 +3,7 @@
  * to add them to T3's list. Read-only: T3 never writes a provider's config.
  */
 import {
+  ProviderDriverKind,
   type AgentMcpServer,
   type AgentMcpServerSource,
   McpServerTransport,
@@ -15,6 +16,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { parse as parseJsonc } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
+
+import * as McpServerIcons from "./McpServerIcons.ts";
 
 /** One server as one config file states it. */
 export interface FoundMcpServer {
@@ -180,6 +183,7 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
 
 interface ConfigFile {
   readonly agent: string;
+  readonly driver: ProviderDriverKind;
   readonly path: string;
   readonly parse: (text: string) => ReadonlyArray<FoundMcpServer>;
 }
@@ -195,30 +199,40 @@ const configFiles = Effect.gen(function* () {
   return [
     {
       agent: "Claude",
+      driver: ProviderDriverKind.make("claudeAgent"),
       path: path.join(dir("CLAUDE_CONFIG_DIR", ""), ".claude.json"),
       parse: parseClaudeJson,
     },
     {
       agent: "Codex",
+      driver: ProviderDriverKind.make("codex"),
       path: path.join(dir("CODEX_HOME", ".codex"), "config.toml"),
       parse: parseCodexToml,
     },
     {
       agent: "Grok Build",
+      driver: ProviderDriverKind.make("cursor"),
       path: path.join(dir("CURSOR_CONFIG_DIR", ".cursor"), "mcp.json"),
       parse: parseMcpServersJson,
     },
     {
       agent: "Kiro",
+      driver: ProviderDriverKind.make("kiro"),
       path: path.join(home, ".kiro", "settings", "mcp.json"),
       parse: parseMcpServersJson,
     },
     {
       agent: "Antigravity",
+      driver: ProviderDriverKind.make("antigravity"),
       path: path.join(home, ".gemini", "antigravity", "mcp_config.json"),
       parse: parseMcpServersJson,
     },
-    { agent: "fx", path: path.join(dir("FX_HOME", ".fx"), "mcp.json"), parse: parseMcpServersJson },
+    {
+      agent: "fx",
+      driver: ProviderDriverKind.make("fx"),
+      path: path.join(dir("FX_HOME", ".fx"), "mcp.json"),
+      parse: parseMcpServersJson,
+    },
   ] satisfies ReadonlyArray<ConfigFile>;
 });
 
@@ -262,6 +276,7 @@ export const listAgentMcpServers = Effect.fn("AgentMcpServers.list")(function* (
     for (const { project, disabled, ...server } of servers) {
       const source: AgentMcpServerSource = {
         agent: config.agent,
+        driver: config.driver,
         file: tilde(config.path),
         ...(project === undefined ? {} : { project: tilde(project) }),
         ...(disabled ? { disabled } : {}),
@@ -276,5 +291,19 @@ export const listAgentMcpServers = Effect.fn("AgentMcpServers.list")(function* (
       }
     }
   }
-  return { servers: [...merged.values()].map(({ server }) => server) };
+  const servers = [...merged.values()].map(({ server }) => server);
+  const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
+  if (Option.isNone(icons)) return { servers };
+  return {
+    servers: yield* Effect.forEach(
+      servers,
+      (server) =>
+        server.transport?.type !== "http"
+          ? Effect.succeed(server)
+          : icons.value
+              .iconFor(server.transport.url)
+              .pipe(Effect.map((icon) => (icon === undefined ? server : { ...server, icon }))),
+      { concurrency: 4 },
+    ),
+  };
 });

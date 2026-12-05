@@ -42,6 +42,26 @@ describe("MCP server form", () => {
     });
   });
 
+  it("saves a registered OAuth client, keeping its saved secret", () => {
+    const withClient: McpServerConfig = {
+      enabled: true,
+      transport: {
+        type: "http",
+        url: "https://gmailmcp.googleapis.com/mcp/v1",
+        headers: [],
+        oauth: {
+          clientId: "1234.apps.googleusercontent.com",
+          clientSecret: { value: "", sensitive: true, valueRedacted: true },
+        },
+      },
+    };
+    expect(configOf(draftOf("gmail", withClient.transport), withClient)).toEqual(withClient);
+    const cleared = draftOf("gmail", withClient.transport);
+    expect(
+      configOf({ ...cleared, oauth: { ...cleared.oauth, clientId: "" } }).transport,
+    ).not.toHaveProperty("oauth");
+  });
+
   it("asks for a value an import left behind", () => {
     const draft = draftOf("tracker", {
       type: "http",

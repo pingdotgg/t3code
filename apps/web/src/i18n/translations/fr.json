@@ -22622,5 +22622,15 @@
   "b693502ec1a40dde": "Se connecte avec OAuth. Connectez-vous une fois et chaque agent pourra l’utiliser.",
   "42c76af5160f47ba": "Impossible de le joindre pour vérifier s’il demande une connexion.",
   "eda816c2b93ad4bc": "Utilise les en-têtes définis ici. Chaque agent le reçoit.",
-  "881e38e7ede78c94": "Aucune connexion requise. Chaque agent le reçoit."
+  "881e38e7ede78c94": "Aucune connexion requise. Chaque agent le reçoit.",
+  "29dd981bf838aad1": "Seulement si le client en a un",
+  "89fe223027c57b3e": "Client OAuth",
+  "d95c0ec500affcbd": "Masquer",
+  "a254a688025b295e": "Utiliser un client que vous avez enregistré",
+  "6985b620fc99422c": "Pour les serveurs, comme ceux de Google, qui n’acceptent qu’un client enregistré chez eux. Laissez vide et T3 Code en enregistre un lui-même là où le serveur le permet.",
+  "43c1f0f9ff920a00": "ID client",
+  "c684ff9c409fc8c0": "Secret client",
+  "2645be659a9140fb": "Émetteur, s’il n’est pas celui du serveur",
+  "7cdd2d273988c65d": "Point de terminaison des jetons, s’il n’est pas à l’adresse de l’émetteur",
+  "7c9b0b2119661b39": "Saisissez l’ID client que vous avez enregistré."
 }
