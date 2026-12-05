@@ -164,6 +164,10 @@ function markdownThreadFindText(
       const resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
       if (candidate && resolved) {
         const label = labelText(node);
+        if (node.tagName === "code") {
+          text += label.trim();
+          return;
+        }
         if (node.tagName === "a" && !isMarkdownFileLinkLabel(label, candidate)) text += `${label} `;
         text += fileLinkLabel(resolved.position, parentSuffixes);
         return;

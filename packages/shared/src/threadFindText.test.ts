@@ -35,9 +35,12 @@ const assistantSegments = (text: string, cwd?: string) =>
 it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),
-  ).toEqual(["important description actual.ts. inline-example.ts · L42"]);
+  ).toEqual(["important description actual.ts. /tmp/inline-example.ts:42"]);
   expect(assistantSegments("See <code>./src/index.ts:42</code>.", "/work")).toEqual([
-    "See index.ts · L42.",
+    "See ./src/index.ts:42.",
+  ]);
+  expect(assistantSegments("For example `avatars/u1.webp`.", "/work")).toEqual([
+    "For example avatars/u1.webp.",
   ]);
   expect(
     assistantSegments(
@@ -109,7 +112,7 @@ it.each([
     source: "assistant",
     cwd: "/workspace/repo",
     text: "[Read notes](src/notes.ts:42-64) and `test/notes.ts:42-64`",
-    expected: ["Read notes notes.ts · repo/src · L42–64 and notes.ts · repo/test · L42–64"],
+    expected: ["Read notes notes.ts · repo/src · L42–64 and test/notes.ts:42-64"],
   },
   {
     source: "assistant",
