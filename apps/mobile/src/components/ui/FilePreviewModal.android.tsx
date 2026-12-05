@@ -60,7 +60,7 @@ function PdfDocumentPreview(props: {
               ? [
                   {
                     accessibilityLabel: addToChat.title,
-                    icon: "plus.bubble",
+                    icon: "plus.bubble" as const,
                     disabled: addToChat.disabled,
                     onPress: addToChat.run,
                   },
@@ -70,7 +70,7 @@ function PdfDocumentPreview(props: {
               ? [
                   {
                     accessibilityLabel: gt`Save or share`,
-                    icon: "square.and.arrow.up",
+                    icon: "square.and.arrow.up" as const,
                     disabled: save.disabled,
                     loading: media.sharing,
                     onPress: () => void save.run(),
