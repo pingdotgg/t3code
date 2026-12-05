@@ -73,6 +73,10 @@ export const GuestModel = Schema.Struct({
   rejected: Schema.Boolean,
   historyError: Schema.NullOr(Schema.String),
   text: Schema.String,
+  /** Counts edits to `text`, so a send keeps text retyped while it was in flight, even the same. */
+  textEdits: Schema.Number,
+  /** `textEdits` when the send in flight started. */
+  sentTextEdits: Schema.Number,
   files: Schema.Array(StagedFile),
   sendError: Schema.NullOr(Schema.String),
   /** A send is in flight; Enter in the composer sends nothing more until it settles. */
@@ -113,7 +117,7 @@ export const GuestMessage = UiSchema.TaggedEnum({
   ChoseFiles: { files: Schema.Array(StagedFile) },
   PressedRemoveFile: { index: Schema.Number },
   SubmittedMessage: {},
-  SucceededSend: { text: Schema.String, sent: Schema.Number },
+  SucceededSend: { sent: Schema.Number },
   FailedSend: { message: Schema.String },
   ChangedScrollPosition: { atBottom: Schema.Boolean },
   PressedScrollToBottom: {},
@@ -225,7 +229,7 @@ export class SendGuestMessage extends Command.Service<SendGuestMessage>()(
         ({ shareId, text, files }) =>
           api.guestSend({ shareId, text, files }).pipe(
             Effect.match({
-              onSuccess: () => GuestMessage.SucceededSend({ text, sent: files.length }),
+              onSuccess: () => GuestMessage.SucceededSend({ sent: files.length }),
               onFailure: (error) => GuestMessage.FailedSend({ message: error.message }),
             }),
           ),
@@ -284,6 +288,8 @@ export const GuestView = Html.component({
         rejected: false,
         historyError: null,
         text: "",
+        textEdits: 0,
+        sentTextEdits: 0,
         files: [],
         sendError: null,
         sending: false,
@@ -355,7 +361,7 @@ export const GuestView = Html.component({
           : step.run(LoadEarlierTurns.make({ shareId, cursor: page.nextCursor, budget: next }));
       },
       FailedLoadEarlier: ($, { message }) => $.evolve({ historyError: message }),
-      UpdatedText: ($, { value }) => $.evolve({ text: value }),
+      UpdatedText: ($, { value }) => $.evolve({ text: value, textEdits: (edits) => edits + 1 }),
       ChoseFiles: ($, { files }) => {
         if (files.length === 0) return $.model;
         const next = [...$.model.files, ...files];
@@ -374,15 +380,15 @@ export const GuestView = Html.component({
         const shareId = $.model.shareId;
         if (shareId === null || $.model.sending || (text === "" && $.model.files.length === 0))
           return $.model;
-        return $.evolve({ sendError: null, sending: true }).run(
+        return $.evolve({ sendError: null, sending: true, sentTextEdits: $.model.textEdits }).run(
           SendGuestMessage.make({ shareId, text, files: $.model.files }),
         );
       },
       // Keep anything typed or attached while the request was in flight.
-      SucceededSend: ($, { text, sent }) =>
+      SucceededSend: ($, { sent }) =>
         $.evolve({
           sending: false,
-          text: (current) => (current.trim() === text ? "" : current),
+          text: (current) => ($.model.textEdits === $.model.sentTextEdits ? "" : current),
           files: (files) => files.slice(sent),
           scrollRequest: ({ nonce }) => ({ rowId: null, nonce: nonce + 1 }),
         }),

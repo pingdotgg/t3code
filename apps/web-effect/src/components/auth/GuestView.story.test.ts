@@ -35,6 +35,25 @@ it("Enter while a message is sending sends nothing more until it settles", () =>
   assert.strictEqual(sends().length, 1);
 });
 
+it("keeps the same text retyped while the send is pending (#49203)", () => {
+  const shareId = GuestShareId.make("share-1");
+  const s = Story.start(GuestView, { entry: { shareId, credential: null } });
+  s.resolve(
+    ReadGuestEntry,
+    GuestMessage.CompletedReadEntry({ shareId, credential: null, hasSession: true }),
+  );
+  s.send(GuestMessage.UpdatedText({ value: "Same text" }));
+  s.send(GuestMessage.SubmittedMessage()).keepPending(SendGuestMessage);
+  s.send(GuestMessage.UpdatedText({ value: "" }));
+  s.send(GuestMessage.UpdatedText({ value: "Same text" }));
+  s.resolve(SendGuestMessage, GuestMessage.SucceededSend({ sent: 0 }));
+  assert.strictEqual(s.model.text, "Same text");
+
+  s.send(GuestMessage.SubmittedMessage()).keepPending(SendGuestMessage);
+  s.resolve(SendGuestMessage, GuestMessage.SucceededSend({ sent: 0 }));
+  assert.strictEqual(s.model.text, "");
+});
+
 it("the guest's waiting messages are kept for a reload of the tab", () => {
   const shareId = GuestShareId.make("share-1");
   const s = Story.start(GuestView, { entry: { shareId, credential: null } });
