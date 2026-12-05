@@ -128,15 +128,12 @@ function applyCoarsePointerStyles() {
 }
 
 describe("ModelViewer", () => {
-  it("shows stats in the subheader and a dock for shading, grid and camera presets", async () => {
+  it("shows stats in the subheader and a dock that switches shading", async () => {
     using scenes = watchScenes();
     await using screen = await renderModel(binaryStl(), 1000);
     await expect.element(screen.getByText("1 mesh · 1 tris · 10 × 20 × 0 mm")).toBeVisible();
     const dock = screen.getByRole("toolbar", { name: "3D view controls" });
     await expect.element(dock).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Floor grid" }))
-      .toHaveAttribute("aria-pressed", "true");
     await expect.element(screen.getByRole("button", { name: "Fit model to view" })).toBeVisible();
 
     const original = scenes.material;
@@ -161,9 +158,15 @@ describe("ModelViewer", () => {
     expect(scenes.material).toMatchObject({ wireframe: true });
     await shade("Shaded");
     expect(scenes.material).toBe(original);
+  });
 
+  it("toggles the floor grid and applies camera presets from the dock", async () => {
+    using scenes = watchScenes();
+    await using screen = await renderModel(binaryStl(), 1000);
+    const grid = screen.getByRole("button", { name: "Floor grid" });
+    await expect.element(grid).toHaveAttribute("aria-pressed", "true");
     expect(scenes.current.gridVisible).toBe(true);
-    await userEvent.click(screen.getByRole("button", { name: "Floor grid" }));
+    await userEvent.click(grid);
     expect(scenes.current.gridVisible).toBe(false);
 
     await userEvent.click(screen.getByRole("button", { name: "Camera preset" }));
