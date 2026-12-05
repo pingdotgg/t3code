@@ -26,10 +26,7 @@ import { peekRememberedThreadTimeline } from "../components/ChatView.logic";
 import { PaneNotch, PANE_TAB_CLASS } from "../components/PaneNotch";
 import { COMPOSER_PROMPT_PLACEHOLDER } from "../composerPlaceholder";
 import { ChatPaneHeaderControls, chatPaneHeaderClassName } from "../components/chat/ChatPaneHeader";
-import {
-  ComposerSurface,
-  composerMainSurfaceClassName,
-} from "../components/chat/ComposerSurface";
+import { ComposerSurface, composerMainSurfaceClassName } from "../components/chat/ComposerSurface";
 import {
   COMPOSER_PILL_BUTTON_CLASS_NAME,
   ComposerSendPill,
