@@ -193,7 +193,7 @@ function DraftTile(props: {
       <Image
         image={localImageLoader(preview)}
         resizeMode="cover"
-        layout={{ width: TILE, height: TILE }}
+        layout={{ width: TILE, height: TILE, overflow: "hidden" }}
         style={{ cornerRadius: RADIUS }}
       />
       {attachment.kind === "video" ? (
@@ -246,8 +246,8 @@ function QueuedTile(props: {
     <Image
       image={imageLoaderFor(url)}
       resizeMode="cover"
-      layout={{ width: TILE, height: TILE }}
-      style={{ cornerRadius: RADIUS }}
+      layout={{ width: TILE, height: TILE, overflow: "hidden" }}
+      style={{ background: theme.subtle, cornerRadius: RADIUS }}
     />
   );
 }

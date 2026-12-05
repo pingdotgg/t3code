@@ -14,13 +14,16 @@ const MAX_SVG_LOADERS = 100;
 // Enough for a full-width inline embed at 3x without blowing memory.
 const SVG_PIXEL_SIZE = 960;
 
-const layoutBySize = new Map<number, { readonly width: number; readonly height: number }>();
+const layoutBySize = new Map<
+  number,
+  { readonly width: number; readonly height: number; readonly overflow: "hidden" }
+>();
 const styleByRadius = new Map<number, { readonly cornerRadius: number }>();
 
 function imageLayout(size: number) {
   let layout = layoutBySize.get(size);
   if (layout === undefined) {
-    layout = { width: size, height: size };
+    layout = { width: size, height: size, overflow: "hidden" };
     layoutBySize.set(size, layout);
   }
   return layout;

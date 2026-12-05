@@ -404,7 +404,18 @@ index 31757fdd13a07189fb643fe0cad32a6bceb69b75..a11740702f999a79e3359573e3582a09
        source = newValue
        showImage()
      }
-@@ -102,7 +112,7 @@ final class CustomImageView: UIImageView, ShadowContentHost {
+@@ -75,8 +85,10 @@ final class CustomImageView: UIImageView, ShadowContentHost {
+   private var attachedSize: CGSize = .zero
+   private var attachedTraits: UITraitCollection?
+ 
+   init() {
+     super.init(image: nil)
++    contentMode = .scaleAspectFill
++    clipsToBounds = true
+   }
+ 
+   required init?(coder: NSCoder) {
+@@ -102,7 +114,7 @@ final class CustomImageView: UIImageView, ShadowContentHost {
  
    override func layoutSubviews() {
      super.layoutSubviews()
@@ -413,7 +424,7 @@ index 31757fdd13a07189fb643fe0cad32a6bceb69b75..a11740702f999a79e3359573e3582a09
      attachedSize = bounds.size
      do {
        try delegate?.layoutSizeDidChange()
-@@ -114,7 +124,10 @@ final class CustomImageView: UIImageView, ShadowContentHost {
+@@ -114,7 +126,10 @@ final class CustomImageView: UIImageView, ShadowContentHost {
    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
      super.traitCollectionDidChange(previousTraitCollection)
      if traitCollection.displayScale != previousTraitCollection?.displayScale { updateShadowRasterizationScale() }
@@ -1470,7 +1481,7 @@ diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
 index 0893ec187eb029a354988ef627f38031374ca5ef..720857d53ac6b717f64c3adf83297d73dd71eb57 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
-@@ -11,6 +11,8 @@ class HybridImageView
+@@ -11,7 +11,9 @@ class HybridImageView
  private constructor(private val imageView: VisibleImageView, override val nativeState: ViewState) :
    HybridImageViewSpec(), ViewOperations by nativeState {
    private var loader: HybridImageLoaderSpec? = null
@@ -1479,7 +1490,15 @@ index 0893ec187eb029a354988ef627f38031374ca5ef..720857d53ac6b717f64c3adf83297d73
    private var visible = false
    private var needsUpdate = false
    private var clearBeforeLoad = false
-@@ -23,14 +25,23 @@ private constructor(private val imageView: VisibleImageView, override val native
+ 
+@@ -18,19 +20,30 @@ private constructor(private val imageView: VisibleImageView, override val native
+   init {
+     nativeState.bind(this)
++    nativeState.clipsToBounds = true
++    imageView.cropToPadding = true
+     imageView.scaleType = ImageView.ScaleType.CENTER_CROP
+     imageView.onSizeChange = ::requestSizedImage
+     imageView.onVisibility = { next ->
        visible = next
        val current = loader
        if (current != null) {
@@ -1505,7 +1524,7 @@ index 0893ec187eb029a354988ef627f38031374ca5ef..720857d53ac6b717f64c3adf83297d73
    }
  
    override var image: Variant_HybridImageSpec_HybridImageLoaderSpec? = null
-@@ -75,11 +86,15 @@ private constructor(private val imageView: VisibleImageView, override val native
+@@ -75,11 +88,15 @@ private constructor(private val imageView: VisibleImageView, override val native
    }
  
    override fun setTintColor(color: Double?) {
@@ -1521,7 +1540,7 @@ index 0893ec187eb029a354988ef627f38031374ca5ef..720857d53ac6b717f64c3adf83297d73
      if (image == null) imageView.setImageDrawable(null)
      else {
        val drawable = image.makeDrawable()
-@@ -93,24 +108,38 @@ private constructor(private val imageView: VisibleImageView, override val native
+@@ -93,24 +110,38 @@ private constructor(private val imageView: VisibleImageView, override val native
      needsUpdate = false
      val previous = loader
      loader = null
@@ -2630,7 +2649,46 @@ index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..decde0383e7eb5b47e2deec76adfab1f
  
    internal fun setDropShadows(options: Array<DropShadowOptions>) {
      if (options.isEmpty()) {
-@@ -67,16 +70,35 @@ internal class VisibleImageView(context: Context) :
+@@ -48,17 +51,34 @@ internal class VisibleImageView(context: Context) :
+ 
+   override fun draw(canvas: Canvas) {
+     val renderer = shadows
++    val state = tag as? ViewState
+     if (renderer == null || !HybridApplication.supportsShadows) {
++      if (state?.clipsContent == true && !clipToOutline) {
++        val save = canvas.save()
++        if (state.cornerPixels.any { it > 0f }) {
++          val clip = contentClip ?: ContentClip().also { contentClip = it }
++          clip.apply(canvas, width, height, state.cornerPixels)
++        } else {
++          canvas.clipRect(0, 0, width, height)
++        }
++        super.draw(canvas)
++        canvas.restoreToCount(save)
++        return
++      }
+       super.draw(canvas)
+       return
+     }
+-    val state = tag as ViewState
++    requireNotNull(state)
+     requireShadowCanvas(canvas)
+     val recording = renderer.begin(width, height, state.density)
+-    if (state.clipsContent && state.cornerPixels.any { it > 0f }) {
+-      val clip = contentClip ?: ContentClip().also { contentClip = it }
+-      clip.apply(recording, width, height, state.cornerPixels)
++    if (state.clipsContent) {
++      if (state.cornerPixels.any { it > 0f }) {
++        val clip = contentClip ?: ContentClip().also { contentClip = it }
++        clip.apply(recording, width, height, state.cornerPixels)
++      } else {
++        recording.clipRect(0, 0, width, height)
++      }
+     }
+     super.draw(recording)
+     renderer.end(canvas)
+   }
+@@ -67,16 +88,35 @@ internal class VisibleImageView(context: Context) :
    private val visibleRect = Rect()
    private var visible = false
  
@@ -2670,7 +2728,7 @@ index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..decde0383e7eb5b47e2deec76adfab1f
      setVisible(false)
      super.onDetachedFromWindow()
    }
-@@ -102,10 +124,14 @@ internal class VisibleImageView(context: Context) :
+@@ -102,10 +142,14 @@ internal class VisibleImageView(context: Context) :
  
    private fun updateVisibility() {
      val next =

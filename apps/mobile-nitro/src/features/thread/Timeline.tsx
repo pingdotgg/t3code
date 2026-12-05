@@ -379,8 +379,8 @@ function AttachmentImage(props: {
         <Image
           image={imageLoaderFor(url)}
           resizeMode="cover"
-          layout={{ width: props.width, height: props.height }}
-          style={{ cornerRadius: 14 }}
+          layout={{ width: props.width, height: props.height, overflow: "hidden" }}
+          style={{ background: theme.subtle, cornerRadius: 14 }}
         />
       )}
     </Pressable>
