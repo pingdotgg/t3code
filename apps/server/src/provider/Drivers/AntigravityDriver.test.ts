@@ -104,8 +104,17 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly installState?: ProviderInstallState;
     /** The states an install started by `start` passes through, the first one included. */
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
+    /** Whether the user allows usage reads. Absent leaves the driver default. */
+    readonly usageAccess?: Effect.Effect<boolean>;
+    /** Write a Google token so `agy usage` would run if the driver probed. */
+    readonly signedIn?: boolean;
+    /** Version reported by the acquired executable for usage-probe tests. */
+    readonly usageVersion?: string;
+    /** stdout for `agy usage --json`; omitted, the stub rejects the subcommand. */
+    readonly usageStdout?: string;
   } = {},
 ) {
+  const { usageStdout } = options;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
@@ -142,6 +151,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       executablePath,
       [
         "#!/bin/sh",
+        usageStdout === undefined
+          ? `if [ "$1" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
+          : `if [ "$1" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -180,6 +192,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     failResolution: false,
     beforeAcquire: Effect.void,
   };
+  if (options.usageVersion !== undefined) {
+    controls.selected = { ...controls.selected, version: options.usageVersion };
+  }
   const acquisitions: Array<{ binaryPath: string | undefined; path: string | undefined }> = [];
   const releases: Array<string | null> = [];
   const launches: Array<{
@@ -283,10 +298,16 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       provider: options.statusCache(instanceId),
     });
   }
+  if (options.signedIn) {
+    const tokenPath = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+    yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
+    yield* fs.writeFileString(tokenPath, "fixture-token");
+  }
   const instance = yield* AntigravityDriver.create({
     instanceId,
     displayName: "Google test account",
     enabled: options.enabled ?? true,
+    ...(options.usageAccess !== undefined ? { usageAccess: options.usageAccess } : {}),
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
       { name: "PATH", value: instancePath },
@@ -317,7 +338,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     for (const launch of launches) {
       yield* launch.handle.exitCode.pipe(Effect.ignore);
       expect(yield* launch.handle.isRunning).toBe(false);
-      if (launch.cwd) expect(yield* fs.exists(launch.cwd)).toBe(false);
+      // `agy usage` keeps its home so later reads reuse the copied token.
+      if (launch.cwd && launch.args[0] !== "usage")
+        expect(yield* fs.exists(launch.cwd)).toBe(false);
     }
   });
   return {
@@ -976,5 +999,81 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(levelOf(yield* h.instance.snapshot.getSnapshot, "gemini-test-low")).toBe("high");
         yield* h.assertClosed;
       }),
+  );
+
+  const usageLimitsMatching = Effect.fn("usageLimitsMatching")(function* (
+    h: {
+      readonly instance: {
+        readonly snapshot: {
+          readonly getSnapshot: Effect.Effect<ServerProvider>;
+          readonly streamChanges: Stream.Stream<ServerProvider>;
+        };
+      };
+    },
+    matches: (limits: NonNullable<ServerProvider["usageLimits"]>) => boolean = () => true,
+  ) {
+    const published = (snapshot: ServerProvider) =>
+      snapshot.usageLimits !== undefined && matches(snapshot.usageLimits);
+    // Subscribe before reading so a publish between the two is not missed.
+    const pull = yield* Stream.toPull(
+      h.instance.snapshot.streamChanges.pipe(Stream.filter(published)),
+    );
+    const current = yield* h.instance.snapshot.getSnapshot;
+    if (published(current)) return current;
+    const [next] = yield* pull;
+    if (!next) return yield* Effect.die("Antigravity did not publish usage limits.");
+    return next;
+  });
+
+  it.effect.skipIf(windowsHost)("does not run agy usage when usage access is denied", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        usageAccess: Effect.succeed(false),
+        signedIn: true,
+        usageVersion: "1.5.22",
+      });
+      const snapshot = yield* usageLimitsMatching(h);
+      expect(snapshot.usageLimits?.needsUsageAccess).toBe(true);
+      expect(h.launches.filter((launch) => launch.args[0] === "usage")).toEqual([]);
+      yield* h.assertClosed;
+    }),
+  );
+
+  it.effect.skipIf(windowsHost)("stops reading usage as soon as usage access is denied", () =>
+    Effect.gen(function* () {
+      let allowed = true;
+      const h = yield* makeHarness({
+        usageAccess: Effect.sync(() => allowed),
+        signedIn: true,
+        usageVersion: "1.5.22",
+        usageStdout: JSON.stringify({
+          status: "SUCCESS",
+          command: {
+            name: "usage",
+            data: {
+              groups: [
+                {
+                  name: "Gemini Models",
+                  buckets: [{ id: "gemini-weekly", window: "weekly", remaining_fraction: 0.5 }],
+                },
+              ],
+            },
+          },
+        }),
+      });
+      const usageArgs = () =>
+        h.launches.filter((launch) => launch.args[0] === "usage").map((launch) => launch.args);
+      const before = yield* usageLimitsMatching(h);
+      expect(before.usageLimits?.windows.map((window) => window.id)).toEqual(["gemini-weekly"]);
+      expect(usageArgs()).toEqual([["usage", "--json"]]);
+
+      allowed = false;
+      // What the registry runs when the permission changes; the clock stays inside the throttle.
+      yield* h.instance.snapshot.refreshUsage!;
+      const after = yield* usageLimitsMatching(h, (limits) => limits.needsUsageAccess === true);
+      expect(after.usageLimits?.windows).toEqual([]);
+      expect(usageArgs()).toEqual([["usage", "--json"]]);
+      yield* h.assertClosed;
+    }),
   );
 });
