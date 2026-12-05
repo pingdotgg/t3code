@@ -6078,17 +6078,44 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       dirs.reverse();
       return [...dirs.map((entry) => path.join(entry, ".gitattributes")), infoAttributesPath];
     };
-    const formatWorkingTreeFingerprint = (
+    const resolveRepoFilePath = (repoRelativePath: string): string | null => {
+      const fullPath = path.resolve(normalizedCwd, repoRelativePath);
+      const relative = path.relative(normalizedCwd, fullPath);
+      if (
+        relative === "" ||
+        relative === ".." ||
+        relative.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relative)
+      ) {
+        return null;
+      }
+      return fullPath;
+    };
+    const candidateAttributePathsForDirs = (dirs: ReadonlyArray<string>): ReadonlyArray<string> => {
+      if (dirs.length === 1) return candidateAttributePathsForDir(dirs[0]!);
+      const seen = new Set<string>();
+      const candidates: Array<string> = [];
+      for (const dir of dirs) {
+        for (const attrPath of candidateAttributePathsForDir(dir)) {
+          if (!seen.has(attrPath)) {
+            seen.add(attrPath);
+            candidates.push(attrPath);
+          }
+        }
+      }
+      return candidates;
+    };
+    const formatFingerprint = (
       oldTag: string,
-      contentHash: string,
+      contentTag: string,
       attrs: DirAttrsState,
       status: string,
     ): string | undefined =>
       attrs._tag === "unreadable"
         ? undefined
         : attrs._tag === "none"
-          ? `${oldTag}:wt-${contentHash}:${status}`
-          : `${oldTag}:wt-${contentHash}-${attrs.hash}:${status}`;
+          ? `${oldTag}:${contentTag}:${status}`
+          : `${oldTag}:${contentTag}-${attrs.hash}:${status}`;
     // Per-file helper covered by the enclosing GitVcsDriver.getReviewDiffPreview.fingerprints span.
     const readBoundedFile = Effect.fnUntraced(function* (
       fullPath: string,
@@ -6285,35 +6312,47 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ) {
                 return { _tag: "done" as const, file };
               }
+              const fullPath = resolveRepoFilePath(file.path);
+              if (fullPath === null) return { _tag: "done" as const, file };
+              const previousFullPath =
+                file.previousPath === null ? null : resolveRepoFilePath(file.previousPath);
+              if (file.previousPath !== null && previousFullPath === null) {
+                return { _tag: "done" as const, file };
+              }
+              const fileDir = path.dirname(fullPath);
+              const previousDir = previousFullPath === null ? null : path.dirname(previousFullPath);
+              const attrDirs =
+                previousDir === null || previousDir === fileDir
+                  ? ([fileDir] as const)
+                  : ([fileDir, previousDir] as const);
+              const attrScopeKey =
+                attrDirs.length === 1 ? attrDirs[0] : `${attrDirs[0]}\0${attrDirs[1]}`;
               if (meta.newMode === "000000" || !ZERO_GIT_OID_PATTERN.test(meta.newOid)) {
                 return {
-                  _tag: "done" as const,
-                  file: {
-                    ...file,
-                    fingerprint: `${oldTag}:${meta.newOid.slice(0, 16)}:${meta.status}`,
-                  },
+                  _tag: "resolved" as const,
+                  file,
+                  oldTag,
+                  contentTag: meta.newOid.slice(0, 16),
+                  status: meta.status,
+                  attrScopeKey,
+                  attrDirs,
                 };
-              }
-              const fullPath = path.resolve(cwd, file.path);
-              const relative = path.relative(cwd, fullPath);
-              if (
-                relative === ".." ||
-                relative.startsWith(`..${path.sep}`) ||
-                path.isAbsolute(relative)
-              ) {
-                return { _tag: "done" as const, file };
               }
               if (meta.newMode === "120000") {
                 const cachedLink = symlinkTargetHashCache.get(fullPath);
                 if (cachedLink !== undefined) {
                   const targetHash = yield* Deferred.await(cachedLink);
-                  return {
-                    _tag: "done" as const,
-                    file:
-                      targetHash === null
-                        ? file
-                        : { ...file, fingerprint: `${oldTag}:link-${targetHash}:${meta.status}` },
-                  };
+                  return targetHash === null
+                    ? { _tag: "done" as const, file }
+                    : {
+                        _tag: "resolved" as const,
+                        file,
+                        oldTag,
+                        contentTag: `link-${targetHash}`,
+                        status: meta.status,
+                        attrScopeKey,
+                        attrDirs,
+                      };
                 }
                 const linkDeferred = Deferred.makeUnsafe<string | null>();
                 symlinkTargetHashCache.set(fullPath, linkDeferred);
@@ -6327,13 +6366,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   Effect.tap((hash) => Deferred.succeed(linkDeferred, hash)),
                   Effect.ensuring(Deferred.succeed(linkDeferred, null)),
                 );
-                return {
-                  _tag: "done" as const,
-                  file:
-                    targetHash === null
-                      ? file
-                      : { ...file, fingerprint: `${oldTag}:link-${targetHash}:${meta.status}` },
-                };
+                return targetHash === null
+                  ? { _tag: "done" as const, file }
+                  : {
+                      _tag: "resolved" as const,
+                      file,
+                      oldTag,
+                      contentTag: `link-${targetHash}`,
+                      status: meta.status,
+                      attrScopeKey,
+                      attrDirs,
+                    };
               }
               const cached = workingTreeHashCache.get(fullPath);
               if (cached !== undefined) {
@@ -6343,6 +6386,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   oldTag,
                   status: meta.status,
                   fullPath,
+                  attrScopeKey,
+                  attrDirs,
                   deferred: cached,
                 };
               }
@@ -6354,26 +6399,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 oldTag,
                 status: meta.status,
                 fullPath,
+                attrScopeKey,
+                attrDirs,
                 info,
               };
             }),
           { concurrency: 16 },
         );
-        // Include active Git attribute files (.gitattributes ancestors + info/attributes) in wt-
-        // fingerprints so attribute changes (ident, text, eol, filters) invalidate cached patches.
-        const worktreeDirs = new Set<string>();
+        // Include active Git attribute files (.gitattributes ancestors + info/attributes) in all
+        // fingerprints so attribute changes (binary, diff, ident, text, eol, filters) invalidate
+        // cached patches across working-tree, staged, branch-range, and commit comparisons.
+        const attrDirsByScope = new Map<string, ReadonlyArray<string>>();
         for (const entry of inspected) {
-          if (entry._tag === "cached" || entry._tag === "stat") {
-            worktreeDirs.add(path.dirname(entry.fullPath));
+          if (entry._tag !== "done") {
+            attrDirsByScope.set(entry.attrScopeKey, entry.attrDirs);
           }
         }
-        const dirAttrs = new Map<string, DirAttrsState>();
-        if (worktreeDirs.size > 0) {
-          const pathsByDir = new Map<string, ReadonlyArray<string>>();
+        const scopedAttrs = new Map<string, DirAttrsState>();
+        if (attrDirsByScope.size > 0) {
+          const pathsByScope = new Map<string, ReadonlyArray<string>>();
           const uniqueAttrPaths = new Set<string>();
-          for (const dir of worktreeDirs) {
-            const candidates = candidateAttributePathsForDir(dir);
-            pathsByDir.set(dir, candidates);
+          for (const [scopeKey, dirs] of attrDirsByScope) {
+            const candidates = candidateAttributePathsForDirs(dirs);
+            pathsByScope.set(scopeKey, candidates);
             for (const attrPath of candidates) uniqueAttrPaths.add(attrPath);
           }
           const attrSnapshots = new Map<string, GitAttributeFileSnapshot>();
@@ -6386,7 +6434,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             { concurrency: 16 },
           );
           const combinedHashCache = new Map<string, string>();
-          for (const [dir, candidates] of pathsByDir) {
+          for (const [scopeKey, candidates] of pathsByScope) {
             let unreadable = false;
             const present: Array<readonly [string, string]> = [];
             for (const attrPath of candidates) {
@@ -6400,9 +6448,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               }
             }
             if (unreadable) {
-              dirAttrs.set(dir, { _tag: "unreadable" });
+              scopedAttrs.set(scopeKey, { _tag: "unreadable" });
             } else if (present.length === 0) {
-              dirAttrs.set(dir, { _tag: "none" });
+              scopedAttrs.set(scopeKey, { _tag: "none" });
             } else {
               const payload = present
                 .map(([attrPath, fileDigest]) => `${attrPath.length}:${attrPath}:${fileDigest}`)
@@ -6416,13 +6464,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     Effect.orElseSucceed(() => null),
                   );
                 if (digested === null) {
-                  dirAttrs.set(dir, { _tag: "unreadable" });
+                  scopedAttrs.set(scopeKey, { _tag: "unreadable" });
                   continue;
                 }
                 hash = digested;
                 combinedHashCache.set(payload, hash);
               }
-              dirAttrs.set(dir, { _tag: "hash", hash });
+              scopedAttrs.set(scopeKey, { _tag: "hash", hash });
             }
           }
         }
@@ -6430,11 +6478,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // the budget omit a fingerprint rather than falling back to lossy size+mtime metadata.
         const planned = inspected.map((entry) => {
           if (entry._tag === "done") return entry;
-          const attrs = dirAttrs.get(path.dirname(entry.fullPath)) ?? {
+          const attrs = scopedAttrs.get(entry.attrScopeKey) ?? {
             _tag: "unreadable" as const,
           };
           if (attrs._tag === "unreadable") {
             return { _tag: "done" as const, file: entry.file };
+          }
+          if (entry._tag === "resolved") {
+            const fingerprint = formatFingerprint(
+              entry.oldTag,
+              entry.contentTag,
+              attrs,
+              entry.status,
+            );
+            return {
+              _tag: "done" as const,
+              file: fingerprint === undefined ? entry.file : { ...entry.file, fingerprint },
+            };
           }
           if (entry._tag === "cached") {
             return { ...entry, attrs };
@@ -6482,9 +6542,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               return Deferred.await(entry.deferred).pipe(
                 Effect.map((contentHash): ReviewDiffFileStat => {
                   if (contentHash === null) return entry.file;
-                  const fingerprint = formatWorkingTreeFingerprint(
+                  const fingerprint = formatFingerprint(
                     entry.oldTag,
-                    contentHash,
+                    `wt-${contentHash}`,
                     entry.attrs,
                     entry.status,
                   );
@@ -6505,9 +6565,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               Effect.ensuring(Deferred.succeed(entry.deferred, null)),
               Effect.map((contentHash): ReviewDiffFileStat => {
                 if (contentHash === null) return entry.file;
-                const fingerprint = formatWorkingTreeFingerprint(
+                const fingerprint = formatFingerprint(
                   entry.oldTag,
-                  contentHash,
+                  `wt-${contentHash}`,
                   entry.attrs,
                   entry.status,
                 );

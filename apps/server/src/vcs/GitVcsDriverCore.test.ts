@@ -5167,6 +5167,209 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect(
+      "changes OID-backed and symlink fingerprints when .gitattributes or info/attributes changes without changing OIDs",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const fileSystem = yield* FileSystem.FileSystem;
+          yield* writeTextFile(cwd, "committed.txt", "v1\n");
+          yield* writeTextFile(cwd, "staged.txt", "before\n");
+          yield* writeTextFile(cwd, "deleted.txt", "remove me\n");
+          yield* writeTextFile(cwd, "old-dir/moved.txt", "line1\nline2\nline3\n");
+          if (symlinksSupported) {
+            yield* writeTextFile(cwd, "typechange.txt", "regular\n");
+          }
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["commit", "-m", "Add OID attribute test fixtures"]);
+
+          yield* git(cwd, ["checkout", "-b", "feature/oid-attrs"]);
+          yield* writeTextFile(cwd, "committed.txt", "v2\n");
+          yield* git(cwd, ["add", "committed.txt"]);
+          yield* git(cwd, ["commit", "-m", "Update committed.txt"]);
+          const commitSha = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+          // Stage-only worktree changes keep working tree equal to index so git emits nonzero OIDs.
+          yield* writeTextFile(cwd, "staged.txt", "after\n");
+          yield* git(cwd, ["add", "staged.txt"]);
+          yield* git(cwd, ["rm", "deleted.txt"]);
+          yield* writeTextFile(cwd, "new-dir/moved.txt", "line1\nline2\nline3\nline4\n");
+          yield* git(cwd, ["rm", "old-dir/moved.txt"]);
+          yield* git(cwd, ["add", "new-dir/moved.txt"]);
+          if (symlinksSupported) {
+            yield* fileSystem.remove(NodePath.join(cwd, "typechange.txt"));
+            yield* fileSystem.symlink("target-a", NodePath.join(cwd, "typechange.txt"));
+          }
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const readWorktreeFp = (filePath: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd,
+                sourceKind: "working-tree",
+                metadataOnly: true,
+                includeFileFingerprints: true,
+              })
+              .pipe(
+                Effect.map(
+                  (preview) =>
+                    preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint,
+                ),
+              );
+          const readCommitFp = (filePath: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd,
+                commitSha,
+                metadataOnly: true,
+                includeFileFingerprints: true,
+              })
+              .pipe(
+                Effect.map(
+                  (preview) =>
+                    preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint,
+                ),
+              );
+          const readBranchFp = (filePath: string) =>
+            driver
+              .getReviewDiffPreview({
+                cwd,
+                baseRef: initialBranch,
+                sourceKind: "branch-range",
+                metadataOnly: true,
+                includeFileFingerprints: true,
+              })
+              .pipe(
+                Effect.map(
+                  (preview) =>
+                    preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint,
+                ),
+              );
+
+          // Without attribute files, OID-backed and symlink fingerprints use the plain form.
+          const stagedBefore = yield* readWorktreeFp("staged.txt");
+          const stagedBeforeRepeat = yield* readWorktreeFp("staged.txt");
+          const deletedBefore = yield* readWorktreeFp("deleted.txt");
+          const movedBefore = yield* readWorktreeFp("new-dir/moved.txt");
+          const commitBefore = yield* readCommitFp("committed.txt");
+          const commitBeforeRepeat = yield* readCommitFp("committed.txt");
+          const branchBefore = yield* readBranchFp("committed.txt");
+          const linkBefore = symlinksSupported
+            ? yield* readWorktreeFp("typechange.txt")
+            : undefined;
+
+          assert.isDefined(stagedBefore);
+          assert.equal(stagedBeforeRepeat, stagedBefore);
+          assert.match(stagedBefore!, /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}:M$/);
+          assert.isDefined(deletedBefore);
+          assert.match(deletedBefore!, /^100644:000000:[0-9a-f]{7,16}:0{7,16}:D$/);
+          assert.isDefined(movedBefore);
+          assert.match(movedBefore!, /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}:R\d+$/);
+          assert.isDefined(commitBefore);
+          assert.equal(commitBeforeRepeat, commitBefore);
+          assert.match(commitBefore!, /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}:M$/);
+          assert.isDefined(branchBefore);
+          assert.match(branchBefore!, /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}:M$/);
+          if (symlinksSupported) {
+            assert.isDefined(linkBefore);
+            assert.match(linkBefore!, /^100644:120000:[0-9a-f]{7,16}:link-[0-9a-f]{16}:T$/);
+          }
+
+          // Attributes under a rename's previousPath directory bust the renamed file only.
+          yield* writeTextFile(cwd, "old-dir/.gitattributes", "*.txt binary\n");
+          const movedAfterOldDir = yield* readWorktreeFp("new-dir/moved.txt");
+          assert.isDefined(movedAfterOldDir);
+          assert.notEqual(movedAfterOldDir, movedBefore);
+          assert.match(
+            movedAfterOldDir!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:R\d+$/,
+          );
+          assert.equal(yield* readWorktreeFp("staged.txt"), stagedBefore);
+          assert.equal(yield* readCommitFp("committed.txt"), commitBefore);
+          assert.equal(yield* readBranchFp("committed.txt"), branchBefore);
+
+          // Adding root .gitattributes changes staged, deleted, commit, branch-range, and symlink fingerprints.
+          yield* writeTextFile(cwd, ".gitattributes", "*.txt binary\n");
+          const stagedWithBinary = yield* readWorktreeFp("staged.txt");
+          const deletedWithBinary = yield* readWorktreeFp("deleted.txt");
+          const commitWithBinary = yield* readCommitFp("committed.txt");
+          const branchWithBinary = yield* readBranchFp("committed.txt");
+          assert.isDefined(stagedWithBinary);
+          assert.notEqual(stagedWithBinary, stagedBefore);
+          assert.match(
+            stagedWithBinary!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
+          );
+          assert.isTrue(
+            stagedWithBinary!.split(":")[3]!.startsWith(`${stagedBefore!.split(":")[3]!}-`),
+          );
+          assert.isDefined(deletedWithBinary);
+          assert.notEqual(deletedWithBinary, deletedBefore);
+          assert.match(deletedWithBinary!, /^100644:000000:[0-9a-f]{7,16}:0{7,16}-[0-9a-f]{16}:D$/);
+          assert.isDefined(commitWithBinary);
+          assert.notEqual(commitWithBinary, commitBefore);
+          assert.match(
+            commitWithBinary!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
+          );
+          assert.isTrue(
+            commitWithBinary!.split(":")[3]!.startsWith(`${commitBefore!.split(":")[3]!}-`),
+          );
+          assert.isDefined(branchWithBinary);
+          assert.notEqual(branchWithBinary, branchBefore);
+          assert.match(
+            branchWithBinary!,
+            /^100644:100644:[0-9a-f]{7,16}:[0-9a-f]{7,16}-[0-9a-f]{16}:M$/,
+          );
+          assert.isTrue(
+            branchWithBinary!.split(":")[3]!.startsWith(`${branchBefore!.split(":")[3]!}-`),
+          );
+          if (symlinksSupported) {
+            const linkWithBinary = yield* readWorktreeFp("typechange.txt");
+            assert.isDefined(linkWithBinary);
+            assert.notEqual(linkWithBinary, linkBefore);
+            assert.match(
+              linkWithBinary!,
+              /^100644:120000:[0-9a-f]{7,16}:link-[0-9a-f]{16}-[0-9a-f]{16}:T$/,
+            );
+          }
+
+          // Updating .gitattributes and info/attributes moves the fingerprints again.
+          yield* writeTextFile(cwd, ".gitattributes", "* diff=custom\n");
+          const stagedWithDiff = yield* readWorktreeFp("staged.txt");
+          const commitWithDiff = yield* readCommitFp("committed.txt");
+          const branchWithDiff = yield* readBranchFp("committed.txt");
+          assert.isDefined(stagedWithDiff);
+          assert.notEqual(stagedWithDiff, stagedWithBinary);
+          assert.isDefined(commitWithDiff);
+          assert.notEqual(commitWithDiff, commitWithBinary);
+          assert.isDefined(branchWithDiff);
+          assert.notEqual(branchWithDiff, branchWithBinary);
+
+          yield* writeTextFile(cwd, ".git/info/attributes", "*.txt -binary\n");
+          const stagedWithInfo = yield* readWorktreeFp("staged.txt");
+          const commitWithInfo = yield* readCommitFp("committed.txt");
+          const branchWithInfo = yield* readBranchFp("committed.txt");
+          assert.isDefined(stagedWithInfo);
+          assert.notEqual(stagedWithInfo, stagedWithDiff);
+          assert.isDefined(commitWithInfo);
+          assert.notEqual(commitWithInfo, commitWithDiff);
+          assert.isDefined(branchWithInfo);
+          assert.notEqual(branchWithInfo, branchWithDiff);
+
+          // An oversized attribute file omits OID-backed and symlink fingerprints cleanly.
+          yield* writeTextFile(cwd, ".gitattributes", `${"#".repeat(130 * 1024)}\n`);
+          assert.isUndefined(yield* readWorktreeFp("staged.txt"));
+          assert.isUndefined(yield* readWorktreeFp("deleted.txt"));
+          assert.isUndefined(yield* readCommitFp("committed.txt"));
+          assert.isUndefined(yield* readBranchFp("committed.txt"));
+          if (symlinksSupported) {
+            assert.isUndefined(yield* readWorktreeFp("typechange.txt"));
+          }
+        }),
+    );
+
     it.effect("propagates patch failures instead of reporting an empty complete diff", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
