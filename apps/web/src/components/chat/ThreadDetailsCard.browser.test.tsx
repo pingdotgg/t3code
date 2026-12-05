@@ -8,8 +8,6 @@ import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
-import { ThreadRepositorySections } from "./ThreadRepositorySections";
-import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
 import "../../index.css";
 
 vi.mock(import("~/state/query"), async (original) => ({

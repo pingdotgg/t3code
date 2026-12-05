@@ -172,9 +172,7 @@ it.each([["merge", "Could not merge back"]])(
       );
     });
     if (action === "disconnect") {
-      await expect
-        .element(screen.getByRole("button", { name: "Lineage actions" }))
-        .toBeEnabled();
+      await expect.element(screen.getByRole("button", { name: "Lineage actions" })).toBeEnabled();
     }
   },
 );
