@@ -44,6 +44,27 @@ export function WorkLogList({ children }: { children: ReactNode }) {
   );
 }
 
+// Under the 24px icon column of the row above, offset by the row's 2px padding.
+const branchRailClassName = "pointer-events-none absolute left-[13.5px] border-muted-foreground/30";
+
+/**
+ * Hangs a row off the rail that drops from the icon of the group header above it, so an
+ * expanded group reads as the children of that header. Each row draws its own piece of the
+ * rail, so the tree survives virtualization; the last row ends it in a curve.
+ */
+export function WorkLogBranch({ last, children }: { last: boolean; children: ReactNode }) {
+  return (
+    <div className="relative min-w-0 pl-5">
+      {last ? null : <span aria-hidden className={cn(branchRailClassName, "inset-y-0 border-l")} />}
+      <span
+        aria-hidden
+        className={cn(branchRailClassName, "top-0 h-3 w-2.5 rounded-bl-md border-b border-l")}
+      />
+      {children}
+    </div>
+  );
+}
+
 type RowContent = {
   icon?: ReactNode;
   label: ReactNode;

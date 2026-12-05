@@ -1,5 +1,5 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
-import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
+import { WorkLogBranch, WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { type ToolActivityIcon } from "@t3tools/contracts";
 import {
@@ -276,8 +276,18 @@ function ExpandedWorkGroupEntries({
     return observeResize(content ? [element, content] : element, updateLayout);
   }, [fitsWithAllowance, updateScrollFades]);
 
-  const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
-    <SimpleWorkEntryRow key={item.id} workEntry={item} workspaceRoot={workspaceRoot} />
+  const renderEntry = ({
+    item,
+    index,
+    data,
+  }: {
+    item: TimelineWorkEntry;
+    index: number;
+    data: readonly TimelineWorkEntry[];
+  }) => (
+    <WorkLogBranch last={index === data.length - 1}>
+      <SimpleWorkEntryRow key={item.id} workEntry={item} workspaceRoot={workspaceRoot} />
+    </WorkLogBranch>
   );
 
   const updateExpandedContentHeight = () => {
@@ -302,7 +312,7 @@ function ExpandedWorkGroupEntries({
         <LegendList
           ref={listRef}
           data={entries}
-          extraData={workspaceRoot}
+          extraData={`${workspaceRoot ?? ""}:${entries.length}`}
           keyExtractor={workEntryKey}
           renderItem={renderEntry}
           estimatedItemSize={compactWorkEntryHeight}
