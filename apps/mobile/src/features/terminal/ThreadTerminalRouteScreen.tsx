@@ -1,4 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import {
   AuthTerminalReadScope,
@@ -112,6 +113,11 @@ function TerminalHeader(props: {
 }) {
   const gt = useGT();
   const resolveMessage = useMessages();
+  const locale = useFormattingLocale();
+  const fontSizeFormat = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   return (
     <AppBar
       title={gt({ context: "screen title" })`Terminal`}
@@ -153,10 +159,12 @@ function TerminalHeader(props: {
                       {
                         id: "font-decrease",
                         title: gt`A- ${{
-                          size: Math.max(
-                            MIN_TERMINAL_FONT_SIZE,
-                            props.fontSize - TERMINAL_FONT_SIZE_STEP,
-                          ).toFixed(1),
+                          size: fontSizeFormat.format(
+                            Math.max(
+                              MIN_TERMINAL_FONT_SIZE,
+                              props.fontSize - TERMINAL_FONT_SIZE_STEP,
+                            ),
+                          ),
                         }} pt`,
                         disabled: props.fontSize <= MIN_TERMINAL_FONT_SIZE,
                         onPress: props.onDecreaseFontSize,
@@ -164,10 +172,12 @@ function TerminalHeader(props: {
                       {
                         id: "font-increase",
                         title: gt`A+ ${{
-                          size: Math.min(
-                            MAX_TERMINAL_FONT_SIZE,
-                            props.fontSize + TERMINAL_FONT_SIZE_STEP,
-                          ).toFixed(1),
+                          size: fontSizeFormat.format(
+                            Math.min(
+                              MAX_TERMINAL_FONT_SIZE,
+                              props.fontSize + TERMINAL_FONT_SIZE_STEP,
+                            ),
+                          ),
                         }} pt`,
                         disabled: props.fontSize >= MAX_TERMINAL_FONT_SIZE,
                         onPress: props.onIncreaseFontSize,
@@ -1030,7 +1040,9 @@ function ThreadTerminal(props: {
                     onPress={handleShowKeyboard}
                   />
                 </View>
-              ) : Platform.OS !== "android" && hasNativeTerminalSurface() ? (
+              ) : Platform.OS !== "android" && !isKeyboardVisible && hasNativeTerminalSurface() ? (
+                // Under the keyboard this row is unreachable, and the surface's keyboard inset
+                // already reserves that space, so keeping it would leave a gap above the toolbar.
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => {
@@ -1039,11 +1051,7 @@ function ThreadTerminal(props: {
                   }}
                   className="min-h-[44px] justify-center px-4 pt-2"
                   style={{
-                    paddingBottom:
-                      8 +
-                      (isKeyboardVisible
-                        ? 0
-                        : (nativeColumnMetrics?.safeArea.bottom ?? insets.bottom)),
+                    paddingBottom: 8 + (nativeColumnMetrics?.safeArea.bottom ?? insets.bottom),
                   }}
                 >
                   <Text style={{ color: terminalTheme.foreground }}>
