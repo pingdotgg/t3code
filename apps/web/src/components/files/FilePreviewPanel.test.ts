@@ -265,6 +265,17 @@ describe("document preview contents", () => {
     expect(pages(String.raw`{\rtf1\pard\pagebb A\par{\pard B\par}C\par}`)).toEqual(["AB", "C"]);
     // A reset inside a group that closes before the paragraph's text does not cancel its break.
     expect(pages(String.raw`{\rtf1\pard\pagebb A\par{\pard}B\par}`)).toEqual(["A", "B"]);
+    // A group that sets the property and closes before any text breaks no page.
+    expect(pages(String.raw`{\rtf1\pard A\par{\pagebb}B\par C\par}`)).toEqual(["ABC"]);
+    // Once a paragraph has text, a group setting the property again moves nothing.
+    expect(pages(String.raw`{\rtf1\pard X\par\pard\pagebb A{\pagebb}B\par}`)).toEqual(["X", "AB"]);
+    // A row, section or column break has no \par, so its next paragraph still breaks.
+    expect(pages(String.raw`{\rtf1\pard A\sect\sectd\pard\pagebb B\par}`)).toEqual(["A", "B"]);
+    expect(pages(String.raw`{\rtf1\pard A\column\pard\pagebb B\par}`)).toEqual(["A", "B"]);
+    expect(pages(String.raw`{\rtf1\pard\intbl A\cell\row\pard\pagebb B\par}`)).toEqual([
+      "A\t",
+      "B",
+    ]);
     const footnote = openRtf(bytes(String.raw`{\rtf1 A{\footnote Note\par\pard\pagebb More}B}`));
     if (footnote.type !== "document") throw new Error("Expected document");
     expect(footnote.pages.map((page) => page.html)).toEqual([
@@ -1711,7 +1722,7 @@ Third}`;
     );
   });
 
-  it("renders ODT and ODP JPEGs with metadata larger than 256 KiB", async () => {
+  it("renders ODT, ODP and notebook JPEGs with metadata larger than 256 KiB", async () => {
     const metadata = Buffer.alloc(65_537);
     metadata.set([0xff, 0xe2, 0xff, 0xff]);
     const jpeg = Buffer.concat([
@@ -1742,6 +1753,29 @@ Third}`;
         /<img src="data:image\/jpeg;base64,[^"]+" alt="Photo">/,
       );
     }
+    const notebook = openNotebook(
+      bytes(
+        JSON.stringify({
+          nbformat: 4,
+          cells: [
+            {
+              cell_type: "code",
+              source: "",
+              outputs: [
+                {
+                  output_type: "display_data",
+                  data: { "image/jpeg": jpeg.toString("base64"), "text/plain": "Photo" },
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    if (notebook.type !== "notebook") throw new Error("Expected notebook");
+    expect(notebook.cells[0]!.outputs).toEqual([
+      { kind: "image", text: `data:image/jpeg;base64,${jpeg.toString("base64")}` },
+    ]);
   });
 
   it("reads EPUB chapters in spine order and removes active and remote content", async () => {

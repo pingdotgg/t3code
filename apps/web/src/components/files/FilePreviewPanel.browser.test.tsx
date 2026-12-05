@@ -1149,6 +1149,61 @@ describe("binary file previews", () => {
     // The bytes are not UTF-8, so the source shows replacement characters before the comma.
     await expect.element(screen.getByText(/,Engineer$/)).toBeVisible();
   });
+
+  it("switches an HTML page that is not UTF-8 to source with its one source toggle", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const previous = localStorage.getItem("t3code.renderBrowserFile");
+    using _rendered = {
+      [Symbol.dispose]: () =>
+        previous === null
+          ? localStorage.removeItem("t3code.renderBrowserFile")
+          : localStorage.setItem("t3code.renderBrowserFile", previous),
+    };
+    localStorage.removeItem("t3code.renderBrowserFile");
+    // "张三" in GBK, which the server cannot read as text.
+    const html = new Blob(
+      [
+        '<!doctype html><meta charset="gbk"><h1>Quarterly report</h1><p>',
+        new Uint8Array([0xd5, 0xc5, 0xc8, 0xfd]),
+        "</p>",
+      ],
+      { type: "text/html" },
+    );
+    const url = URL.createObjectURL(html);
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+    state.mintUrl.mockResolvedValue(url);
+    state.readError = new ProjectReadFileError({
+      cwd: "/workspace",
+      relativePath: "report.html",
+      failure: "binary_file",
+    });
+    state.assetUrl = { _tag: "Success", url, expiresAt: Number.MAX_SAFE_INTEGER };
+    await using screen = await render(sized(filePreview("report.html")));
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('iframe[title="report.html"]')).not.toBeNull(),
+    );
+    const showSource = screen.getByRole("button", { name: "Show HTML source", exact: true });
+    await expect.element(showSource).toBeVisible();
+    await userEvent.click(showSource);
+
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector("diffs-container")?.shadowRoot?.querySelector("pre")
+          ?.textContent ?? "",
+      ).toContain("<h1>Quarterly report</h1><p>张三</p>"),
+    );
+    expect(screen.container.querySelector('iframe[title="report.html"]')).toBeNull();
+    expect(showSource.elements()).toHaveLength(0);
+    const showRendered = screen.getByRole("button", { name: "Show rendered page", exact: true });
+    expect(showRendered.elements()).toHaveLength(1);
+
+    await userEvent.click(showRendered);
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('iframe[title="report.html"]')).not.toBeNull(),
+    );
+    await expect.element(showSource).toBeVisible();
+  });
 });
 
 describe("workspace image previews", () => {

@@ -44,6 +44,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { expect, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -1229,6 +1230,34 @@ it.layer(
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
+  it.effect("Ctrl+C cancels a held paste start whose chunk ends a line", () =>
+    Effect.gen(function* () {
+      const probes = yield* Queue.unbounded<Deferred.Deferred<boolean>>();
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        canonicalInput: () =>
+          Effect.gen(function* () {
+            const probe = yield* Deferred.make<boolean>();
+            yield* Queue.offer(probes, probe);
+            return yield* Deferred.await(probe);
+          }),
+      });
+      yield* manager.open(openInput());
+      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      const process = ptyAdapter.processes[0]!;
+      process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+
+      yield* manager.write({ ...target, data: "y\r" });
+      const pasted = yield* manager
+        .write({ ...target, data: `${"x".repeat(5_000)}\n`, plainWrite: "start" }, "paste")
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Queue.take(probes).pipe(Effect.flatMap((probe) => Deferred.succeed(probe, true)));
+      yield* manager.write({ ...target, data: "\x03" }, "typing");
+      expect((yield* Fiber.join(pasted).pipe(Effect.flip))._tag).toBe("TerminalWriteError");
+      yield* manager.write({ ...target, data: "n\r" }, "typing");
+      expect(process.writes).toEqual(["y\r", "\x03", "n\r"]);
+    }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
+  );
+
   it.effect("does not reserve the terminal when writing a paste start fails", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
@@ -2001,6 +2030,37 @@ it.layer(
         expect(yield* Fiber.join(done)).toMatchObject({ exitCode: 0 });
         expect(shell.killed).toBe(true);
       }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("does not start a trace span for each output chunk", () =>
+    Effect.gen(function* () {
+      let spans = 0;
+      const tracer = Tracer.make({
+        span(options) {
+          spans++;
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const { manager, ptyAdapter } = yield* createManager(5, { processKillGraceMs: 0 }).pipe(
+        Effect.provideService(Tracer.Tracer, tracer),
+      );
+      const outputs = yield* Queue.unbounded<void>();
+      const unsubscribe = yield* manager.subscribe((event) =>
+        event.type === "output" ? Queue.offer(outputs, undefined).pipe(Effect.asVoid) : Effect.void,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+
+      const chunks = 50;
+      const before = spans;
+      for (let index = 0; index < chunks; index++) {
+        process.emitData(`line ${index}\n`);
+        yield* Queue.take(outputs);
+      }
+
+      expect(spans - before).toBeLessThan(chunks);
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("caps incrementally appended history without losing partial or empty lines", () =>

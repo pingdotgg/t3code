@@ -180,6 +180,22 @@ function RetentionControl({
         if (held && draft !== null) commit(draft);
         else setEnabling((current) => (typeof current === "string" ? null : current));
       }}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          (!held && typeof enabling !== "string")
+        ) {
+          return;
+        }
+        // An unhandled Escape closes the settings page.
+        event.preventDefault();
+        event.stopPropagation();
+        setDraft(pending?.days ?? value);
+        setHeld(false);
+        setEnabling((current) => (typeof current === "string" ? null : current));
+      }}
     >
       {on ? (
         <NumberField
@@ -228,13 +244,6 @@ function RetentionControl({
                     draft !== null && input.value === new Intl.NumberFormat().format(draft);
                   if (enabling === "draft" && shown) commit(draft);
                   commitNumberFieldOnEnter(event);
-                } else if (event.key === "Escape" && (held || typeof enabling === "string")) {
-                  // An unhandled Escape closes the settings page.
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setDraft(pending?.days ?? value);
-                  setHeld(false);
-                  setEnabling((current) => (typeof current === "string" ? null : current));
                 }
               }}
             />

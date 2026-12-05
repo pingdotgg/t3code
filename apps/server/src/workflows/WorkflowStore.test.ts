@@ -370,6 +370,7 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
 
       // A list's progress: steps done and failed, and the one started last, for every run asked.
       yield* store.stepEnded("r2", "write", "completed", null);
+      yield* store.stepStarted("r1", "@pool:release", "queue");
       const progress = yield* store.progress(["r1", "r2"]);
       assert.deepStrictEqual(
         { ...progress.get("r2"), step: { ...progress.get("r2")?.step, startedAt: "" } },
@@ -382,8 +383,8 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       assert.isFalse(progress.has("r1"));
 
       // A parallel step that started later and already finished is not the current one.
-      yield* store.stepStarted("r2", "lint", "step");
-      yield* store.stepEnded("r2", "lint", "completed", null);
+      yield* store.stepStarted("r2", "tags/verify", "step");
+      yield* store.stepEnded("r2", "tags/verify", "completed", null);
       const parallel = (yield* store.progress(["r2"])).get("r2");
       assert.strictEqual(parallel?.step?.name, "review");
       assert.strictEqual(parallel?.done, 2);
@@ -1098,6 +1099,33 @@ it.effect("a run waiting on you is listed however many runs started after it", (
       const listed = new Set((yield* store.runs(undefined)).map((run) => run.run_id));
       assert.isTrue(listed.has("old"));
       assert.isTrue(listed.has("paused"));
+    }),
+  ),
+);
+
+it.effect("the list holds only the newest runs waiting on you, and counts them all", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      for (let index = 0; index <= WorkflowStore.WAITING_LISTED; index++) {
+        yield* TestClock.adjust("1 second");
+        yield* store.runStarted({
+          runId: `paused-${index}`,
+          workflow: "ask",
+          version: 1,
+          engineTag: "ask@1",
+          idempotencyKey: `paused-${index}`,
+          input: {},
+        });
+        yield* store.runPaused(`paused-${index}`, "gave up", true);
+      }
+      const listed = new Set((yield* store.runs(undefined)).map((run) => run.run_id));
+      assert.strictEqual(listed.size, WorkflowStore.WAITING_LISTED);
+      assert.isFalse(listed.has("paused-0"));
+      assert.deepStrictEqual(yield* store.waitingOnPerson, {
+        runs: WorkflowStore.WAITING_LISTED + 1,
+        questions: 0,
+      });
     }),
   ),
 );
