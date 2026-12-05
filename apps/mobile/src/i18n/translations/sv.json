@@ -1,4 +1,6 @@
 {
+  "20bcb51b72f81d18": "Läs in ändå",
+  "ff043b6f11a3c75e": "Filen är för stor för att förhandsgranska.",
   "1cddd78588e82fc5": "Chattar",
   "b6bcd5a674924f68": "Pull requests",
   "fa6d4078ba835d1f": "Ärenden",
@@ -471,11 +473,6 @@
   "af8f2a96e9672196": [["error"], " Spara ZIP-filen för att öppna den i en annan app."],
   "7fcd2323ff2d0db8": "Den kan vara ofullständig eller skadad. Spara ZIP-filen för att öppna den i en annan app.",
   "c93f1b3dfbe58a92": "För stor för att bläddra i här",
-  "c1d2d725cc63205d": [
-    "Bläddring fungerar upp till ",
-    ["size"],
-    ". Spara ZIP-filen för att öppna den i en annan app."
-  ],
   "b401dc3c2f7e61bb": "Kunde inte ladda ned ZIP-filen",
   "8c18fd07bd45995d": "Kontrollera anslutningen till miljön och försök igen.",
   "da7046455e7d4ecb": "Öppnar ZIP...",
