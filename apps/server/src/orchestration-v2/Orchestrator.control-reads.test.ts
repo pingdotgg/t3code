@@ -2948,7 +2948,24 @@ it.effect("an html_render page takes one answer, until its queued answer is canc
       runId: queued.id,
     });
     yield* answer("phone-again", "Skip all");
-    const [reopened] = yield* queuedAnswers;
-    assert.include(reopened, "Skip all");
+    const [reopenedText] = yield* queuedAnswers;
+    assert.include(reopenedText, "Skip all");
+    // The server requeues an unread steer under its own message id; that is not a second answer.
+    const reopened = (yield* projections.getThreadProjection(threadId)).messages.find(
+      (message) => message.id === MessageId.make("message:page-answer:phone-again"),
+    )!;
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("page-answer:requeue"),
+      threadId,
+      messageId: reopened.id,
+      steerFollowUpOfRunId: reopened.runId!,
+      text: reopened.text,
+      ...(reopened.context === undefined ? {} : { context: reopened.context }),
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    });
   }).pipe(Effect.provide(layerTest)),
 );

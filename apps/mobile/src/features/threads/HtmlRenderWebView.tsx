@@ -316,6 +316,8 @@ export function ThreadHtmlRender(props: {
         context: { version: 1, records: [record] },
         attachments: [],
         dispatchMode: "queue",
+        // A refused answer (another device answered first) is not something to edit and resend.
+        restoreToDraft: false,
         createdAt: new Date().toISOString(),
       });
     },

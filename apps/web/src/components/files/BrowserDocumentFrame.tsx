@@ -53,7 +53,8 @@ import { shortcutConflictKey } from "~/keybindings";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { readLocalApi } from "~/localApi";
-import { frameHasUserActivation } from "~/lib/frameActivation";
+import { frameActivation } from "~/lib/frameActivation";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
 
@@ -409,22 +410,29 @@ export function HtmlRenderDocument(props: {
       if (answer === undefined) return reply(gt`Sending is not available here.`);
       if (answer.sent) return reply(gt`This page's answer was already sent.`);
       if (sending.current) return reply(gt`Already sending.`);
-      if (!frameHasUserActivation(frame)) return reply(gt`Send from a click in the page.`);
+      const activation = frameActivation(frame);
+      if (activation === "none") return reply(gt`Send from a click in the page.`);
       sending.current = true;
-      void answer.send(request.value, request.summary).then(
-        () => {
+      // Recent input elsewhere in T3 could have lent the page its activation, so ask first.
+      const confirmed =
+        activation === "frame"
+          ? Promise.resolve(true)
+          : (requestConfirmDialog(
+              `${gt`Send your answer from ${{ title: props.title }}?`}\n${request.summary}`,
+            ) ?? Promise.resolve(false));
+      void confirmed
+        .then((ok) =>
+          ok ? answer.send(request.value, request.summary).then(() => undefined) : gt`Not sent.`,
+        )
+        .catch((error: unknown) =>
+          error instanceof Error && error.message.trim() !== ""
+            ? error.message
+            : gt`Could not send the page's answer.`,
+        )
+        .then((error) => {
           sending.current = false;
-          reply();
-        },
-        (error: unknown) => {
-          sending.current = false;
-          reply(
-            error instanceof Error && error.message.trim() !== ""
-              ? error.message
-              : gt`Could not send the page's answer.`,
-          );
-        },
-      );
+          reply(error);
+        });
     },
   );
   // Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
