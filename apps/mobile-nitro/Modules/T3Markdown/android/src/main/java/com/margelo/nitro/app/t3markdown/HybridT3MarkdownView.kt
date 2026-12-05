@@ -37,6 +37,7 @@ import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.util.Base64
+import android.util.Log
 import android.util.LruCache
 import android.util.TypedValue
 import android.view.HapticFeedbackConstants
@@ -205,15 +206,23 @@ private constructor(
     textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize)
     textView.setLinkTextColor(style.linkColor)
     val selfRef = WeakReference(this)
+    val timed = Log.isLoggable(LOG_TAG, Log.DEBUG)
+    val started = if (timed) System.nanoTime() else 0L
     val rendered = renderCached(markdown, styleJson, linksJson, style, links, density) {
       mainHandler.post {
         val host = selfRef.get() ?: return@post
         host.onImageBitmapLoaded()
       }
     }
+    val built = if (timed) System.nanoTime() else 0L
     textView.text = rendered
     textView.invalidateMeasureCache()
     nativeState.layoutNode.markDirty()
+    if (timed) {
+      // `adb shell setprop log.tag.T3Markdown DEBUG` turns this on; measuring is logged apart.
+      val now = System.nanoTime()
+      Log.d(LOG_TAG, "bind chars=${markdown.length} render=${(built - started) / 1000}us set=${(now - built) / 1000}us")
+    }
   }
 
   private fun onImageBitmapLoaded() {
@@ -234,6 +243,7 @@ private constructor(
 
   companion object : HybridT3MarkdownViewSpec.Companion {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private const val LOG_TAG = "T3Markdown"
     private val styleCache = HashMap<String, MarkdownStyle>(16)
     private val linkVariantCache = LruCache<String, DocumentLinks>(64)
     private val renderedCache = LruCache<String, CharSequence>(128)
@@ -249,7 +259,15 @@ private constructor(
     override fun constructor(): HybridT3MarkdownView {
       val textView = MarkdownTextView(AndroidHost.context)
       val measure = LayoutNode.Measure { width, widthMode, _, _ ->
-        textView.measureForLayout(width, widthMode)
+        if (!Log.isLoggable(LOG_TAG, Log.DEBUG)) {
+          textView.measureForLayout(width, widthMode)
+        } else {
+          val started = System.nanoTime()
+          val packed = textView.measureForLayout(width, widthMode)
+          val micros = (System.nanoTime() - started) / 1000
+          if (micros > 50) Log.d(LOG_TAG, "measure chars=${textView.text.length} width=$width took=${micros}us")
+          packed
+        }
       }
       return HybridT3MarkdownView(textView, ViewState(textView, measure))
     }
