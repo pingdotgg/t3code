@@ -35,6 +35,27 @@ describe("orchestrator MCP contracts", () => {
     expect(Schema.decodeSync(schema)(unicodeWhitespaceOnly)).toEqual(unicodeWhitespaceOnly);
   });
 
+  it("preserves literal edge whitespace in thread import worktree paths", () => {
+    const decode = Schema.decodeUnknownSync(OrchestratorMcpThreadImportInput);
+    const encode = Schema.encodeSync(OrchestratorMcpThreadImportInput);
+    const request = {
+      source: { environmentId: "env1", threadId: "t1", handoffId: "h1" },
+      projectId: "p1",
+      title: "Test",
+      modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet-4-6" },
+      worktreePath: "/tmp/wt ",
+      messages: [],
+    };
+
+    const decoded = decode(request);
+    expect(decoded.worktreePath).toBe(request.worktreePath);
+    expect(encode(decoded).worktreePath).toBe(request.worktreePath);
+    const spacePrefixed = { ...request, worktreePath: " /tmp/wt" };
+    expect(encode(decode(spacePrefixed)).worktreePath).toBe(spacePrefixed.worktreePath);
+    expect(() => decode({ ...request, worktreePath: " \t" })).toThrow();
+    expect(() => encode({ ...decoded, worktreePath: " \t" })).toThrow();
+  });
+
   it("decodes cross-provider delegated task requests and durable results", () => {
     const request = decodeDelegateTaskInput({
       task: "Inspect the workspace and report the result.",
