@@ -395,6 +395,48 @@ describe("buildReviewSectionItems", () => {
 });
 
 describe("applyReviewDiffMetadata", () => {
+  it("keeps per-block counts for a Git file type change", () => {
+    const parsed = buildReviewParsedDiff(
+      [
+        "diff --git a/entry b/entry",
+        "deleted file mode 100644",
+        "index d881517..0000000",
+        "--- a/entry",
+        "+++ /dev/null",
+        "@@ -1,2 +0,0 @@",
+        "-old 1",
+        "-old 2",
+        "diff --git a/entry b/entry",
+        "new file mode 120000",
+        "index 0000000..1de5659",
+        "--- /dev/null",
+        "+++ b/entry",
+        "@@ -0,0 +1 @@",
+        "+target",
+        "\\ No newline at end of file",
+        "",
+      ].join("\n"),
+      "type-change",
+    );
+    const result = applyReviewDiffMetadata(parsed, {
+      files: [{ path: "entry", previousPath: null, additions: 1, deletions: 2 }],
+    });
+
+    expect(result).toMatchObject({ kind: "files", fileCount: 1, additions: 1, deletions: 2 });
+    if (result.kind !== "files") return;
+    expect(
+      result.files.map(({ path, changeType, additions, deletions }) => [
+        path,
+        changeType,
+        additions,
+        deletions,
+      ]),
+    ).toEqual([
+      ["entry", "deleted", 0, 2],
+      ["entry", "new", 1, 0],
+    ]);
+  });
+
   it("uses complete counts even when the preview contains only part of one file", () => {
     const parsed = buildReviewParsedDiff(
       [

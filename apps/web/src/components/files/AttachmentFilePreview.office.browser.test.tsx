@@ -120,6 +120,24 @@ it("rejects oversized embedded images before decoding pixels and retains ordinar
   }
 });
 
+it("decodes embedded JPEGs whose metadata pushes the frame header past the first 256 KiB", async () => {
+  const { officeImageBitmap } = await import("./office/image-bitmap");
+  const canvas = new OffscreenCanvas(120, 80);
+  canvas.getContext("2d");
+  const jpeg = new Uint8Array(
+    await (await canvas.convertToBlob({ type: "image/jpeg" })).arrayBuffer(),
+  );
+  const comment = new Uint8Array(60_004).fill(0x20);
+  new DataView(comment.buffer).setUint16(0, 0xfffe);
+  new DataView(comment.buffer).setUint16(2, comment.length - 2);
+  const blob = new Blob([jpeg.subarray(0, 2), ...Array(5).fill(comment), jpeg.subarray(2)], {
+    type: "image/jpeg",
+  });
+  const bitmap = await officeImageBitmap(blob).catch(() => undefined);
+  expect([bitmap?.width, bitmap?.height]).toEqual([120, 80]);
+  bitmap?.close();
+});
+
 it.each(["utf-16le", "utf-16be", "windows-1252"])(
   "preserves %s Office XML and safe hyperlink targets",
   async (encoding) => {

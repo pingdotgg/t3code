@@ -537,6 +537,22 @@ it.effect("one buffered signal goes to one wait, and a claimed wait keeps what w
         (yield* store.mailNext([{ workflow: "gate", channel: "ready" }]))?.sender,
         sender,
       );
+      // A wait on a channel takes the oldest signal, sent to the channel or straight to the wait.
+      yield* store.mailPut({
+        signalId: "later",
+        address: { runId: "r1", wait: "go" },
+        valueJson: '"no"',
+        expiresAt: "2999-01-01T00:00:00.000Z",
+        sender,
+      });
+      const oldest = yield* store.mailNext([
+        { runId: "r1", wait: "go" },
+        { workflow: "gate", channel: "ready" },
+      ]);
+      assert.deepStrictEqual(
+        [oldest?.signalId, oldest?.address],
+        ["s1", { workflow: "gate", channel: "ready" }],
+      );
       const woke = { expired: false, value: "yes" };
       assert.equal(yield* store.mailDeliver("s1", "r1", "go", woke), "delivered");
       // The second wait finds the signal gone and stays open for the next one.
@@ -1099,6 +1115,33 @@ it.effect("a run waiting on you is listed however many runs started after it", (
       const listed = new Set((yield* store.runs(undefined)).map((run) => run.run_id));
       assert.isTrue(listed.has("old"));
       assert.isTrue(listed.has("paused"));
+    }),
+  ),
+);
+
+it.effect("the list holds only the newest runs waiting on you, and counts them all", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      for (let index = 0; index <= WorkflowStore.WAITING_LISTED; index++) {
+        yield* TestClock.adjust("1 second");
+        yield* store.runStarted({
+          runId: `paused-${index}`,
+          workflow: "ask",
+          version: 1,
+          engineTag: "ask@1",
+          idempotencyKey: `paused-${index}`,
+          input: {},
+        });
+        yield* store.runPaused(`paused-${index}`, "gave up", true);
+      }
+      const listed = new Set((yield* store.runs(undefined)).map((run) => run.run_id));
+      assert.strictEqual(listed.size, WorkflowStore.WAITING_LISTED);
+      assert.isFalse(listed.has("paused-0"));
+      assert.deepStrictEqual(yield* store.waitingOnPerson, {
+        runs: WorkflowStore.WAITING_LISTED + 1,
+        questions: 0,
+      });
     }),
   ),
 );

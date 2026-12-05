@@ -1939,6 +1939,23 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("pulls a branch whose configured upstream's tracking ref is missing", () =>
+    Effect.gen(function* () {
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["update-ref", "-d", `refs/remotes/origin/${initialBranch}`]);
+      const driver = yield* makeGitVcsDriverCore();
+
+      const result = yield* driver.pullCurrentBranch(cwd);
+
+      assert.deepEqual(result, {
+        status: "pulled",
+        refName: initialBranch,
+        upstreamRef: `origin/${initialBranch}`,
+      });
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([false, true])(
     "pulls past an unrelated lock with custom fetch mapping=%s",
     (customMapping) =>
@@ -2647,6 +2664,79 @@ it.effect("ignores worktree metadata for directories that no longer exist", () =
   ),
 );
 
+it.effect("lists only current working tree roots of the requested repository", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(yield* makeTmpDir());
+      const checkout = path.join(root, "checkout");
+      const metadata = path.join(root, "metadata");
+      const bare = path.join(root, "bare");
+      const missing = path.join(root, "missing");
+      const prunable = path.join(root, "prunable");
+      const unrelated = path.join(root, "unrelated");
+      const subdirectory = path.join(checkout, "subdirectory");
+      const replaced = path.join(root, "replaced");
+      const adminDir = path.join(metadata, "worktrees", "linked");
+      for (const folder of [checkout, bare, prunable, unrelated, subdirectory, replaced]) {
+        yield* fs.makeDirectory(folder);
+      }
+      yield* fs.makeDirectory(adminDir, { recursive: true });
+      yield* fs.writeFileString(path.join(adminDir, "gitdir"), `${path.join(checkout, ".git")}\n`);
+
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (!ChildProcess.isStandardCommand(command)) {
+          return Effect.die("expected a standard Git command");
+        }
+        if (command.args.includes("worktree")) {
+          return Effect.succeed(
+            makeSuccessfulHandle(
+              [
+                `worktree ${bare}\0bare`,
+                `worktree ${metadata}\0HEAD deadbeef`,
+                `worktree ${missing}\0locked`,
+                `worktree ${prunable}\0prunable reason`,
+                `worktree ${unrelated}\0HEAD deadbeef`,
+                `worktree ${subdirectory}\0HEAD deadbeef`,
+                `worktree ${replaced}\0HEAD deadbeef\0locked`,
+                `worktree ${checkout}\0detached`,
+              ].join("\0\0") + "\0\0",
+            ),
+          );
+        }
+        if (command.args.includes("--git-common-dir")) {
+          return Effect.succeed(
+            makeSuccessfulHandle(
+              command.options.cwd === unrelated ? `${unrelated}\n` : `${metadata}\n`,
+            ),
+          );
+        }
+        if (command.args.includes("--show-toplevel")) {
+          const cwd = command.options.cwd;
+          const worktreeRoot = cwd === subdirectory ? checkout : cwd;
+          const insideMetadata = cwd === metadata;
+          return Effect.succeed(makeSuccessfulHandle(`${insideMetadata}\ntrue\n${worktreeRoot}\n`));
+        }
+        if (command.args.includes("--absolute-git-dir")) {
+          return Effect.succeed(makeSuccessfulHandle(`${adminDir}\n`));
+        }
+        return Effect.die("unexpected Git command");
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      assert.deepEqual(yield* driver.listWorktreePaths(checkout), [checkout]);
+    }),
+  ).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
 it.effect("reads worktrees from git that rejects worktree list -z", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2946,6 +3036,123 @@ it.effect("retries a fetch that lost a ref update to another Git process", () =>
       ),
     ),
   ),
+);
+
+it.effect.each([
+  {
+    name: "machine Git configuration",
+    trustedConfig: [
+      "system",
+      "core.sshcommand",
+      "global",
+      'core.sshcommand\nowner-ssh -F "owner config"',
+      "global",
+      "ssh.variant\nssh",
+    ],
+    legacy: "legacy-ssh",
+    expected: ['owner-ssh -F "owner config"', "ssh"],
+  },
+  {
+    name: "inherited SSH overrides",
+    trustedConfig: ["command", "core.sshcommand", "command", "ssh.variant"],
+    inherited: ["environment-ssh", "ssh"],
+    expected: ["environment-ssh", "ssh"],
+  },
+  {
+    name: "legacy SSH executable path",
+    trustedConfig: [],
+    legacy: "ssh directory/client",
+    expected: ["'ssh directory/client'", "auto"],
+  },
+  {
+    name: "built-in SSH defaults",
+    trustedConfig: [],
+    expected: ["ssh", "auto"],
+  },
+  {
+    name: "a selected valueless SSH setting",
+    trustedConfig: ["global", "core.sshcommand\nconfigured-ssh", "command", "core.sshcommand"],
+    expected: null,
+  },
+])("uses $name for background fetch and remote HEAD refresh", (scenario) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const cwd = yield* makeTmpDir();
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["remote", "add", "origin", "ssh://example.invalid/repository"]);
+      yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+      yield* git(cwd, ["branch", "--set-upstream-to", `origin/${initialBranch}`]);
+
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const networkCommands: Array<ChildProcess.StandardCommand> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command)) {
+          if (command.args.includes("--show-scope")) {
+            const config = [
+              ...scenario.trustedConfig,
+              "local",
+              "core.sshcommand\nlocal-ssh",
+              "worktree",
+              "ssh.variant\nplink",
+              "",
+            ].join("\0");
+            return Effect.succeed(makeSuccessfulHandle(config));
+          }
+          if (command.args.includes("set-head")) {
+            networkCommands.push(command);
+            return Effect.succeed(makeSuccessfulHandle(""));
+          }
+          if (command.args.includes("fetch")) {
+            networkCommands.push(command);
+            const handle = makeSuccessfulHandle("");
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                ...handle,
+                stderr: command.args.includes("--dry-run")
+                  ? Stream.encodeText(Stream.make("remote refs changed\n"))
+                  : Stream.empty,
+              }),
+            );
+          }
+        }
+        return delegate.spawn(command);
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const hostEnv = yield* HostProcess.Environment;
+      yield* Effect.gen(function* () {
+        yield* driver.statusDetailsRemote(cwd);
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          ...hostEnv,
+          GIT_SSH_COMMAND: scenario.inherited?.[0],
+          GIT_SSH: scenario.legacy,
+          GIT_SSH_VARIANT: scenario.inherited?.[1],
+        }),
+      );
+
+      assert.deepEqual(
+        networkCommands.map((command) =>
+          command.args.includes("set-head") ? "set-head" : "fetch",
+        ),
+        scenario.expected === null
+          ? ["fetch", "set-head"]
+          : ["fetch", "fetch", "set-head", "fetch", "set-head"],
+      );
+      if (scenario.expected !== null) {
+        for (const command of networkCommands.slice(0, 3)) {
+          assert.equal(command.options.env?.GIT_SSH_COMMAND, scenario.expected[0]);
+          assert.equal(command.options.env?.GIT_SSH_VARIANT, scenario.expected[1]);
+        }
+      }
+      for (const command of networkCommands.slice(-2)) {
+        assert.equal(command.options.env?.GIT_SSH_COMMAND, scenario.inherited?.[0]);
+        assert.equal(command.options.env?.GIT_SSH_VARIANT, scenario.inherited?.[1]);
+      }
+    }),
+  ).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("does not fetch for status when the branch tracks a local branch", () =>
@@ -4486,6 +4693,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           },
         ]);
         assert.include(source.diff, "+outside the cone");
+      }),
+    );
+
+    it.effect("reviews only the untracked file inside a sparse-index cone", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "included/tracked.ts", "inside\n");
+        yield* writeTextFile(cwd, "excluded/tracked.ts", "outside\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add sparse directories"]);
+        yield* git(cwd, ["sparse-checkout", "set", "--cone", "--sparse-index", "included"]);
+        yield* writeTextFile(cwd, "included/new.ts", "inside the cone\n");
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree")!;
+        assert.deepStrictEqual(source.files, [
+          {
+            path: "included/new.ts",
+            previousPath: null,
+            changeType: "new",
+            additions: 1,
+            deletions: 0,
+          },
+        ]);
       }),
     );
 
@@ -6047,15 +6281,30 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* initRepoWithCommit(cwd);
           const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
           const untrackedScanRoots: string[][] = [];
+          const indexCommands = new Set<string>();
           const spawner = ChildProcessSpawner.make((command) => {
-            if (
-              ChildProcess.isStandardCommand(command) &&
-              command.args.includes("ls-files") &&
-              command.args.includes("--others")
-            ) {
-              untrackedScanRoots.push(
-                command.args.slice(command.args.indexOf("--") + 1).map(String),
-              );
+            if (ChildProcess.isStandardCommand(command)) {
+              const indexCommand = [
+                "status",
+                "diff-index",
+                "ls-files",
+                "diff",
+                "update-index",
+                "add",
+              ].find((name) => command.args.includes(name));
+              if (indexCommand !== undefined) {
+                assert.deepStrictEqual(
+                  command.args.slice(0, 4),
+                  ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"],
+                  indexCommand,
+                );
+                indexCommands.add(indexCommand);
+              }
+              if (indexCommand === "ls-files" && command.args.includes("--others")) {
+                untrackedScanRoots.push(
+                  command.args.slice(command.args.indexOf("--") + 1).map(String),
+                );
+              }
             }
             return delegate.spawn(command);
           });
@@ -6108,6 +6357,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               assert.lengthOf(status.workingTree.files, 1_001);
             }
           }
+          assert.sameMembers(
+            [...indexCommands],
+            ["status", "diff-index", "ls-files", "diff", "update-index", "add"],
+          );
         }),
     );
 
@@ -7090,6 +7343,55 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* driver.resolveWorktreeBaseRemote({ cwd, refName: "feature/a\u00a0b" }),
           { remoteName: "origin", branchName: "feature/a\u00a0b" },
         );
+      }),
+    );
+
+    it.effect("follows a remote that changed its default branch to one that still exists", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-origin-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "main", "main:develop"]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+        yield* git(cwd, ["fetch", "origin"]);
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        assert.equal(yield* driver.resolveDefaultBranchName(cwd, "origin"), "main");
+
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+
+        assert.equal(yield* driver.resolveDefaultBranchName(cwd, "origin"), "develop");
+      }),
+    );
+
+    it.effect("background status fetch moves the default in listed refs", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-origin-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "main", "main:develop", "main:feature"]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        yield* git(cwd, ["checkout", "-b", "feature", "--track", "origin/feature"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const isDefault = (refs: ReadonlyArray<VcsRef>, name: string) =>
+          refs.find((ref) => ref.name === name)?.isDefault;
+        assert.isTrue(isDefault((yield* driver.listRefs({ cwd })).refs, "main"));
+
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+        yield* driver
+          .statusDetailsRemote(cwd)
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+
+        const refs = (yield* driver.listRefs({ cwd })).refs;
+        assert.isFalse(isDefault(refs, "main"));
+        assert.isTrue(isDefault(refs, "origin/develop"));
       }),
     );
 
@@ -10618,6 +10920,50 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
           assert.equal(yield* git(cwd, ["show", ":a.txt"]), "staged only");
+        }),
+    );
+
+    it.effect.each([
+      { name: "the repository root", project: "" },
+      { name: "a subdirectory", project: "nested" },
+    ])(
+      "keeps a file another process stages while a hook rejects a commit of $name",
+      ({ project }) =>
+        Effect.gen(function* () {
+          const root = yield* makeTmpDir();
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = path.join(root, project);
+          const selected = path.join(project, "selected");
+          yield* writeTextFile(root, "notes", "baseline\n");
+          yield* writeTextFile(root, selected, "baseline\n");
+          yield* initRepoWithCommit(root);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* writeTextFile(root, selected, "original staged content\n");
+          yield* git(root, ["add", "--", selected]);
+          yield* writeTextFile(root, selected, "working copy for attempted commit\n");
+          // Git releases the index lock before pre-commit, so a terminal can stage while it runs.
+          yield* writeTextFile(
+            root,
+            ".git/hooks/pre-commit",
+            [
+              "#!/bin/sh",
+              "unset GIT_INDEX_FILE",
+              "echo 'separately staged while checks ran' > notes",
+              "git add -- notes || exit 2",
+              "echo 'still editing' > notes",
+              "exit 1",
+              "",
+            ].join("\n"),
+          );
+          yield* fs.chmod(path.join(root, ".git/hooks/pre-commit"), 0o755);
+          const head = yield* git(root, ["rev-parse", "HEAD"]);
+
+          yield* driver.commit(cwd, "Rejected", "", { stage: {} }).pipe(Effect.flip);
+
+          assert.equal(yield* git(root, ["rev-parse", "HEAD"]), head);
+          assert.equal(yield* git(root, ["show", ":notes"]), "separately staged while checks ran");
+          assert.equal(yield* git(root, ["show", `:${selected}`]), "original staged content");
         }),
     );
 

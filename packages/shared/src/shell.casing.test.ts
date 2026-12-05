@@ -26,6 +26,11 @@ const cases = [
   { command: "code", entries: { "code.Cmd": "File", "code.cmd": "File" }, expected: "code.cmd" },
   { command: "kiro", entries: { [KELVIN_KIRO]: "File" }, expected: null },
   { command: "My Tool", entries: { "My Tool.Cmd": "File" }, expected: "My Tool.Cmd" },
+  {
+    command: "Claude (Work)",
+    entries: { "Claude (Work).Cmd": "File" },
+    expected: "Claude (Work).Cmd",
+  },
 ] as const;
 // A fixed mtime keeps the listing current for the whole lookup.
 // @effect-diagnostics-next-line globalDate:off
