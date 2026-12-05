@@ -14,7 +14,7 @@ import {
 import * as ServerConfig from "../../config.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
+import { resolveDirectorySetting } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
 /**
@@ -68,7 +68,7 @@ const make = Effect.gen(function* () {
       Effect.map((current) => current.worktreesDirectory),
       Effect.orElseSucceed(() => ""),
     );
-    const parent = resolveWorktreesDirectory(
+    const parent = resolveDirectorySetting(
       worktreesSetting,
       config.worktreesDir,
       path,
