@@ -622,6 +622,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
+    id: "interactive-forms-beta",
+    title: msg("Interactive forms"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta a2ui form ui_render buttons inputs choices agent asks questions")],
+  },
+  {
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",

@@ -22730,5 +22730,43 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"]
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
+  "b66ca2334ccf9cb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se mostró ", ["count"], " formulario interactivo"],
+        "other": ["Se mostró ", ["count"], " formularios interactivos"]
+      }
+    ]
+  ],
+  "00ccda371ad1a600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se intentó mostrar ", ["count"], " formulario interactivo"],
+        "other": ["Se intentó mostrar ", ["count"], " formularios interactivos"]
+      }
+    ]
+  ],
+  "c1febf3f688d6ee1": "Permite que los agentes muestren aquí formularios, opciones y tarjetas en un hilo (A2UI) y reciban tu respuesta. Los agentes inician una sesión con la herramienta una vez activada; los formularios ya mostrados siguen funcionando después de desactivarla.",
+  "772b5392893aafd4": "Formularios interactivos",
+  "ad3607a9b6a133d8": "beta a2ui formulario ui_render botones entradas opciones agente hace preguntas",
+  "d2b5e32ce6b418a3": "Opciones de filtro",
+  "5e6b62f360ba562f": "No se pudo cargar este formulario.",
+  "7e72b6dd14b012de": "El agente eliminó este formulario.",
+  "512522747b827da6": "El agente reemplazó este formulario.",
+  "88775e85f8c5debd": "No se pudo enviar tu respuesta",
+  "2da2332d897df2d9": "El agente cambió este formulario",
+  "33ed7ce19e508377": "Revísalo y vuelve a enviar.",
+  "3c9d3ab04c882b1f": "Este formulario ya fue respondido",
+  "d79754482f8523c7": "Formulario interactivo del agente",
+  "a12a0df2f325cfec": "Respuesta enviada al agente.",
+  "31b59b0a8ced0873": "Respuesta enviada como tu siguiente mensaje.",
+  "8243a1c6a3e86c76": "El agente está esperando tu respuesta.",
+  "cb8a362955574314": "Responde este formulario en el hilo donde se muestra.",
+  "3cbc4e8e20246d67": "Un formulario interactivo. Abre este hilo en T3 Code para verlo.",
+  "e2ff8c6ab00fa6e0": "Este formulario es demasiado grande para mostrarlo."
 }

@@ -23,6 +23,13 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
+  A2uiSubmitActionInput,
+  A2uiSubmitActionResult,
+  A2uiSubscribeSurfaceInput,
+  A2uiSurfaceError,
+  A2uiSurfaceStreamEvent,
+} from "./a2ui.ts";
+import {
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -547,6 +554,8 @@ export const WS_METHODS = {
   mcpAppsToolInfo: "mcpApps.toolInfo",
   mcpAppsReadResource: "mcpApps.readResource",
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
+  a2uiSubscribeSurface: "a2ui.subscribeSurface",
+  a2uiSubmitAction: "a2ui.submitAction",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -1937,6 +1946,19 @@ const WsMcpAppsUpdateModelContextRpc = Rpc.make(WS_METHODS.mcpAppsUpdateModelCon
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsA2uiSubscribeSurfaceRpc = Rpc.make(WS_METHODS.a2uiSubscribeSurface, {
+  payload: A2uiSubscribeSurfaceInput,
+  success: A2uiSurfaceStreamEvent,
+  error: Schema.Union([A2uiSurfaceError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsA2uiSubmitActionRpc = Rpc.make(WS_METHODS.a2uiSubmitAction, {
+  payload: A2uiSubmitActionInput,
+  success: A2uiSubmitActionResult,
+  error: Schema.Union([A2uiSurfaceError, EnvironmentAuthorizationError]),
+});
+
 const WsMcpAppsReadResourceRpc = Rpc.make(WS_METHODS.mcpAppsReadResource, {
   payload: McpAppReadResourceInput,
   success: McpAppReadResourceResult,
@@ -2855,6 +2877,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,
   WsMcpAppsUpdateModelContextRpc,
+  WsA2uiSubscribeSurfaceRpc,
+  WsA2uiSubmitActionRpc,
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,

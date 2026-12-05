@@ -13523,5 +13523,34 @@
         "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
       }
     ]
-  ]
+  ],
+  "7e72b6dd14b012de": "O agente removeu este formulário.",
+  "512522747b827da6": "O agente substituiu este formulário.",
+  "67630de4116bce16": "Resposta enviada.",
+  "6f82680fdb84ad41": "Responda este formulário no T3 Code no desktop ou na web.",
+  "2eb09610b42aa322": "O agente está aguardando sua resposta.",
+  "fd519610d7264524": "Não foi possível enviar sua resposta.",
+  "adbafc1c8852fbf1": "O agente alterou este formulário. Confira e envie novamente.",
+  "96888ca7f111056b": "Este formulário já foi respondido.",
+  "b66ca2334ccf9cb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " formulário interativo exibido"],
+        "other": ["", ["count"], " formulários interativos exibidos"]
+      }
+    ]
+  ],
+  "00ccda371ad1a600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentativa de exibir ", ["count"], " formulário interativo"],
+        "other": ["Tentativa de exibir ", ["count"], " formulários interativos"]
+      }
+    ]
+  ],
+  "d79754482f8523c7": "Formulário interativo do agente"
 }

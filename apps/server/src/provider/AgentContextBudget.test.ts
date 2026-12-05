@@ -63,6 +63,7 @@ import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
+import { A2uiSurfaces } from "../a2ui/A2uiSurfaces.ts";
 
 // Registration only stores tool definitions, so the handlers' services are never called.
 const toolHandlerServices = Layer.mergeAll(
@@ -80,6 +81,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(IssueService)({}),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
   Layer.mock(McpProviderSessions)({}),
+  Layer.mock(A2uiSurfaces)({}),
   ThreadViewers.layer,
   Layer.mock(OrchestratorV2)({}),
   Layer.mock(PeerForwarding)({}),
@@ -181,7 +183,9 @@ it.effect("agent context matches the committed budget", () =>
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-                enabledWhen !== McpInvocationContext.linkedCallersOnly
+                enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+                // Off by default: only agents on a server where someone turned on the lab see it.
+                enabledWhen !== McpInvocationContext.hiddenWhileA2uiOff
               );
             })
             .map(({ tool }) => ({

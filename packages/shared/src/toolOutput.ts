@@ -16,6 +16,12 @@ import {
   type McpAppReference,
 } from "./mcpApp.ts";
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
+import { A2UI_RENDER_TOOL_NAME } from "./a2ui/protocol.ts";
+import {
+  A2UI_OUTPUT_KEY,
+  readA2uiSurfaceReferences,
+  type A2uiSurfaceReference,
+} from "./a2ui/reference.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
@@ -53,6 +59,7 @@ interface CompactToolOutput {
   status?: "rolled_back";
   htmlRender?: HtmlRenderReference;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
+  [A2UI_OUTPUT_KEY]?: ReadonlyArray<A2uiSurfaceReference>;
   thread?: { threadId: string; title?: string; link?: string };
   threads?: Array<{ threadId?: string; status?: "rolled_back" }>;
   linkedCount?: number;
@@ -196,6 +203,8 @@ export function compactDynamicToolOutput(
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
     if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
+    const surfaces = readA2uiSurfaceReferences(data[A2UI_OUTPUT_KEY]);
+    if (surfaces !== undefined) output[A2UI_OUTPUT_KEY] = surfaces;
     const thread = Predicate.isObject(data.thread) ? data.thread : undefined;
     const nestedThreadId = boundedId(thread?.threadId);
     if (nestedThreadId !== undefined) {
@@ -273,6 +282,89 @@ export function htmlRenderFromToolItem(item: {
   }
   const output = compactDynamicToolOutput(item.output);
   return output?.isError ? undefined : output?.htmlRender;
+}
+
+/**
+ * Surfaces a tool call created or updated. `ui_render` names only its thread's own surfaces;
+ * another MCP tool names only the ones its own server sent, so no tool can show another's.
+ */
+export function a2uiSurfacesFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+  readonly input?: unknown;
+  readonly status?: string;
+}): ReadonlyArray<A2uiSurfaceReference> | undefined {
+  const renderTool = resolveT3McpToolId(item.toolName) === A2UI_RENDER_TOOL_NAME;
+  // A waiting call returns only after the user acts, and one a restart cut off never returns,
+  // so show the surfaces its input names.
+  if (renderTool && item.status !== undefined && UNFINISHED_STATUSES.has(item.status)) {
+    // A call cut off may never have applied its updates, so show only what it created.
+    return a2uiSurfacesFromRenderInput(item.input, !RUNNING_STATUSES.has(item.status));
+  }
+  if (item.status !== undefined && item.status !== "completed") return undefined;
+  const output = compactDynamicToolOutput(item.output);
+  const references = output?.isError ? undefined : output?.[A2UI_OUTPUT_KEY];
+  if (references === undefined) return undefined;
+  const t3Tool = item.toolName === OPENCODE_CODE_MODE_TOOL_NAME || renderTool;
+  const owned = references.every(({ mcp }) =>
+    mcp === undefined
+      ? t3Tool
+      : item.toolName === `${mcp.server}.${mcp.tool}` ||
+        item.toolName === claudeMcpToolName(mcp.server, mcp.tool),
+  );
+  return owned ? references : undefined;
+}
+
+const RUNNING_STATUSES = new Set(["pending", "running", "waiting"]);
+const UNFINISHED_STATUSES = new Set([...RUNNING_STATUSES, "interrupted", "cancelled"]);
+const A2UI_INPUT_KEYS = ["createSurface", "updateComponents", "updateDataModel", "deleteSurface"];
+
+/**
+ * What clients need of a `ui_render` call's input: each message's kind and surface id. The full
+ * payload can pass the wire's size cap for tool input, which would hide a waiting form.
+ */
+export function a2uiRenderInputForWire(input: unknown): unknown {
+  const messages =
+    Predicate.isObject(input) && Array.isArray(input.messages) ? input.messages : undefined;
+  if (messages === undefined) return input;
+  return {
+    ...(Predicate.isObject(input) && typeof input.wait === "boolean" ? { wait: input.wait } : {}),
+    messages: messages.slice(0, 64).flatMap((message) => {
+      if (!Predicate.isObject(message)) return [];
+      const key = A2UI_INPUT_KEYS.find((candidate) => Predicate.isObject(message[candidate]));
+      const body = key === undefined ? undefined : (message[key] as Record<string, unknown>);
+      const surfaceId = boundedId(body?.surfaceId);
+      return key === undefined || surfaceId === undefined ? [] : [{ [key]: { surfaceId } }];
+    }),
+  };
+}
+
+function a2uiSurfacesFromRenderInput(
+  input: unknown,
+  createdOnly: boolean,
+): ReadonlyArray<A2uiSurfaceReference> | undefined {
+  const messages =
+    Predicate.isObject(input) && Array.isArray(input.messages) ? input.messages : undefined;
+  const references: A2uiSurfaceReference[] = [];
+  for (const message of messages ?? []) {
+    const body = Predicate.isObject(message)
+      ? createdOnly
+        ? message.createSurface
+        : (message.createSurface ?? message.updateComponents ?? message.updateDataModel)
+      : undefined;
+    const surfaceId = Predicate.isObject(body) ? boundedId(body.surfaceId) : undefined;
+    if (surfaceId === undefined || references.some((entry) => entry.surfaceId === surfaceId)) {
+      continue;
+    }
+    references.push({
+      surfaceKey: surfaceId,
+      surfaceId,
+      generation: 0,
+      created: Predicate.isObject(message) && Predicate.isObject(message.createSurface),
+      pending: true,
+    });
+  }
+  return references.length === 0 ? undefined : references.slice(0, 8);
 }
 
 /** The text `send_to_user` showed the user, which clients render as the agent's own words. */
@@ -390,6 +482,10 @@ export function readToolOutputImage(block: unknown): ToolOutputImage | null {
 
 function outputBlocks(value: unknown): ReadonlyArray<unknown> {
   if (Array.isArray(value)) return value;
+  // A result that also sent A2UI surfaces is wrapped beside their references; its images stay.
+  if (Predicate.isObject(value) && A2UI_OUTPUT_KEY in value && "result" in value) {
+    return outputBlocks(value.result);
+  }
   if (Predicate.isObject(value) && Array.isArray(value.content)) return value.content;
   return [value];
 }

@@ -1,4 +1,5 @@
 import {
+  A2uiSurfaceError,
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
@@ -138,6 +139,8 @@ import * as ThreadManagementService from "./orchestration-v2/ThreadManagementSer
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
+import * as A2uiActions from "./a2ui/A2uiActions.ts";
+import * as A2uiSurfaces from "./a2ui/A2uiSurfaces.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
@@ -1576,6 +1579,10 @@ export const layerWsRpc = (
 
       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
+      const a2uiSurfaces = yield* A2uiSurfaces.A2uiSurfaces;
+      const a2uiActionContext = yield* Effect.context<
+        A2uiSurfaces.A2uiSurfaces | ThreadManagementService.ThreadManagementService
+      >();
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
       const analytics = yield* AnalyticsService.AnalyticsService;
@@ -2847,6 +2854,16 @@ export const layerWsRpc = (
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
         [WS_METHODS.mcpAppsUpdateModelContext]: (input) => mcpAppRequests.updateModelContext(input),
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
+        [WS_METHODS.a2uiSubscribeSurface]: (input) =>
+          a2uiSurfaces.stream(input.threadId, input.surfaceKey).pipe(
+            Stream.map((surface) => ({ surface })),
+            Stream.mapError(
+              (cause) =>
+                new A2uiSurfaceError({ threadId: input.threadId, reason: "request-failed", cause }),
+            ),
+          ),
+        [WS_METHODS.a2uiSubmitAction]: (input) =>
+          A2uiActions.submitA2uiAction(input).pipe(Effect.provide(a2uiActionContext)),
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
         [WS_METHODS.mcpGatewayServers]: () => mcpSignIn.gatewayServers,

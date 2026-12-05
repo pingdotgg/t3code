@@ -22583,5 +22583,43 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "b66ca2334ccf9cb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visade ", ["count"], " interaktivt formulär"],
+        "other": ["Visade ", ["count"], " interaktiva formulär"]
+      }
+    ]
+  ],
+  "00ccda371ad1a600": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte visa ", ["count"], " interaktivt formulär"],
+        "other": ["Försökte visa ", ["count"], " interaktiva formulär"]
+      }
+    ]
+  ],
+  "c1febf3f688d6ee1": "Låt agenter här visa formulär, val och kort i en tråd (A2UI) och få ditt svar tillbaka. Agenter startar en session med verktyget när det är på; formulär som redan visats fortsätter fungera efter att det stängts av.",
+  "772b5392893aafd4": "Interaktiva formulär",
+  "ad3607a9b6a133d8": "beta a2ui formulär ui_render knappar fält val agent ställer frågor",
+  "d2b5e32ce6b418a3": "Filteralternativ",
+  "5e6b62f360ba562f": "Det här formuläret kunde inte läsas in.",
+  "7e72b6dd14b012de": "Agenten tog bort det här formuläret.",
+  "512522747b827da6": "Agenten ersatte det här formuläret.",
+  "88775e85f8c5debd": "Kunde inte skicka ditt svar",
+  "2da2332d897df2d9": "Agenten ändrade det här formuläret",
+  "33ed7ce19e508377": "Kontrollera det och skicka igen.",
+  "3c9d3ab04c882b1f": "Det här formuläret har redan besvarats",
+  "d79754482f8523c7": "Interaktivt formulär från agenten",
+  "a12a0df2f325cfec": "Svar skickat till agenten.",
+  "31b59b0a8ced0873": "Svar skickat som ditt nästa meddelande.",
+  "8243a1c6a3e86c76": "Agenten väntar på ditt svar.",
+  "cb8a362955574314": "Besvara det här formuläret i tråden som visar det.",
+  "3cbc4e8e20246d67": "Ett interaktivt formulär. Öppna den här tråden i T3 Code för att se det.",
+  "e2ff8c6ab00fa6e0": "Formuläret är för stort för att visas."
 }

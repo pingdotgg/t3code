@@ -169,6 +169,7 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
     case "viewed-images":
     case "html-render":
     case "mcp-app":
+    case "a2ui-surface":
       return "embed";
     default:
       return "entry";

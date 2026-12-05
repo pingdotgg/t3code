@@ -73,10 +73,12 @@ import {
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { truncate } from "@t3tools/shared/String";
+import { a2uiCardFilter, type A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
   compactDynamicToolOutput,
+  a2uiSurfacesFromToolItem,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
   mcpAppFromToolItem,
@@ -204,6 +206,15 @@ type RawThreadFeedEntry = (
       readonly revision: string;
       readonly app: McpAppReference;
     }
+  | {
+      readonly type: "a2ui-surface";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      /** The thread that owns the surface; a fork's inherited surface is its source's. */
+      readonly sourceThreadId: ThreadId;
+      readonly surface: A2uiSurfaceReference;
+    }
 ) & { readonly historyEndOrdinal?: number | undefined };
 
 export type ThreadFeedEntry = ThreadFeedEntryContent & {
@@ -220,7 +231,10 @@ export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | und
 }
 
 type ThreadFeedEntryContent =
-  | Extract<RawThreadFeedEntry, { type: "message" | "html-render" | "sent-message" | "mcp-app" }>
+  | Extract<
+      RawThreadFeedEntry,
+      { type: "message" | "html-render" | "sent-message" | "mcp-app" | "a2ui-surface" }
+    >
   | {
       readonly type: "activity-group";
       readonly id: string;
@@ -1231,7 +1245,8 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
   return entry.type === "activity-group" ||
     entry.type === "html-render" ||
     entry.type === "sent-message" ||
-    entry.type === "mcp-app"
+    entry.type === "mcp-app" ||
+    entry.type === "a2ui-surface"
     ? (entry.runId ?? runlessKey)
     : null;
 }
@@ -1604,6 +1619,7 @@ function staysOutOfFold(entry: ThreadFeedEntry): boolean {
     entry.type === "html-render" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app" ||
+    entry.type === "a2ui-surface" ||
     (entry.type === "activity-group" &&
       entry.activities.some(
         (activity) =>
@@ -2833,12 +2849,47 @@ export function buildThreadFeed(
         app,
       });
     }
+    const surfaces = item.type === "dynamic_tool" ? a2uiSurfacesFromToolItem(item) : undefined;
+    for (const surface of surfaces ?? []) {
+      rowEntries.push({
+        type: "a2ui-surface",
+        id: `a2ui-surface:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}:${surface.surfaceKey}`,
+        historyEndOrdinal: item.ordinal,
+        createdAt,
+        runId: item.runId,
+        sourceThreadId: row.sourceThreadId,
+        surface,
+      });
+    }
     projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
     for (const entry of rowEntries) {
       entries.push(entry);
       entryRows.push(index);
     }
   }
+  // Rows cache every reference; which one gets the card depends on the rows before it.
+  const showSurfaceCard = a2uiCardFilter(
+    prefix.flatMap((entry) =>
+      entry.type === "a2ui-surface"
+        ? [{ surface: entry.surface, owner: entry.sourceThreadId }]
+        : [],
+    ),
+  );
+  let kept = 0;
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    if (
+      entry.type === "a2ui-surface" &&
+      !showSurfaceCard({ surface: entry.surface, owner: entry.sourceThreadId })
+    ) {
+      continue;
+    }
+    entries[kept] = entry;
+    entryRows[kept] = entryRows[index]!;
+    kept += 1;
+  }
+  entries.length = kept;
+  entryRows.length = kept;
   const retainedMessageIds = new Set([
     ...foldedAnswerRunIdByMessageId.keys(),
     ...entries.flatMap((entry) => (entry.type === "message" ? [entry.id] : [])),

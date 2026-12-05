@@ -730,6 +730,34 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./a2ui/protocol": {
+      "types": "./src/a2ui/protocol.ts",
+      "import": "./src/a2ui/protocol.ts"
+    },
+    "./a2ui/validate": {
+      "types": "./src/a2ui/validate.ts",
+      "import": "./src/a2ui/validate.ts"
+    },
+    "./a2ui/surface": {
+      "types": "./src/a2ui/surface.ts",
+      "import": "./src/a2ui/surface.ts"
+    },
+    "./a2ui/expressions": {
+      "types": "./src/a2ui/expressions.ts",
+      "import": "./src/a2ui/expressions.ts"
+    },
+    "./a2ui/regex": {
+      "types": "./src/a2ui/regex.ts",
+      "import": "./src/a2ui/regex.ts"
+    },
+    "./a2ui/tree": {
+      "types": "./src/a2ui/tree.ts",
+      "import": "./src/a2ui/tree.ts"
+    },
+    "./a2ui/reference": {
+      "types": "./src/a2ui/reference.ts",
+      "import": "./src/a2ui/reference.ts"
     }
   },
   "scripts": {

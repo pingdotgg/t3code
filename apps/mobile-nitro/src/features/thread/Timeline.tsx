@@ -1,3 +1,4 @@
+import { A2uiSurfaceCard } from "./A2uiSurfaceCard.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -1327,8 +1328,24 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
       return <HtmlRenderEntry entry={entry} />;
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
+    case "a2ui-surface":
+      return <A2uiSurfaceEntry entry={entry} />;
   }
 });
+
+function A2uiSurfaceEntry(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "a2ui-surface" }>;
+}) {
+  const { threadRef } = useActions();
+  return (
+    <A2uiSurfaceCard
+      environmentId={threadRef.environmentId}
+      threadId={props.entry.sourceThreadId}
+      conversationThreadId={threadRef.threadId}
+      reference={props.entry.surface}
+    />
+  );
+}
 
 function SentMessageEntry(props: { readonly text: string }) {
   const { threadRef } = useActions();

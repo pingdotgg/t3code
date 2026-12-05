@@ -17,3 +17,11 @@ MCP servers supporting the [MCP Apps](https://github.com/modelcontextprotocol/ex
 - **Safety**: T3 Code asks before an MCP app runs non-read-only server tools, posts messages to the thread, opens links (mobile), or saves files. Navigating away from its own page stops the app.
 - **Session requirement**: Apps remain viewable after a turn ends, but interacting with them requires the thread's agent session to be running.
 - **Full screen**: Expand an app full screen and press `Esc` (or the corner button) to return to the thread.
+
+## Interactive forms (Labs)
+
+Turn on **Settings → Labs → Interactive forms** and agents can show a form, a set of choices or a card in the thread instead of asking in prose. These use [A2UI](https://a2ui.org) and T3 Code's own controls and theme.
+
+- **Answering**: Your first answer locks the form for every device. If the agent waits on the form, your answer goes straight back to it; otherwise it arrives as your next message, queued behind a running turn. The agent can update a form in place, which opens it again.
+- **Phones**: The mobile app shows each form's text and values. You can answer a form of buttons only, such as a confirmation, from your phone; a form with fields is answered on desktop or the web.
+- **Other MCP servers**: A server whose tool returns an `application/a2ui+json` resource shows it under the tool call on Codex. Claude Code turns such resources into plain text, so they show as a normal tool result there.
