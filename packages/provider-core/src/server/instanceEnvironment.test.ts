@@ -81,9 +81,50 @@ describe("mergeProviderInstanceEnvironment", () => {
         OPENROUTER_API_KEY: "sk-or-test",
         ANTHROPIC_API_KEY: "",
         OPENAI_API_KEY: "inherited",
-        PATH: "/bin",
+        PATH: "/bin:/home/ada/.local/bin",
       });
-    }),
+    }).pipe(Effect.provideService(HostProcess.HomeDirectory, "/home/ada")),
+  );
+
+  it.effect.each([
+    {
+      label: "appends them after the user's entries",
+      path: "/usr/bin",
+      expected: "/usr/bin:/home/ada/.local/bin",
+    },
+    {
+      label: "keeps an entry the user already has",
+      path: "/home/ada/.local/bin/:/usr/bin",
+      expected: "/home/ada/.local/bin/:/usr/bin",
+    },
+    { label: "fills an empty PATH", path: "", expected: "/home/ada/.local/bin" },
+  ])("puts vendor CLI install folders on PATH: $label", ({ path, expected }) =>
+    Effect.gen(function* () {
+      expect((yield* mergeProviderInstanceEnvironment(undefined, { PATH: path })).PATH).toBe(
+        expected,
+      );
+      // No PATH means the platform default; adding one would hide it.
+      expect(yield* mergeProviderInstanceEnvironment(undefined, {})).toEqual({});
+    }).pipe(
+      Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
+      Effect.provideService(HostProcess.Platform, "linux"),
+    ),
+  );
+
+  it.effect("puts each Windows vendor CLI install folder on the PATH spelling it finds", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* mergeProviderInstanceEnvironment(undefined, {
+          Path: "C:\\Windows;c:\\users\\ada\\.local\\bin",
+          USERPROFILE: "C:\\Users\\ada",
+          LOCALAPPDATA: "D:\\Local",
+        }),
+      ).toEqual({
+        Path: "C:\\Windows;c:\\users\\ada\\.local\\bin;D:\\Local\\Programs\\OpenAI\\Codex\\bin;D:\\Local\\agy\\bin",
+        USERPROFILE: "C:\\Users\\ada",
+        LOCALAPPDATA: "D:\\Local",
+      });
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 
   const appDir = "/tmp/.mount_T3-CodXXXX";
@@ -129,12 +170,15 @@ describe("mergeProviderInstanceEnvironment", () => {
         });
 
         expect(merged).toEqual({
-          PATH: ":/usr/bin",
+          PATH: ":/usr/bin:/home/ada/.local/bin",
           LD_LIBRARY_PATH: keptLibraryPath,
           XDG_DATA_DIRS: "/usr/share",
           ...(environment ? { CUSTOM_VALUE: "set" } : {}),
         });
-      }),
+      }).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
+        Effect.provideService(HostProcess.Platform, "linux"),
+      ),
   );
 
   it.effect("replaces every inherited spelling of a name on Windows, and only there", () =>
@@ -155,11 +199,11 @@ describe("mergeProviderInstanceEnvironment", () => {
         ),
       ).toEqual({ CODEX_HOME: "/home/ada/corp" });
       // Upper case sorts first, so it also wins where a spawn merges the parent environment back.
-      expect(yield* merge("win32")).toEqual({ HTTPS_PROXY: "http://gateway", PATH: "/bin" });
-      expect(yield* merge("linux")).toEqual({
+      expect(yield* merge("win32")).toMatchObject({ HTTPS_PROXY: "http://gateway" });
+      expect(Object.keys(yield* merge("win32")).toSorted()).toEqual(["HTTPS_PROXY", "PATH"]);
+      expect(yield* merge("linux")).toMatchObject({
         HTTPS_PROXY: "http://mine",
         Https_Proxy: "http://gateway",
-        PATH: "/bin",
       });
     }),
   );
