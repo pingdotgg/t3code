@@ -42,9 +42,10 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
-import { openSettings } from "../settings/settings-navigation";
+import { openEnvironments, openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { workspaceTabColumns } from "../layout/workspace/workspace-tab-navigation";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
@@ -179,7 +180,12 @@ export function HomeRouteScreen() {
       <>
         <WorkspaceListHeader
           accessibilityLabel={gt`T3 Code, Threads`}
-          onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
+          onOpenEnvironments={() =>
+            openEnvironments(
+              navigation,
+              workspaceTabColumns(Platform.OS, "threads", layout.usesSplitView),
+            )
+          }
           search={{
             value: searchQuery,
             onChangeText: setSearchQuery,
