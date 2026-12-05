@@ -213,6 +213,7 @@ export function SettingsSection({
   icon,
   titleAction,
   headerAction,
+  description,
   variant = "grouped",
   children,
   className,
@@ -223,6 +224,8 @@ export function SettingsSection({
   icon?: ReactNode;
   titleAction?: ReactNode;
   headerAction?: ReactNode;
+  /** A line under the title on what the section is for, when its rows don't say. */
+  description?: ReactNode;
   variant?: "grouped" | "plain";
   children: ReactNode;
 }) {
@@ -251,6 +254,9 @@ export function SettingsSection({
           </div>
           {headerAction ? (
             <div className="flex min-h-7 min-w-7 items-center justify-end">{headerAction}</div>
+          ) : null}
+          {description ? (
+            <p className="w-full text-xs text-muted-foreground">{description}</p>
           ) : null}
         </div>
       )}

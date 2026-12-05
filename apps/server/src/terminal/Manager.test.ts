@@ -1033,6 +1033,33 @@ it.layer(
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("checks permission for a write after a pending paste finishes", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+      yield* manager.write({ ...target, data: "first", plainWrite: "start" }, "paste");
+      let permitted = true;
+      const canWrite = Effect.sync(() => permitted);
+      const pending = yield* manager
+        .writeAuthorized({ ...target, data: "guarded" }, canWrite)
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      expect(process.writes).toEqual(["first"]);
+
+      permitted = false;
+      yield* manager.write({ ...target, data: "last", plainWrite: "end" }, "paste");
+
+      expect(yield* Fiber.join(pending)).toBe(false);
+      expect(process.writes).toEqual(["first", "last"]);
+
+      permitted = true;
+      expect(yield* manager.writeAuthorized({ ...target, data: "guarded" }, canWrite)).toBe(true);
+      expect(process.writes).toEqual(["first", "last", "guarded"]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect.each(["raw", "close", "deadline"] as const)(
     "holds a new shell's overlong command until its terminal leaves canonical mode (%s)",
     (outcome) =>
@@ -1169,7 +1196,7 @@ it.layer(
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
-  it.effect.each(["raw", "deadline", "close", "interrupt"] as const)(
+  it.effect.each(["raw", "deadline", "close", "interrupt", "denied"] as const)(
     "keeps Enter behind a held overlong line that has no newline yet (%s)",
     (outcome) =>
       Effect.gen(function* () {
@@ -1191,12 +1218,16 @@ it.layer(
         const line = `echo ${"x".repeat(5_000)}`;
 
         yield* manager.write({ ...target, data: "y\r" });
-        const pasted = yield* manager
-          .write({ ...target, data: line })
-          .pipe(Effect.forkScoped({ startImmediately: true }));
-        const enter = yield* manager
-          .write({ ...target, data: "\r" })
-          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const pasted = yield* (
+          outcome === "denied"
+            ? manager.writeAuthorized({ ...target, data: line }, Effect.succeed(false))
+            : manager.write({ ...target, data: line })
+        ).pipe(Effect.forkScoped({ startImmediately: true }));
+        const enter = yield* (
+          outcome === "denied"
+            ? manager.writeAuthorized({ ...target, data: "\r" }, Effect.succeed(true))
+            : manager.write({ ...target, data: "\r" })
+        ).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* answerProbe(true);
         expect(process.writes).toEqual(["y\r"]);
 
@@ -1224,8 +1255,14 @@ it.layer(
         process.emitData("$ ");
         yield* TestClock.adjust("250 millis");
         yield* answerProbe(false);
-        yield* Fiber.join(pasted);
-        yield* Fiber.join(enter);
+        const pastedResult = yield* Fiber.join(pasted);
+        const enterResult = yield* Fiber.join(enter);
+        if (outcome === "denied") {
+          expect(pastedResult).toBe(false);
+          expect(enterResult).toBe(false);
+          expect(process.writes).toEqual(["y\r"]);
+          return;
+        }
         expect(process.writes).toEqual(["y\r", line, "\r"]);
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
