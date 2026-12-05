@@ -128,6 +128,8 @@ export interface AcpSessionRuntimeOptions {
   readonly processGroupPlatform?: NodeJS.Platform;
   readonly processGroupTerminationGrace?: Duration.Input;
   // How long a closing runtime waits after SIGTERM before it sends SIGKILL to the agent.
+  // With ownDetachedProcessGroup, the group is terminated first and processGroupTerminationGrace
+  // governs instead.
   readonly agentTerminationGrace?: Duration.Input;
   readonly windowsProcessTreeTerminator?: (
     pid: number,
