@@ -14458,7 +14458,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         subagents,
         messages,
       };
-      const pending = (yield* Ref.get(events)).filter((event) => event.threadId === command.threadId);
+      const pending = (yield* Ref.get(events)).filter(
+        (event) => event.threadId === command.threadId,
+      );
       yield* disposeDelegatedCompletionCohort({
         ...input,
         projection: pending.reduce(applyToProjection, base),
