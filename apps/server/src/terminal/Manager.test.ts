@@ -67,7 +67,7 @@ import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 
 vi.mock("effect/SynchronizedRef", async (importOriginal) => {
   const original = await importOriginal<typeof SynchronizedRef>();
-  return { ...original, make: vi.fn(original.make) };
+  return { ...original, make: vi.fn(original.make), modify: vi.fn(original.modify) };
 });
 
 // The server omits DOM types, which include TypeScript's WebAssembly declarations.
@@ -2653,5 +2653,59 @@ it.layer(
       const reopened = yield* manager.open(openInput({ terminalId: "term-evicted" }));
       expect(reopened.history).toBe("");
     }),
+  );
+
+  it.effect(
+    "keeps persisting terminal output when close is interrupted before removing the session",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        yield* manager.open(openInput());
+        const process = ptyAdapter.processes[0]!;
+        const oldSeen = yield* Deferred.make<void>();
+        const unsubOld = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data.includes("OLD")
+            ? Deferred.succeed(oldSeen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData("OLD");
+        yield* Deferred.await(oldSeen);
+        unsubOld();
+
+        const enteredModify = yield* Deferred.make<void>();
+        const releaseModify = yield* Deferred.make<void>();
+        const originalModify = vi.mocked(SynchronizedRef.modify).getMockImplementation()!;
+        let intercepted = false;
+        using _pauseClose = vi.spyOn(SynchronizedRef, "modify").mockImplementation((ref, f) => {
+          if (!intercepted) {
+            intercepted = true;
+            return Deferred.succeed(enteredModify, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseModify)),
+              Effect.andThen(originalModify(ref, f)),
+            );
+          }
+          return originalModify(ref, f);
+        });
+
+        const closing = yield* manager
+          .close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(enteredModify);
+        yield* Fiber.interrupt(closing);
+
+        const newSeen = yield* Deferred.make<void>();
+        const unsubNew = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data.includes("NEW")
+            ? Deferred.succeed(newSeen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData("NEW");
+        yield* Deferred.await(newSeen);
+        unsubNew();
+
+        yield* manager.close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID });
+        const reopened = yield* manager.open(openInput());
+        expect(reopened.history).toBe("OLDNEW");
+      }),
   );
 });
