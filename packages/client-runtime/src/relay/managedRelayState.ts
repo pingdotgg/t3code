@@ -1,6 +1,8 @@
 import { msg } from "gt-i18n";
 import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { RelayHostRequest, RelayHostRequestId } from "@t3tools/contracts/relay";
+import { hostKeyThumbprint, hostRequestWords } from "@t3tools/shared/hostRequest";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -50,7 +52,7 @@ export interface ManagedRelaySnapshotState<A> {
 }
 
 export interface ManagedRelayQueryEvent {
-  readonly operation: "environments" | "devices" | "t3chat-link";
+  readonly operation: "environments" | "devices" | "t3chat-link" | "host-requests";
   readonly stage: "clerk-token" | "relay-request";
   readonly phase: "start" | "success" | "failure";
   readonly accountId: string;
@@ -207,12 +209,13 @@ const SIGN_IN_BEFORE = {
   deregister: msg("Sign in to T3 Connect before deregistering an environment."),
   "link-t3chat": msg("Sign in to T3 Connect before linking T3 Chat."),
   "unlink-t3chat": msg("Sign in to T3 Connect before unlinking T3 Chat."),
+  "decide-host-request": msg("Sign in to T3 Connect before adding or rejecting a machine."),
 };
 
 function requireSessionClerkToken(
   registry: AtomRegistry.AtomRegistry,
   accountId: string,
-  action: "deregister" | "link-t3chat" | "unlink-t3chat",
+  action: keyof typeof SIGN_IN_BEFORE,
 ): Effect.Effect<string, ManagedRelaySessionError> {
   const session = registry.get(managedRelaySessionAtom);
   if (!session || session.accountId !== accountId) {
@@ -248,6 +251,65 @@ export const unlinkManagedRelayT3Chat = Effect.fn("clientRuntime.managedRelaySes
     yield* relay.unlinkT3Chat({ clerkToken });
   },
 );
+
+/**
+ * Adds the machine for the key the approver was shown. Callers refresh `hostRequestsAtom`
+ * afterwards; a lost race fails with the request's current status.
+ */
+export const approveManagedRelayHostRequest = Effect.fn(
+  "clientRuntime.managedRelaySession.approveHostRequest",
+)(function* (
+  registry: AtomRegistry.AtomRegistry,
+  input: {
+    readonly accountId: string;
+    readonly requestId: RelayHostRequestId;
+    readonly hostKeyThumbprint: string;
+  },
+) {
+  const clerkToken = yield* requireSessionClerkToken(
+    registry,
+    input.accountId,
+    "decide-host-request",
+  );
+  const relay = yield* ManagedRelay.ManagedRelayClient;
+  return yield* relay.approveHostRequest({
+    clerkToken,
+    requestId: input.requestId,
+    hostKeyThumbprint: input.hostKeyThumbprint,
+  });
+});
+
+export const rejectManagedRelayHostRequest = Effect.fn(
+  "clientRuntime.managedRelaySession.rejectHostRequest",
+)(function* (
+  registry: AtomRegistry.AtomRegistry,
+  input: { readonly accountId: string; readonly requestId: RelayHostRequestId },
+) {
+  const clerkToken = yield* requireSessionClerkToken(
+    registry,
+    input.accountId,
+    "decide-host-request",
+  );
+  const relay = yield* ManagedRelay.ManagedRelayClient;
+  return yield* relay.rejectHostRequest({ clerkToken, requestId: input.requestId });
+});
+
+/**
+ * Words computed here from the key the relay returned, never taken from the relay.
+ * `keyMatches` is false when the key does not hash to the thumbprint an approval would send.
+ */
+export function describeHostRequest(request: RelayHostRequest): {
+  readonly words: ReadonlyArray<string>;
+  readonly keyMatches: boolean;
+} {
+  return {
+    words: hostRequestWords({
+      requestId: request.requestId,
+      hostKeyThumbprint: request.hostKeyThumbprint,
+    }),
+    keyMatches: hostKeyThumbprint(request.environmentPublicKey) === request.hostKeyThumbprint,
+  };
+}
 
 function requireClerkToken(
   get: Atom.AtomContext,
@@ -410,10 +472,37 @@ export function createManagedRelayQueryManager(
       ),
   );
 
+  const hostRequestsAtom = Atom.family((accountId: string) =>
+    runtime
+      .atom((get) =>
+        Effect.gen(function* () {
+          const base = { operation: "host-requests" as const, accountId };
+          const clerkToken = yield* observe(
+            { ...base, stage: "clerk-token" },
+            requireClerkToken(get, accountId),
+          );
+          const relay = yield* ManagedRelay.ManagedRelayClient;
+          return yield* observe(
+            { ...base, stage: "relay-request" },
+            relay.listHostRequests({ clerkToken }),
+          );
+        }).pipe(logListingFailure("host request")),
+      )
+      .pipe(
+        Atom.swr({ staleTime, revalidateOnMount: true }),
+        Atom.setIdleTTL(idleTtl),
+        Atom.withLabel(`managed-relay:host-requests:${accountId}`),
+      ),
+  );
+
   return {
     environmentsAtom,
     devicesAtom,
     t3ChatLinkAtom,
+    hostRequestsAtom,
+    refreshHostRequests(registry: AtomRegistry.AtomRegistry, accountId: string): void {
+      registry.refresh(hostRequestsAtom(accountId));
+    },
     refreshEnvironments(registry: AtomRegistry.AtomRegistry, accountId: string): void {
       registry.refresh(environmentsAtom(accountId));
     },
