@@ -11,9 +11,11 @@ import {
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Image } from "expo-image";
 import { AppState, Pressable, View } from "react-native";
 
+import { T3_CODE_BRAND_MARK_SOURCE } from "../../components/brandAssets";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -26,6 +28,7 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentShellReadiness } from "../../state/shell";
 import { availableCloudEnvironmentPresentation } from "../cloud/cloudEnvironmentPresentation";
+import { ConnectSignInButtons } from "../cloud/ConnectSignInButtons";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
@@ -36,11 +39,14 @@ const WATCH_INTERVAL_MS = 5_000;
 const WATCH_MAX_TICKS = 12;
 
 export interface T3ConnectComputerPickerProps {
-  readonly onAdvanced: () => void;
+  /** Opens direct pairing. Leave it out when the screen draws its own Advanced control. */
+  readonly onAdvanced?: () => void;
   readonly onSelectionStart?: () => void;
   readonly onSelectedLive?: (environmentId: EnvironmentId) => void;
   readonly variant?: "landing" | "embedded";
   readonly active?: boolean;
+  /** First run: an account with one available computer connects to it without a tap. */
+  readonly autoOpenSingleComputer?: boolean;
 }
 
 export function T3ConnectComputerPicker(props: T3ConnectComputerPickerProps) {
@@ -54,6 +60,7 @@ function ConfiguredT3ConnectComputerPicker({
   onSelectedLive,
   variant = "landing",
   active = true,
+  autoOpenSingleComputer = false,
 }: T3ConnectComputerPickerProps) {
   const gt = useGT();
   const m = useMessages();
@@ -76,6 +83,8 @@ function ConfiguredT3ConnectComputerPicker({
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
   const [trackedUserId, setTrackedUserId] = useState<string | null | undefined>(userId);
+  // The account whose only computer this screen already opened, so going back does not reopen it.
+  const [autoOpenedFor, setAutoOpenedFor] = useState<string | null>(null);
 
   if (trackedUserId !== userId) {
     setTrackedUserId(userId);
@@ -217,6 +226,47 @@ function ConfiguredT3ConnectComputerPicker({
     void runComputerSetup(entry, label);
   };
 
+  const computers = controller.relayEnvironments;
+  const isInitialLoading =
+    computers.length === 0 &&
+    !controller.relayDiscovery.error &&
+    (!controller.relayDiscovery.isListed || controller.relayDiscovery.isRefreshing);
+  const availableEntries = computers.filter((entry) => {
+    const presentation = availableCloudEnvironmentPresentation(
+      {
+        isStatusPending: entry.availability === "checking",
+        status: entry.status,
+        statusError: entry.error,
+        statusErrorTraceId: entry.traceId,
+      },
+      m,
+    );
+    return presentation.connectionState === "available" && entry.availability !== "checking";
+  });
+  const singlePrimaryId =
+    computers.length === 1 && availableEntries.length === 1
+      ? availableEntries[0]!.environment.environmentId
+      : null;
+
+  const autoOpenId =
+    autoOpenSingleComputer &&
+    isSignedIn === true &&
+    selectedSetup === null &&
+    autoOpenedFor !== userId
+      ? singlePrimaryId
+      : null;
+  const openOnlyComputer = useEffectEvent(() => {
+    const entry = computers.find((candidate) => candidate.environment.environmentId === autoOpenId);
+    if (!entry) return;
+    setAutoOpenedFor(userId ?? null);
+    handleOpenComputer(entry);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the relay connection to the only computer on the account, once per sign-in
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- Opening a computer records the choice the same way a tap on its row does.
+    if (autoOpenId !== null) openOnlyComputer();
+  }, [autoOpenId]);
+
   if (!isLoaded) {
     return (
       <View collapsable={false} className="items-center gap-3 py-8">
@@ -226,39 +276,36 @@ function ConfiguredT3ConnectComputerPicker({
   }
 
   if (!isSignedIn) {
+    const landing = variant === "landing";
     return (
-      <View
-        collapsable={false}
-        className={cn("w-full gap-5", variant === "landing" ? "items-center" : "")}
-      >
-        <View
-          collapsable={false}
-          className={cn("gap-2", variant === "landing" ? "items-center px-2" : "px-1")}
-        >
-          <Text
-            textRole="title"
-            className={cn("font-t3-bold text-foreground", variant === "landing" && "text-center")}
-          >
-            <T>Connect your computer</T>
-          </Text>
+      <View collapsable={false} className="w-full gap-7">
+        <View collapsable={false} className={cn("gap-2", landing ? "items-center" : "px-1")}>
+          {landing ? (
+            <>
+              <Image
+                source={T3_CODE_BRAND_MARK_SOURCE}
+                accessibilityIgnoresInvertColors
+                style={{ width: 64, height: 64, borderRadius: 15, marginBottom: 12 }}
+              />
+              <Text textRole="largeTitle" className="text-center font-t3-bold text-foreground">
+                {gt`Sign in to ${{ product: "T3 Code" }}`}
+              </Text>
+            </>
+          ) : null}
           <Text
             textRole="body"
-            className={cn(
-              "leading-normal text-foreground-muted",
-              variant === "landing" && "text-center",
-            )}
+            className={cn("leading-normal text-foreground-muted", landing && "text-center")}
           >
-            <T>Sign in with the T3 account you use on your computer.</T>
+            <T>Use the same account as on your computer.</T>
           </Text>
         </View>
 
-        <View collapsable={false} className="w-full gap-2.5">
-          <Button
-            tone="primary"
-            fullWidth
-            label={gt`Sign in to ${{ product: "T3 Connect" }}`}
-            onPress={openSignIn}
-          />
+        <ConnectSignInButtons
+          onOpenFullSignIn={openSignIn}
+          onOpenLegal={() => navigation.navigate("SettingsLegal")}
+        />
+
+        {onAdvanced === undefined ? null : (
           <Button
             tone="text"
             fullWidth
@@ -266,7 +313,7 @@ function ConfiguredT3ConnectComputerPicker({
             accessibilityHint={gt`Pair directly with a QR code or address`}
             onPress={onAdvanced}
           />
-        </View>
+        )}
       </View>
     );
   }
@@ -300,42 +347,25 @@ function ConfiguredT3ConnectComputerPicker({
     );
   }
 
-  const computers = controller.relayEnvironments;
-  const isInitialLoading =
-    computers.length === 0 &&
-    !controller.relayDiscovery.error &&
-    (!controller.relayDiscovery.isListed || controller.relayDiscovery.isRefreshing);
-  const availableEntries = computers.filter((entry) => {
-    const presentation = availableCloudEnvironmentPresentation(
-      {
-        isStatusPending: entry.availability === "checking",
-        status: entry.status,
-        statusError: entry.error,
-        statusErrorTraceId: entry.traceId,
-      },
-      m,
-    );
-    return presentation.connectionState === "available" && entry.availability !== "checking";
-  });
-  const singlePrimaryId =
-    computers.length === 1 && availableEntries.length === 1
-      ? availableEntries[0]!.environment.environmentId
-      : null;
+  const hasNoComputers = computers.length === 0 && !isInitialLoading;
 
   return (
-    <View collapsable={false} className="w-full gap-4">
-      <View collapsable={false} className="gap-1 px-1">
-        <Text className="text-xs font-t3-bold uppercase text-foreground-muted">T3 Connect</Text>
-        <Text textRole="title" className="font-t3-bold text-foreground">
-          {computers.length === 0 && !isInitialLoading
-            ? gt`No computers yet`
-            : computers.length === 1
-              ? gt`Your computer`
-              : gt`Your computers`}
-        </Text>
-      </View>
+    <View collapsable={false} className="w-full gap-5">
+      <AccountRow
+        accountLabel={accountLabel}
+        authMethod={authMethod}
+        imageUrl={user?.imageUrl ?? null}
+        switching={isSwitchingAccount}
+        onSwitch={handleSwitchAccount}
+      />
 
-      <AccountIdentityCard accountLabel={accountLabel} authMethod={authMethod} />
+      <Text textRole="largeTitle" className="px-1 font-t3-bold text-foreground">
+        {hasNoComputers && !controller.relayDiscovery.error
+          ? gt`Set up your computer`
+          : computers.length === 1
+            ? gt`Your computer`
+            : gt`Your computers`}
+      </Text>
 
       {isInitialLoading ? (
         <View collapsable={false} className="items-center gap-3 rounded-[24px] bg-grouped-card p-6">
@@ -376,28 +406,41 @@ function ConfiguredT3ConnectComputerPicker({
           />
         </View>
       ) : computers.length === 0 ? (
-        <View collapsable={false} className="gap-3 rounded-[24px] bg-grouped-card p-5">
-          <Text className="text-sm leading-normal text-foreground">
-            <T>On your computer, press ⌘K or Ctrl+K and choose Connect your phone.</T>
-          </Text>
-          <Text className="text-sm leading-normal text-foreground-muted">
-            {hasManuallyChecked
-              ? gt`Checked just now. Still waiting for your computer on this account.`
-              : isWatching
-                ? gt`Check that the email matches. We’ll check again automatically while this screen is open.`
-                : gt`Check that the email matches, then check again.`}
-          </Text>
-          <Button
-            tone="secondary"
-            fullWidth
-            loading={isManualRefreshing}
-            label={gt`Check again`}
-            onPress={handleManualCheck}
-          />
+        <View collapsable={false} className="gap-4">
+          <View
+            collapsable={false}
+            style={{ borderCurve: "continuous" }}
+            className="gap-4 rounded-[22px] bg-grouped-card p-4"
+          >
+            <SetupStep step={1}>
+              <T>Open T3 Code on your computer.</T>
+            </SetupStep>
+            <SetupStep step={2}>
+              <T>Press ⌘K or Ctrl+K, then choose Connect your phone.</T>
+            </SetupStep>
+            <SetupStep step={3}>{gt`Sign in there as ${{ account: accountLabel }}.`}</SetupStep>
+          </View>
+          {isWatching && !hasManuallyChecked ? (
+            <Text className="text-center text-sm text-foreground-muted">
+              <T>Your computer shows up here on its own.</T>
+            </Text>
+          ) : (
+            <Button
+              tone="secondary"
+              fullWidth
+              loading={isManualRefreshing}
+              label={gt`Check again`}
+              onPress={handleManualCheck}
+            />
+          )}
         </View>
       ) : (
         <View collapsable={false} className="gap-3">
-          <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
+          <View
+            collapsable={false}
+            style={{ borderCurve: "continuous" }}
+            className="overflow-hidden rounded-[22px] bg-grouped-card"
+          >
             {computers.map((entry, index) => {
               const displayLabel =
                 controller.relayEnvironmentLabels.get(entry.environment.environmentId) ??
@@ -405,7 +448,7 @@ function ConfiguredT3ConnectComputerPicker({
               const isPrimary = entry.environment.environmentId === singlePrimaryId;
               return (
                 <View key={entry.environment.environmentId} collapsable={false}>
-                  {index > 0 ? <View className="ml-4 border-t border-border-subtle" /> : null}
+                  {index > 0 ? <View className="ml-14 h-px bg-border" /> : null}
                   <DiscoverableComputerRow
                     entry={entry}
                     label={displayLabel}
@@ -435,60 +478,78 @@ function ConfiguredT3ConnectComputerPicker({
         </View>
       )}
 
-      <View
-        collapsable={false}
-        className="flex-row items-center justify-between gap-2 border-t border-border-subtle pt-2"
-      >
+      {onAdvanced === undefined ? null : (
         <Button
           tone="text"
-          size="compact"
-          disabled={isSwitchingAccount}
-          label={gt`Switch account`}
-          onPress={handleSwitchAccount}
-        />
-        <Button
-          tone="text"
-          size="compact"
+          fullWidth
           label={gt`Advanced`}
           accessibilityHint={gt`Pair directly with a QR code or address`}
           onPress={onAdvanced}
         />
-      </View>
+      )}
     </View>
   );
 }
 
-function AccountIdentityCard({
+/** Who is signed in and how, so a wrong account is visible before any computer is missing. */
+function AccountRow({
   accountLabel,
   authMethod,
+  imageUrl,
+  switching,
+  onSwitch,
 }: {
   readonly accountLabel: string;
   readonly authMethod: string | null;
+  readonly imageUrl: string | null;
+  readonly switching: boolean;
+  readonly onSwitch: () => void;
 }) {
   const gt = useGT();
   const initial = accountLabel.trim().charAt(0).toUpperCase() || "T";
   return (
     <View
       collapsable={false}
-      className="flex-row items-center gap-3 rounded-[20px] bg-grouped-card px-4 py-3"
+      style={{ borderCurve: "continuous" }}
+      className="flex-row items-center gap-3 rounded-[22px] bg-grouped-card py-3 pl-4 pr-2"
     >
-      <View className="h-9 w-9 items-center justify-center rounded-full bg-subtle-strong">
+      <View className="h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-subtle-strong">
         <Text className="text-sm font-t3-bold text-foreground">{initial}</Text>
+        {imageUrl ? (
+          <Image
+            source={{ uri: imageUrl }}
+            accessibilityIgnoresInvertColors
+            style={{ position: "absolute", width: 36, height: 36 }}
+          />
+        ) : null}
       </View>
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className="text-sm font-t3-bold text-foreground" numberOfLines={1}>
           {accountLabel}
         </Text>
-        {authMethod ? (
-          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-            {gt`Last used here · ${{ method: authMethod }}`}
-          </Text>
-        ) : (
-          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-            <T>T3 Connect account</T>
-          </Text>
-        )}
+        <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+          {authMethod ? gt`Signed in with ${{ method: authMethod }}` : gt`Signed in`}
+        </Text>
       </View>
+      <Button
+        tone="text"
+        size="compact"
+        disabled={switching}
+        label={gt({ context: "button that signs out to use another account" })`Switch`}
+        accessibilityLabel={gt`Switch account`}
+        onPress={onSwitch}
+      />
+    </View>
+  );
+}
+
+function SetupStep({ step, children }: { readonly step: number; readonly children: ReactNode }) {
+  return (
+    <View className="flex-row gap-3">
+      <View className="h-6 w-6 items-center justify-center rounded-full bg-subtle-strong">
+        <Text className="text-xs font-t3-bold text-foreground">{step}</Text>
+      </View>
+      <Text className="min-w-0 flex-1 text-base leading-snug text-foreground">{children}</Text>
     </View>
   );
 }
@@ -525,22 +586,27 @@ function DiscoverableComputerRow({
   const isUnavailable = presentation.connectionState === "error";
   const canOpen = !isUnsupported && !isUnavailable;
 
+  const machineIcon = (
+    <View className="h-7 w-7 items-center justify-center">
+      <EnvironmentMachineSymbol kind={machine} size={19} tintColorClassName="accent-icon-muted" />
+    </View>
+  );
+
   if (primary && canOpen && !isChecking) {
     return (
-      <View collapsable={false} className="gap-3 p-4">
-        <View className="flex-row items-center gap-2">
-          <ConnectionStatusDot state="connected" pulse={false} size={7} />
-          <EnvironmentMachineSymbol
-            kind={machine}
-            size={15}
-            tintColorClassName="accent-foreground-muted"
-          />
-          <Text className="min-w-0 flex-1 text-base font-t3-bold text-foreground" numberOfLines={1}>
+      <View collapsable={false} className="gap-4 p-4">
+        <View className="flex-row items-center gap-3">
+          {machineIcon}
+          <Text
+            className="min-w-0 flex-1 text-base font-t3-medium text-foreground"
+            numberOfLines={1}
+          >
             {label}
           </Text>
+          <ConnectionStatusDot state="connected" pulse={false} size={8} />
         </View>
         <Button
-          tone="primary"
+          tone="contrast"
           fullWidth
           label={gt`Open ${{ environment: label }}`}
           onPress={onOpen}
@@ -555,71 +621,43 @@ function DiscoverableComputerRow({
         accessibilityRole="button"
         accessibilityLabel={gt`Open ${{ environment: label }}`}
         onPress={onOpen}
-        className="flex-row items-center gap-3 px-4 py-3.5 active:opacity-70"
+        className="min-h-[56px] flex-row items-center gap-3 px-4 active:opacity-70"
       >
-        <View className="min-w-0 flex-1 gap-0.5">
-          <View className="flex-row items-center gap-2">
-            <ConnectionStatusDot
-              state={isChecking ? "connecting" : "connected"}
-              pulse={isChecking}
-              size={7}
-            />
-            <EnvironmentMachineSymbol
-              kind={machine}
-              size={14}
-              tintColorClassName="accent-foreground-muted"
-            />
-            <Text
-              className="min-w-0 flex-shrink text-base font-t3-bold leading-snug text-foreground"
-              numberOfLines={1}
-            >
-              {label}
-            </Text>
-          </View>
-          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-            {isChecking ? gt`Checking availability…` : gt`Open ${{ environment: label }}`}
-          </Text>
-        </View>
+        {machineIcon}
+        <Text className="min-w-0 flex-1 text-base font-t3-medium text-foreground" numberOfLines={1}>
+          {label}
+        </Text>
         {isChecking ? (
           <AppActivityIndicator colorClassName="accent-icon-muted" size="small" />
         ) : (
-          <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />
+          <>
+            <ConnectionStatusDot state="connected" pulse={false} size={8} />
+            <SymbolView name="chevron.right" size={13} tintColorClassName="accent-icon-subtle" />
+          </>
         )}
       </Pressable>
     );
   }
 
   return (
-    <View collapsable={false} className="gap-2.5 px-4 py-3.5">
-      <View className="flex-row items-center gap-2">
-        <ConnectionStatusDot state={presentation.connectionState} pulse={false} size={7} />
-        <EnvironmentMachineSymbol
-          kind={machine}
-          size={14}
-          tintColorClassName="accent-foreground-muted"
-        />
+    <View collapsable={false} className="gap-1 py-3 pl-4 pr-2">
+      <View className="flex-row items-center gap-3">
+        {machineIcon}
         <Text
-          className="min-w-0 flex-1 text-base font-t3-bold leading-snug text-foreground"
+          className="min-w-0 flex-1 text-base font-t3-medium text-foreground-muted"
           numberOfLines={1}
         >
           {label}
         </Text>
-      </View>
-      <Text
-        className={cn(
-          "text-xs leading-normal",
-          isUnsupported ? "text-foreground-muted" : "text-danger-foreground",
+        {isUnsupported ? null : (
+          <Button tone="text" size="compact" label={gt`Check again`} onPress={onRefresh} />
         )}
-      >
-        {presentation.statusText}
+      </View>
+      <Text className="pl-10 pr-2 text-xs leading-normal text-foreground-muted">
+        {isUnsupported
+          ? gt`Update T3 Code on that computer, then check again.`
+          : presentation.statusText}
       </Text>
-      {isUnsupported ? (
-        <Text className="text-xs leading-normal text-foreground-muted">
-          <T>Update T3 Code on that computer, then check again.</T>
-        </Text>
-      ) : (
-        <Button tone="secondary" size="compact" label={gt`Check again`} onPress={onRefresh} />
-      )}
     </View>
   );
 }
