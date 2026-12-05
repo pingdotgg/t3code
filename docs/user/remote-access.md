@@ -10,6 +10,20 @@ T3 Connect links your host to your other devices without router port-forwarding.
 - **CLI / headless host**: Run `t3 up` (or `t3 connect` / `t3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t3 status [--json]`.
 - **Other devices**: Sign in to the same T3 Connect account and pick the environment.
 
+### Add a machine without signing in on it
+
+When an agent or script sets up a machine for you, it can ask your account to add the machine instead of signing in there:
+
+```sh
+t3 connect --for you@example.com
+```
+
+The command prints four verification words and exits. Nothing has to stay open. Later, on a device signed in to that account, open your account menu → **T3 Connect**. The machine is under **Machines waiting to join**. Check that the words match the ones the machine printed, then select **Add machine**. The machine connects by itself, also after a restart. Anyone signed in to your account can then control it as the user who ran the command, so reject a request you do not recognize.
+
+- The machine never receives your account sign-in. It shows only what it says about itself (name, platform) and where T3 Connect saw it from.
+- A request expires after 7 days. Check or stop it on the machine with `t3 connect request status` or `t3 connect request cancel`. Add `--json` for scripts.
+- If you typed the wrong address, cancel the request. Only the owner of that address can see or approve it.
+
 ### Approve new devices
 
 By default, any device signed into your T3 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `t3 auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `t3 auth connect-device revoke <code>`.

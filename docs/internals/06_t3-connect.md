@@ -61,6 +61,33 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
   unallocated orphans) so hosts that cannot self-heal are left alone.
 
+## Host requests
+
+`t3 connect --for <email>` adds a machine without any account credential on it. This exists because
+the device grant expires long before someone returns to approve a machine an agent set up.
+
+- **The host proves its key; the account proves its address.** Every host call carries a five-minute
+  JWT signed by the environment key, with a spent `jti`. The relay stores a digest of the intended
+  address and shows a request only to an account whose Clerk-verified addresses match. Every other
+  caller gets the same 404 as for a missing ID, so a request ID confers nothing. No email is sent.
+- **Approval names a key, linking reuses the linker.** Approve carries the key thumbprint the approver
+  saw and moves only `pending → approved`. The host's next poll gets an ordinary link challenge bound
+  to the approver's user ID, and the relay runs `EnvironmentLinker` with the request's stored
+  capabilities, so anti-hijack, key-mismatch and tunnel-limit checks are unchanged. A host never holds
+  a token that could link to any other account.
+- **Words are not the security boundary.** They let a person match the request to the machine. The
+  relay picks the request ID after the host commits its key, and the words hash both, so a key cannot
+  be ground offline to match. Clients compute them; they never trust words from the relay.
+- **Terminal states are final.** `rejected`, `cancelled`, `expired` and `superseded` never change.
+  `linked` may hand out another challenge only while the approver's active link has the same key, so a
+  host that crashed after linking can finish, and an unlinked one cannot come back. Rows are deleted a
+  week after they expire, and account deletion drops every approval the account gave.
+- **Residual risk: a mistyped address.** Its owner could approve and control the machine. The CLI
+  prints the masked address, and the request can be cancelled from the host.
+
+Thread setup tasks bind a request with an invite: the CLI sends only `hostInviteDigest(code)`, the
+relay allows one key per digest, and clients compare digests. It adds no authority.
+
 ## T3 Chat plan cap link
 
 T3 Chat uses WorkOS rather than Clerk, so accounts link by user consent via a shared secret. T3 Chat
