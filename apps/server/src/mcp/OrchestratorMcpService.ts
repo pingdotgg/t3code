@@ -1977,6 +1977,16 @@ const make = Effect.gen(function* () {
     scope: McpThreadInvocationScope,
     taskId: NodeId,
   ): Effect.fn.Return<never, OrchestratorMcpFailure> {
+    const owner = yield* threadManagement
+      .findAppOwnedTaskThreadId(taskId)
+      .pipe(Effect.mapError(threadManagementFailure));
+    if (owner !== null && owner !== scope.thread.threadId) {
+      return yield* failure(
+        "task_not_found",
+        `Delegated task ${taskId} belongs to thread ${owner}, not thread ${scope.thread.threadId}. ` +
+          "Only the thread that delegated a task can check or cancel it.",
+      );
+    }
     const { subagents } = yield* loadThreadRecords(scope.thread.threadId, ["subagents"], {
       omitSettledSubagents: true,
     });
