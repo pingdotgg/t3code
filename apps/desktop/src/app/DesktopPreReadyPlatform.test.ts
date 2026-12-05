@@ -82,7 +82,7 @@ describe("DesktopPreReadyPlatform", () => {
   it.effect("persists Linux scaling synchronously across relaunches and settings rewrites", () => {
     vi.stubEnv("L3CODE_HOME", "/isolated");
     vi.stubEnv("VITE_DEV_SERVER_URL", "");
-    const settingsPath = "/isolated/userdata/desktop-settings.json";
+    const settingsPath = "/isolated/desktop/desktop-settings.json";
     const files = new Map([[settingsPath, "{}"]]);
     const commandLine = new Map<string, string>();
     readFileSyncMock.mockImplementation((path: string) => {

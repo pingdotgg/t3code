@@ -166,7 +166,7 @@ describe("DesktopConnectionCatalogStore", () => {
               lastConnectedAt: null,
             },
           ];
-          yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+          yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
           yield* fileSystem.writeFileString(
             environment.savedEnvironmentRegistryPath,
             yield* encodeLegacySavedEnvironments({
@@ -247,8 +247,8 @@ describe("DesktopConnectionCatalogStore", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
-        const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        const catalogPath = path.join(environment.desktopStateDir, "connection-catalog.json");
+        yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
         yield* fileSystem.writeFileString(catalogPath, "{not-json");
 
         const error = yield* store.get.pipe(Effect.flip);
@@ -274,7 +274,7 @@ describe("DesktopConnectionCatalogStore", () => {
       const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
         Effect.provide(layerFor(baseDir, true, key)),
       );
-      const stateDir = path.join(baseDir, "userdata");
+      const stateDir = path.join(baseDir, "desktop");
       const catalogPath = path.join(stateDir, "connection-catalog.json");
       assert.isTrue(yield* store.set('{"schemaVersion":1,"targets":[]}'));
       const original = yield* fileSystem.readFileString(catalogPath);
@@ -316,7 +316,7 @@ describe("DesktopConnectionCatalogStore", () => {
         Effect.provide(layerFor(baseDir, true, key)),
       );
       assert.isTrue(yield* writer.set(emptyCatalog));
-      const stateDir = path.join(baseDir, "userdata");
+      const stateDir = path.join(baseDir, "desktop");
       const catalogPath = path.join(stateDir, "connection-catalog.json");
       const original = yield* fileSystem.readFileString(catalogPath);
       const readerKey = yield* Ref.make("regenerated-key");
@@ -369,7 +369,7 @@ describe("DesktopConnectionCatalogStore", () => {
       const writable = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
         Effect.provide(layerFor(baseDir, true, key)),
       );
-      const catalogPath = path.join(baseDir, "userdata", "connection-catalog.json");
+      const catalogPath = path.join(baseDir, "desktop", "connection-catalog.json");
       assert.isTrue(yield* writable.set('{"schemaVersion":1,"targets":[]}'));
       const original = yield* fileSystem.readFileString(catalogPath);
       const writeFailure = (method: string) =>
@@ -438,7 +438,7 @@ describe("DesktopConnectionCatalogStore", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
-        const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
+        const catalogPath = path.join(environment.desktopStateDir, "connection-catalog.json");
         assert.isTrue(
           yield* store.set(
             '{"schemaVersion":1,"targets":[{"_tag":"FutureConnectionTarget","environmentId":"remote"}],"profiles":[],"credentials":[],"disabledEnvironmentIds":[]}',
@@ -449,7 +449,7 @@ describe("DesktopConnectionCatalogStore", () => {
         yield* store.get;
         assert.isTrue(yield* store.set(emptyCatalog));
 
-        assert.isNotEmpty(yield* savedFilesHolding(environment.stateDir, original));
+        assert.isNotEmpty(yield* savedFilesHolding(environment.desktopStateDir, original));
       }),
     ),
   );
@@ -465,7 +465,7 @@ describe("DesktopConnectionCatalogStore", () => {
       const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
         Effect.provide(layerFor(baseDir, true, key)),
       );
-      const stateDir = path.join(baseDir, "userdata");
+      const stateDir = path.join(baseDir, "desktop");
       const catalogPath = path.join(stateDir, "connection-catalog.json");
       assert.isTrue(yield* store.set(emptyCatalog));
       const original = JSON.stringify(

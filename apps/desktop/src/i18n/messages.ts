@@ -36,6 +36,10 @@ void initializeGT({
   loadTranslations: async (locale) => (await CATALOGS[locale]!()).default,
 });
 
+/** Before any settings exist (the first-launch data choice), follows the OS language order. */
+export const applySystemLanguage = (systemLanguages: ReadonlyArray<string>) =>
+  setLocale(resolveLocale("system", systemLanguages, SUPPORTED_LOCALES, DEFAULT_LOCALE));
+
 /** Activates the saved `language` client setting; "system" follows the OS language order. */
 export const applyLanguage = Effect.fn("desktop.i18n.applyLanguage")(function* (language: string) {
   const electronApp = yield* ElectronApp.ElectronApp;

@@ -127,7 +127,7 @@ describe("DesktopClientSettings", () => {
         });
         const linkedSettingsPath = `${dotfiles}/client-settings.json`;
         yield* fileSystem.writeFileString(linkedSettingsPath, "{}\n");
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
         yield* fileSystem.symlink(linkedSettingsPath, environment.clientSettingsPath);
 
         yield* settings.set(clientSettings);
@@ -158,7 +158,7 @@ describe("DesktopClientSettings", () => {
 
         assert.equal(error.operation, "replace-settings-file");
         assert.deepEqual(
-          (yield* fileSystem.readDirectory(environment.stateDir)).filter((name) =>
+          (yield* fileSystem.readDirectory(environment.desktopStateDir)).filter((name) =>
             name.endsWith(".tmp"),
           ),
           [],
@@ -224,7 +224,7 @@ describe("DesktopClientSettings", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
         yield* fileSystem.writeFileString(
           environment.clientSettingsPath,
           `{
@@ -248,7 +248,7 @@ describe("DesktopClientSettings", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
         yield* fileSystem.writeFileString(
           environment.clientSettingsPath,
           `{
@@ -276,7 +276,7 @@ describe("DesktopClientSettings", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
         yield* fileSystem.writeFileString(environment.clientSettingsPath, document.contents);
 
         const error = yield* settings.get.pipe(Effect.flip);

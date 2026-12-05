@@ -17,7 +17,7 @@ describe("DesktopEarlyElectronStartup", () => {
       homeDirectory: "/home/user",
       joinPath,
       readFileString: (path) => {
-        assert.equal(path, "/home/user/.l3-test/userdata/desktop-settings.json");
+        assert.equal(path, "/home/user/.l3-test/desktop/desktop-settings.json");
         return JSON.stringify({ linuxPasswordStore: "kwallet6" });
       },
     });

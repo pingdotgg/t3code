@@ -89,7 +89,7 @@ function writeSettingsPatch(patch: typeof DesktopSettingsPatch.Type) {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const fileSystem = yield* FileSystem.FileSystem;
     const encoded = yield* encodeDesktopSettingsPatch(patch);
-    yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+    yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
     yield* fileSystem.writeFileString(environment.desktopSettingsPath, `${encoded}\n`);
   });
 }
@@ -151,7 +151,7 @@ describe("DesktopSettings", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
         yield* fileSystem.writeFileString(environment.desktopSettingsPath, "{not-json");
 
         assert.deepEqual(yield* settings.load, DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS);
@@ -208,7 +208,7 @@ describe("DesktopSettings", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
         yield* fileSystem.writeFileString(
           environment.desktopSettingsPath,
           `{
@@ -242,7 +242,7 @@ describe("DesktopSettings", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
         yield* fileSystem.writeFileString(
           environment.desktopSettingsPath,
           `{ "localEnvironmentEnabled": false, "serverExposureMode": "tailnet" }\n`,
@@ -322,7 +322,7 @@ describe("DesktopSettings", () => {
         });
         const linkedSettingsPath = `${dotfiles}/desktop-settings.json`;
         yield* fileSystem.writeFileString(linkedSettingsPath, "{}\n");
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.makeDirectory(environment.desktopStateDir, { recursive: true });
         yield* fileSystem.symlink(linkedSettingsPath, environment.desktopSettingsPath);
 
         yield* settings.setServerExposureMode("network-accessible");
@@ -353,7 +353,7 @@ describe("DesktopSettings", () => {
 
         assert.equal(error.operation, "replace-settings-file");
         assert.deepEqual(
-          (yield* fileSystem.readDirectory(environment.stateDir)).filter((name) =>
+          (yield* fileSystem.readDirectory(environment.desktopStateDir)).filter((name) =>
             name.endsWith(".tmp"),
           ),
           [],
