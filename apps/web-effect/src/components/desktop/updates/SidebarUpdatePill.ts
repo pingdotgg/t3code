@@ -148,12 +148,16 @@ function StatusIcon(h: H, status: IconStatus, percent: number | null) {
     }
     case "downloaded":
       return h.span
-        .class("relative grid size-4 place-items-center")
+        .class(
+          // The arc (lucide's first path) starts 15 units in, past the stretch under the badge, so
+          // it ends in its own round cap; a ring over it left its tip peeking out.
+          "relative grid size-4 place-items-center [&>svg>path:first-child]:[stroke-dasharray:100] [&>svg>path:first-child]:[stroke-dashoffset:-15]",
+        )
         .children(
           LucideIcon(h, RotateCw, { size: 16 }),
           h.span
             .class(
-              "absolute -right-1 -bottom-1 grid size-2.5 place-items-center rounded-full bg-foreground text-background ring-2 ring-background",
+              "absolute -right-1 -bottom-1 grid size-2.5 place-items-center rounded-full bg-foreground text-background",
             )
             .children(LucideIcon(h, Check, { size: 10 })),
         );
