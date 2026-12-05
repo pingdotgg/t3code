@@ -5063,36 +5063,56 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // A command that never prompts the model starts no execution, so no event ends its turn.
           const idle = () => state.active === turn && !busy.has(sessionId);
           if (!idle()) return;
-          const hasExecution = yield* Effect.gen(function* () {
-            const active = yield* client.session
-              .active()
-              .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
-            if (sessionId in active) return true;
-            // An ended execution left history behind, but its events may still trail this reply.
-            const ran = yield* OpenCode2Client.paginate(
-              { sessionID, order: "desc" as const, limit: 1 },
-              client.message.list,
-            ).pipe(
-              Stream.takeWhile((message) => message.id !== before),
-              Stream.filter(
-                (message) =>
-                  message.type === "user" ||
-                  message.type === "assistant" ||
-                  message.type === "idle",
+          const active = yield* client.session
+            .active()
+            .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
+          // Its outcome is unknown, so fail it visibly; a trailing execution end is swallowed and the next turn rechecks.
+          const settleUnchecked = (message: string) =>
+            Effect.logWarning(message).pipe(
+              Effect.andThen(
+                lock.withPermit(
+                  Effect.suspend(() => {
+                    // A held end means an execution ran during the check and owns the turn.
+                    if (!idle() || turn.heldEnd !== undefined) return Effect.void;
+                    markUnsettled(state);
+                    return finishTurn(
+                      state,
+                      turn.interrupted
+                        ? { status: "interrupted" }
+                        : {
+                            status: "failed",
+                            failure: makeProviderFailure({
+                              message: "T3 Code couldn't confirm how the OpenCode command ended.",
+                              class: "provider_error",
+                            }),
+                          },
+                    );
+                  }),
+                ),
               ),
-              Stream.runHead,
-              Effect.timeout(ACTIVE_CHECK_TIMEOUT),
             );
-            return Option.isSome(ran);
-          }).pipe(
-            // The command was accepted, even if the follow-up request returns a rejection.
-            Effect.tapError(() =>
-              Effect.sync(() => {
-                if (state.active === turn) markUnsettled(state);
-              }),
+          if (active._tag === "None") {
+            return yield* settleUnchecked("Could not check whether an OpenCode command started.");
+          }
+          if (sessionId in active.value) return;
+          // An execution that already ended left history behind; its events may still trail this reply.
+          const ran = yield* OpenCode2Client.paginate(
+            { sessionID, order: "desc" as const, limit: 1 },
+            client.message.list,
+          ).pipe(
+            Stream.takeWhile((message) => message.id !== before),
+            Stream.filter(
+              (message) =>
+                message.type === "user" || message.type === "assistant" || message.type === "idle",
             ),
+            Stream.runHead,
+            Effect.timeout(ACTIVE_CHECK_TIMEOUT),
+            Effect.option,
           );
-          if (hasExecution) return;
+          if (ran._tag === "None") {
+            return yield* settleUnchecked("Could not check whether an OpenCode command ran.");
+          }
+          if (ran.value._tag === "Some") return;
           return yield* lock.withPermit(
             Effect.suspend(() =>
               idle()

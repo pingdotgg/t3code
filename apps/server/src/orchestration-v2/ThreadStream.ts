@@ -20,7 +20,7 @@ export const THREAD_RESUME_MAX_REPLAY_EVENTS = 128;
 export const THREAD_RESUME_MAX_REPLAY_ENCODED_BYTES = 1_048_576;
 
 /** Decoded objects and temporary strings exceed stored JSON size, even before wire slimming. */
-export const THREAD_RESUME_MAX_RAW_PAYLOAD_BYTES = 1_048_576;
+const THREAD_RESUME_MAX_RAW_PAYLOAD_BYTES = 1_048_576;
 
 export function isThreadReplayRawPayloadSafe(rawPayloadBytes: number): boolean {
   return rawPayloadBytes <= THREAD_RESUME_MAX_RAW_PAYLOAD_BYTES;
