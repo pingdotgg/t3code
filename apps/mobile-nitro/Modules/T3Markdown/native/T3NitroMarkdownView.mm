@@ -485,8 +485,9 @@ static ENRMListContainerView *T3ListViewForSegment(ENRMRenderedSegment *segment,
   ENRMListContainerView *view = style.listPool.lastObject;
   if (view != nil) {
     [style.listPool removeLastObject];
-    view.config = config;
-  } else {
+  }
+  // Descendant registries retain the config used to create the list.
+  if (view == nil || view.config != config) {
     view = [[ENRMListContainerView alloc] initWithConfig:config];
   }
   ENRMSetWritingDirection(view, ENRMWritingDirectionModeFirstStrong, layoutDirection);
@@ -1088,7 +1089,9 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 
   [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindList
                           matchesView:^BOOL(UIView *view, ENRMRenderedSegment *segment) {
-                            return [view isKindOfClass:[ENRMListContainerView class]];
+                            T3NitroMarkdownView *host = weakSelf;
+                            return [view isKindOfClass:[ENRMListContainerView class]] &&
+                                   ((ENRMListContainerView *)view).config == host->_config;
                           }
                           createView:^UIView *(ENRMRenderedSegment *segment) {
                             T3NitroMarkdownView *host = weakSelf;
@@ -1102,7 +1105,6 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
                           updateView:^(UIView *view, ENRMRenderedSegment *segment) {
                             T3NitroMarkdownView *host = weakSelf;
                             ENRMListContainerView *list = (ENRMListContainerView *)view;
-                            list.config = host->_config;
                             [list applyListSegment:segment.listSegment];
                             [host configureNestedContainer:list];
                           }]];
