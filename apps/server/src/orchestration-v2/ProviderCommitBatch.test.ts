@@ -8,6 +8,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -799,5 +800,30 @@ it.effect("settles calls made after the coordinator's scope closes", () =>
       .barrier(Effect.die("must not execute after shutdown"))
       .pipe(Effect.exit);
     assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+  }),
+);
+
+it.effect("flushes each batch outside the trace that built the coordinator", () =>
+  Effect.gen(function* () {
+    const owner = yield* Effect.makeSpan("owner");
+    const flushTraceIds: Array<string | undefined> = [];
+    const coordinator = yield* ProviderCommitBatch.make(
+      (work) =>
+        Effect.option(Effect.currentSpan).pipe(
+          Effect.tap((span) =>
+            Effect.sync(() => flushTraceIds.push(Option.getOrUndefined(span)?.traceId)),
+          ),
+          Effect.andThen(work),
+        ),
+      true,
+    ).pipe(Effect.withParentSpan(owner));
+    yield* coordinator.consume(
+      Stream.make(event(1), control),
+      () => Effect.void,
+      Effect.succeed(true),
+    );
+
+    assert.isAbove(flushTraceIds.length, 0);
+    assert.notInclude(flushTraceIds, owner.traceId);
   }),
 );
