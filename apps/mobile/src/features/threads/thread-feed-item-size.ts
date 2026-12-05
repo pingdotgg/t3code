@@ -1,5 +1,8 @@
 import { THREAD_WORK_ROW_MIN_HEIGHT } from "../../lib/layout";
-import type { ThreadFeedEntry, ThreadFeedMessage } from "../../lib/threadActivity";
+import type {
+  ThreadFeedEntry,
+  ThreadFeedMessage,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import { MOBILE_CODE_SURFACE } from "../../lib/typography";
 import type { ThreadFeedRow } from "./pending-thread-feed";
 

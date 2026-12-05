@@ -76,6 +76,122 @@ export function sortSettledThreads<T extends SettledThreadTimestampInput & { rea
     .map(({ thread }) => thread);
 }
 
+// Cache numeric settled timestamps per immutable shell so repeated selections skip Date.parse.
+const settledTimestampMsCache = new WeakMap<object, number>();
+
+function settledThreadTimestampMs<T extends SettledThreadTimestampInput>(thread: T): number {
+  const cached = settledTimestampMsCache.get(thread);
+  if (cached !== undefined) return cached;
+  const timestamp = resolveSettledThreadTimestamp(thread);
+  const parsed = timestamp === null ? 0 : Date.parse(timestamp);
+  const normalized = Number.isNaN(parsed) ? 0 : parsed;
+  settledTimestampMsCache.set(thread, normalized);
+  return normalized;
+}
+
+interface SettledSortEntry<T extends { readonly id: string }> {
+  readonly thread: T;
+  readonly timestampMs: number;
+}
+
+// < 0 means `left` ranks ahead of `right` (newer timestamp first; ties broken by plain ascending id).
+function compareSettledEntries<T extends { readonly id: string }>(
+  left: SettledSortEntry<T>,
+  right: SettledSortEntry<T>,
+): number {
+  const diff = right.timestampMs - left.timestampMs;
+  if (diff !== 0) return diff;
+  return left.thread.id < right.thread.id ? -1 : left.thread.id > right.thread.id ? 1 : 0;
+}
+
+/**
+ * Selects the top `limit` settled threads in exact `sortSettledThreads` order in O(N log K) time
+ * via a bounded heap instead of sorting all N settled threads.
+ */
+export function selectTopSettledThreads<
+  T extends SettledThreadTimestampInput & { readonly id: string },
+>(threads: readonly T[], limit: number): T[] {
+  if (limit <= 0 || threads.length === 0) return [];
+  if (!Number.isFinite(limit) || limit >= threads.length) {
+    return threads
+      .map((thread) => ({ thread, timestampMs: settledThreadTimestampMs(thread) }))
+      .sort(compareSettledEntries)
+      .map((entry) => entry.thread);
+  }
+  // Max-heap under compareSettledEntries: heap[0] is the worst (lowest-priority) entry in top-K.
+  const heap: SettledSortEntry<T>[] = [];
+  const siftUp = (startIndex: number) => {
+    let index = startIndex;
+    while (index > 0) {
+      const parent = (index - 1) >> 1;
+      if (compareSettledEntries(heap[index]!, heap[parent]!) <= 0) break;
+      const temp = heap[parent]!;
+      heap[parent] = heap[index]!;
+      heap[index] = temp;
+      index = parent;
+    }
+  };
+  const siftDown = (startIndex: number) => {
+    let index = startIndex;
+    const length = heap.length;
+    while (true) {
+      const left = (index << 1) + 1;
+      if (left >= length) break;
+      const right = left + 1;
+      let worst = left;
+      if (right < length && compareSettledEntries(heap[right]!, heap[left]!) > 0) {
+        worst = right;
+      }
+      if (compareSettledEntries(heap[worst]!, heap[index]!) <= 0) break;
+      const temp = heap[index]!;
+      heap[index] = heap[worst]!;
+      heap[worst] = temp;
+      index = worst;
+    }
+  };
+  for (let i = 0; i < threads.length; i += 1) {
+    const thread = threads[i]!;
+    const entry: SettledSortEntry<T> = {
+      thread,
+      timestampMs: settledThreadTimestampMs(thread),
+    };
+    if (heap.length < limit) {
+      heap.push(entry);
+      siftUp(heap.length - 1);
+    } else if (compareSettledEntries(entry, heap[0]!) < 0) {
+      heap[0] = entry;
+      siftDown(0);
+    }
+  }
+  heap.sort(compareSettledEntries);
+  return heap.map((entry) => entry.thread);
+}
+
+/** Reuses the last top-K settled array when input elements and limit are identical. */
+export function createMemoizedTopSettledThreadSelector<
+  T extends SettledThreadTimestampInput & { readonly id: string },
+>(): (settled: readonly T[], limit: number) => readonly T[] {
+  let lastInput: readonly T[] = [];
+  let lastLimit = -1;
+  let lastOutput: readonly T[] = [];
+  return (settled, limit) => {
+    if (limit === lastLimit && settled.length === lastInput.length) {
+      let same = true;
+      for (let index = 0; index < settled.length; index += 1) {
+        if (settled[index] !== lastInput[index]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return lastOutput;
+    }
+    lastInput = settled;
+    lastLimit = limit;
+    lastOutput = selectTopSettledThreads(settled, limit);
+    return lastOutput;
+  };
+}
+
 function getFirstSortableTimestamp(...values: Array<string | null | undefined>): number | null {
   for (const value of values) {
     const timestamp = toSortableTimestamp(value ?? undefined);
