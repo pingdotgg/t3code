@@ -174,6 +174,5 @@ describe("Antigravity usage limits", () => {
         expect(limits.unavailable).toMatchObject(expected);
       }).pipe(Effect.scoped),
     );
-
   });
 });
