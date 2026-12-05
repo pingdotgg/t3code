@@ -610,7 +610,6 @@
     "apps/web/src/components/pullRequest/PullRequestMarkdown.tsx": 1,
     "apps/web/src/components/pullRequest/PullRequestMarkdownEditor.tsx": 1,
     "apps/web/src/components/pullRequest/PullRequestReviewAnnotation.tsx": 1,
-    "apps/web/src/components/pullRequest/PullRequestRow.tsx": 1,
     "apps/web/src/components/pullRequest/PullRequestSummaryTab.tsx": 1,
     "apps/web/src/components/pullRequest/PullRequestTimelineTab.tsx": 3,
     "apps/web/src/components/pullRequest/PullRequestsPage.tsx": 2,
