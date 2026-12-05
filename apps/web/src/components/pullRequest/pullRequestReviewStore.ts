@@ -158,5 +158,6 @@ export function isOutdatedReviewComment(
   comment: PendingReviewComment,
   headSha: string | undefined,
 ) {
-  return comment.headSha !== headSha;
+  // Comments saved before heads were recorded, or on hosts that report none, are unknown, not outdated.
+  return comment.headSha !== undefined && comment.headSha !== headSha;
 }
