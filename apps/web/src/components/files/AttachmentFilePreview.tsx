@@ -212,6 +212,8 @@ export function AttachmentFilePreview(props: {
   useEffect(() => {
     const file = props.file;
     if (!file) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- A new local file clears a failed read of the previous one.
+    setError(null);
     let revoke: (() => void) | undefined;
     let disposed = false;
     void localFileUrl(file, props.name).then(
@@ -227,6 +229,7 @@ export function AttachmentFilePreview(props: {
     return () => {
       disposed = true;
       revoke?.();
+      setLocalUrl(null);
     };
   }, [props.file, props.name]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
