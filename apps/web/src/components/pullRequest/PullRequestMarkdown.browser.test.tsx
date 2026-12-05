@@ -41,6 +41,18 @@ async function renderBody(
   );
 }
 
+it("strikes a single tilde pair in an issue body, which renders without a change request", async () => {
+  await using screen = await render(
+    <PullRequestMarkdown
+      text="this is ~old~ text"
+      cwd="/repo"
+      environmentId={EnvironmentId.make("local")}
+    />,
+  );
+  await expect.element(screen.getByText("old")).toBeInTheDocument();
+  expect(screen.container.querySelector("del")?.textContent).toBe("old");
+});
+
 it.each(["github"])("%s breaks a single newline", async (host) => {
   await using screen = await renderBody(host);
   await expect.element(screen.getByText(/first line/)).toBeInTheDocument();

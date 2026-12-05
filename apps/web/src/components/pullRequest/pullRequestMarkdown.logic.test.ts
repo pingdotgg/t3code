@@ -113,6 +113,39 @@ describe("pullRequestMarkdownExtensions", () => {
   });
 });
 
+describe("forge Markdown", () => {
+  // Hosts strike `~one~`; only chat keeps a single tilde as text.
+  it.each([
+    ["a GitHub change request", { provider: "github", url: "https://github.com/team/repo/pull/8" }],
+    [
+      "a GitLab change request",
+      { provider: "gitlab", url: "https://gitlab.com/team/repo/-/merge_requests/8" },
+    ],
+    ["an unrecognized URL", { provider: "github", url: "https://example.com/nothing" }],
+    ["no change request", null],
+  ])("strikes a single tilde pair for %s", (_name, changeRequest) => {
+    const extensions = pullRequestMarkdownExtensions(changeRequest);
+    for (const each of [extensions, pullRequestFootnoteExtensions(extensions, "omit")]) {
+      const tree = wordsHast("this is ~old~ text", {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: each,
+      });
+      expect(JSON.stringify(tree)).toContain('"tagName":"del"');
+    }
+  });
+
+  it("strikes a single tilde pair in a body rendered outside a change request", () => {
+    expect(pullRequestFootnoteExtensions(undefined, "omit").singleTilde).toBe(true);
+  });
+
+  it.each(["github", "gitlab"])("drops struck tildes from a %s comment preview", (provider) => {
+    expect(pullRequestCommentPreview("this is ~old~ text", provider)).toBe("this is old text");
+  });
+});
+
 describe("pullRequestCommentPreview", () => {
   it.each([
     ["<!-- hidden -->\n> [!WARNING]\n**Guard** [this](https://example.com).", "Guard this."],

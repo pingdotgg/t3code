@@ -10,6 +10,7 @@ import {
   markdownFootnoteCitations,
   markdownFootnoteLabels,
   markdownReferenceDefinitions,
+  DOCUMENT_MARKDOWN,
   wordsHast,
   type MarkdownExtensions,
 } from "~/markdown/wordsHast";
@@ -81,7 +82,6 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
   ];
 }
 
-const NO_EXTENSIONS: MarkdownExtensions = {};
 const footnoteExtensions = new WeakMap<MarkdownExtensions, Map<FootnoteMode, MarkdownExtensions>>();
 
 /** Kept per extension object, so a segment keeps sharing its renderer's parse cache. */
@@ -89,7 +89,7 @@ export function pullRequestFootnoteExtensions(
   extensions: MarkdownExtensions | undefined,
   footnotes: FootnoteMode,
 ): MarkdownExtensions {
-  const base = extensions ?? NO_EXTENSIONS;
+  const base = extensions ?? DOCUMENT_MARKDOWN;
   let byMode = footnoteExtensions.get(base);
   if (byMode === undefined) footnoteExtensions.set(base, (byMode = new Map()));
   let withMode = byMode.get(footnotes);
@@ -105,10 +105,10 @@ const markdownExtensions = new Map<string, MarkdownExtensions>();
 export function pullRequestMarkdownExtensions(
   changeRequest: { readonly provider: string; readonly url: string } | null,
 ): MarkdownExtensions {
-  if (changeRequest === null) return NO_EXTENSIONS;
+  if (changeRequest === null) return DOCUMENT_MARKDOWN;
   const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
     .repositoryUrl;
-  if (repositoryUrl === undefined) return NO_EXTENSIONS;
+  if (repositoryUrl === undefined) return DOCUMENT_MARKDOWN;
   const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
   let extensions = markdownExtensions.get(key);
   if (extensions === undefined) {
@@ -118,6 +118,7 @@ export function pullRequestMarkdownExtensions(
         autolinks: changeRequestReferenceAutolinker(changeRequest),
       },
       githubEmoji: changeRequest.provider === "github",
+      singleTilde: true,
     };
     markdownExtensions.set(key, extensions);
   }
@@ -129,11 +130,11 @@ const PREVIEW_MARKDOWN = {
   breaks: false,
   escapeHtml: false,
   insights: false,
-  extensions: NO_EXTENSIONS,
+  extensions: DOCUMENT_MARKDOWN,
 };
 const GITHUB_PREVIEW_MARKDOWN = {
   ...PREVIEW_MARKDOWN,
-  extensions: { githubEmoji: true },
+  extensions: { githubEmoji: true, singleTilde: true },
 };
 
 const PREVIEW_BLOCK_TAGS = new Set([

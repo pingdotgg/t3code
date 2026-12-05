@@ -2,6 +2,7 @@ import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  DOCUMENT_MARKDOWN,
   escapeAsterisksOutsideMath,
   markdownReferenceDefinitions,
   wordsHast,
@@ -101,6 +102,12 @@ describe("wordsHast", () => {
   it("keeps single tildes in agent replies and strikes only double tildes", () => {
     expect(wordsHtml("1~3月的数据不完整，建议使用4~9月的数据进行对比。 ~~old~~")).toBe(
       '<p dir="ltr">1~3月的数据不完整，建议使用4~9月的数据进行对比。 <del>old</del></p>',
+    );
+  });
+
+  it("strikes a single tilde pair only for file and forge Markdown", () => {
+    expect(wordsHtml("this is ~old~ text", { extensions: DOCUMENT_MARKDOWN })).toBe(
+      '<p dir="ltr">this is <del>old</del> text</p>',
     );
   });
 

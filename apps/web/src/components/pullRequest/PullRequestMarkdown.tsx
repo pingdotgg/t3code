@@ -11,7 +11,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { createContext, useContext, useState, type ReactNode } from "react";
-import type { MarkdownExtensions } from "~/markdown/wordsHast";
+import { DOCUMENT_MARKDOWN, type MarkdownExtensions } from "~/markdown/wordsHast";
 
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
 import { cn } from "~/lib/utils";
@@ -164,9 +164,7 @@ function PullRequestBodySegmentView({
         environmentId={environmentId}
         {...(segment.kind === "markdown" && segment.footnotes
           ? { extensions: pullRequestFootnoteExtensions(context?.extensions, segment.footnotes) }
-          : context
-            ? { extensions: context.extensions }
-            : {})}
+          : { extensions: context?.extensions ?? DOCUMENT_MARKDOWN })}
         lineBreaks={lineBreaks}
         sourceControlMedia
         sourceControlMediaRepository={repository}

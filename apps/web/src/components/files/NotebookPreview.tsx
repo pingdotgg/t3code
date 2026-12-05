@@ -21,7 +21,7 @@ const savedPositions = createPositionMemory<{
 const cellsOf = (root: HTMLElement) => root.querySelectorAll(":scope > div > div > section");
 
 // Saved notebooks must not load URLs or turn authored links into app actions.
-const NOTEBOOK_MARKDOWN: MarkdownExtensions = { inert: true };
+const NOTEBOOK_MARKDOWN: MarkdownExtensions = { inert: true, singleTilde: true };
 
 const FORMAT_TO_EXTENSION = new Map<string, string>();
 for (const [extension, format] of Object.entries(EXTENSION_TO_FILE_FORMAT)) {

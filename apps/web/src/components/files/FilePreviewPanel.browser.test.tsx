@@ -762,6 +762,15 @@ describe("workspace browser preview refresh", () => {
   });
 });
 
+describe("rendered Markdown strikethrough", () => {
+  it("strikes a single tilde pair in a repository file, which is not chat", async () => {
+    using _settings = setup();
+    await using screen = await render(markdownPreview(false, "this is ~old~ text\n", "notes.md"));
+    await expect.element(screen.getByText("old")).toBeInTheDocument();
+    expect(screen.container.querySelector("del")?.textContent).toBe("old");
+  });
+});
+
 describe("rendered Markdown select all", () => {
   it("copies the whole chunked file with its own line endings", async () => {
     using _settings = setup();

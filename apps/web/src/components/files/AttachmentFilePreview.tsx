@@ -33,6 +33,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
+import { DOCUMENT_MARKDOWN } from "~/markdown/wordsHast";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { Button } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
@@ -390,6 +391,7 @@ export function AttachmentFilePreview(props: {
         <ChatMarkdown
           text={maskMarkdownFrontmatter(content.text)}
           cwd={undefined}
+          extensions={DOCUMENT_MARKDOWN}
           className="mx-auto max-w-4xl px-6 py-5"
         />
       </ScrollArea>

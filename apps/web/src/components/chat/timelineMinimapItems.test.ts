@@ -36,4 +36,15 @@ describe("resolveTimelineMinimapPreview", () => {
       "The cache misses on a cold start. Where do README.md and math.ts cover this?",
     );
   });
+
+  it("previews the single tildes the messages show", () => {
+    const preview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: "Compare ~/a with ~/b",
+      assistantText: "Use 1~3 and 4~9, not ~~10~~.",
+    });
+    expect(preview?.userText).toBe("Compare ~/a with ~/b");
+    expect(preview?.assistantText).toBe("Use 1~3 and 4~9, not 10.");
+  });
 });

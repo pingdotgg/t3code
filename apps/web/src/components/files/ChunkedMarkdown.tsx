@@ -23,9 +23,12 @@ const ESTIMATED_LINE_PX = 24;
 const FOOTNOTE_TARGET_ID = /^fn-\d+$/;
 const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
 
-const CHUNK_FOOTNOTES_OMIT: MarkdownExtensions = { footnotes: "omit" };
-const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = { footnotes: "omit-seeded" };
-const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
+const CHUNK_FOOTNOTES_OMIT: MarkdownExtensions = { singleTilde: true, footnotes: "omit" };
+const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = {
+  singleTilde: true,
+  footnotes: "omit-seeded",
+};
+const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { singleTilde: true, footnotes: "only" };
 
 const savedPositions = createPositionMemory<{
   readonly index: number;

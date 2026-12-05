@@ -32,6 +32,12 @@ it("excludes structured context chips without joining text across them", () => {
 const assistantSegments = (text: string, cwd?: string) =>
   searchableMessageSegments({ role: "assistant", text, streaming: false }, cwd);
 
+it("searches the single tildes an agent reply shows", () => {
+  expect(assistantSegments("1~3月的数据不完整，建议使用4~9月的数据。 ~~old~~")).toEqual([
+    "1~3月的数据不完整，建议使用4~9月的数据。 old",
+  ]);
+});
+
 it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),

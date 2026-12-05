@@ -28,10 +28,15 @@ import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
   /**
-   * A sent user message: a single `~` stays text, and a written list number that breaks the
-   * sequence stays, so the bubble shows what the composer showed.
+   * A sent user message: a written list number that breaks the sequence stays, so the bubble
+   * shows what the composer showed.
    */
   readonly userMessage?: boolean;
+  /**
+   * A file's or a forge's Markdown, where GFM's `~one~` strikes. In chat a single `~` is text:
+   * agents and users write ranges and paths like `1~3` and `~/a`.
+   */
+  readonly singleTilde?: boolean;
   /** Spaces typed at the start of a line show, as the composer showed them (keepLeadingWhitespace). */
   readonly leadingWhitespace?: boolean;
   /** A saved file's Markdown, which must not load URLs or act: links, images and HTML are text. */
@@ -65,6 +70,9 @@ export interface WordsHastOptions {
   readonly insights: boolean;
   readonly extensions: MarkdownExtensions;
 }
+
+/** Markdown that is not chat: a file preview or a forge body. */
+export const DOCUMENT_MARKDOWN: MarkdownExtensions = { singleTilde: true };
 
 const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-template"];
 
@@ -1345,7 +1353,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
-    singleTilde: !extensions.userMessage,
+    singleTilde: extensions.singleTilde === true,
     leadingWhitespace: extensions.leadingWhitespace === true,
     windowsPaths: true,
     codeMeta: true,
