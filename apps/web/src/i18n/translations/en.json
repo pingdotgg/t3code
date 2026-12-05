@@ -16316,6 +16316,7 @@
   "72a07b3f7c9cb16d": "Subprocess",
   "a87be252d4ce5239": "Agent",
   "ac786bcaa3edca41": "Process",
+  "a12ba629b93d7100": [["label"], " details"],
   "a8f05727e4d69325": "Copied trace ID",
   "2cf70b56d2730517": "Copy full trace ID",
   "9af1bc483925f286": ["Collapse ", ["name"]],
