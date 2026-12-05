@@ -8,7 +8,7 @@ import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn, normalizeSearchText } from "~/lib/utils";
-import { useEnvironmentLastSeen } from "~/state/environmentLastSeen";
+import { clearEnvironmentLastSeen, useEnvironmentLastSeen } from "~/state/environmentLastSeen";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Button } from "../ui/button";
@@ -68,6 +68,7 @@ const specsSchema = Schema.Record(
 
 export function clearEnvironmentListPreferences(id: EnvironmentId) {
   clearEnvironmentWallpaper(id);
+  clearEnvironmentLastSeen(id);
   writeLocalStorageValue(alwaysKey, (ids) => ids.filter((other) => other !== id), [], alwaysSchema);
   writeLocalStorageValue(specsKey, ({ [id]: _removed, ...rest }) => rest, {}, specsSchema);
 }

@@ -19,6 +19,10 @@ export function useEnvironmentLastSeen(): Readonly<Record<string, number>> {
   return useLocalStorage(STORAGE_KEY, {}, LastSeen)[0];
 }
 
+export function clearEnvironmentLastSeen(id: EnvironmentId): void {
+  writeLocalStorageValue(STORAGE_KEY, ({ [id]: _removed, ...rest }) => rest, {}, LastSeen);
+}
+
 const observationsAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
   if (!catalog.isReady) return null;
@@ -36,7 +40,8 @@ export function startEnvironmentLastSeen(): void {
     if (observation === null) return;
     const connected = new Set(observation.connected);
     const stored = readLocalStorageValue(STORAGE_KEY, {}, LastSeen);
-    const next: Record<string, number> = {};
+    // The catalog can gain machines after it is ready, so only a removal forgets one.
+    const next = { ...stored };
     const now = Date.now();
     for (const id of observation.entries.keys()) {
       const online = connected.has(id);
