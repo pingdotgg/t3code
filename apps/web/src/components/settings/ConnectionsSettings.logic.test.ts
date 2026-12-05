@@ -1,5 +1,6 @@
 import { type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
 import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
+import { buildPairingAppLink } from "@t3tools/shared/remote";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
@@ -7,6 +8,7 @@ import {
   formatAccessTimestamp,
   isServerNetworkAccessible,
   parseManualDesktopSshTarget,
+  parsePairingUrlFields,
   resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
   resolveTailscaleServeBaseUrl,
@@ -14,6 +16,19 @@ import {
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
 import { formatDesktopSshTarget } from "./EnvironmentRow";
+
+describe("parsePairingUrlFields", () => {
+  it("splits a pasted CLI pairing app link into host and pairing code", () => {
+    vi.stubGlobal("window", { location: { origin: "https://app.t3.codes" } });
+    try {
+      expect(
+        parsePairingUrlFields(buildPairingAppLink("http://127.0.0.1:3773/pair#token=demo")),
+      ).toEqual({ host: "http://127.0.0.1:3773", pairingCode: "demo" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("togglePairingScopeSelection", () => {
   it.each([
