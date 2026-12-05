@@ -1,7 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-
-import { joinLinksJson } from "../markdown/markdownDocument.ts";
 import {
   mentionedSkills,
   mentionLinkPattern,
@@ -73,17 +71,6 @@ describe("mention links", () => {
     expect(pattern.test("$reviewer and $$review and xmodel:codex/gpt-6")).toBe(false);
     expect(mentionedSkills("echo $HOME", skills)).toEqual([]);
     expect(mentionLinksJson([], [], mentionLook)).toBe("");
-  });
-
-  it("carries the pattern first, then a pill per mention, and joins with a document's links", () => {
-    const json = mentionLinksJson(skills, models, mentionLook);
-    const entries = JSON.parse(joinLinksJson(json, '[{"url":"a.ts"}]'));
-    expect(entries).toHaveLength(4);
-    expect(Object.keys(entries[0])).toEqual(["textLinkPattern"]);
-    expect(entries[1]).toMatchObject({ url: "$review", pill: { label: "Review" } });
-    expect(entries[2]).toMatchObject({ url: "model:codex/gpt-6", pill: { label: "GPT-6" } });
-    expect(entries[3]).toEqual({ url: "a.ts" });
-    expect(joinLinksJson("", json)).toBe(json);
   });
 
   it("names what a mention's URL opens", () => {

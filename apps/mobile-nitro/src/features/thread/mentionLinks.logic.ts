@@ -119,7 +119,7 @@ export function mentionLinkPattern(
   const patterns: string[] = [];
   if (skills.length > 0) {
     patterns.push(
-      `(?<![A-Za-z0-9_-])(?<!\\p{Sc})\\p{Sc}(?:${alternatives(skills.map((skill) => skill.name))})(?![A-Za-z0-9_-])`,
+      `(?<![A-Za-z0-9_-])(?<!\\$)\\$(?:${alternatives(skills.map((skill) => skill.name))})(?![A-Za-z0-9_-])`,
     );
   }
   if (models.length > 0) {
@@ -155,7 +155,8 @@ export function mentionLinkTarget(
       details: `${model.providerLabel}\n${model.source}`,
     };
   }
-  const name = /^\p{Sc}(.+)$/u.exec(url)?.[1];
+  // Only `$name`: that is the spelling each skill's pill is keyed on.
+  const name = /^\$(.+)$/.exec(url)?.[1];
   const skill = name === undefined ? undefined : skills.find((entry) => entry.name === name);
   if (skill === undefined) return null;
   const path = skill.path && !/^[a-z][a-z\d+.-]*:\/\//i.test(skill.path) ? skill.path : undefined;

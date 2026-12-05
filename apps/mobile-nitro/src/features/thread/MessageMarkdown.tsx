@@ -42,7 +42,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { shareUrl, showAlert } from "../../ui/uikit.ts";
+import { shareFile, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
@@ -442,9 +442,15 @@ function runLinkMenuAction(
         _tag: "media-file",
         threadId: threadRef.threadId,
         path: fullPath,
-      }).then((url) => {
-        if (url !== null) shareUrl(url);
-      });
+      })
+        .then(async (url) => {
+          if (url === null) return;
+          // The file itself, not its link: a share target wants the document.
+          const response = await fetch(url);
+          if (!response.ok) return;
+          await shareFile(new Uint8Array(await response.arrayBuffer()), fileBasename(fullPath));
+        })
+        .catch(() => undefined);
       return;
     }
   }

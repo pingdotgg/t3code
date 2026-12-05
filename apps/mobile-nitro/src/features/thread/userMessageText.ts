@@ -2,11 +2,14 @@ import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitation
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 
 // Anything markdown would draw differently from plain text: inline syntax, links and bare URLs,
-// mail addresses, list items, setext underlines and rules, indented code.
+// mail addresses, model mentions, list items, setext underlines and rules, indented code.
 const MARKDOWN_HINT =
-  /[`*_~[\]<>#|\\$&@]|:\/\/|www\.|^[ \t]*(?:[-+]|\d+[.)])[ \t]|^[ \t]*[-=]+[ \t]*$|^(?: {4}|\t)/im;
-const MARKDOWN_SYNTAX = /[\\`*_~[\]<>#|&$]/g;
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+  /[`*_~[\]<>#|\\$&@]|:\/\/|www\.|model:|^[ \t]*(?:[-+]|\d+[.)])[ \t]|^[ \t]*[-=]+[ \t]*$|^(?: {4}|\t)/im;
+// A label is literal text: also the punctuation that would start a list item.
+const MARKDOWN_SYNTAX = /[\\`*_~[\]<>#|&$.)+-]/g;
+// Also a fence inside a blockquote or a list item.
+const FENCE = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[ \t>]*(`{3,}|~{3,})/;
+const INDENTED_CODE = /^(?: {4}|\t)/;
 const MAX_CACHED = 256;
 
 const cache = new Map<string, string>();
@@ -32,6 +35,8 @@ function withHardBreaks(markdown: string): string {
       fence = marker;
       continue;
     }
+    // Code keeps its lines as typed: trailing spaces there would become part of the code.
+    if (INDENTED_CODE.test(line)) continue;
     if (line.trim() === "" || lines[index + 1]!.trim() === "" || line.endsWith("\\")) continue;
     lines[index] = `${line}  `;
   }

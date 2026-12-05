@@ -1837,7 +1837,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   if (_segmentViews.count == 0 || width <= 0) {
     return width;
   }
-  [self measureSegmentsForWidth:width];
+  CGFloat height = [self measureSegmentsForWidth:width];
   CGFloat widest = 0;
   for (UIView *segment in _segmentViews) {
     // Only text knows a width narrower than the one it was offered.
@@ -1850,7 +1850,13 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     widest = MAX(widest, CGRectGetMaxX(used) + inset.left + inset.right);
   }
   CGFloat scale = UIScreen.mainScreen.scale;
-  return MIN(width, ceil(widest * scale) / scale + 1);
+  CGFloat hugged = MIN(width, ceil(widest * scale) / scale + 1);
+  // The used rect leaves out paragraph indents, so text may wrap again in the narrower width. The
+  // caller sized the view for `width`; keep that width unless the text is exactly as tall here.
+  if (hugged < width && fabs([self measureSegmentsForWidth:hugged] - height) > 0.5) {
+    return width;
+  }
+  return hugged;
 }
 
 - (void)layoutSubviews
