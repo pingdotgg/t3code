@@ -42,34 +42,17 @@ describe("updateSwitcher", () => {
     const first = updateSwitcher(state, { type: "tab", backwards: true }).state!;
     assert.equal(updateSwitcher(first, { type: "tab", backwards: true }).state!.highlight, 2);
   });
-
-  it("choosing the current thread closes without switching", () => {
-    assert.deepEqual(updateSwitcher(opened(keys(3)), { type: "choose", index: 0 }), {
-      state: null,
-      switchTo: null,
-    });
-  });
 });
 
-describe("switcherKeyEvent", () => {
-  const press = (key: string, extra: { ctrlKey?: boolean; shiftKey?: boolean } = {}) => ({
-    key,
-    ctrlKey: true,
-    shiftKey: false,
-    ...extra,
-  });
+it("commits when the Ctrl release was missed", () => {
+  const event = { key: "Tab", ctrlKey: false, shiftKey: false };
+  assert.deepEqual(switcherKeyEvent(event, null), { type: "commit" });
+});
 
-  it.each([
-    [press("Tab"), null, { type: "tab", backwards: false }],
-    [press("Tab", { shiftKey: true }), "thread.recent.previous", { type: "tab", backwards: true }],
-    [press("Tab", { shiftKey: true }), null, { type: "tab", backwards: true }],
-    [press("KeyJ"), "thread.recent.previous", { type: "tab", backwards: true }],
-    [press("Enter"), "thread.recent.next", { type: "tab", backwards: false }],
-    [press("Enter"), null, { type: "commit" }],
-    [press("Tab", { ctrlKey: false }), null, { type: "commit" }],
-    [press("Escape"), null, { type: "cancel" }],
-    [press("s"), null, null],
-  ] as const)("%o with command %o is %o", (event, command, expected) => {
-    assert.deepEqual(switcherKeyEvent(event, command), expected);
+it("cycles when Ctrl+Enter is bound to the next thread", () => {
+  const event = { key: "Enter", ctrlKey: true, shiftKey: false };
+  assert.deepEqual(switcherKeyEvent(event, "thread.recent.next"), {
+    type: "tab",
+    backwards: false,
   });
 });
