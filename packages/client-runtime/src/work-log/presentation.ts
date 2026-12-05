@@ -969,12 +969,75 @@ export function toolGroupSummaryKind(
   return fallbackKinds.size === 1 ? fallbackKinds.values().next().value! : "mixed";
 }
 
+const isBlank = (char: string) => char === "" || /\s/.test(char);
+const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
+const isPathSeparator = (char: string) => char === "/" || char === "\\";
+
+// Removes the `**` pairs Markdown reads as bold and keeps the literal ones: code spans, exponents
+// (`2**3`) and globstars (`src/**`). A pair whose two ends could each be literal is bold only
+// around a single word, so `**/usr/bin/**` is bold and `**/*.ts and dist/**` is two globs.
+function stripBoldMarkers(text: string): string {
+  if (!text.includes("**")) return text;
+  const codeSpans = [...text.matchAll(/(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g)].map(
+    (match) => [match.index, match.index + match[0].length] as const,
+  );
+  const removed = new Set<number>();
+  let openers: Array<{ index: number; end: number; certain: boolean; unclosed: boolean }> = [];
+  let scanned = 0;
+  // A thought is read while it streams, so bold that has not closed yet is still bold.
+  const endParagraph = () => {
+    for (const opener of openers) if (opener.unclosed) removed.add(opener.index);
+    openers = [];
+  };
+  for (const match of text.matchAll(/(?<!\*)\*{2,3}(?!\*)/g)) {
+    const index = match.index;
+    const end = index + match[0].length;
+    if (codeSpans.some(([start, stop]) => index > start && index < stop)) continue;
+    if (/\n[ \t]*\n/.test(text.slice(scanned, index))) endParagraph();
+    scanned = end;
+    const prev = text[index - 1] ?? "";
+    const next = text[end] ?? "";
+    if (isPathSeparator(prev) && isPathSeparator(next)) continue;
+    const leftFlanking =
+      !isBlank(next) && (!isPunctuation(next) || isBlank(prev) || isPunctuation(prev));
+    const rightFlanking =
+      !isBlank(prev) && (!isPunctuation(prev) || isBlank(next) || isPunctuation(next));
+    const opener = openers.at(-1);
+    if (opener && rightFlanking) {
+      const certain = !leftFlanking && !isPathSeparator(prev);
+      if (opener.certain || certain || !/\s/.test(text.slice(opener.end, index))) {
+        removed.add(opener.index).add(index);
+        openers.pop();
+        continue;
+      }
+    }
+    if (!leftFlanking) continue;
+    openers.push({
+      index,
+      end,
+      // After a closing bracket it is an exponent: `(a+b)**2`.
+      certain: !rightFlanking && !isPathSeparator(next) && !/[)\]}]/.test(prev),
+      unclosed: isBlank(prev) && /[\p{L}\p{N}`]/u.test(next),
+    });
+  }
+  endParagraph();
+  let stripped = "";
+  let from = 0;
+  for (const index of [...removed].sort((a, b) => a - b)) {
+    stripped += text.slice(from, index);
+    from = index + 2;
+  }
+  return stripped + text.slice(from);
+}
+
 export function liveThoughtLine(markdown: string): string {
   const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
-  const text = (heading ?? markdown)
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "")
-    .replace(/`+|\*\*|~~/g, "")
+  const text = stripBoldMarkers(
+    (heading ?? markdown)
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
+  )
+    .replace(/`+|~~/g, "")
     .replace(/(^|[^\w*])[*_](?!\s)([^*_\n]+)(?<!\s)[*_](?![\w*])/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();

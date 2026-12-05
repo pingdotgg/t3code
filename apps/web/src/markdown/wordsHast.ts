@@ -1508,6 +1508,18 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
   return ranges;
 }
 
+/** Text whose emphasis is already resolved, for a Markdown preview: `*` stays literal, formulas stay math. */
+export function escapeAsterisksOutsideMath(text: string): string {
+  if (!text.includes("*")) return text;
+  let escaped = "";
+  let from = 0;
+  for (const { start, end } of markdownMathRanges(text)) {
+    escaped += text.slice(from, start).replaceAll("*", "\\*") + text.slice(start, end);
+    from = end;
+  }
+  return escaped + text.slice(from).replaceAll("*", "\\*");
+}
+
 /** The HTML comments Words reads as raw HTML in `markdown`, not as code or text, as source offsets. */
 export function markdownHtmlComments(markdown: string): Array<{ start: number; end: number }> {
   const openers = [...markdown.matchAll(/<!--(?!-?>)/g)].map((match) => match.index);
