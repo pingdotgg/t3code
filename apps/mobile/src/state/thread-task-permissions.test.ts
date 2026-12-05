@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -638,6 +639,59 @@ describe("mobile task permissions", () => {
       });
     },
   );
+
+  it("refuses an option, keeping the answer's image on the question, while the thread draft has no room for it", async () => {
+    state.grantedEnvironments.add("secondary");
+    const requestId = RuntimeRequestId.make("input");
+    state.pendingRequests = {
+      approvals: [],
+      userInputs: [
+        {
+          requestId,
+          createdAt: "2026-09-05T00:00:00.000Z",
+          responseCapability: "live",
+          dismissible: false,
+          questions: [state.question],
+        },
+      ],
+    };
+    const key = questionAttachmentDraftKey(
+      EnvironmentId.make("secondary"),
+      ThreadId.make("thread"),
+      requestId,
+      state.question.id,
+    );
+    const image = (id: string): DraftComposerImageAttachment => ({
+      type: "image",
+      id,
+      name: `${id}.png`,
+      mimeType: "image/png",
+      sizeBytes: 5,
+      previewUri: `file:///${id}.png`,
+      fileUri: `file:///${id}.png`,
+      uploadedAttachmentId: `uploaded-${id}`,
+      uploadEnvironmentId: EnvironmentId.make("secondary"),
+    });
+    appAtomRegistry.set(composerDraftsAtom, {
+      "secondary:thread": {
+        text: "",
+        attachments: Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) =>
+          image(`full-${index}`),
+        ),
+      },
+      [key]: { text: "", attachments: [image("shade")] },
+    });
+
+    useSelectedThreadRequests().onSelectUserInputOption(requestId, state.question, "TypeScript");
+
+    expect(state.appendAttachments).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
+    expect(appAtomRegistry.get(composerDraftsAtom)[key]?.attachments).toEqual([image("shade")]);
+    expect(useSelectedThreadRequests().activePendingUserInputAnswers).not.toEqual({
+      language: "TypeScript",
+    });
+    appAtomRegistry.set(composerDraftsAtom, {});
+  });
 
   it("keeps answer drafts editable after revocation while blocking their submission", async () => {
     state.pendingRequests = {

@@ -40,7 +40,10 @@ import {
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentThreadDetails, threadEnvironment } from "./threads";
@@ -170,23 +173,35 @@ function returnUnsentAttachmentsToThreadDraft(
 /**
  * An option replaced the question's typed answer, so what was attached to that answer
  * moves to the thread's own draft; left on the question, it would be sent with the option.
+ * Returns false, moving nothing, when the thread's draft has no room for all of it: what the
+ * draft rejects would be lost.
  */
 function setQuestionAttachmentsAside(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   requestId: RuntimeRequestId,
   questionId: string,
-): void {
+): boolean {
   const key = questionAttachmentDraftKey(environmentId, threadId, requestId, questionId);
   const threadKey = scopedThreadKey(environmentId, threadId);
+  const drafts = appAtomRegistry.get(composerDraftsAtom);
+  if (
+    (drafts[threadKey]?.attachments.length ?? 0) +
+      (drafts[key]?.attachments.length ?? 0) +
+      (appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) >
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+  ) {
+    return false;
+  }
   // Resolved preparations no longer lower the question's count themselves.
   resolveQuestionImagePreparations(key, threadKey);
   const { [key]: preparing, ...counts } = appAtomRegistry.get(questionAttachmentPreparationAtom);
   if (preparing !== undefined) appAtomRegistry.set(questionAttachmentPreparationAtom, counts);
   const attachments = appAtomRegistry.get(composerDraftsAtom)[key]?.attachments ?? [];
-  if (attachments.length === 0) return;
+  if (attachments.length === 0) return true;
   appendUnsentQuestionAttachments(threadKey, attachments);
   clearComposerDraft(key);
+  return true;
 }
 
 // Resolution can come from anywhere: another device, an interrupt, the turn
@@ -322,13 +337,17 @@ export function useSelectedThreadRequests() {
       requestId,
     );
     // An answer can be images alone, so the attachments leave whether or not it has text.
-    if (question.allowCustomAnswer !== false) {
-      setQuestionAttachmentsAside(
+    if (
+      question.allowCustomAnswer !== false &&
+      !setQuestionAttachmentsAside(
         selectedThreadShell.environmentId,
         selectedThreadShell.id,
         requestId,
         question.id,
-      );
+      )
+    ) {
+      Dialog.alert(m(msg("Make room for this answer's attachments in the composer first.")));
+      return;
     }
     setUserInputDraftOption(requestKey, question, value);
   };
