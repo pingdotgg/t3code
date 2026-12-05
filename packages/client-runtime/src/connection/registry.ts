@@ -607,11 +607,13 @@ export const make = Effect.gen(function* () {
               : { ...incoming, target: targetWithLabel(incoming.target, previous.target.label) };
           const existing = connectionRoutes(previous);
           const sameAddress = findRouteToSameAddress(existing, route);
-          const routes = existing.filter(
-            (existing) =>
-              existing !== sameAddress ||
-              connectionRouteId(existing.target) === connectionRouteId(route.target),
-          );
+          const replacedId =
+            sameAddress === undefined ? undefined : connectionRouteId(sameAddress.target);
+          // Routes that borrowed the replaced route's token would keep sending it.
+          const routes =
+            replacedId === undefined || replacedId === connectionRouteId(route.target)
+              ? existing
+              : routesAfterRemoving(existing, replacedId);
           const next = withRoutes(previous, upsertRoute(routes, route));
           if (next.addressesChanged) {
             yield* forgetRoutingTrust(environmentId, "register-connection");

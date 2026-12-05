@@ -2286,6 +2286,50 @@ describe("EnvironmentRegistry routes", () => {
     }),
   );
 
+  it.effect("re-pairing an address removes the routes that borrowed its old token", () =>
+    Effect.gen(function* () {
+      const tailnetOrigin = "https://desk.tail1234.ts.net";
+      const learnedId = `learned:${LAN_TARGET.environmentId}:${tailnetOrigin}@${LAN_TARGET.connectionId}`;
+      const harness = yield* makeHarness(
+        [
+          LAN_TARGET,
+          new BearerConnectionTarget({ ...LAN_TARGET, connectionId: learnedId }),
+          RELAY_TARGET,
+        ],
+        [
+          LAN_PROFILE,
+          new BearerConnectionProfile({
+            ...LAN_PROFILE,
+            connectionId: learnedId,
+            httpBaseUrl: `${tailnetOrigin}/`,
+            wsBaseUrl: "wss://desk.tail1234.ts.net/",
+            learned: true,
+            network: "tailscale",
+          }),
+        ],
+        [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const repaired = new BearerConnectionTarget({
+          ...LAN_TARGET,
+          connectionId: "bearer:lan-again",
+        });
+        yield* registry.register(
+          lanRegistration(
+            repaired,
+            new BearerConnectionProfile({ ...LAN_PROFILE, connectionId: repaired.connectionId }),
+          ),
+        );
+
+        expect(routesOf(yield* Ref.get(harness.storedTargets), LAN_TARGET.environmentId)).toEqual([
+          repaired,
+          RELAY_TARGET,
+        ]);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
   it.effect("re-pairing at another loopback address prefers the new route", () =>
     Effect.gen(function* () {
       const loopback = (connectionId: string, host: string) =>
