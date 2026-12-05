@@ -330,6 +330,27 @@ it("distinguishes text edits from caret moves in change notifications", async ()
 });
 
 it.each([
+  ["", 1],
+  ["word", 0],
+])(
+  "offers Home to composer commands only on an empty draft on macOS (%j)",
+  async (value, calls) => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const composerCommand = vi.fn(() => true);
+    await using screen = await mountEditor(value, true, [], undefined, composerCommand);
+    const { editor } = screen;
+    await act(async () => {
+      editor.commands.focus("end");
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
+
+    await userEvent.keyboard("{Home}");
+
+    expect(composerCommand).toHaveBeenCalledTimes(calls);
+  },
+);
+
+it.each([
   { value: "`see #4 more`", suppressed: true },
   { value: "see #4 more", suppressed: false },
   { value: "`see` #4 more", suppressed: false },
