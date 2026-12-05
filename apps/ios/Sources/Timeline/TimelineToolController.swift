@@ -167,7 +167,10 @@ private final class ToolOutputTextView: AccessibleTextView {
             }
             if match != nil {
                 // An animated text container can apply a stale height when the fold ends.
-                UIView.performWithoutAnimation { super.bounds = newValue }
+                UIView.performWithoutAnimation {
+                    super.bounds = newValue
+                    layoutIfNeeded()
+                }
             } else {
                 preservingReadingPosition { super.bounds = newValue }
             }
