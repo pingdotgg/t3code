@@ -600,11 +600,11 @@
   "51bc0e376d49308f": "1 hora",
   "e1196451c6b504c9": "Mañana",
   "c153f5c952ec25fd": [["count"], " máquinas necesitan atención"],
-  "3525064e6cf55976": ["La memoria está ralentizando los agentes en ", ["count"], " máquinas"],
+  "dbf65348c52b51c2": [["count"], " máquinas tienen poca memoria"],
   "a7bebb258ce00a08": [["count"], " máquinas casi no tienen espacio en disco"],
   "363c45212a7c270b": [["count"], " máquinas están sobrecargadas"],
-  "847ec2ad5b53f900": "La memoria está ralentizando los agentes",
-  "4da3405f90f44f9a": ["La memoria está ralentizando los agentes en ", ["name"]],
+  "a5f1381358ff85c4": "Poca memoria",
+  "17cd422cc04c96ad": [["name"], " tiene poca memoria"],
   "73c1c19ec2b2398d": "Casi sin espacio en disco",
   "ac73cf5a2fe2e009": [["name"], " casi no tiene espacio en disco"],
   "d931ea4a823c5243": "Equipo sobrecargado",
@@ -3708,10 +3708,10 @@
   "5ba1a795e4ccbb92": "No se pudo mover el hilo.",
   "f3ea92a83471df49": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
   "1c0a01f61338cfd9": "Esta máquina no tiene máquinas vinculadas. Vincula una en Ajustes desde la app de escritorio o la web.",
-  "d2332b6459392f0d": [
+  "0470729a34dd357e": [
     "Usa ",
     ["usage"],
-    " mientras la memoria ralentiza los agentes. Detenerlo ayuda al resto."
+    " mientras esta máquina tiene poca memoria. Detenerlo ayuda al resto."
   ],
   "1b5ae1eb8c0df5a5": [
     "Usa ",

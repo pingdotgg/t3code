@@ -607,11 +607,11 @@
   "51bc0e376d49308f": "1 heure",
   "e1196451c6b504c9": "Demain",
   "c153f5c952ec25fd": [["count"], " machines demandent votre attention"],
-  "3525064e6cf55976": ["La mémoire ralentit les agents sur ", ["count"], " machines"],
+  "dbf65348c52b51c2": [["count"], " machines manquent de mémoire"],
   "a7bebb258ce00a08": [["count"], " machines n’ont presque plus d’espace disque"],
   "363c45212a7c270b": [["count"], " machines sont surchargées"],
-  "847ec2ad5b53f900": "La mémoire ralentit les agents",
-  "4da3405f90f44f9a": ["La mémoire ralentit les agents sur ", ["name"]],
+  "a5f1381358ff85c4": "Mémoire insuffisante",
+  "17cd422cc04c96ad": [["name"], " manque de mémoire"],
   "73c1c19ec2b2398d": "Espace disque presque plein",
   "ac73cf5a2fe2e009": [["name"], " n’a presque plus d’espace disque"],
   "d931ea4a823c5243": "Machine surchargée",
@@ -3725,10 +3725,10 @@
   "5ba1a795e4ccbb92": "Impossible de déplacer le fil.",
   "f3ea92a83471df49": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
   "1c0a01f61338cfd9": "Cette machine n’a aucune machine associée. Associez-en une dans les Paramètres de l’app de bureau ou du web.",
-  "d2332b6459392f0d": [
+  "0470729a34dd357e": [
     "Utilise ",
     ["usage"],
-    " alors que la mémoire ralentit les agents. L’arrêter aide les autres."
+    " alors que cette machine manque de mémoire. Arrêter cet agent aide les autres."
   ],
   "1b5ae1eb8c0df5a5": [
     "Utilise ",
