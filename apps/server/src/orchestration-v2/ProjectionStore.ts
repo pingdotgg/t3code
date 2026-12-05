@@ -60,6 +60,7 @@ import {
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
   isQueuedProviderThreadPlaceholder,
+  providerThreadRanBeforeActive,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
   OrchestrationV2CheckpointJson as OrchestrationV2CheckpointJsonSchema,
   OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema,
@@ -1212,7 +1213,11 @@ export function applyToProjection(
         ...base,
         thread:
           event.payload.appThreadId === base.thread.id &&
-          !isQueuedProviderThreadPlaceholder(event.payload)
+          !isQueuedProviderThreadPlaceholder(event.payload) &&
+          !providerThreadRanBeforeActive(
+            event.payload,
+            base.providerThreads.find((thread) => thread.id === base.thread.activeProviderThreadId),
+          )
             ? {
                 ...base.thread,
                 activeProviderThreadId: event.payload.id,
@@ -3088,14 +3093,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 event.payload.appThreadId !== null &&
                 !isQueuedProviderThreadPlaceholder(event.payload)
               ) {
-                const threadRows = yield* sql<PayloadRow>`
-                SELECT payload_json
-                FROM orchestration_v2_projection_threads
-                WHERE thread_id = ${event.payload.appThreadId}
+                const threadRows = yield* sql<
+                  PayloadRow & {
+                    readonly active_id: ProviderThreadId | null;
+                    readonly active_last_run_ordinal: number | null;
+                  }
+                >`
+                SELECT
+                  thread.payload_json,
+                  active.provider_thread_id AS active_id,
+                  active.last_run_ordinal AS active_last_run_ordinal
+                FROM orchestration_v2_projection_threads AS thread
+                LEFT JOIN orchestration_v2_projection_provider_threads AS active
+                  ON active.provider_thread_id = thread.active_provider_thread_id
+                WHERE thread.thread_id = ${event.payload.appThreadId}
                 LIMIT 1
               `;
                 const threadRow = threadRows[0];
-                if (threadRow !== undefined) {
+                if (
+                  threadRow !== undefined &&
+                  !providerThreadRanBeforeActive(
+                    event.payload,
+                    threadRow.active_id === null
+                      ? undefined
+                      : {
+                          id: threadRow.active_id,
+                          lastRunOrdinal: threadRow.active_last_run_ordinal,
+                        },
+                  )
+                ) {
                   const thread = yield* decodeThreadPayload(threadRow.payload_json);
                   const updatedThread = {
                     ...thread,
