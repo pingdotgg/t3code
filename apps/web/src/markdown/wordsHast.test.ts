@@ -13,6 +13,7 @@ import {
 import {
   codexDirectiveSources,
   markdownMathRanges,
+  escapeAsterisksOutsideMath,
   markdownReferenceDefinitions,
   markdownTree,
   wordsHast,
@@ -601,6 +602,19 @@ describe("wordsHast", () => {
       "Fixed &#x3C;Button> in &#x3C;div>x&#x3C;/div>",
     );
     expect(preview("---")).toBe("fallback");
+  });
+
+  it("keeps escaped asterisks literal in a preview without touching formulas", () => {
+    const options = {
+      math: true,
+      extensions: { preview: { fallback: "Thinking", maxLength: 120 } },
+    };
+    const plain = "Compare **/foo/**, build\\** and 2**3 * 4.";
+    expect(wordsHtml(plain, options)).not.toBe(plain);
+    expect(wordsHtml(escapeAsterisksOutsideMath(plain), options)).toBe(plain);
+    expect(wordsHtml(escapeAsterisksOutsideMath("**x** $a*b$"), options)).toMatch(
+      /^\*\*x\*\* <span[^>]* data-markdown-math="inline"[^>]*><svg [^>]*aria-label="a\*b"/,
+    );
   });
 
   it("makes a saved file's Markdown inert", () => {
