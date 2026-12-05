@@ -322,6 +322,7 @@ export const make = Effect.gen(function* () {
 
   const fileCache: ScanCache = new Map();
   let fileCacheVersion = 0;
+  let persistedFileCacheVersion = -1;
   let dedupeCollisionVersion = 0;
   const dedupeKeyCounts = new Map<string, number>();
   const fileRollupCache = new WeakMap<CachedFile, Map<string, PreAggregatedFileRollup>>();
@@ -346,7 +347,22 @@ export const make = Effect.gen(function* () {
   };
   const setFileCache = (filePath: string, entry: CachedFile) => {
     const previous = fileCache.get(filePath);
-    if (previous !== undefined) removeDedupeCounts(previous);
+    if (previous !== undefined) {
+      removeDedupeCounts(previous);
+      if (previous.provider !== entry.provider) {
+        // Another provider took over this path in fileCache; invalidate the old provider's
+        // freshness markers for enclosing directories so maxStaleMs cannot reuse empty cache.
+        const prevPrefix = `${previous.provider}\0`;
+        for (const key of lastFullScans.keys()) {
+          if (
+            key.startsWith(prevPrefix) &&
+            isWithinDirectory(filePath, key.slice(prevPrefix.length))
+          ) {
+            lastFullScans.delete(key);
+          }
+        }
+      }
+    }
     addDedupeCounts(entry);
     fileCache.set(filePath, entry);
     fileCacheVersion += 1;
@@ -477,6 +493,7 @@ export const make = Effect.gen(function* () {
     ));
   let rates: RateTable = new Map();
   let ratesVersion = 0;
+  let persistedRatesVersion = 0;
   let ratesFileUpdatedSinceBoot = false;
   let ratesFetchedAtMs: number | null = null;
   let ratesLastFailedAtMs: number | null = null;
@@ -513,6 +530,7 @@ export const make = Effect.gen(function* () {
         if (parsed.size === 0) return;
         rates = parsed;
         ratesVersion += 1;
+        persistedRatesVersion = ratesVersion;
         ratesFetchedAtMs = saved.fetchedAtMs;
         ratesStatus = "cached";
       }),
@@ -539,8 +557,14 @@ export const make = Effect.gen(function* () {
     ratesLastFailedAtMs = null;
     ratesStatus = "fresh";
 
+    const savedRatesVersion = ratesVersion;
     yield* encodeRatesCache({ fetchedAtMs: now, document: fetched.document }).pipe(
       Effect.flatMap((contents) => writeCacheFile(ratesCachePath, contents)),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          persistedRatesVersion = savedRatesVersion;
+        }),
+      ),
       Effect.ignoreCause,
     );
   });
@@ -833,6 +857,7 @@ export const make = Effect.gen(function* () {
       }
       const decoded = decodeScanCache(document, transcriptFormats);
       for (const [path, entry] of decoded) setFileCache(path, entry);
+      if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
       scanCacheLoaded = true;
       const saved = (document as { readonly files?: unknown }).files;
       const complete =
@@ -1038,6 +1063,7 @@ export const make = Effect.gen(function* () {
   const persistCaches = Effect.gen(function* () {
     if (cacheDirty) {
       cacheDirty = false;
+      const snapshotFileCacheVersion = fileCacheVersion;
       yield* Effect.sync(() =>
         writeScanCache(fileCache, {
           sources: Object.fromEntries(sourceCache),
@@ -1045,6 +1071,11 @@ export const make = Effect.gen(function* () {
         }),
       ).pipe(
         Effect.flatMap((contents) => writeCacheFile(scanCachePath, contents)),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            persistedFileCacheVersion = snapshotFileCacheVersion;
+          }),
+        ),
         Effect.andThen(
           Effect.suspend(() => {
             if (supersededFilesRemoved) return Effect.void;
@@ -1059,14 +1090,25 @@ export const make = Effect.gen(function* () {
         ),
       );
     }
-    if (summaryCacheDirty && persistedSummaries.size > 0) {
+    if (
+      summaryCacheDirty &&
+      persistedSummaries.size > 0 &&
+      !cacheDirty &&
+      persistedFileCacheVersion === fileCacheVersion &&
+      persistedRatesVersion === ratesVersion
+    ) {
       const [scanStat, ratesStat] = yield* Effect.all([
         statFingerprint(scanCachePath),
         statFingerprint(ratesCachePath),
       ]);
-      // Keep summaryCacheDirty set if the scan cache snapshot is not on disk yet so the next
-      // flush writes both together.
-      if (scanStat.size > 0) {
+      // Keep summaryCacheDirty set if the scan cache snapshot is not on disk yet or drifted from
+      // in-memory state, so the next flush writes both together.
+      if (
+        !cacheDirty &&
+        persistedFileCacheVersion === fileCacheVersion &&
+        persistedRatesVersion === ratesVersion &&
+        scanStat.size > 0
+      ) {
         summaryCacheDirty = false;
         const matchingEntries: Array<{ readonly key: string; readonly summary: UsageSummary }> = [];
         for (const [key, entry] of persistedSummaries) {
