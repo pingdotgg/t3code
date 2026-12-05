@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { createComposerTypingGuardState, updateComposerTypingGuard } from "./composerTypingGuard";
+import {
+  COMPOSER_TYPING_IDLE_MS,
+  createComposerTypingGuardState,
+  updateComposerTypingGuard,
+} from "./composerTypingGuard.js";
 
 function typing() {
   return updateComposerTypingGuard(
@@ -33,6 +37,32 @@ describe("composer typing guard", () => {
       expect([...state.held]).toEqual(["new-question"]);
     },
   );
+
+  it.each([
+    { focused: false, hasDraft: false, dictating: true },
+    { focused: true, hasDraft: true, dictating: false },
+  ])("holds while composing beyond the typing timeout: %j", (composition) => {
+    let state = { ...typing(), ...composition };
+    state = updateComposerTypingGuard(state, {
+      type: "requests",
+      requestIds: ["question", "approval"],
+      now: 1000 + COMPOSER_TYPING_IDLE_MS + 1,
+    });
+    expect([...state.held]).toEqual(["question", "approval"]);
+    state = updateComposerTypingGuard(state, { type: "idle" });
+    expect([...state.held]).toEqual(["question", "approval"]);
+    for (const type of ["send", "blur"] as const) {
+      const released = updateComposerTypingGuard(state, { type });
+      expect([...released.held]).toEqual([]);
+    }
+    state = updateComposerTypingGuard(state, {
+      type: "composition",
+      hasDraft: false,
+      dictating: false,
+    });
+    state = updateComposerTypingGuard(state, { type: "idle" });
+    expect([...state.held]).toEqual([]);
+  });
 
   it("does not hide a request that already took over when typing starts", () => {
     let state = updateComposerTypingGuard(createComposerTypingGuardState(), {
