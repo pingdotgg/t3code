@@ -89,6 +89,8 @@ export interface ChipButton {
   readonly onPress: () => void;
   /** Filled like an active FilterMenuChip. */
   readonly active?: boolean;
+  /** Pressing removes what the chip shows, so it carries a cross where a picker has a chevron. */
+  readonly dismisses?: boolean;
 }
 
 export function ButtonChip(props: { readonly chip: ChipButton }) {
@@ -115,7 +117,7 @@ export function ButtonChip(props: { readonly chip: ChipButton }) {
         {props.chip.label}
       </Text>
       <Icon
-        name="chevron.down"
+        name={props.chip.dismisses === true ? "xmark" : "chevron.down"}
         size={11}
         color={active ? theme.primaryForeground : theme.secondary}
       />
