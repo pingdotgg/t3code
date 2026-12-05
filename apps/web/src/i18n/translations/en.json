@@ -11334,13 +11334,9 @@
   "78ebe2cc42dcb3fa": "Push notifications are enabled, but no alert types are selected.",
   "3577f8e035557271": "Update time unavailable",
   "330a7924408d8b10": ["Updated ", ["date"]],
-  "ee856ecaee625d1e": [["label"], ": On"],
-  "beda20172c27fcda": [["label"], ": Off"],
-  "d00ce5f6ca7e5cb0": "Push notifications",
   "6c0a71b163b635a6": "Live Activities",
   "acde508d4b005bc8": "Loading mobile clients",
   "5f22769ea6e0ca23": "Mobile clients",
-  "e3fdf96d0915cc82": "Mobile devices that get notifications from your environments.",
   "fe4e834cd36123fe": "No mobile clients",
   "3260726e13a6882b": "Install T3 Code on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
   "de111af2fe5653a6": "Could not load mobile clients",
@@ -11375,15 +11371,7 @@
     "."
   ],
   "3bd17825c03a079e": "Remove from this device",
-  "16a86ee8ddca9ea4": [
-    "Link a paid T3 Chat account for more T3 Connect tunnels: up to ",
-    ["pro"],
-    " with Pro, ",
-    ["premier"],
-    " with Premier."
-  ],
   "b585750ca136f35d": "Not linked",
-  "9a17753b519411c1": "You confirm the link on t3.chat.",
   "1cfb37b6d2f91c9e": "Unlinking…",
   "924e0352121dc0b3": "Unlink",
   "e544353b2d8a5979": "Opening…",
@@ -11451,7 +11439,6 @@
   "e9942aa9c39c7e16": "T3 Connect access was revoked and a host space is now available.",
   "899d14ca4313cbfc": "Could not deregister the server.",
   "c99e8d1021a90ea8": "Could not deregister server",
-  "e8205a3b0f0edb04": "Environments registered to your account. Connections on this device are managed in Settings.",
   "1ff145de35f3d3d2": "Deregister",
   "f46ef5a6005bb954": "Deregister server",
   "1e7a0f55656d5f9e": [
@@ -11541,21 +11528,6 @@
     " locally."
   ],
   "f042fc0f38af7e57": "Download and install",
-  "07aba5247a9f1d38": [
-    "Link T3 Chat Pro for up to ",
-    ["pro"],
-    " tunnels, or Premier for up to ",
-    ["premier"],
-    "."
-  ],
-  "7904c3b668421c07": [
-    "Upgrade to T3 Chat Pro for up to ",
-    ["pro"],
-    " tunnels, or Premier for up to ",
-    ["premier"],
-    "."
-  ],
-  "7fec460e56c58317": ["Upgrade to T3 Chat Premier for up to ", ["premier"], " tunnels."],
   "72ed38b42795f9db": [["used"], " of ", ["limit"], " tunnels in use"],
   "40dbbd6107c419b3": "T3 Connect tunnels in use",
   "be7772d0ebb06b2d": "Switch to Tailscale or get more tunnels by linking your T3 Chat sub (sorry!)",
@@ -22442,5 +22414,21 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "eb4b4bdfec9dbb03": "Push",
+  "4ec9f78607d73a2a": "Push off",
+  "160047fa58da3492": "Live Activities off",
+  "1938bd55c89b26c4": "Could not sign out",
+  "eedc9988149d6aef": "Could not load T3 Connect",
+  "1448d675fa4ff050": "Reload to try again.",
+  "7ae909d7655eedd2": "Loading account",
+  "23fe83037738dfd0": "Sign in to sync environments, tunnels, and mobile notifications.",
+  "b315574d8c238b51": "Manage profile",
+  "a885d7a6496134b9": "Loading T3 Chat link",
+  "3cda739aa992e44e": ["Up to ", ["pro"], " tunnels with Pro, ", ["premier"], " with Premier."],
+  "a4a1e81e2dd9d211": "t3 account profile security sign in sign out login password passkey email clerk",
+  "5d5f830fa162c4af": "t3 connect registered servers environments host spaces deregister tunnels usage limit",
+  "c3bd49592d9caaee": "T3 Chat",
+  "785f947a5b51ffff": "link unlink subscription pro premier extra tunnels upgrade",
+  "e67dd4fa77faccc0": "phone ios android push notifications live activities devices"
 }

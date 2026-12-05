@@ -11600,13 +11600,9 @@
   "78ebe2cc42dcb3fa": "Les notifications push sont activées, mais aucun type d’alerte n’est sélectionné.",
   "3577f8e035557271": "Date de mise à jour indisponible",
   "330a7924408d8b10": ["Mis à jour le ", ["date"]],
-  "ee856ecaee625d1e": [["label"], " : activé"],
-  "beda20172c27fcda": [["label"], " : désactivé"],
-  "d00ce5f6ca7e5cb0": "Notifications push",
   "6c0a71b163b635a6": "Activités en direct",
   "acde508d4b005bc8": "Chargement des clients mobiles",
   "5f22769ea6e0ca23": "Clients mobiles",
-  "e3fdf96d0915cc82": "Appareils mobiles qui reçoivent les notifications de vos environnements.",
   "fe4e834cd36123fe": "Aucun client mobile",
   "3260726e13a6882b": "Installez T3 Code sur votre téléphone et connectez-vous à T3 Connect pour recevoir les notifications push et les Activités en direct.",
   "de111af2fe5653a6": "Impossible de charger les clients mobiles",
@@ -11641,15 +11637,7 @@
     "."
   ],
   "3bd17825c03a079e": "Retirer de cet appareil",
-  "16a86ee8ddca9ea4": [
-    "Associez un compte T3 Chat payant pour plus de tunnels T3 Connect : jusqu’à ",
-    ["pro"],
-    " avec Pro, ",
-    ["premier"],
-    " avec Premier."
-  ],
   "b585750ca136f35d": "Non associé",
-  "9a17753b519411c1": "Vous confirmez l’association sur t3.chat.",
   "1cfb37b6d2f91c9e": "Dissociation…",
   "924e0352121dc0b3": "Dissocier",
   "e544353b2d8a5979": "Ouverture…",
@@ -11717,7 +11705,6 @@
   "e9942aa9c39c7e16": "L’accès T3 Connect a été révoqué et un emplacement d’hôte est désormais disponible.",
   "899d14ca4313cbfc": "Impossible de désinscrire le serveur.",
   "c99e8d1021a90ea8": "Impossible de désinscrire le serveur",
-  "e8205a3b0f0edb04": "Environnements inscrits sur votre compte. Les connexions de cet appareil se gèrent dans les Paramètres.",
   "1ff145de35f3d3d2": "Désinscrire",
   "f46ef5a6005bb954": "Désinscrire le serveur",
   "1e7a0f55656d5f9e": [
@@ -11807,21 +11794,6 @@
     " en local."
   ],
   "f042fc0f38af7e57": "Télécharger et installer",
-  "07aba5247a9f1d38": [
-    "Associez T3 Chat Pro pour jusqu’à ",
-    ["pro"],
-    " tunnels, ou Premier pour jusqu’à ",
-    ["premier"],
-    "."
-  ],
-  "7904c3b668421c07": [
-    "Passez à T3 Chat Pro pour jusqu’à ",
-    ["pro"],
-    " tunnels, ou Premier pour jusqu’à ",
-    ["premier"],
-    "."
-  ],
-  "7fec460e56c58317": ["Passez à T3 Chat Premier pour jusqu’à ", ["premier"], " tunnels."],
   "72ed38b42795f9db": [["used"], " tunnels utilisés sur ", ["limit"]],
   "40dbbd6107c419b3": "Tunnels T3 Connect utilisés",
   "be7772d0ebb06b2d": "Passez à Tailscale ou obtenez plus de tunnels en associant votre abonnement T3 Chat (désolé !)",
@@ -22845,5 +22817,21 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "eb4b4bdfec9dbb03": "Push",
+  "4ec9f78607d73a2a": "Push désactivé",
+  "160047fa58da3492": "Activités en direct désactivées",
+  "1938bd55c89b26c4": "Impossible de se déconnecter",
+  "eedc9988149d6aef": "Impossible de charger T3 Connect",
+  "1448d675fa4ff050": "Rechargez pour réessayer.",
+  "7ae909d7655eedd2": "Chargement du compte",
+  "23fe83037738dfd0": "Connectez-vous pour synchroniser vos environnements, tunnels et notifications mobiles.",
+  "b315574d8c238b51": "Gérer le profil",
+  "a885d7a6496134b9": "Chargement du lien T3 Chat",
+  "3cda739aa992e44e": ["Jusqu’à ", ["pro"], " tunnels avec Pro, ", ["premier"], " avec Premier."],
+  "a4a1e81e2dd9d211": "compte t3 profil sécurité connexion déconnexion mot de passe clé d'accès e-mail clerk",
+  "5d5f830fa162c4af": "t3 connect serveurs enregistrés environnements emplacements hôte désinscrire tunnels utilisation limite",
+  "c3bd49592d9caaee": "T3 Chat",
+  "785f947a5b51ffff": "associer dissocier abonnement pro premier tunnels supplémentaires mettre à niveau",
+  "e67dd4fa77faccc0": "téléphone ios android notifications push activités en direct appareils"
 }
