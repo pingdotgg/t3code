@@ -1530,12 +1530,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 /* The composer: tray around it, text box inside, and the user's prompt. */
 @utility surface-tray {
-  border: 1px solid
-    color-mix(
-      in srgb,
-      color-mix(in srgb, var(--tray-stroke) var(--appearance-contrast-base), transparent),
-      var(--foreground) var(--appearance-contrast-border-boost)
-    );
+  /* The rim, with Appearance Contrast; the composer draws it on its own ::after. */
+  --tray-rim: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--tray-stroke) var(--appearance-contrast-base), transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
+  border: 1px solid var(--tray-rim);
   background: var(--tray-fill) var(--tray-background-clip, padding-box);
   box-shadow: var(--tray-shadow);
 }
