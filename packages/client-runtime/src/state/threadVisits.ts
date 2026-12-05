@@ -118,7 +118,7 @@ export function createThreadVisitTracker<Shell extends VisitedShell>(
               ...(opened ? { opened: true } : {}),
             },
           },
-          { reportFailure: false },
+          { reportFailure: false, background: true },
         ).then((result) => {
           if (!active) return;
           if (!AsyncResult.isFailure(result)) {

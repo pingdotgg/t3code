@@ -1089,7 +1089,10 @@ function ThreadSettingsMainContent(props: {
     // An older server drops the field and probes every provider.
     const config = registry.get(environmentServerConfigsAtom).get(environmentId);
     if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
-    void refreshProvidersCommand({ environmentId, input: { modelCatalogOnly: true } });
+    void refreshProvidersCommand(
+      { environmentId, input: { modelCatalogOnly: true } },
+      { background: true },
+    );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server for newly released models when the model list opens
   useEffect(() => {

@@ -18,7 +18,7 @@ export function useRefreshBranchesOnFocus(
         registry,
         vcsEnvironment.refreshLocalStatusForPicker,
         { environmentId, input: { cwd } },
-        { reportFailure: false },
+        { reportFailure: false, background: true },
       );
     }, [cwd, environmentId, registry]),
   );

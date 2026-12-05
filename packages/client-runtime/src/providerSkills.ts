@@ -349,7 +349,7 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
           registry,
           input.refreshProviders,
           { environmentId, input: { instanceId, cwd } },
-          { reportFailure: false },
+          { reportFailure: false, background: true },
         ).then((result) => {
           const refreshedProvider =
             result._tag === "Success" ? findProvider(result.value.providers) : undefined;

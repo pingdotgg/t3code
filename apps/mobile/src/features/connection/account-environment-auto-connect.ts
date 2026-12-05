@@ -45,6 +45,7 @@ export function installAccountEnvironmentAutoConnect(): () => void {
     attempted = new Set();
     void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined, {
       reportFailure: false,
+      background: true,
     });
   };
 
@@ -75,7 +76,7 @@ export function installAccountEnvironmentAutoConnect(): () => void {
             label: environment.label,
           }),
         }),
-        { reportFailure: false },
+        { reportFailure: false, background: true },
       );
     }
   };

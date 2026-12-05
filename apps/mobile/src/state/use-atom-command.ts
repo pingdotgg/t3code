@@ -10,7 +10,10 @@ import { useContext } from "react";
 export function useAtomCommand<A, E, W>(
   command: AtomCommand<W, A, E>,
   options?: string | Omit<AtomCommandOptions, "signal">,
-): (value: W, call?: Pick<AtomCommandOptions, "signal">) => Promise<AtomCommandResult<A, E>> {
+): (
+  value: W,
+  call?: Pick<AtomCommandOptions, "signal" | "background">,
+) => Promise<AtomCommandResult<A, E>> {
   const registry = useContext(RegistryContext);
   const label = typeof options === "string" ? options : (options?.label ?? command.label);
   const reportFailure = typeof options === "string" ? true : (options?.reportFailure ?? true);

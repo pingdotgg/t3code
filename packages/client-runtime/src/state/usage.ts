@@ -77,7 +77,7 @@ export async function refreshUsage({
           registry,
           server.refreshUsageRates,
           { environmentId, input: {} },
-          { reportFailure: false },
+          { reportFailure: false, background: true },
         );
         const sessionUnavailable =
           ratesResult._tag === "Failure" &&

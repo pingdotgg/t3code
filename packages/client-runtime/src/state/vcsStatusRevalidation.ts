@@ -34,7 +34,7 @@ export function createVcsStatusRevalidationAtomFamily<R>(input: {
         registry,
         input.refreshStatus,
         { environmentId, input: { cwd } },
-        { reportFailure: false },
+        { reportFailure: false, background: true },
       );
       input.onRefreshed?.(result);
     };

@@ -398,7 +398,7 @@ async function warmThreadSession(environmentId: string, threadId: string): Promi
       environmentId: EnvironmentId.make(environmentId),
       input: { threadId: ThreadId.make(threadId) },
     },
-    { reportFailure: false, reportDefect: false },
+    { reportFailure: false, reportDefect: false, background: true },
   );
 }
 
@@ -407,7 +407,7 @@ async function askForVoiceAccess(environmentId: EnvironmentId): Promise<VoiceAcc
     appAtomRegistry,
     voiceAccessCommand,
     { environmentId, input: {} },
-    { reportFailure: false, reportDefect: false },
+    { reportFailure: false, reportDefect: false, background: true },
   );
   if (result._tag !== "Success") return "unknown";
   if (result.value.relativeUrl === null) return { url: null };
