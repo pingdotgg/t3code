@@ -60,10 +60,17 @@ describe("pull request review drafts", () => {
     expect(
       isPendingReviewCommentOutdated(saved, "head-c", { headSha: "head-b", matches: true }),
     ).toBe(true);
-    // Comments saved before anchors existed, and hosts that report no head, are left alone.
-    const { headSha: _headSha, fileVersion: _fileVersion, ...legacy } = saved;
-    expect(isPendingReviewCommentOutdated(legacy, "head-c", undefined)).toBe(false);
+    // A host that reports no head leaves the fingerprint to decide.
     expect(outdated(undefined)).toBe(false);
+    // A comment saved before anchors existed cannot be tied to any diff, loaded or not.
+    const { headSha: _headSha, fileVersion: _fileVersion, ...legacy } = saved;
+    expect(
+      isPendingReviewCommentOutdated(
+        legacy,
+        "head-b",
+        checkPendingReviewComments([legacy], () => [7], "head-b").saved,
+      ),
+    ).toBe(true);
   });
 
   it("does not clear a summary revised while submission is in flight", () => {

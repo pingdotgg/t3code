@@ -14322,7 +14322,7 @@
   "58b486c702e22919": "Sammanfatta din granskning (valfritt)",
   "6cbed79da5c82edb": "Sammanfatta din granskning (krävs för att begära ändringar)",
   "177da5784383d339": "Sammanfatta din granskning eller lägg till radkommentarer",
-  "ecbaef245abfb095": "Vissa radkommentarer skrevs före de senaste committarna. Öppna deras filer på fliken Kod för att behålla dem vars kod är oförändrad, eller kasta dem för att skicka granskningen.",
+  "1dac029b25693124": "Vissa radkommentarer kan inte längre kopplas till koden de skrevs för. Öppna deras filer på fliken Kod för att behålla dem vars kod är oförändrad, eller kasta dem för att skicka granskningen.",
   "fa14a558fc13996b": "Granskningssammanfattning",
   "f0ca7f4a753eb8c2": "Granskningsbeslut",
   "befbccd4c77e201f": "Skicka granskning",

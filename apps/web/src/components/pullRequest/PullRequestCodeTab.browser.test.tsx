@@ -417,7 +417,15 @@ it("keeps a saved line comment across pushes until its own file changes", async 
       __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     },
   };
-  usePullRequestReviewStore.setState({ drafts: {}, checks: {} });
+  const reviewKey = pullRequestReviewKey(detail);
+  // Saved by a version that recorded no head: its line 1 may be other code by now.
+  const legacy = {
+    id: "legacy",
+    body: "Legacy note",
+    path: "early-0.ts",
+    position: { kind: "added" as const, newLine: 1 },
+  };
+  usePullRequestReviewStore.setState({ drafts: { [reviewKey]: [legacy] }, checks: {} });
   const reviewable = {
     ...detail,
     capabilities: {
@@ -439,12 +447,17 @@ it("keeps a saved line comment across pushes until its own file changes", async 
       backgroundRefreshToken={backgroundRefreshToken}
     />
   );
-  const reviewKey = pullRequestReviewKey(reviewable);
   const outdatedAt = (shownHeadSha: string) => {
     const state = usePullRequestReviewStore.getState();
-    return (state.drafts[reviewKey] ?? []).map((comment) =>
-      isPendingReviewCommentOutdated(comment, shownHeadSha, state.checks[reviewKey]?.[comment.id]),
-    );
+    return (state.drafts[reviewKey] ?? [])
+      .slice(1)
+      .map((comment) =>
+        isPendingReviewCommentOutdated(
+          comment,
+          shownHeadSha,
+          state.checks[reviewKey]?.[comment.id],
+        ),
+      );
   };
   const container = document.createElement("div");
   container.className = "flex h-[700px] w-[900px]";
@@ -457,6 +470,9 @@ it("keeps a saved line comment across pushes until its own file changes", async 
   await screen.getByRole("button", { name: "Add to review" }).click();
   const saved = screen.getByText("Saved note", { exact: true });
   await expect.element(saved).toBeVisible();
+  await expect.element(screen.getByText("Legacy note", { exact: true })).not.toBeInTheDocument();
+  expect(usePullRequestReviewStore.getState().drafts[reviewKey]?.[0]).toEqual(legacy);
+  expect(isPendingReviewCommentOutdated(legacy, "head-a", undefined)).toBe(true);
 
   // Two pushes in a row that leave the commented file alone.
   mocks.refreshed = true;

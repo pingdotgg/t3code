@@ -14381,7 +14381,7 @@
   "58b486c702e22919": "Resume tu revisión (opcional)",
   "6cbed79da5c82edb": "Resume tu revisión (obligatorio para solicitar cambios)",
   "177da5784383d339": "Resume tu revisión o añade comentarios de línea",
-  "ecbaef245abfb095": "Algunos comentarios de línea se escribieron antes de los últimos commits. Abre sus archivos en la pestaña Código para conservar los que tienen el código sin cambios, o descártalos para enviar la revisión.",
+  "1dac029b25693124": "Algunos comentarios de línea ya no se pueden asociar al código sobre el que se escribieron. Abre sus archivos en la pestaña Código para conservar los que tienen el código sin cambios, o descártalos para enviar la revisión.",
   "fa14a558fc13996b": "Resumen de la revisión",
   "f0ca7f4a753eb8c2": "Veredicto de la revisión",
   "befbccd4c77e201f": "Enviar revisión",

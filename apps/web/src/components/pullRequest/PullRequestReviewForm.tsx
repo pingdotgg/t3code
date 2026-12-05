@@ -203,7 +203,7 @@ export function PullRequestReviewForm({
           <Alert variant="warning">
             <AlertDescription>
               <p>
-                {gt`Some line comments were written before the latest commits. Open their files in the Code tab to keep the ones whose code is unchanged, or discard them to submit.`}
+                {gt`Some line comments can no longer be matched to the code they were written on. Open their files in the Code tab to keep the ones whose code is unchanged, or discard them to submit.`}
               </p>
               <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
                 {outdatedComments.map((comment) => (

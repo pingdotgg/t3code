@@ -193,10 +193,6 @@ const withheldFileDiffsAtom = Atom.family((key: string) => {
 
 const NO_PATHS: ReadonlyArray<string> = [];
 const NO_COMMENT_CHECKS: ReturnType<typeof checkPendingReviewComments> = {};
-const NO_UNANCHORED_COMMENTS: ReadonlyArray<{
-  readonly id: string;
-  readonly fileVersion: number;
-}> = [];
 
 type ReviewAnnotation = DiffLineAnnotation<ReviewAnnotationGroup>;
 
@@ -658,7 +654,6 @@ function PullRequestCodeTab({
   const addComment = usePullRequestReviewStore((store) => store.addComment);
   const removeComment = usePullRequestReviewStore((store) => store.removeComment);
   const setCommentChecks = usePullRequestReviewStore((store) => store.setChecks);
-  const anchorComment = usePullRequestReviewStore((store) => store.anchorComment);
   const shownHeadSha = pinnedHeadSha ?? detail.headSha;
   const replyToThread = useAtomCommand(pullRequestEnvironment.replyToThread, {
     reportFailure: false,
@@ -865,41 +860,12 @@ function PullRequestCodeTab({
     ? checkPendingReviewComments(pendingComments, loadedFileVersions, shownHeadSha)
     : NO_COMMENT_CHECKS;
   const commentChecksKey = JSON.stringify(commentChecks);
-  // A comment saved without a fingerprint takes the one of the diff it is first seen on.
-  const unanchoredComments = diffSettled
-    ? pendingComments.flatMap((comment) => {
-        if (
-          comment.fileVersion !== undefined ||
-          isPendingReviewCommentOutdated(comment, shownHeadSha, undefined)
-        )
-          return [];
-        const versions = loadedFileVersions(comment.path);
-        const fileVersion = versions[0];
-        return versions.length === 1 && fileVersion !== undefined
-          ? [{ id: comment.id, fileVersion }]
-          : [];
-      })
-    : NO_UNANCHORED_COMMENTS;
-  const unanchoredCommentsKey = JSON.stringify(unanchoredComments);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the review form outside this tab reads from the review store which saved comments still match the loaded diff
   useEffect(() => {
     // A commit's diff has other line coordinates and says nothing about the saved comments.
     if (commit !== null) return;
     setCommentChecks(reviewKey, JSON.parse(commentChecksKey) as typeof commentChecks);
-    for (const { id, fileVersion } of JSON.parse(
-      unanchoredCommentsKey,
-    ) as typeof unanchoredComments) {
-      anchorComment(reviewKey, id, { headSha: shownHeadSha, fileVersion });
-    }
-  }, [
-    reviewKey,
-    commit,
-    commentChecksKey,
-    unanchoredCommentsKey,
-    shownHeadSha,
-    setCommentChecks,
-    anchorComment,
-  ]);
+  }, [reviewKey, commit, commentChecksKey, setCommentChecks]);
   const draftFile =
     draft === null
       ? undefined

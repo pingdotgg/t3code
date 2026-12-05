@@ -14461,7 +14461,7 @@
   "58b486c702e22919": "Fasse dein Review zusammen (optional)",
   "6cbed79da5c82edb": "Fasse dein Review zusammen (erforderlich, um Änderungen anzufordern)",
   "177da5784383d339": "Fasse dein Review zusammen oder füge Zeilenkommentare hinzu",
-  "ecbaef245abfb095": "Einige Zeilenkommentare wurden vor den neuesten Commits geschrieben. Öffne ihre Dateien im Tab „Code“, um die Kommentare zu unverändertem Code zu behalten, oder verwirf sie, um das Review abzusenden.",
+  "1dac029b25693124": "Einige Zeilenkommentare lassen sich dem Code, zu dem sie geschrieben wurden, nicht mehr zuordnen. Öffne ihre Dateien im Tab „Code“, um die Kommentare zu unverändertem Code zu behalten, oder verwirf sie, um das Review abzusenden.",
   "fa14a558fc13996b": "Review-Zusammenfassung",
   "f0ca7f4a753eb8c2": "Review-Urteil",
   "befbccd4c77e201f": "Review abschicken",

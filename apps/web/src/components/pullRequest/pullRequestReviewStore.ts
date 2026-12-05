@@ -7,8 +7,9 @@ import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
 import { resolveStorage } from "../../lib/storage";
 import { randomUUID } from "../../lib/utils";
 
-// A saved comment's lines index into one diff of its file. Both fields are written once and never
-// moved: windows pinned to different heads share this storage and would rewrite each other forever.
+// A saved comment's lines index into one diff of its file. Both fields are written with the comment
+// and never afterwards: windows pinned to different heads share this storage and would rewrite each
+// other forever, and a diff opened later says nothing about the one the comment was written on.
 const PendingReviewComment = Schema.Struct({
   ...PullRequestReviewCommentDraft.fields,
   id: Schema.String,
@@ -51,7 +52,8 @@ export function checkPendingReviewComments(
 /**
  * A comment is outdated when its lines may no longer be the code it was written on. The loaded
  * diff decides while it speaks for the head on screen, so a push that leaves the file alone keeps
- * the comment; otherwise any head other than the comment's own counts as changed.
+ * the comment; otherwise any head other than the comment's own counts as changed. A comment saved
+ * before either was recorded cannot be tied to any code, so it is kept as text and never sent.
  */
 export function isPendingReviewCommentOutdated(
   comment: PendingReviewComment,
@@ -59,6 +61,7 @@ export function isPendingReviewCommentOutdated(
   check: PendingReviewCommentCheck | undefined,
 ): boolean {
   if (check !== undefined && check.headSha === shownHeadSha) return !check.matches;
+  if (comment.headSha === undefined && comment.fileVersion === undefined) return true;
   return (
     comment.headSha !== undefined && shownHeadSha !== undefined && comment.headSha !== shownHeadSha
   );
@@ -85,12 +88,6 @@ interface PullRequestReviewStoreState {
   /** Per review, what the Code tab last found. In memory only: each window loads its own diff. */
   readonly checks: Readonly<Record<string, PendingReviewCommentChecks>>;
   readonly setChecks: (key: string, checks: PendingReviewCommentChecks) => void;
-  /** Anchors a comment saved without a fingerprint to the diff it is first seen on, once. */
-  readonly anchorComment: (
-    key: string,
-    commentId: string,
-    anchor: { readonly headSha: string | undefined; readonly fileVersion: number },
-  ) => void;
   readonly addComment: (key: string, comment: PendingReviewComment) => void;
   readonly removeComment: (key: string, commentId: string) => void;
   readonly removeComments: (key: string, commentIds: ReadonlyArray<string>) => void;
@@ -138,28 +135,6 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
       summaries: {},
       checks: {},
       setChecks: (key, checks) => set((state) => ({ checks: { ...state.checks, [key]: checks } })),
-      anchorComment: (key, commentId, anchor) =>
-        set((state) => {
-          const comments = state.drafts[key] ?? EMPTY;
-          if (!comments.some((entry) => entry.id === commentId && entry.fileVersion === undefined))
-            return state;
-          return {
-            drafts: {
-              ...state.drafts,
-              [key]: comments.map((entry) =>
-                entry.id === commentId
-                  ? {
-                      ...entry,
-                      fileVersion: anchor.fileVersion,
-                      ...(entry.headSha === undefined && anchor.headSha !== undefined
-                        ? { headSha: anchor.headSha }
-                        : {}),
-                    }
-                  : entry,
-              ),
-            },
-          };
-        }),
       addComment: (key, comment) =>
         set((state) => ({
           drafts: { ...state.drafts, [key]: [...(state.drafts[key] ?? EMPTY), comment] },
