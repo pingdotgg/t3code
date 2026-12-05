@@ -1,0 +1,95 @@
+name: Wrapper CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wrapper-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  quality:
+    name: Wrapper Quality & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Check Wrapper invariants
+        run: |
+          if grep -rn "@base-ui/react" apps/web/src apps/web/package.json; then
+            echo "Found forbidden @base-ui/react reference in apps/web" >&2
+            exit 1
+          fi
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("apps/desktop/package.json", "utf8"));
+            if (pkg.productName !== "Wrapper (Beta)") {
+              throw new Error(`Expected Wrapper (Beta) productName, got ${pkg.productName}`);
+            }
+            const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+            for (const name of Object.keys(deps)) {
+              if (name.startsWith("@clerk/")) {
+                throw new Error(`Found forbidden Clerk dependency in desktop: ${name}`);
+              }
+            }
+          '
+
+      - name: Format check
+        run: vp fmt --check
+
+      - name: Lint
+        run: vp lint --report-unused-disable-directives
+
+      - name: Check i18n catalogs
+        run: node scripts/i18n-check.ts
+
+      - name: Run Wrapper unit tests
+        run: |
+          (cd apps/desktop && vp test run src/app/DesktopAppIdentity.test.ts src/app/DesktopWorkosAuth.test.ts src/app/DesktopWorkosStorage.test.ts src/app/DesktopDeepLinks.test.ts src/electron/ElectronProtocol.test.ts)
+          (cd apps/server && vp test run src/project/quietProjectGit.test.ts src/project/ManagedProjectFolders.test.ts src/project/ProjectService.test.ts src/telemetry/AnalyticsService.test.ts)
+          (cd apps/web && vp test run --project unit src/cloud/publicConfig.test.ts)
+          (cd packages/shared && vp test run src/providerAuthReturnUrl.test.ts src/codexAuthHandoff.test.ts)
+          (cd scripts && vp test run upstream-t3-port/classifier.test.ts lib/public-config.test.ts)
+
+  typecheck_build:
+    name: Wrapper Typecheck & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Install Linux desktop build libraries
+        run: |
+          sudo apt-get update -o Acquire::Languages=none \
+            -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+            -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+          sudo apt-get install -y libsecret-1-dev pkg-config
+
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: Typecheck workspace
+        run: vp run -r --concurrency-limit 2 typecheck
+
+      - name: Build web, desktop, and server
+        run: vp run --filter @t3tools/web --filter @t3tools/desktop --filter t3 build
