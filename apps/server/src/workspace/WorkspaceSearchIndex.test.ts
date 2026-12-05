@@ -1241,3 +1241,135 @@ it.live.each([
     ).toEqual(expected);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
+
+it.live("marks content search truncated when a file hits the per-file cap in both backends", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-file-cap-" });
+    yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "out/\n");
+    yield* fileSystem.makeDirectory(path.join(cwd, "out"));
+    yield* fileSystem.writeFileString(path.join(cwd, "dense.ts"), "overcap\n".repeat(150));
+    yield* fileSystem.writeFileString(path.join(cwd, "exact.ts"), "exactcap\n".repeat(100));
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "whole.ts"),
+      `${"wordcap\n".repeat(100)}${"wordcapExtra\n".repeat(20)}`,
+    );
+    yield* fileSystem.writeFileString(path.join(cwd, "out/dense.ts"), "igncap\n".repeat(150));
+    yield* fileSystem.writeFileString(path.join(cwd, "other.ts"), "overcap\nexactcap\nigncap\n");
+
+    const create = vi.spyOn(FileFinder, "create");
+    const progressSpy = vi.spyOn(FileFinder.prototype, "getScanProgressAsync");
+    const grepSpy = vi.spyOn(FileFinder.prototype, "grepAsync");
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (
+      index: WorkspaceSearchIndex.WorkspaceSearchIndex["Service"],
+      query: string,
+      overrides: Partial<Parameters<typeof index.searchContents>[0]> = {},
+    ) =>
+      index.searchContents({
+        query,
+        limit: 500,
+        caseSensitive: true,
+        wholeWord: false,
+        useRegex: false,
+        ...overrides,
+      });
+
+    const runChecks = Effect.fn(function* () {
+      const over = yield* search(searchIndex, "overcap");
+      expect(over.matches).toHaveLength(101);
+      expect(over.matches.filter((match) => match.path === "dense.ts")).toHaveLength(100);
+      expect(over.matches.filter((match) => match.path === "other.ts")).toHaveLength(1);
+      expect(over.truncated).toBe(true);
+
+      const exact = yield* search(searchIndex, "exactcap");
+      expect(exact.matches).toHaveLength(101);
+      expect(exact.truncated).toBe(false);
+
+      const whole = yield* search(searchIndex, "wordcap", { wholeWord: true, useRegex: true });
+      expect(whole.matches).toHaveLength(100);
+      expect(whole.truncated).toBe(false);
+
+      const ignored = yield* search(searchIndex, "igncap");
+      expect(ignored.matches.map((match) => match.path)).toEqual(["other.ts"]);
+      expect(ignored.truncated).toBe(false);
+    });
+
+    // Warmup path uses git grep.
+    progressSpy.mockResolvedValue({
+      ok: true,
+      value: {
+        scannedFilesCount: 0,
+        isScanning: true,
+        isWatcherReady: false,
+        isWarmupComplete: false,
+      },
+    });
+    yield* runChecks();
+    expect(grepSpy).not.toHaveBeenCalled();
+
+    const waitLatestReady = Effect.fn(function* () {
+      const finder = create.mock.results.at(-1)?.value;
+      if (!finder?.ok) return yield* Effect.die("Could not get the native content index");
+      expect(yield* Effect.promise(() => finder.value.waitForIndexReady(15_000))).toEqual({
+        ok: true,
+        value: true,
+      });
+    });
+
+    // Steady-state path uses fff once the content index is ready.
+    progressSpy.mockRestore();
+    yield* waitLatestReady();
+    yield* runChecks();
+    expect(grepSpy).toHaveBeenCalled();
+
+    // Single multi-match file at limit <= 100.
+    const pairCwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-limit1-" });
+    yield* fileSystem.writeFileString(path.join(pairCwd, "pair.ts"), "needle\nneedle\n");
+    const pairIndex = yield* WorkspaceSearchIndex.make(pairCwd, "content");
+    yield* waitLatestReady();
+    const callsBeforePair = grepSpy.mock.calls.length;
+    expect(yield* search(pairIndex, "needle", { limit: 1 })).toMatchObject({
+      matches: [expect.objectContaining({ lineNumber: 1 })],
+      truncated: true,
+    });
+    expect(yield* search(pairIndex, "needle", { limit: 2 })).toMatchObject({ truncated: false });
+    expect(grepSpy.mock.calls.length).toBe(callsBeforePair + 2);
+
+    // 5 files totaling 501 matches (4x100 + 101) at limit 500 must report truncated.
+    const fiveFileCwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-501-" });
+    for (let index = 1; index <= 4; index += 1) {
+      yield* fileSystem.writeFileString(
+        path.join(fiveFileCwd, `f${index}.ts`),
+        "hit\n".repeat(100),
+      );
+    }
+    yield* fileSystem.writeFileString(path.join(fiveFileCwd, "f5.ts"), "hit\n".repeat(101));
+    const fiveFileIndex = yield* WorkspaceSearchIndex.make(fiveFileCwd, "content");
+    yield* waitLatestReady();
+    const callsBeforeFiveFile = grepSpy.mock.calls.length;
+    const fiveFile = yield* search(fiveFileIndex, "hit");
+    expect(fiveFile.matches).toHaveLength(500);
+    expect(fiveFile.truncated).toBe(true);
+    expect(grepSpy.mock.calls.length).toBeGreaterThan(callsBeforeFiveFile);
+
+    // Every 5-file prefix has raw sum >= 501 and post-cap sum <= 499, forcing a second page.
+    const pagedCwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-paged-" });
+    for (let index = 1; index <= 4; index += 1) {
+      yield* fileSystem.writeFileString(path.join(pagedCwd, `c${index}.ts`), "hit\n".repeat(101));
+    }
+    for (let index = 5; index <= 6; index += 1) {
+      yield* fileSystem.writeFileString(path.join(pagedCwd, `f${index}.ts`), "hit\n".repeat(99));
+    }
+    const pagedIndex = yield* WorkspaceSearchIndex.make(pagedCwd, "content");
+    yield* waitLatestReady();
+    const callsBeforePaged = grepSpy.mock.calls.length;
+    const paged = yield* search(pagedIndex, "hit");
+    expect(paged.matches).toHaveLength(500);
+    expect(paged.truncated).toBe(true);
+    expect(grepSpy.mock.calls.length).toBe(callsBeforePaged + 2);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
