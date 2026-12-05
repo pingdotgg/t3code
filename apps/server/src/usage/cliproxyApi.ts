@@ -627,8 +627,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
     )[response.code];
   });
 
-  // A Claude grant can hold several resets, so its claim ID is kept per account until Claude
-  // answers, as the native driver does, instead of derived from the grant.
+  // A Claude grant can hold several resets, so its claim ID is kept per account and grant until
+  // Claude answers, as the native driver does, instead of derived from the grant.
   const claudeClaims = yield* ResetCreditCoordinator.make;
   const claimClaudeReset = Effect.fn("CliproxyApi.claimClaudeReset")(function* (
     hub: CliproxyHub,
@@ -647,6 +647,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
           return call(claim.url, claim.body).pipe(Effect.flatMap(claudeResetClaimOutcome));
         },
         isSettledClaudeResetCreditFailure,
+        grantId,
       )
       .pipe(
         Effect.catchTags({
