@@ -34,6 +34,16 @@ const WORD = new RegExp(
   `(?:${TAI_THAM_STACK}|[\\p{L}\\p{N}])(?:${TAI_THAM_STACK}|(?=${CONJUNCT})\\p{M}\u200D|[\\p{L}\\p{N}\\p{M}])*`,
   "gu",
 );
+// NFKC leaves the legacy chillu spellings alone, so fold them into the atomic letters Unicode equates them with.
+const LEGACY_CHILLU = /[ണനരലളക]്\u200D/gu;
+const ATOMIC_CHILLU = new Map([
+  ["ണ", "ൺ"],
+  ["ന", "ൻ"],
+  ["ര", "ർ"],
+  ["ല", "ൽ"],
+  ["ള", "ൾ"],
+  ["ക", "ൿ"],
+]);
 
 // Older ICU versions split a sakot stack into two graphemes; count it as one on every runtime.
 export function countProjectMonogramGraphemes(text: string, segmenter: Intl.Segmenter): number {
@@ -45,7 +55,12 @@ function splitGlyphs(value: string) {
 }
 
 export function projectMonogram(projectName: string): string {
-  const words = projectName.normalize("NFKC").trim().match(WORD) ?? [];
+  const words =
+    projectName
+      .normalize("NFKC")
+      .replace(LEGACY_CHILLU, (sequence) => ATOMIC_CHILLU.get(sequence.charAt(0)) ?? sequence)
+      .trim()
+      .match(WORD) ?? [];
   const firstWord = words[0];
   if (!firstWord) return "PR";
 
