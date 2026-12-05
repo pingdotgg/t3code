@@ -560,7 +560,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     (input, { runtimeMode, interactionMode, linkOrigin }) =>
       Effect.gen(function* () {
         // The receiving half of a move, which only arrives over a link.
-        if ((yield* McpInvocationContext.McpInvocationContext).client?.linked !== true)
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (scope.client?.linked !== true)
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
             message: "Only a linked environment moving a thread here can import one.",
@@ -623,6 +624,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 repoRoot: project.workspaceRoot,
                 handoffId: input.source.handoffId,
                 bundle,
+                uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
               });
         return yield* imports
           .importThread({
