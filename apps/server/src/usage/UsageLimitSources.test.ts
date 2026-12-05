@@ -499,6 +499,7 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
     let refresh: Effect.Effect<void> = Effect.sync(() => {
       current = [roomLeft];
     });
+    let cooldowns: Effect.Effect<string | null> = Effect.succeed(null);
     const lookup = UsageLimitSources.UsageLimitResetFallback.pipe(
       Effect.flatMap((fallback) =>
         fallback.resetAt(ProviderDriverKind.make("claudeAgent"), "http://hub.test", null),
@@ -509,8 +510,10 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
             Layer.mock(UsageLimitSources.UsageLimitSources)({
               current: Effect.sync(() => current),
               refresh: Effect.suspend(() => refresh),
+              cooldownResetAt: () => Effect.suspend(() => cooldowns),
             }),
           ),
+          Layer.provide(ServerSettings.layerTest({})),
         ),
       ),
     );
@@ -518,8 +521,324 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
     expect(yield* lookup).toBe(at(2));
     current = [cached];
     refresh = Effect.never;
+    cooldowns = Effect.never;
+    // Each hub read gets its own five seconds, then the failure is recorded without it.
     const stalled = yield* Effect.forkChild(lookup);
+    yield* TestClock.adjust("5 seconds");
     yield* TestClock.adjust("5 seconds");
     expect(yield* Fiber.join(stalled)).toBeNull();
   }),
 );
+
+it.effect.each([
+  { setting: true, expected: true },
+  { setting: false, expected: false },
+])("the reset fallback reports Auto-resume as $setting from settings", ({ setting, expected }) =>
+  UsageLimitSources.UsageLimitResetFallback.pipe(
+    Effect.flatMap((fallback) => fallback.autoResume),
+    Effect.map((autoResume) => expect(autoResume).toBe(expected)),
+    Effect.provide(
+      UsageLimitSources.layerResetFallback.pipe(
+        Layer.provide(Layer.mock(UsageLimitSources.UsageLimitSources)({})),
+        Layer.provide(ServerSettings.layerTest({ autoResumeLimitedThreads: setting })),
+      ),
+    ),
+  ),
+);
+
+const cooling = (retryAt: string, modelKey?: string) =>
+  modelKey === undefined
+    ? { scope: "credential", retry_at: retryAt }
+    : { scope: "model", model_key: modelKey, retry_at: retryAt };
+
+it.each([
+  {
+    name: "the first account to clear all its cooldowns refills the pool",
+    cooldowns: [[cooling(at(1)), cooling(at(3), "claude-fable-5-2")], [cooling(at(2))]],
+    expected: at(2),
+  },
+  {
+    name: "a model cooldown blocks only its model",
+    cooldowns: [[cooling(at(1), "claude-opus-5-5")], [cooling(at(2))]],
+    expected: null,
+  },
+  {
+    name: "a 1M-context selection matches the hub's model key",
+    model: "claude-fable-5-2[1m]",
+    cooldowns: [[cooling(at(0.5), "claude-fable-5-2")], [cooling(at(2))]],
+    expected: at(0.5),
+  },
+  {
+    name: "an account with no cooldown could have served the turn",
+    cooldowns: [[cooling(at(1))], []],
+    expected: null,
+  },
+  {
+    name: "an expired cooldown leaves the account free",
+    cooldowns: [[cooling(at(-1))], [cooling(at(2))]],
+    expected: null,
+  },
+  {
+    name: "an unreadable retry time is not guessed",
+    cooldowns: [[cooling("soon")], [cooling(at(2))]],
+    expected: null,
+  },
+  {
+    name: "a cooldown about to end resumes after a short floor",
+    cooldowns: [[cooling(DateTime.formatIso(DateTime.makeUnsafe(NOW + 2_000)))], [cooling(at(1))]],
+    expected: DateTime.formatIso(DateTime.makeUnsafe(NOW + 10_000)),
+  },
+  {
+    name: "an account refused for payment or permission is not the one that recovers",
+    cooldowns: [[{ ...cooling(at(0.5), "claude-fable-5-2"), http_status: 403 }], [cooling(at(2))]],
+    expected: at(2),
+  },
+  {
+    name: "an expired refusal no longer marks the account refused",
+    cooldowns: [[{ ...cooling(at(-1)), http_status: 403 }], [cooling(at(2))]],
+    expected: null,
+  },
+  {
+    name: "a refusal with no readable retry time still marks the account refused",
+    cooldowns: [[{ scope: "credential", retry_at: null, http_status: 401 }], [cooling(at(2))]],
+    expected: at(2),
+  },
+  {
+    name: "a thinking-suffix selection matches the hub's base model key",
+    model: "gpt-5.2(high)",
+    drivers: ["codex", "codex"],
+    driver: "codex",
+    cooldowns: [[cooling(at(0.5), "gpt-5.2")], [cooling(at(2))]],
+    expected: at(0.5),
+  },
+  {
+    name: "a pool refused only for payment or permission has no reset",
+    cooldowns: [
+      [{ ...cooling(at(0.5)), http_status: 402 }],
+      [{ ...cooling(at(1)), http_status: 401 }],
+    ],
+    expected: null,
+  },
+  {
+    name: "a hub that nulls an account's cooldowns leaves it free",
+    cooldowns: [null, [cooling(at(1))]],
+    expected: null,
+  },
+  {
+    name: "an account the hub did not report is not guessed",
+    cooldowns: [[cooling(at(1))]],
+    expected: null,
+  },
+  {
+    name: "another driver's free account does not hold the pool",
+    drivers: ["claudeAgent", "claudeAgent", "codex"],
+    cooldowns: [[cooling(at(1))], [cooling(at(2))], []],
+    expected: at(1),
+  },
+])("hub pool cooldown reset: $name", ({ cooldowns, drivers, driver, model, expected }) => {
+  const snapshot = hub(
+    (drivers ?? ["claudeAgent", "claudeAgent"]).map((driver) => ({ driver, windows: [] })),
+  );
+  expect(
+    UsageLimitSources.hubPoolCooldownResetAt(
+      [
+        {
+          snapshot,
+          cooldowns: new Map(cooldowns.map((list, index) => [`account-${index}`, list])),
+        },
+      ],
+      ProviderDriverKind.make(driver ?? "claudeAgent"),
+      model ?? "claude-fable-5-2",
+      NOW,
+    ),
+  ).toBe(expected);
+});
+
+it.effect("the reset fallback asks the hub's cooldowns only when usage windows name no reset", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    let current: ReadonlyArray<UsageLimitSourceSnapshot> = [
+      { ...hub([{ windows: [spent("five_hour", 2)] }]), origin: "http://hub.test" },
+    ];
+    const asked: Array<string | null> = [];
+    const lookup = UsageLimitSources.UsageLimitResetFallback.pipe(
+      Effect.flatMap((fallback) =>
+        fallback.resetAt(ProviderDriverKind.make("claudeAgent"), "http://hub.test", "claude-x"),
+      ),
+      Effect.provide(
+        UsageLimitSources.layerResetFallback.pipe(
+          Layer.provide(
+            Layer.mock(UsageLimitSources.UsageLimitSources)({
+              current: Effect.sync(() => current),
+              refresh: Effect.void,
+              cooldownResetAt: (_endpoint, _driver, model) =>
+                Effect.sync(() => {
+                  asked.push(model);
+                  return at(0.25);
+                }),
+            }),
+          ),
+          Layer.provide(ServerSettings.layerTest({})),
+        ),
+      ),
+    );
+    expect(yield* lookup).toBe(at(2));
+    expect(asked).toEqual([]);
+    current = [{ ...hub([{ windows: [] }]), origin: "http://hub.test" }];
+    expect(yield* lookup).toBe(at(0.25));
+    expect(asked).toEqual(["claude-x"]);
+  }),
+);
+
+it.effect(
+  "reads the cooldowns of the configured hub at the endpoint with its management key",
+  () => {
+    const authorizations = new Set<string | undefined>();
+    let secondAccountCooling = true;
+    const client = HttpClient.make((request, url) =>
+      Effect.sync(() => {
+        authorizations.add(request.headers.authorization);
+        const files = [
+          {
+            id: "a.json",
+            auth_index: "a",
+            provider: "claude",
+            cooldowns: [{ scope: "credential", reason: "credential_quota", retry_at: at(1) }],
+          },
+          {
+            id: "b.json",
+            auth_index: "b",
+            provider: "claude",
+            cooldowns: secondAccountCooling
+              ? [{ scope: "model", model_key: "claude-x", reason: "quota", retry_at: at(2) }]
+              : null,
+          },
+        ];
+        const body = url.pathname.endsWith("/auth-files")
+          ? { files }
+          : url.pathname.endsWith("/api-call")
+            ? {
+                status_code: 200,
+                body: JSON.stringify({ five_hour: { utilization: 12, resets_at: at(4) } }),
+              }
+            : null;
+        return HttpClientResponse.fromWeb(
+          request,
+          body === null ? Response.json({}, { status: 404 }) : Response.json(body),
+        );
+      }),
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const sources = yield* UsageLimitSources.make;
+      yield* sources.refresh;
+      const claude = ProviderDriverKind.make("claudeAgent");
+      expect(yield* sources.cooldownResetAt("http://hub.test:8317", claude, "claude-x")).toBe(
+        at(1),
+      );
+      expect(
+        yield* sources.cooldownResetAt("http://elsewhere.test", claude, "claude-x"),
+      ).toBeNull();
+      secondAccountCooling = false;
+      expect(yield* sources.cooldownResetAt("http://hub.test:8317", claude, "claude-x")).toBeNull();
+      expect([...authorizations]).toEqual(["Bearer hub-key"]);
+    }).pipe(
+      Effect.provide([
+        Layer.succeed(SecretResolver.SecretResolver, {
+          label: (provider) => Effect.succeed(provider),
+          read: (references) => Effect.succeed(references.map(() => undefined)),
+          invalidate: () => Effect.void,
+        }),
+        ServerSettings.layerTest({
+          usageLimitSources: {
+            [UsageLimitSourceId.make("hub")]: {
+              kind: "cliproxy",
+              url: "http://hub.test:8317",
+              managementKey: "hub-key",
+              enabled: true,
+            },
+            [UsageLimitSourceId.make("disabled-hub")]: {
+              kind: "cliproxy",
+              url: "http://hub.test:8317",
+              managementKey: "other-key",
+              enabled: false,
+            },
+          },
+        }),
+        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+          shouldRunScopeWork: () => Effect.succeed(false),
+        }),
+        Layer.succeed(HttpClient.HttpClient, client),
+        NodeCrypto.layer,
+      ]),
+    );
+  },
+);
+
+it.effect("does not read a moved hub's cooldowns into the old hub's accounts", () => {
+  const hosts: Array<string> = [];
+  const client = HttpClient.make((request, url) => {
+    hosts.push(`${url.host}${url.pathname}`);
+    // The new hub's first usage read stalls, so the old hub's snapshot stays cached.
+    if (url.host === "new-hub.test" && url.pathname.endsWith("/api-call")) return Effect.never;
+    const files = [
+      {
+        id: "a.json",
+        auth_index: "a",
+        provider: "claude",
+        cooldowns: [{ scope: "credential", retry_at: at(url.host === "new-hub.test" ? 2 : 1) }],
+      },
+    ];
+    const body = url.pathname.endsWith("/auth-files")
+      ? { files }
+      : url.pathname.endsWith("/api-call")
+        ? {
+            status_code: 200,
+            body: JSON.stringify({ five_hour: { utilization: 1, resets_at: at(4) } }),
+          }
+        : null;
+    return Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        body === null ? Response.json({}, { status: 404 }) : Response.json(body),
+      ),
+    );
+  });
+  const hubAt = (url: string) => ({
+    [UsageLimitSourceId.make("hub")]: {
+      kind: "cliproxy" as const,
+      url,
+      managementKey: "key",
+      enabled: true,
+    },
+  });
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const sources = yield* UsageLimitSources.make;
+    yield* sources.refresh;
+    const claude = ProviderDriverKind.make("claudeAgent");
+    expect(yield* sources.cooldownResetAt("http://old-hub.test", claude, "claude-x")).toBe(at(1));
+    yield* settings.updateSettings({ usageLimitSources: hubAt("http://new-hub.test") });
+    yield* Effect.forkChild(sources.refresh);
+    yield* TestClock.adjust("1 second");
+    expect((yield* sources.current)[0]?.origin).toBe("http://old-hub.test");
+    const before = hosts.length;
+    expect(yield* sources.cooldownResetAt("http://old-hub.test", claude, "claude-x")).toBeNull();
+    expect(hosts.slice(before)).toEqual([]);
+  }).pipe(
+    Effect.provide([
+      Layer.succeed(SecretResolver.SecretResolver, {
+        label: (provider) => Effect.succeed(provider),
+        read: (references) => Effect.succeed(references.map(() => undefined)),
+        invalidate: () => Effect.void,
+      }),
+      ServerSettings.layerTest({ usageLimitSources: hubAt("http://old-hub.test") }),
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+        shouldRunScopeWork: () => Effect.succeed(false),
+      }),
+      Layer.succeed(HttpClient.HttpClient, client),
+      NodeCrypto.layer,
+    ]),
+  );
+});

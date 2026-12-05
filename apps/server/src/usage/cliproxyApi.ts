@@ -45,6 +45,22 @@ const AuthFile = Schema.Struct({
   ),
 });
 const AuthFiles = Schema.Struct({ files: Schema.Array(AuthFile) });
+const HubCooldown = Schema.Struct({
+  scope: Schema.optional(Schema.NullOr(Schema.String)),
+  model_key: Schema.optional(Schema.NullOr(Schema.String)),
+  retry_at: Schema.optional(Schema.NullOr(Schema.String)),
+  http_status: Schema.optional(Schema.NullOr(Schema.Number)),
+});
+export type HubCooldown = typeof HubCooldown.Type;
+// Read apart from AuthFiles so a hub that changes this shape cannot break the usage read.
+const AuthFileCooldowns = Schema.Struct({
+  files: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      cooldowns: Schema.optional(Schema.NullOr(Schema.Array(HubCooldown))),
+    }),
+  ),
+});
 const AuthFileModels = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
@@ -112,6 +128,7 @@ const CreditList = Schema.Struct({
 });
 
 const decodeAuthFiles = Schema.decodeUnknownEffect(AuthFiles);
+const decodeAuthFileCooldowns = Schema.decodeUnknownEffect(AuthFileCooldowns);
 const decodeAuthFileModels = Schema.decodeUnknownEffect(AuthFileModels);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeApiResponse = Schema.decodeUnknownEffect(ApiResponse);
@@ -462,6 +479,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
     return (yield* decodeAuthFiles(response)).files;
   });
 
+  /** Each account's routing cooldowns; null when the hub does not report them for it. */
+  const cooldowns = Effect.fn("CliproxyApi.cooldowns")(function* (hub: CliproxyHub) {
+    const { files } = yield* decodeAuthFileCooldowns(yield* management(hub, "auth-files"));
+    return new Map(files.map((file) => [file.id, file.cooldowns ?? null] as const));
+  });
+
   // Older hubs lack this endpoint; the account then counts for every model of its driver.
   const routedModels = Effect.fn("CliproxyApi.routedModels")(function* (
     hub: CliproxyHub,
@@ -639,5 +662,5 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ),
     );
   });
-  return { readAccounts, consume };
+  return { readAccounts, consume, cooldowns };
 });

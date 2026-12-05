@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -32,6 +33,7 @@ import {
   type ProviderTurnAnalyticsContext,
 } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
@@ -237,6 +239,14 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
 
+/** Waits before retrying a usage limit that reported no reset, by consecutive limited resumes. */
+const USAGE_LIMIT_BACKOFF = [
+  Duration.minutes(5),
+  Duration.minutes(15),
+  Duration.minutes(30),
+  Duration.minutes(60),
+] as const;
+
 export const layer: Layer.Layer<
   ProviderEventIngestorV2,
   never,
@@ -260,6 +270,23 @@ export const layer: Layer.Layer<
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
+
+    // Each auto-resume of a limited run that fails again waits longer; a user's own send restarts it.
+    const usageLimitBackoffResetAt = Effect.fnUntraced(
+      function* (threadId: ThreadId, runId: RunId | undefined, failedAt: DateTime.Utc) {
+        let step = 0;
+        let continued = runId;
+        while (continued !== undefined && step < USAGE_LIMIT_BACKOFF.length - 1) {
+          const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+            runIds: [continued],
+          });
+          continued = runs[0]?.usageLimitContinuationOfRunId;
+          if (continued !== undefined) step += 1;
+        }
+        return DateTime.formatIso(DateTime.addDuration(failedAt, USAGE_LIMIT_BACKOFF[step]!));
+      },
+      Effect.orElseSucceed(() => null),
+    );
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -703,14 +730,14 @@ export const layer: Layer.Layer<
               const reported = (yield* agentScope.oomKilled(input.threadId))
                 ? { ...input.event.failure, message: "Killed: out of memory.", code: "oom_kill" }
                 : input.event.failure;
+              const unreset = reported.class === "usage_limit" && reported.resetAt == null;
               // A proxied CLI can drop the reset time; the hub still knows when its pool refills.
-              const endpoint =
-                reported.class === "usage_limit" && reported.resetAt == null
-                  ? (yield* Effect.flatMap(
-                      instances.getInstance(input.providerInstanceId),
-                      (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
-                    ))?.auth.endpoint
-                  : undefined;
+              const endpoint = unreset
+                ? (yield* Effect.flatMap(
+                    instances.getInstance(input.providerInstanceId),
+                    (instance) => instance?.snapshot.getSnapshot ?? Effect.undefined,
+                  ))?.auth.endpoint
+                : undefined;
               const hubResetAt =
                 endpoint === undefined
                   ? null
@@ -732,7 +759,16 @@ export const layer: Layer.Layer<
                         usageLimitResets.resetAt(input.event.driver, endpoint, model),
                       ),
                     );
-              const failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
+              // With no reset anywhere, Auto-resume retries on a backoff that grows with each
+              // limited resume. Sharing caps lift only when a person raises them.
+              const resetAt =
+                hubResetAt ??
+                (unreset &&
+                !classifyCodexManagedError(reported.code)?.usageLimit &&
+                (yield* usageLimitResets.autoResume)
+                  ? yield* usageLimitBackoffResetAt(input.threadId, input.runId, occurredAt)
+                  : null);
+              const failure = resetAt === null ? reported : { ...reported, resetAt };
               return [
                 ...dismissed,
                 yield* makeDomainEvent(input, {
