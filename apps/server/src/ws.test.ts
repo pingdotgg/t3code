@@ -1191,6 +1191,7 @@ it.effect.each([
   "cached",
   "omit-keybindings",
   "expired-editors",
+  "expired-targets",
   "direct-pending",
   "direct-cached",
   "direct-failed",
@@ -1251,12 +1252,17 @@ it.effect.each([
           resolveTargets: () =>
             Deferred.succeed(remoteDiscoveryStarted, undefined).pipe(
               Effect.andThen(
-                discovery === "cached" || direct
+                discovery === "cached" || direct || discovery === "expired-targets"
                   ? Effect.void
                   : Deferred.await(finishRemoteDiscovery),
               ),
-              Effect.as(targets),
+              Effect.as(discovery === "expired-targets" ? [] : targets),
             ),
+          resolveSettledTargets: () =>
+            (discovery === "cached" || direct
+              ? Effect.void
+              : Deferred.await(finishRemoteDiscovery)
+            ).pipe(Effect.as(targets)),
         }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolveAvailable: () => Effect.succeed(discovery === "direct-cached" ? endpoints : bound),
@@ -1402,7 +1408,7 @@ it.effect.each([
       }
       assert.isEmpty(expectedSettings);
       assert.isEmpty(expectedKeybindings);
-      if (discovery === "pending") {
+      if (discovery === "pending" || discovery === "expired-targets") {
         yield* Deferred.await(remoteDiscoveryStarted);
         yield* Deferred.succeed(finishRemoteDiscovery, undefined);
         const resolved = yield* Queue.take(responses);
@@ -1667,6 +1673,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       }),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
         resolveTargets: () => Effect.succeed([]),
+        resolveSettledTargets: () => Effect.succeed([]),
       }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({
         resolve: () => Effect.succeed([]),
