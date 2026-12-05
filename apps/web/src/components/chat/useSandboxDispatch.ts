@@ -50,6 +50,7 @@ import {
   type PreparedSandboxWorkspace,
   SandboxCancelledError,
   streamSandboxEnsure,
+  tryReuseConnectedSandboxWorkspace,
   waitForSandboxProvidersSettled,
 } from "../../state/sandbox";
 import { readEnvironmentScope } from "../../state/session";
@@ -311,7 +312,11 @@ async function dispatchPreparedPromptToSandbox(input: {
   }
 
   let providers = readEnvironmentProviders(prepared.environmentId) ?? [];
-  if (!areSandboxProvidersSettled(providers)) {
+  const preferredProviderQuery = {
+    preferredSelection: payload.selectedModelSelection,
+    preferredDriver: payload.selectedProviderDriverKind,
+  };
+  if (!areSandboxProvidersSettled(providers, preferredProviderQuery)) {
     setState((previous) => ({
       ...previous,
       phase: "connecting",
@@ -319,7 +324,11 @@ async function dispatchPreparedPromptToSandbox(input: {
       sandboxName: prepared.sandboxName,
       error: null,
     }));
-    providers = await waitForSandboxProvidersSettled(prepared.environmentId, controller.signal);
+    providers = await waitForSandboxProvidersSettled(
+      prepared.environmentId,
+      controller.signal,
+      preferredProviderQuery,
+    );
     if (controller.signal.aborted) {
       throw new SandboxCancelledError({});
     }
@@ -607,6 +616,22 @@ async function executePromptDispatchToSandbox(input: {
 
   try {
     let prepared = reusablePrepared;
+    if (
+      prepared === null &&
+      payload.sandboxTarget.mode === "existing" &&
+      payload.sandboxTarget.sandboxName
+    ) {
+      prepared = await tryReuseConnectedSandboxWorkspace({
+        sandboxName: payload.sandboxTarget.sandboxName,
+        sourceEnvironmentId: environmentId,
+        sourceProject,
+        repoUrl,
+        signal: controller.signal,
+      });
+      if (prepared !== null) {
+        preparedByNameRef.current.set(prepared.sandboxName, prepared);
+      }
+    }
     if (prepared === null) {
       prepared = await ensureAndPrepareSandbox({
         environmentId,
@@ -724,16 +749,32 @@ async function executeLaunchSandboxNow(input: {
   });
 
   try {
-    const prepared = await ensureAndPrepareSandbox({
-      environmentId,
-      projectCwd,
-      sourceProject,
-      currentBranch,
-      repoUrl,
-      sandboxTarget,
-      controller,
-      setState,
-    });
+    let prepared =
+      sandboxTarget.mode === "existing" && sandboxTarget.sandboxName
+        ? (findReusablePreparedSandbox({
+            sandboxName: sandboxTarget.sandboxName,
+            cached: preparedByNameRef.current.get(sandboxTarget.sandboxName),
+          }) ??
+          (await tryReuseConnectedSandboxWorkspace({
+            sandboxName: sandboxTarget.sandboxName,
+            sourceEnvironmentId: environmentId,
+            sourceProject,
+            repoUrl,
+            signal: controller.signal,
+          })))
+        : null;
+    if (prepared === null) {
+      prepared = await ensureAndPrepareSandbox({
+        environmentId,
+        projectCwd,
+        sourceProject,
+        currentBranch,
+        repoUrl,
+        sandboxTarget,
+        controller,
+        setState,
+      });
+    }
     if (controller.signal.aborted) {
       throw new SandboxCancelledError({});
     }

@@ -158,9 +158,16 @@ fi
 if [ -n "$TEST_CLOCK_JUMP" ] && [ ! -e "$HOME/jumped" ]; then
   printf '%s' "$TEST_CLOCK_JUMP" > "$HOME/clock"
   touch "$HOME/jumped"
+fi
+if [ "$(cat "$HOME/clock")" -ge "$TEST_READY_AT" ]; then
+  mkdir -p "$HOME/.t3/userdata"
+  : > "$HOME/.t3/userdata/server-runtime.json"
 fi`,
     );
-    executable("nohup", 'printf "%s" "$$" > "$HOME/started-server"');
+    executable(
+      "nohup",
+      'printf "%s" "$$" > "$HOME/started-server"; mkdir -p "$HOME/.t3/userdata"; : > "$HOME/.t3/userdata/server-runtime.json"',
+    );
     // The test process stands in for a recorded server; report the serve command it would run.
     executable(
       "ps",
@@ -182,6 +189,7 @@ PATH=/usr/bin:/bin exec ps "$@"`,
     }
     if (options.archive) {
       executable("node", 'printf "unexpected host node invocation\\n" >&2; exit 1');
+      executable("python3", "exit 1");
       const version = NodePath.join(home, ".t3/runtime/versions/1.2.3");
       NodeFS.mkdirSync(version, { recursive: true });
       NodeFS.writeFileSync(NodePath.join(version, ".install-complete"), "1.2.3");

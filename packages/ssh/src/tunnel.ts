@@ -200,6 +200,7 @@ export interface SshEnvironmentManagerShape {
 const RemoteLaunchResult = Schema.Struct({
   remotePort: Schema.Number,
   serverKind: Schema.optional(Schema.Literals(["external", "managed"])),
+  pairingToken: Schema.optional(Schema.String),
 });
 
 const RemotePairingResult = Schema.Struct({
@@ -376,6 +377,122 @@ function probe() {
 })().catch(() => process.exit(1));
 `;
 
+const REMOTE_PICK_PORT_PYTHON_SCRIPT = `import os
+import socket
+import sys
+
+file_path = sys.argv[1] if len(sys.argv) > 1 else ""
+default_port = int(sys.argv[2])
+scan_window = int(sys.argv[3])
+
+start = default_port
+if file_path and os.path.exists(file_path):
+    try:
+        with open(file_path, "r", encoding="utf-8") as fh:
+            start = int(fh.read().strip())
+    except Exception:
+        start = default_port
+
+
+def can_bind(port):
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
+            srv.bind(("127.0.0.1", port))
+            srv.listen(1)
+        return True
+    except OSError:
+        return False
+
+
+def answers_on_loopback(port):
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as cli:
+            cli.settimeout(1.0)
+            return cli.connect_ex(("127.0.0.1", port)) == 0
+    except OSError:
+        return False
+
+
+for port in range(start, start + scan_window):
+    if can_bind(port) and not answers_on_loopback(port):
+        sys.stdout.write(str(port))
+        sys.exit(0)
+sys.exit(1)
+`;
+
+const REMOTE_WAIT_READY_PYTHON_SCRIPT = `import errno
+import http.client
+import sys
+import time
+
+port = int(sys.argv[1])
+timeout_ms = int(sys.argv[2])
+probe_timeout_ms = int(sys.argv[3])
+deadline = time.monotonic() + (timeout_ms / 1000.0)
+probe_timeout_s = probe_timeout_ms / 1000.0
+
+
+def probe():
+    conn = None
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=probe_timeout_s)
+        conn.request("GET", "/")
+        resp = conn.getresponse()
+        resp.read()
+        return "ready" if 200 <= resp.status < 300 else "not-ready"
+    except ConnectionRefusedError:
+        return "refused"
+    except OSError as exc:
+        return "refused" if exc.errno == errno.ECONNREFUSED else "not-ready"
+    except Exception:
+        return "not-ready"
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+refused_only = True
+while time.monotonic() < deadline:
+    result = probe()
+    if result == "ready":
+        sys.exit(0)
+    refused_only = refused_only and (result == "refused")
+    time.sleep(0.05)
+
+sys.exit(2 if refused_only else 1)
+`;
+
+const REMOTE_RUNTIME_PORT_PYTHON_SCRIPT = `import json
+import os
+import sys
+import urllib.parse
+
+runtime_path = sys.argv[1] if len(sys.argv) > 1 else ""
+try:
+    with open(runtime_path, "r", encoding="utf-8") as fh:
+        runtime = json.load(fh)
+    pid = runtime.get("pid")
+    port = runtime.get("port")
+    if (
+        not isinstance(pid, int)
+        or isinstance(pid, bool)
+        or pid <= 0
+        or not isinstance(port, int)
+        or isinstance(port, bool)
+    ):
+        sys.exit(1)
+    origin = urllib.parse.urlparse(str(runtime.get("origin") or ""))
+    if origin.scheme != "http" or origin.hostname not in ("127.0.0.1", "localhost"):
+        sys.exit(1)
+    os.kill(pid, 0)
+    sys.stdout.write(f"{pid} {port}")
+except Exception:
+    sys.exit(1)
+`;
+
 const REMOTE_NODE_ENV_SCRIPT = `prepend_path_if_dir() {
   if [ -d "$1" ]; then
     case ":$PATH:" in
@@ -482,6 +599,9 @@ if [ -n "$T3_NODE_SCRIPT_PATH" ]; then
     printf 'Remote host is missing node on PATH. Install Node or configure a supported version manager for non-interactive shells.\\n' >&2
     exit 1
   fi
+  if [ "\${1:-}" = "--t3-ensure-runtime" ]; then
+    exit 0
+  fi
   exec node "$T3_NODE_SCRIPT_PATH" "$@"
 fi
 T3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@
@@ -493,6 +613,9 @@ T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
 if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
   # A matching host-provided runtime supports platforms such as musl Linux,
   # where the portable release archive cannot run.
+  if [ "\${1:-}" = "--t3-ensure-runtime" ]; then
+    exit 0
+  fi
   exec "$T3_SYSTEM_EXECUTABLE" "$@"
 fi
 # Self-contained release archive: no Node, npm, or compiler on the remote.
@@ -502,6 +625,20 @@ T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
 t3_runtime_ready() {
   [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
 }
+if ! t3_runtime_ready; then
+  for T3_CANDIDATE in "/opt/t3/runtime/versions/$T3_ARCHIVE_VERSION" "/root/.t3/runtime/versions/$T3_ARCHIVE_VERSION"; do
+    if [ "$T3_CANDIDATE" != "$T3_RUNTIME_DIR" ] && [ -x "$T3_CANDIDATE/t3" ] && [ "$(cat "$T3_CANDIDATE/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]; then
+      T3_RUNTIME_DIR="$T3_CANDIDATE"
+      break
+    fi
+  done
+  if ! t3_runtime_ready && [ -n "\${T3CODE_SHARED_SESSIONS_DIR:-}" ]; then
+    T3_CANDIDATE="$T3CODE_SHARED_SESSIONS_DIR/.t3-runtime/$(uname -s)-$(uname -m)/versions/$T3_ARCHIVE_VERSION"
+    if [ "$T3_CANDIDATE" != "$T3_RUNTIME_DIR" ] && [ -x "$T3_CANDIDATE/t3" ] && [ "$(cat "$T3_CANDIDATE/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]; then
+      T3_RUNTIME_DIR="$T3_CANDIDATE"
+    fi
+  fi
+fi
 if ! t3_runtime_ready; then
   mkdir -p "$HOME/.t3/runtime/versions"
   T3_LOCK="$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
@@ -589,6 +726,32 @@ if [ -n "\${T3_LOCK:-}" ]; then
   rm -rf "$T3_LOCK"
   trap - EXIT
 fi
+if [ -n "\${T3CODE_SHARED_SESSIONS_DIR:-}" ] && [ -d "$T3CODE_SHARED_SESSIONS_DIR" ] && [ -w "$T3CODE_SHARED_SESSIONS_DIR" ]; then
+  T3_VOLUME_CACHE_BASE="$T3CODE_SHARED_SESSIONS_DIR/.t3-runtime/$(uname -s)-$(uname -m)/versions"
+  T3_VOLUME_CACHE_DIR="$T3_VOLUME_CACHE_BASE/$T3_ARCHIVE_VERSION"
+  if [ "$T3_RUNTIME_DIR" != "$T3_VOLUME_CACHE_DIR" ] && [ "$(cat "$T3_VOLUME_CACHE_DIR/.install-complete" 2>/dev/null)" != "$T3_ARCHIVE_VERSION" ]; then
+    nohup sh -c '
+      set -eu
+      src="$1"; base="$2"; dst="$3"; ver="$4"
+      mkdir -p "$base" 2>/dev/null || exit 0
+      [ "$(cat "$dst/.install-complete" 2>/dev/null)" = "$ver" ] && exit 0
+      stage="$base/.staging-$$"
+      cleanup_stage() { rm -rf "$stage"; }
+      trap cleanup_stage EXIT
+      mkdir -p "$stage"
+      cp -R "$src/." "$stage/"
+      rm -f "$stage/.install-complete"
+      chmod -R a+rX "$stage" 2>/dev/null || true
+      printf "%s\\n" "$ver" > "$stage/.install-complete"
+      if [ ! -e "$dst" ] && mv "$stage" "$dst" 2>/dev/null; then
+        trap - EXIT
+      fi
+    ' _ "$T3_RUNTIME_DIR" "$T3_VOLUME_CACHE_BASE" "$T3_VOLUME_CACHE_DIR" "$T3_ARCHIVE_VERSION" </dev/null >/dev/null 2>&1 &
+  fi
+fi
+if [ "\${1:-}" = "--t3-ensure-runtime" ]; then
+  exit 0
+fi
 exec "$T3_RUNTIME_DIR/t3" "$@"
 `;
 
@@ -616,6 +779,11 @@ const REMOTE_LAUNCH_SCRIPT = `set -eu
 @@T3_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"
 LAUNCHER_ID="\${2:-}"
+if [ "$LAUNCHER_ID" = "-" ]; then
+  LAUNCHER_ID=""
+fi
+ISSUE_PAIRING_TOKEN="\${3:-}"
+STARTED_NEW_SERVER=0
 STATE_DIR="$HOME/.t3/ssh-launch/$STATE_KEY"
 DEFAULT_SERVER_HOME="$HOME/.t3"
 DEFAULT_RUNTIME_FILE="$DEFAULT_SERVER_HOME/userdata/server-runtime.json"
@@ -652,12 +820,16 @@ if [ "$T3_ARCHIVE_MODE" = "1" ]; then
   # The archive ships the helpers below inside the executable; the remote
   # needs no Node at all. Resolving the runner once here also downloads the
   # archive before the port and readiness probes rely on it.
-  "$RUNNER_NEXT" --version >/dev/null
+  "$RUNNER_NEXT" --t3-ensure-runtime >/dev/null
 elif ! ensure_remote_node_path; then
   if ! command -v node >/dev/null 2>&1; then
     printf 'Remote host is missing node on PATH. Install Node or configure a supported version manager for non-interactive shells.\\n' >&2
   fi
   exit 1
+fi
+T3_HAS_PYTHON3=0
+if [ "$T3_ARCHIVE_MODE" = "1" ] && command -v python3 >/dev/null 2>&1 && python3 -c "" >/dev/null 2>&1; then
+  T3_HAS_PYTHON3=1
 fi
 # Recovery runs under its own lock and re-reads the owner there, so a waiter
 # that judged an earlier lock stale cannot remove its successor's lock. No
@@ -718,6 +890,12 @@ elif [ -n "$LAUNCHER_ID" ]; then
 fi
 pick_port() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+    if [ "$T3_HAS_PYTHON3" = "1" ]; then
+      python3 - "$PORT_FILE" "@@T3_DEFAULT_REMOTE_PORT@@" "@@T3_REMOTE_PORT_SCAN_WINDOW@@" <<'PY'
+@@T3_PICK_PORT_PYTHON_SCRIPT@@
+PY
+      return
+    fi
     "$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE" "@@T3_DEFAULT_REMOTE_PORT@@" "@@T3_REMOTE_PORT_SCAN_WINDOW@@"
     return
   fi
@@ -727,6 +905,12 @@ NODE
 }
 wait_ready() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+    if [ "$T3_HAS_PYTHON3" = "1" ]; then
+      python3 - "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@" <<'PY'
+@@T3_WAIT_READY_PYTHON_SCRIPT@@
+PY
+      return
+    fi
     "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@T3_READY_PROBE_TIMEOUT_MS@@"
     return
   fi
@@ -770,6 +954,7 @@ managed_server_stopping() {
 # before it starts a server, between two of them during its own update, until
 # it stops or idles behind another server.
 home_owned() {
+  [ -e "$DEFAULT_SERVER_HOME/runtime/service-serving.lock" ] || [ -e "$DEFAULT_SERVER_HOME/userdata/server-owner.sqlite" ] || [ -e "$DEFAULT_SERVER_HOME/userdata/server-runtime.json" ] || return 1
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper home-owned "$DEFAULT_SERVER_HOME" 2>/dev/null
     return
@@ -800,6 +985,13 @@ NODE
 }
 resolve_default_runtime_port() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+    [ -f "$DEFAULT_RUNTIME_FILE" ] || return 1
+    if [ "$T3_HAS_PYTHON3" = "1" ] && [ -s "$DEFAULT_RUNTIME_FILE" ]; then
+      python3 - "$DEFAULT_RUNTIME_FILE" <<'PY'
+@@T3_RUNTIME_PORT_PYTHON_SCRIPT@@
+PY
+      return
+    fi
     "$RUNNER_FILE" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"
     return
   fi
@@ -827,6 +1019,7 @@ NODE
 # This script ships with the SSH client; older clients do not honor this marker.
 update_remaining() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+    [ -f "$DEFAULT_SERVER_HOME/runtime/@@T3_UPDATE_MARKER_FILE@@" ] || return 0
     "$RUNNER_FILE" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@T3_UPDATE_MARKER_FILE@@"
     return
   fi
@@ -1076,8 +1269,26 @@ if [ -z "$REMOTE_PORT" ]; then
     fi
     sleep 0.1
   done
+  STARTED_NEW_SERVER=1
 fi
-printf '{"remotePort":%s,"serverKind":"%s"}\\n' "$REMOTE_PORT" "\${REMOTE_MANAGED:-managed}"
+STARTUP_PAIRING_TOKEN=""
+if [ "$STARTED_NEW_SERVER" -eq 1 ] && [ "$ISSUE_PAIRING_TOKEN" = "1" ]; then
+  PAIR_POLL=0
+  while [ "$PAIR_POLL" -lt 20 ]; do
+    STARTUP_PAIRING_TOKEN="$(sed -n 's/^Token:[[:space:]]*//p' "$LOG_FILE" 2>/dev/null | head -n 1 | tr -d '[:space:]' || true)"
+    case "$STARTUP_PAIRING_TOKEN" in
+      "" | *[!A-Za-z0-9_-]*) STARTUP_PAIRING_TOKEN="" ;;
+      *) break ;;
+    esac
+    sleep 0.025
+    PAIR_POLL=$((PAIR_POLL + 1))
+  done
+fi
+if [ -n "$STARTUP_PAIRING_TOKEN" ]; then
+  printf '{"remotePort":%s,"serverKind":"%s","pairingToken":"%s"}\\n' "$REMOTE_PORT" "\${REMOTE_MANAGED:-managed}" "$STARTUP_PAIRING_TOKEN"
+else
+  printf '{"remotePort":%s,"serverKind":"%s"}\\n' "$REMOTE_PORT" "\${REMOTE_MANAGED:-managed}"
+fi
 `;
 
 const REMOTE_PAIRING_SCRIPT = `set -eu
@@ -1203,6 +1414,9 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
     T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
     T3_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),
     T3_WAIT_READY_SCRIPT: stripTrailingNewlines(REMOTE_WAIT_READY_SCRIPT),
+    T3_PICK_PORT_PYTHON_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_PYTHON_SCRIPT),
+    T3_WAIT_READY_PYTHON_SCRIPT: stripTrailingNewlines(REMOTE_WAIT_READY_PYTHON_SCRIPT),
+    T3_RUNTIME_PORT_PYTHON_SCRIPT: stripTrailingNewlines(REMOTE_RUNTIME_PORT_PYTHON_SCRIPT),
     T3_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
     T3_ENSURE_T3_HOME_SCRIPT: REMOTE_ENSURE_T3_HOME_SCRIPT,
     T3_DEFAULT_REMOTE_PORT: String(DEFAULT_REMOTE_PORT),
@@ -1259,14 +1473,24 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     input?: SshAuth.SshAuthOptions,
     runner?: RemoteT3RunnerOptions,
     launcherId?: string | null,
+    options?: { readonly issuePairingToken?: boolean },
   ): Effect.fn.Return<
-    { readonly remotePort: number; readonly remoteServerKind: "external" | "managed" | null },
+    {
+      readonly remotePort: number;
+      readonly remoteServerKind: "external" | "managed" | null;
+      readonly pairingToken: string | null;
+    },
     SshCommandError | SshInvalidTargetError | SshLaunchError,
     ChildProcessSpawner.ChildProcessSpawner | Digest.Digest | FileSystem.FileSystem | Path.Path
   > {
     const stateKey = yield* remoteStateKey(target);
     const validId = validLauncherId(launcherId);
-    const launchArgs = validId === null ? stateKey : `${stateKey} ${validId}`;
+    const launchArgs =
+      options?.issuePairingToken === true
+        ? `${stateKey} ${validId ?? "-"} 1`
+        : validId === null
+          ? stateKey
+          : `${stateKey} ${validId}`;
     yield* Effect.logInfo("ssh.remoteServer.launch.start", {
       ...sshTargetLogFields(target),
       ...sshRunnerLogFields(runner),
@@ -1313,6 +1537,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     return {
       remotePort: parsed.remotePort,
       remoteServerKind: parsed.serverKind ?? null,
+      pairingToken: parsed.pairingToken ?? null,
     };
   },
 );
@@ -2006,7 +2231,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     readonly key: string;
     readonly resolvedTarget: DesktopSshEnvironmentTarget;
     readonly runner?: RemoteT3RunnerOptions;
-  }): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
+    readonly issuePairingToken?: boolean;
+  }): Effect.fn.Return<
+    { readonly entry: SshTunnelEntry; readonly pairingToken: string | null },
+    SshEnvironmentEffectError,
+    SshEnvironmentEffectContext
+  > {
     yield* Effect.logDebug("ssh.environment.tunnel.create.start", {
       ...sshTargetLogFields(input.resolvedTarget),
       ...sshRunnerLogFields(input.runner),
@@ -2017,7 +2247,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       key: input.key,
       target: input.resolvedTarget,
       operation: (authOptions) =>
-        launchOrReuseRemoteServer(input.resolvedTarget, authOptions, input.runner, launcherId),
+        launchOrReuseRemoteServer(input.resolvedTarget, authOptions, input.runner, launcherId, {
+          issuePairingToken: input.issuePairingToken === true,
+        }),
     });
     const remotePort = remoteLaunch.remotePort;
     yield* Effect.logDebug("ssh.environment.remotePort.ready", {
@@ -2036,7 +2268,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       remotePort,
     });
     const entryScope = yield* Scope.make("sequential");
-    const tunnelEntry = yield* runWithSshAuth({
+    const startTunnelEffect = runWithSshAuth({
       key: input.key,
       target: input.resolvedTarget,
       operation: (authOptions) => {
@@ -2065,7 +2297,40 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           ),
         );
       },
-    }).pipe(
+    });
+    const { tunnelEntry, pairingToken } = yield* (
+      remoteLaunch.pairingToken !== null
+        ? startTunnelEffect.pipe(
+            Effect.map((entry) => ({
+              tunnelEntry: entry,
+              pairingToken: remoteLaunch.pairingToken as string | null,
+            })),
+          )
+        : input.issuePairingToken === true
+          ? Effect.all(
+              [
+                startTunnelEffect,
+                runWithSshAuth({
+                  key: input.key,
+                  target: input.resolvedTarget,
+                  operation: (authOptions) =>
+                    issueRemotePairingToken(input.resolvedTarget, authOptions, input.runner),
+                }),
+              ],
+              { concurrency: 2 },
+            ).pipe(
+              Effect.map(([entry, pairing]) => ({
+                tunnelEntry: entry,
+                pairingToken: pairing.credential as string | null,
+              })),
+            )
+          : startTunnelEffect.pipe(
+              Effect.map((entry) => ({
+                tunnelEntry: entry,
+                pairingToken: null as string | null,
+              })),
+            )
+    ).pipe(
       Effect.onExit((exit) =>
         Exit.isSuccess(exit) ? Effect.void : Scope.close(entryScope, Exit.void).pipe(Effect.ignore),
       ),
@@ -2137,14 +2402,19 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       localPort,
       remotePort,
     });
-    return tunnelEntry;
+    return { entry: tunnelEntry, pairingToken };
   });
 
   const ensureTunnelEntry = Effect.fn("ssh/tunnel.ensureTunnelEntry")(function* (
     key: string,
     resolvedTarget: DesktopSshEnvironmentTarget,
     runner?: RemoteT3RunnerOptions,
-  ): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
+    options?: { readonly issuePairingToken?: boolean },
+  ): Effect.fn.Return<
+    { readonly entry: SshTunnelEntry; readonly pairingToken: string | null },
+    SshEnvironmentEffectError,
+    SshEnvironmentEffectContext
+  > {
     const entry = tunnels.get(key) ?? null;
 
     if (entry !== null) {
@@ -2191,7 +2461,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           localPort: entry.localPort,
           remotePort: entry.remotePort,
         });
-        return entry;
+        return { entry, pairingToken: null };
       }
       if (Exit.isSuccess(readinessExit)) {
         yield* Effect.logDebug("ssh.environment.tunnel.reused", {
@@ -2200,7 +2470,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           localPort: entry.localPort,
           remotePort: entry.remotePort,
         });
-        return entry;
+        return { entry, pairingToken: null };
       }
       yield* Effect.logWarning("ssh.environment.tunnel.existing.stale", {
         ...sshTargetLogFields(resolvedTarget),
@@ -2218,6 +2488,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       key,
       resolvedTarget,
       ...(runner === undefined ? {} : { runner }),
+      ...(options?.issuePairingToken ? { issuePairingToken: true } : {}),
     }).pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("ssh.environment.tunnel.create.failed", {
@@ -2267,7 +2538,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             ? yield* (yield* SecureRandom.SecureRandom).uuidV4()
             : undefined;
         const previous = tunnels.get(key);
-        const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner);
+        const { entry, pairingToken: initialPairingToken } = yield* ensureTunnelEntry(
+          key,
+          resolvedTarget,
+          runner,
+          { issuePairingToken: requestOptions?.issuePairingToken === true },
+        );
         let pending = pendingClaims.get(entry);
         if (claim !== undefined) {
           if (pending === undefined) {
@@ -2280,21 +2556,22 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           pending.retained = true;
         }
 
-        const pairingResult = requestOptions?.issuePairingToken
-          ? yield* runWithSshAuth({
-              key,
-              target: entry.target,
-              operation: (authOptions) =>
-                issueRemotePairingToken(entry.target, authOptions, runner),
-            }).pipe(
-              Effect.onExit((exit) =>
-                Exit.isFailure(exit) && claim !== undefined
-                  ? settleTunnelClaim(entry, claim, false)
-                  : Effect.void,
-              ),
-            )
-          : null;
-        const pairingToken = pairingResult?.credential ?? null;
+        const pairingResult =
+          requestOptions?.issuePairingToken && initialPairingToken === null
+            ? yield* runWithSshAuth({
+                key,
+                target: entry.target,
+                operation: (authOptions) =>
+                  issueRemotePairingToken(entry.target, authOptions, runner),
+              }).pipe(
+                Effect.onExit((exit) =>
+                  Exit.isFailure(exit) && claim !== undefined
+                    ? settleTunnelClaim(entry, claim, false)
+                    : Effect.void,
+                ),
+              )
+            : null;
+        const pairingToken = initialPairingToken ?? pairingResult?.credential ?? null;
 
         yield* Effect.logInfo("ssh.environment.ensure.succeeded", {
           ...sshTargetLogFields(entry.target),

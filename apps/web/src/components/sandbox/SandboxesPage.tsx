@@ -43,6 +43,7 @@ import {
   invalidateSandboxStatus,
   isSandboxCancelledError,
   matchSandboxConnectedEnvironment,
+  recordSandboxEnvironmentId,
   sandboxEnvironment,
   SandboxCancelledError,
   streamSandboxEnsure,
@@ -330,6 +331,7 @@ export function SandboxesPage({
           sandboxProjects.find((project) => project.workspaceRoot.startsWith("/work")) ??
           sandboxProjects[0];
         if (preferredProject) {
+          recordSandboxEnvironmentId(connectedEnvId);
           await handleNewThread(scopeProjectRef(connectedEnvId, preferredProject.id), {
             preserveEnvironment: true,
           });

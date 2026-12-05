@@ -219,4 +219,120 @@ exit 1
       assert.equal(removed.ok, true);
     }),
   );
+
+  it.effect(
+    "passes --pair for t3 profiles and defaults workdir to /work/work for new no-repo sandboxes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs.makeTempDirectoryScoped();
+        const argsLog = path.join(tempDir, "args.log");
+        const fakeSbx = path.join(tempDir, "sbx");
+        yield* fs.writeFileString(
+          fakeSbx,
+          `#!/bin/sh
+echo "$*" >> "${argsLog}"
+if [ "$1" = "profile" ] && [ "$2" = "ls" ]; then
+  printf '{"defaultProfile":"dev","repoConfig":null,"untrusted":null,"profiles":[{"name":"dev","provider":"Modal dev","sandboxCount":0,"plugins":["ssh","t3"],"isDefault":true,"source":"~/.config/sbx/config.toml","shared":false}]}\n'
+  exit 0
+fi
+if [ "$1" = "ls" ]; then
+  printf '[]\n'
+  exit 0
+fi
+if [ "$1" = "-p" ]; then
+  shift 2
+fi
+if [ "$1" = "up" ]; then
+  echo "Pairing URL: http://127.0.0.1:37730/pair#token=tok-pair"
+  exit 0
+fi
+exit 1
+`,
+        );
+        yield* fs.chmod(fakeSbx, 0o755);
+
+        const service = yield* SandboxService;
+        const events = yield* service
+          .ensure({
+            mode: "new",
+            name: "norepo-1234",
+            profile: "dev",
+            projectCwd: tempDir,
+          })
+          .pipe(
+            Stream.runCollect,
+            Effect.provideService(HostProcess.HomeDirectory, tempDir),
+            Effect.provideService(HostProcess.Environment, { PATH: tempDir, SBX_BIN: fakeSbx }),
+          );
+
+        const ready = events.find((event) => event.stage === "ready");
+        assert.equal(ready?.connection?.sandboxWorkdir, "/work/work");
+        const logged = yield* fs.readFileString(argsLog);
+        assert.isTrue(logged.includes("--pair"));
+        assert.isFalse(logged.includes("run norepo-1234"));
+      }),
+  );
+
+  it.effect("skips sbx up for awake SSH-only sandboxes with an existing hosts.json entry", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped();
+      const stateDir = path.join(tempDir, "sbx-state");
+      yield* fs.makeDirectory(path.join(stateDir, "ssh"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(stateDir, "ssh", "hosts.json"),
+        JSON.stringify({ "sbx-awake-box": { user: "cole", proxy: "sbx ssh-proxy awake-box" } }),
+      );
+      const argsLog = path.join(tempDir, "args.log");
+      const fakeSbx = path.join(tempDir, "sbx");
+      yield* fs.writeFileString(
+        fakeSbx,
+        `#!/bin/sh
+echo "$*" >> "${argsLog}"
+if [ "$1" = "profile" ] && [ "$2" = "ls" ]; then
+  printf '{"defaultProfile":"dev","repoConfig":null,"untrusted":null,"profiles":[{"name":"dev","provider":"Modal dev","sandboxCount":1,"plugins":["ssh"],"isDefault":true,"source":"~/.config/sbx/config.toml","shared":false}]}\n'
+  exit 0
+fi
+if [ "$1" = "ls" ]; then
+  printf '[{"name":"awake-box","profile":"dev","status":"awake","since":"12-04 13:00","owner":"cole","repo":"acme/app","branch":"main","kind":"dev"}]\n'
+  exit 0
+fi
+echo "unexpected command: $*" >&2
+exit 1
+`,
+      );
+      yield* fs.chmod(fakeSbx, 0o755);
+
+      const service = yield* SandboxService;
+      const events = yield* service
+        .ensure({
+          mode: "existing",
+          name: "awake-box",
+          profile: "dev",
+          projectCwd: tempDir,
+          preferServerSshBridge: false,
+        })
+        .pipe(
+          Stream.runCollect,
+          Effect.provideService(HostProcess.HomeDirectory, tempDir),
+          Effect.provideService(HostProcess.Environment, {
+            PATH: tempDir,
+            SBX_BIN: fakeSbx,
+            SBX_STATE_DIR: stateDir,
+          }),
+        );
+
+      const ready = events.find((event) => event.stage === "ready");
+      assert.deepEqual(ready?.connection, {
+        kind: "ssh",
+        sshHost: "sbx-awake-box",
+        sandboxWorkdir: "/work/app",
+      });
+      const logged = yield* fs.readFileString(argsLog);
+      assert.isFalse(logged.includes("up awake-box"));
+    }),
+  );
 });

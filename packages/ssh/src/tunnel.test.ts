@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
+import { expect } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -498,6 +499,124 @@ describe("ssh tunnel scripts", () => {
     }
   });
 
+  it("skips executing cached runtime binary for --t3-ensure-runtime", () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+    try {
+      const home = NodePath.join(root, "home");
+      const runtimeDir = NodePath.join(home, ".t3/runtime/versions", ARCHIVE.archiveVersion);
+      NodeFS.mkdirSync(runtimeDir, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(runtimeDir, "t3"),
+        '#!/bin/sh\necho "unexpected exec" >&2\nexit 1\n',
+        { mode: 0o755 },
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(runtimeDir, ".install-complete"),
+        `${ARCHIVE.archiveVersion}\n`,
+      );
+      const runner = NodePath.join(root, "run-t3.sh");
+      NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+      const result = NodeChildProcess.spawnSync("sh", [runner, "--t3-ensure-runtime"], {
+        encoding: "utf8",
+        env: { HOME: home, PATH: "/usr/bin:/bin" },
+      });
+      assert.equal(result.status, 0);
+      assert.equal(result.stderr, "");
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "reuses and asynchronously seeds T3CODE_SHARED_SESSIONS_DIR runtime cache",
+    async () => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-shared-cache-"));
+      try {
+        const unameSys = NodeChildProcess.execFileSync("uname", ["-s"], {
+          encoding: "utf8",
+        }).trim();
+        const unameMach = NodeChildProcess.execFileSync("uname", ["-m"], {
+          encoding: "utf8",
+        }).trim();
+        const platformDir = `${unameSys}-${unameMach}`;
+        const runner = NodePath.join(root, "run-t3.sh");
+        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+
+        // 1. Reuses runtime already cached on shared volume when HOME has no runtime.
+        const emptyHome = NodePath.join(root, "empty-home");
+        const sharedReuse = NodePath.join(root, "shared-reuse");
+        const sharedReuseVer = NodePath.join(
+          sharedReuse,
+          ".t3-runtime",
+          platformDir,
+          "versions",
+          ARCHIVE.archiveVersion,
+        );
+        NodeFS.mkdirSync(emptyHome, { recursive: true });
+        NodeFS.mkdirSync(sharedReuseVer, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(sharedReuseVer, "t3"),
+          '#!/bin/sh\necho "shared-runtime-ok"\n',
+          { mode: 0o755 },
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(sharedReuseVer, ".install-complete"),
+          `${ARCHIVE.archiveVersion}\n`,
+        );
+        const reuseResult = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
+          encoding: "utf8",
+          env: {
+            HOME: emptyHome,
+            PATH: "/usr/bin:/bin",
+            T3CODE_SHARED_SESSIONS_DIR: sharedReuse,
+          },
+        });
+        assert.equal(reuseResult.status, 0, reuseResult.stderr);
+        assert.equal(reuseResult.stdout.trim(), "shared-runtime-ok");
+
+        // 2. Seeds shared volume in background when HOME already has the runtime.
+        const populatedHome = NodePath.join(root, "populated-home");
+        const homeRuntime = NodePath.join(
+          populatedHome,
+          ".t3/runtime/versions",
+          ARCHIVE.archiveVersion,
+        );
+        const sharedSeed = NodePath.join(root, "shared-seed");
+        NodeFS.mkdirSync(homeRuntime, { recursive: true });
+        NodeFS.mkdirSync(sharedSeed, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(homeRuntime, "t3"), '#!/bin/sh\necho "home-ok"\n', {
+          mode: 0o755,
+        });
+        NodeFS.writeFileSync(
+          NodePath.join(homeRuntime, ".install-complete"),
+          `${ARCHIVE.archiveVersion}\n`,
+        );
+        const seedResult = NodeChildProcess.spawnSync("sh", [runner, "--t3-ensure-runtime"], {
+          encoding: "utf8",
+          env: {
+            HOME: populatedHome,
+            PATH: "/usr/bin:/bin",
+            T3CODE_SHARED_SESSIONS_DIR: sharedSeed,
+          },
+        });
+        assert.equal(seedResult.status, 0, seedResult.stderr);
+
+        const seededSentinel = NodePath.join(
+          sharedSeed,
+          ".t3-runtime",
+          platformDir,
+          "versions",
+          ARCHIVE.archiveVersion,
+          ".install-complete",
+        );
+        await expect.poll(() => NodeFS.existsSync(seededSentinel), { timeout: 3_000 }).toBe(true);
+        assert.equal(NodeFS.readFileSync(seededSentinel, "utf8").trim(), ARCHIVE.archiveVersion);
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.effect("accepts launch JSON after remote shell startup noise", () => {
     const target = {
       alias: "devbox",
@@ -967,6 +1086,54 @@ describe("ssh tunnel scripts", () => {
         assert.deepStrictEqual(tunnelPorts, ["53791", "53812"]);
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
+  );
+
+  it.effect(
+    "uses startup pairingToken from launchOrReuseRemoteServer without spawning extra pairing SSH",
+    () =>
+      Effect.gen(function* () {
+        let launchOrPairCalls = 0;
+        const spawner = ChildProcessSpawner.make((command) => {
+          const args = commandArgs(command);
+          if (args.includes("-G")) {
+            return Effect.succeed(
+              makeSuccessfulProcess("hostname 127.0.0.1\nuser developer\nport 22\n"),
+            );
+          }
+          if (args.includes("-N")) {
+            return Effect.succeed(makeRunningProcess(() => undefined));
+          }
+          launchOrPairCalls += 1;
+          return Effect.succeed(
+            makeSuccessfulProcess(
+              '{"remotePort":3773,"serverKind":"managed","pairingToken":"startup-tok-123"}\n',
+            ),
+          );
+        });
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HttpClient.HttpClient, testHttpClient),
+          Layer.succeed(NetService.NetService, testNetService),
+          SshAuth.SshPasswordPrompt.disabledLayer,
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        );
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          const boot = yield* manager.ensureEnvironment(
+            {
+              alias: "devbox",
+              hostname: "devbox",
+              username: null,
+              port: null,
+            },
+            { issuePairingToken: true },
+          );
+          assert.equal(boot.pairingToken, "startup-tok-123");
+          assert.equal(launchOrPairCalls, 1);
+        }).pipe(Effect.provide(layer), Effect.scoped);
+      }),
   );
 
   it.effect.each([
@@ -1996,6 +2163,139 @@ const canBind = (port) =>
       assert.isFalse(isAlive(olderPid));
       assert.equal(yield* readServerVersion, "0.1.6");
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "skips redundant --version and missing-file ssh-helper probes on fresh launch",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-archive-launch-probes-" });
+        const home = `${root}/home`;
+        const stateDir = `${home}/.t3/ssh-launch/test-state`;
+        const fakeT3 = `${root}/fake-t3.cjs`;
+        const invocationsLog = `${root}/invocations.log`;
+        const runtimeDir = `${home}/.t3/runtime/versions/0.1.6`;
+        yield* fs.makeDirectory(stateDir, { recursive: true });
+        yield* fs.makeDirectory(runtimeDir, { recursive: true });
+        yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
+        yield* fs.writeFileString(fakeT3, FAKE_T3);
+        yield* fs.writeFileString(
+          `${runtimeDir}/t3`,
+          `#!/bin/sh\nprintf '%s\\n' "$*" >> '${invocationsLog}'\nexec '${process.execPath}' '${fakeT3}' '0.1.6' "$@"\n`,
+        );
+        yield* fs.chmod(`${runtimeDir}/t3`, 0o755);
+        yield* fs.writeFileString(`${runtimeDir}/.install-complete`, "0.1.6\n");
+        const readManagedPid = fs
+          .readFileString(`${stateDir}/pid`)
+          .pipe(Effect.map((pid) => Number(pid.trim())));
+        yield* Effect.addFinalizer(() =>
+          readManagedPid.pipe(
+            Effect.map((pid) => {
+              if (isAlive(pid)) process.kill(pid, "SIGKILL");
+            }),
+            Effect.ignore,
+          ),
+        );
+
+        const launch = `${root}/launch-0.1.6.sh`;
+        yield* fs.writeFileString(
+          launch,
+          SshTunnel.buildRemoteLaunchScript({ archiveVersion: "0.1.6" }),
+        );
+        const result = yield* runScript(home, [launch, "test-state"]);
+        assert.equal(result.exitCode, 0, result.stderr);
+
+        const invocations = (yield* fs.readFileString(invocationsLog)).trim().split("\n");
+        assert.isFalse(invocations.some((entry) => entry === "--version"));
+        assert.isFalse(invocations.some((entry) => entry.startsWith("__ssh-helper home-owned")));
+        assert.isFalse(
+          invocations.some((entry) => entry.startsWith("__ssh-helper update-remaining")),
+        );
+        const serveIndex = invocations.findIndex((entry) => entry.startsWith("serve "));
+        assert.isAtLeast(serveIndex, 0);
+        assert.isFalse(
+          invocations
+            .slice(0, serveIndex)
+            .some((entry) => entry.startsWith("__ssh-helper runtime-port")),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  const hostPython3 = (() => {
+    const check = NodeChildProcess.spawnSync("sh", ["-c", "command -v python3"], {
+      encoding: "utf8",
+    });
+    return check.status === 0 ? check.stdout.trim() : null;
+  })();
+
+  it.live.skipIf(windowsHost || hostPython3 === null)(
+    "uses python3 helpers and returns startup pairingToken on fresh archive launch",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-archive-launch-python-" });
+        const home = `${root}/home`;
+        const bin = `${root}/bin`;
+        const stateDir = `${home}/.t3/ssh-launch/test-state`;
+        const fakeT3 = `${root}/fake-t3.cjs`;
+        const invocationsLog = `${root}/invocations.log`;
+        const runtimeDir = `${home}/.t3/runtime/versions/0.1.6`;
+        yield* fs.makeDirectory(stateDir, { recursive: true });
+        yield* fs.makeDirectory(runtimeDir, { recursive: true });
+        yield* fs.makeDirectory(bin, { recursive: true });
+        yield* fs.symlink(hostPython3!, `${bin}/python3`);
+        yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
+        yield* fs.writeFileString(fakeT3, `${FAKE_T3}\nconsole.log("Token: TESTPAIRTOKEN123");\n`);
+        yield* fs.writeFileString(
+          `${runtimeDir}/t3`,
+          `#!/bin/sh\nprintf '%s\\n' "$*" >> '${invocationsLog}'\nexec '${process.execPath}' '${fakeT3}' '0.1.6' "$@"\n`,
+        );
+        yield* fs.chmod(`${runtimeDir}/t3`, 0o755);
+        yield* fs.writeFileString(`${runtimeDir}/.install-complete`, "0.1.6\n");
+        const readManagedPid = fs
+          .readFileString(`${stateDir}/pid`)
+          .pipe(Effect.map((pid) => Number(pid.trim())));
+        yield* Effect.addFinalizer(() =>
+          readManagedPid.pipe(
+            Effect.map((pid) => {
+              if (isAlive(pid)) process.kill(pid, "SIGKILL");
+            }),
+            Effect.ignore,
+          ),
+        );
+
+        const launch = `${root}/launch-0.1.6.sh`;
+        yield* fs.writeFileString(
+          launch,
+          SshTunnel.buildRemoteLaunchScript({ archiveVersion: "0.1.6" }),
+        );
+        const child = yield* spawner.spawn(
+          ChildProcess.make("sh", [launch, "test-state", "-", "1"], {
+            env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
+          }),
+        );
+        const collect = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) =>
+          stream.pipe(Stream.decodeText(), Stream.mkString);
+        const [stdout, stderr, exitCode] = yield* Effect.all(
+          [collect(child.stdout), collect(child.stderr), child.exitCode.pipe(Effect.map(Number))],
+          { concurrency: "unbounded" },
+        );
+        assert.equal(exitCode, 0, stderr);
+
+        const parsed = JSON.parse(stdout.trim()) as {
+          readonly remotePort: number;
+          readonly serverKind?: string;
+          readonly pairingToken?: string;
+        };
+        assert.isTrue(Number.isInteger(parsed.remotePort));
+        assert.equal(parsed.pairingToken, "TESTPAIRTOKEN123");
+
+        const invocations = (yield* fs.readFileString(invocationsLog)).trim().split("\n");
+        assert.isAtLeast(invocations.length, 1);
+        assert.isTrue(invocations.every((entry) => entry.startsWith("serve ")));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 

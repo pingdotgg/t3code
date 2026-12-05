@@ -11,6 +11,7 @@ import {
   type SandboxStatusResult,
   type SandboxTrustRepoInput,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { SshPasswordPrompt } from "@t3tools/ssh/auth";
@@ -87,6 +88,9 @@ function lastMeaningfulLines(output: string, maxLines = 6): string {
 }
 
 const isSandboxOperationError = Schema.is(SandboxOperationError);
+const decodeSshHostsMap = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 
 function toOperationError(fallback: string, cause: unknown): SandboxOperationError {
   if (isSandboxOperationError(cause)) return cause;
@@ -130,6 +134,27 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
   };
+
+  const hasConfiguredSshHost = Effect.fn("SandboxService.hasConfiguredSshHost")(function* (
+    sandboxName: string,
+  ) {
+    const env = yield* HostProcess.Environment;
+    const homeDir = yield* HostProcess.HomeDirectory;
+    const rawStateDir = env.SBX_STATE_DIR?.trim();
+    const stateDir = rawStateDir
+      ? rawStateDir.startsWith("~/")
+        ? path.join(homeDir, rawStateDir.slice(2))
+        : rawStateDir === "~"
+          ? homeDir
+          : rawStateDir
+      : path.join(homeDir, ".local", "state", "sbx");
+    const rawHosts = yield* fs
+      .readFileString(path.join(stateDir, "ssh", "hosts.json"))
+      .pipe(Effect.option);
+    if (Option.isNone(rawHosts)) return false;
+    const parsed = decodeSshHostsMap(rawHosts.value);
+    return Option.isSome(parsed) && Object.hasOwn(parsed.value, `sbx-${sandboxName}`);
+  });
 
   const runBuffered = (
     binary: string,
@@ -212,11 +237,22 @@ const make = Effect.gen(function* () {
 
     const cwd = yield* resolveExistingCwd(input.projectCwd);
 
-    let profileRes = yield* runBuffered(binary, ["profile", "ls", "--json"], cwd);
-    if (profileRes.exitCode !== 0 || !profileRes.stdout.trim().startsWith("{")) {
-      const fallback = yield* runBuffered(binary, ["profile", "ls"], cwd);
-      profileRes = fallback;
-    }
+    const baseLsArgs = input.refresh ? ["ls"] : ["ls", "--local"];
+    const fetchProfiles = runBuffered(binary, ["profile", "ls", "--json"], cwd).pipe(
+      Effect.filterOrElse(
+        (res) => res.exitCode === 0 && res.stdout.trim().startsWith("{"),
+        () => runBuffered(binary, ["profile", "ls"], cwd),
+      ),
+    );
+    const fetchSandboxes = runBuffered(binary, [...baseLsArgs, "--json"], cwd).pipe(
+      Effect.filterOrElse(
+        (res) => res.exitCode === 0 && res.stdout.trim().startsWith("["),
+        () => runBuffered(binary, baseLsArgs, cwd),
+      ),
+    );
+    const [profileRes, lsRes] = yield* Effect.all([fetchProfiles, fetchSandboxes], {
+      concurrency: 2,
+    });
 
     const combinedProfileOut = `${profileRes.stdout}\n${profileRes.stderr}`;
     const parsedProfiles = parseProfileListOutput(profileRes.stdout);
@@ -233,13 +269,6 @@ const make = Effect.gen(function* () {
         sandboxes: [],
         error: lastMeaningfulLines(combinedProfileOut) || "Failed to list sbx profiles.",
       };
-    }
-
-    const baseLsArgs = input.refresh ? ["ls"] : ["ls", "--local"];
-    let lsRes = yield* runBuffered(binary, [...baseLsArgs, "--json"], cwd);
-    if (lsRes.exitCode !== 0 || !lsRes.stdout.trim().startsWith("[")) {
-      const fallback = yield* runBuffered(binary, baseLsArgs, cwd);
-      lsRes = fallback;
     }
 
     const combinedLsOut = `${lsRes.stdout}\n${lsRes.stderr}`;
@@ -270,12 +299,17 @@ const make = Effect.gen(function* () {
     cwd: string | undefined,
     fallbackRepo: string | null | undefined,
     upOutput: string,
+    mode: SandboxEnsureInput["mode"],
   ): Effect.fn.Return<string> {
     const fromUp = extractWorkdirFromUpOutput(upOutput);
     if (fromUp) return fromUp;
 
     const repoDir = inferRepoDirname(fallbackRepo);
     if (repoDir) return `/work/${repoDir}`;
+
+    if (mode === "new") {
+      return "/work/work";
+    }
 
     const probe = yield* runBuffered(
       binary,
@@ -326,6 +360,7 @@ const make = Effect.gen(function* () {
         let sandboxName: string;
         let targetProfile: string | undefined;
         let knownRepo: string | null = input.repo?.trim() || null;
+        let existingEntry: (typeof initialStatus.sandboxes)[number] | undefined;
 
         if (input.mode === "new") {
           const requestedName = input.name?.trim() ?? "";
@@ -355,111 +390,136 @@ const make = Effect.gen(function* () {
             });
           }
           sandboxName = validated;
-          const existing = initialStatus.sandboxes.find((entry) => entry.name === sandboxName);
+          existingEntry = initialStatus.sandboxes.find((entry) => entry.name === sandboxName);
           targetProfile =
-            existing?.profile ??
+            existingEntry?.profile ??
             (input.profile?.trim() || initialStatus.defaultProfile || undefined);
-          knownRepo = knownRepo ?? existing?.repo ?? null;
+          knownRepo = knownRepo ?? existingEntry?.repo ?? null;
         }
 
-        let currentStage: SandboxEnsureStage = input.mode === "new" ? "creating" : "waking";
-        let currentMessage =
-          input.mode === "new"
-            ? `Creating sandbox "${sandboxName}"…`
-            : `Waking sandbox "${sandboxName}"…`;
-
-        yield* emit({
-          stage: currentStage,
-          message: currentMessage,
-          sandboxName,
-          ...(targetProfile ? { profile: targetProfile } : {}),
-        });
-
-        const upArgs: string[] = [];
-        if (input.mode === "new" && targetProfile) {
-          upArgs.push("-p", targetProfile);
-        }
-        upArgs.push("up", sandboxName);
-        if (input.mode === "new") {
-          if (knownRepo) {
-            upArgs.push("--repo", knownRepo);
-          }
-          const branch = input.branch?.trim();
-          if (branch) {
-            upArgs.push("--branch", branch);
-          }
-        }
-        upArgs.push("--no-open");
+        const initialProfileInfo = initialStatus.profiles.find(
+          (profile) => profile.name === targetProfile,
+        );
+        const canSkipUp =
+          input.mode === "existing" &&
+          existingEntry?.status === "awake" &&
+          Boolean(initialProfileInfo?.hasSshPlugin) &&
+          !initialProfileInfo?.hasT3Plugin &&
+          (yield* hasConfiguredSshHost(sandboxName));
 
         let fullOutput = "";
-        const handleLine = Effect.fn("SandboxService.ensure.handleLine")(function* (
-          rawLine: string,
-        ) {
-          const line = rawLine.trimEnd();
-          if (!line.trim()) return;
-          fullOutput += `${line}\n`;
-          const classified = classifyEnsureLogLine(line, input.mode);
-          if (classified) {
-            currentStage = classified.stage;
-            currentMessage = classified.message;
-          }
+        if (canSkipUp) {
           yield* emit({
-            stage: currentStage,
-            message: currentMessage,
-            logLine: line,
+            stage: "connecting",
+            message: `Connecting to "${sandboxName}"…`,
             sandboxName,
             ...(targetProfile ? { profile: targetProfile } : {}),
           });
-        });
+        } else {
+          let currentStage: SandboxEnsureStage = input.mode === "new" ? "creating" : "waking";
+          let currentMessage =
+            input.mode === "new"
+              ? `Creating sandbox "${sandboxName}"…`
+              : `Waking sandbox "${sandboxName}"…`;
 
-        const exitCode = yield* Effect.scoped(
-          Effect.gen(function* () {
-            const child = yield* spawner
-              .spawn(
-                ChildProcess.make(binary, upArgs, {
-                  ...(cwd ? { cwd } : {}),
-                  extendEnv: true,
-                  forceKillAfter: "1 second",
-                }),
-              )
-              .pipe(
+          yield* emit({
+            stage: currentStage,
+            message: currentMessage,
+            sandboxName,
+            ...(targetProfile ? { profile: targetProfile } : {}),
+          });
+
+          const upArgs: string[] = [];
+          if (input.mode === "new" && targetProfile) {
+            upArgs.push("-p", targetProfile);
+          }
+          upArgs.push("up", sandboxName);
+          if (input.mode === "new") {
+            if (knownRepo) {
+              upArgs.push("--repo", knownRepo);
+            }
+            const branch = input.branch?.trim();
+            if (branch) {
+              upArgs.push("--branch", branch);
+            }
+          }
+          if (initialProfileInfo?.hasT3Plugin) {
+            upArgs.push("--pair");
+          }
+          upArgs.push("--no-open");
+
+          const handleLine = Effect.fn("SandboxService.ensure.handleLine")(function* (
+            rawLine: string,
+          ) {
+            const line = rawLine.trimEnd();
+            if (!line.trim()) return;
+            fullOutput += `${line}\n`;
+            const classified = classifyEnsureLogLine(line, input.mode);
+            if (classified) {
+              currentStage = classified.stage;
+              currentMessage = classified.message;
+            }
+            yield* emit({
+              stage: currentStage,
+              message: currentMessage,
+              logLine: line,
+              sandboxName,
+              ...(targetProfile ? { profile: targetProfile } : {}),
+            });
+          });
+
+          const exitCode = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const child = yield* spawner
+                .spawn(
+                  ChildProcess.make(binary, upArgs, {
+                    ...(cwd ? { cwd } : {}),
+                    extendEnv: true,
+                    forceKillAfter: "1 second",
+                  }),
+                )
+                .pipe(
+                  Effect.mapError((cause) =>
+                    toOperationError(`Failed to start sbx up for ${sandboxName}`, cause),
+                  ),
+                );
+              const readOut = child.stdout.pipe(
+                Stream.decodeText(),
+                Stream.splitLines,
+                Stream.runForEach(handleLine),
+              );
+              const readErr = child.stderr.pipe(
+                Stream.decodeText(),
+                Stream.splitLines,
+                Stream.runForEach(handleLine),
+              );
+              const [code] = yield* Effect.all([child.exitCode, readOut, readErr], {
+                concurrency: "unbounded",
+              }).pipe(
                 Effect.mapError((cause) =>
-                  toOperationError(`Failed to start sbx up for ${sandboxName}`, cause),
+                  toOperationError(`Failed reading sbx up output for ${sandboxName}`, cause),
                 ),
               );
-            const readOut = child.stdout.pipe(
-              Stream.decodeText(),
-              Stream.splitLines,
-              Stream.runForEach(handleLine),
-            );
-            const readErr = child.stderr.pipe(
-              Stream.decodeText(),
-              Stream.splitLines,
-              Stream.runForEach(handleLine),
-            );
-            const [code] = yield* Effect.all([child.exitCode, readOut, readErr], {
-              concurrency: "unbounded",
-            }).pipe(
-              Effect.mapError((cause) =>
-                toOperationError(`Failed reading sbx up output for ${sandboxName}`, cause),
-              ),
-            );
-            return code;
-          }),
-        );
+              return code;
+            }),
+          );
 
-        if (exitCode !== 0) {
-          const untrusted = parseUntrustedRepoConfig(fullOutput);
-          const detail = untrusted
-            ? `Repository sandbox config (${untrusted.file}) is not trusted on this machine. Trust .sbxctl first.`
-            : lastMeaningfulLines(fullOutput) || `sbx up exited with code ${exitCode}.`;
-          return yield* new SandboxOperationError({ message: detail });
+          if (exitCode !== 0) {
+            const untrusted = parseUntrustedRepoConfig(fullOutput);
+            const detail = untrusted
+              ? `Repository sandbox config (${untrusted.file}) is not trusted on this machine. Trust .sbxctl first.`
+              : lastMeaningfulLines(fullOutput) || `sbx up exited with code ${exitCode}.`;
+            return yield* new SandboxOperationError({ message: detail });
+          }
         }
 
-        const postStatus = yield* status({
-          ...(input.projectCwd !== undefined ? { projectCwd: input.projectCwd } : {}),
-          refresh: false,
-        }).pipe(Effect.orElseSucceed(() => initialStatus));
+        const postStatus =
+          initialProfileInfo === undefined
+            ? yield* status({
+                ...(input.projectCwd !== undefined ? { projectCwd: input.projectCwd } : {}),
+                refresh: false,
+              }).pipe(Effect.orElseSucceed(() => initialStatus))
+            : initialStatus;
 
         const sandboxEntry = postStatus.sandboxes.find((entry) => entry.name === sandboxName);
         const resolvedProfileName = sandboxEntry?.profile ?? targetProfile;
@@ -472,6 +532,7 @@ const make = Effect.gen(function* () {
           cwd,
           knownRepo ?? sandboxEntry?.repo,
           fullOutput,
+          input.mode,
         );
 
         const sshHost = profileInfo?.hasSshPlugin ? `sbx-${sandboxName}` : null;
