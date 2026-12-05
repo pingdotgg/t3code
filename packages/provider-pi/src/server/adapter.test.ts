@@ -5265,6 +5265,75 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  // https://github.com/pingdotgg/t3code/issues/49419
+  it.effect("does not deliver a delegated task result to Pi as user input", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      const running = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+      );
+      const providerTurnId =
+        running.type === "provider_turn.updated" ? running.providerTurn.id : undefined;
+      assert.isDefined(providerTurnId);
+      yield* fake.emit({ type: "agent_start" });
+
+      const before = fake.allRequests().length;
+      // ProviderContinuationService creates delegated completions as agent/server messages.
+      yield* runtime.steerTurn({
+        threadId: THREAD_ID,
+        runId: RunId.make("run:thread-pi-test:1"),
+        providerThread,
+        providerTurnId: providerTurnId!,
+        message: {
+          messageId: "message:thread-pi-test:delegated-completion" as never,
+          text: "Delegated task node:delegated-task:1 in child thread thread:child [completed]:\nDONE",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "server",
+        },
+      });
+      // A real user steer after it marks when everything before it has reached Pi.
+      yield* runtime.steerTurn({
+        threadId: THREAD_ID,
+        runId: RunId.make("run:thread-pi-test:1"),
+        providerThread,
+        providerTurnId: providerTurnId!,
+        message: {
+          messageId: "message:thread-pi-test:user-steer" as never,
+          text: "User steer",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      while ((yield* fake.takeRequest("prompt"))["message"] !== "User steer") {
+        // Drain until the marker arrives.
+      }
+
+      // Pi's RPC prompt, steer and follow_up all enter as role "user" through the extension input hook.
+      const asUserInput = fake
+        .allRequests()
+        .slice(before)
+        .filter(
+          (request) =>
+            (request["type"] === "prompt" ||
+              request["type"] === "steer" ||
+              request["type"] === "follow_up") &&
+            String(request["message"]).includes("Delegated task"),
+        );
+      assert.deepEqual(asUserInput, []);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     { outcome: "Pi reads it", status: "completed" },
     { outcome: "Stop clears it unread", status: "cancelled" },
