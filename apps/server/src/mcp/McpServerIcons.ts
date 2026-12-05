@@ -59,9 +59,20 @@ export function faviconCandidates(url: URL): ReadonlyArray<string> {
     : [own, `${url.protocol}//${domain}/favicon.ico`];
 }
 
-/** Where a redirect may go: HTTPS, or the same origin it came from (a local server's own). */
+/** A host named only by address, or the local machine's own name. */
+const addressedHost = (host: string) =>
+  host === "localhost" ||
+  host.endsWith(".localhost") ||
+  host.startsWith("[") ||
+  /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+
+/**
+ * Where a redirect may go: the same origin it came from (a local server's own), or another HTTPS
+ * site by name, never an address or localhost, where private services listen.
+ */
 export function redirectAllowed(from: URL, to: URL): boolean {
-  return to.origin === from.origin || to.protocol === "https:";
+  if (to.origin === from.origin) return true;
+  return to.protocol === "https:" && !addressedHost(to.hostname);
 }
 
 export class McpServerIcons extends Context.Service<
