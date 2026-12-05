@@ -344,6 +344,11 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
 }
 
 // Replace only Git-rejected whitespace; nonbreaking spaces are valid ref characters.
+// Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.
+export function foldRefSearchText(value: string): string {
+  return value.toLowerCase().replace(/ς/g, "σ");
+}
+
 export function sanitizeNewRefName(rawName: string): string {
   return trimAsciiWhitespace(rawName).replace(/[ \t\n\r\f\v]+/g, "-");
 }
