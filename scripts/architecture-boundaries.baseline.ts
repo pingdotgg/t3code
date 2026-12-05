@@ -21,18 +21,6 @@ export const PACKAGE_EDGE_BASELINE: ReadonlyArray<{
   readonly tracking?: Tracking;
 }> = [
   {
-    edge: "effect-codex-app-server -> @t3tools/shared",
-    imports: {
-      "packages/effect-codex-app-server/package.json -> @t3tools/shared": ["dependencies"],
-      "packages/effect-codex-app-server/src/_internal/stdio.test.ts -> @t3tools/shared/HostProcess":
-        ["Platform"],
-      "packages/effect-codex-app-server/src/_internal/stdio.ts -> @t3tools/shared/HostProcess": [
-        "Platform",
-      ],
-    },
-    reason: "Standalone protocol libraries must have zero product package dependencies.",
-  },
-  {
     edge: "@t3tools/provider-pi -> @t3tools/client-runtime",
     imports: {
       "packages/provider-pi/src/server/adapter.test.ts -> ../../../client-runtime/src/work-log/itemDetail.ts":
@@ -149,11 +137,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
   },
   { file: "apps/web/src/branding.ts", refs: { "t3.codes": 1 }, reason: HOSTED },
   {
-    file: "apps/web/src/components/settings/MultipleAccountsNote.tsx",
-    refs: { "pingdotgg/t3code": 1 },
-    reason: REPOSITORY,
-  },
-  {
     file: "infra/relay/src/mobileTelemetry/monitoring.ts",
     refs: { "pingdotgg/t3code": 1 },
     reason: REPOSITORY,
@@ -169,11 +152,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     refs: { "pingdotgg/t3code": 1 },
     reason: REPOSITORY,
   },
-  {
-    file: "packages/contracts/src/environmentHttp.ts",
-    refs: { "pingdotgg/t3code": 1 },
-    reason: REPOSITORY,
-  },
   { file: "packages/contracts/src/t3ProjectFile.ts", refs: { "t3.codes": 2 }, reason: BRAND },
   { file: "packages/shared/src/icalGenerator.core.ts", refs: { "t3.codes": 1 }, reason: BRAND },
   {
@@ -182,11 +160,12 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
       "app.t3.codes": 1,
       "latest.app.t3.codes": 1,
       "nightly.app.t3.codes": 1,
+      "pingdotgg/t3code": 1,
       "t3.codes": 2,
     },
     reason:
-      "Single owner of upstream isolation: names the upstream hosts only to reject them and to accept pasted upstream links.",
-    tracking: ["#103"],
+      "Names upstream targets to reject them in fork configuration and allow pasted upstream links.",
+    tracking: ["#103", "#125"],
   },
   {
     file: "packages/source-control-github/src/server/githubStackRebase.ts",

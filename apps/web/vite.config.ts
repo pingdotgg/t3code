@@ -21,6 +21,7 @@ import {
 } from "@t3tools/shared/devProxy";
 
 import { resolveWebIconOverrides } from "../../scripts/lib/brand-assets";
+import { desktopUpdateBuildConfig } from "../../scripts/lib/desktop-update-build";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
@@ -51,10 +52,7 @@ const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() |
 const productConfig = resolveProductConfig(repoEnv);
 const configuredReleaseChannel =
   process.env.T3CODE_BUILT_DEV === "1" ? "dev" : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
-const configuredDesktopUpdateRepository =
-  process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||
-  process.env.GITHUB_REPOSITORY?.trim() ||
-  "";
+const desktopUpdate = desktopUpdateBuildConfig(repoEnv);
 const sourcemapEnv = process.env.T3CODE_WEB_SOURCEMAP?.trim().toLowerCase();
 
 // `vp run dev --share --built` rebuilds on every change. The license manifest
@@ -323,6 +321,7 @@ export default defineConfig(({ command }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      desktopUpdate.plugin,
       bootstrapBrandingPlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
@@ -377,9 +376,7 @@ export default defineConfig(({ command }) => {
       "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(productConfig.links.generate ?? ""),
       __T3CODE_BUILD_PRODUCT_CONFIG__: JSON.stringify(toPublicProductConfig(productConfig)),
       "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
-      "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
-        configuredDesktopUpdateRepository,
-      ),
+      ...desktopUpdate.define,
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
     },

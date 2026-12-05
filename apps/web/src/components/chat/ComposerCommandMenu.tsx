@@ -8,10 +8,12 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ProjectEntry,
-  type ProviderDriverKind,
+  ProviderDriverKind,
   type ProviderInstanceId,
   type PullRequestContextMetadata,
   type ScopedThreadRef,
+  type ServerProvider,
+  type ServerProviderPlugin,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
@@ -68,6 +70,16 @@ export type ComposerCommandItem =
       type: "skill";
       provider: ProviderDriverKind;
       skill: ServerProviderSkill;
+      sourceProvider?: ServerProvider | null;
+      delegatedInstanceId?: ProviderInstanceId;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "plugin";
+      plugin: ServerProviderPlugin;
+      sourceProvider?: ServerProvider | null;
       label: string;
       description: string;
     }
@@ -201,6 +213,16 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   onSelect: (item: ComposerCommandItem) => void;
 }) {
   const m = useMessages();
+  const sourceProvider =
+    props.item.type === "skill" || props.item.type === "plugin" ? props.item.sourceProvider : null;
+  const sourceDriver =
+    sourceProvider?.driver ??
+    (props.item.type === "skill"
+      ? props.item.provider
+      : props.item.type === "plugin"
+        ? ProviderDriverKind.make("codex")
+        : null);
+  const sourceName = sourceProvider?.displayName ?? sourceDriver;
   const skillSourceKind =
     props.item.type === "skill" ? resolveProviderSkillSourceKind(props.item.skill) : null;
   const isSlashSkill =
@@ -251,6 +273,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           className="size-4 shrink-0 text-secondary-label"
         />
       ) : null}
+      {props.item.type === "plugin" ? (
+        <BlocksIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
       {props.item.type === "model" ? (
         <ProviderInstanceIcon
           driverKind={props.item.driverKind}
@@ -296,10 +321,27 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         {skillSourceKind ? (
           <SkillSourceBadge
             kind={skillSourceKind}
-            showSkillSuffix={props.triggerKind === "skill"}
+            showSkillSuffix={props.triggerKind !== "slash-command"}
           />
         ) : null}
       </span>
+      {sourceDriver && sourceName ? (
+        <Tooltip>
+          <TooltipTrigger
+            tabIndex={-1}
+            render={<span className="shrink-0" role="img" aria-label={sourceName} />}
+          >
+            <ProviderInstanceIcon
+              driverKind={sourceDriver}
+              displayName={sourceName}
+              acpRegistryIconUrl={sourceProvider?.iconUrl}
+              className="size-4"
+              iconClassName="size-4"
+            />
+          </TooltipTrigger>
+          <TooltipPopup>{sourceName}</TooltipPopup>
+        </Tooltip>
+      ) : null}
     </CommandItem>
   );
 });
@@ -310,7 +352,7 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
 }
 
 const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
-  path: msg("Files and folders"),
+  path: msg("Mentions"),
   "pull-request": msg("Pull requests"),
   "slash-command": msg("Commands"),
   skill: msg("Skills"),

@@ -178,7 +178,7 @@ const relayRequestDeadline = <E, R>(
     E,
     HttpServerRequest.HttpServerRequest | R
   >,
-  deadlineMs = RELAY_REQUEST_DEADLINE_MS,
+  deadlineMs: number,
 ) =>
   httpEffect.pipe(
     Effect.timeoutOption(Duration.millis(deadlineMs)),
@@ -206,6 +206,16 @@ const relayRequestDeadline = <E, R>(
   );
 
 const SENDER_TRACE_HEADER = /^(traceparent|tracestate|b3|x-b3-.*)$/i;
+const CLIENT_IDENTITY_HEADERS = [
+  "user-agent",
+  "cf-connecting-ip",
+  "cf-connecting-ipv6",
+  "cf-pseudo-ipv4",
+  "true-client-ip",
+  "forwarded",
+  "x-forwarded-for",
+  "x-real-ip",
+];
 
 // Where the request entered Cloudflare's network. The Worker runs near its
 // database, not at this edge, so these are the only way to split relay
@@ -231,27 +241,19 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
   >,
 ) {
   const request = yield* HttpServerRequest.HttpServerRequest;
-  const traced = annotateRelayEdgeLocation.pipe(
-    Effect.andThen(appendRelayTraceContextResponseHeader),
-    Effect.andThen(relayRequestDeadline(httpEffect)),
-  );
-  if (!isRelayHookPath(request.url)) {
-    return yield* HttpMiddleware.tracer(traced).pipe(
-      Effect.provideService(HttpMiddleware.TracerDisabledWhen, () => false),
-      // HttpMiddleware finalizes its span on the dispatcher; do not close a request-scoped exporter first.
-      Effect.ensuring(Effect.yieldNow),
-    );
-  }
-  // Hook URLs carry a secret token: the tracer and deadline log see a redacted
-  // request, while the route itself still receives the original. A webhook
-  // sender's trace context is dropped, so it cannot pick the trace our relay
-  // and environment spans land in.
-  const redacted = request.modify({
-    url: redactRelayHookUrl(request.url),
-    headers: Headers.removeMany(
-      request.headers,
-      Object.keys(request.headers).filter((name) => SENDER_TRACE_HEADER.test(name)),
-    ),
+  const isHook = isRelayHookPath(request.url);
+  // Hook URLs carry a secret, and webhook senders must not choose the relay's trace ID.
+  const omittedHeaders = isHook
+    ? [
+        ...CLIENT_IDENTITY_HEADERS,
+        ...Object.keys(request.headers).filter((name) => SENDER_TRACE_HEADER.test(name)),
+      ]
+    : CLIENT_IDENTITY_HEADERS;
+  const traceRequest = request.modify({
+    ...(isHook ? { url: redactRelayHookUrl(request.url) } : {}),
+    headers: Headers.removeMany(request.headers, omittedHeaders),
+    remoteAddress: Option.none(),
+    peerAddress: Option.none(),
   });
   return yield* HttpMiddleware.tracer(
     annotateRelayEdgeLocation.pipe(
@@ -259,13 +261,14 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
       Effect.andThen(
         relayRequestDeadline(
           httpEffect.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request)),
-          RELAY_HOOK_REQUEST_DEADLINE_MS,
+          isHook ? RELAY_HOOK_REQUEST_DEADLINE_MS : RELAY_REQUEST_DEADLINE_MS,
         ),
       ),
     ),
   ).pipe(
-    Effect.provideService(HttpServerRequest.HttpServerRequest, redacted),
+    Effect.provideService(HttpServerRequest.HttpServerRequest, traceRequest),
     Effect.provideService(HttpMiddleware.TracerDisabledWhen, () => false),
+    // HttpMiddleware finalizes its span on the dispatcher; do not close a request-scoped exporter first.
     Effect.ensuring(Effect.yieldNow),
   );
 });

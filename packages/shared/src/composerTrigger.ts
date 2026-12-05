@@ -1,3 +1,8 @@
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts";
+import type { Link, Nodes } from "mdast";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
 
@@ -31,6 +36,103 @@ function encodeMarkdownLinkDestination(path: string): string {
 export function serializeComposerFileLink(path: string): string {
   const label = escapeMarkdownLinkLabel(composerFileLinkBasename(path));
   return `[${label}](${encodeMarkdownLinkDestination(path)})`;
+}
+
+const PLUGIN_MENTION_PATTERN = /\[@((?:\\[\\[\]*_]|[^\r\n\\\]])+)\]\(plugin:\/\/([^\s)]+)\)/gu;
+
+export function serializeComposerPluginMention(plugin: {
+  readonly id: string;
+  readonly displayName: string;
+}): string {
+  const label = escapeMarkdownLinkLabel(plugin.displayName.replace(/[\r\n]+/g, " "));
+  return "[@" + label + "](plugin://" + encodeMarkdownLinkDestination(plugin.id) + ")";
+}
+
+export function* matchComposerPluginMentions(text: string) {
+  for (const match of text.matchAll(PLUGIN_MENTION_PATTERN)) {
+    const [, label, encodedId] = match;
+    if (!label || !encodedId) continue;
+    let id: string;
+    try {
+      id = decodeURIComponent(encodedId);
+    } catch {
+      continue;
+    }
+    if (!id.trim() || /[\r\n]/.test(id)) continue;
+    yield {
+      id,
+      name: label.replace(/\\([\\[\]*_])/g, "$1"),
+      start: match.index,
+      end: match.index + match[0].length,
+      source: match[0],
+    };
+  }
+}
+
+const DELEGATED_SKILL_MENTION_PATTERN =
+  /^\[@((?:\\[\\[\]*_]|[^\r\n\\\]])+)\]\(t3skill:\/\/([^/\s)]+)\/([a-zA-Z0-9][a-zA-Z0-9:_-]*)\)$/u;
+const delegatedSkillMarkdown = unified().use(remarkParse).freeze();
+
+function* delegatedSkillLinks(node: Nodes): Iterable<Link> {
+  if (node.type === "link" && node.url.startsWith("t3skill://")) yield node;
+  if ("children" in node) {
+    for (const child of node.children) yield* delegatedSkillLinks(child);
+  }
+}
+
+export function serializeComposerDelegatedSkillMention(input: {
+  readonly instanceId: string;
+  readonly name: string;
+  readonly displayName: string;
+}): string {
+  const label = escapeMarkdownLinkLabel(input.displayName.replace(/[\r\n]+/g, " "));
+  return `[@${label}](t3skill://${encodeMarkdownLinkDestination(input.instanceId)}/${input.name})`;
+}
+
+export function* matchComposerDelegatedSkillMentions(text: string) {
+  if (!text.includes("(t3skill://")) return;
+  for (const link of delegatedSkillLinks(delegatedSkillMarkdown.parse(text))) {
+    const start = link.position?.start.offset;
+    const end = link.position?.end.offset;
+    if (start === undefined || end === undefined) continue;
+    const source = text.slice(start, end);
+    const match = DELEGATED_SKILL_MENTION_PATTERN.exec(source);
+    if (match === null) continue;
+    const [, label, encodedInstanceId, name] = match;
+    if (!label || !encodedInstanceId || !name) continue;
+    let instanceId: string;
+    try {
+      instanceId = decodeURIComponent(encodedInstanceId);
+    } catch {
+      continue;
+    }
+    if (!instanceId.trim() || /[\r\n]/.test(instanceId)) continue;
+    yield {
+      instanceId,
+      name,
+      label: label.replace(/\\([\\[\]*_])/g, "$1"),
+      start,
+      end,
+      source,
+    };
+  }
+}
+
+export function selectedSkillMentions(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "text" | "createdBy" | "creationSource" | "context" | "scheduledTaskId" | "senderThreadId"
+  >,
+) {
+  if (
+    message.createdBy !== "user" ||
+    (message.creationSource !== "web" && message.creationSource !== "mobile") ||
+    message.context?.guest !== undefined ||
+    message.scheduledTaskId !== undefined ||
+    message.senderThreadId !== undefined
+  )
+    return [];
+  return Array.from(matchComposerDelegatedSkillMentions(message.text));
 }
 
 function clampCursor(text: string, cursor: number): number {

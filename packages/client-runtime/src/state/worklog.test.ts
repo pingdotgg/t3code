@@ -160,6 +160,64 @@ describe("client-runtime worklog state", () => {
     expect(dayOnly.days[0]?.dayKey).toBe("2026-11-21");
   });
 
+  it.each([
+    {
+      timeZone: "Pacific/Kiritimati",
+      anchor: "2023-12-31T12:00:00.000Z",
+      firstDay: "2024-01-01",
+      lastDay: "2024-01-31",
+      since: "2023-12-31T10:00:00.000Z",
+      until: "2024-01-31T10:00:00.000Z",
+      previous: "2023-12-01",
+      nextLastDay: "2024-02-29",
+    },
+    {
+      timeZone: "America/Los_Angeles",
+      anchor: "2026-04-01T06:30:00.000Z",
+      firstDay: "2026-03-01",
+      lastDay: "2026-03-31",
+      since: "2026-03-01T08:00:00.000Z",
+      until: "2026-04-01T07:00:00.000Z",
+      previous: "2026-02-01",
+      nextLastDay: "2026-04-30",
+    },
+  ])("builds and shifts complete local months in $timeZone", (example) => {
+    const anchorMs = Date.parse(example.anchor);
+    const { timeZone } = example;
+    const month = buildWorklogWindowRange({ anchorMs, viewMode: "month", timeZone });
+
+    expect(month.sinceIso).toBe(example.since);
+    expect(month.untilIso).toBe(example.until);
+    expect(month.days.map((day) => day.dayKey)).toEqual(
+      Array.from(
+        { length: 31 },
+        (_, index) => `${example.firstDay.slice(0, 7)}-${String(index + 1).padStart(2, "0")}`,
+      ),
+    );
+    const last = month.days.at(-1)!;
+    const day = buildWorklogWindowRange({
+      anchorMs: (last.dayStartMs + last.dayEndMs) / 2,
+      viewMode: "day",
+      timeZone,
+    });
+    expect(day.days[0]?.dayKey).toBe(example.lastDay);
+
+    const previous = buildWorklogWindowRange({
+      anchorMs: shiftWorklogAnchorMs(anchorMs, -1, "month", timeZone),
+      viewMode: "month",
+      timeZone,
+    });
+    const next = buildWorklogWindowRange({
+      anchorMs: shiftWorklogAnchorMs(anchorMs, 1, "month", timeZone),
+      viewMode: "month",
+      timeZone,
+    });
+    expect(previous.days[0]?.dayKey).toBe(example.previous);
+    expect(previous.untilIso).toBe(month.sinceIso);
+    expect(next.sinceIso).toBe(month.untilIso);
+    expect(next.days.at(-1)?.dayKey).toBe(example.nextLastDay);
+  });
+
   it.effect(
     "wires query, stats, listIcalFeeds, and commands via createWorklogEnvironmentAtoms",
     () =>

@@ -205,6 +205,23 @@ export const make = Effect.gen(function* () {
     kind: KIND,
     capabilities: CAPABILITIES,
 
+    getRepositoryIdentity: Effect.fn("GitHubIssueTracker.getRepositoryIdentity")(function* ({
+      host,
+      scope,
+    }) {
+      const operation = "getRepositoryIdentity";
+      const locator = yield* repository(scope, operation);
+      const result = yield* client.IssueRepositoryIdentity(locator).pipe(graphql(host, operation));
+      if (result.repository == null) {
+        return yield* invalid(
+          operation,
+          "GitHub could not find the requested repository.",
+          "not-found",
+        );
+      }
+      return { id: result.repository.id, scope: result.repository.nameWithOwner };
+    }),
+
     getViewer: (input) =>
       client.IssueViewer({}).pipe(
         graphql(input.host, "getViewer"),

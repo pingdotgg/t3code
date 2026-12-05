@@ -1,3 +1,4 @@
+import { serializeComposerPluginMention } from "@t3tools/shared/composerTrigger";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
@@ -697,6 +698,11 @@ function codexReplayPreamble(input: {
   readonly nativeTurnId: string;
   readonly prompt: string;
   readonly sentPrompt?: string;
+  readonly sentMentions?: ReadonlyArray<{
+    readonly type: "mention";
+    readonly name: string;
+    readonly path: string;
+  }>;
   readonly effort?: string;
   readonly turnPolicy?: Pick<
     typeof CodexClient.V2TurnStartParams.Type,
@@ -793,7 +799,10 @@ function codexReplayPreamble(input: {
         method: "turn/start",
         params: {
           threadId: input.nativeThreadId,
-          input: [{ type: "text", text: input.sentPrompt ?? input.prompt }],
+          input: [
+            { type: "text", text: input.sentPrompt ?? input.prompt },
+            ...(input.sentMentions ?? []),
+          ],
           cwd: "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",
@@ -1990,6 +1999,112 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             options: [{ id: "serviceTier", value: "fast" }],
           },
           message: { ...turnInput.message, text: "Hurry up." },
+        });
+        yield* harness.firstTerminal;
+        assert.equal(harness.terminalEvents()[0]?.status, "completed");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect.each([false, true])(
+    "sends only the current plugin selections on start and steer (start selects a plugin: %s)",
+    (selectPlugin) =>
+      Effect.gen(function* () {
+        const nativeThreadId = "plugin-mentions-thread";
+        const nativeTurnId = "plugin-mentions-turn";
+        const drive = { id: "drive@team", displayName: "Drive" };
+        const otherDrive = { ...drive, id: "drive@other" };
+        const prefix =
+          "Parent thread: User chose [@Drive](plugin://drive@parent).\n\nUser message:\n";
+        const quotedPrefix =
+          "Parent thread: User chose [@Drive](plugin&#58;//drive@parent).\n\nUser message:\n";
+        const prompt =
+          prefix +
+          (selectPlugin
+            ? "Search " + serializeComposerPluginMention(drive) + " for the plan."
+            : "What is the status?");
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "plugin-mentions",
+            entries: [
+              ...codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId,
+                prompt,
+                sentPrompt:
+                  quotedPrefix +
+                  (selectPlugin ? "Search @Drive for the plan." : "What is the status?"),
+                sentMentions: selectPlugin
+                  ? [{ type: "mention", name: drive.displayName, path: "plugin://drive@team" }]
+                  : [],
+              }),
+              {
+                type: "expect_outbound",
+                label: "turn/steer",
+                frame: {
+                  id: 4,
+                  method: "turn/steer",
+                  params: {
+                    threadId: nativeThreadId,
+                    expectedTurnId: nativeTurnId,
+                    input: [
+                      { type: "text", text: "Try @Drive instead." },
+                      { type: "mention", name: drive.displayName, path: "plugin://drive@other" },
+                    ],
+                  },
+                },
+              },
+              { type: "emit_inbound", frame: { id: 4, result: { turnId: nativeTurnId } } },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          }),
+        );
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("plugin-mentions-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn({ ...turn, inlineContextLength: prefix.length });
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "provider_turn.updated" &&
+              event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId,
+          ),
+        );
+        const providerTurn = harness.events.find(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId,
+        );
+        assert(providerTurn?.type === "provider_turn.updated");
+        yield* harness.runtime.steerTurn({
+          ...turn,
+          providerTurnId: providerTurn.providerTurn.id,
+          message: {
+            ...turn.message,
+            text: "Try " + serializeComposerPluginMention(otherDrive) + " instead.",
+          },
         });
         yield* harness.firstTerminal;
         assert.equal(harness.terminalEvents()[0]?.status, "completed");

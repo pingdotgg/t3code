@@ -1,0 +1,69 @@
+diff --git a/dist/connection-diagnostics.js b/dist/connection-diagnostics.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..9498531bfce223e6f0c7ff21927f928cf865a30d
+--- /dev/null
++++ b/dist/connection-diagnostics.js
+@@ -0,0 +1,38 @@
++/** @type {WeakMap<import('playwright').Browser, Set<string>>} */
++const sessions = new WeakMap();
++/** @param {string} value */
++const id = (value) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : '[redacted]';
++
++/**
++ * @param {ReturnType<typeof import('vitest/node').createDebugger>} debug
++ * @param {import('playwright').Browser} browser
++ * @param {string} sessionId
++ * @param {string} browserName
++ */
++export function observeBrowserDisconnect(debug, browser, sessionId, browserName) {
++	if (!debug) return;
++	let ids = sessions.get(browser);
++	if (!ids) {
++		ids = new Set();
++		sessions.set(browser, ids);
++		const observed = ids;
++		browser.on('disconnected', () => debug('Browser disconnected %o', { browser: browserName, sessionIds: [...observed] }));
++	}
++	ids.add(id(sessionId));
++}
++
++/**
++ * @param {ReturnType<typeof import('vitest/node').createDebugger>} debug
++ * @param {import('playwright').Page} page
++ * @param {string} sessionId
++ * @param {string} browserName
++ */
++export function observeBrowserPage(debug, page, sessionId, browserName) {
++	if (!debug) return;
++	const session = { sessionId: id(sessionId), browser: browserName };
++	page.on('close', () => debug('Browser page close %o', session));
++	page.on('crash', () => debug('Browser page crash %o', session));
++	page.on('framenavigated', (frame) => {
++		if (frame === page.mainFrame()) debug('Browser page main-frame navigation %o', session);
++	});
++}
+diff --git a/dist/index.js b/dist/index.js
+index 3105ebe97ddd7add6c4257602029ea58e7a11fd0..b9fbd22b8cf94a048556b41f38d396e3315ce2da 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1,3 +1,4 @@
++import { observeBrowserDisconnect, observeBrowserPage } from './connection-diagnostics.js';
+ import { parseKeyDef, resolveScreenshotPath, assertBrowserApiWrite, assertBrowserFileAccess, defineBrowserProvider } from '@vitest/browser';
+ export { defineBrowserCommand } from '@vitest/browser';
+ import { createManualModuleSource } from '@vitest/mocker/node';
+@@ -1269,6 +1270,7 @@ class PlaywrightBrowserProvider {
+ 			return this.contexts.get(sessionId);
+ 		}
+ 		const browser = await this.openBrowser(openBrowserOptions);
++		if (browser) observeBrowserDisconnect(debug, browser, sessionId, this.browserName);
+ 		await this._throwIfClosing(browser);
+ 		const actionTimeout = this.options.actionTimeout;
+ 		const options = this.getContextOptions();
+@@ -1344,6 +1346,7 @@ class PlaywrightBrowserProvider {
+ 		}
+ 		const context = await this.createContext(sessionId, options);
+ 		const page = await context.newPage();
++		observeBrowserPage(debug, page, sessionId, this.browserName);
+ 		debug?.("[%s][%s] the page is ready", sessionId, this.browserName);
+ 		await this._throwIfClosing(page);
+ 		this.pages.set(sessionId, page);

@@ -31,7 +31,10 @@ export interface ProviderDriverMetadata {
 }
 
 export type ProviderWorkspaceSnapshot = ServerProvider &
-  Pick<ServerProviderWorkspaceSnapshot, "slashCommandsPending" | "optionDescriptors"> & {
+  Pick<
+    ServerProviderWorkspaceSnapshot,
+    "slashCommandsPending" | "optionDescriptors" | "plugins"
+  > & {
     /** Set only when the directory's catalog differs from the machine snapshot's. */
     readonly workspaceModels?: ServerProviderWorkspaceSnapshot["models"];
     /** The directory's catalog could not be read, so keep the models found before. */
@@ -48,6 +51,7 @@ export interface ProviderInstance {
   readonly snapshot: ManagedServerProvider;
   readonly snapshotForCwd?: (
     cwd: string,
+    workspaceCwd?: string,
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
   /**
    * Cwds whose workspace skills may have changed. The registry rescans only cwds already

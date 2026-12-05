@@ -1,12 +1,16 @@
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import {
+  isOlderSettledThreadShell,
+  isProjectRecentSettledThread,
   ORCHESTRATION_V2_WS_METHODS,
+  SHELL_RECENT_SETTLED_PER_PROJECT,
   type EnvironmentId,
   type ExecutionEnvironmentDescriptor,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
+  type ProjectId,
   type ServerConfig,
   type ThreadId,
   type ThreadPullRequestLink,
@@ -45,6 +49,7 @@ import {
 } from "./shellReducer.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
+import { getHiddenThreadTags } from "./threadTagFilter.ts";
 
 export type EnvironmentShellStatus = "empty" | "cached" | "synchronizing" | "live";
 
@@ -114,15 +119,32 @@ interface ShellSubscription {
 
 function shellIdentity(
   environment: Pick<ExecutionEnvironmentDescriptor, "serverVersion" | "databaseMigration">,
-  flags: { readonly shellThreadFamilies?: boolean; readonly shellOlderSettled?: boolean },
+  flags: {
+    readonly shellThreadFamilies?: boolean;
+    readonly shellOlderSettled?: boolean;
+    readonly shellRecentSettledByProject?: boolean;
+  },
+  wantsRecentSettledByProject: boolean,
+  projectRecentHiddenTags?: ReadonlyArray<string>,
 ): ShellOriginIdentity {
   const omitIdleSubagents = flags.shellThreadFamilies === true;
+  const keepRecentSettledByProject =
+    wantsRecentSettledByProject && flags.shellRecentSettledByProject === true;
+  // Older servers can trim the global shelf but cannot preserve the project's recent rows.
+  const omitOlderSettled =
+    flags.shellOlderSettled === true &&
+    omitIdleSubagents &&
+    (!wantsRecentSettledByProject || keepRecentSettledByProject);
   return {
     serverVersion: environment.serverVersion,
     // Migrations rewrite projections without events, so a migrated server reloads.
     databaseMigration: environment.databaseMigration ?? null,
     omitIdleSubagents,
-    omitOlderSettled: flags.shellOlderSettled === true && omitIdleSubagents,
+    omitOlderSettled,
+    ...(omitOlderSettled && keepRecentSettledByProject ? { keepRecentSettledByProject: true } : {}),
+    ...(keepRecentSettledByProject && omitOlderSettled && projectRecentHiddenTags !== undefined
+      ? { projectRecentHiddenTags }
+      : {}),
   };
 }
 
@@ -134,9 +156,34 @@ function sameConnection(left: PreparedConnection, right: PreparedConnection): bo
 /** Null for a server whose descriptor does not name its shell flags; only its config does. */
 function descriptorShellIdentity(
   descriptor: ExecutionEnvironmentDescriptor | undefined,
+  keepRecentSettledByProject: boolean,
+  projectRecentHiddenTags: ReadonlyArray<string> | undefined,
 ): ShellOriginIdentity | null {
   if (descriptor?.capabilities.shellThreadFamilies === undefined) return null;
-  return shellIdentity(descriptor, descriptor.capabilities);
+  return shellIdentity(
+    descriptor,
+    descriptor.capabilities,
+    keepRecentSettledByProject,
+    projectRecentHiddenTags,
+  );
+}
+
+function sameHiddenTags(
+  left: ReadonlyArray<string> | undefined,
+  right: ReadonlyArray<string> | undefined,
+): boolean {
+  return (
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.length === right.length &&
+      left.every((tag, index) => tag === right[index]))
+  );
+}
+
+function projectRecentTags(settings: ServerConfig["settings"]): ReadonlyArray<string> | undefined {
+  const tags = getHiddenThreadTags(settings);
+  return tags === null ? undefined : Array.from(new Set(tags)).sort();
 }
 
 function sameShellIdentity(left: ShellOriginIdentity, right: ShellOriginIdentity): boolean {
@@ -144,7 +191,9 @@ function sameShellIdentity(left: ShellOriginIdentity, right: ShellOriginIdentity
     left.serverVersion === right.serverVersion &&
     left.databaseMigration === right.databaseMigration &&
     left.omitIdleSubagents === right.omitIdleSubagents &&
-    left.omitOlderSettled === right.omitOlderSettled
+    left.omitOlderSettled === right.omitOlderSettled &&
+    left.keepRecentSettledByProject === right.keepRecentSettledByProject &&
+    sameHiddenTags(left.projectRecentHiddenTags, right.projectRecentHiddenTags)
   );
 }
 
@@ -156,6 +205,46 @@ function canResumeFrom(
   if (origin === undefined || identity === null) return false;
   const age = now - origin.snapshotAt;
   return sameShellIdentity(origin, identity) && age >= 0 && age < CACHE_RESUME_MAX_AGE_MILLIS;
+}
+
+function projectsWithOmittedSettledRows(snapshot: OrchestrationV2ShellSnapshot): Set<ProjectId> {
+  const cut = snapshot.olderSettled;
+  if (cut === undefined || cut.counts.length === 0) return new Set();
+  // Replayed cache rows can include threads that were unarchived after the cut was counted.
+  if (snapshot.snapshotSequence > cut.asOfSequence) {
+    return new Set(cut.counts.filter(({ count }) => count > 0).map(({ projectId }) => projectId));
+  }
+  const missing = new Map(cut.counts.map(({ projectId, count }) => [projectId, count]));
+  const beforeMs = Date.parse(cut.before);
+  for (const thread of snapshot.threads) {
+    const count = missing.get(thread.projectId);
+    if (count === undefined || !isOlderSettledThreadShell(thread, beforeMs)) continue;
+    if (count === 1) missing.delete(thread.projectId);
+    else missing.set(thread.projectId, count - 1);
+  }
+  return new Set(missing.keys());
+}
+
+function projectRecentsNeedReload(
+  snapshot: OrchestrationV2ShellSnapshot,
+  projects: ReadonlyMap<ProjectId, boolean>,
+  canShowRecent: (thread: OrchestrationV2ThreadShell) => boolean,
+): boolean {
+  const counts = new Map<ProjectId, number>();
+  for (const thread of snapshot.threads) {
+    const standaloneOnly = projects.get(thread.projectId);
+    if (
+      standaloneOnly === undefined ||
+      (standaloneOnly && thread.delegatedFrom !== undefined) ||
+      !canShowRecent(thread)
+    )
+      continue;
+    counts.set(thread.projectId, (counts.get(thread.projectId) ?? 0) + 1);
+  }
+  for (const projectId of projects.keys()) {
+    if ((counts.get(projectId) ?? 0) < SHELL_RECENT_SETTLED_PER_PROJECT) return true;
+  }
+  return false;
 }
 
 type HttpShellOutcome =
@@ -182,6 +271,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
+  const keepRecentSettledByProject = snapshotLoader.keepRecentSettledByProject === true;
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const environmentId = supervisor.target.environmentId;
   const cached = yield* cache.loadShell(environmentId).pipe(
@@ -206,10 +296,20 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   });
   const awaitingCompletion = yield* Ref.make(false);
   const activeSubscription = yield* Ref.make<ShellSubscription | null>(null);
+  let projectRecentSettings:
+    | {
+        readonly session: RpcSession;
+        readonly hiddenTags: ReadonlyArray<string> | undefined;
+      }
+    | undefined;
   // The server snapshot the in-memory rows descend from, directly or through the cache.
   // Only a server snapshot renews it; `snapshot-required` drops it.
   const origin = yield* Ref.make(cachedOrigin);
-  const reloadRequests = yield* Queue.unbounded<void>();
+  let omittedSettledProjects =
+    Option.isSome(cachedSnapshot) && cachedOrigin?.keepRecentSettledByProject
+      ? projectsWithOmittedSettledRows(cachedSnapshot.value)
+      : new Set<ProjectId>();
+  const reloadRequests = yield* Queue.sliding<void>(1);
   let defectRetries = 0;
   const latestLive = yield* Ref.make<Option.Option<LiveShell>>(Option.none());
   const persistence = yield* Queue.sliding<OrchestrationV2ShellSnapshot>(1);
@@ -323,6 +423,33 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     let next = initial;
     let receivedAuthoritativeSnapshot = false;
     let snapshotRequired = false;
+    const recentProjectsToCheck = new Map<ProjectId, boolean>();
+    const nowMs = identity?.keepRecentSettledByProject ? yield* Clock.currentTimeMillis : 0;
+    const hiddenTags = identity?.projectRecentHiddenTags;
+    const canShowRecent = (thread: OrchestrationV2ThreadShell) =>
+      isProjectRecentSettledThread(thread, nowMs) &&
+      (hiddenTags === undefined ||
+        (thread.delegatedFrom === undefined &&
+          !thread.tags?.some((tag) => hiddenTags.includes(tag))));
+    const noteDepartedRecent = (
+      previous: OrchestrationV2ThreadShell,
+      current?: OrchestrationV2ThreadShell,
+    ) => {
+      if (
+        omittedSettledProjects.has(previous.projectId) &&
+        canShowRecent(previous) &&
+        (current === undefined ||
+          current.projectId !== previous.projectId ||
+          !canShowRecent(current) ||
+          (previous.delegatedFrom === undefined && current.delegatedFrom !== undefined))
+      ) {
+        recentProjectsToCheck.set(
+          previous.projectId,
+          previous.delegatedFrom === undefined ||
+            recentProjectsToCheck.get(previous.projectId) === true,
+        );
+      }
+    };
     let deltas: Array<ShellStreamEvent> = [];
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
@@ -347,7 +474,15 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         next = {
           ...next,
           removedAt: removedAt ?? next.removedAt,
-          snapshot: Option.some(applyShellStreamEvents(next.snapshot.value, deltas)),
+          snapshot: Option.some(
+            applyShellStreamEvents(
+              next.snapshot.value,
+              deltas,
+              identity?.keepRecentSettledByProject && omittedSettledProjects.size > 0
+                ? noteDepartedRecent
+                : undefined,
+            ),
+          ),
           status: waiting ? "synchronizing" : "live",
           error: Option.none(),
         };
@@ -386,7 +521,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ? undefined
           : { resolvedRepositoryIdentityRoots: item.resolvedRepositoryIdentityRoots },
       );
-      if (authoritative) receivedAuthoritativeSnapshot = true;
+      if (authoritative) {
+        receivedAuthoritativeSnapshot = true;
+        omittedSettledProjects = identity?.keepRecentSettledByProject
+          ? projectsWithOmittedSettledRows(nextSnapshot)
+          : new Set();
+        recentProjectsToCheck.clear();
+      }
       next = {
         snapshot: Option.some(nextSnapshot),
         status:
@@ -399,9 +540,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     flushDeltas();
     yield* Ref.set(awaitingCompletion, waiting);
     let nextOrigin = yield* Ref.get(origin);
-    if (snapshotRequired) {
-      // The rows stay on screen but reload before the next resume; the cache keeps the old
-      // origin until that reload saves, which costs at most one more refusal.
+    const refillRequired =
+      (nextOrigin?.keepRecentSettledByProject || receivedAuthoritativeSnapshot) &&
+      recentProjectsToCheck.size > 0 &&
+      Option.isSome(next.snapshot) &&
+      projectRecentsNeedReload(next.snapshot.value, recentProjectsToCheck, canShowRecent);
+    if (snapshotRequired || refillRequired) {
+      // Keep the displayed rows while replacing the environment's snapshot once.
       nextOrigin = undefined;
       yield* Ref.set(origin, nextOrigin);
       yield* Queue.offer(reloadRequests, undefined);
@@ -548,6 +693,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const answer = yield* snapshotLoader.load(prepared, {
       omitIdleSubagents: identity?.omitIdleSubagents === true,
       omitOlderSettled: identity?.omitOlderSettled === true,
+      ...(identity?.keepRecentSettledByProject ? { keepRecentSettledByProject: true } : {}),
+      ...(identity?.projectRecentHiddenTags === undefined
+        ? {}
+        : { projectRecentHiddenTags: identity.projectRecentHiddenTags }),
       ...(resumeFrom === undefined ? {} : { resumeFrom }),
     });
     if (Option.isNone(answer)) return { kind: "failed" } satisfies HttpShellOutcome;
@@ -576,7 +725,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           return [current.claimed && done ? null : current, next] as const;
         }
         if (current !== null) yield* Fiber.interrupt(current.fiber);
-        const identity = descriptorShellIdentity(prepared?.descriptor);
+        const identity = descriptorShellIdentity(
+          prepared?.descriptor,
+          keepRecentSettledByProject,
+          (yield* Ref.get(origin))?.projectRecentHiddenTags,
+        );
         if (prepared === null || identity === null) return [null, null] as const;
         // Items a closed session still has in flight must not land on the rows this loads.
         yield* Ref.set(activeSubscription, null);
@@ -630,24 +783,66 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     }),
   );
 
+  if (keepRecentSettledByProject) {
+    yield* SubscriptionRef.changes(supervisor.session).pipe(
+      Stream.switchMap((current) =>
+        Option.match(current, {
+          onNone: () => Stream.empty,
+          onSome: (session) =>
+            session.subscribeServerConfig().pipe(
+              Stream.map((event) => ({ session, event })),
+              Stream.catch(() => Stream.empty),
+            ),
+        }),
+      ),
+      Stream.runForEach(
+        Effect.fnUntraced(function* ({ session, event }) {
+          if (event.type !== "snapshot" && event.type !== "settingsUpdated") return;
+          const hiddenTags = projectRecentTags(
+            event.type === "snapshot" ? event.config.settings : event.payload.settings,
+          );
+          projectRecentSettings = { session, hiddenTags };
+          const active = yield* Ref.get(activeSubscription);
+          if (
+            active?.session === session &&
+            active.identity?.keepRecentSettledByProject &&
+            !sameHiddenTags(active.identity.projectRecentHiddenTags, hiddenTags)
+          ) {
+            yield* Queue.offer(reloadRequests, undefined);
+          }
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }
+
   yield* setSynchronizing;
   yield* Effect.forkScoped(
     subscribeDynamicWithSession(
       ORCHESTRATION_V2_WS_METHODS.subscribeShell,
       Effect.fn("EnvironmentShellState.makeSubscribeInput")(function* (session) {
-        const identity = yield* session.initialConfig.pipe(
-          Effect.map((config) => shellIdentity(config.environment, config)),
-          Effect.orElseSucceed(() => null),
-        );
-        const { omitIdleSubagents, omitOlderSettled } = identity ?? {
-          omitIdleSubagents: false,
-          omitOlderSettled: false,
-        };
+        const config = yield* session.initialConfig.pipe(Effect.orElseSucceed(() => null));
+        const currentIdentity = () =>
+          config === null
+            ? null
+            : shellIdentity(
+                config.environment,
+                config,
+                keepRecentSettledByProject,
+                projectRecentSettings?.session === session
+                  ? projectRecentSettings.hiddenTags
+                  : projectRecentTags(config.settings),
+              );
         const early = yield* useEarlyLoad(
           Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared)),
           true,
         );
-        const earlyExit = early === null ? null : yield* awaitEarlyLoad(early, identity);
+        const earlyExit = early === null ? null : yield* awaitEarlyLoad(early, currentIdentity());
+        const identity = currentIdentity();
+        const { omitIdleSubagents, omitOlderSettled } = identity ?? {
+          omitIdleSubagents: false,
+          omitOlderSettled: false,
+        };
         // Rows the descriptor's flags or build loaded are not kept when the live config differs:
         // their origin then cannot resume, so the load below replaces them.
         let loaded =
@@ -692,6 +887,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const omission = {
           ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
           ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
+          ...(identity?.keepRecentSettledByProject
+            ? { keepRecentSettledByProject: true as const }
+            : {}),
+          ...(identity?.projectRecentHiddenTags === undefined
+            ? {}
+            : { projectRecentHiddenTags: identity.projectRecentHiddenTags }),
         };
         if (Option.isNone(current.snapshot) || !(resumingHeldRows || loaded?.kind === "snapshot")) {
           return { ...omission, requestCompletionMarker: true as const };

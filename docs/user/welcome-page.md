@@ -90,6 +90,11 @@ are read from each enabled Pi provider's session directory, which follows
 `PI_CODING_AGENT_SESSION_DIR` and `PI_CODING_AGENT_DIR` in its environment. A
 Pi conversation imports its active branch, the one Pi reopens.
 
+To refresh the name of an imported Codex conversation, select its project
+again and run the import. For older conversations, use **Settings → Import**
+with **Allow re-import without duplicates** turned off. T3 Code matches by
+conversation ID and keeps the existing history and any title you set in T3 Code.
+
 Conversation import is best effort. T3 Code keeps the first user prompt and the
 newest remaining visible user and assistant messages, with 200 messages total.
 It omits tool activity and attachments. For Codex, it omits generated setup

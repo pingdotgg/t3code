@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -300,26 +301,37 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
-  it.effect("sends nothing anywhere when the PostHog key or host is unset or empty", () =>
-    Effect.gen(function* () {
-      for (const env of [
-        { T3CODE_POSTHOG_KEY: undefined },
-        { T3CODE_POSTHOG_HOST: undefined },
-        { T3CODE_POSTHOG_KEY: "" },
-        { T3CODE_POSTHOG_HOST: " " },
-      ]) {
-        const urls: Array<string> = [];
-        const client = HttpClient.make((request) => {
-          urls.push(request.url);
-          return respondWithStatus(204)(request);
-        });
-        yield* Effect.gen(function* () {
-          yield* recordTwentyEvents;
-          yield* (yield* AnalyticsService.AnalyticsService).flush;
-        }).pipe(Effect.provide(analyticsLayerWith(client, undefined, env)));
-        assert.deepEqual(urls, [], JSON.stringify(env));
-      }
-    }),
+  it.effect(
+    "disables analytics before acquiring delivery services for missing PostHog config",
+    () =>
+      Effect.gen(function* () {
+        for (const env of [
+          { T3CODE_POSTHOG_KEY: undefined },
+          { T3CODE_POSTHOG_HOST: undefined },
+          { T3CODE_POSTHOG_KEY: "" },
+          { T3CODE_POSTHOG_HOST: " " },
+        ]) {
+          const make = AnalyticsService.make.pipe(
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromUnknown({
+                T3CODE_TELEMETRY_ENABLED: true,
+                T3CODE_POSTHOG_KEY: "phc_test_key",
+                T3CODE_POSTHOG_HOST: "http://localhost",
+                ...env,
+              }),
+            ),
+            Effect.scoped,
+          );
+          // Required delivery services are absent so a lookup fails before URL validation.
+          const analytics = yield* Effect.updateContext(make, (_context: Context.Context<never>) =>
+            Context.makeUnsafe<Effect.Services<typeof make>>(new Map()),
+          );
+          yield* analytics.record("test.unconfigured");
+          yield* analytics.recordOwners([{ source: "connect", ownerId: "a".repeat(64) }], "server");
+          yield* analytics.flush;
+        }
+      }),
   );
 
   it.effect("drops a batch the endpoint rejects without sending it again", () =>

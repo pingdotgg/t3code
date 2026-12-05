@@ -2,17 +2,19 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   isListedSettledThread,
+  projectThreadCount,
   settledShelfFrontier,
   sortOlderSettledScopes,
   unloadedOlderSettledCount,
   wantedOlderSettledPages,
   type OlderSettledScope,
+  type ProjectThreadCount,
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { olderSettledThreads, threadFamilies } from "./threads";
+import { olderSettledThreads, projectRecentDelegated, threadFamilies } from "./threads";
 
 const NO_PAGES: ReadonlyMap<EnvironmentId, number> = new Map();
 
@@ -80,6 +82,33 @@ export function useOlderSettledShelf(input: {
   };
 }
 
+export function useProjectRecentDelegatedThreads(
+  scopes: ReadonlyMap<EnvironmentId, ReadonlySet<ProjectId>>,
+) {
+  const keys = JSON.stringify(
+    Array.from(
+      scopes,
+      ([environmentId, projectIds]) =>
+        [environmentId, projectRecentDelegated.scopeKey(environmentId, [...projectIds])] as const,
+    ).sort(([left], [right]) => left.localeCompare(right)),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts recent delegated rows into the thread family registry while the folder view is active
+  useEffect(() => {
+    const releases = (JSON.parse(keys) as ReadonlyArray<readonly [EnvironmentId, string]>).map(
+      ([environmentId, key]) =>
+        threadFamilies.mountRows(
+          appAtomRegistry,
+          environmentId,
+          `recent-delegated:${key}`,
+          projectRecentDelegated.rowsAtom(key),
+        ),
+    );
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [keys]);
+}
+
 /** Reads the next pages while the shelf lists fewer rows than it shows. */
 export function useOlderSettledShelfGrowth(
   shelf: ReturnType<typeof useOlderSettledShelf>,
@@ -98,10 +127,7 @@ export function useOlderSettledShelfGrowth(
   }, [wanted, pages, grow]);
 }
 
-/**
- * Threads of these projects that this client does not hold (older settled threads), for counts
- * shown outside the shelf, such as a removal confirm.
- */
+/** Older settled threads in these projects that the client has not loaded. */
 export function readUnloadedThreadCount(
   members: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly id: ProjectId }>,
   threads: ReadonlyArray<EnvironmentThreadShell>,
@@ -120,5 +146,21 @@ export function readUnloadedThreadCount(
         (member) => member.environmentId === thread.environmentId && member.id === thread.projectId,
       ),
     ),
+  });
+}
+
+/** The thread count a project menu shows and a removal confirm deletes. */
+export function readProjectThreadCount(
+  members: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly id: ProjectId }>,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): ProjectThreadCount {
+  return projectThreadCount({
+    olderSettled: (environmentId) =>
+      appAtomRegistry.get(olderSettledThreads.olderSettledAtom(environmentId)),
+    projects: members.map((member) => ({
+      environmentId: member.environmentId,
+      projectId: member.id,
+    })),
+    threads,
   });
 }

@@ -111,8 +111,9 @@ DNS-safe sanitization as Alchemy physical resource names, so `prod` uses
 domain override.
 
 The stack's `PublishClientConfig` action ([`src/clientConfig.ts`](./src/clientConfig.ts)) writes the
-deployed relay URL and tracing configuration into the repository-root `.env`, so subsequent source
-builds point at the relay that was just deployed without copying values manually. It runs only when
+deployed relay URL and tracing configuration into the repository-root `.env`. Before building
+clients, supply the [matching Clerk build settings](../../docs/operations/connect-setup.md#public-application-configuration).
+The action runs only when
 one of those outputs changed, and `T3CODE_RELAY_CLIENT_CONFIG_ENV` redirects it to another file.
 
 ### Deployment CI
@@ -122,10 +123,8 @@ the upstream Alchemy `prod` stage on every push to `main`. For the T3CodeJP prod
 follow the [fork setup](../../docs/operations/connect-setup.md#t3codejp-production).
 Upstream Stable and Nightly release builds both
 resolve their static public config from the same
-`production` GitHub environment. Labeling a same-repository PR `relay:preview` deploys a `pr-<number>`
-stage, and the cleanup workflow tears it down; see
-[`relay-preview.yml`](../../.github/workflows/relay-preview.yml). Developers can
-deploy personal non-production stages locally with any stage name other than `prod`.
+`production` GitHub environment. Developers can deploy personal non-production stages locally with
+any stage name other than `prod`.
 
 The repository must define these Actions variables shared by relay deployments:
 
@@ -151,11 +150,13 @@ The `production` GitHub environment must define these Actions variables:
 - `RELAY_WARNING_NOTIFIER_ID`, optional, the Axiom notifier for relay warnings
 - `CLERK_PUBLISHABLE_KEY`
 - `CLERK_JWT_AUDIENCE`
-- `CLERK_JWT_TEMPLATE`
 - `APNS_ENVIRONMENT`
 - `APNS_TEAM_ID`
 - `APNS_KEY_ID`
 - `APNS_BUNDLE_ID`
+
+The upstream release workflow also reads `CLERK_JWT_TEMPLATE` from this environment
+as a client build input.
 
 The `production` GitHub environment must define these Actions secrets:
 

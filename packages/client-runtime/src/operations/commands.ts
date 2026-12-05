@@ -15,6 +15,7 @@ import {
   type NodeId,
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
+  type OrchestrationV2ReorderProjectThreadsInput,
   type PlanId,
   type ProjectId,
   type ProjectIconOverride,
@@ -648,6 +649,17 @@ export const reorderActiveThread = Effect.fn("EnvironmentCommands.reorderActiveT
     orderKey: input.orderKey,
   });
 });
+
+export const reorderProjectThreads = Effect.fn("EnvironmentCommands.reorderProjectThreads")(
+  function* (
+    input: Omit<OrchestrationV2ReorderProjectThreadsInput, "commandId"> & CommandMetadata,
+  ) {
+    return yield* request(ORCHESTRATION_V2_WS_METHODS.reorderProjectThreads, {
+      ...input,
+      commandId: yield* allocateCommandId(input),
+    });
+  },
+);
 
 export const unpinThread = Effect.fn("EnvironmentCommands.unpinThread")(function* (
   input: UnpinThreadInput,

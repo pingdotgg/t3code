@@ -813,6 +813,12 @@ function atomJsonForSegment(
       attrs: { path: segment.path, source: segment.source },
     };
   }
+  if (segment.type === "delegated-skill") {
+    return {
+      type: "composer-skill",
+      attrs: { skillName: segment.name, skillLabel: segment.label, source: segment.source },
+    };
+  }
   if (segment.type === "skill") {
     const meta = chips.skill(segment.name);
     if (!meta) return null;
@@ -830,6 +836,12 @@ function atomJsonForSegment(
     return {
       type: "composer-model",
       attrs: { instanceId: segment.instanceId, model: segment.model, source: segment.source },
+    };
+  }
+  if (segment.type === "plugin") {
+    return {
+      type: "composer-plugin",
+      attrs: { name: segment.name, id: segment.id, source: segment.source },
     };
   }
   if (segment.type === "citation") {
@@ -1208,10 +1220,12 @@ function readAtomSource(node: ProseMirrorNode): string {
   switch (node.type.name) {
     case "composer-mention":
     case "composer-model":
+    case "composer-plugin":
     case "composer-citation":
     case "composer-context-reference":
       return typeof attrs.source === "string" ? attrs.source : "";
     case "composer-skill": {
+      if (typeof attrs.source === "string" && attrs.source) return attrs.source;
       const name = typeof attrs.skillName === "string" ? attrs.skillName : "";
       return name ? `$${name}` : "";
     }
@@ -1800,9 +1814,9 @@ export interface SkillChipReplacement {
 }
 
 function isStaleChip(node: ProseMirrorNode, chips: ChipResolver): boolean {
-  const { skillName, instanceId, model } = node.attrs as Record<string, unknown>;
+  const { skillName, instanceId, model, source } = node.attrs as Record<string, unknown>;
   if (node.type.name === "composer-skill") {
-    return typeof skillName === "string" && skillName !== "" && !chips.skill(skillName);
+    return !source && typeof skillName === "string" && skillName !== "" && !chips.skill(skillName);
   }
   if (node.type.name === "composer-model") return !chips.model(String(instanceId), String(model));
   return false;

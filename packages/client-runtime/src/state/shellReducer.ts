@@ -129,9 +129,22 @@ export function mergeShellSnapshotProjects(
   return { ...next, projects: unchanged ? previous.projects : projects };
 }
 
+type OnThreadChanged = (
+  previous: OrchestrationV2ThreadShell,
+  next?: OrchestrationV2ThreadShell,
+) => void;
+
 export function applyShellStreamEvent(
   snapshot: OrchestrationV2ShellSnapshot,
   event: ShellStreamEvent,
+): OrchestrationV2ShellSnapshot {
+  return applyOneShellStreamEvent(snapshot, event);
+}
+
+function applyOneShellStreamEvent(
+  snapshot: OrchestrationV2ShellSnapshot,
+  event: ShellStreamEvent,
+  onThreadChanged?: OnThreadChanged,
 ): OrchestrationV2ShellSnapshot {
   if (event.sequence <= snapshot.snapshotSequence) return snapshot;
 
@@ -157,11 +170,15 @@ export function applyShellStreamEvent(
       };
     case "thread.updated": {
       const existing =
-        event.location === "active"
+        event.location === "active" || onThreadChanged !== undefined
           ? snapshot.threads.find((thread) => thread.id === event.thread.id)
           : undefined;
-      if (existing !== undefined && sameThreadShell(existing, event.thread)) {
-        return { ...snapshot, snapshotSequence: event.sequence };
+      const next = event.location === "active" ? event.thread : undefined;
+      if (existing !== undefined) {
+        if (next !== undefined && sameThreadShell(existing, next)) {
+          return { ...snapshot, snapshotSequence: event.sequence };
+        }
+        onThreadChanged?.(existing, next);
       }
       const withoutThread = (threads: OrchestrationV2ShellSnapshot["threads"]) =>
         threads.filter((thread) => thread.id !== event.thread.id);
@@ -181,7 +198,11 @@ export function applyShellStreamEvent(
     case "thread.removed":
       return {
         ...snapshot,
-        threads: snapshot.threads.filter((thread) => thread.id !== event.threadId),
+        threads: snapshot.threads.filter((thread) => {
+          if (thread.id !== event.threadId) return true;
+          onThreadChanged?.(thread);
+          return false;
+        }),
         archivedThreads: snapshot.archivedThreads.filter((thread) => thread.id !== event.threadId),
         snapshotSequence: event.sequence,
       };
@@ -223,9 +244,10 @@ export type ShellStreamEvent = Extract<
 export function applyShellStreamEvents(
   snapshot: OrchestrationV2ShellSnapshot,
   events: ReadonlyArray<ShellStreamEvent>,
+  onThreadChanged?: OnThreadChanged,
 ): OrchestrationV2ShellSnapshot {
   // Avoid indexing the whole shell for the common single-event delivery.
-  if (events.length === 1) return applyShellStreamEvent(snapshot, events[0]!);
+  if (events.length === 1) return applyOneShellStreamEvent(snapshot, events[0]!, onThreadChanged);
   const projects = batchRows(snapshot.projects);
   const threads = batchRows(snapshot.threads);
   const archivedThreads = batchRows(snapshot.archivedThreads);
@@ -241,21 +263,25 @@ export function applyShellStreamEvents(
         break;
       case "thread.updated": {
         const id = event.thread.id;
-        if (event.location === "active") {
-          const previous = threads.get(id);
-          if (previous !== undefined && sameThreadShell(previous, event.thread)) break;
-          threads.set(event.thread);
-        } else {
-          threads.remove(id);
+        const previous = threads.get(id);
+        const next = event.location === "active" ? event.thread : undefined;
+        if (previous !== undefined) {
+          if (next !== undefined && sameThreadShell(previous, next)) break;
+          onThreadChanged?.(previous, next);
         }
+        if (next === undefined) threads.remove(id);
+        else threads.set(next);
         // Legacy archive deltas remove rows from the shell; the archive is queried separately.
         archivedThreads.remove(id);
         break;
       }
-      case "thread.removed":
+      case "thread.removed": {
+        const previous = onThreadChanged === undefined ? undefined : threads.get(event.threadId);
+        if (previous !== undefined) onThreadChanged?.(previous);
         threads.remove(event.threadId);
         archivedThreads.remove(event.threadId);
         break;
+      }
       default:
         continue;
     }

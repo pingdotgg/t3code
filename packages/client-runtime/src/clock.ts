@@ -66,11 +66,16 @@ export const secondTick: ClockStore<number> = makeTickStore(
   1000,
 );
 
-/** ISO timestamp truncated to the minute (`YYYY-MM-DDTHH:mm`). */
+/** UTC timestamp truncated to the minute, without the offset (`YYYY-MM-DDTHH:mm`). */
 export const minuteTick: ClockStore<string> = makeTickStore(
   () => new Date().toISOString().slice(0, 16),
   60_000,
 );
+
+/** Parse a `minuteTick` snapshot, which would otherwise be read as local time. */
+export function minuteTickToEpochMs(minute: string): number {
+  return Date.parse(`${minute}:00Z`);
+}
 
 // How far each environment's clock runs ahead of this one. Timers read it on
 // every tick, so a reconnect's new reading lands without a re-render.

@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 
 import {
   buildTriageContext,
@@ -18,7 +19,13 @@ it("stays byte-identical to .github/triage/PLAYBOOK.md", () => {
     "../../../../.github/triage/PLAYBOOK.md",
   );
   assert.equal(TRIAGE_PLAYBOOK, NodeFS.readFileSync(canonicalPath, "utf8"));
-  assert.notInclude(TRIAGE_PLAYBOOK, "pingdotgg");
+  const repositories = Array.from(
+    TRIAGE_PLAYBOOK.matchAll(
+      /(?:https:\/\/(?:github\.com|raw\.githubusercontent\.com)\/|\brepos\/)([\w.-]+\/[\w.-]+)/gu,
+    ),
+    ([, repository]) => repository,
+  );
+  assert.deepEqual([...new Set(repositories)], [CLI_RELEASE_REPOSITORY]);
 });
 
 it("launch prompt stays a single argv-safe line naming the prompt file", () => {

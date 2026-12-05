@@ -1,11 +1,16 @@
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Ref from "effect/Ref";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 export interface KeyedLock<Key> {
   readonly withLock: <A, E, R>(key: Key, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  readonly withLocksIfAvailable: <A, E, R>(
+    keys: readonly Key[],
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<Option.Option<A>, E, R>;
   readonly activeKeys: Effect.Effect<ReadonlyArray<Key>>;
 }
 
@@ -52,6 +57,18 @@ export const make = Effect.fn("KeyedLock.make")(function* <Key>(): Effect.fn.Ret
         acquire(key),
         (semaphore) => semaphore.withPermit(effect),
         () => release(key),
+      ),
+    // Other callers may already hold a lock while waiting on another key.
+    withLocksIfAvailable: (keys, effect) =>
+      keys.reduceRight(
+        (locked, key) =>
+          Effect.acquireUseRelease(
+            acquire(key),
+            (semaphore) =>
+              semaphore.withPermitsIfAvailable(1)(locked).pipe(Effect.map(Option.flatten)),
+            () => release(key),
+          ),
+        Effect.asSome(effect),
       ),
     activeKeys: Effect.map(Ref.get(locks), (current) => Array.from(current.keys())),
   } satisfies KeyedLock<Key>;

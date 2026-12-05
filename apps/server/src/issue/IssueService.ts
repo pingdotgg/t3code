@@ -192,6 +192,9 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+  // Registered list scope → current repository name, kept so a lookup that fails between pages
+  // still reads the scope its cursor was issued for.
+  const currentListScopes = new Map<string, string>();
 
   const resolveStandaloneBindings = (
     binding: IssueTrackerProjectBinding | undefined,
@@ -301,6 +304,27 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const reconcileRepositoryScope = Effect.fn("IssueService.reconcileRepositoryScope")(function* (
+    project: SupportedProject,
+    onHost: ReadonlyArray<SupportedProject>,
+    scope: string,
+  ) {
+    const lookup = project.api.getRepositoryIdentity;
+    if (lookup === undefined) return null;
+    const target = yield* lookup({ host: project.host, scope }).pipe(Effect.option);
+    if (Option.isNone(target)) return null;
+    for (const candidate of onHost) {
+      if (candidate.host !== project.host) continue;
+      const identity = yield* lookup({ host: project.host, scope: candidate.scope }).pipe(
+        Effect.option,
+      );
+      if (Option.isSome(identity) && identity.value.id === target.value.id) {
+        return { ...candidate, scope: identity.value.scope };
+      }
+    }
+    return null;
+  });
+
   /**
    * The project whose checkout and credentials serve a reference, and whether the reference is
    * one of the project's own scopes. A reference naming another scope on the same tracker and
@@ -311,22 +335,28 @@ const make = Effect.gen(function* () {
     ref: IssueScopeRef,
   ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> =>
     listProjects({ projectId: ref.projectId }).pipe(
-      Effect.flatMap(({ supported }) => {
-        const host = ref.host?.trim().toLowerCase();
-        const onHost = supported.filter(
-          (candidate) =>
-            candidate.tracker === ref.tracker && (host === undefined || candidate.host === host),
-        );
-        const scope = ref.scope.trim();
-        const own = onHost.find(
-          (candidate) => candidate.scope.toLowerCase() === scope.toLowerCase(),
-        );
-        const served = own ?? onHost[0];
-        if (served === undefined) {
-          return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
-        }
-        return Effect.succeed({ ...served, scope, writable: own !== undefined });
-      }),
+      Effect.flatMap(
+        Effect.fnUntraced(function* ({ supported }) {
+          const host = ref.host?.trim().toLowerCase();
+          const onHost = supported.filter(
+            (candidate) =>
+              candidate.tracker === ref.tracker && (host === undefined || candidate.host === host),
+          );
+          const scope = ref.scope.trim();
+          const own = onHost.find(
+            (candidate) => candidate.scope.toLowerCase() === scope.toLowerCase(),
+          );
+          if (own !== undefined) return { ...own, scope, writable: true };
+          const served = onHost[0];
+          if (served === undefined) {
+            return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+          }
+          const reconciled = yield* reconcileRepositoryScope(served, onHost, scope);
+          return reconciled === null
+            ? { ...served, scope, writable: false }
+            : { ...reconciled, writable: true };
+        }),
+      ),
     );
 
   const requireWritable = (ref: IssueScopeRef, operation: string) =>
@@ -346,15 +376,42 @@ const make = Effect.gen(function* () {
     });
     const host = input.host?.trim().toLowerCase();
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
+    const onHost = supported.filter((project) => host === undefined || project.host === host);
+    const lookupFailures = new Map<string, IssueTrackerError>();
+    // A clone made before its repository was renamed keeps the old name, which search no longer
+    // matches; read the current one, else the last one seen, else the registered one.
+    yield* Effect.forEach(
+      new Map(onHost.map((project) => [listCursorKey(project.host, project.scope), project])),
+      ([key, project]) =>
+        project.api.getRepositoryIdentity === undefined
+          ? Effect.void
+          : project.api.getRepositoryIdentity({ host: project.host, scope: project.scope }).pipe(
+              Effect.result,
+              Effect.map((identity) => {
+                if (identity._tag === "Success") currentListScopes.set(key, identity.success.scope);
+                else lookupFailures.set(project.host, identity.failure);
+              }),
+            ),
+      { concurrency: SCOPE_CONCURRENCY, discard: true },
+    );
+    const currentScope = (project: SupportedProject) =>
+      currentListScopes.get(listCursorKey(project.host, project.scope)) ?? project.scope;
     // Worktrees of one repository are separate projects, and every repository of an Azure
     // DevOps project shares its work items; read each scope once.
     const scopes = new Map<string, SupportedProject>();
-    for (const project of supported) {
-      if (host !== undefined && project.host !== host) continue;
+    for (const registered of onHost) {
+      const project = { ...registered, scope: currentScope(registered) };
       const key = listCursorKey(project.host, project.scope);
       if (!scopes.has(key)) scopes.set(key, project);
     }
     const continuing = input.cursors;
+    // After a restart an unresolved rename cannot be associated with its continuation safely.
+    // Fail the request so clients retain the original cursors for retry.
+    for (const key of Object.keys(continuing ?? {})) {
+      if (scopes.has(key)) continue;
+      const failure = lookupFailures.get(key.slice(0, key.indexOf(" ")));
+      if (failure !== undefined) return yield* toIssueError("list")(failure);
+    }
     const viewers = new Map<string, string>();
     const trackers = new Map<string, IssueTrackerSummary>();
     const entries: IssueListEntry[] = [];
@@ -443,7 +500,8 @@ const make = Effect.gen(function* () {
             recordFailure(project, page.failure);
             // A fork or a multi-team binding reads several scopes; the failure names its own.
             const forked = supported.some(
-              (other) => other.project.id === project.project.id && other.scope !== project.scope,
+              (other) =>
+                other.project.id === project.project.id && currentScope(other) !== project.scope,
             );
             errors.push({
               projectId: project.project.id,
@@ -697,6 +755,23 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** A clone made before its repository was renamed is registered under the old name. */
+  const findRenamedScope = Effect.fn("IssueService.findRenamedScope")(function* (
+    supported: ReadonlyArray<SupportedProject>,
+    scope: string,
+  ) {
+    const tried = new Set<string>();
+    for (const served of supported) {
+      const key = `${served.tracker}\n${served.host}`;
+      if (tried.has(key)) continue;
+      tried.add(key);
+      const onTracker = supported.filter((candidate) => candidate.tracker === served.tracker);
+      const reconciled = yield* reconcileRepositoryScope(served, onTracker, scope);
+      if (reconciled !== null) return reconciled;
+    }
+    return undefined;
+  });
+
   const projectScope: IssueService["Service"]["projectScope"] = Effect.fn(
     "IssueService.projectScope",
   )(function* (projectId, select) {
@@ -710,7 +785,8 @@ const make = Effect.gen(function* () {
       named === undefined
         ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
           supported[0])
-        : supported.find((candidate) => candidate.scope.toLowerCase() === named);
+        : (supported.find((candidate) => candidate.scope.toLowerCase() === named) ??
+          (yield* findRenamedScope(supported, named)));
     if (own === undefined) {
       return yield* new IssueOperationError({
         operation: "scope",

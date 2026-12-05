@@ -81,16 +81,41 @@ describe("uiStateStore pure functions", () => {
     expect(setProjectExpanded(next, keys, false)).toBe(next);
   });
 
-  it("moves grouped project members together", () => {
+  it("moves grouped project members together and preserves unavailable project positions", () => {
     const keyALocal = "env-local:proj-a";
     const keyARemote = "env-remote:proj-a";
     const keyB = "env-local:proj-b";
     const keyC = "env-local:proj-c";
-    const currentOrder = [keyALocal, keyARemote, keyB, keyC];
+    const groupA = {
+      projectKey: "github.com/example/alpha",
+      memberProjects: [
+        { physicalProjectKey: keyALocal, workspaceRoot: "/alpha" },
+        { physicalProjectKey: keyARemote, workspaceRoot: "/remote/alpha" },
+      ],
+    };
+    const groupB = {
+      projectKey: keyB,
+      memberProjects: [{ physicalProjectKey: keyB, workspaceRoot: "/beta" }],
+    };
+    const groupC = {
+      projectKey: keyC,
+      memberProjects: [{ physicalProjectKey: keyC, workspaceRoot: "/charlie" }],
+    };
+    const legacyLocal = legacyProjectCwdPreferenceKey("/alpha");
+    const offlineFirst = "env-offline:/first";
+    const offlineSecond = legacyProjectCwdPreferenceKey("/second");
+    const state = makeUiState({
+      projectOrder: [legacyLocal, offlineFirst, keyARemote, keyB, offlineSecond, keyC],
+    });
+    const next = reorderProjects(state, [groupA, groupB, groupC], groupA.projectKey, keyC);
 
-    const next = reorderProjects(makeUiState(), currentOrder, [keyALocal, keyARemote], [keyC]);
-
-    expect(next.projectOrder).toEqual([keyB, keyC, keyALocal, keyARemote]);
+    expect(next.projectOrder).toEqual([
+      { groupKey: keyB, checkoutKeys: [keyB] },
+      offlineFirst,
+      { groupKey: keyC, checkoutKeys: [keyC] },
+      offlineSecond,
+      { groupKey: groupA.projectKey, checkoutKeys: [keyALocal, keyARemote] },
+    ]);
   });
 });
 
@@ -209,7 +234,7 @@ describe("uiStateStore persistence", () => {
       projectExpandedById: {
         logical: false,
       },
-      projectOrder: ["physical-b", "physical-a"],
+      projectOrder: [{ groupKey: "group", checkoutKeys: ["physical-b", "physical-a"] }],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -232,6 +257,7 @@ describe("uiStateStore persistence", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      projectOrderEntries: state.projectOrder,
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },

@@ -4,7 +4,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   detectComposerTrigger,
+  matchComposerDelegatedSkillMentions,
   parseSideChatCommand,
+  serializeComposerDelegatedSkillMention,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
 
@@ -13,6 +15,37 @@ interface MarkdownNode {
   readonly value?: string;
   readonly children?: ReadonlyArray<MarkdownNode>;
 }
+
+describe("delegated skill mentions", () => {
+  it("recognizes selected links without invoking examples inside code or HTML", () => {
+    const source = serializeComposerDelegatedSkillMention({
+      instanceId: "claude-work",
+      name: "review",
+      displayName: "Review",
+    });
+    const text = [
+      "`" + source + "`",
+      "",
+      "```md",
+      source,
+      "```",
+      "",
+      "<!-- " + source + " -->",
+      "",
+      "Use " + source,
+    ].join("\n");
+    expect([...matchComposerDelegatedSkillMentions(text)]).toEqual([
+      {
+        instanceId: "claude-work",
+        name: "review",
+        label: "Review",
+        source,
+        start: text.lastIndexOf(source),
+        end: text.length,
+      },
+    ]);
+  });
+});
 
 function parsedLinkLabel(markdown: string): string | undefined {
   const textOf = (node: MarkdownNode): string =>

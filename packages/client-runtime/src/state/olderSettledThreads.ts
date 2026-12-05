@@ -5,6 +5,9 @@ import {
   type EnvironmentId,
   type OrchestrationV2OlderSettledCursor,
   type OrchestrationV2OlderSettledThreadsPage,
+  type OrchestrationV2RecentDelegatedParentsInput,
+  type OrchestrationV2RecentDelegatedThreadsInput,
+  type ScopedThreadRef,
   type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
@@ -18,7 +21,11 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { request } from "../rpc/client.ts";
-import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
+import {
+  createEnvironmentQueryAtomFamily,
+  environmentSessionGenerationAtom,
+  selectEnvironmentQueryData,
+} from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { threadFamilyRead } from "./threadFamilies.ts";
 
@@ -187,6 +194,52 @@ export function unloadedOlderSettledCount(input: {
     }
   }
   return Math.max(0, unloaded);
+}
+
+export interface ProjectThreadCount {
+  readonly count: number;
+  /** False while an environment has not reported its older settled counts, so more may exist. */
+  readonly complete: boolean;
+}
+
+/**
+ * The thread count a project menu shows and a removal confirm deletes: listed threads the client
+ * holds plus the older settled ones it does not.
+ */
+export function projectThreadCount(input: {
+  readonly olderSettled: (environmentId: EnvironmentId) => OlderSettled | null;
+  readonly projects: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }>;
+  readonly threads: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly source: OlderSettledRow;
+  }>;
+}): ProjectThreadCount {
+  const threads = input.threads.filter((thread) =>
+    input.projects.some(
+      (project) =>
+        project.environmentId === thread.environmentId &&
+        project.projectId === thread.source.projectId,
+    ),
+  );
+  const environmentIds = [...new Set(input.projects.map((project) => project.environmentId))];
+  return {
+    count:
+      threads.filter((thread) => isListedThreadLineage(thread.source.lineage)).length +
+      unloadedOlderSettledCount({
+        olderSettled: input.olderSettled,
+        scopes: environmentIds.map((environmentId) => ({
+          environmentId,
+          projectIds: input.projects.flatMap((project) =>
+            project.environmentId === environmentId ? [project.projectId] : [],
+          ),
+        })),
+        threads,
+      }),
+    complete: environmentIds.every((environmentId) => input.olderSettled(environmentId) !== null),
+  };
 }
 
 /**
@@ -484,4 +537,89 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     searchAtom: (environmentId: EnvironmentId, search: OrchestrationV2SearchThreadsInput) =>
       searchAtom(JSON.stringify([environmentId, search])),
   };
+}
+
+export function createProjectRecentDelegatedAtoms<R, ER, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+  shellStateAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentShellState, E>>,
+  listedParentAtom: (parent: ScopedThreadRef) => Atom.Atom<boolean>,
+) {
+  interface Session {
+    readonly connection: number;
+    readonly snapshot: number;
+    readonly revision: string;
+  }
+  const readParents = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:orchestration:recent-delegated-parents",
+    staleTimeMs: Number.POSITIVE_INFINITY,
+    idleTtlMs: 0,
+    execute: ({
+      query,
+    }: {
+      readonly query: OrchestrationV2RecentDelegatedParentsInput;
+      readonly session: Session;
+    }) => request(ORCHESTRATION_V2_WS_METHODS.getRecentDelegatedParents, query),
+  });
+  const readThreads = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:orchestration:recent-delegated-threads",
+    staleTimeMs: Number.POSITIVE_INFINITY,
+    idleTtlMs: 0,
+    execute: ({
+      query,
+    }: {
+      readonly query: OrchestrationV2RecentDelegatedThreadsInput;
+      readonly session: Session;
+    }) => request(ORCHESTRATION_V2_WS_METHODS.getRecentDelegatedThreads, query),
+  });
+
+  const resultAtom = Atom.family((key: string) => {
+    const [environmentId, projectIds] = JSON.parse(key) as [
+      EnvironmentId,
+      ReadonlyArray<ProjectId>,
+    ];
+    const shell = shellStateAtom(environmentId);
+    const connection = environmentSessionGenerationAtom(runtime, environmentId);
+    return Atom.make((get): OrchestrationV2ThreadFamily | "ready" | "pending" | "failed" => {
+      const session = get(connection);
+      const state = AsyncResult.getOrElse(get(shell), () => null);
+      const snapshot = state === null ? null : Option.getOrNull(state.snapshot);
+      const cut = snapshot?.olderSettled;
+      if (session === 0 || state?.status !== "live" || snapshot === null || cut === undefined) {
+        return "pending";
+      }
+      const target = {
+        connection: session,
+        snapshot: state.generation,
+        revision: olderSettledCountKey(snapshot.threads, Date.parse(cut.before), state.removedAt),
+      };
+      const query = { projectIds, before: cut.before };
+      const parents = get(readParents({ environmentId, input: { session: target, query } }));
+      if (parents.waiting) return "pending";
+      if (!AsyncResult.isSuccess(parents)) {
+        return AsyncResult.isFailure(parents) ? "failed" : "pending";
+      }
+      const standaloneParents = parents.value.filter((parent) => !get(listedParentAtom(parent)));
+      if (standaloneParents.length === 0) return "ready";
+
+      const rows = get(
+        readThreads({
+          environmentId,
+          input: { session: target, query: { ...query, standaloneParents } },
+        }),
+      );
+      if (rows.waiting) return "pending";
+      if (AsyncResult.isSuccess(rows)) return rows.value;
+      return AsyncResult.isFailure(rows) ? "failed" : "pending";
+    });
+  });
+  const empty: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
+  const rowsAtom = Atom.family((key: string) =>
+    Atom.map(resultAtom(key), (result) => (typeof result === "string" ? empty : [result])),
+  );
+  const scopeKey = (environmentId: EnvironmentId, projectIds: ReadonlyArray<ProjectId>) =>
+    JSON.stringify([environmentId, [...projectIds].sort()]);
+
+  return { resultAtom, rowsAtom, scopeKey };
 }

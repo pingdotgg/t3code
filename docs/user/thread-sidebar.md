@@ -84,8 +84,9 @@ Pinning does not prevent automatic settlement. Settling a thread removes its pin
 
 On web and desktop, drag a thread between sections to change its state. Drag a thread up into
 the pinned section to pin it at the spot you drop it; drag a pinned thread down into the active
-list to unpin it. Dragging a thread onto the **Settled** header settles it, and dragging a settled
-thread into the active list un-settles it. A snoozed thread can be dragged out of the snoozed
+list to unpin it. Drag a thread onto **Settled** to settle it. In project view, the drop target
+appears while you drag. In List, drag a settled thread into the active list to un-settle it.
+A snoozed thread can be dragged out of the snoozed
 shelf, which wakes it, but threads cannot be dragged into the shelf because snoozing needs a wake
 time. Dragging a pinned thread out of the pinned section does not ask for unpin confirmation.
 Pinned and active boundary labels appear only while dragging, without moving the rows. The
@@ -144,30 +145,47 @@ there. A thread returns to the top of the active list when it finishes, fails, o
 answer. The Working section lists the thread you last sent work to first. Pinned threads stay in
 the pinned section.
 
-This is on by default. Turn it off with **Settings → General → Working section** on web and desktop,
-or **Settings → General → Working section** on iOS and Android. Each device keeps its own
-choice.
+On web and desktop this applies to the **List** sidebar layout (see below); turn it off with
+**Settings → General → Working section**. On iOS and Android it is on by default; turn it off with
+**Settings → General → Working section**. Each device keeps its own choice.
 
 While this is on, the active list is ordered by when each thread last came back to you, so you
 cannot drag or move threads within it. Your saved order returns when you turn it off.
 
-### Group threads by project (beta)
+### Group threads by project
 
-Turn on **Settings → Labs → Boring sidebar (group by project)** on web and desktop to put active
-threads in a folder for each project. Pinned projects come first. A project with no active
-threads has no folder unless it is pinned or you pick it in the project filter. An archived
-project's folder comes last and shows only while it has active threads. Click a folder to open or
-close it. A closed folder shows how many threads it holds, and a dot when one of them
-needs you. Use the pen button on a folder, or right-click it, to start a thread in that project.
-Pinned threads stay above the folders, and Snoozed and Settled stay below them. In this mode you
-can drag a thread onto the composer to mention it, but not within the sidebar, and the Working
-section is off. Each device keeps its own choice.
+On web and desktop, open a project's sidebar folder to find active and recently settled
+conversations. Choose **All conversations** in the folder to open older work from that project.
+Pinned projects come first. A project that is still open has a folder even if it has no threads.
+Click a folder to open or close it. A closed folder shows its recent thread count and a dot when
+a thread needs you. Use the pen button on a folder to start a thread in that project.
+
+Right-click a folder, or use its **…** button, to see each checkout's thread count, environment,
+and path, and to start a thread, copy a path, pin the project, or open its settings. **Remove
+from T3 Code…** removes one checkout's entry and its threads after you confirm; the folder and
+files on disk are kept. When a project is on more than one environment, the menu names each one.
+
+To add a project to a workspace, drag its folder heading onto the workspace in the sidebar.
+If the folder groups several checkouts, choose which checkout to add. To add a checkout on another machine,
+[link that machine from the environment that owns the workspace](remote-access.md#link-another-environment) first.
+
+Drag an active thread within its folder to reorder it. With the keyboard, focus the
+thread and press **Shift+F10** or the **Menu** key, then choose **Move up** or
+**Move down**. The order is saved for the threads you rearrange. You can also drag
+a thread onto the composer to mention it.
+
+Pinned threads stay above the folders, and Snoozed stays below them.
+For one list with the Working section, choose **Settings → General → Sidebar layout → List**.
+In List, filter by project to open **All conversations** for that project. Projects without
+threads also appear under **Uncategorized Repositories**, with the same project menu. Each
+device keeps its own layout choice.
 
 ## Settle finished work
 
 Choose **Settle thread** from its menu to move finished work out of the active list
 without deleting the conversation. **Un-settle thread** restores it to active work
 and prevents automatic settlement until new activity resumes the usual rules.
+On web and desktop, you can keep reading the open conversation after settling it.
 Manually settling an idle thread dismisses unanswered async questions without
 sending an answer or restarting the agent. Settling also closes the thread's
 terminals that wait at an idle prompt, and keeps their output. A terminal that

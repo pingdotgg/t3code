@@ -245,9 +245,9 @@ export const make = Effect.gen(function* () {
       const alreadyImported =
         persister !== undefined &&
         group.threads.length > 0 &&
-        (yield* Effect.forEach(group.threads, persister.findImportedThreadId)).every(
-          (threadId) => threadId !== null,
-        );
+        (yield* Effect.forEach(group.threads, (thread) =>
+          persister.findImportedThreadIds(thread),
+        )).every((threadIds) => threadIds.length > 0);
       const displayTitle = fileDisplayName(group.workspacePath).trim();
 
       candidates.push({
@@ -328,15 +328,30 @@ export const make = Effect.gen(function* () {
       const idKey = threadIdentityKey(thread);
       const fingerprint = threadContentFingerprint(thread);
 
-      const isBatchDuplicate = batchSeenKeys.has(idKey) || batchSeenFingerprints.has(fingerprint);
+      const isRepeatedSession = batchSeenKeys.has(idKey);
+      const isBatchDuplicate = isRepeatedSession || batchSeenFingerprints.has(fingerprint);
       batchSeenKeys.add(idKey);
       batchSeenFingerprints.add(fingerprint);
-      const isPreviouslyImported =
-        !isBatchDuplicate &&
-        !forceReimport &&
-        (yield* persister.findImportedThreadId(thread)) !== null;
+      const codexSavedName = thread.codexSavedName;
+      const shouldLookupExisting =
+        !isRepeatedSession && (!isBatchDuplicate || codexSavedName !== undefined);
+      const importedThreadIds =
+        shouldLookupExisting && !forceReimport
+          ? yield* persister.findImportedThreadIds(thread, {
+              includeCodexCopies: codexSavedName !== undefined,
+            })
+          : [];
+      if (thread.source === "codex" && codexSavedName !== undefined) {
+        for (const threadId of importedThreadIds) {
+          yield* persister.refreshCodexTitle({
+            projectId: target.projectId,
+            threadId,
+            title: codexSavedName,
+          });
+        }
+      }
 
-      if (isBatchDuplicate || isPreviouslyImported) {
+      if (isBatchDuplicate || importedThreadIds.length > 0) {
         duplicateCount += 1;
         skippedCount += 1;
         diagnostics.push({

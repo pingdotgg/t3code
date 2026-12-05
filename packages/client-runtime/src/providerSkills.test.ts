@@ -16,6 +16,7 @@ import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
+  searchComposerPlugins,
 } from "./providerSkills.ts";
 
 const provider = {
@@ -86,6 +87,21 @@ describe("getProviderSkillsForSlashMenu", () => {
 });
 
 describe("workspace provider snapshots", () => {
+  it("finds each matching plugin only in the selected Codex workspace", () => {
+    const snapshot = provider.workspaceSnapshots[0]!;
+    const drive = { id: "drive@team", name: "drive", displayName: "Drive", marketplace: "Team" };
+    const otherDrive = { ...drive, id: "drive@personal", marketplace: "Personal" };
+    const withPlugins = {
+      ...provider,
+      workspaceSnapshots: [{ ...snapshot, plugins: [drive, otherDrive] }],
+    };
+    expect(searchComposerPlugins(withPlugins, snapshot.cwd, "dri")).toEqual([otherDrive, drive]);
+    expect(searchComposerPlugins(withPlugins, "/workspace/elsewhere", "drive")).toEqual([]);
+    expect(
+      searchComposerPlugins({ ...withPlugins, enabled: false }, snapshot.cwd, "drive"),
+    ).toEqual([]);
+  });
+
   it("uses the cwd snapshot after a provider session has populated it", () => {
     expect(resolveProviderSkillsForCwd(provider, "/workspace/project-a")).toEqual([
       { name: "project", path: "/workspace/project-a/SKILL.md", enabled: true },

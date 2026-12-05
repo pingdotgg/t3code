@@ -1,9 +1,11 @@
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import {
   AuthProvidersManageScope,
   type ChatAttachment,
   type OrchestrationV2Command,
+  type OrchestrationV2ServerCommand,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -60,6 +62,28 @@ const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")
   );
   yield* AttachmentClaims.releaseClaimedAttachments(
     claimedPaths.filter((path) => !retained.has(path)),
+  );
+});
+
+const dispatchWithClaims = Effect.fn("ThreadMessageIntake.dispatchWithClaims")(function* (
+  command: OrchestrationV2ServerCommand,
+  claimed: AttachmentClaims.ClaimedAttachments,
+) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  return yield* threads.dispatch(command).pipe(
+    Effect.tap((result) =>
+      releaseUnusedClaims(
+        claimed.claimedPaths,
+        result.storedEvents.flatMap(({ event }) =>
+          event.type === "message.updated" ? event.payload.attachments : [],
+        ),
+      ),
+    ),
+    Effect.tapError((error) =>
+      dispatchWasNotAccepted(error)
+        ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
+        : Effect.void,
+    ),
   );
 });
 
@@ -229,8 +253,8 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     threadId: command.threadId,
     attachments: command.attachments ?? [],
   });
-  return yield* threads
-    .dispatch({
+  return yield* dispatchWithClaims(
+    {
       ...command,
       attachments: claimed.attachments,
       ...(command.context
@@ -242,23 +266,26 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
             ),
           }
         : {}),
-    })
-    .pipe(
-      Effect.tap((result) =>
-        releaseUnusedClaims(
-          claimed.claimedPaths,
-          result.storedEvents.flatMap(({ event }) =>
-            event.type === "message.updated" ? event.payload.attachments : [],
-          ),
-        ),
-      ),
-      Effect.tapError((error) =>
-        dispatchWasNotAccepted(error)
-          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-          : Effect.void,
-      ),
-    );
+    },
+    claimed,
+  );
 });
+
+export const dispatchDelegatedTask = Effect.fn("ThreadMessageIntake.dispatchDelegatedTask")(
+  function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }>,
+    attachments: ReadonlyArray<ChatAttachment>,
+  ) {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    if (attachments.length === 0) return yield* threads.dispatch(command);
+    return yield* Effect.gen(function* () {
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadId = idAllocator.derive.delegatedTaskThread(command);
+      const claimed = yield* AttachmentClaims.copyStoredAttachments({ threadId, attachments });
+      return yield* dispatchWithClaims({ ...command, attachments: claimed.attachments }, claimed);
+    }).pipe(Effect.uninterruptible);
+  },
+);
 
 export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
   input: ThreadManagement.ThreadManagementSendInput,

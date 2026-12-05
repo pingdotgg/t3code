@@ -25,8 +25,13 @@ it("uses the fork router in native associations and the link settings sent to Ja
   vi.stubEnv("T3CODE_WEB_ROUTER_URL", "https://fork.example.test");
   vi.stubEnv("T3CODE_WEB_LATEST_DOMAIN", "stable.fork.example.test");
   vi.stubEnv("T3CODE_WEB_NIGHTLY_DOMAIN", "nightly.fork.example.test");
+  vi.stubEnv("T3CODE_MOBILE_CLERK_DOMAIN", "accounts.fork.example.test");
   const config = await loadConfig("production");
-  expect(config.ios?.associatedDomains).toContain("applinks:fork.example.test");
+  expect(config.ios?.associatedDomains).toEqual([
+    "applinks:accounts.fork.example.test",
+    "webcredentials:accounts.fork.example.test",
+    "applinks:fork.example.test",
+  ]);
   expect(config.android?.intentFilters?.[0]?.data).toEqual([
     { scheme: "https", host: "fork.example.test", pathPrefix: "/threads/" },
   ]);

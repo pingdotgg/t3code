@@ -56,7 +56,16 @@ describe("provider status deltas", () => {
     const previous = [codex];
     const next = [
       claude,
-      { ...codex, checkedAt: "2026-04-10T00:05:00.000Z", skills: [], message: "Checked" },
+      {
+        ...codex,
+        checkedAt: "2026-04-10T00:05:00.000Z",
+        skills: [],
+        message: "Checked",
+        accountUsageReference: {
+          status: "available" as const,
+          windows: [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent: 40 }],
+        },
+      },
     ];
 
     const deltas = serverProviderDeltas(previous, next);
@@ -74,6 +83,12 @@ describe("provider status deltas", () => {
     expect(applyServerProviderDeltas(previous, received)).toEqual(next);
     // Without the provider the delta builds on, its lists are unknown.
     expect(applyServerProviderDeltas([], received)).toEqual([claude]);
+
+    const removedWire = Schema.encodeSync(codec)({
+      providers: serverProviderDeltas(next, previous),
+    });
+    const removed = Schema.decodeSync(codec)(removedWire).providers;
+    expect(applyServerProviderDeltas(next, removed)).toEqual(previous);
   });
 });
 

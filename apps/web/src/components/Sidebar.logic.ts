@@ -1,7 +1,14 @@
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import {
+  isShownUnderParent,
+  type OlderSettledShelfEnvironment,
+} from "@t3tools/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
@@ -21,6 +28,7 @@ import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/sh
 import {
   type ContextMenuItem,
   type EnvironmentId,
+  type ProjectId,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
   type ThreadId,
@@ -35,6 +43,7 @@ import {
 import {
   getThreadSortTimestamp,
   planPinnedReorder,
+  planSingleActiveReorder,
   sortThreads,
   toSortableTimestamp,
   type ThreadSortInput,
@@ -56,19 +65,16 @@ import { shortcutModifierStore } from "../shortcutModifierState";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 
-export function shouldNavigateAfterThreadPark(input: {
+export function shouldNavigateAfterThreadSnooze(input: {
   readonly threadKey: string;
   readonly currentThreadKey: string | null;
-  readonly action: "settle" | "snooze";
   readonly now: string;
-  readonly thread: (ThreadSnoozeShell & Pick<SidebarThreadSummary, "settledOverride">) | null;
+  readonly thread: ThreadSnoozeShell | null;
 }): boolean {
   return (
     input.threadKey === input.currentThreadKey &&
     input.thread !== null &&
-    (input.action === "settle"
-      ? input.thread.settledOverride === "settled"
-      : effectiveSnoozed(input.thread, { now: input.now }))
+    effectiveSnoozed(input.thread, { now: input.now })
   );
 }
 
@@ -387,6 +393,7 @@ export function planSidebarThreadDrop(input: {
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
   readonly activeReorderableKeys?: ReadonlySet<string>;
   readonly activeTimeOrdered?: boolean;
+  readonly projectReorder?: "atomic" | "single";
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -462,7 +469,22 @@ export function planSidebarThreadDrop(input: {
       ) {
         return { kind: "none" };
       }
-      const assignments = arrange(order, activeKeysById, activeReorderableKeys);
+      const single =
+        input.projectReorder === undefined
+          ? null
+          : planSingleActiveReorder({
+              currentIds: activeOrder,
+              orderedIds: order,
+              keysById: activeKeysById,
+              movedId: activeKey,
+              writable: activeReorderableKeys,
+            });
+      const assignments =
+        single !== null
+          ? [single]
+          : input.projectReorder === "single"
+            ? null
+            : arrange(order, activeKeysById, activeReorderableKeys);
       if (assignments === null) return { kind: "none" };
       return {
         kind: "move-active",
@@ -1104,6 +1126,35 @@ export function groupSidebarThreadsByProject<
     folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
   }
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
+}
+
+export function projectRecentHistoryScopes(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly delegatedUnderParent: ReadonlySet<string>;
+  readonly scopedProjectKeys: ReadonlySet<string> | null;
+  readonly environments: ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>;
+  readonly supportsRefill: (environmentId: EnvironmentId) => boolean;
+  readonly now: string;
+}): ReadonlyMap<EnvironmentId, ReadonlySet<ProjectId>> {
+  const scopes = new Map<EnvironmentId, Set<ProjectId>>();
+  if (input.delegatedUnderParent.size === 0) return scopes;
+  for (const thread of input.threads) {
+    const { environmentId, projectId } = thread;
+    if (
+      !input.supportsRefill(environmentId) ||
+      thread.settledOverride !== "settled" ||
+      !input.delegatedUnderParent.has(threadKey(scopeThreadRef(environmentId, thread.id))) ||
+      effectiveSnoozed(thread, { now: input.now }) ||
+      (input.scopedProjectKeys !== null &&
+        !input.scopedProjectKeys.has(`${environmentId}:${projectId}`)) ||
+      (input.environments.get(environmentId)?.older?.counts.get(projectId) ?? 0) === 0
+    )
+      continue;
+    const projects = scopes.get(environmentId) ?? new Set<ProjectId>();
+    projects.add(projectId);
+    scopes.set(environmentId, projects);
+  }
+  return scopes;
 }
 
 export type SidebarV2TopStatusKind =

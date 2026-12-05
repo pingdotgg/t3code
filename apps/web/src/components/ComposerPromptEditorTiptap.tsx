@@ -131,7 +131,9 @@ import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineTex
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { getTimelinePageScrollKey } from "./chat/pageScrollController";
+import { BlocksIcon } from "lucide-react";
 import { ContextChip } from "./ContextChip";
+import { ContextChipShell } from "./contextChipParts";
 import {
   ComposerContextActionsContext,
   ComposerContextReferenceChip,
@@ -345,6 +347,7 @@ const ComposerSkillExtension = Node.create({
       skillName: { default: "" },
       skillLabel: { default: "" },
       skillDescription: { default: null },
+      source: { default: null },
     };
   },
   parseHTML() {
@@ -397,6 +400,39 @@ const ComposerModelExtension = Node.create({
   },
 });
 
+function ComposerPluginNodeView({ node }: NodeViewProps) {
+  return (
+    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+      <ContextChipShell
+        kind="mention"
+        icon={<BlocksIcon aria-hidden="true" />}
+        label={String(node.attrs.name)}
+        title={String(node.attrs.id)}
+      />
+    </NodeViewWrapper>
+  );
+}
+
+const ComposerPluginExtension = Node.create({
+  name: "composer-plugin",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return { name: { default: "" }, id: { default: "" }, source: { default: "" } };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-composer-plugin]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", { "data-composer-plugin": "", ...HTMLAttributes }];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(ComposerPluginNodeView);
+  },
+});
+
 /** Chip presentation for `$name`, or null when the provider does not offer it to users. */
 function composerSkillMeta(
   skills: ReadonlyArray<ServerProviderSkill>,
@@ -418,9 +454,11 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
   const skills = use(RichComposerSkillsContext);
   const skillName = (node.attrs.skillName as string) ?? "";
   const skillDescription = (node.attrs.skillDescription as string | null) ?? null;
-  const skill = skills.find(
-    (candidate) => candidate.name === skillName && isProviderSkillUserInvocable(candidate),
-  );
+  const skill = node.attrs.source
+    ? undefined
+    : skills.find(
+        (candidate) => candidate.name === skillName && isProviderSkillUserInvocable(candidate),
+      );
   // The node outlives a provider switch, so its stored label can be another provider's.
   const skillLabel = skill
     ? formatProviderSkillDisplayName(skill)
@@ -886,6 +924,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerMentionExtension,
     ComposerSkillExtension,
     ComposerModelExtension,
+    ComposerPluginExtension,
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
@@ -1490,6 +1529,8 @@ function ComposerPromptEditorTiptapInner(
           const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
           const isChip = (token: (typeof tokens)[number] | undefined) =>
             token?.type === "mention" ||
+            token?.type === "plugin" ||
+            token?.type === "delegated-skill" ||
             (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
             (token?.type === "model" && isKnownModel(token.instanceId, token.model));
           const lastToken = tokens.at(-1);

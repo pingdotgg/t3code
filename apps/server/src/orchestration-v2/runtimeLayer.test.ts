@@ -3,6 +3,7 @@ import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -108,8 +109,10 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
-const layerPlatformTest = Layer.merge(
-  Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+const layerPlatformTest = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  Layer.mock(ProviderRegistry.ProviderRegistry)({}),
   Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
     resolveLink: () => Effect.die("unused title link"),
   }),
@@ -361,7 +364,7 @@ const layerTest = Layer.mergeAll(
 ).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provide(ServerSettings.layerTest()),
@@ -3252,6 +3255,101 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.equal(transfer.sourcePoint.providerThreadRef?.nativeId, "native-waiting-merge-source");
       assert.equal(transfer.basePoint?.runId, baseRunId);
       assert.isNull(transfer.error);
+    }),
+  );
+});
+
+it.layer(layerTest)("Project thread reorder", (it) => {
+  it.effect("rolls back a partial save and rejects stale keys and foreign rows", () =>
+    Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const projection = yield* ProjectionStore.ProjectionStoreV2;
+      const locks = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project-thread-reorder");
+      const a = ThreadId.make("reorder-project-a");
+      const b = ThreadId.make("reorder-project-b");
+      const anchor = ThreadId.make("reorder-project-anchor");
+      const other = ThreadId.make("reorder-other-project");
+      for (const [threadId, project] of [
+        [a, projectId],
+        [b, projectId],
+        [anchor, projectId],
+        [other, ProjectId.make("other-reorder-project")],
+      ] as const) {
+        yield* engine.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create-${threadId}`),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: project,
+          title: threadId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+      }
+      const legacyWrite = (threadId: ThreadId, orderKey: string) =>
+        engine.dispatch({
+          type: "thread.active.reorder",
+          commandId: CommandId.make(`legacy-${threadId}`),
+          threadId,
+          orderKey,
+        });
+      // Older clients may have written keys outside the fractional-key alphabet.
+      yield* legacyWrite(a, "a0");
+      const readKeys = () =>
+        Effect.forEach([a, b, anchor, other], (id) =>
+          projection.getThread(id).pipe(Effect.map((thread) => thread.activeOrderKey ?? null)),
+        );
+      const command = {
+        projectId,
+        threadId: a,
+        rows: [
+          { threadId: a, expectedOrderKey: "a0", orderKey: "g" },
+          { threadId: b, expectedOrderKey: null, orderKey: "t" },
+          { threadId: anchor, expectedOrderKey: null },
+        ],
+      } as const;
+      const batch = (
+        id: string,
+        rows: Parameters<typeof engine.reorderProjectThreads>[0]["rows"] = command.rows,
+      ) => engine.reorderProjectThreads({ ...command, commandId: CommandId.make(id), rows });
+
+      yield* sql`
+        CREATE TRIGGER abort_reorder_second_row
+        BEFORE UPDATE OF payload_json ON orchestration_v2_projection_threads
+        WHEN NEW.thread_id = 'reorder-project-b'
+          AND json_extract(NEW.payload_json, '$.activeOrderKey') = 't'
+        BEGIN SELECT RAISE(ABORT, 'injected reorder failure'); END
+      `;
+      yield* batch("rollback-reorder").pipe(Effect.flip);
+      assert.deepEqual(yield* readKeys(), ["a0", null, null, null]);
+      yield* sql`DROP TRIGGER abort_reorder_second_row`;
+
+      yield* locks.withLock(b, batch("busy-reorder").pipe(Effect.flip));
+      assert.deepEqual(yield* readKeys(), ["a0", null, null, null]);
+
+      // An unchanged anchor is part of the plan and can invalidate the whole write.
+      yield* legacyWrite(anchor, "m");
+      yield* batch("stale-reorder").pipe(Effect.flip);
+      yield* batch("wrong-project-reorder", [
+        command.rows[0],
+        { threadId: other, expectedOrderKey: null, orderKey: "t" },
+      ]).pipe(Effect.flip);
+      assert.deepEqual(yield* readKeys(), ["a0", null, "m", null]);
+
+      const updated = [
+        command.rows[0],
+        command.rows[1],
+        { threadId: anchor, expectedOrderKey: "m" },
+      ] as const;
+      const saved = yield* batch("retry-reorder", updated);
+      assert.deepEqual(yield* readKeys(), ["g", "t", "m", null]);
+      assert.deepEqual(yield* batch("retry-reorder", updated), saved);
     }),
   );
 });

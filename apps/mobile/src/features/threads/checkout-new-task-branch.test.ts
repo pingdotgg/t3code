@@ -25,6 +25,7 @@ beforeEach(async () => {
   await exec("git", ["init", "-b", "main", cwd]);
   await git("config", "user.name", "Branch test");
   await git("config", "user.email", "branch-test@example.com");
+  await NodeFSP.writeFile(NodePath.join(cwd, ".gitattributes"), "/file.txt text eol=lf\n");
   await NodeFSP.writeFile(NodePath.join(cwd, "file.txt"), "main\n");
   await git("add", ".");
   await git("commit", "-m", "main");
@@ -77,14 +78,15 @@ const readRefs: CheckoutInput["readRefs"] = (request) =>
           current: head.trim() === `refs/heads/${name}`,
           isDefault: name === "main",
           isRemote: false,
-          worktreePath: path || null,
+          worktreePath: path ? NodePath.normalize(path) : null,
           ...(upstreamRef ? { upstreamRef } : {}),
         };
       })
       .filter((ref) => ref.name.includes(input.query ?? ""));
     const cursor = input.cursor ?? 0;
     return {
-      isAtRepositoryRoot: (await NodeFSP.realpath(input.cwd)) === rootPath.trim(),
+      isAtRepositoryRoot:
+        NodePath.relative(rootPath.trimEnd(), await NodeFSP.realpath(input.cwd)) === "",
       refs: refs.slice(cursor, cursor + REF_PAGE_SIZE),
       isRepo: true,
       hasPrimaryRemote: false,
@@ -240,6 +242,7 @@ describe("new-task branch checkout", () => {
 
   it("resolves historical branch metadata to its worktree beyond a long query's first page", async () => {
     const name = `feature/${"a".repeat(120)}/${"b".repeat(150)}`;
+    await git("config", "core.longpaths", "true");
     await git("branch", "-m", branch.name, name);
     await git("branch", `a-${name}`);
     await git("branch", `b-${name}`);

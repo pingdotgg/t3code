@@ -18,10 +18,12 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { newDraftId, newThreadId } from "../lib/utils";
-import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
+import {
+  buildSidebarProjectSnapshots,
+  orderSidebarProjectCheckouts,
+} from "../sidebarProjectGrouping";
 import {
   deriveLogicalProjectKeyFromSettings,
-  getProjectOrderKey,
   resolveGroupDefaultProject,
   selectProjectGroupingSettings,
   type ProjectGroupingSettings,
@@ -48,7 +50,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
 import { resolveThreadRouteTarget } from "../threadRoutes";
-import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
+import { type ProjectOrderEntry, useUiStateStore } from "../uiStateStore";
 import { getClientSettings, useClientSettings } from "./useSettings";
 import { getLocalStorageItem, useLocalStorage } from "./useLocalStorage";
 import * as Schema from "effect/Schema";
@@ -468,7 +470,7 @@ export function createNewThreadHandler(router: AnyRouter) {
 
 export function resolveDefaultProjectRef(
   projects: ReadonlyArray<EnvironmentProject>,
-  projectOrder: readonly string[],
+  projectOrder: readonly ProjectOrderEntry[],
   lastUsedProjectKey: string | null,
   fallbackReady = true,
   groupingSettings?: ProjectGroupingSettings,
@@ -481,15 +483,16 @@ export function resolveDefaultProjectRef(
   if (lastUsed) return scopeProjectRef(lastUsed.environmentId, lastUsed.id);
   if (!fallbackReady) return null;
   const liveProjects = projects.filter((project) => project.archivedAt == null);
-  const [firstProject] = orderItemsByPreferredIds({
-    items: liveProjects,
-    preferredIds: projectOrder,
-    getId: getProjectOrderKey,
-    getPreferenceIds: (project) => [
-      getProjectOrderKey(project),
-      legacyProjectCwdPreferenceKey(project.workspaceRoot),
-    ],
-  });
+  const firstProject =
+    groupingSettings && projectOrder.some((entry) => typeof entry !== "string")
+      ? buildSidebarProjectSnapshots({
+          projects: liveProjects,
+          settings: groupingSettings,
+          projectOrder,
+          primaryEnvironmentId: null,
+          resolveEnvironmentLabel: () => null,
+        })[0]?.memberProjects[0]
+      : orderSidebarProjectCheckouts(liveProjects, projectOrder)[0];
   if (!firstProject) return null;
   const defaultProject = groupingSettings
     ? resolveGroupDefaultProject(firstProject, liveProjects, groupingSettings)

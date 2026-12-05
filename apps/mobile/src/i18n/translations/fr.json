@@ -1258,6 +1258,10 @@
   "bb34eaf6ddc55a72": "Ce compte n’a pas de limites d’abonnement.",
   "42a2622893a6bced": "Impossible de lire les limites.",
   "4897e228d3185c96": "Aucune limite signalée.",
+  "1a601a10fbd55d93": "Connectez-vous à Codex avec ChatGPT pour consulter les limites du compte.",
+  "ca434c7ffdb693d2": "Impossible de vérifier le point de terminaison ChatGPT pour consulter les limites du compte.",
+  "2c95a559f2b35e51": "Aucune limite d’utilisation n’est disponible pour ce point de terminaison personnalisé.",
+  "2d10e245575079e7": "Limites du compte ChatGPT (à titre indicatif)",
   "e27d2cb964df5dd5": "{source} : aucun compte signalé.",
   "1b503134018285f4": "{days} j {hours} h",
   "164c674cf062933a": "{label} · {count} restants · expire dans {expires}",
@@ -5528,5 +5532,7 @@
   "f691cb8ce43d69b8": "Temps de travail",
   "da143293b2d69fad": "Temps des agents",
   "5b2b9f7296cddea8": "Blocs",
-  "980ced59ef134a1a": "Aucun travail d’agent ce jour-là."
+  "980ced59ef134a1a": "Aucun travail d’agent ce jour-là.",
+  "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}",
+  "8e96e844c031d3e0": "Plugin"
 }

@@ -30,6 +30,7 @@ import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as ImportedCodexThreadTitle from "../ImportedCodexThreadTitle.ts";
 import * as ProjectService from "../ProjectService.ts";
 import type { ScannedUnifiedThread } from "./ExtendedAgentSessionScanner.ts";
 
@@ -50,10 +51,15 @@ export class UnifiedImportThreadPersister extends Context.Service<
       readonly projectId?: ProjectId | undefined;
       readonly workspaceRoot: string;
     }) => Effect.Effect<UnifiedImportTarget, UnifiedAgentSessionError>;
-    /** The live thread already holding this session, from this importer or the recent-session one. */
-    readonly findImportedThreadId: (
+    readonly findImportedThreadIds: (
       thread: ScannedUnifiedThread,
-    ) => Effect.Effect<ThreadId | null, UnifiedAgentSessionError>;
+      options?: { readonly includeCodexCopies: boolean },
+    ) => Effect.Effect<ReadonlyArray<ThreadId>, UnifiedAgentSessionError>;
+    readonly refreshCodexTitle: (input: {
+      readonly projectId: ProjectId;
+      readonly threadId: ThreadId;
+      readonly title: string;
+    }) => Effect.Effect<void, UnifiedAgentSessionError>;
     readonly persistThread: (input: {
       readonly target: UnifiedImportTarget;
       readonly thread: ScannedUnifiedThread;
@@ -171,6 +177,7 @@ const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const projects = yield* ProjectService.ProjectService;
   const settingsService = yield* ServerSettings.ServerSettingsService;
+  const refreshImportedTitle = yield* ImportedCodexThreadTitle.make;
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
 
   const findThread = (threadId: ThreadId) =>
@@ -222,19 +229,39 @@ const make = Effect.gen(function* () {
     return { projectId: project.id, runtimeMode };
   });
 
-  const findImportedThreadId: UnifiedImportThreadPersister["Service"]["findImportedThreadId"] =
-    Effect.fn("UnifiedImportThreadPersister.findImportedThreadId")(function* (thread) {
-      const candidates = [unifiedImportThreadId(thread)];
+  const findImportedThreadIds: UnifiedImportThreadPersister["Service"]["findImportedThreadIds"] =
+    Effect.fn("UnifiedImportThreadPersister.findImportedThreadIds")(function* (thread, options) {
+      const includeCodexCopies = thread.source === "codex" && options?.includeCodexCopies === true;
+      const found: ThreadId[] = [];
+      for (let attempt = 1; ; attempt += 1) {
+        const existing = yield* findThread(unifiedImportThreadId(thread, attempt));
+        if (existing === null) break;
+        if (existing.deletedAt == null) {
+          found.push(existing.id);
+          if (!includeCodexCopies) return found;
+        }
+        if (thread.source !== "codex") break;
+      }
+
       // The recent-session importer names threads after the default provider instance.
       if (thread.source === "claudeAgent" || thread.source === "codex" || thread.source === "pi") {
-        candidates.push(ThreadId.make(`import:${thread.source}:${thread.sessionId}`));
+        const existing = yield* findThread(
+          ThreadId.make(`import:${thread.source}:${thread.sessionId}`),
+        );
+        if (existing !== null && existing.deletedAt == null) found.push(existing.id);
       }
-      for (const threadId of candidates) {
-        const existing = yield* findThread(threadId);
-        if (existing !== null && existing.deletedAt == null) return threadId;
-      }
-      return null;
+      return found;
     });
+
+  const refreshCodexTitle: UnifiedImportThreadPersister["Service"]["refreshCodexTitle"] = Effect.fn(
+    "UnifiedImportThreadPersister.refreshCodexTitle",
+  )((input) =>
+    refreshImportedTitle(input).pipe(
+      Effect.mapError(
+        importFailed(`Could not update the imported Codex thread ${input.threadId}.`),
+      ),
+    ),
+  );
 
   const persistThread: UnifiedImportThreadPersister["Service"]["persistThread"] = Effect.fn(
     "UnifiedImportThreadPersister.persistThread",
@@ -300,7 +327,12 @@ const make = Effect.gen(function* () {
     return threadId;
   });
 
-  return UnifiedImportThreadPersister.of({ resolveTarget, findImportedThreadId, persistThread });
+  return UnifiedImportThreadPersister.of({
+    resolveTarget,
+    findImportedThreadIds,
+    refreshCodexTitle,
+    persistThread,
+  });
 });
 
 export const layer = Layer.effect(UnifiedImportThreadPersister, make);

@@ -280,6 +280,13 @@ query IssueLinkMetadata($owner: String!, $name: String!, $number: Int!) {
   }
 }
 
+query IssueRepositoryIdentity($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name, followRenames: true) {
+    id
+    nameWithOwner
+  }
+}
+
 query IssueNodeId($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {

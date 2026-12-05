@@ -15,6 +15,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
+const EMPTY_SKILL_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts";
@@ -29,11 +30,18 @@ import {
   setComposerDraftContext,
   useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
+import {
+  formatProviderSkillDisplayName,
+  isDelegatableProviderSkill,
+  supportsProviderSkillDelegation,
+} from "@t3tools/shared/inlineSkills";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   detectComposerTrigger,
   replaceTextRange,
+  serializeComposerDelegatedSkillMention,
   serializeComposerFileLink,
+  serializeComposerPluginMention,
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
 import {
@@ -48,6 +56,7 @@ import {
   isProviderSkillUserInvocable,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
+  searchComposerPlugins,
 } from "@t3tools/client-runtime/providerSkills";
 import {
   formatComposerModelMention,
@@ -236,8 +245,17 @@ export function resolveComposerCommandSelection(input: {
   let replacement = "";
   if (item.type === "path") {
     replacement = `${serializeComposerFileLink(item.path)} `;
+  } else if (item.type === "plugin") {
+    replacement = serializeComposerPluginMention(item.plugin) + " ";
   } else if (item.type === "skill") {
-    replacement = `$${item.skill.name} `;
+    replacement =
+      (item.delegatedInstanceId
+        ? serializeComposerDelegatedSkillMention({
+            instanceId: item.delegatedInstanceId,
+            name: item.skill.name,
+            displayName: item.label,
+          })
+        : "$" + item.skill.name) + " ";
   } else if (item.type === "slash-command") {
     replacement = `/${item.command} `;
   } else if (item.type === "provider-slash-command") {
@@ -270,6 +288,7 @@ export function useComposerCommandMenu({
   onOpenModelPicker,
   modelOptions,
   modelProviders,
+  skillProviders = EMPTY_SKILL_PROVIDERS,
   onFreshSession,
   offersSideChat = false,
 }: {
@@ -296,6 +315,7 @@ export function useComposerCommandMenu({
   readonly onOpenModelPicker: () => void;
   readonly modelOptions?: ReadonlyArray<ModelOption>;
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
+  readonly skillProviders?: ReadonlyArray<ServerProvider>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
@@ -322,6 +342,11 @@ export function useComposerCommandMenu({
     ? resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd)
     : [];
   const selectedProviderInstanceId = selectedProviderStatus?.instanceId;
+  const delegatedSkillProviders = skillProviders.filter(
+    (provider) =>
+      provider.instanceId !== selectedProviderInstanceId &&
+      supportsProviderSkillDelegation(provider),
+  );
   const refreshWorkspaceSnapshot = useAtomRefresh(
     environmentId && projectCwd && selectedProviderInstanceId
       ? providerWorkspaceSnapshotRefresh({
@@ -396,13 +421,15 @@ export function useComposerCommandMenu({
       }));
     }
 
-    if (trigger.kind === "slash-command") {
-      const q = trigger.query.toLowerCase();
+    const query = trigger.query;
+    const atMessageStart = trigger.rangeStart === 0;
+    function slashItems(fromMention = false) {
+      const q = query.toLowerCase();
       const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
       const commandItems = buildComposerSlashCommandItems(
         {
           query: q,
-          atMessageStart: trigger.rangeStart === 0,
+          atMessageStart,
           hasThread,
           hasCompactableConversation,
           offersUsageLimits,
@@ -421,12 +448,26 @@ export function useComposerCommandMenu({
         messages,
       );
 
+      if (fromMention) {
+        return commandItems.map((item) => ({
+          ...item,
+          description: [
+            item.type === "slash-command"
+              ? "T3 Code"
+              : (selectedProviderStatus?.displayName ?? selectedProviderStatus?.driver),
+            item.description,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        }));
+      }
       const skillItems = visibleSkills
         .filter((skill) => matchesSlashSkillQuery(skill, q))
         .map((skill) => ({
           id: `skill:${skill.name}`,
           type: "skill" as const,
           skill,
+          sourceProvider: selectedProviderStatus,
           label: `skill:${skill.name}`,
           description: skill.shortDescription ?? skill.description ?? "",
         }));
@@ -434,21 +475,45 @@ export function useComposerCommandMenu({
       return [...commandItems, ...skillItems];
     }
 
-    if (trigger.kind === "skill") {
-      const enabledSkills = dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable));
-      const normalizedQuery = normalizeSearchQuery(trigger.query, {
+    function skillItems(fromMention = false, delegate?: ServerProvider) {
+      const availableSkills = delegate
+        ? resolveProviderSkillsForCwd(delegate, projectCwd).filter(
+            (skill) =>
+              isDelegatableProviderSkill(skill) &&
+              !skills.some(
+                (localSkill) =>
+                  isProviderSkillUserInvocable(localSkill) && localSkill.path === skill.path,
+              ),
+          )
+        : skills;
+      const enabledSkills = dedupeProviderSkillsByName(
+        availableSkills.filter(isProviderSkillUserInvocable),
+      );
+      const normalizedQuery = normalizeSearchQuery(query, {
         trimLeadingPattern: /^\p{Sc}+/u,
       });
 
-      if (!normalizedQuery) {
-        return enabledSkills.slice(0, 20).map((skill) => ({
-          id: `skill:${skill.name}`,
-          type: "skill" as const,
-          skill,
-          label: skill.displayName ?? skill.name,
-          description: skill.shortDescription ?? skill.description ?? "",
-        }));
-      }
+      const itemOf = (skill: (typeof enabledSkills)[number]) => ({
+        id: delegate
+          ? "delegated-skill:" + JSON.stringify([delegate.instanceId, skill.name])
+          : "skill:" + skill.name,
+        type: "skill" as const,
+        skill,
+        sourceProvider: delegate ?? selectedProviderStatus,
+        ...(delegate && { delegatedInstanceId: delegate.instanceId }),
+        label: formatProviderSkillDisplayName(skill),
+        description: [
+          delegate
+            ? (delegate.displayName ?? delegate.driver)
+            : fromMention
+              ? gt("Skill", { $context: "agent skill" })
+              : "",
+          skill.shortDescription ?? skill.description,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      });
+      if (!normalizedQuery) return enabledSkills.slice(0, 20).map(itemOf);
 
       const ranked: Array<{
         item: (typeof enabledSkills)[number];
@@ -508,15 +573,11 @@ export function useComposerCommandMenu({
         }
       }
 
-      return ranked.map(({ item: skill }) => ({
-        id: `skill:${skill.name}`,
-        type: "skill" as const,
-        skill,
-        label: skill.displayName ?? skill.name,
-        description: skill.shortDescription ?? skill.description ?? "",
-      }));
+      return ranked.map(({ item }) => itemOf(item));
     }
 
+    if (trigger.kind === "slash-command") return slashItems();
+    if (trigger.kind === "skill") return skillItems();
     if (trigger.kind === "path") {
       const threadItems = environmentId
         ? matchComposerThreadItems(
@@ -542,6 +603,19 @@ export function useComposerCommandMenu({
           ? buildComposerModelItems(modelOptions, trigger.query, modelProviders)
           : [];
       return [
+        ...slashItems(true),
+        ...skillItems(true),
+        ...delegatedSkillProviders.flatMap((provider) => skillItems(true, provider)),
+        ...searchComposerPlugins(selectedProviderStatus, projectCwd, query).map((plugin) => ({
+          id: "plugin:" + plugin.id,
+          type: "plugin" as const,
+          plugin,
+          sourceProvider: selectedProviderStatus,
+          label: plugin.displayName,
+          description: [gt("Plugin"), plugin.marketplace, plugin.description]
+            .filter(Boolean)
+            .join(" · "),
+        })),
         ...threadItems,
         ...environmentItems,
         ...modelItems,
@@ -696,6 +770,7 @@ export function useComposerCommandMenu({
     trigger,
     items,
     skills,
+    delegatedSkillProviders,
     isLoading:
       trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
     error:

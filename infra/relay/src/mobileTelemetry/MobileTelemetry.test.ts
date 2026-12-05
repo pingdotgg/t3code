@@ -6,21 +6,24 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Tracer from "effect/Tracer";
 import * as Etag from "effect/http/Etag";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpEffect from "effect/http/HttpEffect";
+import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import { RELAY_HTTP_ROUTER_CONFIG } from "../http/Api.ts";
+import { RELAY_HTTP_ROUTER_CONFIG, traceRelayHttpRequestWith } from "../http/Api.ts";
 import * as RelayHttpApi from "../http/Api.ts";
 import * as MobileTelemetry from "./MobileTelemetry.ts";
 
@@ -50,6 +53,7 @@ interface Harness {
 
 const makeHarness = (options: Harness = {}) => {
   const sent: Array<HttpClientRequest.HttpClientRequest> = [];
+  const rateLimitKeys: Array<string> = [];
   const execute =
     options.execute ??
     ((request: HttpClientRequest.HttpClientRequest) =>
@@ -67,7 +71,11 @@ const makeHarness = (options: Harness = {}) => {
           destinations,
         }),
         Layer.succeed(MobileTelemetry.MobileTelemetryRateLimiter, {
-          allow: () => Effect.succeed(true),
+          allow: (key) =>
+            Effect.sync(() => {
+              rateLimitKeys.push(key);
+              return true;
+            }),
         }),
         MobileTelemetry.layerSourceMaps.pipe(
           Layer.provide(
@@ -105,23 +113,29 @@ const makeHarness = (options: Harness = {}) => {
     Effect.gen(function* () {
       const handler = yield* httpEffect;
       const response = yield* Deferred.make<HttpServerResponse.HttpServerResponse>();
-      yield* HttpEffect.toHandled(handler, (_request, value) =>
-        Deferred.succeed(response, value),
+      yield* HttpEffect.toHandled(
+        traceRelayHttpRequestWith(handler, Layer.empty),
+        (_request, value) => Deferred.succeed(response, value),
       ).pipe(
+        Effect.provideService(HttpMiddleware.TracerDisabledWhen, () => true),
         Effect.provideService(
           HttpServerRequest.HttpServerRequest,
-          HttpServerRequest.fromWeb(request),
+          HttpServerRequest.fromWeb(request).modify({ remoteAddress: Option.some("203.0.113.8") }),
         ),
       );
       return yield* Deferred.await(response);
     });
-  return { sent, send };
+  return { sent, send, rateLimitKeys };
 };
 
 const ingest = (signal: string, body: string) =>
   new Request(`https://relay.test/v1/mobile/observe/${PROJECT_ID}/v1/${signal}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7" },
+    headers: {
+      "content-type": "application/json",
+      "cf-connecting-ip": "203.0.113.7",
+      "user-agent": "Observe test client",
+    },
     body,
   });
 
@@ -167,11 +181,43 @@ describe("MobileTelemetry", () => {
   it.effect("forwards each signal to its Axiom dataset with the relay's token", () =>
     Effect.gen(function* () {
       const harness = makeHarness();
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
       const body = encodeJson({ resourceMetrics: [] });
       for (const signal of ["metrics", "traces", "logs"] as const) {
-        const response = yield* harness.send(ingest(signal, body));
+        const response = yield* harness.send(ingest(signal, body)).pipe(
+          Effect.withTracer(tracer),
+          Effect.provideService(HttpMiddleware.TracerHeaderFilter, (name) =>
+            ["cf-connecting-ip", "user-agent", "content-type"].includes(name),
+          ),
+        );
         expect(response.status).toBe(200);
       }
+      expect(harness.rateLimitKeys).toEqual(["203.0.113.7", "203.0.113.7", "203.0.113.7"]);
+      const serverSpans = spans.filter((span) => span.kind === "server");
+      expect(serverSpans.map((span) => span.attributes.get("url.path"))).toEqual(
+        ["metrics", "traces", "logs"].map(
+          (signal) => `/v1/mobile/observe/${PROJECT_ID}/v1/${signal}`,
+        ),
+      );
+      expect(serverSpans.map((span) => span.attributes.get("http.response.status_code"))).toEqual([
+        200, 200, 200,
+      ]);
+      expect(serverSpans[0]?.attributes.get("http.request.header.content-type")).toBe(
+        "application/json",
+      );
+      const attributes = spans
+        .flatMap((span) => Array.from(span.attributes.values(), String))
+        .join("\n");
+      expect(attributes).not.toContain("203.0.113.7");
+      expect(attributes).not.toContain("203.0.113.8");
+      expect(attributes).not.toContain("Observe test client");
       expect(
         harness.sent.map((request) => ({
           url: request.url,

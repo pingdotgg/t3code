@@ -47,6 +47,7 @@ export interface MetaProjectSidebarCounts {
 
 const META_PROJECT_DROP_PREFIX = "meta-project-drop:";
 const SIDEBAR_PROJECT_DRAG_PREFIX = "meta-project-drag:";
+export const SIDEBAR_PROJECT_FOLDER_DRAG_TYPE = "application/x-t3code-sidebar-project-folder";
 
 export function isMetaProjectExpanded(
   state: SidebarMetaProjectExpansionState,

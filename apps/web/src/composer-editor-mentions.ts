@@ -1,6 +1,10 @@
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
+import {
+  matchComposerDelegatedSkillMentions,
+  matchComposerPluginMentions,
+} from "@t3tools/shared/composerTrigger";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
@@ -25,9 +29,21 @@ export type ComposerPromptSegment =
       source: string;
     }
   | {
+      type: "delegated-skill";
+      name: string;
+      label: string;
+      source: string;
+    }
+  | {
       type: "model";
       instanceId: string;
       model: string;
+      source: string;
+    }
+  | {
+      type: "plugin";
+      name: string;
+      id: string;
       source: string;
     }
   | {
@@ -107,12 +123,22 @@ export function collectComposerPromptInlineTokens(text: string) {
       : [...inlineTokens, ...models].sort((left, right) => left.start - right.start);
   const citations = collectAssistantCitations(text);
   const references = collectComposerContextReferences(text);
-  if (citations.length === 0 && references.length === 0) return tokens;
+  const plugins = Array.from(matchComposerPluginMentions(text));
+  const delegatedSkills = Array.from(matchComposerDelegatedSkillMentions(text));
+  if (
+    citations.length === 0 &&
+    references.length === 0 &&
+    plugins.length === 0 &&
+    delegatedSkills.length === 0
+  )
+    return tokens;
 
   // An unfinished @ mention can otherwise consume the start of a link label.
   const links = [
     ...citations.map((match) => ({ ...match, type: "citation" as const })),
     ...references.map((match) => ({ ...match, type: "context-reference" as const })),
+    ...plugins.map((match) => ({ ...match, type: "plugin" as const })),
+    ...delegatedSkills.map((match) => ({ ...match, type: "delegated-skill" as const })),
   ];
   return [
     ...tokens.filter(
@@ -153,6 +179,15 @@ function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegmen
       segments.push({
         type: "mention",
         path: match.value,
+        source: match.source,
+      });
+    } else if (match.type === "plugin") {
+      segments.push({ type: "plugin", id: match.id, name: match.name, source: match.source });
+    } else if (match.type === "delegated-skill") {
+      segments.push({
+        type: match.type,
+        name: match.name,
+        label: match.label,
         source: match.source,
       });
     } else if (match.type === "model") {

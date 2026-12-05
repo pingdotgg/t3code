@@ -8,10 +8,13 @@ import {
 import {
   buildSidebarProjectPickerEntries,
   buildSidebarProjectSnapshots,
+  getProjectCheckoutSettingsSearch,
   resolveSidebarProjectScopeKey,
   getSidebarProjectSettingsKey,
 } from "./sidebarProjectGrouping";
+import { resolveDefaultProjectRef } from "./hooks/useHandleNewThread";
 import type { Project } from "./types";
+import { reorderProjects, useUiStateStore } from "./uiStateStore";
 
 const primaryEnvironmentId = EnvironmentId.make("env-primary");
 const remoteEnvironmentId = EnvironmentId.make("env-remote");
@@ -47,6 +50,93 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 }
 
 describe("environment grouping", () => {
+  it("keeps an unrelated disconnected folder between the same saved folder slots", () => {
+    const alpha = makeProject({ workspaceRoot: "/alpha", repositoryIdentity });
+    const alphaRemote = makeProject({
+      id: ProjectId.make("remote-alpha"),
+      environmentId: remoteEnvironmentId,
+      workspaceRoot: "/remote/alpha",
+      repositoryIdentity,
+    });
+    const missing = makeProject({
+      id: ProjectId.make("missing"),
+      environmentId: remoteEnvironmentId,
+      title: "missing",
+      workspaceRoot: "/remote/missing",
+    });
+    const beta = makeProject({ id: ProjectId.make("beta"), title: "beta", workspaceRoot: "/beta" });
+    const charlie = makeProject({
+      id: ProjectId.make("charlie"),
+      title: "charlie",
+      workspaceRoot: "/charlie",
+    });
+    const projectOrder = [
+      "env-primary:/alpha",
+      "env-remote:/remote/alpha",
+      "env-remote:/remote/missing",
+      "env-primary:/beta",
+      "env-primary:/charlie",
+    ];
+    const input = {
+      projects: [alpha, alphaRemote, beta, charlie],
+      projectOrder,
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    };
+    const groups = buildSidebarProjectSnapshots(input);
+    const next = reorderProjects(
+      { ...useUiStateStore.getState(), projectOrder },
+      groups,
+      groups[0]!.projectKey,
+      groups[1]!.projectKey,
+    );
+    const reconnected = buildSidebarProjectSnapshots({
+      ...input,
+      projects: [...input.projects, missing],
+      projectOrder: next.projectOrder,
+    });
+    expect(reconnected.map((group) => group.displayName)).toEqual([
+      "beta",
+      "missing",
+      "shared-repo",
+      "charlie",
+    ]);
+  });
+
+  it("uses the moved folder order when a new thread has no last-used checkout", () => {
+    const local = makeProject({ workspaceRoot: "/alpha", repositoryIdentity });
+    const remote = makeProject({
+      id: ProjectId.make("remote-alpha"),
+      environmentId: remoteEnvironmentId,
+      workspaceRoot: "/remote/alpha",
+      repositoryIdentity,
+    });
+    const beta = makeProject({
+      id: ProjectId.make("beta"),
+      title: "beta",
+      workspaceRoot: "/beta",
+    });
+    const projectOrder = [
+      "env-remote:/remote/alpha",
+      { groupKey: "env-primary:/beta", checkoutKeys: ["env-primary:/beta"] },
+      { groupKey: repositoryIdentity.canonicalKey, checkoutKeys: ["env-primary:/alpha"] },
+    ];
+    const projects = [remote, local, beta];
+    expect(
+      resolveDefaultProjectRef(projects, projectOrder, null, true, defaultGroupingSettings),
+    ).toEqual({ environmentId: primaryEnvironmentId, projectId: beta.id });
+    expect(
+      resolveDefaultProjectRef(
+        projects,
+        projectOrder,
+        "env-remote:remote-alpha",
+        true,
+        defaultGroupingSettings,
+      ),
+    ).toEqual({ environmentId: remoteEnvironmentId, projectId: remote.id });
+  });
+
   it("opens physical scratch settings from the merged filter, including a remote thread target", () => {
     const local = makeProject({
       title: "No project",
@@ -83,6 +173,38 @@ describe("environment grouping", () => {
         projectId: remote.id,
       }),
     ).toBe(settingsGroups[1]?.projectKey);
+  });
+
+  it("opens a grouped checkout's settings on its own environment", () => {
+    const local = makeProject({ repositoryIdentity });
+    const remote = makeProject({
+      id: ProjectId.make("project-remote"),
+      environmentId: remoteEnvironmentId,
+      repositoryIdentity,
+    });
+    const projects = [local, remote];
+    const [group] = buildSidebarProjectSnapshots({
+      projects,
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    });
+    expect(group?.memberProjects).toHaveLength(2);
+    const localSearch = getProjectCheckoutSettingsSearch(local, projects, defaultGroupingSettings);
+    const remoteSearch = getProjectCheckoutSettingsSearch(
+      remote,
+      projects,
+      defaultGroupingSettings,
+    );
+    expect(localSearch).toMatchObject({
+      project: group?.projectKey,
+      machine: primaryEnvironmentId,
+    });
+    expect(remoteSearch).toMatchObject({
+      project: group?.projectKey,
+      machine: remoteEnvironmentId,
+    });
+    expect(localSearch.checkout).not.toBe(remoteSearch.checkout);
   });
 
   it.each(["repository", "repository_path"] as const)(

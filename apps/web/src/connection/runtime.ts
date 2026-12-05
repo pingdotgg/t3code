@@ -19,7 +19,7 @@ const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.prov
 
 const layerSnapshotLoader = Layer.mergeAll(
   BoundedThreadSnapshotLoader.layer,
-  ShellSnapshotLoader.layer,
+  ShellSnapshotLoader.layerWithOptions({ keepRecentSettledByProject: true }),
   ThreadHistoryController.layer,
   PullRequestDiffLoader.layer,
 );

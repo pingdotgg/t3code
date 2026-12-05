@@ -12,6 +12,7 @@ import { Command, Flag } from "effect/cli";
 
 import {
   resolveDesktopProductName,
+  UntrustedDesktopBundleConfig,
   verifyWindowsPackagedRuntime,
 } from "./build-desktop-artifact.ts";
 
@@ -33,6 +34,7 @@ const verifyWindowsDesktopArtifactCli = Command.make("verify-windows-desktop-art
         appExecutableName: `${resolveDesktopProductName(buildVersion)}.exe`,
         targetArch: arch,
         verbose,
+        untrustedBundle: yield* UntrustedDesktopBundleConfig,
       });
       yield* Effect.log(`[verify-windows-desktop-artifact] ${appDir} passed.`);
     }),

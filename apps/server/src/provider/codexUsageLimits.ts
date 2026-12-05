@@ -113,6 +113,16 @@ function codexResetCreditsToContract(
   };
 }
 
+export function codexAccountRateLimitWindows(input: {
+  readonly snapshot: CodexRateLimitSnapshot;
+  readonly rateLimitsByLimitId?:
+    | Readonly<Record<string, CodexRateLimitSnapshot>>
+    | null
+    | undefined;
+}): ReadonlyArray<ServerProviderUsageWindow> {
+  return codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+}
+
 export function codexRateLimitsToLimits(input: {
   readonly snapshot: CodexRateLimitSnapshot;
   readonly rateLimitsByLimitId?:
@@ -123,11 +133,10 @@ export function codexRateLimitsToLimits(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
-      windows,
+      windows: codexAccountRateLimitWindows(input),
     }),
     ...(resetCredits ? { resetCredits } : {}),
   };

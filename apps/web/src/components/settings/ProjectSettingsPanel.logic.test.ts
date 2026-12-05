@@ -113,12 +113,13 @@ describe("project removal confirmation", () => {
   const listed = { rootThreadId: parentId, parentThreadId: null, relationshipToParent: null };
   const child = { rootThreadId: parentId, parentThreadId: parentId };
 
-  it("limits a checkout's thread count to its listed threads in that environment and project", () => {
+  it("uses the supplied count and limits cleanup to the checkout's loaded threads", () => {
     const plan = planProjectRemoval({
       members: [local],
       groupMemberCount: 2,
       hasOtherMembers: false,
       displayName: "Repo",
+      threadCount: { count: 4, complete: true },
       threads: [
         { environmentId: local.environmentId, projectId: local.id, lineage: listed },
         {
@@ -136,7 +137,7 @@ describe("project removal confirmation", () => {
     });
     expect(plan.projectThreads).toHaveLength(3);
     expect(plan.confirmationMessage).toBe(
-      'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
+      'Remove checkout "Repo" and delete its 4 threads?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
     );
   });
 
@@ -146,6 +147,7 @@ describe("project removal confirmation", () => {
       groupMemberCount: 1,
       hasOtherMembers: true,
       displayName: "Repo",
+      threadCount: { count: 0, complete: true },
       threads: [],
     });
     expect(plan.targetKind).toBe("checkout");
@@ -165,6 +167,7 @@ describe("project removal confirmation", () => {
       groupMemberCount: 2,
       hasOtherMembers: false,
       displayName: "Repo",
+      threadCount: { count: 0, complete: true },
       threads: [],
     });
     expect(plan.targetKind).toBe("project");

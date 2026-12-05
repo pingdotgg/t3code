@@ -302,6 +302,16 @@ Type `/` for commands or `$` to add a skill from the selected environment and
 provider. On mobile, both are also available before starting a thread on
 **New task**.
 
+The `@` menu also finds skills and commands alongside files and other mentions.
+Choose `@model` to open the model picker. With Codex selected, type `@` and the name
+of a plugin to add it to your message. The menu lists enabled plugins installed
+in the environment where the thread runs and shows their marketplaces.
+
+The logo at the right of a skill or plugin identifies its provider. With another
+provider selected, you can choose a Claude Code or Antigravity skill from the
+same project's `@` menu. Sending the message runs that skill in a child thread
+using its own provider and returns the result to the parent conversation.
+
 The slash menu also includes skills unless you turn off **Settings → Chat →
 Show skills in slash menu**, under Advanced. Only skills enabled for the provider are listed.
 

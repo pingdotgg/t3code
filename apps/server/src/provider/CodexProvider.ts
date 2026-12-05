@@ -25,10 +25,12 @@ import type {
   CodexSettings,
   CustomModelSetting,
   ServerProvider,
+  ServerProviderAccountUsageReference,
   ServerProviderState,
   ModelCapabilities,
   ProviderOptionDescriptor,
   ServerProviderModel,
+  ServerProviderPlugin,
   ServerProviderSkill,
 } from "@t3tools/contracts";
 import { PREFERRED_DEFAULT_CODEX_MODELS, ServerSettingsError } from "@t3tools/contracts";
@@ -52,6 +54,7 @@ import {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
+  codexAccountRateLimitWindows,
   codexRateLimitsFailureMessage,
   codexRateLimitsToLimits,
   type CodexRateLimitSnapshot,
@@ -157,8 +160,8 @@ const CODEX_PRESENTATION = {
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
   readonly endpoint?: string | undefined;
-  readonly nativeUsage?: boolean;
   readonly rateLimits?: CodexRateLimitsProbe;
+  readonly accountUsageReference?: ServerProviderAccountUsageReference;
   readonly version: string | undefined;
   readonly models: ReadonlyArray<ServerProviderModel> | undefined;
   readonly serviceTier?: string | undefined;
@@ -707,8 +710,9 @@ const stopCodexAfterStartupWork = (pid: number, processScope: Scope.Closeable) =
 const readCodexRateLimits = (
   client: CodexClient.CodexAppServerClient["Service"],
   deadlineMs: number,
+  params: CodexSchema.V2NullableGetAccountRateLimitsParams = null,
 ) =>
-  withCodexDiscoveryDeadline(client.request("account/rateLimits/read", null), deadlineMs).pipe(
+  withCodexDiscoveryDeadline(client.request("account/rateLimits/read", params), deadlineMs).pipe(
     Effect.map((response): CodexRateLimitsProbe =>
       response
         ? {
@@ -725,6 +729,33 @@ const readCodexRateLimits = (
       ),
     ),
   );
+
+const readCodexAccountUsageReference = Effect.fn("CodexProvider.readAccountUsageReference")(
+  function* (input: {
+    readonly client: CodexClient.CodexAppServerClient["Service"];
+    readonly account: CodexSchema.V2GetAccountResponse;
+    readonly config: CodexSchema.V2ConfigReadResponse["config"];
+    readonly deadlineMs: number;
+  }): Effect.fn.Return<ServerProviderAccountUsageReference> {
+    if (input.account.account?.type !== "chatgpt") return { status: "signInRequired" };
+
+    // The quota RPC uses chatgpt_base_url, independently of the model's openai_base_url.
+    const baseUrl = input.config.chatgpt_base_url;
+    if (baseUrl !== undefined && baseUrl !== null) {
+      const url = typeof baseUrl === "string" ? URL.parse(baseUrl) : null;
+      if (url?.origin !== "https://chatgpt.com" || url.username || url.password) {
+        return { status: "unsupportedEndpoint" };
+      }
+    }
+
+    const limits = yield* readCodexRateLimits(input.client, input.deadlineMs, {
+      excludeResetCreditDetails: true,
+    });
+    return "failure" in limits
+      ? { status: "probeFailed" }
+      : { status: "available", windows: codexAccountRateLimitWindows(limits) };
+  },
+);
 
 const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(function* (input: {
   readonly probeTimeoutMs: number;
@@ -768,7 +799,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 
   // Optional discovery must finish before the outer timeout can discard the account result.
   const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
-  const [skillsResponse, models, { config, nativeUsage, rateLimits }] = yield* Effect.all(
+  const [skillsResponse, models, configProbe] = yield* Effect.all(
     [
       withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
       accountResponse.account?.type === "chatgpt"
@@ -786,34 +817,46 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
         CODEX_CONFIG_PROBE_TIMEOUT_MS,
       ).pipe(
         Effect.catch(() => Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined))),
-        Effect.flatMap((config) => {
-          // Only a confirmed native route may probe or publish the login's quota.
-          const nativeUsage =
-            !input.skipNativeUsage &&
-            config !== undefined &&
-            codexRoutesSpendNativeQuota(accountResponse, config.config);
-          const readUsage: Effect.Effect<CodexRateLimitsProbe | undefined> = nativeUsage
-            ? readCodexRateLimits(client, deadlineMs)
-            : Effect.undefined;
-          return readUsage.pipe(
-            Effect.map((rateLimits) => ({
+        Effect.flatMap((config) =>
+          Effect.gen(function* () {
+            const endpoint = config && codexCustomEndpoint(config.config);
+            let rateLimits: CodexRateLimitsProbe | undefined;
+            if (!input.skipNativeUsage) {
+              if (config === undefined) {
+                rateLimits = { failure: "Could not read the Codex configuration." };
+              } else if (codexRoutesSpendNativeQuota(accountResponse, config.config)) {
+                rateLimits = yield* readCodexRateLimits(client, deadlineMs);
+              }
+            }
+            const accountUsageReference =
+              endpoint && config && !input.skipNativeUsage
+                ? yield* readCodexAccountUsageReference({
+                    client,
+                    account: accountResponse,
+                    config: config.config,
+                    deadlineMs,
+                  })
+                : undefined;
+            return {
               config: config?.config,
-              nativeUsage,
+              endpoint,
               rateLimits,
-            })),
-          );
-        }),
+              accountUsageReference,
+            };
+          }),
+        ),
       ),
     ],
     { concurrency: "unbounded" },
   );
 
+  const { config, endpoint, rateLimits, accountUsageReference } = configProbe;
   const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
   return {
     account: accountResponse,
-    endpoint: config ? codexCustomEndpoint(config) : undefined,
-    nativeUsage,
+    endpoint,
     ...(rateLimits ? { rateLimits } : {}),
+    ...(accountUsageReference ? { accountUsageReference } : {}),
     version,
     models,
     serviceTier: config?.service_tier ?? undefined,
@@ -864,27 +907,69 @@ const probeCodexCliVersion = Effect.fn("probeCodexCliVersion")(
   ),
 );
 
-export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(function* (input: {
+const readCodexWorkspaceInventory = Effect.fn("CodexProvider.readWorkspaceInventory")(function* (
+  client: Effect.Success<ReturnType<typeof withCodexAppServerClient>>["client"],
+  cwd: string,
+  workspaceCwd: string,
+  forceReload: boolean,
+) {
+  const [skills, plugins] = yield* Effect.all(
+    [
+      client.request("skills/list", { cwds: [cwd], forceReload }),
+      client.request("plugin/installed", { cwds: [workspaceCwd] }).pipe(
+        Effect.timeout("3 seconds"),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    ],
+    { concurrency: 2 },
+  );
+  const enabledPlugins = new Map<string, ServerProviderPlugin>();
+  for (const marketplace of plugins?.marketplaces ?? []) {
+    for (const plugin of marketplace.plugins) {
+      if (
+        !plugin.installed ||
+        !plugin.enabled ||
+        plugin.availability === "DISABLED_BY_ADMIN" ||
+        enabledPlugins.has(plugin.id)
+      )
+        continue;
+      const description = plugin.interface?.shortDescription?.trim();
+      enabledPlugins.set(plugin.id, {
+        id: plugin.id,
+        name: plugin.name,
+        displayName: plugin.interface?.displayName?.trim() || plugin.name,
+        marketplace: marketplace.interface?.displayName?.trim() || marketplace.name,
+        ...(description ? { description } : {}),
+      });
+    }
+  }
+  return {
+    skills: parseCodexSkillsListResponse(skills, cwd),
+    plugins: [...enabledPlugins.values()],
+  };
+});
+
+export const probeCodexWorkspaceForCwd = Effect.fn("probeCodexWorkspaceForCwd")(function* (input: {
   readonly binaryPath: string;
   readonly homePath?: string;
   readonly launchArgs?: string;
   readonly cwd: string;
+  readonly workspaceCwd: string;
   readonly environment?: NodeJS.ProcessEnv;
 }) {
   const { client } = yield* withCodexAppServerClient({
     ...input,
     environment: providerProbeEnvironment(input.environment ?? process.env),
   });
-  const skillsResponse = yield* client.request("skills/list", { cwds: [input.cwd] });
-  return parseCodexSkillsListResponse(skillsResponse, input.cwd);
+  return yield* readCodexWorkspaceInventory(client, input.cwd, input.workspaceCwd, false);
 });
 
 // Long enough for a burst of workspace switches; short because the helper holds the user's
 // binary open, and Windows refuses to overwrite or delete a running executable.
-const CODEX_SKILLS_HELPER_IDLE_TTL = "30 seconds";
+const CODEX_WORKSPACE_HELPER_IDLE_TTL = "30 seconds";
 
 /** Reuses one app-server per launch identity; each read passes its cwd and rescans from disk. */
-export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* () {
+export const makeCodexWorkspaceProbe = Effect.fn("makeCodexWorkspaceProbe")(function* () {
   const helpers = yield* RcMap.make({
     lookup: (launch: {
       readonly binaryPath: string;
@@ -895,16 +980,17 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
       withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
         Effect.map(({ client }) => client),
       ),
-    idleTimeToLive: CODEX_SKILLS_HELPER_IDLE_TTL,
+    idleTimeToLive: CODEX_WORKSPACE_HELPER_IDLE_TTL,
   });
-  return Effect.fn("CodexSkillsProbe.probe")(function* (input: {
+  return Effect.fn("CodexWorkspaceProbe.probe")(function* (input: {
     readonly binaryPath: string;
     readonly homePath?: string;
     readonly launchArgs?: string;
     readonly cwd: string;
+    readonly workspaceCwd: string;
     readonly environment?: NodeJS.ProcessEnv;
   }) {
-    const { cwd, ...rest } = input;
+    const { cwd, workspaceCwd, ...rest } = input;
     const launch = {
       ...rest,
       environment: providerProbeEnvironment(rest.environment ?? process.env),
@@ -914,14 +1000,13 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
       (key) => !Equal.equals(key, launch),
     );
     yield* Effect.forEach(stale, (key) => RcMap.invalidate(helpers, key), { discard: true });
-    const skillsResponse = yield* RcMap.get(helpers, launch).pipe(
-      Effect.flatMap((client) => client.request("skills/list", { cwds: [cwd], forceReload: true })),
+    return yield* RcMap.get(helpers, launch).pipe(
+      Effect.flatMap((client) => readCodexWorkspaceInventory(client, cwd, workspaceCwd, true)),
       Effect.scoped,
       // RcMap keeps a failed spawn, and a dead helper keeps failing; drop it so the retry respawns.
       Effect.onError(() => RcMap.invalidate(helpers, launch)),
       Effect.retry({ times: 1 }),
     );
-    return parseCodexSkillsListResponse(skillsResponse, cwd);
   });
 });
 
@@ -1132,7 +1217,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       );
   // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
   const usageLimits =
-    !snapshot.nativeUsage && !accountStatus.message
+    snapshot.rateLimits === undefined && !accountStatus.message
       ? makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" })
       : snapshot.rateLimits === undefined || "failure" in snapshot.rateLimits
         ? makeUnavailableUsageLimits({
@@ -1148,7 +1233,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             checkedAt,
           });
 
-  return buildServerProvider({
+  const provider = buildServerProvider({
     presentation: CODEX_PRESENTATION,
     enabled: codexSettings.enabled,
     checkedAt,
@@ -1187,6 +1272,9 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       ...(managedAuth ? {} : { usageLimits }),
     },
   });
+  return snapshot.accountUsageReference
+    ? { ...provider, accountUsageReference: snapshot.accountUsageReference }
+    : provider;
 });
 
 export { makePendingCodexProvider };

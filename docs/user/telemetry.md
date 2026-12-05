@@ -7,14 +7,18 @@ you have permission to edit them. To opt in, turn on **Share anonymous usage tel
 overrides it. Set the variable to `true` to opt in or `false` to opt out before starting the server.
 A managed policy that disables telemetry takes precedence over both.
 
-When enabled, the T3 Code server sends product usage events to T3 Code's own endpoint at
-`ingest.t3.codes`, associated with a hashed account or installation identifier. To count how many
-installations one person uses, the server also sends hashed identifiers for your T3 Connect, OpenAI,
-and Claude accounts when you are signed in, plus a random identifier for each device that connects.
-The endpoint keeps a copy of each event and forwards events to PostHog. Events include the provider,
-model, reasoning effort, permission mode, turn and request results, duration, release channel, and
-token counts when available. Child-agent token counts are reported separately from the main agent's.
-Model names are sent only when they appear in a provider's public model list.
+Before starting the server, set both `T3CODE_POSTHOG_KEY` and `T3CODE_POSTHOG_HOST`.
+If either is unset or contains only whitespace, the server sends no product usage events,
+even with the Settings toggle on or `T3CODE_TELEMETRY_ENABLED=true`.
+
+When enabled and configured, the server sends product usage events to the endpoint set by
+`T3CODE_POSTHOG_HOST`, associated with a hashed account or installation identifier. To count how
+many installations one person uses, the server also sends hashed identifiers for your T3 Connect,
+OpenAI, and Claude accounts when you are signed in, plus a random identifier for each device that
+connects. Events include the provider, model, reasoning effort, permission mode, turn and request
+results, duration, release channel, and token counts when available. Child-agent token counts are
+reported separately from the main agent's. Model names are sent only when they appear in a provider's
+public model list.
 
 Product events do not include prompts, responses, file contents, authentication tokens, conversation IDs,
 raw provider events, or child-agent output.

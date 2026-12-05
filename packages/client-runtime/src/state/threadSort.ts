@@ -183,6 +183,54 @@ export function getLatestThreadForProject<
   return latest;
 }
 
+function reservedOrderKeys(
+  keysById: ReadonlyMap<string, string | null | undefined>,
+  visibleIds: ReadonlySet<string>,
+): ReadonlySet<string> {
+  return new Set(
+    [...keysById].flatMap(([id, key]) => (!visibleIds.has(id) && key != null ? [key] : [])),
+  );
+}
+
+function orderKeyBetweenAvailable(
+  before: string | null,
+  after: string | null,
+  reserved: ReadonlySet<string>,
+): string | null {
+  let key = pinOrderKeyBetween(before, after);
+  while (key !== null && reserved.has(key)) key = pinOrderKeyBetween(key, after);
+  return key;
+}
+
+export function planSingleActiveReorder(input: {
+  readonly currentIds: readonly string[];
+  readonly orderedIds: readonly string[];
+  readonly keysById: ReadonlyMap<string, string | null | undefined>;
+  readonly movedId: string;
+  readonly writable?: ReadonlySet<string> | undefined;
+}): { readonly id: string; readonly orderKey: string } | null {
+  const { currentIds, orderedIds, keysById, movedId, writable } = input;
+  if (writable && !writable.has(movedId)) return null;
+  const from = currentIds.indexOf(movedId);
+  const to = orderedIds.indexOf(movedId);
+  const displaced = currentIds[to];
+  const candidates =
+    Math.abs(from - to) === 1 && displaced !== undefined ? [movedId, displaced] : [movedId];
+  for (const id of candidates) {
+    if (writable && !writable.has(id)) continue;
+    const index = orderedIds.indexOf(id);
+    if (index === -1 || orderedIds.slice(index + 1).some((key) => keysById.get(key) == null))
+      continue;
+    // Active rows without keys always precede the saved order.
+    const before = keysById.get(orderedIds[index - 1] ?? "") ?? null;
+    const after = keysById.get(orderedIds[index + 1] ?? "") ?? null;
+    const reserved = reservedOrderKeys(keysById, new Set(orderedIds));
+    const orderKey = orderKeyBetweenAvailable(before, after, reserved);
+    if (orderKey !== null && orderKey !== keysById.get(id)) return { id, orderKey };
+  }
+  return null;
+}
+
 export function planPinnedReorder(input: {
   readonly orderedIds: readonly string[];
   /** Include retained keys from hidden rows; only orderedIds receive writes. */
@@ -190,10 +238,7 @@ export function planPinnedReorder(input: {
   readonly movedId: string;
 }): ReadonlyArray<{ readonly id: string; readonly orderKey: string }> {
   const { orderedIds, keysById, movedId } = input;
-  const visibleIds = new Set(orderedIds);
-  const reservedKeys = new Set(
-    [...keysById].flatMap(([id, key]) => (!visibleIds.has(id) && key != null ? [key] : [])),
-  );
+  const reservedKeys = reservedOrderKeys(keysById, new Set(orderedIds));
   const movedIndex = orderedIds.indexOf(movedId);
   if (movedIndex === -1) return [];
   const beforeId = movedIndex > 0 ? orderedIds[movedIndex - 1] : null;
@@ -203,8 +248,7 @@ export function planPinnedReorder(input: {
   const beforeUsable = beforeId === null || beforeKey != null;
   const afterUsable = afterId === null || afterKey != null;
   if (beforeUsable && afterUsable) {
-    let key = pinOrderKeyBetween(beforeKey, afterKey);
-    while (key !== null && reservedKeys.has(key)) key = pinOrderKeyBetween(key, afterKey);
+    const key = orderKeyBetweenAvailable(beforeKey, afterKey, reservedKeys);
     if (key !== null) return [{ id: movedId, orderKey: key }];
   }
   const keys = generateSpreadPinOrderKeys(orderedIds.length + reservedKeys.size)
@@ -259,29 +303,28 @@ export function sortActiveThreadsByOrderKey<
     readonly activeOrderKey?: string | null | undefined;
     readonly environmentId?: string | undefined;
   },
->(threads: readonly T[]): T[] {
+>(threads: readonly T[], sortKeyless?: (threads: readonly T[]) => T[]): T[] {
   if (threads.length < 2) return [...threads];
-  const timestamps = new Map<T, number>();
+  const keyed: T[] = [];
+  const keyless: T[] = [];
   for (const thread of threads) {
-    if (thread.activeOrderKey == null) {
-      timestamps.set(thread, activeThreadAnchorTimestampMs(thread));
-    }
+    (thread.activeOrderKey == null ? keyless : keyed).push(thread);
   }
-  return [...threads].sort((left, right) => {
-    const leftKey = left.activeOrderKey;
-    const rightKey = right.activeOrderKey;
-    if (leftKey == null && rightKey != null) return -1;
-    if (leftKey != null && rightKey == null) return 1;
-    let order = 0;
-    if (leftKey != null && rightKey != null) {
-      order = leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-    } else {
-      order = timestamps.get(right)! - timestamps.get(left)!;
-    }
-    return (
-      order ||
-      left.id.localeCompare(right.id) ||
-      (left.environmentId ?? "").localeCompare(right.environmentId ?? "")
-    );
+  const identityTiebreak = (left: T, right: T) =>
+    left.id.localeCompare(right.id) ||
+    (left.environmentId ?? "").localeCompare(right.environmentId ?? "");
+  keyed.sort((left, right) => {
+    const leftKey = left.activeOrderKey!;
+    const rightKey = right.activeOrderKey!;
+    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : identityTiebreak(left, right);
   });
+  if (sortKeyless !== undefined) return [...sortKeyless(keyless), ...keyed];
+  const timestamps = new Map(
+    keyless.map((thread) => [thread, activeThreadAnchorTimestampMs(thread)]),
+  );
+  keyless.sort(
+    (left, right) =>
+      timestamps.get(right)! - timestamps.get(left)! || identityTiebreak(left, right),
+  );
+  return [...keyless, ...keyed];
 }
