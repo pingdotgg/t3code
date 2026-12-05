@@ -776,6 +776,19 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       }),
     );
   }
+  if (!error) {
+    const liveDbPaths = new Set(databases.map((name) => path.join(root, name)));
+    const prefix = `${root}${path.sep}`;
+    for (const dbPath of dbSnapshotCache.keys()) {
+      if (!dbPath.startsWith(prefix)) continue;
+      const name = dbPath.slice(prefix.length);
+      if (name.includes(path.sep) || !OPENCODE_DB_NAME_PATTERN.test(name)) continue;
+      if (!liveDbPaths.has(dbPath)) {
+        dbSnapshotCache.delete(dbPath);
+        snapshotChanged = true;
+      }
+    }
+  }
   if (snapshotChanged && options?.stateDir !== undefined) {
     yield* schedulePersistForStateDir(options.stateDir);
   }
@@ -883,20 +896,19 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
           }
           if (fromMemory === true) {
             if (cachedRoot !== undefined && cachedRoot.coveredSinceMs <= windowStartMs) {
-              const filtered = cachedRoot.missing ? null : filterFiles(cachedRoot.files);
+              const filtered =
+                cachedRoot.missing && !cachedRoot.error ? null : filterFiles(cachedRoot.files);
               const hasRecords =
                 filtered !== null && filtered.some((file) => file.records.length > 0);
-              if (hasRecords) {
-                return {
-                  dir,
-                  files: filtered,
-                  status: cachedRoot.error ? ("partial" as const) : ("ok" as const),
-                  ...(cachedRoot.error
-                    ? { message: "Some OpenCode history could not be read." }
-                    : {}),
-                  refreshing: true as const,
-                };
-              }
+              return {
+                dir,
+                files: filtered,
+                status: cachedRoot.error ? ("partial" as const) : ("ok" as const),
+                ...(cachedRoot.error
+                  ? { message: "Some OpenCode history could not be read." }
+                  : {}),
+                ...(hasRecords ? { refreshing: true as const } : {}),
+              };
             }
             const prefix = `${dir}${path.sep}`;
             const diskFiles: Array<{

@@ -18,6 +18,10 @@ import * as Schema from "effect/Schema";
 
 import { createTranscriptJsonReader } from "../project/AgentSessionJson.ts";
 
+export function hashCacheDiscriminator(value: string): string {
+  return NodeCrypto.createHash("sha256").update(value).digest("hex");
+}
+
 export interface TranscriptFile {
   readonly path: string;
   readonly size: number;

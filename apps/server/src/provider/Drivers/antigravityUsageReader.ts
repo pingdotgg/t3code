@@ -960,32 +960,72 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     root: string,
     canonicalDirectory: string,
   ): Effect.fn.Return<void> {
-    const entries = yield* Effect.promise(() =>
-      NodeFSP.readdir(directory, { withFileTypes: true }).catch((cause: unknown) => {
+    interface ListedEntry {
+      readonly name: string;
+      readonly isSymlink: boolean;
+      readonly isDir: boolean;
+      readonly isFile: boolean;
+      readonly typeKnown: boolean;
+    }
+    const entries = yield* Effect.promise(async (): Promise<ListedEntry[] | null> => {
+      try {
+        const dirents = await NodeFSP.readdir(directory, { withFileTypes: true });
+        return dirents.map((entry) => {
+          const isDir = entry.isDirectory();
+          const isFile = entry.isFile();
+          const typeKnown =
+            isDir ||
+            isFile ||
+            entry.isFIFO() ||
+            entry.isSocket() ||
+            entry.isBlockDevice() ||
+            entry.isCharacterDevice();
+          return {
+            name: entry.name,
+            isSymlink: entry.isSymbolicLink(),
+            isDir,
+            isFile,
+            typeKnown,
+          };
+        });
+      } catch (cause: unknown) {
         const code =
           typeof cause === "object" && cause !== null && "code" in cause
             ? (cause as { readonly code?: unknown }).code
             : undefined;
-        if (code !== "ENOENT") errors.push(directory);
+        // If readdir({ withFileTypes: true }) raced with a vanishing child, fall back to a
+        // names-only listing so per-entry lstat handles the race without dropping siblings.
+        if (code === "ENOENT") {
+          try {
+            const names = await NodeFSP.readdir(directory);
+            return names.map((name) => ({
+              name,
+              isSymlink: false,
+              isDir: false,
+              isFile: false,
+              typeKnown: false,
+            }));
+          } catch (retryCause: unknown) {
+            const retryCode =
+              typeof retryCause === "object" && retryCause !== null && "code" in retryCause
+                ? (retryCause as { readonly code?: unknown }).code
+                : undefined;
+            if (retryCode !== "ENOENT") errors.push(directory);
+            return null;
+          }
+        }
+        errors.push(directory);
         return null;
-      }),
-    );
+      }
+    });
     if (entries === null) return;
     if (directory === root) existingDirs.add(root);
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       // Like a directory listing's entry types: symlinks are neither files nor directories.
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymlink) continue;
       const entryPath = pathService.join(directory, entry.name);
-      let isDir = entry.isDirectory();
-      let isFile = entry.isFile();
-      let typeKnown =
-        isDir ||
-        isFile ||
-        entry.isFIFO() ||
-        entry.isSocket() ||
-        entry.isBlockDevice() ||
-        entry.isCharacterDevice();
+      let { isDir, isFile, typeKnown } = entry;
       if (!typeKnown) {
         const stat = yield* Effect.tryPromise({
           try: () => lstatFile(entryPath),

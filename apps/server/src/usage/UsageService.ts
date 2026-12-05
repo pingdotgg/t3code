@@ -60,8 +60,10 @@ import {
   parseRateTable,
   type RateTable,
 } from "./usagePricing.ts";
+import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
 import {
   DESKTOP_HOST_SCOPE_ENV,
+  hashCacheDiscriminator,
   listTranscriptFiles,
   readDirectoryVolumeId,
   readPhysicalSourceId,
@@ -898,6 +900,22 @@ export const make = Effect.gen(function* () {
           )
           .map((variable) => [variable.name, variable.value] as const)
           .sort(([a], [b]) => a.localeCompare(b));
+        const piSessionDir =
+          instance.driver === "pi" && typeof instanceConfig?.["launchArgs"] === "string"
+            ? (piLaunchSessionDir(instanceConfig["launchArgs"]) ?? null)
+            : null;
+        const cursorKeyVar =
+          instance.driver === "cursor"
+            ? instance.environment?.findLast((variable) => variable.name === "CURSOR_API_KEY")
+            : undefined;
+        const cursorAccountDiscriminator =
+          cursorKeyVar === undefined
+            ? null
+            : typeof cursorKeyVar.value === "string"
+              ? cursorKeyVar.value.trim().length > 0
+                ? `sha256:${hashCacheDiscriminator(cursorKeyVar.value.trim())}`
+                : null
+              : `secret:${cursorKeyVar.value.provider}:${cursorKeyVar.value.reference}`;
         return [
           id,
           instance.driver,
@@ -906,6 +924,8 @@ export const make = Effect.gen(function* () {
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
           typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
           typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
+          piSessionDir,
+          cursorAccountDiscriminator,
           safeEnv,
         ] as const;
       })

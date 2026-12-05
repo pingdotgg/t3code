@@ -1002,6 +1002,29 @@ describe("openCodeUsageReader", () => {
             .map((r) => r.dedupeKey),
           ["opencode:msg-primary"],
         );
+
+        // Deleting the last DB and scanning leaves an authoritative empty root; fromMemory must
+        // stay empty and never resurrect deleted usage from stale dbSnapshotCache entries.
+        yield* fileSystem.remove(primaryDb);
+        const emptyScan = yield* runScan(parentDir, { windowStartMs: 0 });
+        assert.deepStrictEqual(
+          emptyScan
+            .flatMap((source) => source.files ?? [])
+            .flatMap((f) => f.records)
+            .map((r) => r.dedupeKey),
+          [],
+        );
+        const fromMemoryAfterAllDeleted = yield* runScan(parentDir, {
+          windowStartMs: 0,
+          fromMemory: true,
+        });
+        assert.deepStrictEqual(
+          fromMemoryAfterAllDeleted
+            .flatMap((source) => source.files ?? [])
+            .flatMap((f) => f.records)
+            .map((r) => r.dedupeKey),
+          [],
+        );
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
