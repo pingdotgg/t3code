@@ -1,7 +1,14 @@
 import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { AgentSessionImportProjectChangedError, ORCHESTRATION_V2_WS_METHODS, RunId, ThreadId, WS_METHODS, type AgentSessionImportInput } from "@t3tools/contracts";
+import {
+  AgentSessionImportProjectChangedError,
+  ORCHESTRATION_V2_WS_METHODS,
+  RunId,
+  ThreadId,
+  WS_METHODS,
+  type AgentSessionImportInput,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";

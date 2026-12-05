@@ -41,6 +41,14 @@ function setup() {
   onDelete.mockReset();
 }
 
+function request(name: string, error?: string): ProjectScriptEditorRequest {
+  return {
+    scriptId: name,
+    initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name, command: `run-${name}` },
+    ...(error === undefined ? {} : { error }),
+  };
+}
+
 describe("project action editor save lifecycle", () => {
   it("records the submit shortcut without submitting the action", async () => {
     setup();
