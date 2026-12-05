@@ -1299,8 +1299,7 @@ export function PullRequestsPage() {
     ? `${environmentLabels.get(listQuery.error.environmentId) || gt`Environment`}: ${listQuery.error.message}`
     : null;
   // Said in the empty list, so a list narrowed to nothing names what narrowed it.
-  const hostFilterEntries = hosts.length > 0 ? hosts : expectedHosts;
-  const hostFilterEntry = hostFilterEntries.find((entry) => entry.host === search.host);
+  const hostFilterEntry = hostEntries.find((entry) => entry.host === search.host);
   const filterSummary = describePullRequestListFilters(
     {
       state: search.state,
@@ -1310,7 +1309,7 @@ export function PullRequestsPage() {
         search.host === undefined
           ? undefined
           : hostFilterEntry
-            ? pullRequestHostLabel(hostFilterEntries, hostFilterEntry)
+            ? pullRequestHostLabel(hostEntries, hostFilterEntry)
             : search.host,
       serverLabel:
         capableEnvironments.length > 1 && scopedEnvironmentId !== null
@@ -1342,14 +1341,18 @@ export function PullRequestsPage() {
     search.host !== undefined;
   // Every host signed out (or missing its CLI) leaves an empty list that is no answer at all,
   // so it says which host to sign in to rather than "no pull requests".
-  const signedOutHosts = hosts.filter((host) => !host.configured);
+  // Expected hosts the list has not answered for yet have no sign-in state to read.
+  const answeredHosts = hostEntries.filter(
+    (host): host is PullRequestListResult["providers"][number] => "configured" in host,
+  );
+  const signedOutHosts = answeredHosts.filter((host) => !host.configured);
   const listFormat = new Intl.ListFormat(locale, { type: "conjunction" });
   const firstSignedOut = signedOutHosts[0];
   const signIn =
-    firstSignedOut !== undefined && signedOutHosts.length === hosts.length
+    firstSignedOut !== undefined && signedOutHosts.length === answeredHosts.length
       ? {
           hostLabel: listFormat.format(
-            signedOutHosts.map((host) => pullRequestHostLabel(hosts, host)),
+            signedOutHosts.map((host) => pullRequestHostLabel(hostEntries, host)),
           ),
           changeRequestPlural: listFormat.format([
             ...new Set(
