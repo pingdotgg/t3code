@@ -1001,7 +1001,8 @@ function mountGrid(
       schedule();
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") {
+    const command = event.ctrlKey || event.metaKey;
+    if (command && event.key.toLowerCase() === "c") {
       event.preventDefault();
       copy();
       return;
@@ -1017,7 +1018,7 @@ function mountGrid(
     select(
       skipHidden(
         selection.focus,
-        settleMerges(selection, action.selection, layout.merges, layout.hidden),
+        settleMerges(selection, action.selection, layout.merges, layout.hidden, !command),
         layout.hidden,
         layout.merges,
       ),

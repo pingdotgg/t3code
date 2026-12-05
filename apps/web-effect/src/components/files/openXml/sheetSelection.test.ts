@@ -1,5 +1,10 @@
-import { assert, it } from "@effect/vitest";
-import { selectionAt } from "@betteroffice/xlsx/headless";
+import { assert, describe, it } from "@effect/vitest";
+import {
+  selectionAt,
+  selectionKeyReducer,
+  type CellRange,
+  type Selection,
+} from "@betteroffice/xlsx/headless";
 
 import {
   copyRange,
@@ -207,4 +212,93 @@ it("a link to a hidden cell selects the merged cell it lands in from that merge'
     ),
     selectionAt({ row: LAST_CELL.row - 3, col: 2 }),
   );
+});
+
+describe("Shift+Arrow ranges around merged cells", () => {
+  const cell = (row: number, col: number) => ({ row, col });
+  const box = (top: number, left: number, bottom: number, right: number) => ({
+    top,
+    left,
+    bottom,
+    right,
+  });
+  const press = (
+    start: Selection,
+    keys: ReadonlyArray<string>,
+    merges: ReadonlyArray<CellRange>,
+    {
+      shiftKey = true,
+      ctrlKey = false,
+      usedRange,
+      hidden = { rows: [], columns: [] },
+    }: {
+      shiftKey?: boolean;
+      ctrlKey?: boolean;
+      usedRange?: { bottom: number; right: number };
+      hidden?: { rows: Array<Span>; columns: Array<Span> };
+    } = {},
+  ) =>
+    keys.reduce((selection, key) => {
+      const action = selectionKeyReducer(
+        selection,
+        { key, shiftKey, ctrlKey, metaKey: false },
+        {
+          rows: Math.max((usedRange?.bottom ?? LAST_CELL.row) + 1, selection.focus.row + 1),
+          cols: Math.max((usedRange?.right ?? LAST_CELL.col) + 1, selection.focus.col + 1),
+          rowsPerPage: 10,
+        },
+      );
+      if (action.type !== "move") throw new Error(`expected a move for ${key}`);
+      const settled = settleMerges(selection, action.selection, merges, hidden, !ctrlKey);
+      return skipHidden(selection.focus, settled, hidden, merges);
+    }, start);
+  const a1c1e1g1 = [box(0, 0, 0, 2), box(0, 4, 0, 6)];
+
+  it("extends a range past merged cells and shrinks it back", () => {
+    const toD1 = press(selectionAt(cell(0, 0)), ["ArrowRight"], a1c1e1g1);
+    assert.deepStrictEqual(toD1, { anchor: cell(0, 0), focus: cell(0, 3) });
+    const toH1 = press(toD1, ["ArrowRight", "ArrowRight"], a1c1e1g1);
+    assert.deepStrictEqual(toH1, { anchor: cell(0, 0), focus: cell(0, 7) });
+    assert.deepStrictEqual(press(toH1, ["ArrowLeft", "ArrowLeft"], a1c1e1g1), toD1);
+    assert.deepStrictEqual(press(toD1, ["ArrowLeft"], a1c1e1g1), selectionAt(cell(0, 0)));
+
+    const b2d3 = [box(1, 1, 2, 3)];
+    const toE4 = press(selectionAt(cell(1, 1)), ["ArrowRight", "ArrowDown"], b2d3);
+    assert.deepStrictEqual(toE4, { anchor: cell(1, 1), focus: cell(3, 4) });
+    assert.deepStrictEqual(
+      press(toE4, ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowLeft"], b2d3),
+      { anchor: cell(1, 1), focus: cell(1, 0) },
+    );
+  });
+
+  it("shrinks a range out of a chain of merged cells it does not start in", () => {
+    const chain = [box(0, 2, 0, 4), box(1, 3, 1, 5)];
+    assert.deepStrictEqual(press({ anchor: cell(0, 0), focus: cell(1, 5) }, ["ArrowLeft"], chain), {
+      anchor: cell(0, 0),
+      focus: cell(1, 1),
+    });
+  });
+
+  it("steps past a merged cell and the hidden column after it, and stops at the sheet's edge", () => {
+    const hidden = { rows: [], columns: [{ start: 3, end: 3 }] };
+    assert.deepStrictEqual(
+      press(selectionAt(cell(0, 0)), ["ArrowRight"], [box(0, 0, 0, 2)], { hidden }),
+      { anchor: cell(0, 0), focus: cell(0, 4) },
+    );
+    const start = selectionAt(cell(0, LAST_CELL.col - 2));
+    assert.deepStrictEqual(
+      press(start, ["ArrowRight"], [box(0, LAST_CELL.col - 2, 0, LAST_CELL.col)]),
+      start,
+    );
+  });
+
+  it("keeps Ctrl+Shift+Arrow jumps as the engine makes them", () => {
+    const table = { usedRange: { bottom: 19, right: 4 }, ctrlKey: true };
+    const title = [box(0, 0, 0, 4)];
+    const columnA = press(selectionAt(cell(0, 0)), ["ArrowDown"], title, table);
+    assert.deepStrictEqual(press(columnA, ["ArrowRight"], title, table), {
+      anchor: cell(0, 0),
+      focus: cell(19, 4),
+    });
+  });
 });
