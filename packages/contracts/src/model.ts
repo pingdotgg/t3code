@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ForwardCompatibleArray, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind } from "./providerInstance.ts";
 
 export const ProviderOptionDescriptorType = Schema.Literals(["select", "boolean"]);
@@ -105,8 +105,16 @@ function canonicalSelectionsToLegacyObject(
 
 export const ModelCapabilities = Schema.Struct({
   optionDescriptors: Schema.optional(Schema.Array(ProviderOptionDescriptor)),
+  /** Sent in place of `optionDescriptors` to clients that ask for `modelCapabilityProfiles`. */
+  optionProfileId: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ModelCapabilities = typeof ModelCapabilities.Type;
+
+export const ModelCapabilityProfiles = Schema.Record(
+  TrimmedNonEmptyString,
+  ForwardCompatibleArray(ProviderOptionDescriptor),
+);
+export type ModelCapabilityProfiles = typeof ModelCapabilityProfiles.Type;
 
 export const CustomModelEntry = Schema.Struct({
   slug: TrimmedNonEmptyString,

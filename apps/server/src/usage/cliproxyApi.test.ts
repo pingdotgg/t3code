@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
@@ -179,6 +179,25 @@ describe("CLIProxyAPI hub failures", () => {
       );
       const error = yield* Effect.flip(api.readAccounts(config));
       expect(error.detail).toBe("The hub management request failed.");
+    }),
+  );
+
+  it.effect("does not follow a redirect from the hub", () =>
+    Effect.gen(function* () {
+      const redirectModes: Array<string | undefined> = [];
+      // Stands in for fetch: following the hub's redirect would reach a host that answers.
+      const fetch: typeof globalThis.fetch = async (_url, init) => {
+        redirectModes.push(init?.redirect);
+        if (init?.redirect === "error") throw new TypeError("fetch failed");
+        return Response.json({ files: [] });
+      };
+      const api = yield* makeCliproxyApi.pipe(
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+        Effect.provide(NodeCrypto.layer),
+      );
+      yield* Effect.flip(api.readAccounts(config));
+      expect(redirectModes).toEqual(["error"]);
     }),
   );
 
