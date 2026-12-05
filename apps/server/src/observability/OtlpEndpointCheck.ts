@@ -14,6 +14,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 const CHECK_TIMEOUT = "5 seconds";
 
@@ -41,12 +42,18 @@ const emptyExport = (
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const httpClient = yield* HttpClient.HttpClient;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
 
   const running = {
     traces: { url: config.otlpTracesUrl, export: config.otlpTracesExport },
     metrics: { url: config.otlpMetricsUrl, export: config.otlpMetricsExport },
     logs: { url: config.otlpLogsUrl, export: config.otlpLogsExport },
   } satisfies Record<OtlpSignal, unknown>;
+  const savedKey = {
+    traces: "otlpTracesUrl",
+    metrics: "otlpMetricsUrl",
+    logs: "otlpLogsUrl",
+  } as const satisfies Record<OtlpSignal, string>;
 
   const check = Effect.fn("OtlpEndpointCheck.check")(function* ({
     signal,
@@ -56,7 +63,18 @@ const make = Effect.gen(function* () {
     // Clients see the running endpoint redacted, so checking that form checks the running one.
     const isRunning =
       runningUrl !== undefined && (url === runningUrl || url === redactConfiguredUrl(runningUrl));
-    const target = isRunning ? runningUrl : url;
+    // Clients also see the saved endpoint redacted; it gets no running headers, as at startup.
+    const saved = isRunning
+      ? undefined
+      : yield* serverSettings.getSettings.pipe(
+          Effect.map((settings) => settings.observability[savedKey[signal]]),
+          Effect.orElseSucceed(() => undefined),
+        );
+    const target = isRunning
+      ? runningUrl
+      : saved !== undefined && url === redactConfiguredUrl(saved)
+        ? saved
+        : url;
     const headers = isRunning ? signalExport.headers : undefined;
     const body = yield* Effect.gen(function* () {
       const serialization = yield* OtlpSerialization.OtlpSerialization;
