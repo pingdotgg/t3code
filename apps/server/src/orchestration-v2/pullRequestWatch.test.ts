@@ -638,19 +638,23 @@ describe("evaluatePullRequestWatch", () => {
   });
 
   // regression: #23712 required checks woke the agent early and the rest finishing never did
-  it("wakes again when the other checks finish after the required ones passed", () => {
-    const required = (name: string, status: PullRequestCheck["status"]) => ({
+  it.each([false, true])("wakes again when the other checks finish (Actions: %s)", (actions) => {
+    const job = (name: string, status: PullRequestCheck["status"]) => ({
       ...check(name, status),
+      ...(actions ? { url: `${run(101)}/job/${name}` } : {}),
+    });
+    const required = (name: string, status: PullRequestCheck["status"]) => ({
+      ...job(name, status),
       required: true,
     });
     const early = detail({
-      checks: [required("test", "success"), check("e2e", "pending")],
+      checks: [required("test", "success"), job("e2e", "pending")],
     });
     const first = evaluatePullRequestWatch(watch(), early, noRemarks);
     assert.deepEqual(first.changes, [{ kind: "checks-passed", count: 1, required: true }]);
 
     const done = detail({
-      checks: [required("test", "success"), check("e2e", "success")],
+      checks: [required("test", "success"), job("e2e", "success")],
     });
     const final = evaluatePullRequestWatch(first.next, done, noRemarks);
     assert.deepEqual(
@@ -679,6 +683,121 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(green.next, botDone, noRemarks).changes, []);
   });
 
+  it.each([
+    { status: "failure", outcome: "success" },
+    { status: "cancelled", outcome: "success" },
+    { status: "success", outcome: "success" },
+    { status: "success", outcome: "failure" },
+    { status: "success", outcome: "cancelled" },
+  ] as const)(
+    "wakes once when a same-head workflow retry of $status finishes with $outcome",
+    ({ status, outcome }) => {
+      const required = { ...check("test", "success"), required: true };
+      const job = (name: string, status: PullRequestCheck["status"], id: number) => ({
+        ...check(name, status),
+        url: `${run(101)}/job/${id}`,
+      });
+      const initial = detail({
+        checks: [required, job("seed", status, 1), job("smoke", "skipped", 2)],
+      });
+      const baseline = evaluatePullRequestWatch(
+        watch({ awaitingBaseline: "all" }),
+        initial,
+        noRemarks,
+      );
+      assert.deepEqual(baseline.changes, []);
+      assert.deepEqual(baseline.next.owedChecks, []);
+
+      const retrying = detail({
+        checks: [required, job("seed", "pending", 3), job("smoke", "skipped", 2)],
+      });
+      const retry = evaluatePullRequestWatch(baseline.next, retrying, noRemarks);
+      assert.deepEqual(retry.changes, []);
+      const repeated = evaluatePullRequestWatch(retry.next, retrying, noRemarks);
+      assert.deepEqual(repeated.changes, []);
+
+      // The downstream job registers after the retry, with the same head and workflow run ID.
+      const smoking = detail({
+        checks: [required, job("seed", outcome, 3), job("smoke", "pending", 4)],
+      });
+      const comment = remark("deploy-bot", "2026-10-02T12:06:00Z", "Preview deployed.");
+      const deployed = evaluatePullRequestWatch(repeated.next, smoking, [comment]);
+      assert.deepEqual(deployed.changes, [
+        ...(outcome === "success"
+          ? []
+          : [{ kind: "checks-failed" as const, failed: [job("seed", outcome, 3)] }]),
+        { kind: "remarks", remarks: [comment] },
+      ]);
+
+      const done = detail({
+        checks: [required, job("seed", outcome, 3), job("smoke", "success", 4)],
+      });
+      const final = evaluatePullRequestWatch(deployed.next, done, [comment]);
+      assert.deepEqual(final.changes, [
+        outcome === "success"
+          ? { kind: "checks-passed", count: 3, required: false }
+          : { kind: "checks-finished", passed: 2, failing: [job("seed", outcome, 3)] },
+      ]);
+      assert.deepEqual(final.next.owedChecks, []);
+      assert.deepEqual(evaluatePullRequestWatch(final.next, done, [comment]).changes, []);
+
+      const advisory = detail({ checks: [...done.checks, check("bot", "pending")] });
+      const churn = evaluatePullRequestWatch(final.next, advisory, [comment]);
+      assert.deepEqual(churn.changes, []);
+      assert.deepEqual(
+        evaluatePullRequestWatch(
+          churn.next,
+          detail({ checks: [...done.checks, check("bot", "success")] }),
+          [comment],
+        ).changes,
+        [],
+      );
+    },
+  );
+
+  it.each([
+    { jobsObserved: false, workflowName: "Preview" },
+    { jobsObserved: true, workflowName: "Preview" },
+    { jobsObserved: false, workflowName: "test" },
+    { jobsObserved: true, workflowName: "test" },
+  ])(
+    "keeps completion owed when workflow $workflowName disappears (jobs observed: $jobsObserved)",
+    ({ jobsObserved, workflowName }) => {
+      const required = {
+        ...check("test", "success"),
+        required: true,
+        url: `${run(101)}/job/0`,
+      };
+      const green = detail({ checks: [required] });
+      const first = evaluatePullRequestWatch(watch(), green, noRemarks);
+      const queued = evaluatePullRequestWatch(
+        first.next,
+        detail({ checks: [required, { ...check(workflowName, "pending"), url: run(101) }] }),
+        noRemarks,
+      );
+      assert.deepEqual(queued.changes, []);
+      const job = { ...check("smoke", "pending"), url: `${run(101)}/job/1` };
+      const running = jobsObserved
+        ? evaluatePullRequestWatch(queued.next, detail({ checks: [required, job] }), noRemarks)
+        : queued;
+      assert.deepEqual(running.changes, []);
+      const unavailable = evaluatePullRequestWatch(
+        running.next,
+        detail({
+          checks: [required, { ...check("Workflow run status", "pending"), placeholder: true }],
+        }),
+        noRemarks,
+      );
+      assert.deepEqual(unavailable.changes, []);
+      assert.deepEqual(unavailable.next.owedChecks, running.next.owedChecks);
+      assert.isTrue(unavailable.next.checksPending);
+      const done = detail({ checks: [required, { ...job, status: "success" }] });
+      const final = evaluatePullRequestWatch(unavailable.next, done, noRemarks);
+      assert.deepEqual(final.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+      assert.deepEqual(evaluatePullRequestWatch(final.next, done, noRemarks).changes, []);
+    },
+  );
+
   it("reports an owed non-required failure once after the required notice", () => {
     const required = { ...check("test", "success"), required: true };
     const early = detail({ checks: [required, check("e2e", "pending")] });
@@ -688,12 +807,14 @@ describe("evaluatePullRequestWatch", () => {
     const failure = evaluatePullRequestWatch(first.next, failed, noRemarks);
     assert.deepEqual(failure.changes, [
       { kind: "checks-failed", failed: [check("e2e", "failure")] },
+      { kind: "checks-finished", passed: 1, failing: [check("e2e", "failure")] },
     ]);
+    assert.deepEqual(failure.next.owedChecks, []);
     const repeated = evaluatePullRequestWatch(failure.next, failed, noRemarks);
     assert.deepEqual(repeated.changes, []);
     const recovered = detail({ checks: [required, check("e2e", "success")] });
     const final = evaluatePullRequestWatch(repeated.next, recovered, noRemarks);
-    assert.deepEqual(final.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+    assert.deepEqual(final.changes, []);
     assert.deepEqual(evaluatePullRequestWatch(final.next, recovered, noRemarks).changes, []);
   });
 
@@ -1335,6 +1456,7 @@ Review triggered.
     assert.isFalse(pending([], watch({ headSha: "aaaaaaaaaa", checksPending: false })));
     const unreadable = { ...check("approvals", "action-required"), placeholder: true };
     assert.isTrue(pending([unreadable], watch({ headSha: "aaaaaaaaaa", checksPending: true })));
+    assert.isTrue(pending([ci, unreadable], watch({ headSha: "aaaaaaaaaa", checksPending: true })));
   });
 
   it("waits a while for a new head's checks on every host", () => {

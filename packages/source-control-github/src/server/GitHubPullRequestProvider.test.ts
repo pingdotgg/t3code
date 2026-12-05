@@ -587,6 +587,77 @@ it.effect("discovers workflow approval for a same-repository bot pull request", 
   ),
 );
 
+it.effect.each(["unavailable", "rate-limited", "paused"] as const)(
+  "keeps an unfinished workflow lookup that is %s from reporting completion",
+  (result) =>
+    Effect.gen(function* () {
+      const provider = yield* make;
+      const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+      const readChecks = provider.getChangeRequestChecks;
+      if (readChecks === undefined) return yield* Effect.die("checks read missing");
+      if (result !== "unavailable") {
+        expect(yield* readChecks(input).pipe(Effect.flip)).toMatchObject({
+          reason: "rate-limited",
+          retryAt: 1_900_000_000_000,
+        });
+        return;
+      }
+      const detail = yield* provider.getChangeRequest(input);
+      expect(yield* readChecks(input)).toMatchObject({ checks: detail.checks });
+      expect(detail.workflowApprovalsRequired).toBe(0);
+      expect(detail.checks).toEqual([
+        { name: "build", status: "success", required: true, description: null, url: null },
+        {
+          name: "Workflow run status",
+          status: "pending",
+          description: "GitHub could not determine whether workflow runs have finished.",
+          url: null,
+          placeholder: true,
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+          revalidateChecks: (_input, read) => read,
+          getPullRequestDetail: () =>
+            Effect.succeed({
+              ...openDetail,
+              checks: [
+                {
+                  name: "build",
+                  status: "success" as const,
+                  required: true,
+                  description: null,
+                  url: null,
+                },
+              ],
+            }),
+          listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
+          listUnfinishedWorkflowRuns: () =>
+            Effect.fail(
+              result === "unavailable"
+                ? new GitHubRequestPolicy.GitHubApiResponseError({
+                    host: "github.com",
+                    operation: "listUnfinishedWorkflowRuns",
+                    status: 503,
+                  })
+                : result === "rate-limited"
+                  ? new GitHubRequestPolicy.GitHubApiRateLimitError({
+                      host: "github.com",
+                      operation: "listUnfinishedWorkflowRuns",
+                      retryAt: 1_900_000_000_000,
+                    })
+                  : new SourceControlRateLimit.SourceControlRateLimitPausedError({
+                      provider: SourceControlProviderKind.make("github"),
+                      host: "github.com",
+                      retryAt: 1_900_000_000_000,
+                    }),
+            ),
+        }),
+      ),
+    ),
+);
+
 it.effect("keeps an unsafe workflow approval scope visible as unknown", () =>
   Effect.gen(function* () {
     const provider = yield* make;
