@@ -4,6 +4,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import {
   applyServerProviderDeltas,
+  compactProviderModelCapabilities,
+  expandProviderModelCapabilities,
   OtlpEndpointCheckInput,
   resolveEnvironmentMachineKind,
   ServerConfigProviderStatusDeltasPayload,
@@ -166,5 +168,81 @@ describe("OtlpEndpointCheckInput", () => {
     for (const url of ["data:text/plain,ok", "file:///etc/hosts", "collector:4318/v1/traces"]) {
       expect(() => decode({ signal: "traces", url })).toThrow();
     }
+  });
+});
+
+describe("model capability profiles", () => {
+  const effort = {
+    id: "effort",
+    label: "Effort",
+    type: "select",
+    options: [
+      { id: "low", label: "Low" },
+      { id: "high", label: "High", isDefault: true },
+    ],
+  };
+  const model = (slug: string, capabilities: unknown) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities,
+  });
+  const providers = decodeServerProviders([
+    {
+      ...baseProviderSnapshot,
+      models: [
+        model("a", { optionDescriptors: [effort] }),
+        model("b", null),
+        model("c", { optionDescriptors: [{ ...effort, id: "speed" }] }),
+      ],
+    },
+    {
+      ...baseProviderSnapshot,
+      instanceId: "claudeAgent",
+      models: [model("d", { optionDescriptors: [effort] })],
+    },
+  ]);
+
+  it("send repeated option descriptors once and expand to the original models", () => {
+    const compact = compactProviderModelCapabilities(providers);
+    // Only the descriptors two models share move; the one-off stays inline.
+    expect(Object.keys(compact.modelCapabilityProfiles ?? {})).toEqual(["p0"]);
+    expect(compact.providers.flatMap((p) => p.models.map((m) => m.capabilities))).toEqual([
+      { optionProfileId: "p0" },
+      null,
+      providers[0]!.models[2]!.capabilities,
+      { optionProfileId: "p0" },
+    ]);
+    expect(
+      expandProviderModelCapabilities(compact.providers, compact.modelCapabilityProfiles),
+    ).toEqual(providers);
+
+    // Nothing repeated leaves the list as an older client reads it.
+    const single = providers.slice(0, 1);
+    expect(compactProviderModelCapabilities(single)).toEqual({ providers: single });
+  });
+
+  it("expand a delta that carries only some providers' models", () => {
+    const next = providers.map((provider) => ({ ...provider, message: "Checked" }));
+    const deltas = serverProviderDeltas(providers, [
+      { ...next[0]!, models: [...next[0]!.models, ...providers[1]!.models] },
+      next[1]!,
+    ]);
+    expect(deltas[1]).not.toHaveProperty("models");
+    const compact = compactProviderModelCapabilities(deltas);
+    expect(compact.modelCapabilityProfiles).toEqual({
+      p0: providers[1]!.models[0]!.capabilities!.optionDescriptors,
+    });
+    const rebuilt = applyServerProviderDeltas(
+      providers,
+      expandProviderModelCapabilities(compact.providers, compact.modelCapabilityProfiles),
+    );
+    expect(rebuilt[0]?.models.map((m) => m.capabilities?.optionDescriptors?.[0]?.id)).toEqual([
+      "effort",
+      undefined,
+      "speed",
+      "effort",
+    ]);
+    expect(rebuilt[1]).toEqual(next[1]);
   });
 });
