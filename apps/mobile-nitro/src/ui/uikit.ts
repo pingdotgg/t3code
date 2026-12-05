@@ -208,7 +208,7 @@ export function setComposeTabHidden(hidden: boolean): void {
   native.setComposeTabHidden(hidden);
 }
 
-/** Android-only: switches bottom navigation style and syncs native chrome palette. */
+/** See T3UIKit.setAndroidNavigationStyle: syncs the native chrome palette. */
 export function setAndroidNavigationStyle(style: string): void {
   native ??= new T3UIKit();
   native.setAndroidNavigationStyle(style);
