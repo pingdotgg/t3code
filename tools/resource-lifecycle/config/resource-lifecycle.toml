@@ -1,0 +1,93 @@
+# t3-lifecycle configuration
+#
+# Copy to /etc/t3code/resource-lifecycle.toml and edit. Every value shown is the
+# built-in default unless noted. Thresholds measure the filesystem selected by
+# storage.check_mount, not necessarily the filesystem containing paths.base_dir.
+
+[paths]
+base_dir = "/opt/t3code"
+# state_dir = "/opt/t3code/userdata/resource-lifecycle"
+# worktrees_dir = "/opt/t3code/worktrees"
+# scratch_dir = "/opt/t3code/scratch"
+# npm_cache = "~/.npm"
+# uv_cache = "~/.cache/uv"
+# pip_cache = "~/.cache/pip"
+# playwright_cache = "~/.cache/ms-playwright"
+# corepack_cache = "~/.cache/node/corepack"
+# pnpm_store = "~/.local/share/pnpm/store"
+# yarn_cache = "/usr/local/share/.cache/yarn"
+
+[storage]
+warning_percent = 70
+routine_percent = 75
+aggressive_percent = 85
+critical_percent = 90
+# Allow automatic mutations. Monitoring, reports and alerts remain enabled.
+auto_cleanup = true
+# Treat free space below this as at least a routine-cleanup event.
+min_free_gib = 2.0
+# Mount point to measure. Linux bind mounts are supported.
+check_mount = "/"
+
+[retention]
+stopped_container_hours = 24
+network_hours = 24
+# Volume retention controls reporting only; volumes are never removed.
+volume_days = 7
+# Data and unclassifiable volumes get a longer reporting window.
+data_volume_days = 14
+image_days = 14
+build_cache_hours = 72
+build_cache_keep_bytes = 536870912
+npm_days = 14
+uv_days = 14
+playwright_days = 30
+corepack_days = 30
+worktree_orphan_days = 7
+scratch_orphan_days = 7
+# Anything touched within this window counts as active.
+recent_protection_hours = 24
+
+[safety]
+# Start in dry-run. Audit reports stay read-only either way.
+dry_run = true
+# Unowned Docker resources are never deleted; this key exists only to make the
+# constraint explicit and is rejected if set to true.
+allow_unowned = false
+require_verified_adoption = true
+# Only "report" is supported. T3 Code's built-in cleanup owns worktree removal.
+worktree_mode = "report"
+# Only "report" is supported; the companion does not remove scratch folders.
+scratch_mode = "report"
+# Running containers are always protected. This switch cannot be disabled;
+# use stop_retired_running_containers for the explicit opt-in stop path.
+protect_running_containers = true
+# Requires an explicit opt-in because it stops a running workload.
+stop_retired_running_containers = false
+# Host-wide `docker builder prune`. Opt-in: disabled by default.
+build_cache_prune = false
+
+[caches]
+# Separate opt-in from Docker cleanup. Even routine native actions mutate caches.
+enabled = false
+npm = true
+uv = true
+pip = true
+# Include Playwright retention and reference decisions (never removes browsers).
+playwright = true
+corepack = true
+pnpm = true
+yarn = true
+# Destructive cache commands are opt-in even at the critical threshold.
+aggressive_npm_clean = false
+aggressive_uv_clean = false
+aggressive_corepack_clean = false
+
+[alerts]
+# webhook_url = "https://example.invalid/hooks/t3-storage"
+# command = "/usr/local/bin/notify-storage"
+critical_cooldown_minutes = 60
+
+[labels]
+prefix = "io.t3code"
+owner = "t3code"

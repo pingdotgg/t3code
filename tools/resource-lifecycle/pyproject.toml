@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "t3code-resource-lifecycle"
+version = "0.1.0"
+description = "Safe, ownership-aware storage and Docker resource lifecycle management for T3 Code hosts"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "T3 Code operators" }]
+dependencies = []
+
+[project.scripts]
+t3-lifecycle = "t3lifecycle.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
