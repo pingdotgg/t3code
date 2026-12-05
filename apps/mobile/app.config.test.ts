@@ -6,16 +6,26 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () =>
+    Object.fromEntries(
+      [
+        "APP_VARIANT",
+        "T3CODE_APP_NAME",
+        "T3CODE_IOS_TEAM_ID",
+        "T3CODE_IOS_PERSONAL_TEAM",
+        "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID",
+      ].flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])),
+    ),
 }));
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function loadConfig(variant: string | undefined) {
+async function loadConfig(variant: string | undefined, env: Record<string, string> = {}) {
   vi.resetModules();
   vi.stubEnv("APP_VARIANT", variant);
+  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
   return (await import("./app.config.ts")).default;
 }
 
@@ -44,4 +54,29 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+// Saved environments and the T3 Connect session live in this group; losing it signs users out.
+const keychainGroups = ["$(AppIdentifierPrefix)com.t3tools.t3code"];
+
+it("keeps T3's team, name and associated domains in the default build", async () => {
+  const config = await loadConfig(undefined);
+  expect(config.name).toBe("T3 Code");
+  expect(config.ios?.appleTeamId).toBe("ARK85ZXQ4Z");
+  expect(config.ios?.associatedDomains).toHaveLength(3);
+  expect(config.ios?.entitlements?.["keychain-access-groups"]).toEqual(keychainGroups);
+});
+
+it("builds a personal-team app under another team with the T3 keychain group", async () => {
+  const config = await loadConfig(undefined, {
+    T3CODE_IOS_PERSONAL_TEAM: "1",
+    T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: "com.example.t3code",
+    T3CODE_IOS_TEAM_ID: "ABCDE12345",
+    T3CODE_APP_NAME: "Example Code",
+  });
+  expect(config.name).toBe("Example Code");
+  expect(config.ios?.bundleIdentifier).toBe("com.example.t3code");
+  expect(config.ios?.appleTeamId).toBe("ABCDE12345");
+  expect(config.ios?.associatedDomains).toBeUndefined();
+  expect(config.ios?.entitlements?.["keychain-access-groups"]).toEqual(keychainGroups);
 });
