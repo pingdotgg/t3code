@@ -28,7 +28,7 @@ final class GitCommitViewController: UITableViewController {
     private let isDefault: Bool
     private let submit: (GitCommitDraft) -> Void
     private var included: Set<String>
-    private let message = PlainReadingTextView(.body)
+    private let message = PlainReadingTextView(frame: .zero, textContainer: nil)
     private let createBranch = UISwitch()
 
     init(

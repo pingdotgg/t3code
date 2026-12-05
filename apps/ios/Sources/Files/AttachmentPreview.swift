@@ -125,7 +125,7 @@ enum AttachmentPreview {
         let viewer = AssetViewer(name: name) {
             try await download(resource, name: name, mime: mime, rpc: rpc)
         }
-        let navigation = UINavigationController(rootViewController: viewer)
+        let navigation = HorizontalNavigation(rootViewController: viewer)
         navigation.modalPresentationStyle = .pageSheet
         (source.presentedViewController ?? source).present(navigation, animated: true)
     }
@@ -138,21 +138,39 @@ enum AttachmentPreview {
     }
 }
 
-// A signed URL expires. Give Quick Look and the share sheet a private local copy for their entire lifetime.
+// A draft can disappear after Send and a signed URL can expire while the share sheet is open.
 final class LocalAsset: Sendable {
     let url: URL
     private let directory: URL
 
-    private init(directory: URL, filename: String) {
-        self.directory = directory
+    private init(filename: String) throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         self.url = directory.appendingPathComponent(filename, isDirectory: false)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     }
 
     deinit { try? FileManager.default.removeItem(at: directory) }
 
+    var type: UTType? { UTType(filenameExtension: url.pathExtension) }
+
+    var prefersText: Bool {
+        guard let type else { return false }
+        return type.conforms(to: .plainText) || type.conforms(to: .json) || type.conforms(to: .yaml)
+    }
+
+    static func copy(_ file: ComposerAttachment) throws -> LocalAsset {
+        let copy = try LocalAsset(filename: filename(file.name, mime: file.mimeType))
+        try FileManager.default.copyItem(at: file.fileURL, to: copy.url)
+        return copy
+    }
+
     @MainActor func share(from source: UIViewController, anchor: UIBarButtonItem?) {
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        sheet.popoverPresentationController?.sourceItem = anchor
+        if let anchor {
+            sheet.popoverPresentationController?.sourceItem = anchor
+        } else {
+            sheet.popoverPresentationController?.sourceView = source.view
+        }
         sheet.completionWithItemsHandler = { [self] _, _, _, _ in withExtendedLifetime(self) {} }
         source.present(sheet, animated: true)
     }
@@ -179,16 +197,23 @@ final class LocalAsset: Sendable {
             throw URLError(.badServerResponse)
         }
         try Task.checkCancellation()
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-            UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        let copy = LocalAsset(directory: directory, filename: filename(name, mime: mime ?? response.mimeType))
+        let copy = try LocalAsset(filename: filename(name, mime: mime ?? response.mimeType))
         try FileManager.default.moveItem(at: temporary, to: copy.url)
         return copy
     }
+
+    @concurrent func readText() async -> String? {
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+            size <= 8 * 1024 * 1024,
+            let data = try? Data(contentsOf: url)
+        else { return nil }
+        let utf16 = data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff])
+        guard let string = String(data: data, encoding: utf16 ? .utf16 : .utf8), !string.contains("\0") else { return nil }
+        return string
+    }
 }
 
-private final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
+final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
     private let download: @Sendable () async throws -> LocalAsset
     private var asset: LocalAsset?
     private var request: Task<Void, Never>?
@@ -229,41 +254,34 @@ private final class AssetViewer: UIViewController, QLPreviewControllerDataSource
                     primaryAction: UIAction { [weak self] _ in
                         self?.share()
                     })
-                let type = UTType(filenameExtension: file.url.pathExtension)
-                if type?.conforms(to: .audiovisualContent) == true {
+                if file.type?.conforms(to: .audiovisualContent) == true {
                     let player = AVPlayerViewController()
                     player.player = AVPlayer(url: file.url)
                     embed(player)
-                } else if QLPreviewController.canPreview(file.url as NSURL) {
+                    return
+                }
+                // Quick Look compares the entire document for each accessible paragraph in a text file.
+                let canPreview = !file.prefersText && QLPreviewController.canPreview(file.url as NSURL)
+                if !canPreview, let contents = await file.readText() {
+                    let reader = OutputReaderController()
+                    embed(reader)
+                    reader.text.text = contents
+                    // On the cover, the sheet fits one toolbar above the keyboard.
+                    reader.find.onVisibilityChange = { [weak self] visible in
+                        self?.navigationController?.setNavigationBarHidden(visible, animated: false)
+                    }
+                    navigationItem.rightBarButtonItems?.append(reader.searchButton)
+                } else if canPreview {
                     let preview = QLPreviewController()
                     preview.dataSource = self
                     embed(preview)
                 } else {
-                    let contents = await Task.detached { () -> String? in
-                        guard let size = try? file.url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                            size <= 8 * 1024 * 1024,
-                            let string = try? String(contentsOf: file.url, encoding: .utf8), !string.contains("\0")
-                        else { return nil }
-                        return string
-                    }.value
-                    if let contents {
-                        let text = PlainReadingTextView(.code)
-                        text.isEditable = false
-                        text.isFindInteractionEnabled = true
-                        text.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 24, right: 12)
-                        text.backgroundColor = .black
-                        text.text = contents
-                        text.frame = view.bounds
-                        text.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                        view.addSubview(text)
-                    } else {
-                        var state = UIContentUnavailableConfiguration.empty()
-                        state.text = String(localized: "No preview available")
-                        state.image = UIImage(systemName: "doc")
-                        state.button.title = String(localized: "Open or Share")
-                        state.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.share() }
-                        contentUnavailableConfiguration = state
-                    }
+                    var state = UIContentUnavailableConfiguration.empty()
+                    state.text = String(localized: "No preview available")
+                    state.image = UIImage(systemName: "doc")
+                    state.button.title = String(localized: "Open or Share")
+                    state.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.share() }
+                    contentUnavailableConfiguration = state
                 }
             } catch {
                 guard let self, !Task.isCancelled else { return }

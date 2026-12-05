@@ -60,6 +60,7 @@ This server checks the file hash and orders saves to the same resolved path. The
 - During a turn, hold Send to choose **Queue next** or **Steer now**. Set the default and the hardware Return key in **Settings → Chat input**. Tap the queue to edit or remove a message.
 - In **Settings → Appearance**, adjust text, code and terminal sizes. Choose **Zen** to hide intermediate replies and tool steps. Find can still reveal a hidden result.
 - Select text and tap **Quote** to insert it at the cursor. Large pastes can become text attachments when the server supports file uploads.
+- Tap a text attachment in a draft or message to read it. Use **Search** to find a line. For text over 8 MiB or an unsupported encoding, use **Open or Share** to open the original file in another app.
 - With the share extension, select **T3 Native** in another app’s share sheet and tap **Save**. Open the app and choose a project or an existing conversation. Check the draft and tap Send when ready. To return later, open **Shared items** from the thread list title or the command palette. You can discard a saved item there. Pending items stay on the device across machine changes and sign-out.
 - Use the command button or Command-K to search threads, messages, projects and actions. Start with `>` to show only commands. A message result opens Find at the match.
 - Tap the title above the thread list for **Open T3 Code link** and **Customize toolbar**. Review a linked prompt before adding it to a draft.

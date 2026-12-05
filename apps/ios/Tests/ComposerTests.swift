@@ -178,7 +178,7 @@ final class ComposerTests: XCTestCase {
         let preview = try ComposerPreview(file: file, attachments: restored.attachments)
         file.remove()
         try withExtendedLifetime(preview) {
-            let url = try XCTUnwrap(preview.urls.first)
+            let url = try XCTUnwrap(preview.files.first?.url)
             XCTAssertEqual(url.lastPathComponent, file.name)
             XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "first\nsecond")
         }

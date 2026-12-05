@@ -24,6 +24,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     private let previous = UIButton(type: .system)
     private let nextButton = UIButton(type: .system)
     var onRead: (() -> Void)?
+    var onVisibilityChange: ((Bool) -> Void)?
 
     init(text: UITextView) {
         self.text = text
@@ -112,6 +113,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         onRead?()
         if isHidden {
             isHidden = false
+            onVisibilityChange?(true)
             superview?.setNeedsLayout()
             superview?.layoutIfNeeded()
             search()
@@ -125,6 +127,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         session.invalidateFoundResults()
         text.selectedRange.length = 0
         isHidden = true
+        onVisibilityChange?(false)
         superview?.setNeedsLayout()
     }
 

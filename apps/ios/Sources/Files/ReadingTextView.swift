@@ -1,12 +1,8 @@
 import UIKit
 
-final class PlainReadingTextView: AccessibleTextView {
-    enum Style { case body, code }
-    private let style: Style
-
-    init(_ style: Style) {
-        self.style = style
-        super.init(frame: .zero, textContainer: nil)
+final class PlainReadingTextView: UITextView {
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateFont() }
         NotificationCenter.default.addObserver(self, selector: #selector(updateFont),
                                                name: ReadingSizes.didChange, object: nil)
@@ -16,9 +12,7 @@ final class PlainReadingTextView: AccessibleTextView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     @objc private func updateFont() {
-        let category = traitCollection.preferredContentSizeCategory
-        let sizes = ReadingSizes.current
-        let next = style == .code ? sizes.codeFont(for: category, base: 14) : sizes.bodyFont(for: category)
+        let next = ReadingSizes.current.bodyFont(for: traitCollection.preferredContentSizeCategory)
         guard next != font else { return }
         preservingReadingPosition { font = next }
     }
