@@ -40,6 +40,7 @@ describe("parseNewThreadLink", () => {
     });
     for (const [repo, repository] of [
       ["octocat/Hello-World", github("octocat/Hello-World")],
+      ["http://github.com/octocat/Hello-World", github("octocat/Hello-World")],
       ["https://github.com/octocat/Hello-World?tab=readme-ov-file", github("octocat/Hello-World")],
       ["https://github.com/octocat/Hello-World/#readme", github("octocat/Hello-World")],
       ["https://github.com/octocat/Hello-World/tree/main", github("octocat/Hello-World")],

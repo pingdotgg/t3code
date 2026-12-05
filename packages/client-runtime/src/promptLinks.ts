@@ -71,7 +71,8 @@ function readRepository(value: string): PromptLinkRepository | null {
   const segments = path.split("/");
   if (segments.length < 2 || segments.some((segment) => /^(?:\.+)?$/u.test(segment))) return null;
   const host = url.hostname.toLowerCase();
-  const webUrl = `${url.origin}/${path}`;
+  // A link may say http, but the clone it offers always goes over https.
+  const webUrl = `https://${url.host}/${path}`;
   return isRepositoryRoot(kind, host, path, webUrl) ? { host, path, url: webUrl } : null;
 }
 
