@@ -122,7 +122,7 @@ describe("AzureDevOpsCli.layer", () => {
         ],
         cwd: "/repo",
         notFoundDetail: "Pull request not found.",
-        timeoutMs: 30_000,
+        timeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
       });
       assert.strictEqual(result.isCrossRepository, false);
     }).pipe(Effect.provide(layer)),
@@ -217,6 +217,29 @@ describe("AzureDevOpsCli.layer", () => {
         url: "https://dev.azure.com/acme/project/_git/repo",
         sshUrl: "git@ssh.dev.azure.com:v3/acme/project/repo",
       });
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps a nonbreaking space at the end of the default branch", () =>
+    Effect.gen(function* () {
+      mockRun.mockReturnValueOnce(
+        Effect.succeed(
+          processOutput(
+            JSON.stringify({
+              name: "repo",
+              webUrl: "https://dev.azure.com/acme/project/_git/repo",
+              remoteUrl: "https://dev.azure.com/acme/project/_git/repo",
+              sshUrl: "git@ssh.dev.azure.com:v3/acme/project/repo",
+              defaultBranch: "refs/heads/release\u00a0",
+            }),
+          ),
+        ),
+      );
+
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const branch = yield* az.getDefaultBranch({ cwd: "/repo", repository: "repo" });
+
+      assert.strictEqual(branch, "release\u00a0");
     }).pipe(Effect.provide(layer)),
   );
 
@@ -336,6 +359,18 @@ describe("AzureDevOpsCli.layer", () => {
         assert.strictEqual(error._tag, "AzureDevOpsPullRequestNotFoundError");
       }
       expect(mockRun).not.toHaveBeenCalled();
+    }).pipe(Effect.provide(layer)),
+  );
+
+  // az can spend 30+ seconds just loading itself when endpoint security scans every file it opens.
+  it.effect("gives a pull request list longer than a slow az start-up takes", () =>
+    Effect.gen(function* () {
+      mockRun.mockReturnValueOnce(Effect.succeed(processOutput("[]")));
+
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      yield* az.listPullRequests({ cwd: "/repo", headSelector: "feature", state: "all" });
+
+      expect(mockRun.mock.calls.at(-1)?.[0].timeoutMs).toBeGreaterThan(34_000);
     }).pipe(Effect.provide(layer)),
   );
 
@@ -574,6 +609,8 @@ describe("scopeAzureCliArgs", () => {
     ["git@ssh.dev.azure.com:v3/acme/My%20Project/My%20Repo", "https://dev.azure.com/acme"],
     ["ssh://git@ssh.dev.azure.com:22/v3/acme/My%20Project/My%20Repo", "https://dev.azure.com/acme"],
     ["git@vs-ssh.visualstudio.com:v3/acme/My%20Project/My%20Repo", "https://acme.visualstudio.com"],
+    ["https://dev.azure.com/acme/My%20Project/_git/My%20Repo/", "https://dev.azure.com/acme"],
+    ["git@ssh.dev.azure.com:v3/acme/My%20Project/My%20Repo/", "https://dev.azure.com/acme"],
   ])("reads the organization of %s", (url, organization) => {
     expect(scopeAzureCliArgs(show, url)).toEqual([
       "repos",
@@ -584,6 +621,27 @@ describe("scopeAzureCliArgs", () => {
       organization,
       "--project=My Project",
       "--repository=My Repo",
+    ]);
+  });
+
+  it.each([
+    ["https://dev.azure.com/acme/_git/My%20Repo", "https://dev.azure.com/acme", "My Repo"],
+    ["https://acme.visualstudio.com/_git/My%20Repo", "https://acme.visualstudio.com", "My Repo"],
+    [
+      "https://acme.visualstudio.com/DefaultCollection/_git/My%20Repo",
+      "https://acme.visualstudio.com",
+      "My Repo",
+    ],
+  ])("reads shorthand %s as a project named after its repository", (url, organization, name) => {
+    expect(scopeAzureCliArgs(show, url)).toEqual([
+      "repos",
+      "show",
+      "--detect",
+      "false",
+      "--organization",
+      organization,
+      `--project=${name}`,
+      `--repository=${name}`,
     ]);
   });
 
@@ -650,8 +708,18 @@ describe("primaryRemoteUrl", () => {
       remotes(azure("upstream"), ["origin", "https://github.com/acme/repo"]),
       "https://github.com/acme/repo",
     ],
+    [
+      `origin\t${azure("origin")[1]} (fetch) [blob:none]\norigin\tpush-url (push)\n`,
+      azure("origin")[1],
+    ],
+    [
+      remotes(["origin", "https://dev.azure.com/acme/My Project/_git/My Repo"]),
+      "https://dev.azure.com/acme/My Project/_git/My Repo",
+    ],
+    [remotes(["backup", "/Users/alice/My Repos/app"], azure("origin")), azure("origin")[1]],
     [remotes(), null],
     [`origin\t${azure("origin")[1]} (fetch)`, null],
+    [remotes(["origin", "https://dev.azure.com/acme/My\tProject/_git/Repo"]), null],
   ])("picks the scoping remote from %j", (output, url) => {
     expect(primaryRemoteUrl(output)).toBe(url);
   });

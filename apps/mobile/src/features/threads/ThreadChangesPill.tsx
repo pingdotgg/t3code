@@ -1,5 +1,5 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { Pressable } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
@@ -11,15 +11,15 @@ export function ThreadChangesPill(props: {
 }) {
   const gt = useGT();
   const { count, additions, deletions, kind } = props.summary;
-  const files = gt("{count, plural, one {{count} file} other {{count} files}}", { count });
+  const files = gt`${plural({ count }, { one: part`${{ count }} file`, other: part`${{ count }} files` })}`;
   const insertions = formatDiffCount(additions);
   const removals = formatDiffCount(deletions);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={[
-        gt("Review changes"),
-        kind === "working-tree" ? gt("Working tree") : gt("Turn changes"),
+        gt`Review changes`,
+        kind === "working-tree" ? gt`Working tree` : gt`Turn changes`,
         files,
         `+${insertions}`,
         `−${removals}`,

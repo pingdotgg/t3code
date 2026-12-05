@@ -118,7 +118,7 @@ export function ModelPresetRail(props: {
   const detail = previewStop
     ? previewStop.available
       ? previewStop.effort
-      : gt("Unavailable")
+      : gt`Unavailable`
     : props.currentEffort;
   const accent = previewStop?.accentColor ?? theme["--color-update-foreground"];
 
@@ -156,7 +156,7 @@ export function ModelPresetRail(props: {
             accessible
             collapsable={false}
             accessibilityRole="adjustable"
-            accessibilityLabel={gt("Model Switcher")}
+            accessibilityLabel={gt`Model Switcher`}
             accessibilityValue={{
               min: 1,
               max: count,
@@ -209,7 +209,7 @@ export function ModelPresetRail(props: {
           onPress={props.onDismiss}
         >
           <Text textRole="footnote" className="text-foreground-muted">
-            {gt("Cancel")}
+            {gt`Cancel`}
           </Text>
         </Pressable>
         <Pressable
@@ -218,7 +218,7 @@ export function ModelPresetRail(props: {
           onPress={props.onOpenLibrary}
         >
           <Text textRole="footnote" className="text-foreground">
-            {gt("All models")}
+            {gt`All models`}
           </Text>
         </Pressable>
         {previewStop?.available ? (
@@ -228,7 +228,7 @@ export function ModelPresetRail(props: {
             onPress={() => applyStop(previewIndex)}
           >
             <Text textRole="footnote" className="font-t3-bold text-foreground">
-              {gt("Select")}
+              {gt`Select`}
             </Text>
           </Pressable>
         ) : null}

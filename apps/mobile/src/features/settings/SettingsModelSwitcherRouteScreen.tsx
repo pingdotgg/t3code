@@ -139,7 +139,7 @@ export function SettingsModelSwitcherRouteScreen() {
   };
 
   return (
-    <SettingsScreen title={gt("Model Switcher")}>
+    <SettingsScreen title={gt`Model Switcher`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
@@ -150,10 +150,10 @@ export function SettingsModelSwitcherRouteScreen() {
       >
         {availableTargets.length === 0 ? (
           <Text className="px-2 text-foreground-muted">
-            {gt("Connect an environment to configure model presets.")}
+            {gt`Connect an environment to configure model presets.`}
           </Text>
         ) : (
-          <SettingsSection title={gt("Environment")}>
+          <SettingsSection title={gt`Environment`}>
             {availableTargets.map((target, index) => (
               <ListChoiceRow
                 key={target.environmentId}
@@ -172,21 +172,15 @@ export function SettingsModelSwitcherRouteScreen() {
         {environment ? (
           <>
             <SettingsSection
-              title={gt("Presets")}
-              footer={gt("Choose up to {max} presets per environment. We recommend {suggested}.", {
-                max: MAX_MODEL_PRESETS,
-                suggested: SUGGESTED_MODEL_PRESETS,
-              })}
+              title={gt`Presets`}
+              footer={gt`Choose up to ${{ max: MAX_MODEL_PRESETS }} presets per environment. We recommend ${{ suggested: SUGGESTED_MODEL_PRESETS }}.`}
             >
               {presets.map((preset, index) => {
                 const option = resolveModelPreset(preset, options);
                 const effort = option ? describeModelPresetEffort(option, preset.selection) : "";
                 const description = option
                   ? [option.providerLabel, option.label, effort].filter(Boolean).join(" · ")
-                  : gt("Unavailable: {provider} · {model}", {
-                      provider: preset.selection.instanceId,
-                      model: preset.selection.model,
-                    });
+                  : gt`Unavailable: ${{ provider: preset.selection.instanceId }} · ${{ model: preset.selection.model }}`;
                 return (
                   <View
                     key={preset.id}
@@ -265,9 +259,7 @@ export function SettingsModelSwitcherRouteScreen() {
                     </View>
                     <ListActionRow
                       tone="danger"
-                      label={gt("Remove {name}", {
-                        name: preset.label || option?.label || preset.selection.model,
-                      })}
+                      label={gt`Remove ${{ name: preset.label || option?.label || preset.selection.model }}`}
                       disabled={!ready}
                       onPress={() => {
                         void updatePresets((current) =>
@@ -285,7 +277,7 @@ export function SettingsModelSwitcherRouteScreen() {
               })}
               {presets.length > 0 ? <View className="border-t border-border-subtle" /> : null}
               <ListRow
-                label={gt("Add preset")}
+                label={gt`Add preset`}
                 icon="plus"
                 disabled={!ready || presets.length >= MAX_MODEL_PRESETS}
                 onPress={() =>
@@ -301,20 +293,20 @@ export function SettingsModelSwitcherRouteScreen() {
             </SettingsSection>
             {draft ? (
               <>
-                <SettingsSection title={gt("Display name (optional)")}>
+                <SettingsSection title={gt`Display name (optional)`}>
                   <AppTextInput
-                    accessibilityLabel={gt("Display name (optional)")}
+                    accessibilityLabel={gt`Display name (optional)`}
                     value={draft.label}
                     onChangeText={(label) => setDraft({ ...draft, label })}
-                    placeholder={gt("Use model name")}
+                    placeholder={gt`Use model name`}
                     className="min-h-12 px-4 py-3 text-base text-foreground"
                   />
                 </SettingsSection>
                 <SettingsSection
-                  title={gt("Model")}
+                  title={gt`Model`}
                   footer={
                     options.length === 0
-                      ? gt("No models are available on this environment.")
+                      ? gt`No models are available on this environment.`
                       : undefined
                   }
                 >
@@ -341,7 +333,7 @@ export function SettingsModelSwitcherRouteScreen() {
                     ))
                   ) : (
                     <ListRow
-                      label={selectedOption?.label ?? draft.selection?.model ?? gt("Choose model")}
+                      label={selectedOption?.label ?? draft.selection?.model ?? gt`Choose model`}
                       description={selectedOption?.providerLabel}
                       disabled={options.length === 0}
                       onPress={() => setDraft({ ...draft, choosingModel: true })}
@@ -349,7 +341,7 @@ export function SettingsModelSwitcherRouteScreen() {
                   )}
                 </SettingsSection>
                 {!draft.choosingModel && choices.length > 1 ? (
-                  <SettingsSection title={gt("Effort")}>
+                  <SettingsSection title={gt`Effort`}>
                     {choices.map((choice, index) => (
                       <ListChoiceRow
                         key={choice.label}
@@ -367,7 +359,7 @@ export function SettingsModelSwitcherRouteScreen() {
                 ) : null}
                 <SettingsSection>
                   <ListRow
-                    label={gt("Save preset")}
+                    label={gt`Save preset`}
                     disabled={
                       draft.choosingModel ||
                       !ready ||
@@ -384,7 +376,7 @@ export function SettingsModelSwitcherRouteScreen() {
                     }
                     onPress={save}
                   />
-                  <ListRow label={gt("Cancel")} onPress={() => setDraft(null)} />
+                  <ListRow label={gt`Cancel`} onPress={() => setDraft(null)} />
                 </SettingsSection>
               </>
             ) : null}
