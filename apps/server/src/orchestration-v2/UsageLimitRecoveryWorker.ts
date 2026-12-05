@@ -79,7 +79,8 @@ export function limitRecoveryCommand(
   };
 }
 
-// Events that can make a thread a candidate or change its command; streaming and unrelated thread metadata cannot.
+// Events that can make a thread a candidate or change its command; streaming items and
+// unrelated thread metadata cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) => {
   switch (event.type) {
     case "thread.archived":
@@ -89,6 +90,8 @@ const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) => {
     case "thread.unsettled":
     case "thread.snoozed":
     case "thread.unsnoozed":
+    // Pinning unsettles and unsnoozes the thread.
+    case "thread.pinned":
     case "thread.metadata-updated":
     case "thread.provider-switched":
     case "run.created":

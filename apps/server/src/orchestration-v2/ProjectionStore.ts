@@ -5465,7 +5465,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             MIN(CASE WHEN julianday(snoozed_until) > julianday(${nowIso})
               THEN (julianday(snoozed_until) - 2440587.5) * 86400000 END) AS snooze_ms
           FROM (
-            -- Spelled as in 131_LimitRecoveryAutoResumeIndex so the covering partial index serves it.
+            -- Spelled as in 132_LimitRecoveryAutoResumeIndex so the covering partial index serves it.
             SELECT
               CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.resetAt') END AS reset_at,
               CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END AS snoozed_until

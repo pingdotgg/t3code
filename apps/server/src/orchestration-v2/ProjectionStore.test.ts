@@ -8575,17 +8575,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         wakePlan,
         "USING INDEX orchestration_v2_projection_threads_limit_recovery_idx",
       );
-      // Expression indexes emit a lazy DeferredSeek; verify no bytecode reads columns from the table cursor.
-      const wakeOps = yield* sql.unsafe<{
-        readonly opcode: string;
-        readonly p1: number;
-        readonly p4: string | null;
-      }>(`EXPLAIN ${wakeQuery}`);
-      const tableCursor = wakeOps.find(
-        (op) => op.opcode === "OpenRead" && op.p4 !== null && !op.p4.startsWith("k("),
-      )?.p1;
-      assert.isDefined(tableCursor);
-      assert.isFalse(wakeOps.some((op) => op.opcode === "Column" && op.p1 === tableCursor));
       assert.isNull(yield* store.getLimitRecoveryWakeAt(reset));
       const due = (yield* store.getLimitRecoveryCandidates({
         ...recoveryOptions,

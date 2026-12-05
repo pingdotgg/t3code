@@ -3653,12 +3653,6 @@ export const OrchestrationV2Command = Schema.Union([
     ...ThreadPullRequestKey.fields,
   }),
   Schema.Struct({
-    type: Schema.Literal("thread.pull-request.unlink-many"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    pullRequests: Schema.Array(ThreadPullRequestKey),
-  }),
-  Schema.Struct({
     type: Schema.Literal("thread.pull-request-link.sync"),
     commandId: CommandId,
     threadId: ThreadId,
@@ -3997,6 +3991,13 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  // The MCP pull request toolkit unlinks a batch as one event instead of one per link.
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request.unlink-many"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    pullRequests: Schema.Array(ThreadPullRequestKey),
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

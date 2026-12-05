@@ -1084,11 +1084,8 @@ function unlinkThreadPullRequests(
       group.some((entry) => entry.source === "stack-dismissed") ||
       stackReferencedKeyIds.has(keyId);
     if (!keepsTombstone) continue;
-    const kept = group.find((entry) => entry.source !== "stack-dismissed") ?? existing;
-    const watch = kept.watch ?? group.find((entry) => entry.watch !== undefined)?.watch;
-    const survivor = watch === kept.watch ? kept : withPullRequestWatch(kept, watch);
     pullRequests.push({
-      ...withPullRequestWatch(survivor, undefined),
+      ...withPullRequestWatch(foldDuplicatesInto(existing, group).existing, undefined),
       source: "stack-dismissed" as const,
     });
   }
