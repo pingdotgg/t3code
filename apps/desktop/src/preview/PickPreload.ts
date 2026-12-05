@@ -444,6 +444,11 @@ const pageString = (source: unknown, key: string): string | null => {
   const value = pageField(source, key);
   return typeof value === "string" ? value : null;
 };
+// Script URLs, computed `url(...)` values and markup can hold an opened file's asset address.
+const pageText = (source: unknown, key: string): string | null => {
+  const value = pageString(source, key);
+  return value === null ? null : withoutPreviewAssetToken(value);
+};
 const pageNumber = (source: unknown, key: string): number | null => {
   const value = pageField(source, key);
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -451,7 +456,7 @@ const pageNumber = (source: unknown, key: string): number | null => {
 
 const toStackFrame = (frame: unknown): PickedElementStackFrame => ({
   functionName: pageString(frame, "functionName"),
-  fileName: pageString(frame, "fileName"),
+  fileName: pageText(frame, "fileName"),
   lineNumber: pageNumber(frame, "lineNumber"),
   columnNumber: pageNumber(frame, "columnNumber"),
 });
@@ -488,11 +493,11 @@ async function captureElement(element: Element): Promise<PickedElementPayload> {
       return {
         ...base,
         selector: pageString(context, "selector"),
-        htmlPreview: pageString(context, "htmlPreview") ?? "",
+        htmlPreview: pageText(context, "htmlPreview") ?? "",
         componentName: pageString(context, "componentName"),
         source: stack[0] ?? null,
         stack,
-        styles: pageString(context, "styles") ?? "",
+        styles: pageText(context, "styles") ?? "",
       };
     }
   } catch {}

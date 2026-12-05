@@ -4,5 +4,7 @@
  * expires, so annotations, which persist in the thread, record the address without it.
  */
 export function withoutPreviewAssetToken(url: string): string {
-  return url.replace(/(\/|%2F)api\1assets\1[\w.-]+(?=\1)/gi, "$1api$1assets");
+  // Tokens are `<base64url payload>.<base64url HMAC-SHA256>` (`AssetAccess.ts`), so other sites'
+  // `/api/assets/` paths stay intact.
+  return url.replace(/(\/|%2F)api\1assets\1[\w-]+\.[\w-]{43}(?=\1)/gi, "$1api$1assets");
 }

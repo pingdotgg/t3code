@@ -236,13 +236,35 @@ it("drops a straddling surrogate pair when falling back to outerHTML preview", a
 });
 
 it("records an opened file's page without its signed asset token", async () => {
+  const token = `eyJ2IjoxfQ.${"c2ln-_".repeat(7)}0`;
   using _restore = { [Symbol.dispose]: () => history.replaceState(null, "", "/") };
-  history.replaceState(null, "", "/api/assets/eyJ2.c2ln/site/index.html");
+  history.replaceState(null, "", `/api/assets/${token}/site/index.html`);
+  const asset = (path: string) => `${location.origin}/api/assets/${token}/site/${path}`;
+  const frame = {
+    functionName: "render",
+    fileName: asset("app.js"),
+    lineNumber: 1,
+    columnNumber: 2,
+  };
+  pageElementContext.mockResolvedValueOnce({
+    selector: "#card",
+    htmlPreview: `<img src="${asset("logo.png")}">`,
+    componentName: null,
+    styles: `background-image: url("${asset("bg.png")}");`,
+    stack: [frame],
+  });
   const card = document.body.appendChild(document.createElement("div"));
   const element = await pickAndAttach(card);
   const [, annotation] =
     ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL) ?? [];
-  const pageUrl = `${location.origin}/api/assets/site/index.html`;
-  expect((annotation as PreviewAnnotationPayload).pageUrl).toBe(pageUrl);
-  expect(element?.pageUrl).toBe(pageUrl);
+  const page = (path: string) => `${location.origin}/api/assets/site/${path}`;
+  const cleanFrame = { ...frame, fileName: page("app.js") };
+  expect((annotation as PreviewAnnotationPayload).pageUrl).toBe(page("index.html"));
+  expect(element).toMatchObject({
+    pageUrl: page("index.html"),
+    htmlPreview: `<img src="${page("logo.png")}">`,
+    styles: `background-image: url("${page("bg.png")}");`,
+    source: cleanFrame,
+    stack: [cleanFrame],
+  });
 });
