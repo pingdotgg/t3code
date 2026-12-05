@@ -51,4 +51,3 @@ export const startup = Promise.all([
     if (chunkLoadState.reloadScheduled) return;
     throw error;
   });
-// probe
