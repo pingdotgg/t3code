@@ -15,6 +15,7 @@
       (() => {
         const LIGHT_BACKGROUND = "#ffffff";
         const DARK_BACKGROUND = "#000000";
+        const THEME_STORAGE_KEY = "l3code:theme";
         const CUSTOM_THEMES_STORAGE_KEY = "l3code:themes:v1";
         const ENVIRONMENT_THEMES_STORAGE_KEY = "l3code:environment-themes:v1";
         const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "l3code:theme-follow-system";
@@ -199,9 +200,22 @@
               (appearance === value.appearance || isRecord(colors)),
           );
         };
-        const findStoredTheme = (storageKey, themeId) => {
+        const readThemeStorage = (key) => {
+          const storage = window.localStorage;
+          const value = storage.getItem(key);
+          if (value !== null) return value;
+          // Match the legacy prefix before any app modules can load.
+          const legacy = storage.getItem(`t${key.slice(1)}`);
+          if (legacy !== null) {
+            try {
+              storage.setItem(key, legacy);
+            } catch {}
+          }
+          return legacy;
+        };
+        const findStoredTheme = (storedThemes, themeId) => {
           try {
-            const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? "null");
+            const parsed = JSON.parse(storedThemes ?? "null");
             if (!Array.isArray(parsed)) return null;
             return (
               parsed.find((value) => isStoredCustomTheme(value) && value.id === themeId) ?? null
@@ -210,17 +224,16 @@
             return null;
           }
         };
-        // Same precedence as getThemeDefinition: saved custom themes, then published ones.
-        const findCustomTheme = (themeId) => {
-          if (isReservedThemeId(themeId)) return null;
-          return (
-            findStoredTheme(CUSTOM_THEMES_STORAGE_KEY, themeId) ??
-            findStoredTheme(ENVIRONMENT_THEMES_STORAGE_KEY, themeId)
-          );
-        };
-
         try {
-          const storedTheme = window.localStorage.getItem("l3code:theme");
+          const storedTheme = readThemeStorage(THEME_STORAGE_KEY);
+          const customThemes = readThemeStorage(CUSTOM_THEMES_STORAGE_KEY);
+          const environmentThemes = readThemeStorage(ENVIRONMENT_THEMES_STORAGE_KEY);
+          // Same precedence as getThemeDefinition: saved custom themes, then published ones.
+          const findCustomTheme = (themeId) =>
+            isReservedThemeId(themeId)
+              ? null
+              : (findStoredTheme(customThemes, themeId) ??
+                findStoredTheme(environmentThemes, themeId));
           const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
           const legacyThemeId = (id) =>
             id === "t3-chat-dark" ? "t3-chat" : id.replace(LEGACY_BUILT_IN_THEME_ID, "");
@@ -245,10 +258,8 @@
           const isThemed = isKnownTheme && themeModes !== null;
           const baseAppearance = customTheme ? customTheme.appearance : "light";
           const systemMode = prefersDark ? "dark" : "light";
-          const storedAppearanceMode = window.localStorage.getItem(
-            THEME_APPEARANCE_MODE_STORAGE_KEY,
-          );
-          const storedFollowSystem = window.localStorage.getItem(THEME_FOLLOW_SYSTEM_STORAGE_KEY);
+          const storedAppearanceMode = readThemeStorage(THEME_APPEARANCE_MODE_STORAGE_KEY);
+          const storedFollowSystem = readThemeStorage(THEME_FOLLOW_SYSTEM_STORAGE_KEY);
           const preferenceMode =
             theme === "light" || theme === "dark" ? theme : (legacyMode ?? baseAppearance);
           const appearanceMode = isThemePreferenceMode(storedAppearanceMode)
@@ -267,9 +278,7 @@
           let halfThemeId = null;
           let halfCustomTheme = null;
           try {
-            const halvesRaw = JSON.parse(
-              window.localStorage.getItem(THEME_HALVES_STORAGE_KEY) ?? "null",
-            );
+            const halvesRaw = JSON.parse(readThemeStorage(THEME_HALVES_STORAGE_KEY) ?? "null");
             const candidate = isRecord(halvesRaw) ? halvesRaw[wantedMode] : null;
             if (typeof candidate === "string") {
               const halfId = legacyThemeId(candidate);

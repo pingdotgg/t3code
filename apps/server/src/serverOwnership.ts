@@ -59,7 +59,7 @@ export class OlderBootServiceError extends Schema.TaggedError<OlderBootServiceEr
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_STATE_DIR_OWNED;
 
   override get message(): string {
-    return `A L3 Code background service set up for ${this.baseDir} may still run a release without the ownership lock. Run \`l3 service install\` with a current CLI. If the old service is still running, run \`l3 service restart\`. You can also leave the service uninstalled. Pass \`--base-dir ${this.baseDir}\` to each command, and use \`npx l3@latest\` if \`l3\` is not installed or is outdated. Then retry. No server was stopped.`;
+    return `An L3 Code background service set up for ${this.baseDir} may still run a release without the ownership lock. If you need a current CLI, get it from https://github.com/luinbytes/l3code/releases or add the latest desktop app's bundled CLI to your PATH. Run \`l3 service install\` with the current CLI. If the old service is still running, run \`l3 service restart\`. You can also leave the service uninstalled. Pass \`--base-dir ${this.baseDir}\` to each service command, then retry. No server was stopped.`;
   }
 }
 

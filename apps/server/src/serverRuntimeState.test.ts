@@ -370,7 +370,8 @@ describe("server ownership", () => {
           assert.equal(result.failure._tag, "OlderBootServiceError");
           assert.equal(Runtime.getErrorExitCode(result.failure), 78);
           assert.include(result.failure.message, l3Home);
-          assert.include(result.failure.message, "l3 update");
+          assert.include(result.failure.message, "https://github.com/luinbytes/l3code/releases");
+          assert.include(result.failure.message, "l3 service install");
           assert.include(result.failure.message, "l3 service restart");
           assert.include(result.failure.message, "No server was stopped");
         }
