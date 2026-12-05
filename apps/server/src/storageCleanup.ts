@@ -486,9 +486,10 @@ const make = Effect.gen(function* () {
     return changed === undefined ? null : reason(changed.file);
   });
 
-  // Complete clones inside one of the worktree's ignored folders (SwiftPM checkouts, vendored
-  // dependencies) are regenerable: no local changes, and every commit, reflog included, is on a
-  // remote-tracking ref. Local tags do not count; they can be the only copy of a commit.
+  // Complete clones inside one of the worktree's ignored folders (SwiftPM checkouts and their bare
+  // mirrors, vendored dependencies) are regenerable: no local changes, and every commit, reflog
+  // included, is on a remote-tracking ref. Local tags do not count; they can be the only copy of a
+  // commit. A fetch mirror's own refs are the remote's.
   const regenerableClone = Effect.fn("storageCleanup.regenerableClone")(
     function* (root: string, target: string) {
       const relative = path.relative(root, target);
@@ -515,8 +516,37 @@ const make = Effect.gen(function* () {
         "rev-parse",
         "--show-toplevel",
       ]);
-      if (toplevel.exitCode !== 0 || pathKey(toplevel.stdout.trim()) !== pathKey(target))
-        return false;
+      const unpushedCommits = (gitDir: string[]) =>
+        inspect("nestedRepositoryUnpushed", target, [
+          ...gitDir,
+          "rev-list",
+          "--all",
+          "--reflog",
+          "--not",
+          "--remotes",
+          "--count",
+        ]).pipe(Effect.map((result) => result.exitCode !== 0 || result.stdout.trim() !== "0"));
+      if (toplevel.exitCode !== 0) {
+        // Named explicitly: a bare repository has no work tree, and safe.bareRepository can refuse
+        // to discover one.
+        const gitDir = [`--git-dir=${target}`];
+        const bare = yield* inspect("nestedRepositoryBare", target, [
+          ...gitDir,
+          "rev-parse",
+          "--is-bare-repository",
+        ]);
+        if (bare.exitCode !== 0 || bare.stdout.trim() !== "true") return false;
+        const mirror = yield* inspect("nestedRepositoryMirror", target, [
+          ...gitDir,
+          "config",
+          "--type=bool",
+          "--get-regexp",
+          "^remote\\..*\\.mirror$",
+        ]);
+        if (mirror.stdout.split("\n").some((line) => line.endsWith(" true"))) return true;
+        return !(yield* unpushedCommits(gitDir));
+      }
+      if (pathKey(toplevel.stdout.trim()) !== pathKey(target)) return false;
       const status = yield* inspect("nestedRepositoryStatus", target, [
         "status",
         "--porcelain=v1",
@@ -526,15 +556,7 @@ const make = Effect.gen(function* () {
       ]);
       if (status.exitCode !== 0 || status.stdoutTruncated || status.stdout.length > 0) return false;
       if ((yield* hiddenTrackedChange(target)) !== null) return false;
-      const unpushed = yield* inspect("nestedRepositoryUnpushed", target, [
-        "rev-list",
-        "--all",
-        "--reflog",
-        "--not",
-        "--remotes",
-        "--count",
-      ]);
-      return unpushed.exitCode === 0 && unpushed.stdout.trim() === "0";
+      return !(yield* unpushedCommits([]));
     },
     Effect.orElseSucceed(() => false),
   );
@@ -1483,12 +1505,13 @@ const make = Effect.gen(function* () {
           (yield* localChangesReason(checkoutPath, rules, nestedCheckouts)) ??
           (yield* unshippedReason);
         if (reason !== null) return { keep: reason, force: false, bytes: null };
-        const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
+        const inspection = yield* measureWorktreeBounded(
           checkoutPath,
           true,
           phase === "teardown" ? nestedCheckouts : undefined,
         );
-        if (measureReason !== null) return { keep: measureReason, force: false, bytes };
+        const bytes = inspection.bytes;
+        if (inspection.reason !== null) return { keep: inspection.reason, force: false, bytes };
         // Measuring takes time, and what follows deletes ignored files under these rules.
         if (yield* settingsChanged)
           return { keep: "settings changed since check", force: false, bytes };
@@ -1496,6 +1519,10 @@ const make = Effect.gen(function* () {
         const submodules = yield* submoduleRemoval(checkoutPath, rules);
         if (submodules.reason !== null)
           return { keep: submodules.reason, force: submodules.force, bytes };
+        // Status skips ignored folders, so a clone accepted while measuring is checked again.
+        for (const clone of inspection.clones)
+          if (!(yield* regenerableClone(inspection.root, clone)))
+            return { keep: "contains a nested Git repository", force: false, bytes };
         const force =
           submodules.force || (yield* nestedGitlinksOnly(checkoutPath, nestedCheckouts));
         if (phase === "remove" && rules.worktreeKeepWhen === "tracked-changes" && !force)
