@@ -2629,6 +2629,7 @@
     " para conectarte."
   ],
   "061db4286660c980": "Este dispositivo no tiene conexión",
+  "96fedeb9dcf1a210": [["product"], " dejó de transmitir tráfico en este dispositivo"],
   "7ada273df5553bca": "Este dispositivo aún está cargando su inicio de sesión de T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " está esperando a que alguien apruebe este dispositivo"],
   "48914c27b7c236c1": [["host"], " ejecuta una versión antigua de T3 Code"],
@@ -2657,6 +2658,12 @@
     ", revisa Ajustes > Compartir y acceso o ejecuta `t3 connect status`."
   ],
   "b3fb340aca1c3cf1": "Conecta este dispositivo a internet. T3 Code se vuelve a conectar solo.",
+  "6cc0cb9b57f59bde": ["Abre ", ["product"], ". Si está desactivado, actívalo."],
+  "5ec43408cc732f56": [
+    "Si ",
+    ["product"],
+    " dice que está conectado, desactívalo y vuelve a activarlo. T3 Code se vuelve a conectar solo."
+  ],
   "6c121f1343c70355": "Espera un momento. T3 Code lo reintenta solo.",
   "50aa3d832d08ed63": "Si sigue esperando, recarga o reinicia T3 Code en este dispositivo.",
   "d8acbd125d2486c5": [

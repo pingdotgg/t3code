@@ -185,6 +185,61 @@ describe("presentConnectionDiagnosis", () => {
     expect(results(backoff(failure))).not.toContainEqual(expect.stringMatching(/:ok$/));
   });
 
+  it("tells the user to toggle Tailscale when Tailscale on this device stopped passing traffic", () => {
+    const failure = mapRemoteEnvironmentError(
+      new RemoteEnvironmentAuthFetchError({ message: "Failed to fetch", cause: new TypeError() }),
+    );
+    const input = { hostLabel: "Mac mini", state: backoff(failure), via: "direct" as const };
+    const generic = presentConnectionDiagnosis(input);
+    expect(generic?.headline).not.toContain("Tailscale");
+    const diagnosis = presentConnectionDiagnosis({ ...input, deviceTunnelStalled: true });
+    expect(diagnosis).toMatchObject({
+      headline: "Tailscale on this device stopped passing traffic",
+      hops: [
+        { hop: "device", result: "failed" },
+        { hop: "server", result: "unchecked" },
+      ],
+      steps: [
+        "Open Tailscale. If it is off, turn it on.",
+        "If Tailscale says it is connected, turn it off and on again. T3 Code reconnects on its own.",
+      ],
+    });
+    expect(diagnosis?.moreInfoUrl).toContain("#tailscale-on-this-device-stopped-passing-traffic");
+  });
+
+  it("keeps the host's own answer over a stalled Tailscale", () => {
+    const diagnosis = presentConnectionDiagnosis({
+      hostLabel: "Mac mini",
+      state: backoff(unavailable("origin_unreachable")),
+      via: "relay",
+      deviceTunnelStalled: true,
+    });
+    expect(diagnosis?.headline).toBe("Tunnel works, but T3 Code on Mac mini did not answer");
+  });
+
+  it("tells the user to toggle Tailscale when an exit-node stall leaves T3 Connect unanswered", () => {
+    const failure = mapManagedRelayError(
+      new ManagedRelayRequestFailedError({
+        action: "connect relay environment",
+        transportFailed: true,
+        cause: new TypeError("Failed to fetch"),
+      }),
+    );
+    const diagnosis = presentConnectionDiagnosis({
+      hostLabel: "Mac mini",
+      state: backoff(failure),
+      via: "relay",
+      deviceTunnelStalled: true,
+    });
+    expect(diagnosis?.headline).toBe("Tailscale on this device stopped passing traffic");
+    expect(diagnosis?.hops).toMatchObject([
+      { hop: "device", result: "failed" },
+      { hop: "relay", result: "unchecked" },
+      { hop: "tunnel", result: "unchecked" },
+      { hop: "server", result: "unchecked" },
+    ]);
+  });
+
   it("keeps the relay health status out of a failure that has its own cause", () => {
     const failure = mapRemoteEnvironmentError(
       new RemoteEnvironmentAuthFetchError({ message: "Failed to fetch", cause: new TypeError() }),

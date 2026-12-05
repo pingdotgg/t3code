@@ -2630,6 +2630,7 @@
     " pour vous connecter."
   ],
   "061db4286660c980": "Cet appareil est hors ligne",
+  "96fedeb9dcf1a210": [["product"], " ne fait plus passer le trafic sur cet appareil"],
   "7ada273df5553bca": "Cet appareil charge encore sa connexion T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " attend que quelqu’un approuve cet appareil"],
   "48914c27b7c236c1": [["host"], " utilise une ancienne version de T3 Code"],
@@ -2658,6 +2659,12 @@
     ", vérifiez Paramètres > Partage et accès ou exécutez `t3 connect status`."
   ],
   "b3fb340aca1c3cf1": "Connectez cet appareil à Internet. T3 Code se reconnecte tout seul.",
+  "6cc0cb9b57f59bde": ["Ouvrez ", ["product"], ". S’il est désactivé, activez-le."],
+  "5ec43408cc732f56": [
+    "Si ",
+    ["product"],
+    " indique qu’il est connecté, désactivez-le puis réactivez-le. T3 Code se reconnecte tout seul."
+  ],
   "6c121f1343c70355": "Patientez un instant. T3 Code réessaie tout seul.",
   "50aa3d832d08ed63": "Si l’attente se prolonge, rechargez ou redémarrez T3 Code sur cet appareil.",
   "d8acbd125d2486c5": [

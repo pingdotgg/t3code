@@ -2630,6 +2630,7 @@
     " för att ansluta."
   ],
   "061db4286660c980": "Den här enheten är offline",
+  "96fedeb9dcf1a210": [["product"], " på den här enheten slutade skicka trafik"],
   "7ada273df5553bca": "Den här enheten läser fortfarande in sin T3 Connect-inloggning",
   "bc1e9f13486ec3a5": [["host"], " väntar på att någon ska godkänna den här enheten"],
   "48914c27b7c236c1": [["host"], " kör en äldre T3 Code"],
@@ -2658,6 +2659,12 @@
     " eller kör `t3 connect status`."
   ],
   "b3fb340aca1c3cf1": "Anslut den här enheten till internet. T3 Code återansluter av sig själv.",
+  "6cc0cb9b57f59bde": ["Öppna ", ["product"], ". Om det är avstängt, slå på det."],
+  "5ec43408cc732f56": [
+    "Om ",
+    ["product"],
+    " säger att det är anslutet, stäng av det och slå på det igen. T3 Code återansluter av sig själv."
+  ],
   "6c121f1343c70355": "Vänta en stund. T3 Code försöker igen av sig själv.",
   "50aa3d832d08ed63": "Om den fortsätter att vänta, läs in igen eller starta om T3 Code på den här enheten.",
   "d8acbd125d2486c5": [
