@@ -55,6 +55,8 @@ function formLabel(form: SidebarRowItemForm, m: MessageResolver): string {
       return m(msg("Wrap to two lines"));
     case "wide":
       return m(msg("Icon and name"));
+    case "text":
+      return m(msg("Text only"));
     case "compact":
       return m(msg("Icon only"));
   }

@@ -173,7 +173,9 @@ export function renderThreadRowToken(
       }
       return (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name={iconName} size={13} color={theme.tertiary} opacity={opacity} />
+          {token.form !== "text" && (
+            <Icon name={iconName} size={13} color={theme.tertiary} opacity={opacity} />
+          )}
           <Text
             fontSize={13}
             lineHeight={METADATA_LINE_HEIGHT}

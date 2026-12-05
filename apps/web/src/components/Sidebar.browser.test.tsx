@@ -29,11 +29,10 @@ import {
 } from "@t3tools/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { AsyncResult } from "effect/reactivity";
-import { useSyncExternalStore } from "react";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useState, useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { useState } from "react";
 
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -45,6 +44,7 @@ import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSett
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { settleAndAdvance } from "../settleAndAdvance";
+import * as clientHostEnvironment from "../state/clientHostEnvironment";
 import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
@@ -76,6 +76,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
 });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
+vi.mock("../state/clientHostEnvironment", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
@@ -345,6 +346,129 @@ describe("sidebar project labels for older records", () => {
         const row = screen.getByRole("button", { name: new RegExp(thread.title) });
         await expect.element(row.getByText("Desktop", { exact: true })).toBeInTheDocument();
       }
+    },
+  );
+});
+
+describe("sidebar environment labels", () => {
+  it.each([false, true])(
+    "changes labels without hiding remote threads, multiline=%s",
+    async (multiline) => {
+      using stack = new DisposableStack();
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        boringSidebarEnabled: multiline,
+        boringSidebarMultilineRows: multiline,
+      });
+      const local = project("local-project");
+      const remote = { ...project("remote-project"), environmentId: EnvironmentId.make("remote") };
+      const localThread = { ...threadShell(local.id, 0), title: "Local thread" };
+      const remoteThread = {
+        ...threadShell(remote.id, 1),
+        environmentId: remote.environmentId,
+        title: "Remote thread",
+      };
+      const remoteRef = scopeThreadRef(remote.environmentId, remoteThread.id);
+      const localHost = Atom.make(true);
+      const otherHost = Atom.make(false);
+      using _host = vi
+        .spyOn(clientHostEnvironment, "clientHostEnvironmentAtom")
+        .mockImplementation((environmentId) =>
+          environmentId === local.environmentId ? localHost : otherHost,
+        );
+      using _identities = vi.mocked(useEnvironmentIdentities).mockReturnValue([
+        { environmentId: local.environmentId, label: "My laptop" },
+        { environmentId: remote.environmentId, label: "Remote workstation" },
+      ]);
+      vi.mocked(useProjects).mockReturnValue([local, remote]);
+      vi.mocked(useQuietThreadShells).mockReturnValue([localThread, remoteThread]);
+      vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: remoteRef });
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: scopeProjectRef(remote.environmentId, remote.id),
+        defaultProjectFallbackReady: true,
+        handleNewThread: vi.fn().mockResolvedValue(null),
+        routeDraftId: null,
+        routeThreadRef: remoteRef,
+      });
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+      const changeLabelSettings = async (
+        patch: Partial<
+          Pick<
+            typeof DEFAULT_CLIENT_SETTINGS,
+            "sidebarRowLayout" | "sidebarHideLocalEnvironmentLabel"
+          >
+        >,
+      ) => {
+        __setClientSettingsForTests({ ...getClientSettings(), ...patch });
+        await screen.rerender(
+          <SidebarProvider>
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </SidebarProvider>,
+        );
+      };
+      const localRow = screen.getByRole("button", { name: /Local thread/ });
+      const remoteRow = screen.getByRole("button", { name: /Remote thread/ });
+      await expect.element(localRow.getByText("My laptop", { exact: true })).toBeInTheDocument();
+      await expect
+        .element(remoteRow.getByText("Remote workstation", { exact: true }))
+        .toBeInTheDocument();
+      const defaultIconCount = remoteRow.element().querySelectorAll("svg").length;
+
+      await changeLabelSettings({
+        sidebarHideLocalEnvironmentLabel: true,
+      });
+      await expect
+        .element(localRow.getByText("My laptop", { exact: true }))
+        .not.toBeInTheDocument();
+      await expect
+        .element(remoteRow.getByText("Remote workstation", { exact: true }))
+        .toBeInTheDocument();
+
+      await changeLabelSettings({
+        sidebarRowLayout: { bottom: ["environment:compact"] },
+      });
+      await expect
+        .element(remoteRow.getByText("Remote workstation", { exact: true }))
+        .not.toBeInTheDocument();
+      await expect
+        .element(screen.getByRole("img", { name: "Remote workstation" }))
+        .toBeInTheDocument();
+      await expect.element(screen.getByRole("img", { name: "My laptop" })).not.toBeInTheDocument();
+
+      await changeLabelSettings({
+        sidebarRowLayout: { bottom: ["environment:text"] },
+      });
+      await expect
+        .element(remoteRow.getByText("Remote workstation", { exact: true }))
+        .toBeInTheDocument();
+      expect(remoteRow.element().querySelectorAll("svg")).toHaveLength(defaultIconCount - 1);
+
+      await changeLabelSettings({
+        sidebarRowLayout: { hidden: ["environment"] },
+      });
+      await expect
+        .element(remoteRow.getByText("Remote workstation", { exact: true }))
+        .not.toBeInTheDocument();
+      await expect.element(localRow).toBeInTheDocument();
+      await expect.element(remoteRow).toBeInTheDocument();
+
+      await changeLabelSettings({
+        sidebarRowLayout: DEFAULT_CLIENT_SETTINGS.sidebarRowLayout,
+        sidebarHideLocalEnvironmentLabel: DEFAULT_CLIENT_SETTINGS.sidebarHideLocalEnvironmentLabel,
+      });
+      await expect.element(localRow.getByText("My laptop", { exact: true })).toBeInTheDocument();
+      await expect
+        .element(remoteRow.getByText("Remote workstation", { exact: true }))
+        .toBeInTheDocument();
+      expect(remoteRow.element().querySelectorAll("svg")).toHaveLength(defaultIconCount);
     },
   );
 });

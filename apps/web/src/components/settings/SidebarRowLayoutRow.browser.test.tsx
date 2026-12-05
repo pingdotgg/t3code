@@ -12,6 +12,18 @@ const resetLayout = () =>
   updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(DEFAULT_SIDEBAR_ROW_LAYOUT) });
 
 describe("SidebarRowLayoutRow", () => {
+  it("explains the local environment switch's browser limitation", async () => {
+    await using screen = await render(<SidebarRowLayoutRow />);
+    await userEvent.click(screen.getByRole("button", { name: "Customize" }));
+
+    const toggle = page.getByRole("switch", { name: "Hide this device's environment" });
+    await expect
+      .element(toggle)
+      .toHaveAccessibleDescription(
+        "In a browser, this works with localhost or a loopback IP, not a LAN address.",
+      );
+  });
+
   // A release outside the dialog leaves its outside-press handler armed, and the next click inside
   // closes the dialog.
   it("releases a dragged layout item inside the dialog", async () => {

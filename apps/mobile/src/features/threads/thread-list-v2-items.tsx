@@ -2120,7 +2120,7 @@ export function threadRowItemNode(
     case "environment":
       return content.environmentLabel ? (
         <View className="min-w-0 flex-row items-center gap-1">
-          {content.environmentMachine ? (
+          {content.environmentMachine && token.form !== "text" ? (
             <EnvironmentMachineSymbol
               kind={content.environmentMachine}
               size={metrics.machineIconSize}

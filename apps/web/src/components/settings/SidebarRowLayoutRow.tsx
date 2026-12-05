@@ -27,6 +27,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -92,6 +93,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { Radio, RadioGroup } from "../ui/radio-group";
+import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   Dialog,
@@ -120,10 +122,16 @@ function useItemLabel() {
 export function SidebarRowLayoutRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const isDefault = isDefaultSidebarRowLayout(
+  const hideLocal = useClientSettings((settings) => settings.sidebarHideLocalEnvironmentLabel);
+  const layoutIsDefault = isDefaultSidebarRowLayout(
     resolveSidebarRowLayout(useClientSettings((settings) => settings.sidebarRowLayout)),
   );
-  const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
+  const isDefault = layoutIsDefault && !hideLocal;
+  const reset = () =>
+    updateClientSettings({
+      sidebarRowLayout: storedSidebarRowLayout(DEFAULT_SIDEBAR_ROW_LAYOUT),
+      sidebarHideLocalEnvironmentLabel: false,
+    });
   const doneRef = useRef<HTMLButtonElement>(null);
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
   return (
@@ -195,6 +203,8 @@ function SidebarRowLayoutEditor({
 }) {
   const gt = useGT();
   const label = useItemLabel();
+  const hideLocalDescriptionId = useId();
+  const hideLocal = useClientSettings((settings) => settings.sidebarHideLocalEnvironmentLabel);
   const layout = resolveSidebarRowLayout(
     useClientSettings((settings) => settings.sidebarRowLayout),
   );
@@ -423,6 +433,23 @@ function SidebarRowLayoutEditor({
           </T>
         </p>
         <RowHeightChoice layout={layout} />
+        <div className="flex flex-col gap-1">
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span>
+              <T>Hide this device's environment</T>
+            </span>
+            <Switch
+              aria-describedby={hideLocalDescriptionId}
+              checked={hideLocal}
+              onCheckedChange={(checked) =>
+                updateClientSettings({ sidebarHideLocalEnvironmentLabel: checked })
+              }
+            />
+          </label>
+          <p id={hideLocalDescriptionId} className="text-muted-foreground text-xs">
+            <T>In a browser, this works with localhost or a loopback IP, not a LAN address.</T>
+          </p>
+        </div>
       </div>
       {/* The dialog animates with a transform, which would offset a fixed overlay inside it.
           Outside it, the overlay must let the release through, or the next click closes the dialog. */}
@@ -550,11 +577,13 @@ function useFormLabel() {
   return (form: SidebarRowItemForm) =>
     form === "compact"
       ? gt`Icon only`
-      : form === "wide"
-        ? gt`Icon and name`
-        : form === "truncate"
-          ? gt({ context: "thread title stays on one line" })`One line`
-          : gt({ context: "thread title may wrap" })`Wrap to two lines`;
+      : form === "text"
+        ? gt`Text only`
+        : form === "wide"
+          ? gt`Icon and name`
+          : form === "truncate"
+            ? gt({ context: "thread title stays on one line" })`One line`
+            : gt({ context: "thread title may wrap" })`Wrap to two lines`;
 }
 
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
@@ -699,6 +728,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const machines = useEnvironmentMachines();
   const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const hideLocal = useClientSettings((settings) => settings.sidebarHideLocalEnvironmentLabel);
   const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
   const [several, setSeveral] = useState<boolean | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
@@ -784,6 +814,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 thread={sample.thread}
                 variant="card"
                 layout={layout}
+                hideLocalEnvironmentLabel={hideLocal && !(showsEnvironments && sample.remote)}
                 variantAction="settle"
                 settlementSupported
                 snoozeSupported
