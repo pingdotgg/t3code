@@ -161,6 +161,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
+      command === "rightPanel.toggleMaximized" ||
       command === "terminal.toggle";
     if (isBlockedByOpenLayer && document.querySelector(OPEN_LAYER) !== null) return;
     // Escape dismisses any open layer, the narrow right panel sheet included, before it stops.

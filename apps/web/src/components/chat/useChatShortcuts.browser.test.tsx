@@ -483,6 +483,7 @@ function ChatWithSideChatPane(props: { ran: string[] }) {
     keybindings: [
       ctrlAlt("b", "rightPanel.toggle"),
       ctrlAlt("k", "rightPanel.close"),
+      ctrlAlt("e", "rightPanel.toggleMaximized"),
       ctrl("j", "terminal.toggle"),
       ctrl("x", "thread.stop", true),
     ],
@@ -502,6 +503,7 @@ function ChatWithSideChatPane(props: { ran: string[] }) {
     commands: {
       "rightPanel.toggle": () => void props.ran.push("toggle"),
       "rightPanel.close": () => void props.ran.push("close"),
+      "rightPanel.toggleMaximized": () => void props.ran.push("maximize"),
       "terminal.toggle": () => void props.ran.push("terminal"),
       "thread.stop": () => void props.ran.push("stop"),
     },
@@ -537,7 +539,7 @@ it("leaves the right panel alone while a context menu has focus", async () => {
   const menu = showContextMenuFallback([{ id: "close", label: "Close" }]);
   try {
     await expect.element(page.getByRole("menu", { name: "Context menu" })).toHaveFocus();
-    await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
+    await userEvent.keyboard("{Control>}{Alt>}BKE{/Alt}{/Control}");
     await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
     expect(ran).toEqual(["stop"]);
   } finally {
@@ -565,7 +567,7 @@ it("leaves the right panel and terminal alone while a dialog is open", async () 
   );
   await using screen = await render(view(true), options);
   await expect.element(page.getByLabelText("Commit message")).toHaveFocus();
-  await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
+  await userEvent.keyboard("{Control>}{Alt>}BKE{/Alt}{/Control}");
   await userEvent.keyboard("{Control>}j{/Control}");
   await userEvent.keyboard("{Control>}{Shift>}X{/Shift}{/Control}");
   await vi.waitFor(() => expect(ran).toEqual(["stop"]));
@@ -575,9 +577,9 @@ it("leaves the right panel and terminal alone while a dialog is open", async () 
     .element(page.getByRole("dialog", { name: "Commit changes" }))
     .not.toBeInTheDocument();
   await expect.element(page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
-  await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
+  await userEvent.keyboard("{Control>}{Alt>}BKE{/Alt}{/Control}");
   await userEvent.keyboard("{Control>}j{/Control}");
-  await vi.waitFor(() => expect(ran).toEqual(["stop", "toggle", "close", "terminal"]));
+  await vi.waitFor(() => expect(ran).toEqual(["stop", "toggle", "close", "maximize", "terminal"]));
 });
 
 it("lets Escape close the narrow right panel instead of stopping the thread", async () => {
