@@ -1460,6 +1460,10 @@ describe("EnvironmentSupervisor", () => {
         getT3ChatLink: unused,
         createT3ChatLinkRequest: unused,
         unlinkT3Chat: unused,
+        listHostRequests: unused,
+        getHostRequest: unused,
+        approveHostRequest: unused,
+        rejectHostRequest: unused,
         getEnvironmentStatus: unused,
         connectEnvironment: Effect.fn("TestConnectionHttp.connectEnvironment")(function* () {
           yield* Ref.update(bootstrapCalls, (count) => count + 1);

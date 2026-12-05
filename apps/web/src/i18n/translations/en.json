@@ -22442,5 +22442,75 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "ee5d382d26faebe8": "This setup invite was already used by another machine.",
+  "b0c255be51fb74fc": "That email address is not valid.",
+  "09a04b1d64d70b20": "This request belongs to a different machine key.",
+  "f3d445d69961f877": "Relay rejected the machine's signed request.",
+  "28367a008b77deb4": "This machine request was not found for your account.",
+  "b312e3e388813531": ["This machine request is already ", ["status"], "."],
+  "3284c0f802358c34": "Too many machines are waiting for this address. Approve or reject them first.",
+  "ee5ae0984a30bebf": "Loading machine requests timed out.",
+  "68d24e74c52f01fa": "Loading the machine request timed out.",
+  "d9496b9763a7f3b3": "Adding the machine timed out.",
+  "54466884913fc9fd": "Rejecting the machine timed out.",
+  "3fee85a44fb6e14e": "Could not load machine requests.",
+  "56aab9a5adf8bd92": "Could not load machine requests:",
+  "3d6a306e7f4762ba": "Could not load the machine request.",
+  "d69ab664f8d25cd1": "Could not load the machine request:",
+  "64d07c90396d11ae": "Could not add the machine.",
+  "d94081fe7365f85b": "Could not add the machine:",
+  "a91876ba6f77c9da": "Could not reject the machine.",
+  "9d4f6d521e23b390": "Could not reject the machine:",
+  "92ec6fee3f2afee1": "Sign in to T3 Connect before adding or rejecting a machine.",
+  "1b57f2b815ad90ad": "Rejecting…",
+  "f574e91662aef3a8": "Reject",
+  "01a419e11bbdf6df": "Add machine",
+  "611649c1d00f4088": "Verification words",
+  "c1312688101ea514": "Machine added",
+  "c66331b5a95ee480": "It will appear online once it connects.",
+  "f86e7e678621647e": "Could not add machine",
+  "8b883c038d6b98a6": "Could not reject machine",
+  "d87189f4efe88d9a": "Try again in a moment.",
+  "fe870bb566f7b961": [
+    "Reported by the machine: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "cc4e4ee4f9eaaae8": [
+    "Seen by T3 Connect: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ea6f48e70a0d6631": [
+    "Requested ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · last contact ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "ed5a32eddd489a9d": "Waiting for the machine to connect",
+  "556779c34139c65b": "Add it only if these words match the ones shown on the machine. Anyone signed in to this account can then control it as the user who ran setup.",
+  "462486dc954fb3d8": "This request's key does not match its fingerprint. Reject it.",
+  "cd54512f1e4f9f95": "Machines waiting to join",
+  "53b34392e4b7e96c": "Could not load pending machines"
 }

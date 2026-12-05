@@ -206,6 +206,7 @@ import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
+import * as HostEnrollment from "./cloud/HostEnrollment.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
 import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
@@ -1313,6 +1314,27 @@ const layerMakeServer = Layer.unwrap(
                 ),
               ),
             }).pipe(Effect.forkScoped);
+            // A machine set up with `t3 connect --for` links here once someone approves it.
+            if (hasCloudPublicConfig) {
+              yield* HostEnrollment.runHostEnrollment(({ record, challenge }) =>
+                cloudLink
+                  .linkFromHostRequest(localOrigin, {
+                    relayUrl: record.relayUrl,
+                    requestId: record.requestId,
+                    challenge,
+                    managedTunnelsEnabled: record.managedTunnelsEnabled,
+                  })
+                  .pipe(
+                    Effect.andThen(cloudLink.registerManagedTunnelRecovery(localOrigin)),
+                    Effect.flatMap((registration) =>
+                      registration.status === "recovery_required"
+                        ? endpointRuntime.requestRecovery(registration.config)
+                        : Effect.void,
+                    ),
+                    Effect.tap(() => Effect.logInfo("T3 Connect host request linked")),
+                  ),
+              ).pipe(Effect.forkScoped);
+            }
             const wantsCliLink = hasCloudPublicConfig
               ? yield* CloudCliState.readCliDesiredCloudLink.pipe(
                   Effect.catch((cause) =>

@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
@@ -32,6 +33,8 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
+import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
+import * as HostEnrollment from "../cloud/HostEnrollment.ts";
 import { formatReachabilityFailure } from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
@@ -488,8 +491,29 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
 }) {
   yield* CliState.setCliDesiredCloudLink(false);
   const liveResult = yield* runLiveCloudUnlink();
-  const relayResult = yield* Effect.exit(unlinkRelayEnvironment());
-  yield* CliState.clearPersistedCloudLink;
+  // Hold the cross-process host-request lock across request removal, relay cancellation/unlink,
+  // and local credential cleanup so no concurrent request can be created or activated before
+  // cleanup finishes.
+  const relayResult = yield* HostEnrollment.withHostRequestLock(
+    Effect.gen(function* () {
+      const removedHostRequest = yield* HostEnrollment.removeLocalHostRequestUnlocked();
+      if (
+        removedHostRequest !== null &&
+        HostEnrollment.isActiveHostRequestStatus(removedHostRequest.status)
+      ) {
+        yield* HostEnrollment.cancelHostRequest(removedHostRequest).pipe(
+          Effect.provide(EnvironmentKeys.layer.pipe(Layer.provide(NodeCrypto.layer))),
+          Effect.timeout("5 seconds"),
+          Effect.ignore,
+        );
+      }
+      const result = yield* Effect.exit(
+        unlinkRelayEnvironment().pipe(Effect.timeout("10 seconds")),
+      );
+      yield* CliState.clearPersistedCloudLink;
+      return result;
+    }),
+  );
 
   if (options.clearAuthorization) {
     const tokens = yield* CliTokenManager.CloudCliTokenManager;
@@ -549,7 +573,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
   ).pipe(
     Layer.provideMerge(FetchHttpClient.layer),
     Layer.provideMerge(ServerConfig.layer(config)),
-    Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
+    Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
   );
   return yield* run.pipe(Effect.provide(layerRuntime));
 });

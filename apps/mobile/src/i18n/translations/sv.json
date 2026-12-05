@@ -13396,5 +13396,54 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
-  ]
+  ],
+  "f86e7e678621647e": "Det gick inte att lägga till datorn",
+  "8b883c038d6b98a6": "Det gick inte att avvisa datorn",
+  "5d07b6508604d902": ["Lägga till ", ["name"], "?"],
+  "9b2247f8b5d3dc10": [
+    "Lägg bara till den om datorn visar orden: ",
+    ["words"],
+    ". Sedan kan alla som är inloggade på kontot styra den som användaren som körde konfigurationen."
+  ],
+  "01a419e11bbdf6df": "Lägg till dator",
+  "c8b8bfa02ce2575d": "Datorer som väntar på att ansluta",
+  "f24c5e734d8b19a3": [
+    "Rapporterat av datorn: ",
+    ["platform"],
+    " ",
+    ["arch"],
+    " · ",
+    ["product"],
+    " ",
+    ["version"]
+  ],
+  "78f169bfc54899e3": ["Sett av ", ["product"], ": ", ["observed"]],
+  "caf7dafbb790767b": ["Begärd ", ["requested"], " · senaste kontakt ", ["seen"]],
+  "a61fb772c7b342de": "Nyckeln i begäran matchar inte dess fingeravtryck. Avvisa den.",
+  "e302302d2510a1fc": "Väntar på att datorn ansluter",
+  "f574e91662aef3a8": "Avvisa",
+  "ee5d382d26faebe8": "En annan dator har redan använt den här konfigurationsinbjudan.",
+  "b0c255be51fb74fc": "E-postadressen är ogiltig.",
+  "09a04b1d64d70b20": "Den här begäran hör till en annan datornyckel.",
+  "f3d445d69961f877": "Reläet avvisade datorns signerade begäran.",
+  "28367a008b77deb4": "Den här datorbegäran hittades inte för ditt konto.",
+  "b312e3e388813531": ["Den här datorbegäran är redan ", ["status"], "."],
+  "3284c0f802358c34": "För många datorer väntar på den här adressen. Godkänn eller avvisa dem först.",
+  "ee5ae0984a30bebf": "Tidsgränsen nåddes när datorbegäranden lästes in.",
+  "68d24e74c52f01fa": "Tidsgränsen nåddes när datorbegäran lästes in.",
+  "d9496b9763a7f3b3": "Tidsgränsen nåddes när datorn lades till.",
+  "54466884913fc9fd": "Tidsgränsen nåddes när datorn avvisades.",
+  "3fee85a44fb6e14e": "Det gick inte att läsa in datorbegäranden.",
+  "56aab9a5adf8bd92": "Det gick inte att läsa in datorbegäranden:",
+  "3d6a306e7f4762ba": "Det gick inte att läsa in datorbegäran.",
+  "d69ab664f8d25cd1": "Det gick inte att läsa in datorbegäran:",
+  "64d07c90396d11ae": "Det gick inte att lägga till datorn.",
+  "d94081fe7365f85b": "Det gick inte att lägga till datorn:",
+  "a91876ba6f77c9da": "Det gick inte att avvisa datorn.",
+  "9d4f6d521e23b390": "Det gick inte att avvisa datorn:",
+  "92ec6fee3f2afee1": "Logga in på T3 Connect innan du lägger till eller avvisar en dator.",
+  "611649c1d00f4088": "Verifieringsord",
+  "462486dc954fb3d8": "Nyckeln i begäran matchar inte dess fingeravtryck. Avvisa den.",
+  "ed5a32eddd489a9d": "Väntar på att datorn ansluter",
+  "cab5612872559eea": "Det gick inte att läsa in väntande datorer"
 }

@@ -13323,5 +13323,54 @@
         "other": ["Tried to check MCP servers ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "f86e7e678621647e": "Could not add machine",
+  "8b883c038d6b98a6": "Could not reject machine",
+  "5d07b6508604d902": ["Add ", ["name"], "?"],
+  "9b2247f8b5d3dc10": [
+    "Add it only if the machine shows these words: ",
+    ["words"],
+    ". Anyone signed in to this account can then control it as the user who ran setup."
+  ],
+  "01a419e11bbdf6df": "Add machine",
+  "c8b8bfa02ce2575d": "Machines waiting to join",
+  "f24c5e734d8b19a3": [
+    "Reported by the machine: ",
+    ["platform"],
+    " ",
+    ["arch"],
+    " · ",
+    ["product"],
+    " ",
+    ["version"]
+  ],
+  "78f169bfc54899e3": ["Seen by ", ["product"], ": ", ["observed"]],
+  "caf7dafbb790767b": ["Requested ", ["requested"], " · last contact ", ["seen"]],
+  "a61fb772c7b342de": "This request's key does not match its fingerprint. Reject it.",
+  "e302302d2510a1fc": "Waiting for the machine to connect",
+  "f574e91662aef3a8": "Reject",
+  "ee5d382d26faebe8": "This setup invite was already used by another machine.",
+  "b0c255be51fb74fc": "That email address is not valid.",
+  "09a04b1d64d70b20": "This request belongs to a different machine key.",
+  "f3d445d69961f877": "Relay rejected the machine's signed request.",
+  "28367a008b77deb4": "This machine request was not found for your account.",
+  "b312e3e388813531": ["This machine request is already ", ["status"], "."],
+  "3284c0f802358c34": "Too many machines are waiting for this address. Approve or reject them first.",
+  "ee5ae0984a30bebf": "Loading machine requests timed out.",
+  "68d24e74c52f01fa": "Loading the machine request timed out.",
+  "d9496b9763a7f3b3": "Adding the machine timed out.",
+  "54466884913fc9fd": "Rejecting the machine timed out.",
+  "3fee85a44fb6e14e": "Could not load machine requests.",
+  "56aab9a5adf8bd92": "Could not load machine requests:",
+  "3d6a306e7f4762ba": "Could not load the machine request.",
+  "d69ab664f8d25cd1": "Could not load the machine request:",
+  "64d07c90396d11ae": "Could not add the machine.",
+  "d94081fe7365f85b": "Could not add the machine:",
+  "a91876ba6f77c9da": "Could not reject the machine.",
+  "9d4f6d521e23b390": "Could not reject the machine:",
+  "92ec6fee3f2afee1": "Sign in to T3 Connect before adding or rejecting a machine.",
+  "611649c1d00f4088": "Verification words",
+  "462486dc954fb3d8": "This request's key does not match its fingerprint. Reject it.",
+  "ed5a32eddd489a9d": "Waiting for the machine to connect",
+  "cab5612872559eea": "Could not load pending machines"
 }

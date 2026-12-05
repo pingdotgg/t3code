@@ -13583,5 +13583,54 @@
         "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
       }
     ]
-  ]
+  ],
+  "f86e7e678621647e": "Impossible d'ajouter la machine",
+  "8b883c038d6b98a6": "Impossible de refuser la machine",
+  "5d07b6508604d902": ["Ajouter ", ["name"], " ?"],
+  "9b2247f8b5d3dc10": [
+    "Ajoutez-la seulement si la machine affiche ces mots : ",
+    ["words"],
+    ". Toute personne connectée à ce compte pourra ensuite la contrôler en tant qu'utilisateur ayant lancé la configuration."
+  ],
+  "01a419e11bbdf6df": "Ajouter la machine",
+  "c8b8bfa02ce2575d": "Machines en attente d'ajout",
+  "f24c5e734d8b19a3": [
+    "Indiqué par la machine : ",
+    ["platform"],
+    " ",
+    ["arch"],
+    " · ",
+    ["product"],
+    " ",
+    ["version"]
+  ],
+  "78f169bfc54899e3": ["Vu par ", ["product"], " : ", ["observed"]],
+  "caf7dafbb790767b": ["Demandé ", ["requested"], " · dernier contact ", ["seen"]],
+  "a61fb772c7b342de": "La clé de cette demande ne correspond pas à son empreinte. Refusez-la.",
+  "e302302d2510a1fc": "En attente de la connexion de la machine",
+  "f574e91662aef3a8": "Refuser",
+  "ee5d382d26faebe8": "Une autre machine a déjà utilisé cette invitation de configuration.",
+  "b0c255be51fb74fc": "Cette adresse e-mail n'est pas valide.",
+  "09a04b1d64d70b20": "Cette demande appartient à une autre clé de machine.",
+  "f3d445d69961f877": "Le relais a refusé la demande signée de la machine.",
+  "28367a008b77deb4": "Cette demande de machine est introuvable pour votre compte.",
+  "b312e3e388813531": ["Cette demande de machine est déjà ", ["status"], "."],
+  "3284c0f802358c34": "Trop de machines attendent pour cette adresse. Approuvez-les ou refusez-les d'abord.",
+  "ee5ae0984a30bebf": "Le chargement des demandes de machines a expiré.",
+  "68d24e74c52f01fa": "Le chargement de la demande de machine a expiré.",
+  "d9496b9763a7f3b3": "L'ajout de la machine a expiré.",
+  "54466884913fc9fd": "Le refus de la machine a expiré.",
+  "3fee85a44fb6e14e": "Impossible de charger les demandes de machines.",
+  "56aab9a5adf8bd92": "Impossible de charger les demandes de machines :",
+  "3d6a306e7f4762ba": "Impossible de charger la demande de machine.",
+  "d69ab664f8d25cd1": "Impossible de charger la demande de machine :",
+  "64d07c90396d11ae": "Impossible d'ajouter la machine.",
+  "d94081fe7365f85b": "Impossible d'ajouter la machine :",
+  "a91876ba6f77c9da": "Impossible de refuser la machine.",
+  "9d4f6d521e23b390": "Impossible de refuser la machine :",
+  "92ec6fee3f2afee1": "Connectez-vous à T3 Connect avant d'ajouter ou de refuser une machine.",
+  "611649c1d00f4088": "Mots de vérification",
+  "462486dc954fb3d8": "La clé de cette demande ne correspond pas à son empreinte. Refusez-la.",
+  "ed5a32eddd489a9d": "En attente de la connexion de la machine",
+  "cab5612872559eea": "Impossible de charger les machines en attente"
 }

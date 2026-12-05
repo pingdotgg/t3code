@@ -116,6 +116,8 @@ function layerTest(input?: {
   readonly prepareDeprovision?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["prepareDeprovision"];
   readonly consume?: DpopProofs.DpopProofReplay["Service"]["consume"];
   readonly deprovision?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["deprovision"];
+  readonly provision?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["provision"];
+  readonly confirmProvisioned?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["confirmProvisioned"];
 }) {
   return EnvironmentLinker.layer.pipe(
     Layer.provideMerge(RelayTokens.layer.pipe(Layer.provide(CloudMintSigner.layer))),
@@ -148,16 +150,19 @@ function layerTest(input?: {
           reconcileOrigin: () => Effect.succeed("ready"),
           prepareDeprovision: input?.prepareDeprovision ?? (() => Effect.succeed(null)),
           deprovision: input?.deprovision ?? (() => Effect.succeed(true)),
+          confirmProvisioned: input?.confirmProvisioned ?? (() => Effect.succeed(true)),
           release: () => Effect.succeed(true),
-          provision: () =>
-            Effect.succeed({
-              endpoint: {
-                httpBaseUrl: "https://managed.example.test/",
-                wsBaseUrl: "wss://managed.example.test/ws",
-                providerKind: "cloudflare_tunnel",
-              },
-              runtime: { providerKind: "cloudflare_tunnel", connectorToken: "connector-token" },
-            }),
+          provision:
+            input?.provision ??
+            (() =>
+              Effect.succeed({
+                endpoint: {
+                  httpBaseUrl: "https://managed.example.test/",
+                  wsBaseUrl: "wss://managed.example.test/ws",
+                  providerKind: "cloudflare_tunnel",
+                },
+                runtime: { providerKind: "cloudflare_tunnel", connectorToken: "connector-token" },
+              })),
         }),
       ),
     ),
@@ -378,6 +383,142 @@ describe("EnvironmentLinker", () => {
                   tornDown,
               ),
             upsert: () => Effect.sync(() => void touched.push("upsert")),
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "coordinates provisioned generation on commit and cleans up aborted new and recovery links",
+    () => {
+      const cleanupCalls: Array<{
+        readonly tunnelId: string | null;
+        readonly generation: number | null;
+        readonly requireNoActiveLink: boolean;
+      }> = [];
+      const confirmedGenerations: Array<number> = [];
+      let upsertCalls = 0;
+      let activeLink: EnvironmentLinks.RelayLinkedEnvironmentRecord | null = null;
+      let confirmResult = true;
+      let nextGeneration = 1;
+      return Effect.gen(function* () {
+        const linker = yield* EnvironmentLinker.EnvironmentLinker;
+        const { request } = yield* makeRequest;
+
+        // 1. Aborted new link cleans up the exact generation returned by provision() with requireNoActiveLink.
+        const aborted = yield* Effect.flip(
+          linker.link({
+            userId: "user_123",
+            request: { ...request, managedTunnelsEnabled: true },
+            beforeCommit: Effect.succeed(false),
+          }),
+        );
+        expect(aborted._tag).toBe("EnvironmentLinkCommitAborted");
+        expect(upsertCalls).toBe(0);
+        expect(confirmedGenerations).toEqual([]);
+        expect(cleanupCalls).toEqual([
+          { tunnelId: null, generation: null, requireNoActiveLink: true },
+          { tunnelId: "fresh-tunnel-2", generation: 2, requireNoActiveLink: true },
+        ]);
+
+        // 2. If confirmProvisioned fails (generation superseded), the commit fails cleanly and attempts cleanup.
+        confirmResult = false;
+        const superseded = yield* Effect.flip(
+          linker.link({
+            userId: "user_123",
+            request: { ...request, managedTunnelsEnabled: true },
+            beforeCommit: Effect.succeed(true),
+          }),
+        );
+        expect(superseded).toMatchObject({
+          _tag: "ManagedEndpointProvisioningFailed",
+          stage: "confirm-allocation",
+          reason: "claim-lost",
+        });
+        expect(confirmedGenerations).toEqual([3]);
+        expect(cleanupCalls.at(-1)).toEqual({
+          tunnelId: "fresh-tunnel-3",
+          generation: 3,
+          requireNoActiveLink: true,
+        });
+
+        // 3. Recovery link (requireActiveKey) also cleans up its freshly provisioned tunnel when deregistration wins.
+        confirmResult = true;
+        activeLink = {
+          environmentPublicKey: environmentKeyPair.publicKey.trim(),
+        } as EnvironmentLinks.RelayLinkedEnvironmentRecord;
+        const revoked = yield* Effect.flip(
+          linker.link({
+            userId: "user_123",
+            request: { ...request, managedTunnelsEnabled: true },
+            requireActiveKey: true,
+          }),
+        );
+        expect(revoked._tag).toBe("EnvironmentLinkCommitAborted");
+        expect(cleanupCalls.at(-1)).toEqual({
+          tunnelId: "fresh-tunnel-4",
+          generation: 4,
+          requireNoActiveLink: true,
+        });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            getForUser: () => Effect.succeed(activeLink),
+            provision: () =>
+              Effect.sync(() => {
+                nextGeneration += 1;
+                const tunnelId = `fresh-tunnel-${nextGeneration}`;
+                return {
+                  endpoint: {
+                    httpBaseUrl: "https://managed.example.test/",
+                    wsBaseUrl: "wss://managed.example.test/ws",
+                    providerKind: "cloudflare_tunnel" as const,
+                  },
+                  runtime: {
+                    providerKind: "cloudflare_tunnel" as const,
+                    connectorToken: "connector-token",
+                  },
+                  allocation: {
+                    userId: "user_123",
+                    environmentId: "env-link-test",
+                    hostname: "managed.example.test",
+                    tunnelId,
+                    tunnelName: `${tunnelId}-name`,
+                    dnsRecordId: "dns-1",
+                    readyAt: "2026-01-01T00:00:00.000Z",
+                    origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                    generation: nextGeneration,
+                    tunnelReleasedAt: null,
+                  },
+                };
+              }),
+            confirmProvisioned: (allocation) =>
+              Effect.sync(() => {
+                confirmedGenerations.push(allocation.generation);
+                return confirmResult;
+              }),
+            deprovision: (input) =>
+              Effect.sync(() => {
+                cleanupCalls.push({
+                  tunnelId: input.target?.tunnelId ?? null,
+                  generation: input.target?.generation ?? null,
+                  requireNoActiveLink: input.requireNoActiveLink === true,
+                });
+                return true;
+              }),
+            upsert: (input) =>
+              input.requireActiveKey === true
+                ? Effect.fail(
+                    new EnvironmentLinks.EnvironmentLinkNotActive({
+                      userId: input.userId,
+                      environmentId: input.proof.environmentId,
+                    }),
+                  )
+                : Effect.sync(() => {
+                    upsertCalls += 1;
+                  }),
           }),
         ),
       );

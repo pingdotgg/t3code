@@ -66,9 +66,22 @@ export class EnvironmentLinkProofInvalid extends Schema.TaggedError<EnvironmentL
   }
 }
 
+export class EnvironmentLinkCommitAborted extends Schema.TaggedError<EnvironmentLinkCommitAborted>()(
+  "EnvironmentLinkCommitAborted",
+  {
+    userId: Schema.String,
+    environmentId: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Environment '${this.environmentId}' link commit was aborted for user '${this.userId}'`;
+  }
+}
+
 export type EnvironmentLinkError =
   | EnvironmentLinkProofExpired
   | EnvironmentLinkProofInvalid
+  | EnvironmentLinkCommitAborted
   | DpopProofs.DpopProofReplayPersistenceError
   | EnvironmentLinks.EnvironmentLinkUpsertPersistenceError
   | EnvironmentLinks.EnvironmentLinkLookupPersistenceError
@@ -79,9 +92,13 @@ export type EnvironmentLinkError =
 export class EnvironmentLinker extends Context.Service<
   EnvironmentLinker,
   {
-    readonly link: (input: {
+    readonly link: <CommitError = never>(input: {
       readonly userId: string;
       readonly request: RelayEnvironmentLinkRequest;
+      /** Recovery relink: require an existing active link with the same key inside the commit transaction. */
+      readonly requireActiveKey?: boolean;
+      /** Runs inside the link/credential transaction; returning false aborts the commit and cleans up any newly provisioned tunnel. */
+      readonly beforeCommit?: Effect.Effect<boolean, CommitError>;
     }) => Effect.Effect<
       {
         readonly environmentId: RelayEnvironmentLinkProofPayload["environmentId"];
@@ -91,7 +108,7 @@ export class EnvironmentLinker extends Context.Service<
           | null;
         readonly environmentCredential: string;
       },
-      EnvironmentLinkError
+      EnvironmentLinkError | CommitError
     >;
   }
 >()("t3code-relay/environments/EnvironmentLinker") {}
@@ -300,6 +317,12 @@ const make = Effect.gen(function* () {
         userId: input.userId,
         environmentId: verified.environmentId,
       });
+      if (input.requireActiveKey === true && existing === null) {
+        return yield* new EnvironmentLinkCommitAborted({
+          userId: input.userId,
+          environmentId: verified.environmentId,
+        });
+      }
       if (existing !== null && existing.environmentPublicKey !== verified.environmentPublicKey) {
         return yield* new EnvironmentLinkProofInvalid({
           userId: input.userId,
@@ -319,6 +342,7 @@ const make = Effect.gen(function* () {
           ...key,
           target: leftover,
           forceDisconnect: true,
+          requireNoActiveLink: true,
         });
         if (!removed) {
           return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
@@ -362,16 +386,67 @@ const make = Effect.gen(function* () {
           stage: "validate_endpoint",
         });
       }
+      // Use the exact allocation generation returned by provision() so aborted commits or lost
+      // recovery races can clean up only the tunnel they provisioned, never a concurrent one.
+      const provisionedAllocation = provisioned?.allocation ?? null;
+      const cleanupTarget =
+        provisionedAllocation !== null &&
+        (input.beforeCommit !== undefined || input.requireActiveKey === true)
+          ? provisionedAllocation
+          : null;
       const environmentCredential = yield* transactions
         .withTransaction(
-          links.upsert({ ...input, proof: verified, endpoint }).pipe(
-            Effect.andThen(
-              credentials.create({
-                environmentId: verified.environmentId,
-                environmentPublicKey: verified.environmentPublicKey,
-              }),
-            ),
-          ),
+          Effect.gen(function* () {
+            if (input.beforeCommit !== undefined) {
+              const allowed = yield* input.beforeCommit;
+              if (!allowed) {
+                return yield* new EnvironmentLinkCommitAborted({
+                  userId: input.userId,
+                  environmentId: verified.environmentId,
+                });
+              }
+            }
+            yield* links
+              .upsert({
+                ...input,
+                proof: verified,
+                endpoint,
+                ...(input.requireActiveKey === true ? { requireActiveKey: true } : {}),
+              })
+              .pipe(
+                Effect.catchTags({
+                  EnvironmentLinkNotActive: () =>
+                    new EnvironmentLinkCommitAborted({
+                      userId: input.userId,
+                      environmentId: verified.environmentId,
+                    }),
+                }),
+              );
+            if (provisionedAllocation !== null) {
+              const confirmed =
+                yield* managedEndpointProvider.confirmProvisioned(provisionedAllocation);
+              if (!confirmed) {
+                return yield* new ManagedEndpointProvider.ManagedEndpointProvisioningFailed({
+                  userId: input.userId,
+                  environmentId: verified.environmentId,
+                  stage: "confirm-allocation",
+                  reason: "claim-lost",
+                  hostname: provisionedAllocation.hostname,
+                  tunnelName: provisionedAllocation.tunnelName,
+                  ...(provisionedAllocation.tunnelId === null
+                    ? {}
+                    : { tunnelId: provisionedAllocation.tunnelId }),
+                  ...(provisionedAllocation.dnsRecordId === null
+                    ? {}
+                    : { dnsRecordId: provisionedAllocation.dnsRecordId }),
+                });
+              }
+            }
+            return yield* credentials.create({
+              environmentId: verified.environmentId,
+              environmentPublicKey: verified.environmentPublicKey,
+            });
+          }),
         )
         .pipe(
           Effect.mapError((cause) =>
@@ -382,6 +457,31 @@ const make = Effect.gen(function* () {
                   cause,
                 })
               : cause,
+          ),
+          Effect.tapError(() =>
+            cleanupTarget === null
+              ? Effect.void
+              : managedEndpointProvider
+                  .deprovision({
+                    userId: input.userId,
+                    environmentId: verified.environmentId,
+                    target: cleanupTarget,
+                    forceDisconnect: true,
+                    requireNoActiveLink: true,
+                  })
+                  .pipe(
+                    Effect.tapError((cleanupError) =>
+                      Effect.logWarning(
+                        "Failed to clean up tunnel provisioned for an aborted link",
+                        {
+                          userId: input.userId,
+                          environmentId: verified.environmentId,
+                          errorTag: cleanupError._tag,
+                        },
+                      ),
+                    ),
+                    Effect.ignore,
+                  ),
           ),
         );
       return {

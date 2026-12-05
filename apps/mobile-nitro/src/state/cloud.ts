@@ -4,10 +4,13 @@ import {
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import {
+  approveManagedRelayHostRequest,
   createManagedRelayQueryManager,
   deregisterManagedRelayEnvironment,
   ManagedRelay,
   managedRelaySessionAtom,
+  readManagedRelaySnapshotState,
+  rejectManagedRelayHostRequest,
   setManagedRelaySession,
 } from "@t3tools/client-runtime/relay";
 import { createRelayEnvironmentDiscoveryAtoms } from "@t3tools/client-runtime/state/relay";
@@ -17,9 +20,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { RelayHostRequest, RelayHostRequestId } from "@t3tools/contracts/relay";
+import { useAtomValue } from "@effect/atom-react";
 import { T3Clerk } from "app-t3clerk";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import type { ViewController } from "nitro-ui-renderer";
 
 import {
@@ -78,6 +83,51 @@ export const deregisterRelayEnvironment = createRuntimeCommand(connectionAtomRun
   },
   execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
 });
+
+/** Adds a machine for the exact key shown, or rejects it, then reloads requests and environments. */
+export const decideManagedRelayHostRequestCommand = createRuntimeCommand(relayAtomRuntime, {
+  label: "nitro:managed-relay:decide-host-request",
+  concurrency: { mode: "serial", key: (input: { readonly accountId: string }) => input.accountId },
+  execute: (
+    input: {
+      readonly accountId: string;
+      readonly requestId: RelayHostRequestId;
+      readonly decision: "approve" | "reject";
+      readonly hostKeyThumbprint: string;
+    },
+    registry,
+  ) =>
+    (input.decision === "approve"
+      ? approveManagedRelayHostRequest(registry, input)
+      : rejectManagedRelayHostRequest(registry, input)
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          managedRelayQueries.refreshHostRequests(registry, input.accountId);
+          managedRelayQueries.refreshEnvironments(registry, input.accountId);
+        }),
+      ),
+    ),
+});
+
+const EMPTY_HOST_REQUESTS_ATOM = Atom.make(
+  AsyncResult.success<ReadonlyArray<RelayHostRequest>>([]),
+).pipe(Atom.keepAlive, Atom.withLabel("nitro:managed-relay:host-requests:none"));
+
+/** Every request addressed to the signed-in account, including decided ones. */
+export function useManagedRelayHostRequests() {
+  const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
+  const result = useAtomValue(
+    accountId === null ? EMPTY_HOST_REQUESTS_ATOM : managedRelayQueries.hostRequestsAtom(accountId),
+  );
+  return {
+    ...readManagedRelaySnapshotState(result),
+    accountId,
+    refresh: () => {
+      if (accountId !== null) managedRelayQueries.refreshHostRequests(appAtomRegistry, accountId);
+    },
+  };
+}
 
 let clerk: T3Clerk | undefined;
 const nativeClerk = () => (clerk ??= new T3Clerk());
@@ -160,6 +210,7 @@ export function startCloudAccount(): Promise<void> {
 export async function presentCloudAccount(
   connectPage: ViewController,
   onAccountSignedIn?: (accountId: string) => void,
+  onDismiss?: () => void,
 ): Promise<void> {
   await startCloudAccount();
   const before = appAtomRegistry.get(cloudAccountAtom)?.userId ?? null;
@@ -168,6 +219,7 @@ export async function presentCloudAccount(
     activate,
     () => void signOutOfConnect().catch(() => undefined),
     () => {
+      onDismiss?.();
       const after = appAtomRegistry.get(cloudAccountAtom)?.userId ?? null;
       if (after !== null && after !== before) onAccountSignedIn?.(after);
     },

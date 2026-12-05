@@ -13576,5 +13576,54 @@
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
       }
     ]
-  ]
+  ],
+  "f86e7e678621647e": "Rechner konnte nicht hinzugefügt werden",
+  "8b883c038d6b98a6": "Rechner konnte nicht abgelehnt werden",
+  "5d07b6508604d902": [["name"], " hinzufügen?"],
+  "9b2247f8b5d3dc10": [
+    "Füge ihn nur hinzu, wenn der Rechner diese Wörter zeigt: ",
+    ["words"],
+    ". Danach kann jede Person, die bei diesem Konto angemeldet ist, ihn als der Benutzer steuern, der die Einrichtung ausgeführt hat."
+  ],
+  "01a419e11bbdf6df": "Rechner hinzufügen",
+  "c8b8bfa02ce2575d": "Rechner, die beitreten möchten",
+  "f24c5e734d8b19a3": [
+    "Vom Rechner gemeldet: ",
+    ["platform"],
+    " ",
+    ["arch"],
+    " · ",
+    ["product"],
+    " ",
+    ["version"]
+  ],
+  "78f169bfc54899e3": ["Von ", ["product"], " gesehen: ", ["observed"]],
+  "caf7dafbb790767b": ["Angefragt ", ["requested"], " · letzter Kontakt ", ["seen"]],
+  "a61fb772c7b342de": "Der Schlüssel dieser Anfrage passt nicht zu ihrem Fingerabdruck. Lehne sie ab.",
+  "e302302d2510a1fc": "Warten auf die Verbindung des Rechners",
+  "f574e91662aef3a8": "Ablehnen",
+  "ee5d382d26faebe8": "Diese Einrichtungseinladung wurde bereits von einem anderen Rechner verwendet.",
+  "b0c255be51fb74fc": "Diese E-Mail-Adresse ist ungültig.",
+  "09a04b1d64d70b20": "Diese Anfrage gehört zu einem anderen Rechnerschlüssel.",
+  "f3d445d69961f877": "Das Relay hat die signierte Anfrage des Rechners abgelehnt.",
+  "28367a008b77deb4": "Diese Rechneranfrage wurde für dein Konto nicht gefunden.",
+  "b312e3e388813531": ["Diese Rechneranfrage ist bereits ", ["status"], "."],
+  "3284c0f802358c34": "Für diese Adresse warten zu viele Rechner. Genehmige oder lehne sie zuerst ab.",
+  "ee5ae0984a30bebf": "Zeitüberschreitung beim Laden der Rechneranfragen.",
+  "68d24e74c52f01fa": "Zeitüberschreitung beim Laden der Rechneranfrage.",
+  "d9496b9763a7f3b3": "Zeitüberschreitung beim Hinzufügen des Rechners.",
+  "54466884913fc9fd": "Zeitüberschreitung beim Ablehnen des Rechners.",
+  "3fee85a44fb6e14e": "Rechneranfragen konnten nicht geladen werden.",
+  "56aab9a5adf8bd92": "Rechneranfragen konnten nicht geladen werden:",
+  "3d6a306e7f4762ba": "Die Rechneranfrage konnte nicht geladen werden.",
+  "d69ab664f8d25cd1": "Die Rechneranfrage konnte nicht geladen werden:",
+  "64d07c90396d11ae": "Der Rechner konnte nicht hinzugefügt werden.",
+  "d94081fe7365f85b": "Der Rechner konnte nicht hinzugefügt werden:",
+  "a91876ba6f77c9da": "Der Rechner konnte nicht abgelehnt werden.",
+  "9d4f6d521e23b390": "Der Rechner konnte nicht abgelehnt werden:",
+  "92ec6fee3f2afee1": "Melde dich bei T3 Connect an, bevor du einen Rechner hinzufügst oder ablehnst.",
+  "611649c1d00f4088": "Bestätigungswörter",
+  "462486dc954fb3d8": "Der Schlüssel dieser Anfrage passt nicht zu ihrem Fingerabdruck. Lehne sie ab.",
+  "ed5a32eddd489a9d": "Warten auf die Verbindung des Rechners",
+  "cab5612872559eea": "Ausstehende Rechner konnten nicht geladen werden"
 }

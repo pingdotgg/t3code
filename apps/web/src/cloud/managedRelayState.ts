@@ -1,11 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  approveManagedRelayHostRequest,
   createManagedRelayQueryManager,
   createManagedRelayT3ChatLinkRequest,
   deregisterManagedRelayEnvironment,
   ManagedRelay,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
+  rejectManagedRelayHostRequest,
   unlinkManagedRelayT3Chat,
 } from "@t3tools/client-runtime/relay";
 import {
@@ -17,6 +19,8 @@ import {
   T3CHAT_PLAN_TUNNEL_LIMITS,
   type RelayClientDeviceRecord,
   type RelayClientEnvironmentRecord,
+  type RelayHostRequest,
+  type RelayHostRequestId,
   type RelayT3ChatLinkResponse,
 } from "@t3tools/contracts/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -78,6 +82,60 @@ export const unlinkManagedRelayT3ChatCommand = createRuntimeCommand(managedRelay
   execute: (input: { readonly accountId: string }, registry) =>
     unlinkManagedRelayT3Chat(registry, input),
 });
+
+/** Adds a machine for the exact key shown, or rejects it, then reloads requests and environments. */
+export const decideManagedRelayHostRequestCommand = createRuntimeCommand(managedRelayAtomRuntime, {
+  label: "web:managed-relay:decide-host-request",
+  scheduler: managedRelayMutationScheduler,
+  concurrency: { mode: "serial", key: (input: { readonly accountId: string }) => input.accountId },
+  execute: (
+    input: {
+      readonly accountId: string;
+      readonly requestId: RelayHostRequestId;
+      readonly decision: "approve" | "reject";
+      readonly hostKeyThumbprint: string;
+    },
+    registry,
+  ) =>
+    (input.decision === "approve"
+      ? approveManagedRelayHostRequest(registry, input)
+      : rejectManagedRelayHostRequest(registry, input)
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          managedRelayQueryManager.refreshHostRequests(registry, input.accountId);
+          managedRelayQueryManager.refreshEnvironments(registry, input.accountId);
+        }),
+      ),
+    ),
+});
+
+const EMPTY_HOST_REQUESTS_ATOM = Atom.make(
+  AsyncResult.success<ReadonlyArray<RelayHostRequest>>([]),
+).pipe(Atom.keepAlive, Atom.withLabel("managed-relay:web:host-requests:null"));
+
+/** Every request addressed to the signed-in account, newest first, including decided ones. */
+export function useManagedRelayHostRequests() {
+  const session = useAtomValue(managedRelaySessionAtom);
+  const accountId = session?.accountId ?? null;
+  const atom = accountId
+    ? managedRelayQueryManager.hostRequestsAtom(accountId)
+    : EMPTY_HOST_REQUESTS_ATOM;
+  const snapshot = readManagedRelaySnapshotState(useAtomValue(atom));
+  const refresh = () => {
+    if (accountId) {
+      managedRelayQueryManager.refreshHostRequests(appAtomRegistry, accountId);
+    }
+  };
+  return { ...snapshot, accountId, refresh };
+}
+
+export function refreshManagedRelayHostRequests(): void {
+  const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
+  if (accountId) {
+    managedRelayQueryManager.refreshHostRequests(appAtomRegistry, accountId);
+  }
+}
 
 const EMPTY_T3CHAT_LINK_ATOM = Atom.make(
   AsyncResult.success<RelayT3ChatLinkResponse>({ available: false, link: null }),

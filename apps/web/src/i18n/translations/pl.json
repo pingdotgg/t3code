@@ -24371,5 +24371,75 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "ee5d382d26faebe8": "To zaproszenie konfiguracji zostało już użyte przez inny komputer.",
+  "b0c255be51fb74fc": "Ten adres e-mail jest nieprawidłowy.",
+  "09a04b1d64d70b20": "To żądanie należy do innego klucza komputera.",
+  "f3d445d69961f877": "Relay odrzucił podpisane żądanie komputera.",
+  "28367a008b77deb4": "Nie znaleziono tego żądania komputera dla Twojego konta.",
+  "b312e3e388813531": ["To żądanie komputera ma już stan ", ["status"], "."],
+  "3284c0f802358c34": "Na ten adres czeka zbyt wiele komputerów. Najpierw je zatwierdź lub odrzuć.",
+  "ee5ae0984a30bebf": "Przekroczono czas wczytywania żądań komputerów.",
+  "68d24e74c52f01fa": "Przekroczono czas wczytywania żądania komputera.",
+  "d9496b9763a7f3b3": "Przekroczono czas dodawania komputera.",
+  "54466884913fc9fd": "Przekroczono czas odrzucania komputera.",
+  "3fee85a44fb6e14e": "Nie udało się wczytać żądań komputerów.",
+  "56aab9a5adf8bd92": "Nie udało się wczytać żądań komputerów:",
+  "3d6a306e7f4762ba": "Nie udało się wczytać żądania komputera.",
+  "d69ab664f8d25cd1": "Nie udało się wczytać żądania komputera:",
+  "64d07c90396d11ae": "Nie udało się dodać komputera.",
+  "d94081fe7365f85b": "Nie udało się dodać komputera:",
+  "a91876ba6f77c9da": "Nie udało się odrzucić komputera.",
+  "9d4f6d521e23b390": "Nie udało się odrzucić komputera:",
+  "92ec6fee3f2afee1": "Zaloguj się do T3 Connect, zanim dodasz lub odrzucisz komputer.",
+  "1b57f2b815ad90ad": "Odrzucanie…",
+  "f574e91662aef3a8": "Odrzuć",
+  "01a419e11bbdf6df": "Dodaj komputer",
+  "611649c1d00f4088": "Słowa weryfikacyjne",
+  "c1312688101ea514": "Dodano komputer",
+  "c66331b5a95ee480": "Pojawi się jako online po połączeniu.",
+  "f86e7e678621647e": "Nie udało się dodać komputera",
+  "8b883c038d6b98a6": "Nie udało się odrzucić komputera",
+  "d87189f4efe88d9a": "Spróbuj ponownie za chwilę.",
+  "fe870bb566f7b961": [
+    "Zgłoszone przez komputer: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " · T3 Code ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "cc4e4ee4f9eaaae8": [
+    "Widziane przez T3 Connect: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "ea6f48e70a0d6631": [
+    "Żądanie ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · ostatni kontakt ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "ed5a32eddd489a9d": "Oczekiwanie na połączenie komputera",
+  "556779c34139c65b": "Dodaj go tylko wtedy, gdy te słowa zgadzają się z tymi na komputerze. Potem każdy zalogowany na to konto może sterować nim jako użytkownik, który uruchomił konfigurację.",
+  "462486dc954fb3d8": "Klucz tego żądania nie pasuje do jego odcisku. Odrzuć je.",
+  "cd54512f1e4f9f95": "Komputery czekające na dołączenie",
+  "53b34392e4b7e96c": "Nie udało się wczytać oczekujących komputerów"
 }
