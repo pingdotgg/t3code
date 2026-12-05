@@ -6,10 +6,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import * as Path from "effect/Path";
 
@@ -82,6 +83,29 @@ const gitRepository = Effect.fnUntraced(function* (folder: string, unborn = fals
 });
 
 // Resolved, so a symlinked temp directory does not show up as a second spelling of each path.
+// Listings of `blocked` folders wait until the test ends, like a kernel that has not answered.
+const makeStallingFileSystem = Effect.fnUntraced(function* (blocked: ReadonlyArray<string>) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const firstRead = yield* Deferred.make<void>();
+  const answer = yield* Deferred.make<void>();
+  yield* Effect.addFinalizer(() => Deferred.succeed(answer, undefined));
+  let reads = 0;
+  const stalling: FileSystem.FileSystem = {
+    ...fileSystem,
+    readDirectory: (folder, options) =>
+      blocked.includes(folder)
+        ? Effect.suspend(() => {
+            reads += 1;
+            return Deferred.succeed(firstRead, undefined).pipe(
+              Effect.andThen(Deferred.await(answer)),
+              Effect.andThen(fileSystem.readDirectory(folder, options)),
+            );
+          })
+        : fileSystem.readDirectory(folder, options),
+  };
+  return { fileSystem: stalling, firstRead, reads: () => reads };
+});
+
 const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   return yield* fileSystem.realPath(
@@ -354,30 +378,47 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       for (const folder of [...blocked, path.join(workspaceRoot, "api", ".git")]) {
         yield* fileSystem.makeDirectory(folder, { recursive: true });
       }
-      let stuckListings = 0;
-      const stalling: FileSystem.FileSystem = {
-        ...fileSystem,
-        readDirectory: (folder, options) =>
-          blocked.includes(folder)
-            ? Effect.suspend(() => {
-                stuckListings += 1;
-                return Effect.never;
-              })
-            : fileSystem.readDirectory(folder, options),
-      };
+      const stalling = yield* makeStallingFileSystem(blocked);
 
-      const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot).pipe(
-        Effect.provideService(FileSystem.FileSystem, stalling),
-        Effect.timeoutOption("10 seconds"),
-        TestClock.withLive,
+      const discovering = yield* Effect.forkChild(
+        WorkspaceFolders.discoverFolders(workspaceRoot).pipe(
+          Effect.provideService(FileSystem.FileSystem, stalling.fileSystem),
+        ),
       );
+      yield* Deferred.await(stalling.firstRead);
+      yield* TestClock.adjust("2 seconds");
 
       assert.deepEqual(
-        Option.map(found, (folders) => folders.map((folder) => folder.path)),
-        Option.some([path.join(workspaceRoot, "api")]),
+        (yield* Fiber.join(discovering)).map((folder) => folder.path),
+        [path.join(workspaceRoot, "api")],
       );
       // Node's default libuv pool has four workers; stuck listings must leave some for other I/O.
-      assert.isBelow(stuckListings, 4);
+      assert.isBelow(stalling.reads(), 4);
+    }),
+  );
+
+  it.effect("lists a stuck project folder once, however many scans ask for it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const roots = ["one", "two", "three", "four"].map((name) => path.join(tmp, name));
+      for (const root of roots) yield* fileSystem.makeDirectory(root);
+      const stalling = yield* makeStallingFileSystem(roots);
+      const discover = (root: string) =>
+        WorkspaceFolders.discoverFolders(root).pipe(
+          Effect.provideService(FileSystem.FileSystem, stalling.fileSystem),
+        );
+
+      const discovering = yield* Effect.forkChild(
+        Effect.forEach(roots, discover, { concurrency: "unbounded" }),
+      );
+      yield* Deferred.await(stalling.firstRead);
+      yield* TestClock.adjust("2 seconds");
+
+      assert.deepEqual(yield* Fiber.join(discovering), [[], [], [], []]);
+      assert.deepEqual(yield* discover(roots[0]!), []);
+      assert.equal(stalling.reads(), 1);
     }),
   );
 

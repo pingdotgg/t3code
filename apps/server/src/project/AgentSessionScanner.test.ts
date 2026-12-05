@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -363,6 +364,55 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             git: null,
           },
         ]);
+      }),
+    );
+
+    // A listing stuck behind a macOS privacy prompt holds a libuv worker that interrupting the
+    // fiber does not free, so repeated scans must not start another one.
+    it.effect("finishes repeated scans while a transcript folder listing never returns", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        const projectsDir = path.join(claudeHomePath, "projects");
+        yield* writeTranscript({
+          filePath: path.join(projectsDir, "-slug", "a.jsonl"),
+          contents: claudeSessionLine(workspace),
+          mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
+        });
+        const firstRead = yield* Deferred.make<void>();
+        const answer = yield* Deferred.make<void>();
+        yield* Effect.addFinalizer(() => Deferred.succeed(answer, undefined));
+        let reads = 0;
+        const stalling = FileSystem.FileSystem.of({
+          ...fileSystem,
+          readDirectory: (target, options) =>
+            target === projectsDir
+              ? Effect.suspend(() => {
+                  reads += 1;
+                  return Deferred.succeed(firstRead, undefined).pipe(
+                    Effect.andThen(Deferred.await(answer)),
+                    Effect.andThen(fileSystem.readDirectory(target, options)),
+                  );
+                })
+              : fileSystem.readDirectory(target, options),
+        });
+        const scanner = yield* AgentSessionScanner.AgentSessionScanner.pipe(
+          Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })),
+          Effect.provideService(FileSystem.FileSystem, stalling),
+        );
+
+        const first = yield* Effect.forkChild(scanner.scan);
+        yield* Deferred.await(firstRead);
+        yield* TestClock.adjust("2 seconds");
+        expect((yield* Fiber.join(first)).candidates).toEqual([]);
+        const again = yield* Effect.all([scanner.scan, scanner.scan, scanner.scan], {
+          concurrency: "unbounded",
+        });
+        expect(again.map((result) => result.candidates)).toEqual([[], [], []]);
+        expect(reads).toBe(1);
       }),
     );
 
