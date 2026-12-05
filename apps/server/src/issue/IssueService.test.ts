@@ -158,6 +158,7 @@ function fakeTracker(overrides: Partial<IssueTrackerApi> = {}): IssueTrackerApi 
 function makeService(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
+  readonly resolveIdentity?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"]["resolve"];
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
   readonly readBindings?: ReturnType<
     IssueTrackerBindings.IssueTrackerBindingsRepository["Service"]["list"]
@@ -192,7 +193,7 @@ function makeService(input: {
                 ),
             }),
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-              resolve: () => Effect.succeed(null),
+              resolve: input.resolveIdentity ?? (() => Effect.succeed(null)),
             }),
           ),
         ),
@@ -221,6 +222,33 @@ describe("IssueService", () => {
         tracker: "azure-devops",
         host: "dev.azure.com",
         scope: "acme/Web App",
+      });
+    }),
+  );
+
+  it.effect("asks again about a project whose host no forge had claimed", () =>
+    Effect.gen(function* () {
+      const forgejo = IssueTrackerKind.make("forgejo");
+      const unclaimed = project({
+        id: "p",
+        provider: "unknown",
+        host: "forge.test",
+        repository: "acme/web",
+      });
+      const service = yield* makeService({
+        projects: [unclaimed],
+        trackers: [fakeTracker({ kind: forgejo })],
+        // Signed in since the shell's copy was resolved.
+        resolveIdentity: () =>
+          Effect.succeed({
+            ...unclaimed.repositoryIdentity!,
+            provider: SourceControlProviderKind.make("forgejo"),
+          }),
+      });
+      expect(yield* service.projectScope("p" as ProjectId)).toMatchObject({
+        tracker: "forgejo",
+        host: "forge.test",
+        scope: "acme/web",
       });
     }),
   );

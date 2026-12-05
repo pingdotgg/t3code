@@ -3,6 +3,8 @@ import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
+import { SourceControlProviderKind } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -61,6 +63,31 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       expect(identity?.name).toBe("t3code");
       expect(yield* resolver.resolve(path.join(cwd, ".git"))).toBeNull();
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
+  it.effect("asks again within a minute about an SSH remote no integration placed", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-unplaced-ssh-test-",
+      });
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, ["remote", "add", "origin", "ssh://git@localhost:32222/acme/web.git"]);
+
+      let signedIn = false;
+      const resolver = yield* RepositoryIdentityResolver.make({
+        refine: (identity) =>
+          Effect.succeed(
+            signedIn
+              ? { ...identity, provider: SourceControlProviderKind.make("forgejo") }
+              : identity,
+          ),
+      });
+      expect((yield* resolver.resolve(cwd))?.provider).toBe("unknown");
+      signedIn = true;
+      yield* TestClock.adjust("1 minute");
+      expect((yield* resolver.resolve(cwd))?.provider).toBe("forgejo");
+    }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
   it.effect("identifies the host of an SSH remote that leaves its user to ssh config", () =>
