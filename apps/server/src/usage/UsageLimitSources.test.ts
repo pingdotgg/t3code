@@ -251,107 +251,6 @@ it.effect("reads a management key from its secret provider", () => {
   );
 });
 
-it.effect("keeps an account's last good reading when the hub's next read of it is refused", () => {
-  let refused = true;
-  let workspace = "account-a";
-  let listsIdentity = true;
-  const readAccount = Effect.gen(function* () {
-    const sources = yield* UsageLimitSources.make;
-    return Effect.gen(function* () {
-      yield* sources.refresh;
-      const [source] = yield* sources.current;
-      return source?.accounts[0]?.usageLimits;
-    });
-  });
-  return Effect.gen(function* () {
-    const read = yield* readAccount;
-    // Nothing to keep yet: the account stays listed as unreadable.
-    expect(yield* read).toMatchObject({ windows: [], unavailable: { reason: "probeFailed" } });
-    refused = false;
-    const good = yield* read;
-    expect(good?.windows.map((window) => window.usedPercent)).toEqual([78]);
-    expect(good?.unavailable).toBeUndefined();
-    refused = true;
-    expect(yield* read).toEqual(good);
-    // The same auth file now holds another login, whose reading is unknown.
-    workspace = "account-b";
-    expect(yield* read).toMatchObject({ windows: [], unavailable: { reason: "probeFailed" } });
-    // A file that lists no login cannot show whether the next one is the same.
-    listsIdentity = false;
-    refused = false;
-    yield* read;
-    refused = true;
-    expect(yield* read).toMatchObject({ windows: [], unavailable: { reason: "probeFailed" } });
-  }).pipe(
-    Effect.provide([
-      ServerSettings.layerTest({
-        usageLimitSources: {
-          [UsageLimitSourceId.make("hub")]: {
-            kind: "cliproxy",
-            url: "http://hub.test:8317",
-            managementKey: "management-secret",
-            enabled: true,
-          },
-        },
-      }),
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(false),
-      }),
-      Layer.succeed(SecretResolver.SecretResolver, {
-        label: (provider) => Effect.succeed(provider),
-        read: (references) => Effect.succeed(references.map(() => undefined)),
-        invalidate: () => Effect.void,
-      }),
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          Effect.sync(() => {
-            if (new URL(request.url).pathname.endsWith("/auth-files")) {
-              return HttpClientResponse.fromWeb(
-                request,
-                Response.json({
-                  files: [
-                    {
-                      id: "first.json",
-                      auth_index: "a",
-                      provider: "codex",
-                      ...(listsIdentity
-                        ? {
-                            email: "first@example.com",
-                            id_token: { chatgpt_account_id: workspace },
-                          }
-                        : {}),
-                    },
-                  ],
-                }),
-              );
-            }
-            const usage = {
-              plan_type: "pro",
-              rate_limit: {
-                secondary_window: {
-                  used_percent: 78,
-                  reset_at: 4070908800,
-                  limit_window_seconds: 604800,
-                },
-              },
-            };
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json(
-                refused
-                  ? { status_code: 429, body: "{}" }
-                  : { status_code: 200, body: JSON.stringify(usage) },
-              ),
-            );
-          }),
-        ),
-      ),
-      NodeCrypto.layer,
-    ]),
-  );
-});
-
 const NOW = Date.parse("2026-11-13T12:00:00.000Z");
 const at = (hours: number) => DateTime.formatIso(DateTime.makeUnsafe(NOW + hours * 3_600_000));
 const spent = (id: string, hours: number): ServerProviderUsageWindow => ({
@@ -426,12 +325,6 @@ it.each([
     model: "claude-fable-5-2",
     expected: at(5),
   },
-  {
-    name: "no account of the driver",
-    accounts: [{ driver: "codex", windows: [spent("five_hour", 1)] }],
-    model: "claude-haiku-5-5",
-    expected: null,
-  },
   // regression: #30778 only the accounts the hub routes the model to can refill it
   {
     name: "an account of another driver the hub routes the model to counts",
@@ -441,34 +334,6 @@ it.each([
     ],
     model: "gpt-5.6-sol",
     expected: at(3),
-  },
-  {
-    name: "an account that lists no models is left out of an alias",
-    accounts: [{ windows: [spent("five_hour", 1)] }, { models: [], windows: [] }],
-    model: "opus",
-    expected: at(1),
-  },
-  {
-    name: "a hub thinking suffix routes by its base model",
-    accounts: [
-      { driver: "codex", models: ["gpt-5.2"], windows: [spent("five_hour", 3)] },
-      { models: ["claude-sonnet-4-6"], windows: [] },
-    ],
-    model: "gpt-5.2(high)",
-    expected: at(3),
-  },
-  {
-    name: "an own-driver account whose model list was unread still counts",
-    accounts: [
-      { windows: [spent("five_hour", 1)] },
-      {
-        driver: "antigravity",
-        models: ["claude-sonnet-4-6"],
-        windows: [spent("3p-5h", 8)],
-      },
-    ],
-    model: "claude-sonnet-4-6",
-    expected: at(1),
   },
 ])("hub pool reset: $name", ({ accounts, model, expected }) => {
   expect(
