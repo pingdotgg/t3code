@@ -131,7 +131,9 @@ export function usePullRequestDetail(
   } else if (detailQuery.data !== null && detailQuery.data !== cachedDetail) {
     setCachedDetail(detailQuery.data);
   }
-  const observedSummary = useSharedPullRequestSummary(environmentId, reference);
+  const observedSummary = useSharedPullRequestSummary(environmentId, reference, {
+    restoreDetail: true,
+  });
   const pendingEdits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
   const activity = activityQuery.data;
   const resolvedCoreDetail = resolveDisplayedPullRequestDetail({

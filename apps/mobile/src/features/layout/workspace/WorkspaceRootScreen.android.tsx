@@ -103,8 +103,8 @@ function WorkspaceRoot() {
           embedded
           title={
             tab === "issues"
-              ? gt("Issues", { $context: "screen title, list of issues" })
-              : gt("Pull requests")
+              ? gt({ context: "screen title, list of issues" })`Issues`
+              : gt`Pull requests`
           }
         />
         <WorkspaceEmptyDetail tab={tab} />

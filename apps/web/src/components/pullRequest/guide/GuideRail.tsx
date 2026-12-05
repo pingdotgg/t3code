@@ -1,5 +1,5 @@
 import type { PullRequestReviewGuideStop } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { CheckIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
@@ -43,12 +43,15 @@ export function GuideRail({
   );
 
   return (
-    <nav aria-label={gt("Review tour")} className="flex min-h-0 flex-col gap-4">
+    <nav aria-label={gt`Review tour`} className="flex min-h-0 flex-col gap-4">
       <p className="text-xs text-muted-foreground tabular-nums @max-[56rem]/guide:hidden">
-        {gt(
-          "{total, plural, one {{reviewed} of {total} read} other {{reviewed} of {total} read}}",
-          { reviewed, total: stops.length },
-        )}
+        {gt`${plural(
+          { total: stops.length },
+          {
+            one: part`${{ reviewed }} of ${{ total: stops.length }} read`,
+            other: part`${{ reviewed }} of ${{ total: stops.length }} read`,
+          },
+        )}`}
       </p>
       <div className="flex flex-col gap-4">
         <ol className="flex flex-col gap-0.5">{stops.map(renderStop)}</ol>
@@ -102,11 +105,7 @@ function StopBullet({ number, seen }: { number: number; seen: boolean }) {
         seen ? "border-success/40 text-success-foreground" : "border-border text-muted-foreground",
       )}
     >
-      {seen ? (
-        <CheckIcon aria-label={gt("Stop {number}, read", { number })} className="size-3" />
-      ) : (
-        number
-      )}
+      {seen ? <CheckIcon aria-label={gt`Stop ${{ number }}, read`} className="size-3" /> : number}
     </span>
   );
 }

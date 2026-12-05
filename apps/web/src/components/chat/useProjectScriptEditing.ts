@@ -313,10 +313,7 @@ export function useProjectScriptEditing(input: {
       toastManager.add({
         type: "success",
         title: m(
-          msg('Deleted action "{name}"', {
-            name:
-              deletedName ?? m(msg("Unknown", { $context: "fallback name of a deleted action" })),
-          }),
+          msg`Deleted action "${{ name: deletedName ?? m(msg({ context: "fallback name of a deleted action" })`Unknown`) }}"`,
         ),
       });
     } else if (!isAtomCommandInterrupted(result)) {

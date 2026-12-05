@@ -32,9 +32,9 @@ export function useEnvironmentLookups() {
         {
           kind: isLocal ? "local" : "remote",
           label: isPrimary
-            ? gt("Local", { $context: "machine location" })
+            ? gt({ context: "machine location" })`Local`
             : isLocal
-              ? gt("{label} (Local)", { label: environment.label })
+              ? gt`${{ label: environment.label }} (Local)`
               : environment.label,
           machine: resolveEnvironmentMachineKind(environment.serverConfig),
         },

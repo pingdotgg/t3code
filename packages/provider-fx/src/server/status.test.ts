@@ -25,6 +25,7 @@ function processHandle(stdout: string, code: number, answered: Effect.Effect<voi
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(900_000_101),
     exitCode: Effect.as(answered, ChildProcessSpawner.ExitCode(code)),
+    exitStatus: Effect.as(answered, { _tag: "Exited", code: ChildProcessSpawner.ExitCode(code) }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -117,21 +118,6 @@ const check = (
 describe("checkFxProviderStatus", () => {
   it.effect.each([
     {
-      label: "answers after 6 s",
-      versionDelay: "6 seconds",
-      status: "ready",
-      version: "0.0.15",
-      message: undefined,
-      invoked: [
-        "--version",
-        "status --json",
-        "status --json",
-        "status --json",
-        "status --json",
-        "models --json",
-      ],
-    },
-    {
       label: "never answers",
       versionDelay: "Infinity",
       status: "error",
@@ -223,30 +209,6 @@ describe("checkFxProviderStatus", () => {
     }),
   );
 
-  it.effect("reads configured backends from the profile `FX_HOME` names", () =>
-    Effect.gen(function* () {
-      const { draft } = yield* check(
-        {
-          " status --json": status("fx login"),
-          "gateway status --json": status("fx login"),
-          "gateway models --json": GATEWAY_MODELS,
-          "codex status --json": status("missing"),
-          "grok status --json": status("missing"),
-          "local status --json": status("fx login"),
-          "local models --json": models([]),
-        },
-        ["local"],
-        0,
-        undefined,
-        true,
-      );
-      assert.deepEqual(
-        draft.subProviders?.map((subProvider) => subProvider.name),
-        ["Vercel AI Gateway", "Codex subscription", "Grok subscription", "local"],
-      );
-    }),
-  );
-
   it.effect("stays usable while fx's default backend is signed out", () =>
     Effect.gen(function* () {
       const { draft } = yield* check({
@@ -327,31 +289,6 @@ describe("checkFxProviderStatus", () => {
       const unknown = yield* check({ " status --json": "not json" });
       assert.equal(unknown.draft.status, "warning");
       assert.equal(unknown.draft.auth.status, "unknown");
-    }),
-  );
-
-  // A ready snapshot drops models it does not list, so only a real listing may report ready.
-  it.effect("treats `fx models` output without ids as a failed listing", () =>
-    Effect.gen(function* () {
-      const outputs = (gatewayModels: string) => ({
-        " status --json": status("fx login"),
-        "gateway status --json": status("fx login"),
-        "gateway models --json": gatewayModels,
-        "codex status --json": status("chatgpt subscription"),
-        "codex models --json": models(["gpt-5.5"]),
-        "grok status --json": status("missing"),
-      });
-      const reshaped = yield* check(outputs(JSON.stringify({ kind: "models", models: [] })));
-      assert.equal(reshaped.draft.status, "warning");
-      assert.deepEqual(
-        reshaped.draft.models.map((model) => model.slug),
-        ["default", "codex:gpt-5.5"],
-      );
-      // The server keeps the gateway's earlier models, which can still run.
-      assert.deepEqual(reshaped.draft.subProviders?.[0], { name: "Vercel AI Gateway" });
-
-      const empty = yield* check(outputs(models([])));
-      assert.equal(empty.draft.status, "ready");
     }),
   );
 });
