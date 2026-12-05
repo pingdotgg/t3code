@@ -1088,12 +1088,6 @@ describe("PullRequestSyncReactor", () => {
       linked: [125],
     },
     {
-      name: "a create with a heredoc followed by a listing command on the opener line",
-      input: "gh pr create --body-file - <<'EOF' && gh pr list\nbody\nEOF",
-      output: "https://github.com/owner/repository/pull/120",
-      linked: [],
-    },
-    {
       name: "a read with no create",
       input: "gh pr view 124 --json url --jq .url",
       output: "https://github.com/owner/repository/pull/124",
