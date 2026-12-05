@@ -14,7 +14,6 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
 } from "@t3tools/contracts";
-import { useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -197,38 +196,20 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     selectedTargets,
     projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
   );
-  const [pendingWrites, setPendingWrites] = useState(0);
-  const writeInFlight = useRef(false);
-  // Closing views can save after controls disable; queue those patches behind the pending write.
-  const queuedPatch = useRef<{ key: string; patch: ServerSettingsPatch } | null>(null);
   const targetsKey = targets
     .map((target) => `${target.environment.environmentId}:${target.projectId}`)
     .join(",");
-  const [pendingTargets, setPendingTargets] = useState<
-    readonly ScopedMobileSettingsTarget[] | null
-  >(null);
   const canWriteSettings =
     targets.length > 0 &&
     targets.every((target) => writableEnvironments.has(target.environment.environmentId));
-  const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
-  const reference = displayTargets[0] ?? null;
-  const uniform = <K extends keyof ServerSettings>(key: K) =>
-    uniformMobileSetting(displayTargets, key);
+  const reference = targets[0] ?? null;
+  const uniform = <K extends keyof ServerSettings>(key: K) => uniformMobileSetting(targets, key);
   // `uniform` folds a real null into "mixed"; nullable keys need the distinction.
   const isMixed = (key: keyof ServerSettings) =>
-    reference === null ||
-    displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
+    reference === null || targets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const writeSettings = useSettingsWriter();
   const write = (patch: ServerSettingsPatch) => {
-    if (writeInFlight.current) {
-      const queued = queuedPatch.current;
-      queuedPatch.current = {
-        key: targetsKey,
-        patch: queued?.key === targetsKey ? { ...queued.patch, ...patch } : patch,
-      };
-      return;
-    }
     if (
       !hasConnectedSelection ||
       !targets.every((target) =>
@@ -236,44 +217,22 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return;
-    const writes = planServerSettingsWrites(targets, projectSelected, patch);
-    if (writes.length === 0) return;
-    writeInFlight.current = true;
-    setPendingTargets(targets);
-    setPendingWrites((count) => count + 1);
-    void writeSettings(targets, writes).finally(() => {
-      writeInFlight.current = false;
-      setPendingTargets(null);
-      setPendingWrites((count) => count - 1);
-      const queued = queuedPatch.current;
-      queuedPatch.current = null;
-      // These targets may not show this write yet, so send it again with the
-      // queued patch; project overrides are replaced whole.
-      if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
-    });
+    void writeSettings(targets, (current) =>
+      planServerSettingsWrites(current, projectSelected, patch),
+    );
   };
   const clearProjectOverrides = () => {
     if (
-      writeInFlight.current ||
       !targets.every((target) =>
         readEnvironmentScope(target.environment.environmentId, AuthSettingsWriteScope),
       )
     )
       return;
-    const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[props.page]);
-    if (writes.length === 0) return;
-    writeInFlight.current = true;
-    setPendingTargets(targets);
-    setPendingWrites((count) => count + 1);
-    void writeSettings(targets, writes).finally(() => {
-      writeInFlight.current = false;
-      // Resending a draft over these pre-clear targets would undo the clear.
-      queuedPatch.current = null;
-      setPendingTargets(null);
-      setPendingWrites((count) => count - 1);
-    });
+    void writeSettings(targets, (current) =>
+      planMobileScopedSettingsClear(current, PAGE_PROJECT_KEYS[props.page]),
+    );
   };
-  const disabled = !canWriteSettings || pendingWrites > 0 || !hasConnectedSelection;
+  const disabled = !canWriteSettings || !hasConnectedSelection;
   const managed = (...keys: string[]) => managedSettingReason(targets, keys, m);
   // A locked row keeps its explanation and says who manages it.
   const managedSubtitle = (key: string, subtitle: string) => {
@@ -317,7 +276,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 hasOverrides={targets.some((target) =>
                   PAGE_PROJECT_KEYS[props.page].some((key) => target.sources[key] === "project"),
                 )}
-                pending={pendingWrites > 0}
                 disabled={!canWriteSettings}
                 onClear={clearProjectOverrides}
               />
@@ -328,7 +286,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   title={gt`Default workspace`}
                   footer={managed("defaultThreadEnvMode")}
                   trailing={
-                    pendingWrites === 0 && isMixed("defaultThreadEnvMode") ? (
+                    isMixed("defaultThreadEnvMode") ? (
                       <MixedValuesLabel projectSelected={projectSelected} />
                     ) : null
                   }
@@ -354,7 +312,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   title={gt`Default permissions`}
                   footer={managed("defaultRuntimeMode")}
                   trailing={
-                    pendingWrites === 0 && uniform("defaultRuntimeMode") === null ? (
+                    uniform("defaultRuntimeMode") === null ? (
                       <MixedValuesLabel projectSelected={projectSelected} />
                     ) : null
                   }
@@ -377,7 +335,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   title={gt`Response streaming`}
                   footer={managed("responseStreamingMode")}
                   trailing={
-                    pendingWrites === 0 && uniform("responseStreamingMode") === null ? (
+                    uniform("responseStreamingMode") === null ? (
                       <MixedValuesLabel projectSelected={projectSelected} />
                     ) : null
                   }
@@ -407,7 +365,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
                 </SettingsSection>
-                <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
+                <AutoSettleSettingsRows write={write} />
               </>
             ) : null}
 
@@ -478,7 +436,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   title={gt`Worktree submodules`}
                   footer={managed("worktreeSubmodules")}
                   trailing={
-                    pendingWrites === 0 && isMixed("worktreeSubmodules") ? (
+                    isMixed("worktreeSubmodules") ? (
                       <MixedValuesLabel projectSelected={projectSelected} />
                     ) : null
                   }

@@ -20,7 +20,6 @@ import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared
 import { AppText as Text } from "../../components/ui/AppText";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
@@ -28,6 +27,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { useDirectSettingsWriter, useOptimisticSettingsEnvironments } from "./useSettingsWriter";
 import {
   managedSettingReason,
   resolveMobileSettingsTargets,
@@ -75,7 +75,6 @@ const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterD
  */
 export function AutoSettleSettingsRows(props: {
   readonly write: (patch: ServerSettingsPatch) => void;
-  readonly pending: boolean;
 }) {
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
@@ -124,7 +123,7 @@ export function AutoSettleSettingsRows(props: {
     })),
   );
 
-  const disabled = !canWriteSettings || props.pending;
+  const disabled = !canWriteSettings;
   const disabledFor = (...keys: string[]) =>
     disabled || managedSettingReason(displayTargets, keys) !== undefined;
   const afterDays = referenceSettings.sidebarAutoSettleAfterDays;
@@ -182,7 +181,7 @@ export function AutoSettleSettingsRows(props: {
           </View>
         ) : null}
       </SettingsSection>
-      {!props.pending && mismatches.length > 0 ? (
+      {mismatches.length > 0 ? (
         <SettingsSection title={gt`Across environments`}>
           <View className="gap-3 p-4">
             <Text className="text-base text-foreground">
@@ -281,16 +280,14 @@ function AgentFeedbackSection() {
   const gt = useGT();
   const m = useMessages();
   const { environments } = useEnvironments();
-  const supported = environments.filter(
+  const displayEnvironments = useOptimisticSettingsEnvironments(environments);
+  const supported = displayEnvironments.filter(
     (environment) =>
       environment.connection.phase === "connected" &&
       environment.serverConfig?.environment.capabilities.agentFeedback === true,
   );
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "agentFeedback beta update",
-    reportFailure: true,
-  });
+  const writeSettings = useDirectSettingsWriter("agentFeedback beta update");
   if (supported.length === 0) return null;
   return (
     <View className="gap-3">
@@ -319,9 +316,8 @@ function AgentFeedbackSection() {
                 separated={index > 0}
                 disabled={managed || !writable.has(environment.environmentId)}
                 onPress={() =>
-                  void updateSettings({
-                    environmentId: environment.environmentId,
-                    input: { patch: { agentFeedback: { mode: choice.mode } } },
+                  void writeSettings(environment.environmentId, {
+                    agentFeedback: { mode: choice.mode },
                   })
                 }
               />
@@ -356,16 +352,14 @@ function MachineBetaSection({
 }) {
   const gt = useGT();
   const { environments } = useEnvironments();
-  const supported = environments.filter(
+  const displayEnvironments = useOptimisticSettingsEnvironments(environments);
+  const supported = displayEnvironments.filter(
     (environment) =>
       environment.connection.phase === "connected" &&
       environment.serverConfig?.environment.capabilities[capability] === true,
   );
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: `${setting} beta update`,
-    reportFailure: true,
-  });
+  const writeSettings = useDirectSettingsWriter(`${setting} beta update`);
   if (supported.length === 0) return null;
   return (
     <View className="gap-3">
@@ -386,15 +380,12 @@ function MachineBetaSection({
               value={environment.serverConfig?.settings[setting] === true}
               disabled={managed || !writable.has(environment.environmentId)}
               onValueChange={(value) =>
-                void updateSettings({
-                  environmentId: environment.environmentId,
-                  input: {
-                    patch:
-                      setting === "linkedEnvironmentsEnabled"
-                        ? { linkedEnvironmentsEnabled: value }
-                        : { fastWorktreeCheckout: value },
-                  },
-                })
+                void writeSettings(
+                  environment.environmentId,
+                  setting === "linkedEnvironmentsEnabled"
+                    ? { linkedEnvironmentsEnabled: value }
+                    : { fastWorktreeCheckout: value },
+                )
               }
             />
           );

@@ -439,6 +439,10 @@
       "types": "./src/state/sharedSettings.ts",
       "default": "./src/state/sharedSettings.ts"
     },
+    "./state/pending-settings-writes": {
+      "types": "./src/state/pendingSettingsWrites.ts",
+      "default": "./src/state/pendingSettingsWrites.ts"
+    },
     "./state/shell": {
       "types": "./src/state/shell.ts",
       "default": "./src/state/shell.ts"
