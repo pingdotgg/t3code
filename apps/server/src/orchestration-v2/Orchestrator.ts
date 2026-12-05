@@ -986,10 +986,10 @@ const withoutChecksAnswer = ({
 
 /**
  * Links stored before a forge's key canonicalization widened (a TanStack Source companion
- * repository) can name one pull request twice; the first one stands for both, keeping a watch
- * any of them holds.
+ * repository) can name one pull request twice. One link stands for all of them in the first
+ * one's place: a visible one if any is, keeping a watch any of them holds.
  */
-function foldDuplicatesInto(
+export function foldDuplicatesInto(
   existing: ThreadPullRequestLink,
   links: ReadonlyArray<ThreadPullRequestLink>,
 ): {
@@ -1000,8 +1000,10 @@ function foldDuplicatesInto(
     (link) => link !== existing && threadPullRequestKeysEqual(link, existing),
   );
   if (duplicates.length === 0) return { existing, links };
-  const watch = existing.watch ?? duplicates.find((link) => link.watch !== undefined)?.watch;
-  const survivor = watch === existing.watch ? existing : withPullRequestWatch(existing, watch);
+  const group = [existing, ...duplicates];
+  const kept = group.find((link) => link.source !== "stack-dismissed") ?? existing;
+  const watch = kept.watch ?? group.find((link) => link.watch !== undefined)?.watch;
+  const survivor = watch === kept.watch ? kept : withPullRequestWatch(kept, watch);
   return {
     existing: survivor,
     links: links.flatMap((link) =>
@@ -5681,6 +5683,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               isBranchPullRequest ||
               existing.source === "stack" ||
               existing.stack !== null ||
+              links.some(
+                (link) =>
+                  link.source === "stack-dismissed" && threadPullRequestKeysEqual(link, key),
+              ) ||
               links.some(
                 (link) =>
                   normalizeThreadPullRequestKey(link).host === key.host &&
