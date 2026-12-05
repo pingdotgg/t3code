@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -34,6 +35,7 @@ const advertisedCommandNames = (process.env.T3_ACP_AVAILABLE_COMMANDS ?? "")
   .filter((name) => name.length > 0);
 // Agents that load their commands from disk advertise them after session/new answers.
 const advertisedCommandsDelayMs = Number(process.env.T3_ACP_AVAILABLE_COMMANDS_DELAY_MS ?? "");
+const advertisedCommandsGatePath = process.env.T3_ACP_AVAILABLE_COMMANDS_GATE_PATH;
 const loadedCommandNames = process.env.T3_ACP_LOADED_COMMANDS?.split(",").filter(Boolean);
 // omp advertises a loaded session's commands only after it answers session/load.
 const loadedCommandsDelayMs = Number(process.env.T3_ACP_LOADED_COMMANDS_DELAY_MS ?? "");
@@ -608,7 +610,25 @@ const program = Effect.gen(function* () {
             })),
           },
         });
-        if (Number.isFinite(advertisedCommandsDelayMs)) {
+        if (advertisedCommandsGatePath !== undefined && advertisedCommandsGatePath.length > 0) {
+          yield* Effect.callback<void>((resume) => {
+            if (NodeFS.existsSync(advertisedCommandsGatePath)) {
+              resume(Effect.void);
+              return;
+            }
+            const watcher = NodeFS.watch(NodePath.dirname(advertisedCommandsGatePath), () => {
+              if (!NodeFS.existsSync(advertisedCommandsGatePath)) return;
+              watcher.close();
+              resume(Effect.void);
+            });
+            if (NodeFS.existsSync(advertisedCommandsGatePath)) {
+              watcher.close();
+              resume(Effect.void);
+              return;
+            }
+            return Effect.sync(() => watcher.close());
+          }).pipe(Effect.andThen(publishCommands), Effect.forkDetach);
+        } else if (Number.isFinite(advertisedCommandsDelayMs)) {
           yield* Effect.sleep(`${advertisedCommandsDelayMs} millis`).pipe(
             Effect.andThen(publishCommands),
             Effect.forkDetach,
