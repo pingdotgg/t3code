@@ -71,6 +71,57 @@ export function useLinkedEnvironments(
   });
 }
 
+/**
+ * Environments whose threads the composer and agent can reference cleanly via `@` or `t3_thread_read`,
+ * uniting explicit peer links with environments present in the Modal Volume shared-session mirror.
+ */
+export function useThreadReferenceEnvironments(
+  environmentId: EnvironmentId | null,
+  wanted?: EnvironmentId,
+): ReadonlyMap<EnvironmentId, string> {
+  const linked = useLinkedEnvironments(environmentId, wanted);
+  const identities = useEnvironmentIdentities();
+  const { environments } = useEnvironments();
+  const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  if (environmentId === null) {
+    return linked;
+  }
+  const currentConfig = serverConfigs.get(environmentId);
+  const sharedSessionsEnabledAnywhere =
+    currentConfig?.sharedSessions?.enabled === true ||
+    environments.some(
+      (env) =>
+        env.connection.phase === "connected" && env.serverConfig?.sharedSessions?.enabled === true,
+    );
+  if (!sharedSessionsEnabledAnywhere) {
+    return linked;
+  }
+  const identityLabels = new Map(
+    identities.map((identity) => [identity.environmentId, identity.label]),
+  );
+  const merged = new Map(linked);
+  for (const config of serverConfigs.values()) {
+    if (config.sharedSessions?.enabled !== true) continue;
+    for (const entry of config.sharedSessions.environments) {
+      if (entry.environmentId === environmentId) continue;
+      if (!merged.has(entry.environmentId)) {
+        merged.set(entry.environmentId, identityLabels.get(entry.environmentId) ?? entry.label);
+      }
+    }
+  }
+  for (const env of environments) {
+    if (env.environmentId === environmentId) continue;
+    if (env.connection.phase !== "connected") continue;
+    if (!merged.has(env.environmentId)) {
+      merged.set(
+        env.environmentId,
+        identityLabels.get(env.environmentId) ?? env.entry.target.label ?? env.environmentId,
+      );
+    }
+  }
+  return merged;
+}
+
 export function usePeerLinkHosts() {
   const { environments } = useEnvironments();
   const supported = environments.filter(

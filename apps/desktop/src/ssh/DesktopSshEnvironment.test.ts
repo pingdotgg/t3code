@@ -5,6 +5,8 @@ import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import serverPackageJson from "../../../server/package.json" with { type: "json" };
+
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { resolveDesktopSshCliRunner } from "./DesktopSshEnvironment.ts";
@@ -43,5 +45,42 @@ describe("resolveDesktopSshCliRunner", () => {
         releaseBaseUrl: "https://mirror.example.com/t3code",
       });
     }),
+  );
+
+  it.effect(
+    "uses server package version instead of Electron appVersion for unpackaged non-dev runs",
+    () =>
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment.pipe(
+          Effect.provide(
+            DesktopEnvironment.layer({
+              dirname: "/workspace/t3code/apps/desktop/dist-electron",
+              homeDirectory: "/Users/alice",
+              platform: "darwin",
+              processArch: "arm64",
+              appVersion: "44.10.1",
+              appPath: "/workspace/t3code/apps/desktop",
+              isPackaged: false,
+              resourcesPath:
+                "/workspace/t3code/node_modules/electron/dist/Electron.app/Contents/Resources",
+              runningUnderArm64Translation: false,
+            }).pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  NodeServices.layer,
+                  NodePath.layerPosix,
+                  DesktopConfig.layerTest({}),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        const runner = resolveDesktopSshCliRunner(environment, {});
+
+        assert.deepStrictEqual(runner, {
+          archiveVersion: serverPackageJson.version,
+        });
+      }),
   );
 });

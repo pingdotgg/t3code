@@ -1,0 +1,322 @@
+import type { ConnectionCatalogEntry } from "@t3tools/client-runtime/connection";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  derivePhysicalProjectKey,
+  resolveGroupDefaultProject,
+  type ProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  repositoryGroupingKeyOf,
+  type EnvironmentId,
+  type SandboxEntry,
+  type ScopedProjectRef,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+
+import { normalizeRepoIdentifier } from "../components/BranchToolbarSandboxSelector.logic";
+
+export const SANDBOX_ENVIRONMENT_IDS_STORAGE_KEY = "t3code:sandbox-environment-ids:v1";
+export const LAST_USED_NON_SANDBOX_ENVIRONMENT_STORAGE_KEY =
+  "t3code:last-used-non-sandbox-environment:v1";
+
+const EMPTY_SANDBOX_ENVIRONMENT_IDS: ReadonlySet<EnvironmentId> = new Set();
+
+function safeRepositoryGroupingKey(
+  repositoryIdentity: EnvironmentProject["repositoryIdentity"],
+): string | null {
+  if (!repositoryIdentity) return null;
+  return typeof repositoryGroupingKeyOf === "function"
+    ? repositoryGroupingKeyOf(repositoryIdentity)
+    : null;
+}
+
+function safePhysicalProjectKey(project: EnvironmentProject): string | null {
+  return typeof derivePhysicalProjectKey === "function" ? derivePhysicalProjectKey(project) : null;
+}
+
+function projectRepoIdentifier(project: EnvironmentProject): string | null {
+  const remoteUrl =
+    project.repositoryIdentity?.origin?.remoteUrl ??
+    project.repositoryIdentity?.locator.remoteUrl ??
+    project.repositoryIdentity?.webUrl;
+  return normalizeRepoIdentifier(remoteUrl);
+}
+
+/**
+ * Extracts the `sbxctl` sandbox name from a catalog entry when it represents a sandbox
+ * (`sbx-<name>` SSH target or `sbx <name>` label). Primary connections and regular remote
+ * hosts return `null`.
+ */
+export function extractSandboxNameFromCatalogEntry(entry: ConnectionCatalogEntry): string | null {
+  if (entry.target._tag === "PrimaryConnectionTarget") {
+    return null;
+  }
+
+  const routes = [entry.profile, ...(entry.alternateRoutes?.map((route) => route.profile) ?? [])];
+  for (const maybeProfile of routes) {
+    if (Option.isNone(maybeProfile)) continue;
+    const profile = maybeProfile.value;
+    if (profile._tag === "SshConnectionProfile") {
+      if (profile.target.alias.startsWith("sbx-") && profile.target.alias.length > 4) {
+        return profile.target.alias.slice(4);
+      }
+      if (profile.target.hostname.startsWith("sbx-") && profile.target.hostname.length > 4) {
+        return profile.target.hostname.slice(4);
+      }
+    }
+    if (profile.label.startsWith("sbx ")) {
+      const trimmed = profile.label.slice(4).trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+  }
+
+  if (entry.target.label.startsWith("sbx ")) {
+    const trimmed = entry.target.label.slice(4).trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+
+  return null;
+}
+
+/**
+ * Heuristic check for catalog connections created for `sbxctl` sandboxes (`sbx-<name>` SSH target
+ * or `sbx <name>` label). Primary local connections are never treated as sandboxes.
+ */
+export function isSandboxCatalogEntry(entry: ConnectionCatalogEntry): boolean {
+  return extractSandboxNameFromCatalogEntry(entry) !== null;
+}
+
+function entryHasSshTarget(entry: ConnectionCatalogEntry, sshHost: string): boolean {
+  const routes = [entry.profile, ...(entry.alternateRoutes?.map((route) => route.profile) ?? [])];
+  for (const maybeProfile of routes) {
+    if (Option.isNone(maybeProfile)) continue;
+    const profile = maybeProfile.value;
+    if (
+      profile._tag === "SshConnectionProfile" &&
+      (profile.target.alias === sshHost || profile.target.hostname === sshHost)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function findMatchingSandboxEnvironmentIds(input: {
+  readonly sandboxName: string;
+  readonly sshHost?: string | null;
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly hostEnvironmentId?: EnvironmentId | null;
+}): EnvironmentId[] {
+  const expectedSshHost = input.sshHost?.trim() || `sbx-${input.sandboxName}`;
+  const matched: EnvironmentId[] = [];
+  for (const [environmentId, entry] of input.catalogEntries) {
+    if (environmentId === input.hostEnvironmentId) continue;
+    if (entry.target._tag === "PrimaryConnectionTarget") continue;
+    const extractedName = extractSandboxNameFromCatalogEntry(entry);
+    if (extractedName === input.sandboxName || entryHasSshTarget(entry, expectedSshHost)) {
+      matched.push(environmentId);
+    }
+  }
+  return matched;
+}
+
+export function findDeletedSandboxEnvironmentIds(input: {
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly liveSandboxes: ReadonlyArray<Pick<SandboxEntry, "name" | "sshHost">>;
+  readonly hostEnvironmentId?: EnvironmentId | null;
+}): EnvironmentId[] {
+  const liveNames = new Set(input.liveSandboxes.map((sandbox) => sandbox.name));
+  const liveSshHosts = new Set(
+    input.liveSandboxes.flatMap((sandbox) => (sandbox.sshHost ? [sandbox.sshHost] : [])),
+  );
+  const deleted: EnvironmentId[] = [];
+  for (const [environmentId, entry] of input.catalogEntries) {
+    if (environmentId === input.hostEnvironmentId) continue;
+    const sandboxName = extractSandboxNameFromCatalogEntry(entry);
+    if (!sandboxName) continue;
+    if (!liveNames.has(sandboxName) && !liveSshHosts.has(`sbx-${sandboxName}`)) {
+      deleted.push(environmentId);
+    }
+  }
+  return deleted;
+}
+
+export function collectSandboxEnvironmentIds(input: {
+  readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
+  readonly persistedSandboxIds: Iterable<EnvironmentId>;
+  readonly matchedSandboxEnvironmentIds?: Iterable<EnvironmentId>;
+  readonly localEnvironmentId?: EnvironmentId | null;
+}): Set<EnvironmentId> {
+  const result = new Set<EnvironmentId>();
+  const hasCatalog = input.catalogEntries.size > 0;
+
+  for (const id of input.persistedSandboxIds) {
+    if (!hasCatalog || input.catalogEntries.has(id)) {
+      result.add(id);
+    }
+  }
+
+  for (const [environmentId, entry] of input.catalogEntries) {
+    if (isSandboxCatalogEntry(entry)) {
+      result.add(environmentId);
+    }
+  }
+
+  if (input.matchedSandboxEnvironmentIds) {
+    for (const id of input.matchedSandboxEnvironmentIds) {
+      result.add(id);
+    }
+  }
+
+  if (input.localEnvironmentId) {
+    result.delete(input.localEnvironmentId);
+  }
+
+  return result;
+}
+
+const SANDBOX_IMAGE_CMD_RE = /^(RUN|ENV|WORKDIR|ARG|SHELL|USER)\s+\S/;
+
+export function parseSandboxImageCommandsText(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+export function validateSandboxImageCommands(
+  lines: readonly string[],
+): { readonly lineIndex: number; readonly line: string } | null {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!.trim();
+    if (line.length === 0) continue;
+    if (!SANDBOX_IMAGE_CMD_RE.test(line)) {
+      return { lineIndex: index, line };
+    }
+  }
+  return null;
+}
+
+export function resolvePreferredNewThreadProjectRef(input: {
+  readonly projectRef: ScopedProjectRef;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly localEnvironmentId: EnvironmentId | null;
+  readonly sandboxEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  readonly lastUsedNonSandboxEnvironmentId?: EnvironmentId | null;
+  readonly groupingSettings: ProjectGroupingSettings;
+  readonly preserveEnvironment?: boolean | undefined;
+}): ScopedProjectRef {
+  if (input.preserveEnvironment === true) {
+    return input.projectRef;
+  }
+
+  const requested = input.projects.find(
+    (candidate) =>
+      candidate.environmentId === input.projectRef.environmentId &&
+      candidate.id === input.projectRef.projectId,
+  );
+  if (!requested || requested.isScratch) {
+    return input.projectRef;
+  }
+
+  const sandboxIds = input.sandboxEnvironmentIds ?? EMPTY_SANDBOX_ENVIRONMENT_IDS;
+  const isRequestedSandbox = sandboxIds.has(requested.environmentId);
+  const nonSandboxProjects = input.projects.filter(
+    (candidate) => candidate.archivedAt == null && !sandboxIds.has(candidate.environmentId),
+  );
+  if (nonSandboxProjects.length === 0) {
+    return input.projectRef;
+  }
+
+  const pickBestCandidate = (
+    candidates: ReadonlyArray<EnvironmentProject>,
+  ): EnvironmentProject | null => {
+    if (candidates.length === 0) return null;
+
+    if (input.localEnvironmentId !== null) {
+      const localMatches = candidates.filter(
+        (candidate) => candidate.environmentId === input.localEnvironmentId,
+      );
+      if (localMatches[0]) {
+        return resolveGroupDefaultProject(localMatches[0], localMatches, input.groupingSettings);
+      }
+    }
+
+    const lastUsedRemoteId = input.lastUsedNonSandboxEnvironmentId ?? null;
+    if (lastUsedRemoteId !== null && !sandboxIds.has(lastUsedRemoteId)) {
+      const lastUsedMatches = candidates.filter(
+        (candidate) => candidate.environmentId === lastUsedRemoteId,
+      );
+      if (lastUsedMatches[0]) {
+        return resolveGroupDefaultProject(
+          lastUsedMatches[0],
+          lastUsedMatches,
+          input.groupingSettings,
+        );
+      }
+    }
+
+    if (!isRequestedSandbox) {
+      const requestedMatches = candidates.filter(
+        (candidate) => candidate.environmentId === requested.environmentId,
+      );
+      if (requestedMatches.length > 0) {
+        return requested;
+      }
+    }
+
+    return resolveGroupDefaultProject(candidates[0]!, candidates, input.groupingSettings);
+  };
+
+  const logicalKey = deriveLogicalProjectKeyFromSettings(requested, input.groupingSettings);
+  const logicalMatches = nonSandboxProjects.filter(
+    (candidate) =>
+      deriveLogicalProjectKeyFromSettings(candidate, input.groupingSettings) === logicalKey,
+  );
+  const logicalWinner = pickBestCandidate(logicalMatches);
+  if (logicalWinner) {
+    return scopeProjectRef(logicalWinner.environmentId, logicalWinner.id);
+  }
+
+  if (isRequestedSandbox) {
+    const requestedRepoKey = safeRepositoryGroupingKey(requested.repositoryIdentity);
+    const requestedRepoId = projectRepoIdentifier(requested);
+    const physicalKey = input.groupingSettings?.sidebarProjectGroupLinks
+      ? safePhysicalProjectKey(requested)
+      : null;
+    const linkedGroupKey =
+      physicalKey !== null ? input.groupingSettings.sidebarProjectGroupLinks?.[physicalKey] : null;
+
+    const fallbackMatches = nonSandboxProjects.filter((candidate) => {
+      if (requestedRepoKey !== null) {
+        const candidateRepoKey = safeRepositoryGroupingKey(candidate.repositoryIdentity);
+        if (candidateRepoKey !== null && candidateRepoKey === requestedRepoKey) {
+          return true;
+        }
+      }
+      if (requestedRepoId !== null) {
+        const candidateRepoId = projectRepoIdentifier(candidate);
+        if (candidateRepoId !== null && candidateRepoId === requestedRepoId) {
+          return true;
+        }
+      }
+      if (linkedGroupKey) {
+        if (
+          deriveLogicalProjectKeyFromSettings(candidate, input.groupingSettings) === linkedGroupKey
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+
+    const fallbackWinner = pickBestCandidate(fallbackMatches);
+    if (fallbackWinner) {
+      return scopeProjectRef(fallbackWinner.environmentId, fallbackWinner.id);
+    }
+  }
+
+  return input.projectRef;
+}

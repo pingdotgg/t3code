@@ -5,6 +5,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeURL from "node:url";
 import * as NodeZlib from "node:zlib";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -4585,4 +4586,278 @@ describe("parseAgentSessionTranscript", () => {
       { role: "user", text: prompt },
     ]);
   });
+
+  it("parses Antigravity transcripts and strips wrapper metadata tags", () => {
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        JSON.stringify({
+          step_index: 0,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          status: "DONE",
+          created_at: "2026-12-05T01:24:11Z",
+          content:
+            "<USER_REQUEST>\nBuild paper pipeline\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-04T17:24:11-08:00.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nSwitched model.\n</USER_SETTINGS_CHANGE>",
+        }),
+        JSON.stringify({
+          step_index: 1,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          created_at: "2026-12-05T01:24:12Z",
+          model: "gemini-4-neon-high",
+          tool_calls: [{ name: "run_command", args: {} }],
+        }),
+        JSON.stringify({
+          step_index: 2,
+          source: "MODEL",
+          type: "GENERIC",
+          status: "DONE",
+          created_at: "2026-12-05T01:24:13Z",
+          content: "Command exited with code 0.",
+        }),
+        JSON.stringify({
+          step_index: 3,
+          source: "SYSTEM",
+          type: "SYSTEM_MESSAGE",
+          status: "DONE",
+          created_at: "2026-12-05T01:24:14Z",
+          content: "<SYSTEM_MESSAGE>Plan review</SYSTEM_MESSAGE>",
+        }),
+        JSON.stringify({
+          step_index: 4,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          created_at: "2026-12-05T01:47:47Z",
+          model: "gemini-4-hydrogen-high",
+          content: "Built the configurable pipeline.",
+        }),
+      ].join("\n"),
+      source: "antigravity",
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      fallbackSessionId: "33b1f8e2-b575-4bc0-a187-d530da24b652",
+      savedTitle: "Automated Paper Pipeline",
+      lastActiveAtMs: Date.parse("2026-12-05T01:50:00.000Z"),
+    });
+
+    expect(thread).toEqual({
+      source: "antigravity",
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      providerSessionId: "33b1f8e2-b575-4bc0-a187-d530da24b652",
+      title: "Automated Paper Pipeline",
+      model: null,
+      createdAt: "2026-12-05T01:24:11.000Z",
+      updatedAt: "2026-12-05T01:50:00.000Z",
+      omittedMessageCount: 0,
+      messages: [
+        {
+          role: "user",
+          text: "Build paper pipeline",
+          createdAt: "2026-12-05T01:24:11.000Z",
+        },
+        {
+          role: "assistant",
+          text: "Built the configurable pipeline.",
+          createdAt: "2026-12-05T01:47:47.000Z",
+        },
+      ],
+    });
+  });
+
+  it.effect(
+    "discovers and extracts recent Antigravity sessions, resolving worktrees and skipping subagents",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-antigravity-scan-" });
+        const claudeHomePath = path.join(root, "claude");
+        const codexHomePath = path.join(root, "codex");
+        const geminiHome = path.join(root, "gemini-home");
+        const antigravityDataDir = path.join(geminiHome, "antigravity");
+        const projectDir = path.join(root, "Space Project");
+        const worktree = path.join(root, "worktrees", "feat");
+        const worktreeGitDir = path.join(projectDir, ".git", "worktrees", "feat");
+        yield* fs.makeDirectory(antigravityDataDir, { recursive: true });
+        yield* fs.makeDirectory(worktreeGitDir, { recursive: true });
+        yield* fs.makeDirectory(worktree, { recursive: true });
+        yield* fs.writeFileString(path.join(projectDir, ".git", "config"), "[core]\n");
+        yield* fs.writeFileString(path.join(worktreeGitDir, "commondir"), "../..\n");
+        yield* fs.writeFileString(
+          path.join(worktreeGitDir, "HEAD"),
+          "ref: refs/heads/feat/antigravity\n",
+        );
+        yield* fs.writeFileString(path.join(worktree, ".git"), `gitdir: ${worktreeGitDir}\n`);
+
+        const mainId = "aaaaaaaa-1111-4111-8111-111111111111";
+        const subagentId = "bbbbbbbb-2222-4222-8222-222222222222";
+        for (const id of [mainId, subagentId]) {
+          const logsDir = path.join(antigravityDataDir, "brain", id, ".system_generated", "logs");
+          yield* fs.makeDirectory(logsDir, { recursive: true });
+          const transcriptFile = path.join(logsDir, "transcript.jsonl");
+          yield* fs.writeFileString(
+            transcriptFile,
+            [
+              JSON.stringify({
+                step_index: 0,
+                source: "USER_EXPLICIT",
+                type: "USER_INPUT",
+                created_at: "2026-08-24T11:55:00.000Z",
+                content: `<USER_REQUEST>\n${id === mainId ? "Implement feature" : "Subagent task"}\n</USER_REQUEST>`,
+              }),
+              JSON.stringify({
+                step_index: 1,
+                source: "MODEL",
+                type: "PLANNER_RESPONSE",
+                created_at: "2026-08-24T11:59:00.000Z",
+                model: "gemini-4-neon-high",
+                content: "Done",
+              }),
+            ].join("\n") + "\n",
+          );
+        }
+
+        const databasePath = path.join(antigravityDataDir, "conversation_summaries.db");
+        const database = new NodeSqlite.DatabaseSync(databasePath);
+        try {
+          database.exec(`
+            CREATE TABLE conversation_summaries (
+              conversation_id TEXT PRIMARY KEY,
+              title TEXT NOT NULL DEFAULT '',
+              step_count INTEGER NOT NULL DEFAULT 0,
+              last_modified_time TEXT NOT NULL,
+              workspace_uris TEXT NOT NULL,
+              parent_conversation_id TEXT NOT NULL DEFAULT '',
+              nesting_depth INTEGER NOT NULL DEFAULT 0
+            );
+          `);
+          const worktreeUri = NodeURL.pathToFileURL(worktree).href;
+          database
+            .prepare(
+              `INSERT INTO conversation_summaries
+               (conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .run(
+              mainId,
+              "Feature Implementation",
+              2,
+              "2026-08-24 12:00:00+00:00",
+              JSON.stringify([worktreeUri]),
+              "",
+              0,
+            );
+          database
+            .prepare(
+              `INSERT INTO conversation_summaries
+               (conversation_id, title, step_count, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .run(
+              subagentId,
+              "Subagent helper",
+              2,
+              "2026-08-24 12:00:00+00:00",
+              JSON.stringify([worktreeUri]),
+              mainId,
+              1,
+            );
+        } finally {
+          database.close();
+        }
+
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const transcriptPath = path.join(
+          antigravityDataDir,
+          "brain",
+          mainId,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        );
+        yield* fs.utimes(transcriptPath, nowMs / 1000 - 10, nowMs / 1000 - 10);
+
+        const antigravityProviders: ContractServerSettings["providerInstances"] = {
+          [ProviderInstanceId.make("antigravity")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: true,
+            environment: [{ name: "GEMINI_HOME", value: geminiHome, sensitive: false }],
+            config: {},
+          },
+        };
+
+        const scanResult = yield* runScan({
+          claudeHomePath,
+          codexHomePath,
+          providerInstances: antigravityProviders,
+        });
+        expect(scanResult.candidates).toEqual([
+          {
+            path: projectDir,
+            title: "Space Project",
+            sources: ["antigravity"],
+            threadCount: 1,
+            lastActiveAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - 10_000)),
+            alreadyImported: false,
+            git: { remoteKey: null, repository: null },
+          },
+        ]);
+
+        const disabledScan = yield* runScan({
+          claudeHomePath,
+          codexHomePath,
+          providerInstances: {
+            [ProviderInstanceId.make("antigravity")]: {
+              driver: ProviderDriverKind.make("antigravity"),
+              enabled: false,
+              environment: [{ name: "GEMINI_HOME", value: geminiHome, sensitive: false }],
+              config: {},
+            },
+          },
+        });
+        expect(disabledScan.candidates).toEqual([]);
+
+        const outcomes = yield* runRecentThreadOutcomes({
+          claudeHomePath,
+          codexHomePath,
+          providerInstances: antigravityProviders,
+          workspaceRoot: projectDir,
+        });
+        expect(outcomes).toHaveLength(1);
+        const first = outcomes[0]!;
+        expect(first._tag).toBe("Importable");
+        if (first._tag === "Importable") {
+          expect(first.worktree).toEqual({ path: worktree, branch: "feat/antigravity" });
+          expect(first.thread).toMatchObject({
+            source: "antigravity",
+            providerInstanceId: ProviderInstanceId.make("antigravity"),
+            providerSessionId: mainId,
+            title: "Feature Implementation",
+            model: null,
+          });
+          expect(first.thread.messages.map(({ role, text }) => ({ role, text }))).toEqual([
+            { role: "user", text: "Implement feature" },
+            { role: "assistant", text: "Done" },
+          ]);
+
+          const reOutcomes = yield* Effect.gen(function* () {
+            const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+            return yield* scanner.recentThreads(projectDir, [first.source]).pipe(Stream.runCollect);
+          }).pipe(
+            Effect.provide(
+              layerScannerTest({
+                claudeHomePath,
+                codexHomePath,
+                providerInstances: antigravityProviders,
+              }),
+            ),
+          );
+          expect(Array.from(reOutcomes)).toEqual([
+            { _tag: "AlreadyImported", source: first.source },
+          ]);
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

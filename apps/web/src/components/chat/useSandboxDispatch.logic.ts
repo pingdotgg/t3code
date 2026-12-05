@@ -1,0 +1,275 @@
+import type {
+  ModelSelection,
+  ProviderDriverKind,
+  ServerProvider,
+  ServerProviderModel,
+} from "@t3tools/contracts";
+import { createModelSelection } from "@t3tools/shared/model";
+import { msg } from "gt-react";
+
+import { m, type MessageResolver } from "../../i18n/messages";
+import { formatOutgoingPrompt } from "../ChatView.logic";
+import { providerNeedsSignInBeforeSend } from "./providerSignIn.logic";
+
+export type ResolvedSandboxModelSelection =
+  | {
+      readonly ok: true;
+      readonly selection: ModelSelection;
+      readonly text: string;
+      readonly fallbackNotice: string | null;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+    };
+
+export function hasPendingSandboxProviderProbe(provider: ServerProvider): boolean {
+  return (
+    provider.enabled &&
+    provider.status === "warning" &&
+    !provider.installed &&
+    (provider.message?.toLowerCase().includes("not been checked") ?? false)
+  );
+}
+
+export function areSandboxProvidersSettled(
+  providers: ReadonlyArray<ServerProvider>,
+  preferred?: {
+    readonly preferredSelection?: ModelSelection;
+    readonly preferredDriver?: ProviderDriverKind;
+  },
+): boolean {
+  if (providers.length === 0) return false;
+  if (preferred && (preferred.preferredSelection || preferred.preferredDriver)) {
+    const matchesPreferred = (provider: ServerProvider) =>
+      (preferred.preferredSelection !== undefined &&
+        provider.instanceId === preferred.preferredSelection.instanceId) ||
+      (preferred.preferredDriver !== undefined && provider.driver === preferred.preferredDriver);
+    if (
+      providers.some(
+        (provider) =>
+          matchesPreferred(provider) &&
+          ((provider.enabled && provider.status === "ready" && provider.models.length > 0) ||
+            providerNeedsSignInBeforeSend(provider)),
+      )
+    ) {
+      return true;
+    }
+  }
+  return (
+    providers.some((p) => p.enabled && p.status === "ready" && p.models.length > 0) ||
+    !providers.some(hasPendingSandboxProviderProbe)
+  );
+}
+
+/**
+ * Returns the provider in `providers` that should sign in before sending a
+ * queued sandbox prompt. Prefers keeping the user's chosen provider instead of
+ * silently switching away when it just needs sign-in.
+ */
+export function findSandboxProviderNeedingSignIn(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly preferredSelection: ModelSelection;
+  readonly preferredDriver: ProviderDriverKind;
+}): ServerProvider | null {
+  const { providers, preferredSelection, preferredDriver } = input;
+  const readyProviders = providers.filter(
+    (provider) => provider.enabled && provider.status === "ready" && provider.models.length > 0,
+  );
+  const matchesPreferred = (provider: ServerProvider) =>
+    provider.instanceId === preferredSelection.instanceId || provider.driver === preferredDriver;
+
+  if (readyProviders.some(matchesPreferred)) {
+    return null;
+  }
+
+  const preferredNeedsSignIn = providers.find(
+    (provider) => matchesPreferred(provider) && providerNeedsSignInBeforeSend(provider),
+  );
+  if (preferredNeedsSignIn) {
+    return preferredNeedsSignIn;
+  }
+
+  if (readyProviders.length > 0) {
+    return null;
+  }
+
+  return providers.find(providerNeedsSignInBeforeSend) ?? null;
+}
+
+function pickPreferredModel(provider: ServerProvider): ServerProviderModel {
+  return provider.models.find((model) => model.isDefault) ?? provider.models[0]!;
+}
+
+function resolveFromProviderCandidate(input: {
+  readonly provider: ServerProvider;
+  readonly preferredSelection: ModelSelection;
+  readonly preferredDriver: ProviderDriverKind;
+  readonly rawMessageText: string;
+  readonly defaultOutgoingText: string;
+  readonly resolve: MessageResolver;
+}): ResolvedSandboxModelSelection {
+  const {
+    provider,
+    preferredSelection,
+    preferredDriver,
+    rawMessageText,
+    defaultOutgoingText,
+    resolve,
+  } = input;
+
+  if (
+    provider.driver === preferredDriver &&
+    provider.models.some((model) => model.slug === preferredSelection.model)
+  ) {
+    return {
+      ok: true,
+      selection: createModelSelection(
+        provider.instanceId,
+        preferredSelection.model,
+        preferredSelection.options,
+      ),
+      text: defaultOutgoingText,
+      fallbackNotice: null,
+    };
+  }
+
+  const fallbackModel = pickPreferredModel(provider);
+  const text = formatOutgoingPrompt({
+    provider: provider.driver,
+    model: fallbackModel.slug,
+    models: provider.models,
+    effort: null,
+    text: rawMessageText,
+  });
+
+  if (provider.driver === preferredDriver) {
+    return {
+      ok: true,
+      selection: createModelSelection(provider.instanceId, fallbackModel.slug),
+      text,
+      fallbackNotice: resolve(
+        msg`${{ requested: preferredSelection.model }} is unavailable in this sandbox; using ${{ fallback: fallbackModel.name }} instead.`,
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    selection: createModelSelection(provider.instanceId, fallbackModel.slug),
+    text,
+    fallbackNotice: resolve(
+      msg`${{ requested: preferredSelection.model }} is unavailable in this sandbox; switched to ${{ provider: provider.displayName ?? provider.driver }} (${{ fallback: fallbackModel.name }}).`,
+    ),
+  };
+}
+
+export function resolveSandboxModelSelection(
+  input: {
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly preferredSelection: ModelSelection;
+    readonly preferredDriver: ProviderDriverKind;
+    readonly rawMessageText: string;
+    readonly defaultOutgoingText: string;
+  },
+  resolve: MessageResolver = m,
+): ResolvedSandboxModelSelection {
+  const { providers, preferredSelection, preferredDriver, rawMessageText, defaultOutgoingText } =
+    input;
+
+  if (providers.length === 0) {
+    return {
+      ok: true,
+      selection: preferredSelection,
+      text: defaultOutgoingText,
+      fallbackNotice: null,
+    };
+  }
+
+  const enabledWithModels = providers.filter(
+    (provider) => provider.enabled && provider.models.length > 0,
+  );
+  const readyProviders = enabledWithModels.filter((provider) => provider.status === "ready");
+
+  const exactReady = readyProviders.find(
+    (provider) =>
+      provider.driver === preferredDriver &&
+      provider.models.some((model) => model.slug === preferredSelection.model),
+  );
+  if (exactReady) {
+    return resolveFromProviderCandidate({
+      provider: exactReady,
+      preferredSelection,
+      preferredDriver,
+      rawMessageText,
+      defaultOutgoingText,
+      resolve,
+    });
+  }
+
+  const sameDriverReady = readyProviders.find((provider) => provider.driver === preferredDriver);
+  if (sameDriverReady) {
+    return resolveFromProviderCandidate({
+      provider: sameDriverReady,
+      preferredSelection,
+      preferredDriver,
+      rawMessageText,
+      defaultOutgoingText,
+      resolve,
+    });
+  }
+
+  const anyReady = readyProviders[0];
+  if (anyReady) {
+    return resolveFromProviderCandidate({
+      provider: anyReady,
+      preferredSelection,
+      preferredDriver,
+      rawMessageText,
+      defaultOutgoingText,
+      resolve,
+    });
+  }
+
+  const usableWarningProviders = enabledWithModels.filter(
+    (provider) =>
+      provider.status === "warning" &&
+      (provider.installed || hasPendingSandboxProviderProbe(provider)),
+  );
+  const warningCandidate =
+    usableWarningProviders.find((provider) => provider.driver === preferredDriver) ??
+    usableWarningProviders[0];
+  if (warningCandidate) {
+    return resolveFromProviderCandidate({
+      provider: warningCandidate,
+      preferredSelection,
+      preferredDriver,
+      rawMessageText,
+      defaultOutgoingText,
+      resolve,
+    });
+  }
+
+  const enabledSummaries = providers
+    .filter((provider) => provider.enabled)
+    .map((provider) => {
+      const label = provider.displayName ?? provider.driver;
+      return provider.message ? `${label}: ${provider.message}` : label;
+    });
+
+  if (enabledSummaries.length > 0) {
+    return {
+      ok: false,
+      error: resolve(
+        msg`No AI provider CLI is ready in this sandbox (${{ details: enabledSummaries.join("; ") }}). Enable [claude] or [codex] in ~/.config/sbx/config.toml or install a provider CLI inside the sandbox.`,
+      ),
+    };
+  }
+
+  return {
+    ok: false,
+    error: resolve(
+      msg`No enabled AI provider was found in this sandbox. Enable [claude] or [codex] in ~/.config/sbx/config.toml or enable a provider in sandbox settings.`,
+    ),
+  };
+}

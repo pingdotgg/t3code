@@ -18,6 +18,7 @@ const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
 export interface ProjectGroupingSettings {
   readonly sidebarProjectGroupingMode: SidebarProjectGroupingMode;
   readonly sidebarProjectGroupingOverrides: Record<string, SidebarProjectGroupingMode>;
+  readonly sidebarProjectGroupLinks?: Readonly<Record<string, string>> | undefined;
 }
 
 export type ProjectGroupingMode = SidebarProjectGroupingMode;
@@ -26,6 +27,7 @@ export function selectProjectGroupingSettings(settings: ClientSettings): Project
   return {
     sidebarProjectGroupingMode: settings.sidebarProjectGroupingMode,
     sidebarProjectGroupingOverrides: settings.sidebarProjectGroupingOverrides,
+    sidebarProjectGroupLinks: settings.sidebarProjectGroupLinks,
   };
 }
 
@@ -187,6 +189,7 @@ function deriveLogicalProjectKey(
   options?: {
     readonly groupingMode?: SidebarProjectGroupingMode;
     readonly groupScratchProjects?: boolean;
+    readonly linkedGroupKey?: string | undefined;
   },
 ): string {
   if (options?.groupScratchProjects && project.isScratch) return SCRATCH_PROJECT_SCOPE_KEY;
@@ -197,6 +200,7 @@ function deriveLogicalProjectKey(
 
   return (
     deriveRepositoryScopedKey(project, groupingMode) ??
+    options?.linkedGroupKey ??
     derivePhysicalProjectKey(project) ??
     scopedProjectKey(scopeProjectRef(project.environmentId, project.id))
   );
@@ -213,6 +217,7 @@ export function deriveLogicalProjectKeyFromSettings(
   return deriveLogicalProjectKey(project, {
     groupingMode: resolveProjectGroupingMode(project, settings),
     groupScratchProjects: options?.groupScratchProjects ?? false,
+    linkedGroupKey: settings.sidebarProjectGroupLinks?.[derivePhysicalProjectKey(project)],
   });
 }
 
@@ -451,6 +456,7 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
     const logicalKey = deriveLogicalProjectKey(identitySource, {
       groupingMode: resolveProjectGroupingMode(winner, settings),
       groupScratchProjects,
+      linkedGroupKey: settings.sidebarProjectGroupLinks?.[physicalProjectKey],
     });
     resolved.set(physicalProjectKey, { physicalProjectKey, winner, identitySource, logicalKey });
   }

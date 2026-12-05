@@ -76,6 +76,7 @@ import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
@@ -88,6 +89,7 @@ import {
   type MessageId,
   type ModelSelection,
   type PreviewAnnotationPayload,
+  PROVIDER_DISPLAY_NAMES,
   ProviderInstanceId,
   type ServerProvider,
   type ScopedThreadRef,
@@ -385,6 +387,16 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import { providerNeedsSignInBeforeSend } from "./chat/providerSignIn.logic";
+import {
+  providerSignInBannerItem,
+  ProviderSignInDialog,
+  type ProviderSignInRequest,
+} from "./chat/ProviderSignInDialog";
+import { waitForEnvironmentProviderSignIn } from "./chat/waitForProviderSignIn";
+import { sandboxSetupBannerItem } from "./chat/SandboxSetupBanner";
+import { useSandboxDispatch } from "./chat/useSandboxDispatch";
+import { useSandboxEnvironmentIds } from "../state/sandbox";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -574,6 +586,7 @@ export default function ChatView(props: ChatViewProps) {
   const panelHostShell = useQuietThreadShell(parentPanel?.hostRef ?? null);
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
@@ -774,8 +787,13 @@ export default function ChatView(props: ChatViewProps) {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
   });
+  const composerHasDraftContent = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return draft ? composerDraftHasUserContent(draft) : false;
+  });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
+  const setDraftSandboxTarget = useComposerDraftStore((store) => store.setDraftSandboxTarget);
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
   const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
   const composerTerminalContextsRef = useRef<TerminalContextDraft[]>([]);
@@ -1443,8 +1461,13 @@ export default function ChatView(props: ChatViewProps) {
     activeProject,
     activeProjectIsScratch && draftId !== null,
   );
+  const sandboxEnvironmentIds = useSandboxEnvironmentIds(primaryEnvironment?.environmentId ?? null);
+  const nonSandboxLogicalEnvironments = logicalProjectEnvironments.filter(
+    (environment) => !sandboxEnvironmentIds.has(environment.environmentId),
+  );
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
-  const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
+  const canAutoBalanceEnvironments =
+    nonSandboxLogicalEnvironments.length > 1 && !activeProjectIsScratch;
   const activeEnvironmentOption =
     logicalProjectEnvironments.find(
       (environment) => environment.environmentId === activeThread?.environmentId,
@@ -1530,6 +1553,8 @@ export default function ChatView(props: ChatViewProps) {
   const canChangeEnvironment =
     hasMultipleEnvironments && !envLocked && draftId !== null && !draftThread?.promotedTo;
 
+  const sandboxTarget = !isServerThread ? draftThread?.sandboxTarget : undefined;
+  const sandboxTargetActive = (sandboxTarget?.mode ?? "local") !== "local";
   const loadBalancingSettings = useClientSettings((settings) => ({
     loadBalancingEnabled: settings.loadBalancingEnabled,
     loadBalancingWeights: settings.loadBalancingWeights,
@@ -1540,6 +1565,7 @@ export default function ChatView(props: ChatViewProps) {
     !envLocked &&
     canAutoBalanceEnvironments &&
     loadBalancingSettings.loadBalancingEnabled &&
+    !sandboxTargetActive &&
     draftThread?.environmentSelection !== "manual" &&
     (!composerHasAttachments || Boolean(draftThread?.loadBalancedEnvironmentId)) &&
     (!draftThread?.branch || draftThread.environmentSelection === "auto") &&
@@ -2068,6 +2094,30 @@ export default function ChatView(props: ChatViewProps) {
           providerSubagentModels,
           reportedModelSelection,
         );
+  const activeProjectRepoUrl =
+    activeProject?.repositoryIdentity?.origin?.remoteUrl ??
+    activeProject?.repositoryIdentity?.locator.remoteUrl ??
+    activeProject?.repositoryIdentity?.webUrl;
+  const sandboxHostEnvironmentId = primaryEnvironment?.environmentId ?? environmentId;
+  const sandboxHostEnvironment = environmentById.get(sandboxHostEnvironmentId) ?? null;
+  const sandboxHostProjectOption =
+    logicalProjectEnvironments.find(
+      (env) => env.environmentId === sandboxHostEnvironmentId && env.projectId !== null,
+    ) ?? null;
+  const sandboxHostProjectRef =
+    sandboxHostProjectOption?.projectId != null
+      ? scopeProjectRef(sandboxHostEnvironmentId, sandboxHostProjectOption.projectId)
+      : activeProject && activeProject.environmentId === sandboxHostEnvironmentId
+        ? scopeProjectRef(activeProject.environmentId, activeProject.id)
+        : null;
+  const sandboxHostProject = useProject(sandboxHostProjectRef);
+  const sandboxProjectCwd =
+    sandboxHostEnvironmentId === environmentId
+      ? gitCwd
+      : (sandboxHostProject?.workspaceRoot ?? null);
+  const sandboxSourceProject = sandboxHostProject ?? activeProject;
+  const showSandboxContextControl =
+    !isServerThread && activeProject !== null && !activeProjectIsScratch;
   const showComposerContextStrip =
     !embedded &&
     shouldShowComposerContextStrip({
@@ -2075,7 +2125,8 @@ export default function ChatView(props: ChatViewProps) {
       persistInActiveThreads: settings.persistComposerContextStrip,
       hasActiveProject: activeProject !== null && !showProviderSubagentBar,
       isGitRepo,
-      showEnvironmentIndicator: showComposerEnvironmentIndicator,
+      showEnvironmentIndicator:
+        showComposerEnvironmentIndicator || (showSandboxContextControl && !showProviderSubagentBar),
     });
   const terminalShortcutLabelOptions = {
     context: {
@@ -2119,6 +2170,7 @@ export default function ChatView(props: ChatViewProps) {
     envLocked,
     automaticEnvironment,
     logicalProjectEnvironments,
+    sandboxEnvironmentIds,
     environmentById,
     providersByEnvironment,
     loadBalancingSettings,
@@ -2697,6 +2749,7 @@ export default function ChatView(props: ChatViewProps) {
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
+    addSandboxesSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
@@ -2931,8 +2984,94 @@ export default function ChatView(props: ChatViewProps) {
       : null,
     messages,
   );
+  const sandboxDispatch = useSandboxDispatch({
+    environmentId: sandboxHostEnvironmentId,
+    projectCwd: sandboxProjectCwd,
+    sourceProject: sandboxSourceProject,
+    draftTarget: composerDraftTarget,
+    currentBranch: activeThreadBranch,
+    repoUrl: activeProjectRepoUrl,
+  });
+  const sandboxSetupBanner = sandboxSetupBannerItem(
+    sandboxDispatch.state,
+    {
+      onCancel: sandboxDispatch.cancel,
+      onDismiss: sandboxDispatch.dismiss,
+    },
+    messages,
+  );
+  const [pendingChatSignIn, setPendingChatSignIn] = useState<{
+    readonly request: ProviderSignInRequest;
+    readonly providerName: string;
+  } | null>(null);
+  const chatSignInAbortRef = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending sign-in waiter on unmount or environment switch
+  useEffect(
+    () => () => {
+      const controller = chatSignInAbortRef.current;
+      chatSignInAbortRef.current = null;
+      controller?.abort();
+    },
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- cancels in-flight sign-in wait when switching environments as well as on unmount
+    [environmentId],
+  );
+  const cancelChatSignIn = useStableCallback(() => {
+    const controller = chatSignInAbortRef.current;
+    chatSignInAbortRef.current = null;
+    controller?.abort();
+    setPendingChatSignIn(null);
+  });
+  const ensureProviderSignedIn = useStableCallback(
+    async (provider: ServerProvider): Promise<ServerProvider | null> => {
+      chatSignInAbortRef.current?.abort();
+      const controller = new AbortController();
+      chatSignInAbortRef.current = controller;
+      const environmentLabel = environmentById.get(environmentId)?.label ?? environmentId;
+      const providerName =
+        provider.displayName?.trim() ||
+        PROVIDER_DISPLAY_NAMES[provider.driver] ||
+        String(provider.instanceId);
+      setPendingChatSignIn({
+        providerName,
+        request: {
+          environmentId,
+          environmentLabel,
+          instanceId: provider.instanceId,
+          queuedPrompt: true,
+        },
+      });
+      let signedInProvider: ServerProvider | null = null;
+      try {
+        signedInProvider = await waitForEnvironmentProviderSignIn({
+          environmentId,
+          instanceId: provider.instanceId,
+          signal: controller.signal,
+        });
+      } catch {
+        signedInProvider = null;
+      }
+      if (chatSignInAbortRef.current === controller) {
+        chatSignInAbortRef.current = null;
+        setPendingChatSignIn(null);
+      }
+      return signedInProvider;
+    },
+  );
+  const providerSignInItems =
+    pendingChatSignIn !== null && pendingChatSignIn.request.queuedPrompt
+      ? [
+          providerSignInBannerItem(
+            {
+              providerName: pendingChatSignIn.providerName,
+              onCancel: cancelChatSignIn,
+            },
+            messages,
+          ),
+        ]
+      : [];
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
   const composerBannerItems = (() => {
+    const sandboxItems = sandboxSetupBanner === null ? [] : [sandboxSetupBanner];
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
@@ -3004,6 +3143,7 @@ export default function ChatView(props: ChatViewProps) {
       : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
+        ...sandboxItems,
         ...feedbackBannerItems,
         ...fallbackItems,
         ...limitRecoveryItems,
@@ -3012,11 +3152,13 @@ export default function ChatView(props: ChatViewProps) {
         ...projectCloneItems,
         ...freshSessionItems,
         ...heldSendItems,
+        ...providerSignInItems,
         ...systemComposerBannerItems,
         ...handoffItems,
       ];
     }
     return [
+      ...sandboxItems,
       ...feedbackBannerItems,
       ...fallbackItems,
       ...limitRecoveryItems,
@@ -3025,6 +3167,7 @@ export default function ChatView(props: ChatViewProps) {
       ...projectCloneItems,
       ...freshSessionItems,
       ...heldSendItems,
+      ...providerSignInItems,
       ...systemComposerBannerItems,
       ...handoffItems,
       branchMismatchBannerItem(
@@ -3276,6 +3419,46 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
   });
+  const openProviderSetupOrSignInStable = useStableCallback(
+    (targetInstanceId: ProviderInstanceId) => {
+      const targetProvider = providerStatuses.find(
+        (candidate) => candidate.instanceId === targetInstanceId,
+      );
+      if (canManageProviders && providerNeedsSignInBeforeSend(targetProvider)) {
+        chatSignInAbortRef.current?.abort();
+        const controller = new AbortController();
+        chatSignInAbortRef.current = controller;
+        const environmentLabel = environmentById.get(environmentId)?.label ?? environmentId;
+        const providerName =
+          targetProvider?.displayName?.trim() ||
+          (targetProvider ? PROVIDER_DISPLAY_NAMES[targetProvider.driver] : undefined) ||
+          String(targetInstanceId);
+        setPendingChatSignIn({
+          providerName,
+          request: {
+            environmentId,
+            environmentLabel,
+            instanceId: targetInstanceId,
+            queuedPrompt: false,
+          },
+        });
+        void waitForEnvironmentProviderSignIn({
+          environmentId,
+          instanceId: targetInstanceId,
+          signal: controller.signal,
+        })
+          .catch(() => undefined)
+          .finally(() => {
+            if (chatSignInAbortRef.current === controller) {
+              chatSignInAbortRef.current = null;
+              setPendingChatSignIn(null);
+            }
+          });
+        return;
+      }
+      openProviderSetupStable(targetInstanceId);
+    },
+  );
   const { onResume, isResuming } = useComposerResume({
     environmentId,
     routeThreadKey,
@@ -3296,6 +3479,22 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
+  const sandboxHostUnavailable =
+    sandboxHostEnvironment !== null && sandboxHostEnvironment.connection.phase !== "connected";
+  const effectiveSendEnvironmentUnavailable =
+    showSandboxContextControl && sandboxTargetActive
+      ? sandboxHostUnavailable
+      : activeEnvironmentUnavailable;
+  const effectiveComposerEnvironmentUnavailableState: EnvironmentUnavailableState | null =
+    showSandboxContextControl && sandboxTargetActive
+      ? sandboxHostUnavailable && sandboxHostEnvironment
+        ? {
+            environmentId: sandboxHostEnvironment.environmentId,
+            label: sandboxHostEnvironment.label,
+            connection: sandboxHostEnvironment.connection,
+          }
+        : null
+      : activeEnvironmentUnavailableState;
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
     workspaceMissing: missingWorkspace !== null,
@@ -3332,7 +3531,7 @@ export default function ChatView(props: ChatViewProps) {
     queuedRunEdit,
     isRevertingCheckpoint,
     threadDetailLoading,
-    activeEnvironmentUnavailable,
+    activeEnvironmentUnavailable: effectiveSendEnvironmentUnavailable,
     isSendBusy,
     sendQueuesBehindSetup,
     isDraftHeroState,
@@ -3375,6 +3574,14 @@ export default function ChatView(props: ChatViewProps) {
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
+    ...(sandboxTarget ? { sandboxTarget } : {}),
+    ...(showSandboxContextControl
+      ? {
+          sandboxCanQueuePrompt: sandboxDispatch.canQueuePrompt,
+          onSendToSandbox: sandboxDispatch.dispatchPromptToSandbox,
+        }
+      : {}),
+    ensureProviderSignedIn,
   });
 
   const onWorktreeSetupWorkLocally = () => {
@@ -3876,7 +4083,7 @@ export default function ChatView(props: ChatViewProps) {
               environmentId={activeThread.environmentId}
               providerStatus={visibleProviderStatus}
               providerStatusDismissalKey={providerStatusDismissalKey}
-              onOpenProviderSetup={openProviderSetupStable}
+              onOpenProviderSetup={openProviderSetupOrSignInStable}
               threadId={activeThread.id}
               threadError={
                 workspaceError && threadErrorIsServerRuntimeError ? null : timelineThreadError
@@ -4137,6 +4344,8 @@ export default function ChatView(props: ChatViewProps) {
                                 canInterrupt={canInterruptRunningThread}
                                 isSendBusy={
                                   (isSendBusy && !sendQueuesBehindSetup) ||
+                                  pendingChatSignIn?.request.queuedPrompt === true ||
+                                  (sandboxDispatch.busy && !sandboxDispatch.canQueuePrompt) ||
                                   (setupQueueSendThreadKey !== null &&
                                     setupQueueSendThreadKey === activeThreadKey) ||
                                   queuedRunEdit.isSaving ||
@@ -4151,17 +4360,23 @@ export default function ChatView(props: ChatViewProps) {
                                         ? gt`Workspace folder missing`
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
-                                      (isEnvironmentChanging
-                                        ? gt`Preparing machine`
-                                        : isRevertingCheckpoint
-                                          ? gt`Rewinding conversation`
-                                          : feedbackUploading
-                                            ? gt`Sending feedback`
-                                            : threadDetailLoading
-                                              ? gt`Messages loading`
-                                              : worktreeSetupBlocksSend
-                                                ? gt`Preparing worktree`
-                                                : projectCloneSendBlockReason))
+                                      (pendingChatSignIn?.request.queuedPrompt === true
+                                        ? gt`Waiting for sign-in`
+                                        : sandboxDispatch.busy && !sandboxDispatch.canQueuePrompt
+                                          ? sandboxDispatch.state.hasQueuedPrompt
+                                            ? gt`Queued for sandbox`
+                                            : gt`Preparing sandbox`
+                                          : isEnvironmentChanging
+                                            ? gt`Preparing machine`
+                                            : isRevertingCheckpoint
+                                              ? gt`Rewinding conversation`
+                                              : feedbackUploading
+                                                ? gt`Sending feedback`
+                                                : threadDetailLoading
+                                                  ? gt`Messages loading`
+                                                  : worktreeSetupBlocksSend
+                                                    ? gt`Preparing worktree`
+                                                    : projectCloneSendBlockReason))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 bannerItems={
@@ -4184,7 +4399,9 @@ export default function ChatView(props: ChatViewProps) {
                                     ? openUsageLimits
                                     : undefined
                                 }
-                                environmentUnavailable={activeEnvironmentUnavailableState}
+                                environmentUnavailable={
+                                  effectiveComposerEnvironmentUnavailableState
+                                }
                                 activePendingApproval={activePendingApproval}
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
@@ -4250,7 +4467,7 @@ export default function ChatView(props: ChatViewProps) {
                                   onChangeActivePendingUserInputCustomAnswer
                                 }
                                 onProviderModelSelect={onProviderModelSelectStable}
-                                onOpenProviderSetup={openProviderSetupStable}
+                                onOpenProviderSetup={openProviderSetupOrSignInStable}
                                 getModelDisabledReason={getModelDisabledReason}
                                 handleRuntimeModeChange={handleRuntimeModeChangeStable}
                                 focusComposer={focusComposerStable}
@@ -4323,6 +4540,43 @@ export default function ChatView(props: ChatViewProps) {
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
+                                  {...(showSandboxContextControl
+                                    ? {
+                                        sandboxTarget,
+                                        onSandboxTargetChange: (nextTarget) =>
+                                          setDraftSandboxTarget(composerDraftTarget, nextTarget),
+                                        sandboxHostEnvironmentId,
+                                        sandboxProjectCwd,
+                                        ...(sandboxTarget && sandboxTarget.mode !== "local"
+                                          ? {
+                                              onLaunchSandboxNow: () => {
+                                                const currentDraft = useComposerDraftStore
+                                                  .getState()
+                                                  .getComposerDraft(composerDraftTarget);
+                                                if (
+                                                  promptRef.current.trim().length > 0 ||
+                                                  (currentDraft
+                                                    ? composerDraftHasUserContent(currentDraft)
+                                                    : false)
+                                                ) {
+                                                  void onComposerSendStable();
+                                                  return;
+                                                }
+                                                void sandboxDispatch.launchSandboxNow(
+                                                  sandboxTarget,
+                                                );
+                                              },
+                                            }
+                                          : {}),
+                                        sandboxLaunchBusy: sandboxDispatch.busy,
+                                        sandboxHasDraftContent: composerHasDraftContent,
+                                        ...(activeProjectRepoUrl
+                                          ? { repoUrl: activeProjectRepoUrl }
+                                          : {}),
+                                        currentBranch: activeThreadBranch,
+                                        sandboxDisabled: envLocked || sandboxDispatch.busy,
+                                      }
+                                    : {})}
                                   {...(isServerThread
                                     ? {}
                                     : {
@@ -4545,6 +4799,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddFiles={addFilesSurfaceStable}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
+          onAddSandboxes={addSandboxesSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
@@ -4553,6 +4808,7 @@ export default function ChatView(props: ChatViewProps) {
           filesAvailable={activeProject !== null}
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
+          sandboxesAvailable={true}
           deviceAvailable={activeThreadRef !== null}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
@@ -4575,6 +4831,30 @@ export default function ChatView(props: ChatViewProps) {
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
+      />
+      <ProviderSignInDialog
+        request={sandboxDispatch.state.authRequest ?? pendingChatSignIn?.request ?? null}
+        onCancel={() => {
+          if (sandboxDispatch.state.authRequest !== null) {
+            sandboxDispatch.cancel();
+            return;
+          }
+          cancelChatSignIn();
+        }}
+        onOpenSettings={(settingsEnvironmentId, settingsInstanceId) => {
+          if (sandboxDispatch.state.authRequest !== null) {
+            sandboxDispatch.cancel();
+          } else {
+            cancelChatSignIn();
+          }
+          void navigate({
+            to: "/settings/providers",
+            search: {
+              environmentId: settingsEnvironmentId,
+              instanceId: settingsInstanceId,
+            },
+          });
+        }}
       />
     </div>
   );

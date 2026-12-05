@@ -110,6 +110,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  // Sandbox actions start/wake/sleep/remove sandboxes or trust repo sandbox definitions.
+  [WS_METHODS.sandboxEnsure]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sandboxSleep]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sandboxRemove]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sandboxTrustRepo]: AuthTerminalOperateScope,
+  [WS_METHODS.sandboxSyncSessions]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sandboxBuildBaseImage]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

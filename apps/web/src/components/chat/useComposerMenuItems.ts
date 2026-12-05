@@ -36,7 +36,11 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
-import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
+import {
+  useEnvironmentIdentities,
+  useEnvironmentMachines,
+  useEnvironments,
+} from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
   pullRequestEnvironment,
@@ -68,6 +72,7 @@ export function useComposerMenuItems({
   composerTrigger,
   environmentId,
   linkedEnvironments,
+  threadReferenceEnvironments,
   gitCwd,
   activeThreadId,
   pullRequestProjectId,
@@ -88,6 +93,7 @@ export function useComposerMenuItems({
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
+  readonly threadReferenceEnvironments?: ReadonlyMap<EnvironmentId, string>;
   readonly gitCwd: string | null;
   readonly activeThreadId: ThreadId | null;
   readonly pullRequestProjectId: ProjectId | null;
@@ -128,10 +134,21 @@ export function useComposerMenuItems({
   const isPathTrigger = composerTriggerKind === "path";
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
   const projects = useProjects();
-  // Mounts older settled threads matching the mention, here and on linked machines, which shells
-  // may leave out.
+  const { environments: liveEnvironments } = useEnvironments();
+  const effectiveThreadReferenceEnvironments = threadReferenceEnvironments ?? linkedEnvironments;
+  const connectedEnvironmentIds = new Set(
+    liveEnvironments
+      .filter((env) => env.connection.phase === "connected")
+      .map((env) => env.environmentId),
+  );
+  // Mounts older settled threads matching the mention, here and on live peer machines, which
+  // shells may leave out; skip sleeping shared-session sandboxes that have no live WS connection.
   useThreadSearch(
-    isPathTrigger ? [environmentId, ...linkedEnvironments.keys()] : [],
+    isPathTrigger
+      ? [environmentId, ...effectiveThreadReferenceEnvironments.keys()].filter(
+          (id) => id === environmentId || connectedEnvironmentIds.has(id),
+        )
+      : [],
     pathTriggerQuery,
     { titlesOnly: true },
   );
@@ -218,7 +235,7 @@ export function useComposerMenuItems({
           {
             shells: environmentThreadShells,
             environmentId,
-            linkedEnvironments,
+            linkedEnvironments: effectiveThreadReferenceEnvironments,
             excludeThreadId: activeThreadId,
             query: composerTrigger.query,
             now,

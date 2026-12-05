@@ -556,6 +556,20 @@ describe("voice settings", () => {
     expect(DEFAULT_SERVER_SETTINGS.speechProjectCustomWords).toEqual([]);
     expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("speechProjectCustomWords");
   });
+
+  it("provides per-project sandbox base image defaults", () => {
+    expect(DEFAULT_SERVER_SETTINGS.sandboxBaseImage).toBeNull();
+    expect(DEFAULT_SERVER_SETTINGS.sandboxBaseImagePrebuilt).toBe(false);
+    expect(DEFAULT_SERVER_SETTINGS.sandboxImageCommands).toEqual([]);
+    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("sandboxBaseImage");
+    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("sandboxBaseImagePrebuilt");
+    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("sandboxImageCommands");
+    expect(decodeServerSettings({})).toMatchObject({
+      sandboxBaseImage: null,
+      sandboxBaseImagePrebuilt: false,
+      sandboxImageCommands: [],
+    });
+  });
 });
 
 describe("server model preferences", () => {

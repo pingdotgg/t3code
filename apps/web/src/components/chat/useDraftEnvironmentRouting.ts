@@ -1,5 +1,6 @@
 import { msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { currentClientMetadata } from "../../connection/platform";
 import { m } from "~/i18n/messages";
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
@@ -32,9 +33,9 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
-import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
-import { currentClientMetadata } from "../../connection/platform";
 import { readProject, readProjects, subscribeProjects, useProjects } from "../../state/entities";
+import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
+import { recordLastUsedNonSandboxEnvironmentId } from "../../state/sandbox";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { DraftSessionState } from "../../composerDraftStore";
@@ -53,6 +54,7 @@ interface DraftEnvironmentRoutingInput {
   readonly envLocked: boolean;
   readonly automaticEnvironment: boolean;
   readonly logicalProjectEnvironments: ReturnType<typeof useLogicalProjectEnvironments>;
+  readonly sandboxEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly environmentById: ReadonlyMap<EnvironmentId, EnvironmentPresentation>;
   readonly providersByEnvironment: ReturnType<typeof useEnvironmentProviders>;
   readonly loadBalancingSettings: {
@@ -107,6 +109,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     envLocked,
     automaticEnvironment,
     logicalProjectEnvironments,
+    sandboxEnvironmentIds,
     environmentById,
     providersByEnvironment,
     loadBalancingSettings,
@@ -134,6 +137,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const loadBalancingCandidates = automaticEnvironment
     ? logicalProjectEnvironments
         .filter((candidate) => {
+          if (sandboxEnvironmentIds.has(candidate.environmentId)) {
+            return false;
+          }
           const environment = environmentById.get(candidate.environmentId);
           return (
             environment?.connection.phase === "connected" &&
@@ -399,7 +405,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     environmentChangeRef.current = null;
     setBusyEnvironmentChange(null);
     loadBalancing.refresh(
-      logicalProjectEnvironments.map((environment) => environment.environmentId),
+      logicalProjectEnvironments
+        .filter((environment) => !sandboxEnvironmentIds.has(environment.environmentId))
+        .map((environment) => environment.environmentId),
     );
     setDraftThreadContext(draftId, {
       environmentSelection: "auto",
@@ -427,6 +435,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       (env) => env.environmentId === nextEnvironmentId,
     );
     if (!target) return;
+    recordLastUsedNonSandboxEnvironmentId(target.environmentId);
     environmentChangeRef.current?.controller.abort();
     const request = {
       controller: new AbortController(),

@@ -64,6 +64,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  BoxIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -1888,6 +1889,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:sandboxes",
+    searchTerms: ["sandboxes", "sandbox", "sbx", "sbxctl", "modal", "remote"],
+    title: gt`Open sandboxes`,
+    icon: <BoxIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/sandboxes" });
+    },
+  });
 
   actionItems.push({
     kind: "action",

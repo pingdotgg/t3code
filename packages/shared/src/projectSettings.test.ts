@@ -488,3 +488,47 @@ it("keeps project speech vocabulary on its originating project and clears it to 
   });
   expect(resolveProjectSettings(restored, projectId).settings.speechProjectCustomWords).toEqual([]);
 });
+
+it("resolves and clears per-project sandbox base image overrides", () => {
+  const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+    projectSettingsOverrides: {
+      [projectId]: {
+        sandboxBaseImage: "im-abc123",
+        sandboxBaseImagePrebuilt: true,
+        sandboxImageCommands: ["RUN apt-get update && apt-get install -y ripgrep"],
+      },
+    },
+  });
+  expect(resolveProjectSettings(settings, projectId).settings).toMatchObject({
+    sandboxBaseImage: "im-abc123",
+    sandboxBaseImagePrebuilt: true,
+    sandboxImageCommands: ["RUN apt-get update && apt-get install -y ripgrep"],
+  });
+  expect(resolveProjectSettings(settings, otherProjectId).settings).toMatchObject({
+    sandboxBaseImage: null,
+    sandboxBaseImagePrebuilt: false,
+    sandboxImageCommands: [],
+  });
+  const clearedNullImage = applyServerSettingsPatch(settings, {
+    projectSettingsOverrides: {
+      [projectId]: {
+        ...settings.projectSettingsOverrides[projectId],
+        sandboxBaseImage: null,
+      },
+    },
+  });
+  expect(resolveProjectSettings(clearedNullImage, projectId).settings.sandboxBaseImage).toBeNull();
+  const cleared = clearProjectSettingsOverrides(settings, projectId, [
+    "sandboxBaseImage",
+    "sandboxBaseImagePrebuilt",
+    "sandboxImageCommands",
+  ]);
+  const restored = applyServerSettingsPatch(settings, {
+    projectSettingsOverrides: { [projectId]: cleared },
+  });
+  expect(resolveProjectSettings(restored, projectId).settings).toMatchObject({
+    sandboxBaseImage: null,
+    sandboxBaseImagePrebuilt: false,
+    sandboxImageCommands: [],
+  });
+});

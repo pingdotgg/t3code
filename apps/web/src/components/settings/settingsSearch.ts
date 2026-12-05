@@ -1407,6 +1407,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("tracked folders multi repo workspace code-workspace rescan add folder")],
   },
   {
+    id: "project-sandbox",
+    title: msg("Sandbox base image"),
+    to: "/settings/projects",
+    scope: "project-defaults",
+    searchTerms: [msg("sandbox base image container dockerfile prebuilt bake modal setup layers")],
+  },
+  {
     id: "environment-icon",
     title: msg("Environment icon"),
     to: "/settings/access",

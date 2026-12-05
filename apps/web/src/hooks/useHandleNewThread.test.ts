@@ -25,9 +25,15 @@ const testState = vi.hoisted(() => {
     readonly environmentId: string;
     readonly promotedTo: null;
     readonly threadId: string;
+    readonly sandboxTarget?: {
+      readonly mode: "local" | "new" | "existing";
+      readonly sandboxName?: string;
+    };
   } | null = null;
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
   let draftHasExplicitModelPick = false;
+  let sandboxEnvironmentIds = new Set<string>();
+  let lastUsedNonSandboxEnvironmentId: string | null = null;
   const router = {
     state: {
       location: { href: "/" },
@@ -90,6 +96,18 @@ const testState = vi.hoisted(() => {
     get draftHasExplicitModelPick() {
       return draftHasExplicitModelPick;
     },
+    get sandboxEnvironmentIds() {
+      return sandboxEnvironmentIds;
+    },
+    get lastUsedNonSandboxEnvironmentId() {
+      return lastUsedNonSandboxEnvironmentId;
+    },
+    setSandboxEnvironmentIds(ids: Iterable<string>) {
+      sandboxEnvironmentIds = new Set(ids);
+    },
+    setLastUsedNonSandboxEnvironmentId(environmentId: string | null) {
+      lastUsedNonSandboxEnvironmentId = environmentId;
+    },
     pickModelInDraft() {
       draftHasExplicitModelPick = true;
     },
@@ -112,6 +130,8 @@ const testState = vi.hoisted(() => {
       storedDraft = nextStoredDraft;
       openDraftRoute = null;
       draftHasExplicitModelPick = false;
+      sandboxEnvironmentIds = new Set<string>();
+      lastUsedNonSandboxEnvironmentId = null;
       draftSession = {
         environmentId: "environment-ssh",
         projectId: "project-remote",
@@ -161,7 +181,9 @@ vi.mock("../rpc/atomRegistry", () => ({
     get: (atom: unknown) =>
       atom === "connected-environment-ids"
         ? testState.connectedEnvironmentIds
-        : testServerConfigs(),
+        : atom === "primary-environment-id"
+          ? null
+          : testServerConfigs(),
   },
 }));
 
@@ -240,8 +262,14 @@ vi.mock("../lib/utils", () => ({
   newThreadId: () => "thread-delayed",
 }));
 vi.mock("@t3tools/client-runtime/state/project-grouping", () => ({
-  deriveLogicalProjectKeyFromSettings: () => "remote-project",
+  deriveLogicalProjectKeyFromSettings: (project: { readonly logicalGroup?: string }) =>
+    project.logicalGroup ?? "remote-project",
+  derivePhysicalProjectKey: (project: {
+    readonly environmentId: string;
+    readonly workspaceRoot: string;
+  }) => `${project.environmentId}:${project.workspaceRoot}`,
   getProjectOrderKey: () => "remote-project",
+  resolveGroupDefaultProject: (project: unknown) => project,
   selectProjectGroupingSettings: () => ({}),
 }));
 vi.mock("../state/entities", () => {
@@ -261,6 +289,15 @@ vi.mock("../state/entities", () => {
   };
 });
 vi.mock("../state/projects", () => ({ defaultProjectFallbackReadyAtom: () => true }));
+vi.mock("../state/primaryEnvironment", () => ({
+  localEnvironmentIdAtom: "primary-environment-id",
+  primaryEnvironmentIdAtom: "primary-environment-id",
+}));
+vi.mock("../state/sandbox", () => ({
+  readLastUsedNonSandboxEnvironmentId: () => testState.lastUsedNonSandboxEnvironmentId,
+  readSandboxEnvironmentIds: () => testState.sandboxEnvironmentIds,
+  useSandboxEnvironmentIds: () => testState.sandboxEnvironmentIds,
+}));
 vi.mock("../state/olderSettledShelf", () => ({ readUnloadedThreadCount: () => 0 }));
 vi.mock("../state/presentation", () => ({
   environmentSummaries: { connectedEnvironmentIdsAtom: "connected-environment-ids" },
@@ -279,7 +316,11 @@ vi.mock("../uiStateStore", () => ({
 vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
-import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
+import {
+  preferPrimaryEnvironmentProjectRef,
+  resolveDefaultProjectRef,
+  useNewThreadHandler,
+} from "./useHandleNewThread";
 
 describe.each([
   ["new", null],
@@ -492,5 +533,205 @@ describe("default project selection", () => {
         "last-used:project",
       ),
     ).toEqual({ environmentId: "first", projectId: "project" });
+
+    const sandboxId = "sandbox-1" as EnvironmentId;
+    const remoteId = "remote-vps" as EnvironmentId;
+    const sandboxProject = {
+      ...projects[0]!,
+      environmentId: sandboxId,
+      id: "sandbox-only" as ProjectId,
+      workspaceRoot: "/work/sandbox-only",
+    };
+    const remoteProject = {
+      ...projects[0]!,
+      environmentId: remoteId,
+      id: "remote-only" as ProjectId,
+      workspaceRoot: "/srv/remote-only",
+    };
+    expect(
+      resolveDefaultProjectRef(
+        [sandboxProject, remoteProject],
+        [],
+        `${sandboxId}:sandbox-only`,
+        true,
+        {} as never,
+        {
+          localEnvironmentId: null,
+          sandboxEnvironmentIds: new Set([sandboxId]),
+          lastUsedNonSandboxEnvironmentId: remoteId,
+        },
+      ),
+    ).toEqual({ environmentId: remoteId, projectId: "remote-only" });
+  });
+
+  it("clears stale sandboxTarget when reusing an empty stored draft for a normal new thread", async () => {
+    const draftWithSandbox = {
+      draftId: "draft-existing",
+      environmentId: "environment-ssh",
+      promotedTo: null,
+      threadId: "thread-existing",
+      sandboxTarget: { mode: "existing" as const, sandboxName: "sbxctl-00d8" },
+    };
+    testState.reset(draftWithSandbox);
+    testState.openEmptyDraft(draftWithSandbox.draftId);
+
+    await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+
+    expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(
+      draftWithSandbox.draftId,
+      expect.objectContaining({ sandboxTarget: null }),
+    );
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      expect.anything(),
+      draftWithSandbox.draftId,
+      expect.objectContaining({ sandboxTarget: null }),
+    );
+
+    testState.reset(draftWithSandbox);
+    testState.openEmptyDraft(draftWithSandbox.draftId);
+    await useNewThreadHandler()(
+      {
+        environmentId: "environment-ssh",
+        projectId: "project-remote",
+      } as never,
+      { preserveEnvironment: true },
+    );
+
+    expect(testState.draftStore.setDraftThreadContext).not.toHaveBeenCalled();
+  });
+});
+
+describe("preferPrimaryEnvironmentProjectRef", () => {
+  const macEnv = "environment-primary" as EnvironmentId;
+  const sandboxEnv = "environment-sandbox" as EnvironmentId;
+  const otherEnv = "environment-other" as EnvironmentId;
+
+  const makeProject = (input: {
+    id: string;
+    environmentId: EnvironmentId;
+    logicalGroup: string;
+    isScratch?: boolean;
+    archivedAt?: string | null;
+  }) =>
+    ({
+      id: input.id as ProjectId,
+      environmentId: input.environmentId,
+      title: input.id,
+      workspaceRoot: `/${input.environmentId}/${input.id}`,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-11-09T00:00:00.000Z",
+      updatedAt: "2026-11-09T00:00:00.000Z",
+      archivedAt: input.archivedAt ?? null,
+      isScratch: input.isScratch ?? false,
+      logicalGroup: input.logicalGroup,
+    }) as never;
+
+  it("maps a remote project ref back to the matching Mac primary project", () => {
+    const macProject = makeProject({
+      id: "mac-proj",
+      environmentId: macEnv,
+      logicalGroup: "repo-a",
+    });
+    const sandboxProject = makeProject({
+      id: "sandbox-proj",
+      environmentId: sandboxEnv,
+      logicalGroup: "repo-a",
+    });
+
+    expect(
+      preferPrimaryEnvironmentProjectRef({
+        projectRef: { environmentId: sandboxEnv, projectId: "sandbox-proj" as ProjectId },
+        projects: [sandboxProject, macProject],
+        primaryEnvironmentId: macEnv,
+        groupingSettings: {} as never,
+      }),
+    ).toEqual({ environmentId: macEnv, projectId: "mac-proj" });
+  });
+
+  it("preserves the remote project ref when preserveEnvironment is true", () => {
+    const macProject = makeProject({
+      id: "mac-proj",
+      environmentId: macEnv,
+      logicalGroup: "repo-a",
+    });
+    const sandboxProject = makeProject({
+      id: "sandbox-proj",
+      environmentId: sandboxEnv,
+      logicalGroup: "repo-a",
+    });
+
+    expect(
+      preferPrimaryEnvironmentProjectRef({
+        projectRef: { environmentId: sandboxEnv, projectId: "sandbox-proj" as ProjectId },
+        projects: [sandboxProject, macProject],
+        primaryEnvironmentId: macEnv,
+        groupingSettings: {} as never,
+        preserveEnvironment: true,
+      }),
+    ).toEqual({ environmentId: sandboxEnv, projectId: "sandbox-proj" });
+  });
+
+  it("keeps the remote project ref for scratch projects or when no live Mac project matches", () => {
+    const archivedMacProject = makeProject({
+      id: "mac-archived",
+      environmentId: macEnv,
+      logicalGroup: "repo-a",
+      archivedAt: "2026-11-09T00:00:00.000Z",
+    });
+    const otherMacProject = makeProject({
+      id: "mac-other",
+      environmentId: macEnv,
+      logicalGroup: "repo-b",
+    });
+    const sandboxProject = makeProject({
+      id: "sandbox-proj",
+      environmentId: sandboxEnv,
+      logicalGroup: "repo-a",
+    });
+    const sandboxScratch = makeProject({
+      id: "sandbox-scratch",
+      environmentId: otherEnv,
+      logicalGroup: "repo-b",
+      isScratch: true,
+    });
+
+    expect(
+      preferPrimaryEnvironmentProjectRef({
+        projectRef: { environmentId: sandboxEnv, projectId: "sandbox-proj" as ProjectId },
+        projects: [archivedMacProject, otherMacProject, sandboxProject],
+        primaryEnvironmentId: macEnv,
+        groupingSettings: {} as never,
+      }),
+    ).toEqual({ environmentId: sandboxEnv, projectId: "sandbox-proj" });
+
+    const remoteNonSandboxProject = makeProject({
+      id: "remote-proj",
+      environmentId: otherEnv,
+      logicalGroup: "repo-a",
+    });
+    expect(
+      preferPrimaryEnvironmentProjectRef({
+        projectRef: { environmentId: sandboxEnv, projectId: "sandbox-proj" as ProjectId },
+        projects: [archivedMacProject, otherMacProject, remoteNonSandboxProject, sandboxProject],
+        primaryEnvironmentId: macEnv,
+        sandboxEnvironmentIds: new Set([sandboxEnv]),
+        lastUsedNonSandboxEnvironmentId: otherEnv,
+        groupingSettings: {} as never,
+      }),
+    ).toEqual({ environmentId: otherEnv, projectId: "remote-proj" });
+
+    expect(
+      preferPrimaryEnvironmentProjectRef({
+        projectRef: { environmentId: otherEnv, projectId: "sandbox-scratch" as ProjectId },
+        projects: [otherMacProject, sandboxScratch],
+        primaryEnvironmentId: macEnv,
+        groupingSettings: {} as never,
+      }),
+    ).toEqual({ environmentId: otherEnv, projectId: "sandbox-scratch" });
   });
 });

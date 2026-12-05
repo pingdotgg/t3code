@@ -1,0 +1,413 @@
+import {
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  SshConnectionProfile,
+  SshConnectionTarget,
+  type ConnectionCatalogEntry,
+} from "@t3tools/client-runtime/connection";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  collectSandboxEnvironmentIds,
+  extractSandboxNameFromCatalogEntry,
+  findDeletedSandboxEnvironmentIds,
+  findMatchingSandboxEnvironmentIds,
+  isSandboxCatalogEntry,
+  parseSandboxImageCommandsText,
+  resolvePreferredNewThreadProjectRef,
+  validateSandboxImageCommands,
+} from "./sandbox.logic";
+
+const macEnv = EnvironmentId.make("env-mac");
+const remoteEnv = EnvironmentId.make("env-remote");
+const otherRemoteEnv = EnvironmentId.make("env-other-remote");
+const sandboxEnv = EnvironmentId.make("env-sandbox");
+const archivedMacEnv = EnvironmentId.make("env-mac-archived");
+
+const defaultGrouping = selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS);
+
+function makeSshEntry(input: {
+  environmentId: EnvironmentId;
+  label: string;
+  alias: string;
+  hostname?: string;
+}): ConnectionCatalogEntry {
+  return {
+    target: new SshConnectionTarget({
+      environmentId: input.environmentId,
+      label: input.label,
+      connectionId: `conn-${input.environmentId}`,
+    }),
+    profile: Option.some(
+      new SshConnectionProfile({
+        connectionId: `conn-${input.environmentId}`,
+        environmentId: input.environmentId,
+        label: input.label,
+        target: {
+          alias: input.alias,
+          hostname: input.hostname ?? input.alias,
+          username: "cole",
+          port: null,
+        },
+      }),
+    ),
+    enabled: true,
+  };
+}
+
+function makeProject(input: {
+  id: string;
+  environmentId: EnvironmentId;
+  workspaceRoot: string;
+  repoUrl?: string;
+  canonicalKey?: string;
+  archivedAt?: string | null;
+  isScratch?: boolean;
+}): EnvironmentProject {
+  return {
+    id: ProjectId.make(input.id),
+    environmentId: input.environmentId,
+    title: input.id,
+    workspaceRoot: input.workspaceRoot,
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    archivedAt: input.archivedAt ?? null,
+    isScratch: input.isScratch ?? false,
+    repositoryIdentity: input.repoUrl
+      ? {
+          canonicalKey: input.canonicalKey ?? `github.com/acme/${input.id}`,
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: input.repoUrl,
+          },
+          rootPath: input.workspaceRoot,
+          provider: "github",
+          owner: "acme",
+          name: input.id,
+        }
+      : null,
+  } as unknown as EnvironmentProject;
+}
+
+describe("sandbox.logic", () => {
+  it("detects sandbox catalog entries from sbx- SSH targets and sbx labels while excluding primary and regular remotes", () => {
+    const primaryEntry: ConnectionCatalogEntry = {
+      target: new PrimaryConnectionTarget({
+        environmentId: macEnv,
+        label: "sbx primary",
+        httpBaseUrl: "http://127.0.0.1:3773",
+        wsBaseUrl: "ws://127.0.0.1:3773",
+      }),
+      profile: Option.none(),
+      enabled: true,
+    };
+    const sbxSshEntry = makeSshEntry({
+      environmentId: sandboxEnv,
+      label: "dev-box-1234",
+      alias: "sbx-dev-box-1234",
+    });
+    const pairingEntry: ConnectionCatalogEntry = {
+      target: new BearerConnectionTarget({
+        environmentId: EnvironmentId.make("env-paired-sbx"),
+        label: "sbx paired-box",
+        connectionId: "conn-pair",
+      }),
+      profile: Option.none(),
+      enabled: true,
+    };
+    const regularSshEntry = makeSshEntry({
+      environmentId: remoteEnv,
+      label: "Workstation",
+      alias: "gpu-dev-box",
+    });
+
+    expect(isSandboxCatalogEntry(primaryEntry)).toBe(false);
+    expect(isSandboxCatalogEntry(sbxSshEntry)).toBe(true);
+    expect(isSandboxCatalogEntry(pairingEntry)).toBe(true);
+    expect(isSandboxCatalogEntry(regularSshEntry)).toBe(false);
+
+    expect(extractSandboxNameFromCatalogEntry(primaryEntry)).toBeNull();
+    expect(extractSandboxNameFromCatalogEntry(sbxSshEntry)).toBe("dev-box-1234");
+    expect(extractSandboxNameFromCatalogEntry(pairingEntry)).toBe("paired-box");
+    expect(extractSandboxNameFromCatalogEntry(regularSshEntry)).toBeNull();
+  });
+
+  it("finds matching and deleted sandbox catalog entries without touching primary or non-sandbox remotes", () => {
+    const pairedDeletedEnv = EnvironmentId.make("env-paired-deleted");
+    const liveSandboxEnv = EnvironmentId.make("env-live-sbx");
+    const deletedSshSandboxEnv = EnvironmentId.make("env-deleted-ssh-sbx");
+    const primaryEntry: ConnectionCatalogEntry = {
+      target: new PrimaryConnectionTarget({
+        environmentId: macEnv,
+        label: "sbx primary",
+        httpBaseUrl: "http://127.0.0.1:3773",
+        wsBaseUrl: "ws://127.0.0.1:3773",
+      }),
+      profile: Option.none(),
+      enabled: true,
+    };
+    const pairedEntry: ConnectionCatalogEntry = {
+      target: new BearerConnectionTarget({
+        environmentId: pairedDeletedEnv,
+        label: "sbx gone-paired",
+        connectionId: "conn-pair-gone",
+      }),
+      profile: Option.none(),
+      enabled: false,
+    };
+
+    const catalog = new Map<EnvironmentId, ConnectionCatalogEntry>([
+      [macEnv, primaryEntry],
+      [remoteEnv, makeSshEntry({ environmentId: remoteEnv, label: "VPS", alias: "my-vps" })],
+      [
+        liveSandboxEnv,
+        makeSshEntry({
+          environmentId: liveSandboxEnv,
+          label: "alive-box",
+          alias: "sbx-alive-box",
+        }),
+      ],
+      [
+        deletedSshSandboxEnv,
+        makeSshEntry({
+          environmentId: deletedSshSandboxEnv,
+          label: "gone-box",
+          alias: "sbx-gone-box",
+        }),
+      ],
+      [pairedDeletedEnv, pairedEntry],
+    ]);
+
+    expect(
+      findMatchingSandboxEnvironmentIds({
+        sandboxName: "gone-box",
+        catalogEntries: catalog,
+        hostEnvironmentId: macEnv,
+      }),
+    ).toEqual([deletedSshSandboxEnv]);
+
+    expect(
+      findMatchingSandboxEnvironmentIds({
+        sandboxName: "gone-paired",
+        catalogEntries: catalog,
+        hostEnvironmentId: macEnv,
+      }),
+    ).toEqual([pairedDeletedEnv]);
+
+    expect(
+      findDeletedSandboxEnvironmentIds({
+        catalogEntries: catalog,
+        liveSandboxes: [{ name: "alive-box", sshHost: "sbx-alive-box" }],
+        hostEnvironmentId: macEnv,
+      }),
+    ).toEqual([deletedSshSandboxEnv, pairedDeletedEnv]);
+  });
+
+  it("collects persisted, catalog-detected, and matched sandbox IDs while pruning removed entries and protecting local", () => {
+    const staleId = EnvironmentId.make("env-removed");
+    const matchedId = EnvironmentId.make("env-matched");
+    const catalog = new Map<EnvironmentId, ConnectionCatalogEntry>([
+      [
+        macEnv,
+        {
+          target: new PrimaryConnectionTarget({
+            environmentId: macEnv,
+            label: "Mac",
+            httpBaseUrl: "http://127.0.0.1:3773",
+            wsBaseUrl: "ws://127.0.0.1:3773",
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ],
+      [remoteEnv, makeSshEntry({ environmentId: remoteEnv, label: "VPS", alias: "my-vps" })],
+      [sandboxEnv, makeSshEntry({ environmentId: sandboxEnv, label: "sbx", alias: "sbx-a" })],
+    ]);
+
+    const ids = collectSandboxEnvironmentIds({
+      catalogEntries: catalog,
+      persistedSandboxIds: [macEnv, remoteEnv, staleId],
+      matchedSandboxEnvironmentIds: [matchedId],
+      localEnvironmentId: macEnv,
+    });
+
+    expect(ids.has(macEnv)).toBe(false);
+    expect(ids.has(remoteEnv)).toBe(true);
+    expect(ids.has(sandboxEnv)).toBe(true);
+    expect(ids.has(matchedId)).toBe(true);
+    expect(ids.has(staleId)).toBe(false);
+  });
+
+  it("redirects sandbox project refs to the local machine when present", () => {
+    const macProj = makeProject({
+      id: "mac-p",
+      environmentId: macEnv,
+      workspaceRoot: "/Users/cole/repo",
+      repoUrl: "https://github.com/acme/repo.git",
+      canonicalKey: "github.com/acme/repo",
+    });
+    const remoteProj = makeProject({
+      id: "remote-p",
+      environmentId: remoteEnv,
+      workspaceRoot: "/home/cole/repo",
+      repoUrl: "https://github.com/acme/repo.git",
+      canonicalKey: "github.com/acme/repo",
+    });
+    const sandboxProj = makeProject({
+      id: "sbx-p",
+      environmentId: sandboxEnv,
+      workspaceRoot: "/work/repo",
+      repoUrl: "https://github.com/acme/repo.git",
+      canonicalKey: "github.com/acme/repo",
+    });
+
+    expect(
+      resolvePreferredNewThreadProjectRef({
+        projectRef: { environmentId: sandboxEnv, projectId: sandboxProj.id },
+        projects: [sandboxProj, remoteProj, macProj],
+        localEnvironmentId: macEnv,
+        sandboxEnvironmentIds: new Set([sandboxEnv]),
+        lastUsedNonSandboxEnvironmentId: remoteEnv,
+        groupingSettings: defaultGrouping,
+      }),
+    ).toEqual({ environmentId: macEnv, projectId: macProj.id });
+  });
+
+  it("falls back to the last-used non-sandbox remote when the local machine lacks the project", () => {
+    const remoteProj = makeProject({
+      id: "remote-p",
+      environmentId: remoteEnv,
+      workspaceRoot: "/home/cole/repo",
+      repoUrl: "https://github.com/acme/repo.git",
+      canonicalKey: "github.com/acme/repo",
+    });
+    const otherRemoteProj = makeProject({
+      id: "other-p",
+      environmentId: otherRemoteEnv,
+      workspaceRoot: "/srv/repo",
+      repoUrl: "https://github.com/acme/repo.git",
+      canonicalKey: "github.com/acme/repo",
+    });
+    const sandboxProj = makeProject({
+      id: "sbx-p",
+      environmentId: sandboxEnv,
+      workspaceRoot: "/work/repo",
+      repoUrl: "https://github.com/acme/repo.git",
+      canonicalKey: "github.com/acme/repo",
+    });
+
+    expect(
+      resolvePreferredNewThreadProjectRef({
+        projectRef: { environmentId: sandboxEnv, projectId: sandboxProj.id },
+        projects: [otherRemoteProj, sandboxProj, remoteProj],
+        localEnvironmentId: macEnv,
+        sandboxEnvironmentIds: new Set([sandboxEnv]),
+        lastUsedNonSandboxEnvironmentId: remoteEnv,
+        groupingSettings: defaultGrouping,
+      }),
+    ).toEqual({ environmentId: remoteEnv, projectId: remoteProj.id });
+  });
+
+  it("matches across separate grouping mode via canonical repository identity or URL for sandbox origins", () => {
+    const macProj = makeProject({
+      id: "mac-p",
+      environmentId: macEnv,
+      workspaceRoot: "/Users/cole/repo",
+      repoUrl: "git@github.com:acme/repo.git",
+      canonicalKey: "github.com/acme/repo",
+    });
+    const sandboxProj = makeProject({
+      id: "sbx-p",
+      environmentId: sandboxEnv,
+      workspaceRoot: "/work/repo",
+      repoUrl: "https://github.com/acme/repo",
+      canonicalKey: "github.com/acme/repo",
+    });
+
+    const separateGrouping = selectProjectGroupingSettings({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarProjectGroupingMode: "separate",
+    });
+
+    expect(
+      resolvePreferredNewThreadProjectRef({
+        projectRef: { environmentId: sandboxEnv, projectId: sandboxProj.id },
+        projects: [sandboxProj, macProj],
+        localEnvironmentId: macEnv,
+        sandboxEnvironmentIds: new Set([sandboxEnv]),
+        groupingSettings: separateGrouping,
+      }),
+    ).toEqual({ environmentId: macEnv, projectId: macProj.id });
+  });
+
+  it("preserves non-sandbox remote project when no local match exists, and honors preserveEnvironment", () => {
+    const macOtherProj = makeProject({
+      id: "mac-other",
+      environmentId: archivedMacEnv,
+      workspaceRoot: "/Users/cole/other",
+      repoUrl: "https://github.com/acme/other.git",
+      canonicalKey: "github.com/acme/other",
+    });
+    const remoteProj = makeProject({
+      id: "remote-p",
+      environmentId: remoteEnv,
+      workspaceRoot: "/home/cole/repo",
+      repoUrl: "https://github.com/acme/repo.git",
+      canonicalKey: "github.com/acme/repo",
+    });
+    const macSameProj = makeProject({
+      id: "mac-p",
+      environmentId: macEnv,
+      workspaceRoot: "/Users/cole/repo",
+      repoUrl: "https://github.com/acme/repo.git",
+      canonicalKey: "github.com/acme/repo",
+    });
+
+    expect(
+      resolvePreferredNewThreadProjectRef({
+        projectRef: { environmentId: remoteEnv, projectId: remoteProj.id },
+        projects: [macOtherProj, remoteProj],
+        localEnvironmentId: macEnv,
+        sandboxEnvironmentIds: new Set([sandboxEnv]),
+        groupingSettings: defaultGrouping,
+      }),
+    ).toEqual({ environmentId: remoteEnv, projectId: remoteProj.id });
+
+    expect(
+      resolvePreferredNewThreadProjectRef({
+        projectRef: { environmentId: remoteEnv, projectId: remoteProj.id },
+        projects: [macSameProj, remoteProj],
+        localEnvironmentId: macEnv,
+        sandboxEnvironmentIds: new Set([sandboxEnv]),
+        groupingSettings: defaultGrouping,
+        preserveEnvironment: true,
+      }),
+    ).toEqual({ environmentId: remoteEnv, projectId: remoteProj.id });
+  });
+});
+
+describe("sandbox image commands parsing and validation", () => {
+  it("parses trimmed non-empty Dockerfile instructions and rejects invalid lines", () => {
+    const parsed = parseSandboxImageCommandsText(
+      "\n  RUN apt-get update && apt-get install -y jq  \n\n  ENV FOO=bar \n",
+    );
+    expect(parsed).toEqual(["RUN apt-get update && apt-get install -y jq", "ENV FOO=bar"]);
+    expect(validateSandboxImageCommands(parsed)).toBeNull();
+    expect(validateSandboxImageCommands(["", "   ", "WORKDIR /work", "USER app"])).toBeNull();
+    expect(validateSandboxImageCommands(["RUN echo ok", "FROM alpine:latest", "ENV X=1"])).toEqual({
+      lineIndex: 1,
+      line: "FROM alpine:latest",
+    });
+    expect(validateSandboxImageCommands(["run apt-get update"])).toEqual({
+      lineIndex: 0,
+      line: "run apt-get update",
+    });
+  });
+});
