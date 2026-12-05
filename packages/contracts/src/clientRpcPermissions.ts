@@ -3,6 +3,7 @@ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./gi
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -20,6 +21,12 @@ import { WS_METHODS } from "./rpc.ts";
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
+  // Exporting or rendering a scene runs Blender on the host, as a terminal does; see
+  // clientRpcRequiredScopes for the thread and file scopes they also need.
+  [WS_METHODS.blenderOpenScene]: AuthTerminalOperateScope,
+  [WS_METHODS.blenderRenderScene]: AuthTerminalOperateScope,
+  // Cancelling ends a Blender process, as stopping a preview server does.
+  [WS_METHODS.blenderCancelJob]: AuthTerminalOperateScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignInStart]: AuthProvidersManageScope,
@@ -141,6 +148,9 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.peerLinksPairLink && input !== undefined) {
     const held = mcpClientScopes(decodeLinkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
+  }
+  if (method === WS_METHODS.blenderOpenScene || method === WS_METHODS.blenderRenderScene) {
+    return [AuthTerminalOperateScope, AuthOrchestrationOperateScope, AuthFilesystemReadScope];
   }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];

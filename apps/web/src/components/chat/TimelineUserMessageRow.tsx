@@ -29,6 +29,7 @@ import {
 } from "../../session-logic";
 import {
   type ChatFileAttachment,
+  type ChatImageAttachment,
   isFileAttachment,
   isImageAttachment,
   isVideoAttachment,
@@ -84,6 +85,7 @@ import {
 import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
+import { modelAnnotationTarget } from "@t3tools/client-runtime/model-preview/annotations";
 import { markdownProseDirection } from "~/textDirection";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
@@ -96,6 +98,7 @@ import {
   TimelineRowTimestamp,
 } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
+import { UserMessageModelNotes } from "./UserMessageModelNotes";
 import {
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
@@ -557,22 +560,26 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
-  const annotationImages = new Map(
-    resolvedContext.records.flatMap((candidate) => {
-      const record = asKnownContextRecord(candidate);
-      if (record?.kind !== "preview-annotation") return [];
-      const image = resolvePreviewAnnotationImage({
-        record,
-        recordsById: resolvedContext.recordsById,
-        userImages,
-        legacy: row.message.context === undefined,
-      });
-      return image ? [[record.contextId, image] as const] : [];
-    }),
-  );
-  const annotationScreenshotIds = new Set(
-    Array.from(annotationImages.values(), (image) => image.id),
-  );
+  const annotationImages = new Map<string, ChatImageAttachment>();
+  // A 3D view's capture shows in its own card above the bubble; its notes stay in the text.
+  const modelCaptures: ChatImageAttachment[] = [];
+  for (const candidate of resolvedContext.records) {
+    const record = asKnownContextRecord(candidate);
+    if (record?.kind !== "preview-annotation") continue;
+    const image = resolvePreviewAnnotationImage({
+      record,
+      recordsById: resolvedContext.recordsById,
+      userImages,
+      legacy: row.message.context === undefined,
+    });
+    if (!image) continue;
+    if (modelAnnotationTarget(record.pageUrl)) modelCaptures.push(image);
+    else annotationImages.set(record.contextId, image);
+  }
+  const annotationScreenshotIds = new Set([
+    ...Array.from(annotationImages.values(), (image) => image.id),
+    ...modelCaptures.map((image) => image.id),
+  ]);
   const isAnnotationScreenshot = (image: { readonly id: string }) =>
     annotationScreenshotIds.has(image.id);
   const revertTurnCount = row.revertTurnCount;
@@ -749,6 +756,14 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   };
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
+    const model = record?.kind === "preview-annotation" && modelAnnotationTarget(record.pageUrl);
+    if (record?.kind === "preview-annotation" && model) {
+      return (
+        <span data-thread-find-ignore className="block">
+          <UserMessageModelNotes model={model} comment={record.comment} />
+        </span>
+      );
+    }
     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
       return null;
     const annotationImage =
@@ -781,6 +796,37 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       </span>
     );
   };
+
+  const modelCaptureBlock =
+    modelCaptures.length > 0 && !folded ? (
+      <div className="flex max-w-[80%] flex-col items-end gap-2">
+        {modelCaptures.map((image) =>
+          image.previewUrl ? (
+            <button
+              key={image.id}
+              type="button"
+              aria-label={gt`Preview ${{ label: image.name }}`}
+              onClick={() => {
+                const preview = buildExpandedImagePreview(userImages, image.id, copySnapshot);
+                if (preview) ctx.onImageExpand(preview);
+              }}
+              className="block h-44 w-65 max-w-full cursor-zoom-in overflow-hidden rounded-xl border"
+            >
+              {/* Transparent around the model, so the theme behind the card shows through. */}
+              <AttachmentImage
+                name={image.name}
+                mimeType={image.mimeType}
+                src={image.previewUrl}
+                alt={image.name}
+                decoding="async"
+                loading="lazy"
+                className="block size-full transform-gpu object-contain"
+              />
+            </button>
+          ) : null,
+        )}
+      </div>
+    ) : null;
 
   const mediaBlock =
     regularImages.length > 0 || userVideos.length > 0 ? (
@@ -985,6 +1031,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           unread={row.projectedItem?.item.status === "pending"}
         />
       ) : null}
+      {modelCaptureBlock}
       {mediaAboveText ? (
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}

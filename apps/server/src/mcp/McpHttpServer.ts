@@ -114,6 +114,9 @@ import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
+import * as BlenderHandlers from "./toolkits/blender/handlers.ts";
+import { BlenderToolkit } from "./toolkits/blender/tools.ts";
+import * as Blender from "../blender/Blender.ts";
 import {
   DeviceScreenshotTool,
   DeviceScreenshotToolkit,
@@ -337,13 +340,16 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments: settings.linkedEnvironmentsEnabled,
       agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
+      blender: settings.blender.enabled,
     })),
     Effect.orElseSucceed(() => ({
       linkedEnvironments: false,
       agentFeedback: "off" as const,
       workflows: false,
+      blender: false,
     })),
   );
+  const blender = yield* Effect.serviceOption(Blender.Blender);
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
@@ -420,7 +426,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { linkedEnvironments, agentFeedback, workflows } = yield* settingsFlags;
+    const {
+      linkedEnvironments,
+      agentFeedback,
+      workflows,
+      blender: blenderEnabled,
+    } = yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
@@ -435,11 +446,18 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.map(Option.getOrUndefined),
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    // Searching sessions find Blender's tools on demand; the rest list them once a scene is open.
+    const blenderTools =
+      blenderEnabled &&
+      limited.thread !== undefined &&
+      Option.isSome(blender) &&
+      (toolExposure !== undefined || blender.value.hasOpenedScene(limited.thread.threadId));
     return {
       ...limited,
       linkedEnvironments,
       agentFeedback,
       workflows,
+      blenderTools,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1630,6 +1648,8 @@ const layerDeviceScreenshotRegistration = imageToolRegistration(
   DeviceHandlers.layerScreenshot,
 );
 
+const layerBlenderToolkit = toolkitRegistration(BlenderToolkit, BlenderHandlers.layer);
+
 export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
@@ -1682,6 +1702,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerBlenderToolkit,
 );
 
 const enabledWhenFallbackClient = {
@@ -1948,8 +1969,20 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
+/** A session that cannot search lists Blender's tools once its thread opens a `.blend`. */
+const layerBlenderListChanges = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const blender = yield* Blender.Blender;
+    const server = yield* McpServer.McpServer;
+    yield* blender.sceneOpens.pipe(
+      Stream.runForEach(() => server.notifications["notifications/tools/list_changed"]({})),
+      Effect.forkScoped,
+    );
+  }),
+);
+
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerBlenderListChanges).pipe(
     Layer.provide(ToolFailures.layer),
   ),
 );

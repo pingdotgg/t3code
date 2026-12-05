@@ -17,6 +17,11 @@ const buttonVariants = cva(
         compact:
           "h-7 gap-1.5 rounded-md px-[calc(--spacing(2)-1px)] text-xs before:rounded-[calc(var(--radius-md)-1px)] [&_svg:not([class*='size-'])]:size-3.5",
         default: "h-9 px-[calc(--spacing(3)-1px)] sm:h-8",
+        // Floating viewer docks set --dock-control, --dock-radius and --dock-text for their width.
+        // Packed tighter than 44 px, a touch target grows only in height so neighbours never overlap.
+        dock: "h-(--dock-control) gap-1 rounded-(--dock-radius) px-[calc(--spacing(2)-1px)] text-(length:--dock-text) before:rounded-[calc(var(--dock-radius)-1px)] pointer-coarse:after:min-w-0 sm:text-(length:--dock-text) [&_svg:not([class*='size-'])]:size-3.5 sm:[&_svg:not([class*='size-'])]:size-3.5",
+        "icon-dock":
+          "h-(--dock-control) w-[calc(var(--dock-control)+2px)] rounded-(--dock-radius) before:rounded-[calc(var(--dock-radius)-1px)] pointer-coarse:after:min-w-0 [&_svg:not([class*='size-'])]:size-3.5 sm:[&_svg:not([class*='size-'])]:size-3.5",
         icon: "size-9 sm:size-8",
         "icon-lg": "size-10 sm:size-9",
         "icon-micro":

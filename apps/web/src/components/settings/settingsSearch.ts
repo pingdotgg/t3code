@@ -645,6 +645,13 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "blender-previews",
+    title: msg("Blender previews"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta blender .blend 3d scene render camera executable path detect")],
+  },
+  {
     id: "worktree-fast-checkout",
     title: msg("Fast worktree checkout"),
     to: "/settings/labs",

@@ -1,9 +1,10 @@
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
-import { environmentSession } from "../../state/session";
+import { environmentSession, useEnvironmentScope } from "../../state/session";
 import {
   StackActions,
+  useFocusEffect,
   useNavigation,
   usePreventRemove,
   type StaticScreenProps,
@@ -16,6 +17,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type AssetResource,
+  AuthOrchestrationOperateScope,
   EnvironmentId,
   ProjectReadFileError,
   type ProjectReadFileResult,
@@ -29,7 +31,9 @@ import {
   isWorkspaceBrowserPreviewPath,
   isWorkspaceImagePreviewPath,
   mediaMimeTypeFromExtension,
+  modelPreviewKind,
 } from "@t3tools/shared/filePreview";
+import { parseModelViewHash } from "@t3tools/client-runtime/model-preview/annotations";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -81,6 +85,7 @@ import {
   fileRoutePathSegments,
   resolveWorkspaceFilePath,
   resolveWorkspaceRelativeFilePath,
+  isAbsolutePath,
   isAudioPreviewFile,
   isMarkdownPreviewFile,
   isSvgImagePreviewFile,
@@ -88,6 +93,9 @@ import {
   needsWorkspaceFileContents,
 } from "./filePath";
 import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
+import { BlenderFilePreview } from "./BlenderFilePreview";
+import { ModelFilePreview } from "./ModelFilePreview";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
 
 function FilesBrowserHeader(props: {
@@ -117,6 +125,8 @@ function FilesBrowserHeader(props: {
   );
 }
 
+const MODEL_CHANGE_CHECK_MS = 10_000;
+
 function FileHeader(props: {
   readonly title: string;
   readonly subtitle: string;
@@ -124,6 +134,8 @@ function FileHeader(props: {
   readonly fileInspectorSupported: boolean;
   readonly onBack: () => void;
   readonly onReturnToThread: () => void;
+  /** An inline download beside the menu, for files whose preview is the whole screen. */
+  readonly onDownload?: (() => void) | undefined;
   readonly actions: ReadonlyArray<{
     readonly id: string;
     readonly title: string;
@@ -151,8 +163,17 @@ function FileHeader(props: {
             }
           : undefined
       }
-      actions={
-        props.fileInspectorSupported
+      actions={[
+        ...(props.onDownload
+          ? [
+              {
+                accessibilityLabel: gt`Download`,
+                icon: "tray.and.arrow.down",
+                onPress: props.onDownload,
+              } as const,
+            ]
+          : []),
+        ...(props.fileInspectorSupported
           ? [
               {
                 accessibilityLabel: panes.auxiliaryPaneVisible
@@ -161,10 +182,10 @@ function FileHeader(props: {
                 icon: "sidebar.right",
                 selected: panes.auxiliaryPaneVisible,
                 onPress: toggleAuxiliaryPane,
-              },
+              } as const,
             ]
-          : undefined
-      }
+          : []),
+      ]}
       menus={[
         {
           title: gt`File actions`,
@@ -397,6 +418,8 @@ type ThreadFilesRouteScreenProps = StaticScreenProps<{
   readonly threadId?: string;
   readonly cwd?: string;
   readonly projectName?: string;
+  /** The new-thread composer draft a file opened from it writes model notes to. */
+  readonly draftKey?: string;
 }>;
 
 type ThreadFileRouteScreenProps = StaticScreenProps<{
@@ -404,8 +427,12 @@ type ThreadFileRouteScreenProps = StaticScreenProps<{
   readonly threadId?: string;
   readonly path: string[];
   readonly line?: string;
+  /** A `#view=` camera for a 3D model, from an `Open view` or chat link. */
+  readonly view?: string;
   readonly cwd?: string;
   readonly projectName?: string;
+  /** The new-thread composer draft a file opened from it writes model notes to. */
+  readonly draftKey?: string;
 }>;
 
 function useThreadFilesWorkspace(params: {
@@ -548,9 +575,12 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
     if (environmentId === null || cwd === null) {
       return;
     }
+    const draftKey = firstRouteParam(props.route.params.draftKey);
     const params = {
       environmentId: String(environmentId),
-      ...(threadId === null ? { cwd, projectName } : { threadId: String(threadId) }),
+      ...(threadId === null
+        ? { cwd, projectName, ...(draftKey ? { draftKey } : {}) }
+        : { threadId: String(threadId) }),
       path: path.split("/").filter((segment) => segment.length > 0),
     };
     if (threadId === null) {
@@ -687,6 +717,9 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     messages,
   );
   const { canReadFiles } = fileAccess;
+  const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  // A new thread's files carry its composer draft; a thread's files write to the thread's own.
+  const routeDraftKey = firstRouteParam(params.draftKey);
   const targetPath =
     cwd !== null && relativePath !== null ? resolveWorkspaceFilePath(cwd, relativePath) : null;
   const metadata = useEnvironmentQuery(
@@ -713,6 +746,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const isVideoFile = relativePath !== null && isVideoPreviewFile(relativePath);
   const isAudioFile = relativePath !== null && !isVideoFile && isAudioPreviewFile(relativePath);
   const isEpubFile = relativePath !== null && filePreviewKind({ name: relativePath }) === "epub";
+  const modelFormat = relativePath === null ? null : modelPreviewKind({ name: relativePath });
+  // Only a workspace `.blend` has a thread to run Blender for; an outside path reads as a file.
+  const isBlendFile =
+    relativePath !== null && /\.blend$/i.test(relativePath) && !isAbsolutePath(relativePath);
   const isBrowserFile =
     relativePath !== null && !isVideoFile && isWorkspaceBrowserPreviewPath(relativePath);
   const isImageFile =
@@ -725,6 +762,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       isVideoFile ||
       isAudioFile ||
       isEpubFile ||
+      modelFormat !== null ||
+      isBlendFile ||
       filePreviewDelimiter({ name: relativePath }) !== null);
   const activeMode =
     relativePath !== null && modeOverride?.path === relativePath
@@ -733,7 +772,11 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         ? "source"
         : defaultViewMode(relativePath);
   const resolvedActiveMode =
-    isVideoFile || isAudioFile || isEpubFile ? "preview" : canPreview ? activeMode : "source";
+    isVideoFile || isAudioFile || isEpubFile || modelFormat !== null || isBlendFile
+      ? "preview"
+      : canPreview
+        ? activeMode
+        : "source";
   // Metadata is needed only to distinguish directories; file contents can load concurrently.
   const needsFileContents = needsWorkspaceFileContents({
     relativePath,
@@ -766,15 +809,25 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const assetPreviewPath =
     !metadataPending &&
     directoryPath === null &&
-    (isBrowserFile || isImageFile || isVideoFile || isAudioFile || isEpubFile)
+    (isBrowserFile || isImageFile || isVideoFile || isAudioFile || isEpubFile || modelFormat)
       ? relativePath
       : null;
+  // A model can be saved by Blender or another editor without a thread turn, so its revision is
+  // re-read while it is open; an unchanged file keeps its URL and its scene.
+  const [modelCheck, setModelCheck] = useState(0);
+  const checksModel = modelFormat !== null && assetPreviewPath !== null;
+  useFocusEffect(() => {
+    if (!checksModel) return;
+    const timer = setInterval(() => setModelCheck((value) => value + 1), MODEL_CHANGE_CHECK_MS);
+    return () => clearInterval(timer);
+  });
   const assetPreview = useWorkspaceFileAssetUrlState({
     cwd,
     environmentId,
     relativePath: assetPreviewPath,
     threadId,
     draftCwd: threadId === null ? cwd : null,
+    ...(checksModel ? { revision: `model-check:${modelCheck}` } : {}),
   });
   const assetPreviewUri = assetPreview._tag === "Success" ? assetPreview.url : null;
   // The server reads only UTF-8. Like web, a file it rejects is decoded from its downloaded bytes,
@@ -823,7 +876,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     assetPreview.resource !== null &&
     "path" in assetPreview.resource &&
     typeof assetPreview.resource.path === "string" &&
-    (isImageFile || isVideoFile)
+    (isImageFile || isVideoFile || modelFormat !== null)
       ? {
           reference: mediaFileReference(assetPreview.resource.path, cwd),
           name: basename(relativePath),
@@ -880,6 +933,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         StackActions.push("NewTaskFile", {
           environmentId: String(environmentId),
           ...(cwd === null ? {} : { cwd }),
+          ...(routeDraftKey === null ? {} : { draftKey: routeDraftKey }),
           projectName,
           path: segments,
         }),
@@ -925,7 +979,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
 
   const fileMenuActions = (() => {
     if (relativePath === null) return [];
-    const canToggleMode = canPreview && !isImageFile && !isVideoFile && !isAudioFile && !isEpubFile;
+    const canToggleMode =
+      canPreview &&
+      !isImageFile &&
+      !isVideoFile &&
+      !isAudioFile &&
+      !isEpubFile &&
+      modelFormat === null;
     return [
       canToggleMode
         ? ({
@@ -1039,7 +1099,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           } as const)
         : null,
       resolvedActiveMode === "preview" &&
-      (isBrowserFile || isImageFile || isVideoFile || isAudioFile || isEpubFile)
+      (isBrowserFile || isImageFile || isVideoFile || isAudioFile || isEpubFile || modelFormat)
         ? ({
             id: "refresh",
             title: gt({ context: "verb, reloads the file" })`Refresh`,
@@ -1148,7 +1208,17 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     );
   }
 
-  const headerSubtitle = fileHeaderSubtitle(projectName, relativePath);
+  const environmentLabel = fileEnvironment.presentation?.entry.target.label ?? null;
+  // A model's header names its environment too: `project · environment · folder`.
+  const headerSubtitle =
+    (modelFormat !== null || isBlendFile) && environmentLabel && !isAbsolutePath(relativePath)
+      ? fileHeaderSubtitle(`${projectName} · ${environmentLabel}`, relativePath)
+      : fileHeaderSubtitle(projectName, relativePath);
+  const downloadModel =
+    modelFormat !== null
+      ? mediaActions.actions.find((action) => action.id === "save")?.run
+      : undefined;
+  const modelView = parseModelViewHash(firstRouteParam(params.view) ?? "");
 
   return withInspector(
     <View className="flex-1 bg-sheet">
@@ -1159,32 +1229,91 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         fileInspectorSupported={fileInspector.supported}
         onBack={handleBack}
         onReturnToThread={handleReturnToThread}
+        onDownload={downloadModel}
         actions={fileMenuActions}
       />
       <ScreenContent>
-        <FileContent
-          key={previewKey}
-          activeMode={resolvedActiveMode}
-          cwd={cwd}
-          environmentId={environmentId}
-          previewUri={previewUri}
-          previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
-          onRetryPreview={handleRetryPreview}
-          videoSource={videoSource}
-          mediaSource={mediaSource}
-          resolveVideoUri={assetPreview.refresh}
-          fileContents={fileContents}
-          fileError={decodedTextPending ? null : fileQuery.error}
-          initialLine={targetLine}
-          relativePath={relativePath}
-          threadId={threadId}
-          truncated={fileTruncated}
-          selectable={selectingText}
-          onRefresh={() => {
-            setFileRefreshCount((count) => count + 1);
-            return fileQuery.refresh();
-          }}
-        />
+        {isBlendFile ? (
+          <BlenderFilePreview
+            environmentId={environmentId}
+            threadId={threadId}
+            path={relativePath}
+            name={basename(relativePath)}
+            draftKey={
+              !canOperateThread
+                ? null
+                : threadId !== null
+                  ? scopedThreadKey(environmentId, threadId)
+                  : routeDraftKey
+            }
+            initialView={modelView}
+            onOpenThread={handleReturnToThread}
+            onOpenLabs={() => navigation.navigate("SettingsLabs")}
+          />
+        ) : modelFormat !== null ? (
+          assetPreview._tag === "Failure" ? (
+            <WorkspaceFilePreviewError
+              environmentId={environmentId}
+              reason={assetPreview.reason}
+              onRetry={handleRetryPreview}
+            />
+          ) : (
+            <ModelFilePreview
+              name={basename(relativePath)}
+              format={modelFormat}
+              uri={previewUri}
+              environmentId={environmentId}
+              attachmentKey={relativePath}
+              // Companions resolve beside a model inside the workspace, never beside an outside path.
+              workspace={
+                isAbsolutePath(relativePath)
+                  ? null
+                  : {
+                      path: relativePath,
+                      resource: (path) =>
+                        threadId !== null
+                          ? { _tag: "workspace-file", threadId, path, companion: true }
+                          : { _tag: "draft-workspace-file", cwd, path, companion: true },
+                    }
+              }
+              draftKey={
+                !canOperateThread
+                  ? null
+                  : threadId !== null
+                    ? scopedThreadKey(environmentId, threadId)
+                    : routeDraftKey
+              }
+              initialView={modelView}
+              changeCheck={modelCheck}
+              onRetry={handleRetryPreview}
+              onOpenThread={handleReturnToThread}
+            />
+          )
+        ) : (
+          <FileContent
+            key={previewKey}
+            activeMode={resolvedActiveMode}
+            cwd={cwd}
+            environmentId={environmentId}
+            previewUri={previewUri}
+            previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
+            onRetryPreview={handleRetryPreview}
+            videoSource={videoSource}
+            mediaSource={mediaSource}
+            resolveVideoUri={assetPreview.refresh}
+            fileContents={fileContents}
+            fileError={decodedTextPending ? null : fileQuery.error}
+            initialLine={targetLine}
+            relativePath={relativePath}
+            threadId={threadId}
+            truncated={fileTruncated}
+            selectable={selectingText}
+            onRefresh={() => {
+              setFileRefreshCount((count) => count + 1);
+              return fileQuery.refresh();
+            }}
+          />
+        )}
       </ScreenContent>
       <FilePreviewModal
         source={fullScreenPreview}

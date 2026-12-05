@@ -10,6 +10,7 @@ import {
   isWorkspaceImagePreviewPath,
   isWorkspacePreviewEntryPath,
   mediaKindFromPath,
+  modelPreviewKind,
   officePreviewKind,
 } from "./filePreview.ts";
 
@@ -60,6 +61,26 @@ describe("workspace file previews", () => {
     expect(filePreviewKind({ name: `sample.${extension}`, mimeType: "application/zip" })).toBe(
       "archive",
     );
+  });
+  it.each([
+    ["glb", "model/gltf-binary"],
+    ["gltf", "model/gltf+json"],
+    ["obj", "model/obj"],
+    ["stl", "model/stl"],
+    ["3mf", "model/3mf"],
+  ])("previews %s models through signed host assets", (extension, mimeType) => {
+    const name = `parts#v2/bracket.${extension.toUpperCase()}`;
+    expect(modelPreviewKind({ name })).toBe(extension);
+    for (const genericMime of ["", "application/octet-stream", "text/plain"]) {
+      expect(filePreviewKind({ name, mimeType: genericMime })).toBe("model");
+    }
+    expect(filePreviewKind({ name: "download", mimeType })).toBe("model");
+    expect(modelPreviewKind({ name: "download", mimeType })).toBe(extension);
+    // Clients without a 3D viewer keep their previous fallback.
+    expect(filePreviewKind({ name }, { richDocuments: false })).not.toBe("model");
+    expect(isWorkspacePreviewEntryPath(name)).toBe(true);
+    expect(isWorkspacePreviewEntryPath(`${name}?download=1`)).toBe(false);
+    expect(hostPreviewMimeTypeFromExtension(`.${extension}`)).toBe(mimeType);
   });
   it.each([
     [
@@ -131,6 +152,16 @@ describe("attachment preview classification", () => {
     ["recording.mp3", "", "audio"],
     ["archive.zip", "application/zip", "archive"],
     ["misleading.json", "application/pdf", "pdf"],
+    ["part.3mf", "application/zip", "model"],
+    // The package's unpacked model part is XML, not a package.
+    ["3dmodel.model", "application/vnd.ms-package.3dmanufacturing-3dmodel+xml", "text"],
+    ["part.3MF", "application/x-zip-compressed", "model"],
+    ["part.stl", "text/plain; charset=us-ascii", "model"],
+    ["scene.gltf", "application/json", "model"],
+    ["mesh.obj", "application/x-tgif", "model"],
+    ["download", "application/vnd.ms-pki.stl", "model"],
+    ["download", "model/x.stl-ascii", "model"],
+    ["download", " Application/Vnd.Ms-3mfdocument ; charset=binary", "model"],
   ])("classifies %s (%s) as %s", (name, mimeType, expected) => {
     expect(filePreviewKind({ name, mimeType })).toBe(expected);
   });

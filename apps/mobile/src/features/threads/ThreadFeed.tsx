@@ -20,6 +20,12 @@ import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitation
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  formatModelViewHash,
+  modelViewFromHref,
+} from "@t3tools/client-runtime/model-preview/annotations";
+import { modelAnnotationRecord, modelCaptureNames } from "../files/modelNotes";
+import { SentModelNotes } from "../files/SentModelNotes";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
@@ -82,6 +88,7 @@ import {
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   type OrchestrationMessageContext,
+  type PreviewAnnotationContextRecord,
   ThreadId,
   type ChatAttachment,
   type ChatFileAttachment,
@@ -668,6 +675,8 @@ function MessageImage(props: {
   readonly onPress: () => void;
   readonly onLoad?: (size: { readonly width: number; readonly height: number }) => void;
   readonly onError?: () => void;
+  /** A 3D capture shows whole on its transparent backdrop. */
+  readonly fit?: "contain";
 }) {
   const imageStyle = useResolveClassNames(props.className);
   const [loadedSize, setSize] = useState<{ width: number; height: number } | null>(null);
@@ -675,7 +684,7 @@ function MessageImage(props: {
   const size =
     loadedSize ??
     (props.handoff ? { width: props.handoff.aspectRatio * 4096, height: 4096 } : null);
-  const contentFit = props.maxWidth === undefined ? "cover" : "contain";
+  const contentFit = props.fit ?? (props.maxWidth === undefined ? "cover" : "contain");
   const displaySize =
     props.maxWidth !== undefined && size !== null
       ? resolveMarkdownImageDisplaySize({
@@ -727,6 +736,7 @@ function MessageAttachmentImage(props: {
   readonly className: string;
   readonly maxWidth?: number;
   readonly height?: number;
+  readonly fit?: "contain";
   readonly handoff?: SentImageHandoff;
   readonly onImageLoad?: (image: SentImageHandoff) => void;
   readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -772,6 +782,7 @@ function MessageAttachmentImage(props: {
         className={props.className}
         maxWidth={props.maxWidth}
         height={props.height}
+        {...(props.fit ? { fit: props.fit } : {})}
         accessibilityLabel={gt`Open ${{ name: props.name }}`}
         {...handoffProps(handoff)}
         onPress={() => props.onPressPreview(withGallery({ ...previewSource, sourceIdentifier }))}
@@ -1024,27 +1035,36 @@ function UserMessageMedia(props: {
   readonly pendingAttachments: QueuedThreadMessage["attachments"];
   readonly environmentId: EnvironmentId;
   readonly maxWidth: number;
+  /** File names of the message's 3D captures, shown as transparent capture cards. */
+  readonly captureNames: ReadonlySet<string>;
   readonly onPressPreview: (source: FilePreviewSource) => void;
   readonly onPlaybackStart: () => void;
 }) {
   const attachments = [...props.pendingAttachments, ...props.attachments];
-  const collage = attachments.length > 1 && attachments.every(isImageAttachment);
-  const imageProps = (index: number) => ({
-    className: "w-full bg-user-bubble-foreground/15",
-    maxWidth: collage ? undefined : props.maxWidth,
-    height: !collage
-      ? undefined
-      : attachments.length === 2 || (attachments.length === 3 && index === 0)
-        ? 192
-        : attachments.length === 3
-          ? (192 - StyleSheet.hairlineWidth) / 2
-          : 96,
-  });
+  const isCapture = (attachment: { readonly name: string } | undefined) =>
+    attachment !== undefined && props.captureNames.has(attachment.name);
+  const collage =
+    attachments.length > 1 && attachments.every(isImageAttachment) && !attachments.some(isCapture);
+  const imageProps = (index: number) =>
+    isCapture(attachments[index])
+      ? ({ className: "w-[250px] bg-transparent", height: 170, fit: "contain" } as const)
+      : {
+          className: "w-full bg-user-bubble-foreground/15",
+          maxWidth: collage ? undefined : props.maxWidth,
+          height: !collage
+            ? undefined
+            : attachments.length === 2 || (attachments.length === 3 && index === 0)
+              ? 192
+              : attachments.length === 3
+                ? (192 - StyleSheet.hairlineWidth) / 2
+                : 96,
+        };
   const media = [
     ...props.pendingAttachments.map((attachment, index) => {
       const image = isImageAttachment(attachment);
       return {
         image,
+        capture: isCapture(attachment),
         content:
           image && attachment.uploadedAttachmentId ? (
             <MessageAttachmentImage
@@ -1083,6 +1103,7 @@ function UserMessageMedia(props: {
     }),
     ...props.attachments.map((attachment, index) => ({
       image: isImageAttachment(attachment),
+      capture: isCapture(attachment),
       content: isImageAttachment(attachment) ? (
         <MessageAttachmentImage
           environmentId={props.environmentId}
@@ -1141,13 +1162,16 @@ function UserMessageMedia(props: {
         <View
           // oxlint-disable-next-line react/no-array-index-key -- delivery re-ids attachments; a new key would remount the media
           key={index}
-          className="overflow-hidden rounded-[20px]"
+          className={cn("overflow-hidden", item.capture ? "rounded-2xl" : "rounded-[20px]")}
           style={{ width: item.image ? undefined : 320, maxWidth: "100%" }}
         >
           {item.content}
           <View
             pointerEvents="none"
-            className="absolute inset-0 rounded-[20px] border border-border"
+            className={cn(
+              "absolute inset-0 border border-border",
+              item.capture ? "rounded-2xl" : "rounded-[20px]",
+            )}
           />
         </View>
       ))}
@@ -1160,6 +1184,7 @@ function PendingMessageImage(props: {
   readonly className: string;
   readonly maxWidth?: number;
   readonly height?: number;
+  readonly fit?: "contain";
   readonly handoff?: SentImageHandoff;
   readonly onImageLoad?: (image: SentImageHandoff) => void;
   readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -1179,6 +1204,7 @@ function PendingMessageImage(props: {
       className={props.className}
       maxWidth={props.maxWidth}
       height={props.height}
+      {...(props.fit ? { fit: props.fit } : {})}
       accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
       {...handoffProps(handoff)}
       onLoad={(size) => {
@@ -2562,6 +2588,7 @@ function renderFeedEntry(
                 pendingAttachments={pendingMedia}
                 environmentId={props.environmentId}
                 maxWidth={props.userBubbleMaxWidth}
+                captureNames={modelCaptureNames(message.context)}
                 onPressPreview={props.onPressPreview}
                 onPlaybackStart={props.onPlaybackStart}
               />
@@ -2950,7 +2977,16 @@ function UserMessageContent(props: UserMessageContentProps) {
       ? reviewCommentChipLabel(label, record.rangeLabel, messages)
       : label;
   };
+  // A 3D capture shows above the bubble, and its notes as numbered lines at the bubble's end.
+  const modelNotes: PreviewAnnotationContextRecord[] = [];
   const text = replaceComposerContextReferences(liveText, (ref) => {
+    const model = modelAnnotationRecord(
+      props.context?.records.find((record) => record.contextId === ref.contextId),
+    );
+    if (model) {
+      modelNotes.push(model);
+      return "";
+    }
     const available = props.context?.records.some((record) => record.contextId === ref.contextId);
     const label = available
       ? displayLabel(ref.label, ref.contextId)
@@ -3048,6 +3084,13 @@ function UserMessageContent(props: UserMessageContentProps) {
             ),
         }}
       />
+      {modelNotes.map((record) => (
+        <SentModelNotes
+          key={record.contextId}
+          record={record}
+          onOpenView={(href) => props.linkHandlers.onLinkPress?.(href)}
+        />
+      ))}
       {selected ? (
         <ComposerContextSheet
           label={selected.label}
@@ -3701,11 +3744,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       void findFileLinkTarget(presentation.path, path, request.signal, reply).then((target) => {
         if (request.signal.aborted) return;
         void Haptics.selectionAsync();
+        // A 3D model link can carry the camera it was written from.
+        const model = modelViewFromHref(href);
         navigation.navigate("ThreadFile", {
           environmentId: String(props.environmentId),
           threadId: String(props.threadId),
           path: fileRoutePathSegments(target),
           ...(presentation.line ? { line: String(presentation.line) } : {}),
+          ...(model ? { view: formatModelViewHash(model.view) } : {}),
         });
       });
       return;

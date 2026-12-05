@@ -12,7 +12,12 @@ import type {
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { videoMimeType } from "@t3tools/shared/video";
-import { MessageCircleIcon, MousePointerClickIcon } from "lucide-react";
+import {
+  modelAnnotationTarget,
+  parseModelNotes,
+  type ModelAnnotationTarget,
+} from "@t3tools/client-runtime/model-preview/annotations";
+import { BoxIcon, MessageCircleIcon, MousePointerClickIcon, XIcon } from "lucide-react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -64,6 +69,7 @@ import {
   UnresolvedChip,
 } from "./contextChipParts";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { requestModelView } from "./files/modelNotes";
 
 export interface ComposerImageContextAttachment extends Omit<ComposerImageAttachment, "file"> {
   readonly file: File | null;
@@ -452,12 +458,104 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
   );
 }
 
+/**
+ * A 3D view in the draft: its capture, file name and live pin count. Opens the saved camera for
+ * a workspace model; the x takes the capture and its notes out of the draft.
+ */
+function ModelViewContextCard(props: {
+  annotation: PreviewAnnotationPayload;
+  model: ModelAnnotationTarget;
+  screenshot: ComposerImageAttachment | undefined;
+}) {
+  const gt = useGT();
+  const actions = use(ComposerContextActionsContext);
+  const { model } = props;
+  const pins = (parseModelNotes(props.annotation.comment) ?? []).filter(
+    (note) => !note.stale,
+  ).length;
+  const thumbnail = props.screenshot?.previewUrl || props.annotation.screenshot?.dataUrl;
+  const { path, view } = model;
+  const openView =
+    path !== null && view !== null
+      ? () => {
+          requestModelView(actions.environmentId, path, view);
+          actions.openMention(path);
+        }
+      : null;
+  const contents = (
+    <>
+      <span className="flex h-9 w-13 shrink-0 items-center justify-center overflow-hidden rounded-md border">
+        {thumbnail ? (
+          <img src={thumbnail} alt="" className="size-full object-contain" />
+        ) : (
+          <BoxIcon className="size-4 text-muted-foreground" />
+        )}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col text-xs leading-4">
+        <span className="truncate font-medium text-foreground">{model.name}</span>
+        <span className="truncate text-muted-foreground">
+          {pins === 0
+            ? gt({ context: "a captured 3D model view with no notes" })`View`
+            : gt`View · ${plural(
+                { count: pins },
+                {
+                  one: part`${{ count: pins }} pin`,
+                  other: part`${{ count: pins }} pins`,
+                },
+              )}`}
+        </span>
+      </span>
+    </>
+  );
+  const openLabel = gt`Open view of ${{ name: model.name }}`;
+  return (
+    // The card's corner is the thumbnail's plus the 4 px around it.
+    <span className="inline-flex h-11 w-50 max-w-full items-center gap-2 rounded-(--model-card-corner) border bg-accent py-1 ps-1 pe-2 align-middle [--model-card-corner:calc(var(--radius-md)+--spacing(1))]">
+      {openView ? (
+        <SharedTooltipTrigger
+          label={gt`Open view`}
+          render={
+            <button
+              type="button"
+              aria-label={openLabel}
+              onClick={openView}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            >
+              {contents}
+            </button>
+          }
+        />
+      ) : (
+        <span className="flex min-w-0 flex-1 items-center gap-2">{contents}</span>
+      )}
+      <button
+        type="button"
+        aria-label={gt`Remove ${{ name: model.name }}`}
+        onClick={() => actions.removePreviewAnnotation(props.annotation.id)}
+        className="shrink-0 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <XIcon className="size-3.5" />
+      </button>
+    </span>
+  );
+}
+
 function PreviewAnnotationContextChip(props: {
   annotation: PreviewAnnotationPayload;
   screenshot: ComposerImageAttachment | undefined;
   detailsMode: ContextPresentationCapability["details"];
 }) {
   const m = useMessages();
+  const model = modelAnnotationTarget(props.annotation.pageUrl);
+  if (model) {
+    return (
+      <ModelViewContextCard
+        annotation={props.annotation}
+        model={model}
+        screenshot={props.screenshot}
+      />
+    );
+  }
   return (
     <ContextChip
       icon={<MousePointerClickIcon />}

@@ -21,6 +21,8 @@ export function DraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
   readonly project: EnvironmentProject;
   readonly cwd: string | null;
+  /** The new thread's composer draft, which a model opened from Files writes notes to. */
+  readonly draftKey: string | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -43,6 +45,7 @@ export function DraftThreadHeader(props: {
       environmentId,
       cwd: props.cwd,
       projectName: props.project.title,
+      ...(props.draftKey ? { draftKey: props.draftKey } : {}),
     });
   };
   const requiresThread = () =>

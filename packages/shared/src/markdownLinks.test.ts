@@ -3,6 +3,7 @@ import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
+  markdownFileLinkDestination,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
@@ -58,6 +59,19 @@ describe("parseMarkdownFileLink", () => {
       expect(parseMarkdownFileLink(destination ?? "")?.path).toBe(path);
     },
   );
+
+  it.each([
+    "report.pdf#page=2.glb",
+    "page.html?x=1.stl",
+    "out/bracket#2.ts",
+    "docs/My File (draft).obj",
+    "R&D/a,b;c.3mf",
+    "https:/odd.glb",
+  ])("keeps a link to %s literal when a fragment follows", (path) => {
+    const parsed = parseMarkdownFileLink(`${markdownFileLinkDestination(path)}#view=1,2,3,0,0,0`);
+    expect(parsed?.path.replace(/^\.\//, "")).toBe(path);
+    expect(parsed?.line).toBeUndefined();
+  });
 
   // regression: #41223 names the parser rejects bare; the composer adds `./` to them
   it.each(["C#/Program.cs"])("resolves the composer's link to %s", (path) => {

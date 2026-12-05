@@ -15,6 +15,10 @@ const toggleVariants = cva(
         compact:
           "h-7 min-w-7 rounded-md px-[calc(--spacing(1)-1px)] text-xs before:rounded-[calc(var(--radius-md)-1px)] [&_svg:not([class*='size-'])]:size-3.5",
         default: "h-9 min-w-9 px-[calc(--spacing(2)-1px)] sm:h-8 sm:min-w-8",
+        // An icon toggle in a floating viewer dock; see Button's `dock` size and touch target.
+        dock: "h-(--dock-control) w-[calc(var(--dock-control)+2px)] min-w-0 rounded-(--dock-radius) px-0 before:rounded-[calc(var(--dock-radius)-1px)] pointer-coarse:after:min-w-0 data-pressed:bg-input [&_svg:not([class*='size-'])]:size-3.5 sm:[&_svg:not([class*='size-'])]:size-3.5",
+        "dock-label":
+          "h-(--dock-control) min-w-0 gap-1.5 rounded-(--dock-radius) px-[calc(--spacing(2)-1px)] font-medium text-(length:--dock-text) before:rounded-[calc(var(--dock-radius)-1px)] pointer-coarse:after:min-w-0 data-pressed:bg-input [&_svg:not([class*='size-'])]:size-3.5 sm:[&_svg:not([class*='size-'])]:size-3.5",
         lg: "h-10 min-w-10 px-[calc(--spacing(2.5)-1px)] sm:h-9 sm:min-w-9",
         segmented:
           "h-6 min-w-0 rounded-md px-2.5 text-xs before:rounded-[calc(var(--radius-md)-1px)]",

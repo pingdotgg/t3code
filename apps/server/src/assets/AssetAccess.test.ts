@@ -36,6 +36,7 @@ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
+import { openMediaFile } from "./MediaFile.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -503,6 +504,197 @@ describe("AssetAccess", () => {
           // The grant covers the one file, never its neighbours.
           expect(yield* resolveAsset(token, "style.css")).toBeNull();
         }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "downloads model companions only while they resolve inside the workspace",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-model-companion-" });
+        const root = path.join(directory, "workspace");
+        const home = path.join(directory, "home");
+        yield* fs.makeDirectory(path.join(root, "models"), { recursive: true });
+        yield* fs.makeDirectory(home, { recursive: true });
+        yield* fs.writeFileString(path.join(root, "models", "part.bin"), "mesh bytes");
+        yield* fs.writeFileString(path.join(directory, "secret.mtl"), "outside");
+        yield* fs.writeFileString(path.join(home, "secret.png"), "outside");
+        yield* fs.symlink(path.join(directory, "secret.mtl"), path.join(root, "models", "a.mtl"));
+        yield* fs.writeFileString(path.join(root, "models", "b.png"), "inside");
+        yield* fs.symlink(path.join(root, "models", "b.png"), path.join(root, "models", "c.png"));
+        const repoint = (target: string) =>
+          Effect.gen(function* () {
+            yield* fs.remove(path.join(root, "models", "c.png"));
+            yield* fs.symlink(target, path.join(root, "models", "c.png"));
+          });
+
+        const tokenOf = (relativeUrl: string) => {
+          const suffix = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+          return suffix.slice(0, suffix.indexOf("/"));
+        };
+        for (const resource of [
+          {
+            _tag: "workspace-file" as const,
+            threadId: ThreadId.make("thread-1"),
+            companion: true as const,
+          },
+          { _tag: "draft-workspace-file" as const, cwd: root, companion: true as const },
+        ]) {
+          const issue = (file: string) =>
+            issueAssetUrl({ resource: { ...resource, path: file }, workspaceRoot: root }).pipe(
+              Effect.provideService(HostProcess.HomeDirectory, home),
+            );
+          const bin = yield* issue("models/part.bin");
+          expect(yield* resolveAsset(tokenOf(bin.relativeUrl), "part.bin")).toMatchObject({
+            kind: "file",
+            path: yield* fs.realPath(path.join(root, "models", "part.bin")),
+            mimeType: "application/octet-stream",
+            download: true,
+          });
+          // An open model compares this revision to notice a changed companion.
+          expect(bin.fileRevision).toBeDefined();
+          yield* fs.writeFileString(path.join(root, "models", "part.bin"), "new mesh bytes");
+          const rewritten = yield* issue("models/part.bin");
+          expect(rewritten.fileRevision).toBeDefined();
+          expect(rewritten.fileRevision).not.toBe(bin.fileRevision);
+          // No single-file fallback for a link out of the root.
+          expect(yield* issue("models/a.mtl").pipe(Effect.flip)).toMatchObject({
+            _tag: "AssetWorkspaceAssetNotFoundError",
+          });
+          expect(yield* issue("../secret.mtl").pipe(Effect.flip)).toMatchObject({
+            _tag: "AssetWorkspacePathValidationError",
+          });
+          // Companion paths are literal: no home expansion and no absolute paths, even inside.
+          expect(yield* issue("~/secret.png").pipe(Effect.flip)).toMatchObject({
+            _tag: "AssetWorkspaceAssetNotFoundError",
+          });
+          for (const absolute of [
+            path.join(home, "secret.png"),
+            path.join(root, "models", "b.png"),
+          ]) {
+            expect(yield* issue(absolute).pipe(Effect.flip)).toMatchObject({
+              _tag: "AssetWorkspacePathValidationError",
+            });
+          }
+          // A link repointed out of the root after signing is refused when served.
+          const texture = yield* issue("models/c.png");
+          yield* repoint(path.join(directory, "secret.mtl"));
+          expect(yield* resolveAsset(tokenOf(texture.relativeUrl), "c.png")).toBeNull();
+          yield* repoint(path.join(root, "models", "b.png"));
+          // The resolved file is replaced by a link out of the root after the check; the response
+          // streams the descriptor it checked instead of reopening the path.
+          const asset = yield* resolveAsset(tokenOf(texture.relativeUrl), "c.png");
+          if (asset?.kind !== "file") throw new Error("Expected a resolved companion");
+          const checked = yield* fs.realPath(path.join(root, "models", "b.png"));
+          expect(asset.path).toBe(checked);
+          yield* fs.remove(checked);
+          yield* fs.symlink(path.join(directory, "secret.mtl"), checked);
+          const response = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
+          expect(yield* Effect.promise(() => response.text())).toBe("inside");
+          yield* fs.remove(checked);
+          yield* fs.writeFileString(checked, "inside");
+        }
+
+        // A descriptor is refused when its canonical path changes before it is accepted.
+        const models = yield* fs.realPath(path.join(root, "models"));
+        const canonicalBin = path.join(models, "part.bin");
+        yield* fs.rename(models, `${models}-moved`);
+        yield* fs.symlink(`${models}-moved`, models);
+        expect(yield* openMediaFile(canonicalBin).pipe(Effect.scoped)).toBeNull();
+        yield* fs.remove(models);
+        yield* fs.rename(`${models}-moved`, models);
+
+        // A signed root replaced afterwards, by a link or by another directory, is never followed.
+        const bin = yield* issueAssetUrl({
+          resource: {
+            _tag: "draft-workspace-file",
+            cwd: root,
+            path: "models/part.bin",
+            companion: true,
+          },
+          workspaceRoot: root,
+        }).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+        const outside = path.join(directory, "outside");
+        yield* fs.makeDirectory(path.join(outside, "models"), { recursive: true });
+        yield* fs.writeFileString(path.join(outside, "models", "part.bin"), "outside");
+        yield* fs.rename(root, `${root}-original`);
+        yield* fs.symlink(outside, root);
+        expect(yield* resolveAsset(tokenOf(bin.relativeUrl), "part.bin")).toBeNull();
+        yield* fs.remove(root);
+        yield* fs.rename(outside, root);
+        expect(yield* resolveAsset(tokenOf(bin.relativeUrl), "part.bin")).toBeNull();
+        yield* fs.remove(root, { recursive: true });
+        yield* fs.rename(`${root}-original`, root);
+        expect(yield* resolveAsset(tokenOf(bin.relativeUrl), "part.bin")).toMatchObject({
+          kind: "file",
+          download: true,
+        });
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "preserves absolute draft previews through stable symlinks",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-draft-absolute-" });
+        for (const extension of ["png", "mp4", "wav"]) {
+          const target = path.join(root, `target.${extension}`);
+          const alias = path.join(root, `alias.${extension}`);
+          yield* fs.writeFileString(target, "preview bytes");
+          yield* fs.symlink(target, alias);
+          const result = yield* issueAssetUrl({
+            resource: { _tag: "draft-workspace-file", cwd: root, path: alias },
+            workspaceRoot: root,
+          });
+          const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+          const separator = suffix.indexOf("/");
+          expect(
+            yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1)),
+          ).toMatchObject({ kind: "file", path: yield* fs.realPath(target) });
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "rejects a draft media path swapped after workspace containment validation",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-draft-swap-" });
+        const root = path.join(directory, "workspace");
+        yield* fs.makeDirectory(root);
+        const filePath = path.join(root, "video.mp4");
+        const outside = path.join(directory, "outside.mp4");
+        yield* fs.writeFileString(filePath, "workspace video");
+        yield* fs.writeFileString(outside, "outside video");
+        const canonicalFile = yield* fs.realPath(filePath);
+        let swapped = false;
+        const swappingFileSystem = FileSystem.FileSystem.of({
+          ...fs,
+          stat: Effect.fn(function* (requestedPath) {
+            const info = yield* fs.stat(requestedPath);
+            if (requestedPath === canonicalFile && !swapped) {
+              swapped = true;
+              yield* fs.remove(filePath);
+              yield* fs.symlink(outside, filePath);
+            }
+            return info;
+          }),
+        });
+        const result = yield* issueAssetUrl({
+          resource: { _tag: "draft-workspace-file", cwd: root, path: "video.mp4" },
+          workspaceRoot: root,
+        }).pipe(Effect.result, Effect.provideService(FileSystem.FileSystem, swappingFileSystem));
+        expect(swapped).toBe(true);
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "AssetWorkspaceAssetNotFoundError" },
+        });
       }).pipe(Effect.provide(layerTest)),
   );
 

@@ -912,3 +912,39 @@ it.effect("requires provider management to send /logout through chat", () =>
     ]);
   }).pipe(Effect.scoped),
 );
+
+it.effect("keeps Blender runs and outputs from read-only sessions before a handler runs", () =>
+  Effect.gen(function* () {
+    const tested = [WS_METHODS.blenderOpenScene, WS_METHODS.assetsCreateUrl] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const handled: Array<string> = [];
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.blenderOpenScene, () =>
+            Effect.sync(() => handled.push("open")).pipe(Effect.andThen(Effect.never)),
+          ),
+          group.toLayerHandler(WS_METHODS.assetsCreateUrl, () =>
+            Effect.sync(() => handled.push("asset")).pipe(Effect.andThen(Effect.never)),
+          ),
+          RpcAuthorization.layer([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
+        ),
+      ),
+    );
+    const threadId = ThreadId.make("thread-blender");
+    expect(
+      yield* client[WS_METHODS.blenderOpenScene]({ threadId, path: "a.blend" }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
+    expect(
+      yield* client[WS_METHODS.assetsCreateUrl]({
+        resource: { _tag: "blender-thumbnail", threadId, path: "a.blend" },
+      }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthFilesystemReadScope });
+    expect(handled).toEqual([]);
+  }),
+);

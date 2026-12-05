@@ -3,6 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
+import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
@@ -78,5 +79,16 @@ describe("WebSocket RPC contracts", () => {
 
     expect(Exit.isSuccess(decode({ ...request, path: null }))).toBe(true);
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
+  });
+
+  it("runs Blender only for callers who may operate the thread, read files and run processes", () => {
+    for (const method of [WS_METHODS.blenderOpenScene, WS_METHODS.blenderRenderScene]) {
+      expect(clientRpcRequiredScopes(method, {})).toEqual([
+        "terminal:operate",
+        "orchestration:operate",
+        "filesystem:read",
+      ]);
+    }
+    expect(clientRpcRequiredScopes(WS_METHODS.blenderCancelJob, {})).toEqual(["terminal:operate"]);
   });
 });
