@@ -9481,9 +9481,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const PENDING_ITEMS_INDEX = sql.literal(
       "INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx",
     );
+    const encodeRecentHiddenTags = Schema.encodeEffect(
+      Schema.fromJsonString(Schema.Array(Schema.String)),
+    );
     const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* (
       projectRecentHiddenTags?: ReadonlyArray<string>,
     ) {
+      const hiddenTags = projectRecentHiddenTags?.length
+        ? yield* encodeRecentHiddenTags(projectRecentHiddenTags)
+        : undefined;
       const rows = yield* sql<{
         readonly thread_id: string;
         readonly project_id: string;
@@ -9563,11 +9569,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ${projectRecentHiddenTags === undefined ? sql`0` : sql`${indexedField("$.delegatedFrom", "json_type")} = 'object'`}
             AS has_delegated_parent,
           ${
-            projectRecentHiddenTags?.length
-              ? sql`EXISTS (
+            hiddenTags !== undefined
+              ? sql`CASE WHEN ${indexedField("$.tags", "json_type")} = 'array' THEN EXISTS (
               SELECT 1 FROM json_each(t.payload_json, '$.tags') tag
-              WHERE tag.value IN (SELECT value FROM json_each(${JSON.stringify(projectRecentHiddenTags)}))
-            )`
+              WHERE tag.value IN (SELECT value FROM json_each(${hiddenTags}))
+            ) ELSE 0 END`
               : sql`0`
           } AS hidden_from_project_recents
         FROM orchestration_v2_projection_threads t
