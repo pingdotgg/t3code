@@ -18223,6 +18223,7 @@
   "99799e968e7056d2": "Checkout path is required",
   "cab08d42617e77cc": "Enter the path of the checkout to run in.",
   "e9cb2528597b7ea5": "Could not save scheduled task",
+  "f07af0b3725debbe": "Could not delete scheduled task",
   "9c285087ff3b7120": "Edit task",
   "0bb229440fb631b5": "New task",
   "54a91ff60df73f67": "Runs on",
