@@ -66,4 +66,10 @@ Done.`),
       values: [1, 2],
     });
   });
+
+  it("strips a leading UTF-8 BOM and keeps one inside a string", () => {
+    expect(decodeLenientJson('\uFEFF// comment\n{"value":"\uFEFFkeep",}')).toEqual({
+      value: "\uFEFFkeep",
+    });
+  });
 });

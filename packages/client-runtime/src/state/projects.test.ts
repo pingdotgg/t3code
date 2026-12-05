@@ -61,6 +61,13 @@ describe("resolveProjectPathForDispatch", () => {
     expect(resolveProjectPathForDispatch("~/../shared", null, "Linux")).toBe("~/../shared");
   });
 
+  it("names a Windows share-root project after its share", () => {
+    expect(inferProjectTitleFromPath("\\\\server\\share")).toBe("share");
+    expect(inferProjectTitleFromPath("\\\\server\\share\\")).toBe("share");
+    expect(inferProjectTitleFromPath("\\\\server/share")).toBe("share");
+    expect(inferProjectTitleFromPath("C:\\")).toBe("C:\\");
+  });
+
   it("resolves double-slash paths from the POSIX root on POSIX and from the share on Windows", () => {
     expect(resolveProjectPathForDispatch("//tmp/scout-first/../scout-target", null, "linux")).toBe(
       "/tmp/scout-target",
