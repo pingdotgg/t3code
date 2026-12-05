@@ -11992,6 +11992,13 @@
     },
     " n’a pas pu actualiser les limites. Affichage des dernières valeurs connues."
   ],
+  "95f25160d80b7967": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n’a pas pu actualiser les limites."
+  ],
   "1f8486f9b5a75976": "Impossible d'enregistrer l'accès à l'utilisation",
   "411d9136c9e0dae3": "Afficher l’utilisation des agents ?",
   "b8621dc367f22530": "T3 Code lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",

@@ -12972,6 +12972,13 @@
     },
     " nie udało się odświeżyć limitów. Wyświetlam ostatnie znane wartości."
   ],
+  "95f25160d80b7967": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie udało się odświeżyć limitów."
+  ],
   "1f8486f9b5a75976": "Nie udało się zapisać dostępu do użycia",
   "411d9136c9e0dae3": "Pokazać użycie agentów?",
   "b8621dc367f22530": "T3 Code odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",

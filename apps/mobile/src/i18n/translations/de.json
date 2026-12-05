@@ -11985,6 +11985,13 @@
     },
     " konnte die Limits nicht aktualisieren. Die zuletzt bekannten Werte werden angezeigt."
   ],
+  "95f25160d80b7967": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " konnte die Limits nicht aktualisieren."
+  ],
   "1f8486f9b5a75976": "Nutzungszugriff konnte nicht gespeichert werden",
   "411d9136c9e0dae3": "Agenten-Nutzung anzeigen?",
   "b8621dc367f22530": "T3 Code liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",

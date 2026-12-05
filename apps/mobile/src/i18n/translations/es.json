@@ -11942,6 +11942,13 @@
     },
     " no pudo actualizar los límites. Se muestran los últimos valores conocidos."
   ],
+  "95f25160d80b7967": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no pudo actualizar los límites."
+  ],
   "1f8486f9b5a75976": "No se pudo guardar el acceso al uso",
   "411d9136c9e0dae3": "¿Mostrar el uso de los agentes?",
   "b8621dc367f22530": "T3 Code lee esto de cada agente en todo el sistema. Elige qué agentes permitir.",

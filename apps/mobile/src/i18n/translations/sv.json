@@ -11845,6 +11845,13 @@
     },
     " kunde inte uppdatera gränserna. Visar de senast kända värdena."
   ],
+  "95f25160d80b7967": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kunde inte uppdatera gränserna."
+  ],
   "1f8486f9b5a75976": "Kunde inte spara användningsåtkomst",
   "411d9136c9e0dae3": "Visa agenternas användning?",
   "b8621dc367f22530": "T3 Code läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",

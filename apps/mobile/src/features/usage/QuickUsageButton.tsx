@@ -62,10 +62,16 @@ function QuickUsageSheetContent({ onClose }: { readonly onClose: () => void }) {
             ))}
             {limits.failedLabels.length > 0 ? (
               <Text className="text-sm font-t3-medium text-warning-foreground">
-                <T>
-                  <Var>{limits.failedLabels.join(", ")}</Var> could not refresh limits. Showing the
-                  last known values.
-                </T>
+                {accounts.length > 0 || quotaSources.length > 0 ? (
+                  <T>
+                    <Var>{limits.failedLabels.join(", ")}</Var> could not refresh limits. Showing
+                    the last known values.
+                  </T>
+                ) : (
+                  <T>
+                    <Var>{limits.failedLabels.join(", ")}</Var> could not refresh limits.
+                  </T>
+                )}
               </Text>
             ) : null}
           </View>
