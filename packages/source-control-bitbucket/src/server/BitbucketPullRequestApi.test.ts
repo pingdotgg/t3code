@@ -254,6 +254,28 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("lets a rerun on a later status page replace the check it reran", () =>
+    Effect.gen(function* () {
+      const next = "https://api.bitbucket.org/2.0/statuses?page=2";
+      mockedRequest
+        .mockReturnValueOnce(
+          Effect.succeed(
+            response(valuePage([{ key: "build", name: "Pipeline", state: "FAILED" }], next)),
+          ),
+        )
+        .mockReturnValueOnce(
+          Effect.succeed(
+            response(valuePage([{ key: "build", name: "Pipeline", state: "SUCCESSFUL" }])),
+          ),
+        );
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+      const checks = yield* api.listChecks({ repository: "acme/web", number: 7 });
+
+      expect(checks.map((check) => [check.name, check.status])).toEqual([["Pipeline", "success"]]);
+    }),
+  );
+
   it.effect("posts a comment as a JSON document, so the body stays text", () =>
     Effect.gen(function* () {
       mockedRequest.mockReturnValue(Effect.succeed(response("{}")));
