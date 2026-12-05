@@ -8,10 +8,14 @@ import { FolderXIcon } from "lucide-react";
 import { useState } from "react";
 
 import { m } from "../../i18n/messages";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useProject, useProjects, useThreadShell } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
-import { openThreadWorkspaceDialog, threadWorkspaceDialogAtom } from "../../state/threadWorkspace";
+import {
+  closeThreadWorkspaceDialog,
+  openThreadWorkspaceDialog,
+  threadWorkspaceDialogAtom,
+  type ThreadWorkspaceDialogRequest,
+} from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import {
@@ -88,17 +92,12 @@ export function MissingWorkspaceWarning({
 export function ThreadWorkspaceDialogHost() {
   const request = useAtomValue(threadWorkspaceDialogAtom);
   return request === null ? null : (
-    <ThreadWorkspaceDialog key={request.thread.threadId + request.mode} {...request} />
+    <ThreadWorkspaceDialog key={request.thread.threadId + request.mode} request={request} />
   );
 }
 
-function ThreadWorkspaceDialog({
-  thread,
-  mode,
-}: {
-  readonly thread: ScopedThreadRef;
-  readonly mode: "project" | "scratch";
-}) {
+function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceDialogRequest }) {
+  const { thread, mode } = request;
   const gt = useGT();
   const shell = useThreadShell(thread);
   const current = useProject(shell ? scopeProjectRef(thread.environmentId, shell.projectId) : null);
@@ -114,7 +113,7 @@ function ThreadWorkspaceDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const source = shell?.worktreePath ?? current?.workspaceRoot;
-  const close = () => appAtomRegistry.set(threadWorkspaceDialogAtom, null);
+  const close = () => closeThreadWorkspaceDialog(request);
   const submit = async () => {
     const target =
       mode === "scratch" || selection === "scratch"
