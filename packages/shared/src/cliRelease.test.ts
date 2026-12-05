@@ -1,8 +1,25 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
+import {
+  CLI_RELEASE_CHECKSUMS_FILE,
+  cliArchiveFileName,
+  cliArchiveTarCommand,
+  cliReleaseAssetUrl,
+  newestCliReleaseVersion,
+  parseChecksums,
+} from "./cliRelease.ts";
 
 describe("cliRelease", () => {
+  it("downloads the Linux x64 CLI and checksums from the fork release", () => {
+    const archive = cliArchiveFileName("1.0.0", "linux-x64");
+    expect(cliReleaseAssetUrl("1.0.0", archive)).toBe(
+      "https://github.com/luinbytes/l3code/releases/download/v1.0.0/l3-1.0.0-linux-x64.tar.gz",
+    );
+    expect(cliReleaseAssetUrl("1.0.0", CLI_RELEASE_CHECKSUMS_FILE)).toBe(
+      "https://github.com/luinbytes/l3code/releases/download/v1.0.0/SHA256SUMS",
+    );
+  });
+
   it("parses sha256sum output including binary-mode markers", () => {
     const checksums = parseChecksums(
       [
