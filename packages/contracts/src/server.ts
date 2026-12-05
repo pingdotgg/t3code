@@ -784,6 +784,9 @@ export const ServerConfig = Schema.Struct({
   secretReferences: Schema.optionalKey(Schema.Boolean),
   /** A secret request card may be answered with a secret provider reference. */
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
+  mtalkBuild: Schema.optionalKey(
+    Schema.Struct({ commit: Schema.NullOr(Schema.String), builtAt: Schema.NullOr(Schema.String) }),
+  ),
   mtalkUsageDetection: Schema.optionalKey(Schema.Boolean),
   mtalkUsageHost: Schema.optionalKey(Schema.Unknown),
   mtalkUsageHostWritable: Schema.optionalKey(Schema.Boolean),

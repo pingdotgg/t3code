@@ -22591,5 +22591,10 @@
       "v": "v"
     },
     " n’a aucun compte de hub lisible."
-  ]
+  ],
+  "3511278d5dd9baa7": "en avance",
+  "0917c826a5fdee5a": "au rythme",
+  "6cd96f5df77bdddd": "en dessous du rythme",
+  "ed3d33ec5b19a162": ["+", ["percent"], "% dans ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Les barres indiquent ce qu’il reste."
 }

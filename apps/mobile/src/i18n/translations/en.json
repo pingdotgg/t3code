@@ -12691,5 +12691,7 @@
       "v": "v"
     },
     " has no readable hub accounts."
-  ]
+  ],
+  "ed3d33ec5b19a162": ["+", ["percent"], "% in ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Bars show what is left."
 }

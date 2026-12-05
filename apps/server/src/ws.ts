@@ -1,3 +1,4 @@
+import { readBundledBuildInfo } from "./mtalk/remote/MtalkUpdateService.ts";
 import { usageHostConfigUpdates } from "./mtalk/usage/hostConfigStream.ts";
 import { makeUsageDetection } from "./mtalk/usage/usageDetection.ts";
 import {
@@ -1965,6 +1966,8 @@ export const layerWsRpc = (
           ),
         );
 
+      const { commit, builtAt } = readBundledBuildInfo();
+      const mtalkBuild = { commit, builtAt };
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (options: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -2079,6 +2082,7 @@ export const layerWsRpc = (
           secretProviderSettings: true,
           secretReferences: true,
           secretRequestReferences: true,
+          mtalkBuild,
           mtalkUsageDetection: true,
           ...(yield* withProfile((profile) => profile.usageHostState).pipe(
             Effect.orElseSucceed(() => ({ mtalkUsageHost: null, mtalkUsageHostWritable: false })),
@@ -4306,7 +4310,10 @@ export const layer = Layer.unwrap(
           ),
         );
         return yield* Effect.acquireUseRelease(
-          sessions.markConnected(session.sessionId),
+          sessions.markConnected(
+            session.sessionId,
+            url.value.searchParams.get("clientAppVersion") ?? undefined,
+          ),
           () =>
             Effect.raceFirst(
               framedRpcWebSocketHttpEffect,

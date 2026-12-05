@@ -16,6 +16,8 @@ import {
 import { expect, it } from "vite-plus/test";
 import {
   collectUsageAccountRows,
+  collectUsageAccountGroups,
+  isUsageCardDriver,
   usageRowLimits,
   usageRowStatus,
   formatUsageNumber,
@@ -510,3 +512,127 @@ it("host filtering also removes non-host detailed error rows while keeping the f
   expect(rows[0]?.name).toBe("account@example.com");
   expect(rows[0]?.account?.limits.windows?.[0]?.usedPercent).toBe(80);
 });
+
+it("groups cards independently of pools, omitting totals for one reading or only off/error accounts", () => {
+  const snapshot = {
+    ...source,
+    accounts: [],
+    hubAccountStates: [
+      {
+        id: "off",
+        driver: "codex",
+        email: "off@example.com",
+        disabled: true,
+        unavailable: false,
+        priority: 2,
+        windows: [],
+      },
+      {
+        id: "error",
+        driver: "codex",
+        email: "error@example.com",
+        disabled: false,
+        unavailable: true,
+        status: "error",
+        priority: 1,
+        windows: [],
+      },
+    ],
+  } satisfies UsageLimitSourceSnapshot;
+  const groups = collectUsageAccountGroups(presentations(snapshot), 0);
+  expect(groups).toHaveLength(1);
+  expect(groups[0]?.driver).toBe("codex");
+  expect(groups[0]?.rows.map((row) => row.name)).toEqual(["off@example.com", "error@example.com"]);
+  expect(groups[0]?.totals).toEqual([]);
+  expect(collectUsageAccountGroups(presentations(source), 0)[0]?.totals).toEqual([]);
+  const multiple = presentations({
+    ...source,
+    accounts: [
+      source.accounts[0]!,
+      { ...source.accounts[0]!, id: "two", email: "two@example.com" },
+    ],
+  });
+  expect(collectUsageAccountGroups(multiple, 0)[0]?.totals).toEqual(
+    collectLimitPools(collectLimitAccounts(multiple), 0)[0]?.windows,
+  );
+  expect(
+    ["codex", "claudeAgent", "antigravity", "cursor", "grok", "http"].filter(isUsageCardDriver),
+  ).toEqual(["codex", "claudeAgent", "antigravity"]);
+});
+
+it.each(["codex", "claudeAgent"] as const)(
+  "suppresses off-account windows and reuses %s blocked session adjustments",
+  (driver) => {
+    const now = Date.parse(source.checkedAt);
+    const session = {
+      id: "session",
+      kind: "session" as const,
+      label: "Session",
+      usedPercent: 20,
+      resetsAt: "2026-12-04T14:00:00.000Z",
+      windowDurationMins: 300,
+    };
+    const week = {
+      id: driver === "codex" ? "weekly" : "seven_day",
+      kind: "weekly" as const,
+      label: "Weekly",
+      usedPercent: 100,
+      resetsAt: "2026-12-07T12:00:00.000Z",
+    };
+    const selected = presentations({
+      ...source,
+      accounts: [
+        {
+          ...source.accounts[0]!,
+          driver: ProviderDriverKind.make(driver),
+          usageLimits: { checkedAt: source.checkedAt, windows: [session, week] },
+        },
+      ],
+    });
+    const row = collectUsageAccountRows(selected)[0]!;
+    const adjusted = usageRowLimits(row, now);
+    expect(adjusted.windows[0]).toEqual(
+      collectLimitPools(collectLimitAccounts(selected), now)[0]?.windows[0]?.members[0]?.window,
+    );
+    expect(adjusted.windows[0]).toMatchObject({
+      usedPercent: 100,
+      resetsAt: week.resetsAt,
+      windowDurationMins: undefined,
+    });
+    expect(
+      usageRowLimits(
+        {
+          ...row,
+          state: {
+            id: "off",
+            driver: "codex",
+            disabled: true,
+            unavailable: false,
+            priority: 0,
+            windows: [],
+          },
+        },
+        now,
+      ).windows,
+    ).toEqual([]);
+    expect(row.account?.limits.windows[0]?.usedPercent).toBe(20);
+    expect(
+      usageRowLimits(
+        {
+          ...row,
+          account: undefined,
+          state: {
+            id: "error",
+            driver,
+            disabled: false,
+            unavailable: true,
+            priority: 0,
+            observedAt: source.checkedAt,
+            windows: [session, week],
+          },
+        },
+        now,
+      ).windows[0]?.usedPercent,
+    ).toBe(100);
+  },
+);

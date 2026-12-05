@@ -1,7 +1,8 @@
 import { useNowMinuteMs } from "../../lib/clock";
 import { relativeTime } from "../../lib/time";
 import {
-  collectUsageAccountRows,
+  collectUsageAccountGroups,
+  usagePoolSummary,
   usageRowLimits,
   usageRowStatus,
   formatUsageNumber,
@@ -9,11 +10,11 @@ import {
 } from "@t3tools/client-runtime/mtalk/usage/rows";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { useMessageTimeFormatter } from "../../features/threads/useMessageTimeFormatter";
-import { WindowRow } from "../../features/usage/UsageLimitsSection";
+import { ResetCredits, WindowRow } from "../../features/usage/UsageLimitsSection";
 
 const PROVIDER_NAMES = { claudeAgent: "Claude", codex: "Codex", antigravity: "Gemini" };
 function ReadingAge({ checkedAt }: { readonly checkedAt: string }) {
@@ -27,7 +28,6 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
   const gt = useGT();
   const locale = useLocale();
   const formatTime = useMessageTimeFormatter();
-  const [revealed, setRevealed] = useState(false);
   const [errorOpen, setErrorOpen] = useState(false);
   const clockNow = useNowMinuteMs();
   const rowNow = Math.max(now, clockNow);
@@ -50,23 +50,13 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
     <View
       className={
         state?.disabled
-          ? "gap-2 border-b border-border-subtle px-3 py-2 opacity-50"
-          : "gap-2 border-b border-border-subtle px-3 py-2"
+          ? "gap-3 rounded-xl bg-grouped-card p-4 opacity-50"
+          : "gap-3 rounded-xl bg-grouped-card p-4"
       }
     >
-      {email ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={revealed ? gt`Hide account email` : gt`Reveal account email`}
-          onPress={() => setRevealed(!revealed)}
-        >
-          <Text className="text-sm font-t3-medium text-foreground">
-            {revealed ? email : "••••••@••••••"}
-          </Text>
-        </Pressable>
-      ) : (
-        <Text className="text-sm font-t3-medium text-foreground">{row.name}</Text>
-      )}
+      <Text selectable className="text-sm font-t3-medium text-foreground">
+        {email ?? row.name}
+      </Text>
       <View className="flex-row flex-wrap gap-x-2">
         {row.secondaryLabel ? (
           <Text className="text-xs text-foreground-muted">{row.secondaryLabel}</Text>
@@ -86,7 +76,7 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
             status === "off" ? "text-xs text-foreground-muted" : "text-xs text-danger-foreground"
           }
         >
-          {state?.statusMessage || statusLabel}
+          {status === "off" ? statusLabel : state?.statusMessage || statusLabel}
         </Text>
       ) : null}
       <View className="gap-3">
@@ -96,6 +86,14 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
           </View>
         ))}
       </View>
+      {limits.resetCredits && row.account?.redeem && !state?.disabled ? (
+        <ResetCredits
+          environmentId={row.account.redeem.environmentId}
+          input={row.account.redeem.input}
+          credits={limits.resetCredits}
+          now={rowNow}
+        />
+      ) : null}
       <Text className="text-3xs text-foreground-muted">
         {row.sourceLabel} · <ReadingAge checkedAt={limits.checkedAt} />
       </Text>
@@ -123,21 +121,29 @@ export function UsageAccountRows({
   presentations,
   now,
 }: {
-  readonly presentations: Parameters<typeof collectUsageAccountRows>[0];
+  readonly presentations: Parameters<typeof collectUsageAccountGroups>[0];
   readonly now: number;
 }) {
-  const rows = collectUsageAccountRows(presentations);
-  return (["claudeAgent", "codex", "antigravity"] as const).map((driver) => {
-    const group = rows.filter((row) => row.driver === driver);
-    return group.length ? (
-      <View key={driver} className="gap-2">
-        <Text className="text-base font-t3-medium text-foreground">{PROVIDER_NAMES[driver]}</Text>
-        <View className="overflow-hidden rounded-xl bg-grouped-card">
-          {group.map((row) => (
-            <AccountRow key={row.key} row={row} now={now} />
+  const groups = collectUsageAccountGroups(presentations, now);
+  const m = useMessages();
+  return groups.map(({ driver, rows, totals }) => (
+    <View key={driver} className="gap-3">
+      <Text className="text-base font-t3-medium text-foreground">{PROVIDER_NAMES[driver]}</Text>
+      {totals.length ? (
+        <View className="gap-1">
+          {totals.map((window) => (
+            <Text
+              key={`${window.kind}:${window.id}`}
+              className="text-xs tabular-nums text-foreground-muted"
+            >
+              {usagePoolSummary(window, now, m)}
+            </Text>
           ))}
         </View>
-      </View>
-    ) : null;
-  });
+      ) : null}
+      {rows.map((row) => (
+        <AccountRow key={row.key} row={row} now={now} />
+      ))}
+    </View>
+  ));
 }

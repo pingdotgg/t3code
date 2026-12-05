@@ -681,3 +681,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
     }).pipe(Effect.provide(layerSessionStore())),
   );
 });
+
+it.effect("keeps the latest device version across disconnects and older-client reconnects", () =>
+  Effect.gen(function* () {
+    const sessions = yield* SessionStore.SessionStore;
+    const client = yield* sessions.issue(relaySessionInput);
+    const listed = () => sessions.listActive();
+    expect((yield* listed())[0]?.client.appVersion).toBeUndefined();
+    yield* sessions.markConnected(client.sessionId, "0.0.1 (abcdef123456)");
+    expect((yield* listed())[0]?.client.appVersion).toBe("0.0.1 (abcdef123456)");
+    yield* sessions.markConnected(client.sessionId, "0.0.2 (123456abcdef)");
+    expect((yield* listed())[0]?.client.appVersion).toBe("0.0.2 (123456abcdef)");
+    yield* sessions.markDisconnected(client.sessionId);
+    yield* sessions.markDisconnected(client.sessionId);
+    yield* sessions.markConnected(client.sessionId);
+    expect((yield* listed())[0]?.client.appVersion).toBe("0.0.2 (123456abcdef)");
+    yield* sessions.markConnected(client.sessionId, "x".repeat(65));
+    yield* sessions.markConnected(client.sessionId, " ");
+    expect((yield* listed())[0]?.client.appVersion).toBe("0.0.2 (123456abcdef)");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      layerSessionStore().pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    ),
+  ),
+);

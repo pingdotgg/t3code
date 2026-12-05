@@ -122,6 +122,10 @@ PY
 IFS=$'\t' read -r DEVICE_UDID DEVICE_NAME DEVICE_TRANSPORT <<<"$DEVICE_INFO"
 echo "==> Target iOS device: $DEVICE_NAME ($DEVICE_UDID via $DEVICE_TRANSPORT), Team: $TEAM_ID"
 
+# EXConstants regenerates app.config during every Xcode build, including incremental builds.
+export MTALK_MOBILE_COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+export MTALK_MOBILE_BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
 cd "$MOBILE_DIR"
 
 if [ "$CLEAN_PREBUILD" = "1" ] || [ ! -d "$MOBILE_DIR/ios/mTalk.xcworkspace" ]; then
@@ -179,6 +183,8 @@ if [ ! -d "$BUILT_APP" ]; then
   echo "Expected built app at $BUILT_APP" >&2
   exit 1
 fi
+
+node "$REPO_ROOT/scripts/mtalk/mobile-build-info.ts" --verify "$BUILT_APP/EXConstants.bundle/app.config"
 
 echo "==> Installing mTalk onto $DEVICE_NAME..."
 xcrun devicectl device install app --device "$DEVICE_UDID" "$BUILT_APP"

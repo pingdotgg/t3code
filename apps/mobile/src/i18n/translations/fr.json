@@ -12948,5 +12948,7 @@
       "v": "v"
     },
     " n’a aucun compte de hub lisible."
-  ]
+  ],
+  "ed3d33ec5b19a162": ["+", ["percent"], "% dans ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Les barres indiquent ce qu’il reste."
 }

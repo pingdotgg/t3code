@@ -1,17 +1,18 @@
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { ProviderDriverKind, type ServerProviderUsageWindow } from "@t3tools/contracts";
 import {
-  collectUsageAccountRows,
+  collectUsageAccountGroups,
+  usagePoolSummary,
+  usagePaceLabel,
   usageRowLimits,
   usageRowStatus,
   formatUsageNumber,
   type UsageAccountRow,
 } from "@t3tools/client-runtime/mtalk/usage/rows";
-import { paceRemainingPercent, remainingPercent } from "@t3tools/shared/usageLimits";
+import { paceOf, paceRemainingPercent, remainingPercent } from "@t3tools/shared/usageLimits";
 import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useLocale, useMessages } from "gt-react";
-import { barColor } from "../../components/usage/UsageLimits";
-import { RedactedSensitiveText } from "../../components/settings/RedactedSensitiveText";
+import { barColor, ResetCredits, usePaceMark } from "../../components/usage/UsageLimits";
 import { Button } from "../../components/ui/button";
 import { Collapsible, CollapsibleTrigger, CollapsiblePanel } from "../../components/ui/collapsible";
 import { usePrimarySettings } from "../../hooks/useSettings";
@@ -39,6 +40,8 @@ function CompactWindow({
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsIn = formatResetsIn(window, now, m);
+  const pace = paceOf(window, now);
+  const [barRef, paceMark] = usePaceMark(timeLeft);
   const label = window.label;
   const summary =
     timeLeft === null
@@ -49,18 +52,30 @@ function CompactWindow({
         ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
         : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
   return (
-    <div className="min-w-28 flex-1 space-y-1" role="img" aria-label={summary}>
+    <div className="space-y-1" role="img" aria-label={summary}>
       <div className="flex items-baseline justify-between gap-2 text-2xs">
         <span className="break-words text-muted-foreground">{window.label}</span>
         <span className="shrink-0 tabular-nums">{gt`${{ remaining }}% left`}</span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-        <div
-          className="h-full rounded-full"
-          style={{ width: `${remaining}%`, backgroundColor: color }}
-        />
+      <div ref={barRef} className="relative h-1.5">
+        <div className="h-full overflow-hidden rounded-full bg-muted" style={paceMark?.gap}>
+          <div
+            className="h-full rounded-full"
+            style={{ width: `${remaining}%`, backgroundColor: color }}
+          />
+        </div>
+        {paceMark ? (
+          <span
+            aria-hidden
+            className="absolute inset-y-0 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
+            style={paceMark.tick}
+          />
+        ) : null}
       </div>
-      <p className="text-3xs text-muted-foreground">{resetsIn}</p>
+      <div className="flex flex-wrap justify-between gap-x-3 text-3xs text-muted-foreground">
+        <span>{pace ? usagePaceLabel(pace, m) : ""}</span>
+        <span>{resetsIn}</span>
+      </div>
     </div>
   );
 }
@@ -89,25 +104,12 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
   const color = barColor(ProviderDriverKind.make(row.driver));
   return (
     <article
-      className={
-        state?.disabled
-          ? "border-b px-3 py-2 last:border-b-0 opacity-50"
-          : "border-b px-3 py-2 last:border-b-0"
-      }
+      className={state?.disabled ? "rounded-xl border p-4 opacity-50" : "rounded-xl border p-4"}
     >
-      <div className="grid items-center gap-3 md:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)_auto]">
+      <div className="space-y-3">
         <div className="min-w-0 space-y-0.5">
-          <div className="text-sm font-medium">
-            {email ? (
-              <RedactedSensitiveText
-                value={email}
-                ariaLabel={gt`Toggle account email visibility`}
-                revealTooltip={gt`Click to reveal email`}
-                hideTooltip={gt`Click to hide email`}
-              />
-            ) : (
-              row.name
-            )}
+          <div className="text-sm break-words font-medium [overflow-wrap:anywhere]">
+            {email ?? row.name}
           </div>
           <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
             {row.secondaryLabel ? <span>{row.secondaryLabel}</span> : null}
@@ -124,14 +126,14 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
                   : "text-xs break-words text-destructive"
               }
             >
-              {state?.statusMessage || statusLabel}
+              {status === "off" ? statusLabel : state?.statusMessage || statusLabel}
             </p>
           ) : null}
           <p className="text-3xs text-muted-foreground">
             {row.sourceLabel} · <ReadingAge checkedAt={limits.checkedAt} />
           </p>
         </div>
-        <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-2">
+        <div className="space-y-3">
           {limits.windows.map((window) => (
             <CompactWindow key={window.id} window={window} color={color} now={rowNow} />
           ))}
@@ -145,6 +147,16 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
           <span />
         )}
       </div>
+      {limits.resetCredits && row.account?.redeem && !state?.disabled ? (
+        <div className="mt-3">
+          <ResetCredits
+            environmentId={row.account.redeem.environmentId}
+            input={row.account.redeem.input}
+            credits={limits.resetCredits}
+            now={rowNow}
+          />
+        </div>
+      ) : null}
       {state?.cooldownUntil && Date.parse(state.cooldownUntil) > rowNow ? (
         <p className="mt-1 text-xs text-destructive">{gt`Cooling down until ${{ time: formatUpcomingTimestamp(state.cooldownUntil, timestampFormat, rowNow, undefined, m) }}`}</p>
       ) : null}
@@ -167,21 +179,26 @@ export function UsageAccountRows({
   presentations,
   now,
 }: {
-  readonly presentations: Parameters<typeof collectUsageAccountRows>[0];
+  readonly presentations: Parameters<typeof collectUsageAccountGroups>[0];
   readonly now: number;
 }) {
-  const rows = collectUsageAccountRows(presentations);
-  return (["claudeAgent", "codex", "antigravity"] as const).map((driver) => {
-    const group = rows.filter((row) => row.driver === driver);
-    return group.length ? (
-      <section key={driver} className="space-y-2">
-        <h2 className="text-sm font-medium">{PROVIDER_NAMES[driver]}</h2>
-        <div className="rounded-xl border">
-          {group.map((row) => (
-            <AccountRow key={row.key} row={row} now={now} />
+  const groups = collectUsageAccountGroups(presentations, now);
+  const m = useMessages();
+  return groups.map(({ driver, rows, totals }) => (
+    <section key={driver} className="space-y-3">
+      <h2 className="text-sm font-medium">{PROVIDER_NAMES[driver]}</h2>
+      {totals.length ? (
+        <div className="space-y-1 text-xs text-muted-foreground tabular-nums">
+          {totals.map((window) => (
+            <p key={`${window.kind}:${window.id}`}>{usagePoolSummary(window, now, m)}</p>
           ))}
         </div>
-      </section>
-    ) : null;
-  });
+      ) : null}
+      <div className="grid gap-3 lg:grid-cols-2">
+        {rows.map((row) => (
+          <AccountRow key={row.key} row={row} now={now} />
+        ))}
+      </div>
+    </section>
+  ));
 }

@@ -261,3 +261,16 @@ snapshot, the RPC registration files the fleet already edits, and the translatio
 
 **Left to staging:** a real second Mac asleep (D3) can only be shown with a stopped dev server
 locally; confirm once on the real fleet after install.
+
+## Changes made while building PR 3
+
+- No product changes from Outcome D. A provider with only off/error rows keeps its header and
+  cards without a totals block. The other providers retain their existing pooled views.
+- Phone updates pass a fresh commit and date to Expo Constants on every build and verify the
+  embedded stamp before installing, including when prebuild is skipped.
+- About receives the Mac’s build stamp in the local config snapshot. Source servers report `dev`
+  instead of borrowing the installed app’s commit; the installed OAuth client fallback is retained.
+- Device versions use the existing session column. There is no authorized-device list on mobile
+  to extend. Older clients that omit their version preserve the last known value.
+- Catalog generation also finds unrelated pre-existing fork key drift. This build keeps only the
+  messages it adds and preserves the other catalogs; the full i18n check still reports that drift.

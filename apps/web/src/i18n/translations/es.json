@@ -22480,5 +22480,10 @@
       "v": "v"
     },
     " no tiene cuentas de hub legibles."
-  ]
+  ],
+  "3511278d5dd9baa7": "por encima del ritmo",
+  "0917c826a5fdee5a": "al ritmo",
+  "6cd96f5df77bdddd": "por debajo del ritmo",
+  "ed3d33ec5b19a162": ["+", ["percent"], "% en ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Las barras muestran lo que queda."
 }

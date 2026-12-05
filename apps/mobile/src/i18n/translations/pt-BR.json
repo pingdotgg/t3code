@@ -12895,5 +12895,7 @@
       "v": "v"
     },
     " não tem contas de hub legíveis."
-  ]
+  ],
+  "ed3d33ec5b19a162": ["+", ["percent"], "% em ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "As barras mostram o que resta."
 }

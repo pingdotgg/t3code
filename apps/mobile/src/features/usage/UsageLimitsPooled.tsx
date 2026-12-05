@@ -1,3 +1,4 @@
+import { isUsageCardDriver } from "@t3tools/client-runtime/mtalk/usage/rows";
 import { selectUsageHost } from "@t3tools/shared/mtalk/usage/host";
 import { UsageHostNotice } from "../../mtalk/usage/UsageHostNotice";
 import { UsageAccountRows } from "../../mtalk/usage/AccountRows";
@@ -475,6 +476,9 @@ export function UsageLimitsSection({
   return (
     <View className="gap-6">
       <UsageHostNotice choice={hostView.choice} reason={hostView.reason} />
+      <Text className="text-xs text-foreground-muted">
+        <T>Bars show what is left.</T>
+      </Text>
       <UsageAccountRows presentations={selected} now={now} />
       {pools.length === 0 &&
       notices.length === 0 &&
@@ -512,41 +516,43 @@ export function UsageLimitsSection({
           ))}
         </View>
       ))}
-      {pools.map((pool) => {
-        const windows = displayLimitWindows(pool);
-        return (
-          <Fragment key={pool.driver}>
-            <View className="gap-3">
-              <View className="flex-row items-center gap-2 px-1">
-                <ProviderIcon provider={pool.driver} size={18} />
-                <Text className="text-base font-t3-medium text-foreground">
-                  {providerClients.get(pool.driver)?.label ?? pool.driver}
-                </Text>
+      {pools
+        .filter((pool) => !isUsageCardDriver(pool.driver))
+        .map((pool) => {
+          const windows = displayLimitWindows(pool);
+          return (
+            <Fragment key={pool.driver}>
+              <View className="gap-3">
+                <View className="flex-row items-center gap-2 px-1">
+                  <ProviderIcon provider={pool.driver} size={18} />
+                  <Text className="text-base font-t3-medium text-foreground">
+                    {providerClients.get(pool.driver)?.label ?? pool.driver}
+                  </Text>
+                </View>
+                {windows.map((window) => {
+                  const details =
+                    pool.driver === "cursor"
+                      ? cursorUsageWindowDetails(window.id, pool, m)
+                      : undefined;
+                  return (
+                    <PoolWindowCard
+                      key={`${window.kind}:${window.id}`}
+                      pool={window}
+                      color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+                      now={now}
+                      environmentIds={
+                        selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
+                      }
+                      label={details?.label}
+                      description={details?.description}
+                      wide={wide}
+                    />
+                  );
+                })}
               </View>
-              {windows.map((window) => {
-                const details =
-                  pool.driver === "cursor"
-                    ? cursorUsageWindowDetails(window.id, pool, m)
-                    : undefined;
-                return (
-                  <PoolWindowCard
-                    key={`${window.kind}:${window.id}`}
-                    pool={window}
-                    color={colors[usageProviderKind(pool.driver) ?? "codex"]}
-                    now={now}
-                    environmentIds={
-                      selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
-                    }
-                    label={details?.label}
-                    description={details?.description}
-                    wide={wide}
-                  />
-                );
-              })}
-            </View>
-          </Fragment>
-        );
-      })}
+            </Fragment>
+          );
+        })}
       {externalLinks.map((link) => (
         <View key={link.url} className="gap-3 rounded-xl border border-border-subtle p-4">
           <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>

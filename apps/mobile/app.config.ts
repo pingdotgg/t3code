@@ -1,7 +1,10 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Expo evaluates configuration before an Effect runtime exists.
+import * as NodePath from "node:path";
 import type { ExpoConfig } from "expo/config";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { mobileBuildInfo } from "../../scripts/mtalk/mobile-build-info.ts";
 import { MOBILE_IDENTITY } from "../../scripts/mtalk/mobile-identity.ts";
 
 type AppVariant = "development" | "preview" | "production";
@@ -470,6 +473,7 @@ const config: ExpoConfig = {
   ],
   extra: {
     appVariant: APP_VARIANT,
+    mtalkBuild: mobileBuildInfo(NodePath.resolve(__dirname, "../.."), repoEnv),
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
   },
   experiments: {

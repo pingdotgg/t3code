@@ -22547,5 +22547,10 @@
       "v": "v"
     },
     " hat keine lesbaren Hub-Konten."
-  ]
+  ],
+  "3511278d5dd9baa7": "über dem Tempo",
+  "0917c826a5fdee5a": "im Tempo",
+  "6cd96f5df77bdddd": "unter dem Tempo",
+  "ed3d33ec5b19a162": ["+", ["percent"], "% in ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Balken zeigen das verbleibende Kontingent."
 }

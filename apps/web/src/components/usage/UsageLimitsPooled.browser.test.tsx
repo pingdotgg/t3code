@@ -4,13 +4,22 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { page } from "vite-plus/test/browser";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
+
+const commands = vi.hoisted(() => ({ consume: vi.fn() }));
+vi.mock(import("../../state/use-atom-command"), () => ({ useAtomCommand: () => commands.consume }));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+  readEnvironmentScope: () => true,
+}));
 
 const checkedAt = "2026-10-25T16:00:00.000Z";
 
@@ -94,12 +103,88 @@ describe("UsageLimitsPooled next refill", () => {
     await using screen = await render(
       <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T17:30:00Z")} />,
     );
-    await expect.element(screen.getByText("↻ +30%", { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("↻ +30% in 30m")).toBeVisible();
+    await expect
+      .element(screen.getByText("Weekly: 60% left · +30% in 30m", { exact: true }))
+      .toBeVisible();
+    await expect.element(screen.getByText("Weekly: 60% left · +30% in 30m")).toBeVisible();
 
     await screen.rerender(
       <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T18:00:00Z")} />,
     );
-    await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
+    await expect.element(screen.getByText(/\+\d+% in/)).not.toBeInTheDocument();
   });
+});
+
+it("keeps a full email inside a narrow account card and confirms its reset without a segment popover", async () => {
+  commands.consume.mockReset();
+  commands.consume.mockResolvedValue({ _tag: "Success", value: { outcome: "reset" } });
+  const now = Date.parse("2030-01-01T12:00:00Z");
+  const email = "an.account.with.a.long.name.for.narrow.screens@example.com";
+  const provider: ServerProvider = {
+    ...managedChatGpt("personal", "Personal"),
+    auth: { status: "authenticated", email },
+    usageLimits: {
+      checkedAt: "2030-01-01T12:00:00Z",
+      windows: [
+        {
+          id: "session",
+          kind: "session",
+          label: "Session",
+          usedPercent: 20,
+          windowDurationMins: 300,
+          resetsAt: "2030-01-01T14:30:00Z",
+        },
+      ],
+      resetCredits: { availableCount: 1, nextCreditId: "test-credit" },
+    },
+  };
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      { entry: { target: { label: "Desk" } }, serverConfig: { providers: [provider] } },
+    ],
+  ]);
+  const container = document.createElement("div");
+  container.style.width = "320px";
+  await using screen = await render(<UsageLimitsPooled presentations={presentations} now={now} />, {
+    container,
+  });
+  await expect.element(screen.getByText(email, { exact: true })).toBeVisible();
+  const card = screen.container.querySelector("article")!;
+  expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+  await expect.element(screen.getByText("under pace", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Segment/ })).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Use reset", exact: true }).click();
+  await expect.element(page.getByRole("alertdialog")).toBeVisible();
+  expect(commands.consume).not.toHaveBeenCalled();
+  await page.getByRole("button", { name: "Use credit", exact: true }).click();
+  await expect.element(screen.getByText("Reset applied. Your windows have cleared.")).toBeVisible();
+  expect(commands.consume).toHaveBeenCalledWith({
+    environmentId: "desk",
+    input: { instanceId: "personal" },
+  });
+});
+
+it("retains other providers' pooled segments", async () => {
+  commands.consume.mockReset();
+  const provider: ServerProvider = {
+    ...managedChatGpt("grok", "Personal"),
+    driver: ProviderDriverKind.make("grok"),
+    usageLimits: {
+      checkedAt,
+      windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 20 }],
+    },
+  };
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      { entry: { target: { label: "Desk" } }, serverConfig: { providers: [provider] } },
+    ],
+  ]);
+  await using screen = await render(
+    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+  );
+  await expect.element(screen.getByRole("heading", { name: /grok/i })).toBeVisible();
+  await screen.getByRole("button", { name: "Personal: 80% left", exact: true }).click();
+  await expect.element(page.getByText("Signed in", { exact: true })).toBeVisible();
 });

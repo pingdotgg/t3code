@@ -15105,14 +15105,28 @@
     "+ resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3a11ba8042e776cd": [
     ["results"],
     " resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3f7cc599f76d9a2b": "Kontrollerar filåtkomst…",
   "1dba319be363366f": "Inga resultat hittades.",
@@ -22315,5 +22329,10 @@
       "v": "v"
     },
     " har inga läsbara hubbkonton."
-  ]
+  ],
+  "3511278d5dd9baa7": "före takten",
+  "0917c826a5fdee5a": "i takt",
+  "6cd96f5df77bdddd": "under takten",
+  "ed3d33ec5b19a162": ["+", ["percent"], "% om ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Staplarna visar hur mycket som är kvar."
 }

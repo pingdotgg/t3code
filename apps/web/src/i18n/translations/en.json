@@ -22180,5 +22180,10 @@
       "v": "v"
     },
     " has no readable hub accounts."
-  ]
+  ],
+  "3511278d5dd9baa7": "ahead of pace",
+  "0917c826a5fdee5a": "on pace",
+  "6cd96f5df77bdddd": "under pace",
+  "ed3d33ec5b19a162": ["+", ["percent"], "% in ", ["duration"]],
+  "5e11ff0d5ef8c6e4": "Bars show what is left."
 }

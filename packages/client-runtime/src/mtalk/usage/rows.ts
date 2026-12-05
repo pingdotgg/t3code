@@ -1,7 +1,16 @@
+import { mFallback, msg, type M } from "gt-i18n";
+import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { selectUsageHost } from "@t3tools/shared/mtalk/usage/host";
-import { ProviderDriverKind, type UsageHubAccountState } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  type UsageHubAccountState,
+  type ServerProviderUsageLimits,
+} from "@t3tools/contracts";
 import {
   collectLimitAccounts,
+  collectLimitPools,
+  type LimitPoolWindow,
+  type LimitPace,
   hubAccountReadingKey,
   hubAccountName,
   limitAccountKeyResolver,
@@ -119,16 +128,37 @@ export function collectUsageAccountRows(input: Presentations): readonly UsageAcc
     );
 }
 
-export function usageRowLimits(row: UsageAccountRow, now: number) {
-  if (row.account) return row.account.limits;
-  return {
+export function usageRowLimits(row: UsageAccountRow, now: number): ServerProviderUsageLimits {
+  if (row.state?.disabled) return { checkedAt: row.checkedAt, windows: [] };
+  const limits = row.account?.limits ?? {
     checkedAt: row.state?.observedAt ?? row.checkedAt,
-    windows:
-      row.state?.disabled || !row.state?.observedAt
-        ? []
-        : (row.state?.windows ?? []).filter(
-            (window) => !window.resetsAt || Date.parse(window.resetsAt) > now,
-          ),
+    windows: !row.state?.observedAt
+      ? []
+      : (row.state.windows ?? []).filter(
+          (window) => !window.resetsAt || Date.parse(window.resetsAt) > now,
+        ),
+  };
+  const account: LimitAccount = row.account ?? {
+    key: row.key,
+    driver: ProviderDriverKind.make(row.driver),
+    displayName: row.name,
+    email: row.state?.email,
+    plan: row.state?.plan,
+    accentColor: undefined,
+    environments: [],
+    sourceLabel: row.sourceLabel,
+    redeem: null,
+    limits,
+  };
+  const adjusted =
+    collectLimitPools([account], now)[0]?.windows.flatMap((window) => window.members) ?? [];
+  return {
+    ...limits,
+    windows: limits.windows.map(
+      (reported) =>
+        adjusted.find(({ window }) => window.id === reported.id && window.kind === reported.kind)
+          ?.window ?? reported,
+    ),
   };
 }
 
@@ -147,4 +177,41 @@ export function usageRowStatus(row: UsageAccountRow) {
   return state?.status && !["active", "ready", "ok"].includes(state.status.toLowerCase())
     ? "attention"
     : null;
+}
+
+export function isUsageCardDriver(driver: string): driver is UsageAccountRow["driver"] {
+  return driver === "claudeAgent" || driver === "codex" || driver === "antigravity";
+}
+
+export function collectUsageAccountGroups(presentations: Presentations, now: number) {
+  const rows = collectUsageAccountRows(presentations);
+  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  return (["claudeAgent", "codex", "antigravity"] as const).flatMap((driver) => {
+    const accounts = rows.filter((row) => row.driver === driver);
+    if (accounts.length === 0) return [];
+    const pool = pools.find((pool) => pool.driver === driver);
+    return [
+      { driver, rows: accounts, totals: pool && pool.accounts.length > 1 ? pool.windows : [] },
+    ];
+  });
+}
+
+export function usagePaceLabel(pace: LimitPace, resolve: M = mFallback) {
+  const labels = { ahead: msg("ahead of pace"), on: msg("on pace"), under: msg("under pace") };
+  return resolve(labels[pace]);
+}
+
+export function usagePoolSummary(window: LimitPoolWindow, now: number, resolve: M = mFallback) {
+  const parts = [
+    resolve(msg`${{ label: window.label }}: ${{ remaining: window.remainingPercent }}% left`),
+  ];
+  if (window.pace) parts.push(usagePaceLabel(window.pace, resolve));
+  const refill = window.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+  if (refill)
+    parts.push(
+      resolve(
+        msg`+${{ percent: refill.restoresPercent }}% in ${{ duration: formatDuration(refill.at - now, resolve) }}`,
+      ),
+    );
+  return parts.join(" · ");
 }
