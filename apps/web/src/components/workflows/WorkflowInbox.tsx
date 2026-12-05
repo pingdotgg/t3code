@@ -1760,7 +1760,7 @@ function InboxPreview({
                       className={cn(
                         "flex w-full flex-col items-start gap-0.5 rounded-control px-2.5 py-2 group-focus-visible/choice:ring-2 group-focus-visible/choice:ring-ring group-focus-visible/choice:ring-inset group-disabled/choice:opacity-60",
                         isArmed
-                          ? "surface-selected ring-1 ring-primary ring-inset"
+                          ? "border border-ring surface-selected"
                           : "surface-raised group-enabled/choice:group-hover/choice:surface-raised-hover",
                       )}
                     >
