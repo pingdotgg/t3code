@@ -83,8 +83,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   isExpandedToolGroup: boolean;
   displayLabel?: string | undefined;
 }) {
-  const { workspaceRoot, routeThreadKey, onToggleWorkEntry, pendingApprovals } =
-    use(TimelineRowCtx);
+  const { workspaceRoot, routeThreadKey, pendingApprovals } = use(TimelineRowCtx);
   const gt = useGT();
   const nonEmptyEntries = groupedEntries.filter((entry) => {
     const item = entry.projectedItem?.item;
@@ -118,7 +117,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
           workEntry={workEntry}
           workspaceRoot={workspaceRoot}
           displayLabel={displayLabel}
-          onToggleEntry={() => onToggleWorkEntry(anchorKey)}
+          groupAnchorKey={anchorKey}
         />
       ))}
     </section>

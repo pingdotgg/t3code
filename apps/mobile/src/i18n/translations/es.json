@@ -9548,7 +9548,6 @@
   "2d305326dda2e5da": "Del sistema",
   "49cdf81a7cacba8c": "Legal",
   "594e7e2af13a8e52": "Los teléfonos muestran las cuatro primeras secciones activadas; las barras de las tabletas Android muestran todas las activadas. Las secciones restantes aparecen arriba en Ajustes. Las secciones ocultas solo aparecen aquí. Ajustes siempre queda al final. Se guarda en este dispositivo.",
-  "da0dc475b7661db3": "La personalización de pestañas está disponible cuando hay seis secciones, incluida Ajustes.",
   "55e1dbf06069a49a": "Orden de las pestañas",
   "2d1af586539c9b77": "Oculta",
   "4679260d9418bfce": ["Pestaña ", ["position"]],
@@ -9977,13 +9976,10 @@
   "ce2136b36f87b655": "Conecta este entorno para cambiar sus ajustes.",
   "982f001ae8ae0e6c": "Añadir flujos de trabajo dinámicos a la app móvil",
   "13bd2f6aaa42b18b": "Mac del estudio",
-  "0a1c9427cbd01f9d": "Pregunta rápida sobre la barra lateral",
   "a8c4fb20a2f35c12": "Arreglar la comprobación de despliegue inestable",
   "a13bc493a12e15a3": "Vista previa",
-  "c614c08c639817dd": "Hilos de ejemplo",
   "1b3952af39e1aec8": "Disposición",
   "fd31bcfde2acb452": "Añadir espaciador",
-  "909dbf92f5234c01": "Mantén pulsado un elemento para arrastrarlo a otra línea, o a Oculto para ocultarlo. Toca el título, Rama o Entorno para cambiar cómo se muestra.",
   "3d34e58fcc4397f3": "Altura de fila",
   "51b6768e2444e508": "Ajustar a cada hilo",
   "6229a06c98d4204f": "Misma altura",
@@ -11614,12 +11610,10 @@
   "e7de49df44a55333": "Descartar",
   "4eee0e126aaba815": "Descartar notificación de reactivación",
   "3b5b5a99c61ce092": "Reactivado",
-  "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
   "2901319785f41e37": ["Descartar ", ["title"]],
   "70989c70aca57392": "Sin enviar",
   "6ca37631ec036fbf": "Abre el borrador en el cuadro de mensaje de la tarea nueva. Desliza a la izquierda para descartarlo.",
   "2e185af8a72e4ed3": "Se envía cuando el entorno se vuelve a conectar. Abre la tarea para editarla. Desliza a la izquierda para eliminarla.",
-  "9391c14f43d2300f": "Esperando sincronización",
   "9b51a3499fc09585": "Personalizado…",
   "44cce1ae2a0c6181": "Organizar hilos…",
   "08a29ac62ed7b44d": "Desfijar",
@@ -12824,5 +12818,55 @@
   "adf5b34fa8c2558e": "No se pudo guardar el vídeo",
   "803b8be95bc84f86": ["Guardado en ", ["folder"]],
   "bfea4e1c08096661": "Guardando vídeo…",
-  "aaa8d2ef5b9ce1ab": "Guardar vídeo"
+  "aaa8d2ef5b9ce1ab": "Guardar vídeo",
+  "b1b6544a2908aef6": "Incidencias",
+  "671bbeb40c37e051": "Añadir flujos de trabajo dinámicos a la app móvil",
+  "2e109cbe2e177777": "Pregunta rápida sobre la barra lateral",
+  "d55514f06c3526dd": "Renombrar las secciones de ajustes",
+  "5a71c832489d5820": "Acelerar la caché de compilación",
+  "b069ded57ef01684": "Revisar los textos de bienvenida",
+  "01f591cca48d38b4": "Actualizar el editor a la nueva API",
+  "10205cfa484b5416": "Averiguar por qué la barra lateral salta al cambiar el tamaño de la ventana en vista dividida",
+  "758c8f730c4e347f": "Los hilos archivados no pueden recibir mensajes. Desarchiva el hilo para enviar esto.",
+  "e4ae57e5f7524e2b": "Elige qué enlaces aparecen en la navegación. Ajustes siempre permanece visible. Se guarda en este dispositivo.",
+  "36c7621ada1896ee": "Elementos de navegación",
+  "d5042c871aa6729a": "Activada",
+  "21a55baa48b25330": "Estación de trabajo",
+  "a5a2854d7f3271de": "Aleatorio",
+  "5ad5aa4104cfe16f": "Varios entornos",
+  "0d53796ea75b937d": "Un entorno",
+  "68e78f511158f38e": "Mantén pulsado un elemento para arrastrarlo a otra línea, o a Oculto para ocultarlo. Toca el título, Rama o Entorno para cambiar cómo se muestra. El estado de un hilo, como Trabajando o Hecho, aparece en lugar de su hora. Si ocultas la hora, el estado queda al final de la línea superior.",
+  "3e329da54aafd2e2": "personalizar",
+  "632bb9aa6f51568a": "tarjeta",
+  "49e19ccac406b144": "máquina",
+  "9bc8966d1eed635d": "pull request",
+  "58482cb7c4347e82": "issues",
+  "951f03c1893551ea": "proveedor",
+  "b11b50911cfd025d": "agentes",
+  "517bce632fda3004": "subagentes",
+  "362e364a5e90281f": "espaciador",
+  "543dbea675886ae9": "ocultar",
+  "a7c7e020c4e22e3b": "Preparando",
+  "9d9449dceadb1b2c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " más"],
+        "other": ["Mostrar ", ["count"], " más"]
+      }
+    ]
+  ],
+  "acc03b4574ee55a1": "Pendiente",
+  "8006e6f0f5eca085": ["Abrir issue ", ["key"]],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " issue vinculada"],
+        "other": [["count"], " issues vinculadas"]
+      }
+    ]
+  ]
 }
