@@ -34,6 +34,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
+import { readOpenCodeSnapshot } from "./OpenCodeSnapshot.ts";
 
 const makeProjectShell = (workspaceRoot: string): OrchestrationProjectShell => ({
   id: ProjectId.make("project-1"),
@@ -119,6 +120,10 @@ const layerScannerTest = (input: ScannerTestInput) =>
                 { name: "PI_CODING_AGENT_SESSION_DIR", value: "", sensitive: false },
               ],
               config: {},
+            },
+            [ProviderInstanceId.make("opencode")]: {
+              driver: ProviderDriverKind.make("opencode"),
+              enabled: false,
             },
             ...input.providerInstances,
           },
@@ -923,6 +928,212 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
   });
 
   describe("recentThreads", () => {
+    it.effect(
+      "imports the scanned OpenCode snapshot and discovers WAL-only history on rescan",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const now = Date.parse("2026-11-30T12:00:00.000Z");
+          yield* TestClock.setTime(now);
+          const home = yield* makeTempDir("t3code-opencode-home-");
+          const workspace = yield* makeTempDir("t3code-opencode-workspace-");
+          const xdgHome = path.join(home, "custom data");
+          const dataDir = path.join(xdgHome, "opencode");
+          const databasePath = path.join(dataDir, "opencode.db");
+          yield* fileSystem.makeDirectory(dataDir, { recursive: true });
+          const db = yield* Effect.acquireRelease(
+            Effect.sync(() => new NodeSqlite.DatabaseSync(databasePath)),
+            (database) => Effect.sync(() => database.close()),
+          );
+          db.exec(`
+          PRAGMA journal_mode=WAL;
+          PRAGMA wal_autocheckpoint=0;
+          CREATE TABLE session_v2 (
+            id TEXT PRIMARY KEY, directory TEXT, title TEXT, model TEXT,
+            time_created INTEGER, time_updated INTEGER
+          );
+          CREATE TABLE session_message (
+            id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
+            time_created INTEGER, time_updated INTEGER, data TEXT
+          );
+          CREATE TABLE session_part (
+            message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, data TEXT
+          );
+        `);
+          db.prepare("INSERT INTO session_v2 VALUES ('session', ?, 'Session', NULL, ?, ?)").run(
+            workspace,
+            now - 1_000,
+            now - 1_000,
+          );
+          db.prepare(
+            "INSERT INTO session_message VALUES ('first', 'session', 'user', 1, ?, ?, '{}')",
+          ).run(now - 1_000, now - 1_000);
+          db.exec(`
+          INSERT INTO session_part VALUES ('first', 'session', 0, 'text', '{"text":"First"}');
+          PRAGMA wal_checkpoint(TRUNCATE);
+        `);
+          const mainBefore = NodeFS.statSync(databasePath);
+
+          yield* Effect.gen(function* () {
+            const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+            const scanned = yield* scanner.scan;
+            expect(scanned.candidates).toMatchObject([{ path: workspace, sources: ["opencode"] }]);
+            const legacyScan = yield* scanner.scanForClient({});
+            expect(legacyScan.candidates).toEqual([]);
+            const modernScan = yield* scanner.scanForClient({
+              supportedSources: ["claudeAgent", "codex", "pi", "opencode"],
+            });
+            expect(modernScan.candidates).toMatchObject([
+              { path: workspace, sources: ["opencode"] },
+            ]);
+            db.prepare(
+              "INSERT INTO session_message VALUES ('second', 'session', 'assistant', 2, ?, ?, '{}')",
+            ).run(now, now);
+            db.exec(
+              `INSERT INTO session_part VALUES ('second', 'session', 0, 'text', '{"text":"Second"}')`,
+            );
+            expect(NodeFS.statSync(databasePath)).toMatchObject({
+              size: mainBefore.size,
+              mtimeMs: mainBefore.mtimeMs,
+            });
+
+            const [first] = Array.from(
+              yield* scanner.recentThreads(workspace).pipe(Stream.runCollect),
+            );
+            expect(first).toMatchObject({
+              _tag: "Importable",
+              thread: { messages: [{ text: "First" }] },
+            });
+            if (first?._tag !== "Importable")
+              throw new Error("Expected a scanned OpenCode session.");
+            const completed = decodeImportSource(first.source);
+
+            yield* scanner.scan;
+            const [updated] = Array.from(
+              yield* scanner.recentThreads(workspace, [completed]).pipe(Stream.runCollect),
+            );
+            expect(updated).toMatchObject({
+              _tag: "Importable",
+              thread: { messages: [{ text: "First" }, { text: "Second" }] },
+            });
+            if (updated?._tag !== "Importable")
+              throw new Error("Expected updated OpenCode history.");
+            expect(updated.source.openCodeRevision).not.toBe(completed.openCodeRevision);
+            const repeated = yield* scanner
+              .recentThreads(workspace, [updated.source])
+              .pipe(Stream.runCollect);
+            expect(Array.from(repeated)).toEqual([
+              { _tag: "AlreadyImported", source: updated.source },
+            ]);
+
+            db.prepare(`
+            WITH RECURSIVE seq(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM seq WHERE n < 1000)
+            INSERT INTO session_v2
+            SELECT 'overflow-' || n, ?, 'Older session', NULL, ?, ? FROM seq
+          `).run(workspace, now - 2_000, now - 2_000);
+            expect((yield* scanner.scan).truncated).toBe(true);
+          }).pipe(
+            Effect.provide(
+              layerScannerTest({
+                claudeHomePath: home,
+                codexHomePath: home,
+                providerInstances: {
+                  [ProviderInstanceId.make("opencode")]: {
+                    driver: ProviderDriverKind.make("opencode"),
+                    enabled: true,
+                    environment: [
+                      { name: "OPENCODE_DATA_DIR", value: "", sensitive: false },
+                      { name: "XDG_DATA_HOME", value: xdgHome, sensitive: false },
+                      { name: "LOCALAPPDATA", value: home, sensitive: false },
+                    ],
+                  },
+                },
+              }),
+            ),
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.provideService(HostProcess.HomeDirectory, home),
+          );
+        }),
+    );
+
+    it.effect("recollects on recentThreads after a failed OpenCode snapshot read", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const now = Date.parse("2026-11-30T12:00:00.000Z");
+        yield* TestClock.setTime(now);
+        const home = yield* makeTempDir("t3code-opencode-retry-home-");
+        const workspace = yield* makeTempDir("t3code-opencode-retry-workspace-");
+        const dataDir = path.join(home, "opencode-data");
+        const databasePath = path.join(dataDir, "opencode.db");
+        yield* fileSystem.makeDirectory(dataDir, { recursive: true });
+        yield* fileSystem.writeFileString(databasePath, "not a sqlite database");
+
+        yield* Effect.gen(function* () {
+          const snapshotFailure = yield* Effect.flip(readOpenCodeSnapshot(databasePath));
+          expect(snapshotFailure.cause).toBeInstanceOf(Error);
+          expect((snapshotFailure.cause as Error).message).toMatch(/not a database|SQLITE_NOTADB/i);
+
+          const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+          const failedScan = yield* scanner.scan;
+          expect(failedScan.candidates).toEqual([]);
+          expect(failedScan.truncated).toBe(true);
+
+          yield* fileSystem.remove(databasePath);
+          const db = new NodeSqlite.DatabaseSync(databasePath);
+          try {
+            db.exec(`
+              CREATE TABLE session_v2 (
+                id TEXT PRIMARY KEY, directory TEXT, title TEXT, model TEXT,
+                time_created INTEGER, time_updated INTEGER
+              );
+              CREATE TABLE session_message (
+                id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
+                time_created INTEGER, time_updated INTEGER, data TEXT
+              );
+            `);
+            db.prepare(
+              "INSERT INTO session_v2 VALUES ('recovered', ?, 'Recovered', NULL, ?, ?)",
+            ).run(workspace, now - 1_000, now - 1_000);
+            db.prepare(
+              "INSERT INTO session_message VALUES ('m1', 'recovered', 'user', 1, ?, ?, ?)",
+            ).run(now - 1_000, now - 1_000, JSON.stringify({ content: "Recovered prompt" }));
+          } finally {
+            db.close();
+          }
+
+          const threads = Array.from(
+            yield* scanner.recentThreads(workspace).pipe(Stream.runCollect),
+          );
+          expect(threads).toMatchObject([
+            {
+              _tag: "Importable",
+              thread: {
+                providerSessionId: "recovered",
+                messages: [{ role: "user", text: "Recovered prompt" }],
+              },
+            },
+          ]);
+        }).pipe(
+          Effect.provide(
+            layerScannerTest({
+              claudeHomePath: home,
+              codexHomePath: home,
+              providerInstances: {
+                [ProviderInstanceId.make("opencode")]: {
+                  driver: ProviderDriverKind.make("opencode"),
+                  enabled: true,
+                  environment: [{ name: "OPENCODE_DATA_DIR", value: dataDir, sensitive: false }],
+                },
+              },
+            }),
+          ),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+        );
+      }),
+    );
+
     it.effect("imports Codex conversations stored only as zstd-compressed rollouts", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;

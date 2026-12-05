@@ -5,6 +5,7 @@ import * as NodeZlib from "node:zlib";
 import {
   AgentSessionImportSource,
   AgentSessionScanError,
+  AgentSessionSource,
   ClaudeSettings,
   CodexSettings,
   ProviderDriverKind,
@@ -13,6 +14,7 @@ import {
   trimAsciiWhitespace,
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
+  type AgentSessionScanInput,
   type AgentSessionScanResult,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
@@ -45,6 +47,8 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { piHome, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
 import * as ServerSettings from "../serverSettings.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import type { OpenCodeSession } from "./OpenCodeSessionDatabase.ts";
+import { readOpenCodeSnapshot } from "./OpenCodeSnapshot.ts";
 import { parseGitfileTarget } from "./worktreeContainer.ts";
 import {
   createTranscriptJsonReader,
@@ -247,6 +251,9 @@ export class AgentSessionScanner extends Context.Service<
   AgentSessionScanner,
   {
     readonly scan: Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
+    readonly scanForClient: (
+      input: AgentSessionScanInput,
+    ) => Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
     readonly recentThreads: (
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
@@ -254,7 +261,12 @@ export class AgentSessionScanner extends Context.Service<
   }
 >()("t3/project/AgentSessionScanner") {}
 
-type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
+// Clients predating OpenCode omit `supportedSources` and reject `"opencode"` in scan results.
+const LEGACY_AGENT_SESSION_SOURCES: ReadonlyArray<AgentSessionSource> = [
+  "claudeAgent",
+  "codex",
+  "pi",
+];
 
 interface RawCandidate {
   readonly cwd: string;
@@ -263,11 +275,7 @@ interface RawCandidate {
   readonly homePath: string;
   readonly threadCount: number;
   readonly lastActiveAtMs: number | null;
-  readonly transcripts: ReadonlyArray<{
-    readonly filePath: string;
-    readonly mtimeMs: number | null;
-    readonly projectRoots?: ReadonlyArray<string> | undefined;
-  }>;
+  readonly transcripts: ReadonlyArray<TranscriptCandidate>;
 }
 
 interface TranscriptCandidate {
@@ -277,6 +285,7 @@ interface TranscriptCandidate {
   readonly homePath: string;
   readonly identity: TranscriptIdentity;
   readonly projectRoots?: ReadonlyArray<string> | undefined;
+  readonly openCodeSession?: OpenCodeSession | undefined;
 }
 
 interface MetadataReadBudget {
@@ -974,6 +983,7 @@ export const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   // Concurrent client imports must not hold multiple selected-history budgets.
   const importReadLock = yield* Semaphore.make(1);
+  const openCodeReadLock = yield* Semaphore.make(1);
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -1403,7 +1413,7 @@ export const make = Effect.gen(function* () {
 
   const readTranscript = Effect.fn("AgentSessionScanner.readTranscript")(function* (
     filePath: string,
-    expected: ReturnType<typeof transcriptIdentity>,
+    expected: TranscriptIdentity,
     source: AgentSessionSource,
     decompressionBudget: { bytesRemaining: number },
     prefix?: { readonly endByteOffset: number; readonly historyBytes: number },
@@ -1847,6 +1857,48 @@ export const make = Effect.gen(function* () {
     return { transcripts, truncated, operationsUsed: operationBudget - operationsRemaining };
   });
 
+  const discoverOpenCodeTranscripts = Effect.fn("AgentSessionScanner.discoverOpenCodeTranscripts")(
+    function* (
+      databasePath: string,
+      providerInstanceId: ProviderInstanceId,
+      operationBudget: number,
+    ) {
+      if (operationBudget <= 0) return { transcripts: [], truncated: true, operationsUsed: 0 };
+      const stats = yield* statOption(databasePath);
+      if (Option.isNone(stats) || stats.value.type !== "File" || Option.isNone(stats.value.mtime)) {
+        return { transcripts: [], truncated: false, operationsUsed: 1 };
+      }
+      const identity = transcriptIdentity(databasePath, stats.value);
+      let readFailed = false;
+      const { sessions, truncated } = yield* readOpenCodeSnapshot(databasePath).pipe(
+        Effect.provideService(Path.Path, path),
+        openCodeReadLock.withPermits(1),
+        Effect.orElseSucceed(() => {
+          readFailed = true;
+          return { sessions: [], truncated: true };
+        }),
+      );
+      const transcripts: Array<TranscriptCandidate> = sessions.flatMap((session) => {
+        const mtimeMs = Date.parse(session.updatedAt);
+        return Number.isFinite(mtimeMs) &&
+          session.providerSessionId.trim().length > 0 &&
+          session.messages.length > 0
+          ? [
+              {
+                filePath: databasePath,
+                mtimeMs,
+                providerInstanceId,
+                homePath: databasePath,
+                identity,
+                openCodeSession: session,
+              },
+            ]
+          : [];
+      });
+      return { transcripts, truncated, operationsUsed: 1, failed: readFailed };
+    },
+  );
+
   const groupTranscriptsByCwd = Effect.fn("AgentSessionScanner.groupTranscriptsByCwd")(function* (
     source: AgentSessionSource,
     transcripts: ReadonlyArray<TranscriptCandidate>,
@@ -1872,14 +1924,16 @@ export const make = Effect.gen(function* () {
       // Codex is excluded: its first record carries the cwd and the subagent marker, and
       // rollouts imported before subagents were skipped must still be excluded by it.
       const rolloutCwd =
-        (source === "codex"
-          ? undefined
-          : importedByFile.get(`${transcript.providerInstanceId}\0${transcript.filePath}`)
-        )?.find(
-          (imported) =>
-            imported.source.provider === source &&
-            sameTranscriptIdentity(imported.source, transcript.identity),
-        )?.cwd ?? (yield* readCwd(source, transcript, budget));
+        source === "opencode"
+          ? (transcript.openCodeSession?.directory ?? null)
+          : ((source === "codex"
+              ? undefined
+              : importedByFile.get(`${transcript.providerInstanceId}\0${transcript.filePath}`)
+            )?.find(
+              (imported) =>
+                imported.source.provider === source &&
+                sameTranscriptIdentity(imported.source, transcript.identity),
+            )?.cwd ?? (yield* readCwd(source, transcript, budget)));
       if (rolloutCwd === null || rolloutCwd === false) continue;
       const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
       const key = `${transcript.providerInstanceId}\0${cwd}`;
@@ -1933,8 +1987,9 @@ export const make = Effect.gen(function* () {
     const raw: Array<RawCandidate> = [];
     let truncated = false;
     let metadataTruncated = false;
+    let openCodeReadFailed = false;
 
-    for (const source of ["claudeAgent", "codex", "pi"] as const) {
+    for (const source of ["claudeAgent", "codex", "pi", "opencode"] as const) {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
         readonly config: ProviderInstanceConfig;
@@ -1971,24 +2026,43 @@ export const make = Effect.gen(function* () {
           return typeof configured === "string" ? configured : hostEnvironment[name];
         };
 
-        let homePath: string;
-        if (source === "pi") {
+        let homePaths: ReadonlyArray<string>;
+        if (source === "opencode") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,
             hostEnvironment,
           ).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
-          homePath = resolvePiSessionsDir(
-            environment,
-            piHome(environment, homeDir, platform),
-            path,
-          );
+          const configured = environment.OPENCODE_DATA_DIR?.trim();
+          const localAppData = environment.LOCALAPPDATA?.trim();
+          const xdgDataHome = environment.XDG_DATA_HOME?.trim();
+          const defaultXdg = path.join(homeDir, ".local", "share", "opencode");
+          const xdg = xdgDataHome ? path.join(xdgDataHome, "opencode") : defaultXdg;
+          const dataDirectories = configured
+            ? [path.resolve(expandHomePath(configured, homeDir))]
+            : platform === "darwin"
+              ? [xdg, path.join(homeDir, "Library", "Application Support", "opencode")]
+              : platform === "win32"
+                ? [
+                    xdg,
+                    path.join(localAppData || path.join(homeDir, "AppData", "Local"), "opencode"),
+                    defaultXdg,
+                  ]
+                : [xdg];
+          homePaths = dataDirectories.map((directory) => path.join(directory, "opencode.db"));
+        } else if (source === "pi") {
+          const environment = yield* mergeProviderInstanceEnvironment(
+            instance.environment,
+            hostEnvironment,
+          ).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
+          homePaths = [
+            resolvePiSessionsDir(environment, piHome(environment, homeDir, platform), path),
+          ];
         } else if (source === "claudeAgent") {
           const config = decodeClaudeSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
-          homePath = resolveClaudeConfigDir(
-            config.value.homePath,
-            environmentHome("CLAUDE_CONFIG_DIR"),
-          );
+          homePaths = [
+            resolveClaudeConfigDir(config.value.homePath, environmentHome("CLAUDE_CONFIG_DIR")),
+          ];
         } else {
           const config = decodeCodexSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
@@ -2002,13 +2076,15 @@ export const make = Effect.gen(function* () {
           const layout = yield* resolveCodexHomeLayout(codexSettings).pipe(
             Effect.provideService(Path.Path, path),
           );
-          homePath = layout.sharedHomePath;
+          homePaths = [layout.sharedHomePath];
         }
 
-        const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
-        if (seenHomes.has(homeKey)) continue;
-        seenHomes.add(homeKey);
-        homes.push({ homePath, providerInstanceId: instanceId });
+        for (const homePath of homePaths) {
+          const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
+          if (seenHomes.has(homeKey)) continue;
+          seenHomes.add(homeKey);
+          homes.push({ homePath, providerInstanceId: instanceId });
+        }
       }
 
       const transcriptCandidates: Array<TranscriptCandidate> = [];
@@ -2017,12 +2093,15 @@ export const make = Effect.gen(function* () {
           ? discoverClaudeTranscripts
           : source === "codex"
             ? discoverCodexTranscripts
-            : discoverPiTranscripts;
+            : source === "pi"
+              ? discoverPiTranscripts
+              : discoverOpenCodeTranscripts;
       const shares = splitOperationBudget(MAX_DISCOVERY_OPERATIONS_PER_SOURCE, homes.length);
       const discovered: Array<{
         readonly transcripts: ReadonlyArray<TranscriptCandidate>;
         readonly truncated: boolean;
         readonly operationsUsed: number;
+        readonly failed?: boolean;
       }> = [];
       for (const [index, home] of homes.entries()) {
         const operationBudget = shares[index] ?? 0;
@@ -2038,7 +2117,12 @@ export const make = Effect.gen(function* () {
       let unused =
         MAX_DISCOVERY_OPERATIONS_PER_SOURCE -
         discovered.reduce((total, result) => total + result.operationsUsed, 0);
-      let starved = discovered.flatMap((result, index) => (result.truncated ? [index] : []));
+      // OpenCode reads one database per operation. Extra operations cannot lift its reader caps.
+      const needsMoreOperations = (result: (typeof discovered)[number]) =>
+        result.truncated && (source !== "opencode" || result.operationsUsed === 0);
+      let starved = discovered.flatMap((result, index) =>
+        needsMoreOperations(result) ? [index] : [],
+      );
       while (unused > 0 && starved.length > 0) {
         for (const [position, index] of starved.entries()) {
           if (unused <= 0) break;
@@ -2049,10 +2133,11 @@ export const make = Effect.gen(function* () {
           discovered[index] = result;
           unused -= result.operationsUsed - before;
         }
-        starved = starved.filter((index) => discovered[index]!.truncated);
+        starved = starved.filter((index) => needsMoreOperations(discovered[index]!));
       }
       for (const result of discovered) {
         truncated ||= result.truncated;
+        if (result.failed) openCodeReadFailed = true;
         transcriptCandidates.push(...result.transcripts);
       }
 
@@ -2081,14 +2166,24 @@ export const make = Effect.gen(function* () {
       metadataTruncated ||= metadataBudget.truncated;
     }
 
-    return { candidates: raw, truncated: truncated || metadataTruncated, metadataTruncated };
+    return {
+      candidates: raw,
+      truncated: truncated || metadataTruncated,
+      metadataTruncated,
+      openCodeReadFailed,
+    };
   });
 
   let cachedCandidates: Effect.Success<ReturnType<typeof collectCandidates>> | null = null;
 
-  const scan: AgentSessionScanner["Service"]["scan"] = Effect.gen(function* () {
+  const scanWithSources = Effect.fn("AgentSessionScanner.scan")(function* (
+    allowedSources: ReadonlySet<string>,
+  ) {
     cachedCandidates = yield* collectCandidates();
-    const { candidates: raw, truncated } = cachedCandidates;
+    const raw = cachedCandidates.candidates.filter((candidate) =>
+      allowedSources.has(candidate.source),
+    );
+    const { truncated } = cachedCandidates;
 
     const merged = new Map<
       string,
@@ -2184,6 +2279,13 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const scan: AgentSessionScanner["Service"]["scan"] = scanWithSources(
+    new Set<string>(AgentSessionSource.literals),
+  );
+
+  const scanForClient: AgentSessionScanner["Service"]["scanForClient"] = (input) =>
+    scanWithSources(new Set<string>(input.supportedSources ?? LEGACY_AGENT_SESSION_SOURCES));
+
   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
@@ -2198,7 +2300,11 @@ export const make = Effect.gen(function* () {
     const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
 
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
-    if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
+    if (
+      cachedCandidates === null ||
+      cachedCandidates.metadataTruncated ||
+      cachedCandidates.openCodeReadFailed
+    ) {
       cachedCandidates = yield* collectCandidates();
     }
     const { candidates } = cachedCandidates;
@@ -2259,7 +2365,7 @@ export const make = Effect.gen(function* () {
 
     const eligibleTranscripts: Array<{
       readonly candidate: RawCandidate;
-      readonly transcript: RawCandidate["transcripts"][number] & { readonly mtimeMs: number };
+      readonly transcript: TranscriptCandidate;
     }> = [];
     for (const candidate of candidates) {
       const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
@@ -2268,17 +2374,10 @@ export const make = Effect.gen(function* () {
       if (!(yield* belongsToRoot(resolved))) continue;
 
       for (const transcript of candidate.transcripts) {
-        if (
-          transcript.mtimeMs === null ||
-          transcript.mtimeMs < cutoffMs ||
-          transcript.mtimeMs > nowMs
-        ) {
+        if (transcript.mtimeMs < cutoffMs || transcript.mtimeMs > nowMs) {
           continue;
         }
-        eligibleTranscripts.push({
-          candidate,
-          transcript: { ...transcript, mtimeMs: transcript.mtimeMs },
-        });
+        eligibleTranscripts.push({ candidate, transcript });
       }
     }
 
@@ -2365,14 +2464,22 @@ export const make = Effect.gen(function* () {
           if (completed === undefined && (transcriptsRemaining === 0 || bytesRemaining === 0)) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
-          const stats = yield* statOption(transcript.filePath);
-          if (Option.isNone(stats) || stats.value.type !== "File") {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+          const openCodeSession = transcript.openCodeSession;
+          let identity = transcript.identity;
+          if (openCodeSession === undefined) {
+            const stats = yield* statOption(transcript.filePath);
+            if (Option.isNone(stats) || stats.value.type !== "File") {
+              return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            }
+            identity = transcriptIdentity(transcript.filePath, stats.value);
           }
-          const identity = transcriptIdentity(transcript.filePath, stats.value);
           const completedSource = completed?.find(
             (source) =>
-              source.provider === candidate.source && sameTranscriptIdentity(source, identity),
+              source.provider === candidate.source &&
+              (openCodeSession === undefined
+                ? sameTranscriptIdentity(source, identity)
+                : source.providerSessionId === openCodeSession.providerSessionId &&
+                  source.openCodeRevision === openCodeSession.revision),
           );
           if (completedSource !== undefined) {
             const sessionKey = `${completedSource.providerInstanceId}\0${completedSource.providerSessionId}`;
@@ -2383,22 +2490,37 @@ export const make = Effect.gen(function* () {
               source: completedSource,
             });
           }
+          const transcriptBytes =
+            openCodeSession === undefined
+              ? identity.size
+              : // @effect-diagnostics-next-line globalJsonInEffect:off - messages hold validated plain strings; the encoding is a non-throwing budget heuristic.
+                Buffer.byteLength(JSON.stringify(openCodeSession.messages));
           if (
             transcriptsRemaining === 0 ||
-            identity.size > MAX_IMPORTED_TRANSCRIPT_BYTES ||
-            identity.size > bytesRemaining ||
-            (isCompressedTranscript(transcript.filePath) &&
+            transcriptBytes > MAX_IMPORTED_TRANSCRIPT_BYTES ||
+            transcriptBytes > bytesRemaining ||
+            (openCodeSession === undefined &&
+              isCompressedTranscript(transcript.filePath) &&
               decompressionBudget.bytesRemaining === 0)
           ) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
-          bytesRemaining -= identity.size;
-          const snapshot = yield* readTranscript(
-            transcript.filePath,
-            identity,
-            candidate.source,
-            decompressionBudget,
-          );
+          bytesRemaining -= transcriptBytes;
+          const snapshot =
+            openCodeSession === undefined
+              ? yield* readTranscript(
+                  transcript.filePath,
+                  identity,
+                  candidate.source,
+                  decompressionBudget,
+                )
+              : {
+                  records: [],
+                  cwd: Option.some(openCodeSession.directory),
+                  claudeFields: emptyClaudeFields,
+                  droppedMessageCount: 0,
+                  historyBytes: transcriptBytes,
+                };
           if (snapshot === null) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
@@ -2423,24 +2545,41 @@ export const make = Effect.gen(function* () {
                   snapshot.historyBytes,
                 )
               : null;
-          const parsedThread = parseAgentSessionRecords(
-            {
-              source: candidate.source,
-              providerInstanceId: candidate.providerInstanceId,
-              fallbackSessionId: path.basename(
-                transcript.filePath,
-                isCompressedTranscript(transcript.filePath)
-                  ? COMPRESSED_TRANSCRIPT_SUFFIX
-                  : ".jsonl",
-              ),
-              lastActiveAtMs: transcript.mtimeMs,
-            },
-            inheritedRecords === null
-              ? snapshot.records
-              : [...inheritedRecords, ...snapshot.records],
-            snapshot.claudeFields,
-            snapshot.droppedMessageCount,
-          );
+          const parsedThread =
+            openCodeSession === undefined
+              ? parseAgentSessionRecords(
+                  {
+                    source: candidate.source,
+                    providerInstanceId: candidate.providerInstanceId,
+                    fallbackSessionId: path.basename(
+                      transcript.filePath,
+                      isCompressedTranscript(transcript.filePath)
+                        ? COMPRESSED_TRANSCRIPT_SUFFIX
+                        : ".jsonl",
+                    ),
+                    lastActiveAtMs: transcript.mtimeMs,
+                  },
+                  inheritedRecords === null
+                    ? snapshot.records
+                    : [...inheritedRecords, ...snapshot.records],
+                  snapshot.claudeFields,
+                  snapshot.droppedMessageCount,
+                )
+              : openCodeSession.providerSessionId.trim().length === 0
+                ? "empty"
+                : {
+                    source: candidate.source,
+                    providerInstanceId: candidate.providerInstanceId,
+                    providerSessionId: openCodeSession.providerSessionId,
+                    title: openCodeSession.title,
+                    model: openCodeSession.model,
+                    createdAt: openCodeSession.createdAt,
+                    updatedAt: openCodeSession.updatedAt,
+                    messages: openCodeSession.messages.slice(-MAX_IMPORTED_MESSAGES),
+                    omittedMessageCount:
+                      openCodeSession.omittedMessageCount +
+                      Math.max(0, openCodeSession.messages.length - MAX_IMPORTED_MESSAGES),
+                  };
           if (parsedThread === "empty") {
             // null means an unreadable history base, which may hold the conversation.
             if (candidate.source === "codex" && inheritedRecords === null) {
@@ -2465,6 +2604,9 @@ export const make = Effect.gen(function* () {
 
           const source: AgentSessionImportSource = {
             ...identity,
+            ...(openCodeSession === undefined
+              ? {}
+              : { openCodeRevision: openCodeSession.revision }),
             provider: parsedThread.source,
             providerInstanceId: parsedThread.providerInstanceId,
             providerSessionId: parsedThread.providerSessionId,
@@ -2493,7 +2635,7 @@ export const make = Effect.gen(function* () {
     completedSources = [],
   ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
 
-  return AgentSessionScanner.of({ scan, recentThreads });
+  return AgentSessionScanner.of({ scan, scanForClient, recentThreads });
 });
 
 export const layer = Layer.effect(AgentSessionScanner, make).pipe(
