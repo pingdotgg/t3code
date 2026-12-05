@@ -442,6 +442,75 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(30);
   });
 
+  it("merges Antigravity limits for the same Google email across linked environments", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const makeAntigravity = (
+      email: string,
+      usedPercent: number,
+      reportCheckedAt: string,
+      authStatus: ServerProvider["auth"]["status"] = "authenticated",
+    ) =>
+      provider({
+        driver: antigravity,
+        instanceId: ProviderInstanceId.make("antigravity"),
+        displayName: "Antigravity",
+        auth: { status: authStatus, type: "oauth-personal", label: "Google account", email },
+        usageLimits: {
+          checkedAt: reportCheckedAt,
+          windows: [
+            { ...window, id: "gemini-5h", label: "Gemini Models · 5-hour", usedPercent },
+            { ...weekly, id: "gemini-weekly", label: "Gemini Models · Weekly", usedPercent },
+          ],
+        },
+      });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          ...laptop,
+          serverConfig: { providers: [makeAntigravity("Same@Example.com", 25, checkedAt)] },
+        },
+      ],
+      [
+        EnvironmentId.make("env-b"),
+        {
+          entry: { target: { label: "Desktop" } },
+          serverConfig: {
+            providers: [
+              makeAntigravity("same@example.com", 26, "2026-09-03T11:30:00.000Z", "unknown"),
+            ],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("env-c"),
+        {
+          entry: { target: { label: "Server" } },
+          serverConfig: {
+            providers: [makeAntigravity("same@example.com", 25, "2026-09-03T11:15:00.000Z")],
+          },
+        },
+      ],
+    ]);
+    const accounts = collectLimitAccounts(input);
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]?.environments).toEqual([
+      { environmentId: "env-a", label: "Laptop" },
+      { environmentId: "env-b", label: "Desktop" },
+      { environmentId: "env-c", label: "Server" },
+    ]);
+    expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(26);
+    expect(collectLimitPools(accounts, now)[0]?.windows[0]?.members).toHaveLength(1);
+
+    input.set(EnvironmentId.make("env-c"), {
+      entry: { target: { label: "Server" } },
+      serverConfig: {
+        providers: [makeAntigravity("other@example.com", 10, "2026-09-03T11:15:00.000Z")],
+      },
+    });
+    expect(collectLimitAccounts(input)).toHaveLength(2);
+  });
+
   it("takes windows from a fresher hub read but credits and redeem from the native instance", () => {
     const native = provider({
       driver: claude,

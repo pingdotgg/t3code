@@ -2365,6 +2365,29 @@ it.layer(
         );
       });
 
+      it("adopts a Google account email discovered by a restart health check", () => {
+        const discovered = ProviderRegistry.mergeProviderSnapshot(signedIn, {
+          ...restartProbe,
+          auth: { status: "unknown", type: "oauth-personal", email: "alice@example.com" },
+        });
+        assert.deepStrictEqual(discovered.auth, {
+          status: "authenticated",
+          type: "oauth-personal",
+          label: "Google account",
+          email: "alice@example.com",
+        });
+        const switched = ProviderRegistry.mergeProviderSnapshot(discovered, {
+          ...restartProbe,
+          auth: { status: "unknown", type: "oauth-personal", email: "bob@example.com" },
+        });
+        assert.deepStrictEqual(switched.auth, {
+          status: "authenticated",
+          type: "oauth-personal",
+          label: "Google account",
+          email: "bob@example.com",
+        });
+      });
+
       it("does not invent an account after sign-out, disable, uninstall, or for other providers", () => {
         const untouched = [
           { ...restartProbe, auth: { status: "unauthenticated" } },
