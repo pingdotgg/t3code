@@ -24045,5 +24045,15 @@
         "other": [["count"], " kolejnych czeka poza tym filtrem."]
       }
     ]
-  ]
+  ],
+  "d4bf7ddc2fb5c7b2": "Nie udało się zmienić remote do pushowania.",
+  "06af82c6e5208585": ["Remote do pushowania: ", ["remote"]],
+  "2a73ad1cd9c953f2": "nie wybrano",
+  "67b53d61995d0585": "Wybierz remote",
+  "0a4603a2b21d2f44": "Wypchnij do",
+  "1aca617d7bf65114": "Remote",
+  "f41fa9486f1c30f5": "Wybierz remote",
+  "1bfda67456c96c4d": "Do którego remote wypchnąć?",
+  "938cb93ed8cc07be": "To repozytorium ma kilka remote'ów, a dla tej gałęzi nie wybrano jeszcze żadnego. Gałąź będzie śledzić ten, który wybierzesz.",
+  "e997516a93d245d7": "Push"
 }

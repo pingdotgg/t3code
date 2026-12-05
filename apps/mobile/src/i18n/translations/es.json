@@ -12823,5 +12823,10 @@
   "0ee67c40e79362f8": "Falta la carpeta de trabajo",
   "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
-  "6837963e9a802a65": "Carpeta actual"
+  "6837963e9a802a65": "Carpeta actual",
+  "a2ae39d9e5617123": "Cambiando remoto de push",
+  "ed3724ee16d8c070": "Remoto de push",
+  "c5a52704929406cd": "Sin elegir",
+  "ecfe742567c6195d": "Este repositorio tiene varios remotos y la rama aún no tiene uno elegido. Seguirá al que elijas.",
+  "65f0163041d1347c": "¿A qué remoto enviar?"
 }

@@ -22444,5 +22444,15 @@
         "other": [["count"], " outras aguardam fora deste filtro."]
       }
     ]
-  ]
+  ],
+  "d4bf7ddc2fb5c7b2": "Não foi possível alterar o remoto de push.",
+  "06af82c6e5208585": ["Remoto de push: ", ["remote"]],
+  "2a73ad1cd9c953f2": "não escolhido",
+  "67b53d61995d0585": "Escolher remoto",
+  "0a4603a2b21d2f44": "Enviar para",
+  "1aca617d7bf65114": "Remoto",
+  "f41fa9486f1c30f5": "Escolha um remoto",
+  "1bfda67456c96c4d": "Para qual remoto enviar?",
+  "938cb93ed8cc07be": "Este repositório tem vários remotos e a branch ainda não tem um escolhido. Ela rastreará o que você escolher.",
+  "e997516a93d245d7": "Enviar"
 }

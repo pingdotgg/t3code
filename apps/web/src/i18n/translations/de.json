@@ -22495,5 +22495,15 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
-  ]
+  ],
+  "d4bf7ddc2fb5c7b2": "Push-Remote konnte nicht geändert werden.",
+  "06af82c6e5208585": ["Push-Remote: ", ["remote"]],
+  "2a73ad1cd9c953f2": "nicht ausgewählt",
+  "67b53d61995d0585": "Remote auswählen",
+  "0a4603a2b21d2f44": "Push an",
+  "1aca617d7bf65114": "Remote",
+  "f41fa9486f1c30f5": "Remote auswählen",
+  "1bfda67456c96c4d": "An welches Remote pushen?",
+  "938cb93ed8cc07be": "Dieses Repository hat mehrere Remotes und für diesen Branch wurde noch keines ausgewählt. Er wird das ausgewählte Remote verfolgen.",
+  "e997516a93d245d7": "Push"
 }

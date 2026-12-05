@@ -12688,5 +12688,10 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "a2ae39d9e5617123": "Ändrar fjärrarkiv för push",
+  "ed3724ee16d8c070": "Fjärrarkiv för push",
+  "c5a52704929406cd": "Inte valt",
+  "ecfe742567c6195d": "Det här arkivet har flera fjärrarkiv och grenen har inget valt ännu. Den kommer att spåra det du väljer.",
+  "65f0163041d1347c": "Till vilket fjärrarkiv vill du pusha?"
 }

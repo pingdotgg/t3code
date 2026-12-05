@@ -12868,5 +12868,10 @@
   "0ee67c40e79362f8": "Dossier de travail introuvable",
   "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel"
+  "6837963e9a802a65": "Dossier actuel",
+  "a2ae39d9e5617123": "Modification du dépôt distant de push",
+  "ed3724ee16d8c070": "Dépôt distant de push",
+  "c5a52704929406cd": "Non choisi",
+  "ecfe742567c6195d": "Ce dépôt a plusieurs dépôts distants et la branche n’en a pas encore choisi. Elle suivra celui que vous choisissez.",
+  "65f0163041d1347c": "Vers quel dépôt distant pousser ?"
 }

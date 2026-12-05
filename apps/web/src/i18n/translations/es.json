@@ -22428,5 +22428,15 @@
         "other": [["count"], " más esperan fuera de este filtro."]
       }
     ]
-  ]
+  ],
+  "d4bf7ddc2fb5c7b2": "No se pudo cambiar el remoto de push.",
+  "06af82c6e5208585": ["Remoto de push: ", ["remote"]],
+  "2a73ad1cd9c953f2": "sin elegir",
+  "67b53d61995d0585": "Elegir remoto",
+  "0a4603a2b21d2f44": "Enviar a",
+  "1aca617d7bf65114": "Remoto",
+  "f41fa9486f1c30f5": "Elige un remoto",
+  "1bfda67456c96c4d": "¿A qué remoto enviar?",
+  "938cb93ed8cc07be": "Este repositorio tiene varios remotos y la rama aún no tiene uno elegido. Seguirá al que elijas.",
+  "e997516a93d245d7": "Enviar"
 }

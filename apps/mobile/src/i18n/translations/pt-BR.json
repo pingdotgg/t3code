@@ -12815,5 +12815,10 @@
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual"
+  "6837963e9a802a65": "Pasta atual",
+  "a2ae39d9e5617123": "Alterando remoto de push",
+  "ed3724ee16d8c070": "Remoto de push",
+  "c5a52704929406cd": "Não escolhido",
+  "ecfe742567c6195d": "Este repositório tem vários remotos e a branch ainda não tem um escolhido. Ela rastreará o que você escolher.",
+  "65f0163041d1347c": "Para qual remoto enviar?"
 }

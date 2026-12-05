@@ -22136,5 +22136,15 @@
         "other": [["count"], " more wait outside this filter."]
       }
     ]
-  ]
+  ],
+  "d4bf7ddc2fb5c7b2": "Failed to change push remote.",
+  "06af82c6e5208585": ["Push remote: ", ["remote"]],
+  "2a73ad1cd9c953f2": "not chosen",
+  "67b53d61995d0585": "Choose remote",
+  "0a4603a2b21d2f44": "Push to",
+  "1aca617d7bf65114": "Remote",
+  "f41fa9486f1c30f5": "Choose a remote",
+  "1bfda67456c96c4d": "Push to which remote?",
+  "938cb93ed8cc07be": "This repository has several remotes and the branch has none chosen yet. It will track the one you pick.",
+  "e997516a93d245d7": "Push"
 }
