@@ -34,6 +34,7 @@ import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -422,6 +423,7 @@ export const make = Effect.gen(function* () {
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const git = yield* GitManager.GitManager;
   const pullRequests = yield* PullRequestService.PullRequestService;
+  const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -733,12 +735,14 @@ export const make = Effect.gen(function* () {
             { refresh: true },
           );
           const project = projects.get(thread.projectId);
-          if (
-            current?.state === "open" &&
-            project !== undefined &&
-            pullRequestMatchesProject(current, project)
-          ) {
-            return current;
+          if (current?.state === "open" && project !== undefined) {
+            const repositoryIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
+              refresh: true,
+            });
+            if (repositoryIdentity === null) return undefined;
+            if (pullRequestMatchesProject(current, { repositoryIdentity })) {
+              return current;
+            }
           }
         }
         return terminal;
