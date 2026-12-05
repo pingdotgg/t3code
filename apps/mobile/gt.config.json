@@ -6,7 +6,8 @@
     "../../packages/client-runtime/src/**/*.{ts,tsx}",
     "../../packages/shared/src/**/*.{ts,tsx}",
     "!**/*.test.{ts,tsx}",
-    "!src/features/settings/agents/**"
+    "!src/features/settings/agents/**",
+    "!src/features/settings/keys/**"
   ],
   "files": {
     "gt": {

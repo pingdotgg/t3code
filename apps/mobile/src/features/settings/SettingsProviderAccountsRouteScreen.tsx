@@ -39,6 +39,7 @@ import { AgentRows } from "./agents/AgentRows";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import { KeysEntryRow } from "./keys/KeysEntryRow";
 
 export function SettingsProviderAccountsRouteScreen() {
   const gt = useGT();
@@ -121,6 +122,7 @@ function EnvironmentProviders({
         <ClaudeAccount key={provider.instanceId} environment={environment} provider={provider} />
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
+      <KeysEntryRow environment={environment} />
     </>
   );
 }
