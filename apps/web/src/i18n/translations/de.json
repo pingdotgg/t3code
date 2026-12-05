@@ -22048,6 +22048,16 @@
   "1678039af0cea7ea": "Art der Frage",
   "543a3951db444a35": "Alle Arten",
   "a38e1ea592180dcf": "Reihenfolge",
+  "81150ecf9d5f8718": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Diese Liste lässt ", ["count"], " ältere Frage aus."],
+        "other": ["Diese Liste lässt ", ["count"], " ältere Fragen aus."]
+      }
+    ]
+  ],
   "ac0aa5d12ede894b": "Workflow-Läufe werden geladen",
   "cbffef669b8d6c8f": "Noch nie gelaufen.",
   "3c5913885f50099a": "Kein Lauf passt zum Filter.",

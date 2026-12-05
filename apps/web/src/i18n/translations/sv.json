@@ -21831,6 +21831,16 @@
   "1678039af0cea7ea": "Typ av fråga",
   "543a3951db444a35": "Alla typer",
   "a38e1ea592180dcf": "Ordning",
+  "81150ecf9d5f8718": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listan utelämnar ", ["count"], " äldre fråga."],
+        "other": ["Listan utelämnar ", ["count"], " äldre frågor."]
+      }
+    ]
+  ],
   "ac0aa5d12ede894b": "Läser in arbetsflödeskörningar",
   "cbffef669b8d6c8f": "Har inte körts än.",
   "3c5913885f50099a": "Ingen körning matchar filtret.",

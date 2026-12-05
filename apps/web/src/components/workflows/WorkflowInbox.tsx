@@ -306,6 +306,9 @@ export function WorkflowInbox({
       ? undefined
       : withWorkflowRun(live.data, unlisted.data);
   const allRuns = scope === "all";
+  const omittedQuestions = allRuns
+    ? 0
+    : Math.max(0, (snapshot?.unlisted?.questions ?? 0) - (unlisted.data?.questions?.length ?? 0));
   const open = snapshot === undefined ? [] : workflowInboxRows(snapshot);
   const openKeys = new Set(open.map((row) => row.key));
   /** A question still to decide here: open on the server and not answered in this session. */
@@ -1213,6 +1216,20 @@ export function WorkflowInbox({
               </>
             )}
           </div>
+          {omittedQuestions > 0 ? (
+            <p
+              role="status"
+              className="shrink-0 border-b bg-warning-surface px-3 py-2 text-xs text-warning-foreground"
+            >
+              {gt`${plural(
+                { count: omittedQuestions },
+                {
+                  one: part`This list omits ${{ count: omittedQuestions }} older question.`,
+                  other: part`This list omits ${{ count: omittedQuestions }} older questions.`,
+                },
+              )}`}
+            </p>
+          ) : null}
           {/* A pane scrolled by the keys of what is in it: its own focus ring would only outline
               the whole pane, clipped at its edges. */}
           {snapshot === undefined ? (
@@ -1233,9 +1250,11 @@ export function WorkflowInbox({
                 ? section?.neverRan
                   ? gt`Has not run yet.`
                   : gt`No run matches the filter.`
-                : open.length === 0
-                  ? gt`Nothing waits on you.`
-                  : gt`No question matches the filter.`}
+                : open.length > 0
+                  ? gt`No question matches the filter.`
+                  : omittedQuestions === 0
+                    ? gt`Nothing waits on you.`
+                    : null}
             </p>
           ) : (
             <div
@@ -1306,7 +1325,7 @@ export function WorkflowInbox({
           ) : namedMissing ? (
             notHere
           ) : selected === null ? (
-            allRuns ? (
+            allRuns || (omittedQuestions > 0 && hiddenWaiting === 0) ? (
               <div className="flex-1" />
             ) : (
               <QueueClear

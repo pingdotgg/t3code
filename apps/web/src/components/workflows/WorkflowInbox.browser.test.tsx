@@ -5,6 +5,7 @@ import {
   WorkflowRequestError,
   type WorkflowQuestion,
   type WorkflowRun,
+  type WorkflowRunsUnlisted,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
@@ -46,6 +47,7 @@ const state = vi.hoisted(() => ({
     workflows: ReadonlyArray<unknown>;
     runs: ReadonlyArray<unknown>;
     questions: ReadonlyArray<unknown>;
+    unlisted?: WorkflowRunsUnlisted;
   },
   /** Runs the list leaves out, as the server reads one on its own. */
   unlisted: {} as Record<string, { run: unknown; questions: ReadonlyArray<unknown> }>,
@@ -200,6 +202,40 @@ function setup() {
 }
 
 describe("WorkflowInbox", () => {
+  it("reports older questions omitted from Needs you when no questions are listed", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [{ ...run("paused", "Paused run"), status: "paused" }],
+      questions: [],
+      unlisted: { runs: 2, questions: 2 },
+    };
+    const inbox = (scope: "all" | "needs-you") => (
+      <WorkflowInbox
+        environmentId={environmentId}
+        scope={scope}
+        selectedRunId={null}
+        runOpen={false}
+        onOpenRunDetail={vi.fn()}
+        onCloseRunDetail={vi.fn()}
+        onOpenRun={vi.fn()}
+        shownTab={null}
+        onOpenReference={vi.fn()}
+        onCloseLinked={vi.fn()}
+        onOpenThread={vi.fn()}
+        onOpenDefinitions={vi.fn()}
+      />
+    );
+    await using screen = await render(inbox("needs-you"));
+    const notice = screen.getByText("This list omits 2 older questions.");
+    await expect.element(notice).toBeVisible();
+    expect(screen.getByText(/Nothing (here )?waits on you/).query()).toBeNull();
+
+    await screen.rerender(inbox("all"));
+    expect(notice.query()).toBeNull();
+  });
+
   it("answers only on confirm, stays put on failure, advances on success, and ends clear", async () => {
     setup();
     await using _ = await desktop();

@@ -21991,6 +21991,16 @@
   "1678039af0cea7ea": "Tipo de pergunta",
   "543a3951db444a35": "Todos os tipos",
   "a38e1ea592180dcf": "Ordem",
+  "81150ecf9d5f8718": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Esta lista omite ", ["count"], " pergunta mais antiga."],
+        "other": ["Esta lista omite ", ["count"], " perguntas mais antigas."]
+      }
+    ]
+  ],
   "ac0aa5d12ede894b": "Carregando execuções de workflow",
   "cbffef669b8d6c8f": "Ainda não foi executado.",
   "3c5913885f50099a": "Nenhuma execução corresponde ao filtro.",

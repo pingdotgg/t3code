@@ -21971,6 +21971,16 @@
   "1678039af0cea7ea": "Tipo de pregunta",
   "543a3951db444a35": "Todos los tipos",
   "a38e1ea592180dcf": "Orden",
+  "81150ecf9d5f8718": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Esta lista omite ", ["count"], " pregunta anterior."],
+        "other": ["Esta lista omite ", ["count"], " preguntas anteriores."]
+      }
+    ]
+  ],
   "ac0aa5d12ede894b": "Cargando ejecuciones de flujos de trabajo",
   "cbffef669b8d6c8f": "Aún no se ha ejecutado.",
   "3c5913885f50099a": "Ninguna ejecución coincide con el filtro.",

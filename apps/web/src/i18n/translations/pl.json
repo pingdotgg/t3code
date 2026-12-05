@@ -23587,6 +23587,18 @@
   "1678039af0cea7ea": "Rodzaj pytania",
   "543a3951db444a35": "Wszystkie rodzaje",
   "a38e1ea592180dcf": "Kolejność",
+  "81150ecf9d5f8718": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Na tej liście pominięto ", ["count"], " starsze pytanie."],
+        "few": ["Na tej liście pominięto ", ["count"], " starsze pytania."],
+        "many": ["Na tej liście pominięto ", ["count"], " starszych pytań."],
+        "other": ["Na tej liście pominięto ", ["count"], " starszego pytania."]
+      }
+    ]
+  ],
   "ac0aa5d12ede894b": "Wczytywanie uruchomień workflowów",
   "cbffef669b8d6c8f": "Jeszcze się nie uruchomiło.",
   "3c5913885f50099a": "Żadne uruchomienie nie pasuje do filtra.",

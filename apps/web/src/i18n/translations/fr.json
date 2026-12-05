@@ -22086,6 +22086,16 @@
   "1678039af0cea7ea": "Type de question",
   "543a3951db444a35": "Tous les types",
   "a38e1ea592180dcf": "Ordre",
+  "81150ecf9d5f8718": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Cette liste omet ", ["count"], " question plus ancienne."],
+        "other": ["Cette liste omet ", ["count"], " questions plus anciennes."]
+      }
+    ]
+  ],
   "ac0aa5d12ede894b": "Chargement des exécutions de workflows",
   "cbffef669b8d6c8f": "Pas encore exécuté.",
   "3c5913885f50099a": "Aucune exécution ne correspond au filtre.",
