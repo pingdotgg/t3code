@@ -150,31 +150,39 @@ export function usePullRequestDiff(
     staleContinuations?: boolean;
   }>({ key, cursor: null, pages: NO_PAGES });
   const stored = state.key === key ? state.pages : NO_PAGES;
-  // A refetched first page (after a reconnect, say) may come from a newer head than the pages past it.
-  const restarted =
-    state.key === key &&
-    state.cursor !== null &&
-    firstPage._tag === "Success" &&
-    retainPullRequestDiffPage(stored, null, firstPage.value) !== stored;
-  const cursor = state.key === key && !restarted ? state.cursor : null;
+  const cursor = state.key === key ? state.cursor : null;
   const reloadedFrom = state.key === key ? state.reloadedFrom : undefined;
-  const staleContinuations = state.key === key && (restarted || state.staleContinuations === true);
   const pageAtom = (pageCursor: string | null) =>
     composerPullRequests.diff({
       ...target,
       input: { ...target.input, ...(pageCursor ? { cursor: pageCursor } : {}) },
     });
   const query = useEnvironmentQuery(pageAtom(cursor));
-  const loaded =
-    restarted && firstPage._tag === "Success"
-      ? [{ cursor: null, result: firstPage.value }]
-      : stored;
-  const pages = useMemo(
-    () => (query.data ? retainPullRequestDiffPage(loaded, cursor, query.data) : loaded),
-    [cursor, loaded, query.data],
-  );
+  // Past page one only a settled read counts; a refetch still holds the page an older head gave.
+  const pageData = cursor === null ? query.data : (query.successResult?.value ?? null);
+  // Pages read again (after a reconnect, say) may come from a newer head than the pages beside
+  // them, so any changed page restarts from page one instead of joining the others.
+  const restarted =
+    cursor !== null &&
+    ((firstPage._tag === "Success" &&
+      !firstPage.waiting &&
+      retainPullRequestDiffPage(stored, null, firstPage.value) !== stored) ||
+      (pageData !== null &&
+        stored.some((page) => page.cursor === cursor) &&
+        retainPullRequestDiffPage(stored, cursor, pageData) !== stored));
+  const staleContinuations = state.key === key && (restarted || state.staleContinuations === true);
+  const pages = useMemo(() => {
+    if (restarted) return stored.slice(0, 1);
+    return pageData ? retainPullRequestDiffPage(stored, cursor, pageData) : stored;
+  }, [cursor, pageData, restarted, stored]);
   if (state.key !== key || state.pages !== pages)
-    setState({ key, cursor, pages, reloadedFrom, staleContinuations });
+    setState({
+      key,
+      cursor: restarted ? null : cursor,
+      pages,
+      reloadedFrom,
+      staleContinuations,
+    });
 
   const [withheldLoads, setWithheldLoads] = useState<{
     readonly key: string;
