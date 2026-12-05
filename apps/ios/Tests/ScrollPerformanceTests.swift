@@ -213,11 +213,15 @@ final class ScrollPerformanceTests: XCTestCase {
         link.invalidate()
         XCTAssertEqual(sampler.intervals.count, count)
         guard sampler.intervals.count == count else { return }
-        let values = sampler.intervals.sorted()
+        let values = sampler.intervals.map { $0.display }.sorted()
         let median = values[(count - 1) / 2]
-        let slow = values.filter { $0 > median * 1.5 }.count
-        let summary = String(format: "Timeline \(name) (\(values.count) display-link intervals) ms p50 %.3f p95 %.3f max %.3f, \(slow) above 1.5× median",
+        let slow = sampler.intervals.enumerated().filter { $0.element.display > median * 1.5 }
+        var summary = String(format: "Timeline \(name) (\(values.count) display-link intervals) ms p50 %.3f p95 %.3f max %.3f, \(slow.count) above 1.5× median",
                              median, values[(count * 95 - 1) / 100], values[count - 1])
+        for (frame, interval) in slow {
+            summary += String(format: "\nTimeline frames \(frame) to \(frame + 1) ms display %.3f, callback starts %.3f, synchronous update \(frame) %.3f",
+                              interval.display, interval.callbacks, interval.update)
+        }
         print(summary)
         let attachment = XCTAttachment(string: summary)
         attachment.lifetime = .keepAlways
@@ -230,15 +234,20 @@ final class ScrollPerformanceTests: XCTestCase {
     private final class FrameSampler: NSObject {
         static let intervalCount = 180
         private let update: (Int) -> Void
-        private var last: CFTimeInterval?
-        var intervals: [Double] = []
+        private var last: (timestamp: CFTimeInterval, start: CFTimeInterval, update: CFTimeInterval)?
+        var intervals: [(display: Double, callbacks: Double, update: Double)] = []
 
         init(update: @escaping (Int) -> Void) { self.update = update }
 
         @objc func tick(_ link: CADisplayLink) {
-            if let last { intervals.append((link.timestamp - last) * 1000) }
-            last = link.timestamp
+            let start = CACurrentMediaTime()
+            let timestamp = link.timestamp
+            if let last {
+                intervals.append(((timestamp - last.timestamp) * 1000, (start - last.start) * 1000, last.update * 1000))
+            }
+            let beforeUpdate = CACurrentMediaTime()
             update(intervals.count)
+            last = (timestamp, start, CACurrentMediaTime() - beforeUpdate)
             if intervals.count == Self.intervalCount { link.invalidate() }
         }
     }
