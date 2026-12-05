@@ -5,6 +5,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
@@ -16,6 +17,7 @@ import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceP
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { settleServerDataHome } from "./data.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
 
 export const layer = (config: ServerConfig.ServerConfig["Service"]) =>
@@ -248,22 +250,31 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
     "Install L3 Code as a background service for this user. `l3 up` also chooses how your other devices reach it.",
   ),
   Command.withHandler((flags) =>
-    runServiceCommand(
-      flags,
-      Effect.gen(function* () {
-        const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
-        if (!result.changed) {
-          yield* Console.log(
-            `L3 Code service is already installed with l3@${packageJson.version} (${yield* resolveEntryPath}).`,
-          );
-          return;
-        }
-        yield* Console.log(formatServiceChange(result));
-        if (!result.previouslyInstalled) {
-          const upCommand = yield* resolveHostCliHint("up", flags.baseDir);
-          yield* Console.log(`Run \`${upCommand}\` to choose how your other devices reach it.`);
-        }
-      }),
+    // The service runs without a terminal, so the data choice is made here or never.
+    settleServerDataHome({
+      baseDir: flags.baseDir,
+      devUrl: Option.none(),
+      bootstrapFd: Option.none(),
+    }).pipe(
+      Effect.andThen(
+        runServiceCommand(
+          flags,
+          Effect.gen(function* () {
+            const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
+            if (!result.changed) {
+              yield* Console.log(
+                `L3 Code service is already installed with l3@${packageJson.version} (${yield* resolveEntryPath}).`,
+              );
+              return;
+            }
+            yield* Console.log(formatServiceChange(result));
+            if (!result.previouslyInstalled) {
+              const upCommand = yield* resolveHostCliHint("up", flags.baseDir);
+              yield* Console.log(`Run \`${upCommand}\` to choose how your other devices reach it.`);
+            }
+          }),
+        ),
+      ),
     ),
   ),
 );

@@ -113,7 +113,7 @@ export const settleServerDataHome = Effect.fn("cli.data.settleServerDataHome")(f
   if (!dataHome.needsChoice) return;
   if (!(options?.interactive ?? interactiveTerminal())) {
     return yield* new CliError.UserError({
-      cause: `${LEGACY_PRODUCT_NAME} data found in ${dataHome.legacyHome}. Choose how L3 Code uses it with \`${COMMAND["in-place"]}\`, \`${COMMAND.copy}\` or \`${COMMAND.fresh}\`, or set L3CODE_HOME.`,
+      cause: `${LEGACY_PRODUCT_NAME} data found in ${dataHome.legacyHome}, and L3 Code cannot ask how to use it without a terminal. Run \`${COMMAND["in-place"]}\`, \`${COMMAND.copy}\` or \`${COMMAND.fresh}\` once, or set L3CODE_HOME, then start L3 Code again.`,
     });
   }
   const choose = options?.choose ?? promptChoice;

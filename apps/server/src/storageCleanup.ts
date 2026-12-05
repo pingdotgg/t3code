@@ -24,6 +24,7 @@ import type {
 import { writeFileStringAtomically } from "@l3tools/shared/atomicWrite";
 import { resolveWorktreeCleanup } from "@l3tools/shared/projectSettings";
 import { resolveWorktreeL3Home } from "@l3tools/shared/devHome";
+import { IN_PLACE_MODE } from "@l3tools/shared/dataHome";
 import { legacyGitRef } from "@l3tools/shared/legacyT3";
 import { makeDrainableWorker } from "@l3tools/shared/DrainableWorker";
 import * as Context from "effect/Context";
@@ -331,6 +332,7 @@ export class StorageCleanup extends Context.Service<
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
+  const ownsLegacyRefs = config.dataMode === IN_PLACE_MODE;
   const settingsService = yield* Settings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const engine = yield* Orchestrator.OrchestratorV2;
@@ -2169,8 +2171,9 @@ const make = Effect.gen(function* () {
         const owned = targets.get(key) ?? new Set<string>();
         for (const prefix of prefixes) {
           owned.add(prefix);
-          // Deleted threads may still own checkpoints captured before the rename.
-          const legacy = legacyGitRef(prefix);
+          // Deleted threads may still own checkpoints captured before the rename, but only in
+          // place: a copy's thread ids still name the upstream app's refs.
+          const legacy = ownsLegacyRefs ? legacyGitRef(prefix) : null;
           if (legacy !== null) owned.add(legacy);
         }
         targets.set(key, owned);
@@ -2206,8 +2209,8 @@ const make = Effect.gen(function* () {
         const patterns =
           prefixes.size <= 64
             ? [...prefixes].map((prefix) => prefix.slice(0, -1))
-            : ["refs/l3/checkpoints/", "refs/l3/orchestration-v2/checkpoints/"].flatMap(
-                (prefix) => [prefix, legacyGitRef(prefix) ?? prefix],
+            : ["refs/l3/checkpoints/", "refs/l3/orchestration-v2/checkpoints/"].flatMap((prefix) =>
+                ownsLegacyRefs ? [prefix, legacyGitRef(prefix) ?? prefix] : [prefix],
               );
         const result = yield* git.execute({
           operation: "StorageCleanup.listCheckpointRefs",

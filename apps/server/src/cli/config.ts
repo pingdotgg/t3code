@@ -1,4 +1,5 @@
 import * as NetService from "@l3tools/shared/Net";
+import { IN_PLACE_MODE, dataModeOf } from "@l3tools/shared/dataHome";
 import { isWildcardHost, normalizeHostname } from "@l3tools/shared/hostClassification";
 import {
   OtlpHeadersFromString,
@@ -26,7 +27,7 @@ import * as CliError from "effect/cli/CliError";
 import { readBootstrapEnvelope } from "../bootstrap.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
-import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
+import { dataHomeInput, expandHomePath, resolveBaseDir } from "../os-jank.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { isServerOwnershipHeld } from "../serverOwnership.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
@@ -506,6 +507,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     },
   );
 
+  const dataMode = dataModeOf(baseDir, yield* dataHomeInput());
   const config: ServerConfig.ServerConfig["Service"] = {
     logLevel,
     traceMinLevel: env.traceMinLevel,
@@ -530,6 +532,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     port,
     cwd,
     baseDir,
+    ...(dataMode === IN_PLACE_MODE ? { dataMode } : {}),
     ...derivedPaths,
     serverTracePath,
     host,

@@ -37,6 +37,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
+import { IN_PLACE_MODE } from "@l3tools/shared/dataHome";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "@l3tools/shared/atomicWrite";
@@ -1163,6 +1164,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.equal(restarted.providerInstances[cursorWork]?.displayName, "Cursor");
         assert.equal(restarted.providerInstances[grokWork]?.displayName, "Grok Build (legacy ACP)");
       }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("keeps keys only the upstream app knows in its settings file when used in place", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({ requireConnectDeviceApproval: true, githubStarPromptDismissed: true }),
+      );
+      yield* serverSettings.updateSettings({ enablePreviewTunnel: false });
+
+      const stored = JSON.parse(yield* fileSystem.readFileString(serverConfig.settingsPath));
+      assert.deepInclude(stored, {
+        requireConnectDeviceApproval: true,
+        githubStarPromptDismissed: true,
+        enablePreviewTunnel: false,
+      });
+    }).pipe(
+      Effect.provide(
+        ServerSettingsModule.layer.pipe(
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(ManagedPolicy.layerTest()),
+          Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
+          Layer.provideMerge(
+            Layer.fresh(
+              Layer.effect(
+                ServerConfig.ServerConfig,
+                ServerConfig.ServerConfig.pipe(
+                  Effect.map((config) => ({ ...config, dataMode: IN_PLACE_MODE })),
+                ),
+              ).pipe(
+                Layer.provide(
+                  ServerConfig.layerTest(process.cwd(), { prefix: "l3code-settings-in-place-" }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
   );
 
   it.effect("keeps explicit legacy disables even when provider history shows use", () =>

@@ -45,12 +45,14 @@ import {
 import { isMissingExecutable } from "@l3tools/source-control-core/server/discovery";
 import * as HostProcess from "@l3tools/shared/HostProcess";
 import { quoteGitPatchPath } from "@l3tools/shared/gitPatchPath";
+import { IN_PLACE_MODE } from "@l3tools/shared/dataHome";
 import { legacyGitRef } from "@l3tools/shared/legacyT3";
 import {
   makeGitVcsDriverCore,
   PATCH_RENDER_PREFIX_ARGS,
   splitNullSeparatedGitStdoutPaths,
 } from "./GitVcsDriverCore.ts";
+import * as ServerConfig from "../config.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
 import * as VcsDriver from "./VcsDriver.ts";
@@ -772,6 +774,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const vcsProcess = yield* VcsProcess.VcsProcess;
   const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
+  // Legacy checkpoint refs are L3's only in place; a copy's thread ids still name the upstream
+  // app's refs in the same repositories.
+  const ownsLegacyRefs = Option.exists(
+    yield* Effect.serviceOption(ServerConfig.ServerConfig),
+    (config) => config.dataMode === IN_PLACE_MODE,
+  );
   // Returns stdout, or null when there is no work tree. A non-repository exits 128 like a broken
   // one, so only Git's message (pinned to the C locale) or a missing cwd tells them apart.
   const probeWorkTree = Effect.fn("GitVcsDriver.probeWorkTree")(function* (
@@ -3043,7 +3051,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             }).pipe(
               // A rollback must also drop the legacy ref, or a later read would fall back to it.
               Effect.andThen(() => {
-                const legacy = legacyGitRef(checkpointRef);
+                const legacy = ownsLegacyRefs ? legacyGitRef(checkpointRef) : null;
                 return legacy === null
                   ? Effect.void
                   : execute({

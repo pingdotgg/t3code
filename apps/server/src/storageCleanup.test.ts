@@ -25,7 +25,9 @@ import {
   type StorageCleanupSettings,
   type TerminalSummary,
 } from "@l3tools/contracts";
+import { IN_PLACE_MODE } from "@l3tools/shared/dataHome";
 import * as HostProcess from "@l3tools/shared/HostProcess";
+import { legacyGitRef } from "@l3tools/shared/legacyT3";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
@@ -818,6 +820,29 @@ describe("checkpoint ref cleanup", () => {
         expect(yield* fs.exists(captureIndexOf(active.at(-1)!))).toBe(true);
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
+  );
+
+  it.live.each([IN_PLACE_MODE, "l3"] as const)(
+    "removes a deleted thread's upstream checkpoint refs only in place (%s)",
+    (dataMode) =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const { service, repo, command, addThread } = yield* checkpointCleanupFixture().pipe(
+            Effect.provideService(ServerConfig.ServerConfig, { ...config, dataMode }),
+          );
+          const upstream = (yield* addThread("deleted", { deleted: true })).map(
+            (ref) => legacyGitRef(ref) ?? ref,
+          );
+          for (const ref of upstream) yield* command(repo, ["update-ref", ref, "HEAD"]);
+          yield* service.runNow;
+          const listed = yield* command(repo, ["for-each-ref", "--format=%(refname)", "refs/t3/"]);
+          // A copy's thread ids still name the upstream app's checkpoints in this repository.
+          expect(listed.stdout.trim().split("\n").filter(Boolean)).toEqual(
+            dataMode === IN_PLACE_MODE ? [] : upstream.toSorted(),
+          );
+        }).pipe(Effect.provide(Sqlite.layerMemory)),
+      ),
   );
 
   it.live("keeps deleted fork ancestry while a live or archived descendant needs it", () =>

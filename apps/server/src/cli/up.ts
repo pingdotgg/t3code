@@ -14,6 +14,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { settleServerDataHome } from "./data.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
 
@@ -305,6 +306,12 @@ export const upCommand = Command.make("up", {
   ]),
   Command.withHandler(
     Effect.fn("cli.up.run")(function* (flags) {
+      // `l3 up` can install the service, which never has a terminal to ask on.
+      yield* settleServerDataHome({
+        baseDir: flags.baseDir,
+        devUrl: Option.none(),
+        bootstrapFd: Option.none(),
+      });
       const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
         quietLogs: true,
       });

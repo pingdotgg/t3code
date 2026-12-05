@@ -48,6 +48,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@l3tools/shared/atomicWrite";
+import { IN_PLACE_MODE } from "@l3tools/shared/dataHome";
 import { resolveSymlinkTarget } from "@l3tools/shared/symlink";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@l3tools/shared/Struct";
@@ -486,14 +487,27 @@ export const readServerSettingsFromDisk = Effect.gen(function* () {
     Option.isNone(raw) ? managed.defaults : decodeSettingsFile(raw.value, managed).settings,
   );
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
-const LegacyProviderSettingsJson = fromLenientJson(
-  Schema.Struct({
-    providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-    bitbucket: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-    github: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  }),
-);
+const LegacyProviderSettings = Schema.Struct({
+  providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  bitbucket: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  github: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+});
+const LegacyProviderSettingsJson = fromLenientJson(LegacyProviderSettings);
 const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProviderSettingsJson);
+
+const OWN_SETTINGS_KEYS: ReadonlySet<string> = new Set([
+  ...Object.keys(PersistedServerSettings.fields),
+  ...Object.keys(LegacyProviderSettings.fields),
+]);
+
+/** In place the upstream app shares this file, so keys only it knows survive L3's writes. */
+const keepUpstreamSettingsKeys = (json: string, stored: unknown) => {
+  if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return json;
+  const upstream = Object.entries(stored).filter(([key]) => !OWN_SETTINGS_KEYS.has(key));
+  if (upstream.length === 0) return json;
+  const own: object = JSON.parse(json);
+  return JSON.stringify({ ...Object.fromEntries(upstream), ...own }, null, 2);
+};
 
 /**
  * An MCP server written the way other agents' configs and server docs write one, as
@@ -895,7 +909,7 @@ function foldLegacyProjectSettings(
 }
 
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, dataMode } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -962,9 +976,14 @@ const make = Effect.gen(function* () {
             ),
       );
 
+      const contents =
+        dataMode === IN_PLACE_MODE
+          ? keepUpstreamSettingsKeys(sparseSettingsJson, yield* readStoredSettings)
+          : sparseSettingsJson;
+
       return yield* writeFileStringAtomically({
         filePath: settingsPath,
-        contents: `${sparseSettingsJson}\n`,
+        contents: `${contents}\n`,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, pathService),

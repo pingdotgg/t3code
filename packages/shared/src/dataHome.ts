@@ -54,6 +54,8 @@ export class DataHomeError extends Schema.TaggedError<DataHomeError>()("DataHome
   }
 }
 
+const isDataHomeError = Schema.is(DataHomeError);
+
 const STATE_DIR = "userdata";
 const DATABASE = "statev2.sqlite";
 const LEGACY_DATABASE = "state.sqlite";
@@ -61,6 +63,18 @@ const SQLITE_SUFFIXES = ["", "-wal", "-shm"] as const;
 const COPIED_FILES = ["settings.json", "keybindings.json", "environment-id"] as const;
 const COPIED_DIRECTORIES = ["themes", "attachments", "secrets"] as const;
 const IMPORT_PREFIX = ".import-";
+/** In `~/.l3` while a copy publishes: `userdata` and `workflows` beside it are not a finished import. */
+const IMPORT_INCOMPLETE = ".import-incomplete";
+const OWNERSHIP_LOCK = "server-owner.sqlite";
+const RUNTIME_STATE = "server-runtime.json";
+/** Copied entries that must never stay linked to files outside the upstream `userdata`. */
+const SENSITIVE_ENTRIES = new Set<string>([
+  ...[DATABASE, LEGACY_DATABASE].flatMap((name) =>
+    SQLITE_SUFFIXES.map((suffix) => `${name}${suffix}`),
+  ),
+  "settings.json",
+  "secrets",
+]);
 
 const DataSourceJson = Schema.fromJsonString(
   Schema.Struct({
@@ -117,6 +131,18 @@ const readDataSource = (homeDirectory: string) => {
   );
 };
 
+const isImportIncomplete = (l3Home: string) =>
+  NodeFS.existsSync(NodePath.join(l3Home, IMPORT_INCOMPLETE));
+
+/** Removes what an unfinished copy published. Only that copy wrote these folders. */
+const discardIncompleteImport = (l3Home: string) => {
+  if (!isImportIncomplete(l3Home)) return;
+  for (const name of [STATE_DIR, "workflows"]) {
+    NodeFS.rmSync(NodePath.join(l3Home, name), { recursive: true, force: true });
+  }
+  NodeFS.rmSync(NodePath.join(l3Home, IMPORT_INCOMPLETE), { force: true });
+};
+
 /** Read-only: never writes the pointer. */
 export const resolveDataHome = (input: DataHomeInput): DataHome => {
   const legacyHome = resolveLegacyHome(input);
@@ -128,10 +154,14 @@ export const resolveDataHome = (input: DataHomeInput): DataHome => {
   const l3Home = defaultL3Home(input.homeDirectory);
   const ownHome = { home: l3Home, l3Home, legacyHome, mode: "l3", needsChoice: false } as const;
   if (input.development) return { ...ownHome, source: "development" };
+  // A copy that stopped while publishing is never adopted: the choice is asked again.
+  const importIncomplete = isImportIncomplete(l3Home);
   const pointer = readDataSource(input.homeDirectory);
   if (pointer !== undefined) {
     return pointer.mode === "l3"
-      ? { ...ownHome, source: "pointer" }
+      ? importIncomplete
+        ? { ...ownHome, source: "detected", needsChoice: true }
+        : { ...ownHome, source: "pointer" }
       : {
           ...ownHome,
           home: pointer.legacyHome,
@@ -141,9 +171,19 @@ export const resolveDataHome = (input: DataHomeInput): DataHome => {
         };
   }
   const needsChoice =
-    !NodeFS.existsSync(NodePath.join(l3Home, STATE_DIR, DATABASE)) && hasLegacyData(legacyHome);
+    importIncomplete ||
+    (!NodeFS.existsSync(NodePath.join(l3Home, STATE_DIR, DATABASE)) && hasLegacyData(legacyHome));
   return { ...ownHome, source: "detected", needsChoice };
 };
+
+/**
+ * The mode of a server that runs on `baseDir`: in place when that is the upstream home, however
+ * it was chosen. Only then does L3 own the upstream app's checkpoint refs and settings keys.
+ */
+export const dataModeOf = (baseDir: string, input: DataHomeInput): DataMode =>
+  NodePath.resolve(baseDir) === NodePath.resolve(resolveDataHome(input).legacyHome)
+    ? IN_PLACE_MODE
+    : "l3";
 
 export const writeDataSource = (homeDirectory: string, mode: DataMode, legacyHome: string) => {
   const path = dataSourcePath(homeDirectory);
@@ -153,7 +193,12 @@ export const writeDataSource = (homeDirectory: string, mode: DataMode, legacyHom
     temporary,
     `${JSON.stringify({ version: 1, mode, [LEGACY_HOME_FIELD]: legacyHome }, null, 2)}\n`,
   );
-  NodeFS.renameSync(temporary, path);
+  try {
+    NodeFS.renameSync(temporary, path);
+  } catch (cause) {
+    NodeFS.rmSync(temporary, { force: true });
+    throw cause;
+  }
 };
 
 /** Startup: records L3's own home when there is nothing to choose. */
@@ -169,28 +214,94 @@ export const settleDataHome = (input: DataHomeInput): DataHome => {
   return dataHome;
 };
 
+const isSqliteBusy = (cause: unknown) =>
+  cause instanceof Error &&
+  (("errcode" in cause && cause.errcode === 5) ||
+    ("code" in cause && cause.code === "SQLITE_BUSY"));
+
+const isProcessAlive = (pid: number) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+};
+
 /**
- * Whether an upstream server holds its home's ownership lock. Same probe as the server's
- * `isServerOwnershipHeld`: a read-only open that never creates or writes the lock file.
+ * Servers from before the ownership lock record only their runtime state, without an owner id.
+ * Unlike the server's own check this cannot prove PID reuse, so a live PID counts as running.
+ */
+const isPreLockServerRunning = (legacyHome: string) => {
+  let record: unknown;
+  try {
+    record = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(legacyHome, STATE_DIR, RUNTIME_STATE), "utf8"),
+    );
+  } catch {
+    return false;
+  }
+  if (typeof record !== "object" || record === null || "ownerId" in record) return false;
+  return "pid" in record && typeof record.pid === "number" && isProcessAlive(record.pid);
+};
+
+/**
+ * Whether an upstream server holds its home's ownership lock, or is an older server that runs
+ * without one. Same probe as the server's `isServerOwnershipHeld`: a read-only open that never
+ * creates or writes the lock file.
  */
 export const isLegacyServerRunning = (legacyHome: string) => {
   let db: NodeSqlite.DatabaseSync | undefined;
   try {
-    db = new NodeSqlite.DatabaseSync(NodePath.join(legacyHome, STATE_DIR, "server-owner.sqlite"), {
+    db = new NodeSqlite.DatabaseSync(NodePath.join(legacyHome, STATE_DIR, OWNERSHIP_LOCK), {
       readOnly: true,
       timeout: 0,
     });
     db.prepare("SELECT 1 FROM sqlite_schema").get();
-    return false;
   } catch (cause) {
-    return (
-      cause instanceof Error &&
-      (("errcode" in cause && cause.errcode === 5) ||
-        ("code" in cause && cause.code === "SQLITE_BUSY"))
-    );
+    if (isSqliteBusy(cause)) return true;
   } finally {
     db?.close();
   }
+  return isPreLockServerRunning(legacyHome);
+};
+
+const legacyRunningError = (legacyHome: string) =>
+  new DataHomeError({
+    code: "legacy-running",
+    detail: `${LEGACY_PRODUCT_NAME} is running and using ${legacyHome}. Quit ${LEGACY_PRODUCT_NAME}, then retry.`,
+  });
+
+/**
+ * Keeps an upstream server from starting until the returned release runs: a read transaction on
+ * its ownership lock blocks the exclusive one a server takes at startup, and reading never
+ * writes the lock file. Without a lock file an older server could still start; the copy's
+ * change check catches that.
+ */
+const holdLegacyHome = (legacyHome: string) => {
+  const lockPath = NodePath.join(legacyHome, STATE_DIR, OWNERSHIP_LOCK);
+  let db: NodeSqlite.DatabaseSync | undefined;
+  if (NodeFS.existsSync(lockPath)) {
+    try {
+      db = new NodeSqlite.DatabaseSync(lockPath, { readOnly: true, timeout: 0 });
+      db.exec("BEGIN");
+      db.prepare("SELECT 1 FROM sqlite_schema").get();
+    } catch (cause) {
+      db?.close();
+      if (isSqliteBusy(cause)) throw legacyRunningError(legacyHome);
+      throw new DataHomeError({
+        code: "copy-failed",
+        detail: `Could not check whether ${LEGACY_PRODUCT_NAME} is running: ${cause instanceof Error ? cause.message : String(cause)}. Nothing was copied.`,
+        cause,
+      });
+    }
+  }
+  if (isPreLockServerRunning(legacyHome)) {
+    db?.close();
+    throw legacyRunningError(legacyHome);
+  }
+  return () => db?.close();
 };
 
 const requireLegacyHome = (legacyHome: string) => {
@@ -200,12 +311,7 @@ const requireLegacyHome = (legacyHome: string) => {
       detail: `No ${LEGACY_PRODUCT_NAME} data in ${legacyHome}.`,
     });
   }
-  if (isLegacyServerRunning(legacyHome)) {
-    throw new DataHomeError({
-      code: "legacy-running",
-      detail: `${LEGACY_PRODUCT_NAME} is running and using ${legacyHome}. Quit ${LEGACY_PRODUCT_NAME}, then retry.`,
-    });
-  }
+  if (isLegacyServerRunning(legacyHome)) throw legacyRunningError(legacyHome);
 };
 
 /** Points L3 at the upstream home. The server's ownership lock keeps the two apps apart after this. */
@@ -215,17 +321,10 @@ export const useLegacyInPlace = (input: DataHomeInput) => {
   writeDataSource(input.homeDirectory, IN_PLACE_MODE, legacyHome);
 };
 
-/** Points L3 at its own home, keeping whatever it already holds. */
-export const useOwnHome = (input: DataHomeInput) =>
+/** Points L3 at its own home, keeping whatever it already holds except an unfinished copy. */
+export const useOwnHome = (input: DataHomeInput) => {
+  discardIncompleteImport(defaultL3Home(input.homeDirectory));
   writeDataSource(input.homeDirectory, "l3", resolveLegacyHome(input));
-
-const isProcessAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error instanceof Error && "code" in error && error.code === "EPERM";
-  }
 };
 
 const removeAbandonedImports = async (l3Home: string) => {
@@ -243,18 +342,81 @@ const exists = (path: string) =>
     () => false,
   );
 
-// Copies keep the source's mode bits; a read-only source must still give a writable home.
-const makeOwnerWritable = async (path: string): Promise<void> => {
-  const stat = await NodeFSP.lstat(path);
-  if (stat.isSymbolicLink()) return;
+interface CopiedFile {
+  readonly path: string;
+  readonly stat: NodeFS.Stats;
+}
+
+const isInside = (root: string, path: string) =>
+  path === root || path.startsWith(`${root}${NodePath.sep}`);
+
+/**
+ * Copies regular files and folders, following links so the copy shares nothing with the
+ * source. A sensitive entry may only link inside `root`; anything else fails the copy.
+ */
+const copyTree = async (
+  source: string,
+  destination: string,
+  context: {
+    readonly root: string;
+    readonly sensitive: boolean;
+    readonly ancestors: ReadonlyArray<string>;
+    readonly copied: Array<CopiedFile>;
+  },
+): Promise<void> => {
+  const link = await NodeFSP.lstat(source);
+  const real = await NodeFSP.realpath(source);
+  if (link.isSymbolicLink() && context.sensitive && !isInside(context.root, real)) {
+    throw new Error(
+      `${source} links to ${real}, outside ${context.root}. L3 Code copies secrets, the database and settings only as real files. Replace the link with the files it points to, then retry`,
+    );
+  }
+  const stat = link.isSymbolicLink() ? await NodeFSP.stat(real) : link;
   if (stat.isDirectory()) {
-    await NodeFSP.chmod(path, stat.mode | 0o700);
-    for (const entry of await NodeFSP.readdir(path)) {
-      await makeOwnerWritable(NodePath.join(path, entry));
+    if (context.ancestors.includes(real)) {
+      throw new Error(`${source} links to a folder that contains it`);
+    }
+    await NodeFSP.mkdir(destination, { mode: 0o700 });
+    for (const entry of await NodeFSP.readdir(source)) {
+      await copyTree(NodePath.join(source, entry), NodePath.join(destination, entry), {
+        ...context,
+        ancestors: [...context.ancestors, real],
+      });
     }
     return;
   }
-  await NodeFSP.chmod(path, stat.mode | 0o600);
+  // Sockets, pipes and devices are runtime state, never data.
+  if (!stat.isFile()) return;
+  await NodeFSP.copyFile(real, destination, NodeFS.constants.COPYFILE_EXCL);
+  context.copied.push({ path: real, stat });
+};
+
+/** The source must not change while it is copied, or the copy may mix two states. */
+const assertUnchanged = async (copied: ReadonlyArray<CopiedFile>) => {
+  for (const { path, stat } of copied) {
+    const now = await NodeFSP.stat(path).catch(() => undefined);
+    if (
+      now === undefined ||
+      now.ino !== stat.ino ||
+      now.size !== stat.size ||
+      now.mtimeMs !== stat.mtimeMs
+    ) {
+      throw new Error(`${path} changed while it was copied. Quit every app using it, then retry`);
+    }
+  }
+};
+
+// The copy holds secrets and history: owner-only, whatever the source or the umask allowed.
+const makePrivate = async (path: string): Promise<void> => {
+  const stat = await NodeFSP.lstat(path);
+  if (stat.isDirectory()) {
+    await NodeFSP.chmod(path, 0o700);
+    for (const entry of await NodeFSP.readdir(path)) {
+      await makePrivate(NodePath.join(path, entry));
+    }
+    return;
+  }
+  await NodeFSP.chmod(path, 0o600 | (stat.mode & 0o100));
 };
 
 // Opens only the copy: a read-only open of the live WAL database could create -shm beside it.
@@ -272,15 +434,20 @@ const settleCopiedDatabase = (databasePath: string) => {
 };
 
 /**
- * Copies the upstream home's data into `~/.l3`, then records the choice. Reads the upstream
- * home only; stages in `~/.l3/.import-<pid>-XXXXXX/` and renames into place, so a failure
- * leaves no `~/.l3/userdata` and no pointer. Skips runtime state and git worktrees, which
- * are registered inside each repository.
+ * Copies the upstream home's data into `~/.l3` and records the choice, reading the upstream home
+ * only while its server cannot start. Publishes under an incomplete-import marker, so a failed
+ * or interrupted copy is never adopted. Skips runtime state and repository-registered worktrees.
  */
 export const copyLegacyHome = async (input: DataHomeInput) => {
   const legacyHome = resolveLegacyHome(input);
   const l3Home = defaultL3Home(input.homeDirectory);
-  requireLegacyHome(legacyHome);
+  if (!hasLegacyData(legacyHome)) {
+    throw new DataHomeError({
+      code: "no-legacy-data",
+      detail: `No ${LEGACY_PRODUCT_NAME} data in ${legacyHome}.`,
+    });
+  }
+  discardIncompleteImport(l3Home);
   const stateDestination = NodePath.join(l3Home, STATE_DIR);
   const workflowsDestination = NodePath.join(l3Home, "workflows");
   for (const destination of [stateDestination, workflowsDestination]) {
@@ -291,65 +458,72 @@ export const copyLegacyHome = async (input: DataHomeInput) => {
       });
     }
   }
-  await NodeFSP.mkdir(l3Home, { recursive: true });
-  await removeAbandonedImports(l3Home);
-  const staging = await NodeFSP.mkdtemp(NodePath.join(l3Home, `${IMPORT_PREFIX}${process.pid}-`));
-  let movedWorkflows = false;
+  const release = holdLegacyHome(legacyHome);
+  const marker = NodePath.join(l3Home, IMPORT_INCOMPLETE);
+  let staging: string | undefined;
+  let publishing = false;
   try {
+    await NodeFSP.mkdir(l3Home, { recursive: true });
+    await removeAbandonedImports(l3Home);
+    staging = await NodeFSP.mkdtemp(NodePath.join(l3Home, `${IMPORT_PREFIX}${process.pid}-`));
     const source = NodePath.join(legacyHome, STATE_DIR);
+    const root = await NodeFSP.realpath(source);
+    const copied: Array<CopiedFile> = [];
     const stagedState = NodePath.join(staging, STATE_DIR);
-    await NodeFSP.mkdir(stagedState);
+    await NodeFSP.mkdir(stagedState, { mode: 0o700 });
     // The server imports a V1 database itself when no V2 database exists.
     const database = (await exists(NodePath.join(source, DATABASE))) ? DATABASE : LEGACY_DATABASE;
     for (const name of [
       ...SQLITE_SUFFIXES.map((suffix) => `${database}${suffix}`),
       ...COPIED_FILES,
+      ...COPIED_DIRECTORIES,
     ]) {
       if (!(await exists(NodePath.join(source, name)))) continue;
-      await NodeFSP.copyFile(
-        NodePath.join(source, name),
-        NodePath.join(stagedState, name),
-        NodeFS.constants.COPYFILE_EXCL,
-      );
-    }
-    for (const name of COPIED_DIRECTORIES) {
-      if (!(await exists(NodePath.join(source, name)))) continue;
-      await NodeFSP.cp(NodePath.join(source, name), NodePath.join(stagedState, name), {
-        recursive: true,
-        errorOnExist: true,
-        force: false,
-        preserveTimestamps: true,
+      await copyTree(NodePath.join(source, name), NodePath.join(stagedState, name), {
+        root,
+        sensitive: SENSITIVE_ENTRIES.has(name),
+        ancestors: [],
+        copied,
       });
     }
     const legacyWorkflows = NodePath.join(legacyHome, "workflows");
     const stagedWorkflows = NodePath.join(staging, "workflows");
     const hasWorkflows = await exists(legacyWorkflows);
     if (hasWorkflows) {
-      await NodeFSP.cp(legacyWorkflows, stagedWorkflows, {
-        recursive: true,
-        errorOnExist: true,
-        force: false,
-        preserveTimestamps: true,
+      await copyTree(legacyWorkflows, stagedWorkflows, {
+        root: await NodeFSP.realpath(legacyWorkflows),
+        sensitive: false,
+        ancestors: [],
+        copied,
       });
     }
-    await makeOwnerWritable(staging);
+    await assertUnchanged(copied);
+    await makePrivate(stagedState);
+    if (hasWorkflows) await makePrivate(stagedWorkflows);
     settleCopiedDatabase(NodePath.join(stagedState, database));
-    if (hasWorkflows) {
-      await NodeFSP.rename(stagedWorkflows, workflowsDestination);
-      movedWorkflows = true;
-    }
+
+    publishing = true;
+    await NodeFSP.writeFile(marker, "", { mode: 0o600 });
     await NodeFSP.rename(stagedState, stateDestination);
+    if (hasWorkflows) await NodeFSP.rename(stagedWorkflows, workflowsDestination);
+    // From here the data is complete: a crash before the pointer is written adopts the copy.
+    await NodeFSP.rm(marker);
+    writeDataSource(input.homeDirectory, "l3", legacyHome);
   } catch (cause) {
-    if (movedWorkflows) {
-      await NodeFSP.rm(workflowsDestination, { recursive: true, force: true });
+    if (publishing) {
+      for (const path of [stateDestination, workflowsDestination, marker]) {
+        await NodeFSP.rm(path, { recursive: true, force: true });
+      }
     }
-    await NodeFSP.rm(staging, { recursive: true, force: true });
-    throw new DataHomeError({
-      code: "copy-failed",
-      detail: `Could not copy ${LEGACY_PRODUCT_NAME} data: ${cause instanceof Error ? cause.message : String(cause)}. ${legacyHome} was not changed, and L3 Code still has no data in ${stateDestination}.`,
-      cause,
-    });
+    throw isDataHomeError(cause)
+      ? cause
+      : new DataHomeError({
+          code: "copy-failed",
+          detail: `Could not copy ${LEGACY_PRODUCT_NAME} data: ${cause instanceof Error ? cause.message : String(cause)}. ${legacyHome} was not changed, and L3 Code still has no data in ${stateDestination}.`,
+          cause,
+        });
+  } finally {
+    release();
+    if (staging !== undefined) await NodeFSP.rm(staging, { recursive: true, force: true });
   }
-  await NodeFSP.rm(staging, { recursive: true, force: true });
-  writeDataSource(input.homeDirectory, "l3", legacyHome);
 };

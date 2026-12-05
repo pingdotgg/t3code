@@ -11,6 +11,7 @@ import {
   DataHomeError,
   IN_PLACE_MODE,
   copyLegacyHome,
+  dataModeOf,
   dataSourcePath,
   resolveDataHome,
   settleDataHome,
@@ -161,6 +162,18 @@ const expectDataHomeError = async (run: () => unknown, code: DataHomeError["code
   assert.fail(`expected ${code}`);
 };
 
+/** Every folder 0700 and every file 0600, as `l3 data copy-t3` leaves them before any server starts. */
+const assertPrivate = (root: string) => {
+  const stat = NodeFS.lstatSync(root);
+  if (stat.isDirectory()) {
+    assert.equal(stat.mode & 0o777, 0o700, root);
+    for (const entry of NodeFS.readdirSync(root)) assertPrivate(NodePath.join(root, entry));
+    return;
+  }
+  assert.isTrue(stat.isFile(), `${root} is a regular file`);
+  assert.equal(stat.mode & 0o777, 0o600, root);
+};
+
 const readPointer = (homeDirectory: string) =>
   JSON.parse(NodeFS.readFileSync(dataSourcePath(homeDirectory), "utf8")) as Record<string, unknown>;
 
@@ -304,7 +317,7 @@ describe("copy", () => {
         "themes",
       ]);
       assert.equal(NodeFS.readFileSync(NodePath.join(state, "secrets", "token"), "utf8"), "secret");
-      assert.equal(NodeFS.statSync(NodePath.join(state, "secrets", "token")).mode & 0o777, 0o600);
+      assertPrivate(state);
       assert.equal(
         NodeFS.readFileSync(NodePath.join(state, "attachments", "a", "image.png"), "utf8"),
         "png",
@@ -380,5 +393,115 @@ describe("copy", () => {
       "userdata",
       "workflows",
     ]);
+  });
+
+  it.skipIf(isRoot)("makes group- and world-readable upstream files private", async () => {
+    const { input, legacyHome, l3Home } = makeHome();
+    buildLegacyHome(legacyHome);
+    const legacyState = NodePath.join(legacyHome, "userdata");
+    chmodTree(NodePath.join(legacyState, "secrets"), 0o755, 0o644);
+    chmodTree(NodePath.join(legacyState, "attachments"), 0o777, 0o666);
+    NodeFS.chmodSync(NodePath.join(legacyState, "settings.json"), 0o644);
+    const before = snapshot(legacyHome);
+    await copyLegacyHome(input);
+    assert.deepEqual(snapshot(legacyHome), before);
+    assertPrivate(NodePath.join(l3Home, "userdata"));
+  });
+
+  it("copies linked files as independent files", async () => {
+    const { input, legacyHome, l3Home, homeDirectory } = makeHome();
+    buildLegacyHome(legacyHome);
+    const legacyState = NodePath.join(legacyHome, "userdata");
+    const shared = NodePath.join(homeDirectory, "shared-theme.json");
+    write(shared, "{}\n");
+    NodeFS.symlinkSync(shared, NodePath.join(legacyState, "themes", "linked.json"));
+    NodeFS.renameSync(NodePath.join(legacyState, "secrets"), NodePath.join(legacyState, "real"));
+    NodeFS.symlinkSync("real", NodePath.join(legacyState, "secrets"));
+    await copyLegacyHome(input);
+    const state = NodePath.join(l3Home, "userdata");
+    for (const path of [
+      NodePath.join(state, "themes", "linked.json"),
+      NodePath.join(state, "secrets"),
+      NodePath.join(state, "secrets", "token"),
+    ]) {
+      assert.isFalse(NodeFS.lstatSync(path).isSymbolicLink(), path);
+    }
+    NodeFS.writeFileSync(NodePath.join(state, "secrets", "token"), "l3");
+    assert.equal(
+      NodeFS.readFileSync(NodePath.join(legacyState, "real", "token"), "utf8"),
+      "secret",
+    );
+  });
+
+  it("refuses secrets linked outside the upstream data", async () => {
+    const { input, legacyHome, l3Home, homeDirectory } = makeHome();
+    buildLegacyHome(legacyHome);
+    const legacyState = NodePath.join(legacyHome, "userdata");
+    const store = NodePath.join(homeDirectory, "secret-store");
+    NodeFS.renameSync(NodePath.join(legacyState, "secrets"), store);
+    NodeFS.symlinkSync(store, NodePath.join(legacyState, "secrets"));
+    await expectDataHomeError(() => copyLegacyHome(input), "copy-failed");
+    assert.deepEqual(NodeFS.readdirSync(l3Home), []);
+  });
+
+  it("refuses while an upstream server from before the ownership lock runs", async () => {
+    const { input, legacyHome, l3Home } = makeHome();
+    buildLegacyHome(legacyHome);
+    const legacyState = NodePath.join(legacyHome, "userdata");
+    NodeFS.rmSync(NodePath.join(legacyState, "server-owner.sqlite"));
+    write(
+      NodePath.join(legacyState, "server-runtime.json"),
+      JSON.stringify({ version: 1, pid: process.pid, startedAt: "" }),
+    );
+    await expectDataHomeError(() => copyLegacyHome(input), "legacy-running");
+    await expectDataHomeError(() => useLegacyInPlace(input), "legacy-running");
+    assert.isFalse(NodeFS.existsSync(l3Home));
+
+    // A lock-aware server's leftover record names its owner and is released with the lock.
+    write(
+      NodePath.join(legacyState, "server-runtime.json"),
+      JSON.stringify({ version: 1, pid: process.pid, ownerId: "x", startedAt: "" }),
+    );
+    await copyLegacyHome(input);
+  });
+
+  it("rolls back published data when the pointer cannot be written", async () => {
+    const { input, legacyHome, l3Home, homeDirectory } = makeHome();
+    buildLegacyHome(legacyHome);
+    write(NodePath.join(dataSourcePath(homeDirectory), "blocker"), "x");
+    await expectDataHomeError(() => copyLegacyHome(input), "copy-failed");
+    assert.deepEqual(NodeFS.readdirSync(l3Home), ["data-source.json"]);
+  });
+
+  it("never adopts a copy that stopped while publishing", async () => {
+    const { input, legacyHome, l3Home } = makeHome();
+    buildLegacyHome(legacyHome);
+    useOwnHome(input);
+    // What a crash between publishing and committing leaves behind.
+    write(NodePath.join(l3Home, ".import-incomplete"), "");
+    write(NodePath.join(l3Home, "userdata", "statev2.sqlite"), "half");
+    write(NodePath.join(l3Home, "workflows", "flow.ts"), "half");
+    assert.deepInclude(settleDataHome(input), { home: l3Home, needsChoice: true });
+
+    useOwnHome(input);
+    assert.deepEqual(NodeFS.readdirSync(l3Home), ["data-source.json"]);
+    assert.deepInclude(resolveDataHome(input), { mode: "l3", needsChoice: false });
+
+    write(NodePath.join(l3Home, ".import-incomplete"), "");
+    write(NodePath.join(l3Home, "userdata", "statev2.sqlite"), "half");
+    await copyLegacyHome(input);
+    assert.deepEqual(readThreadIds(NodePath.join(l3Home, "userdata", "statev2.sqlite")), [
+      "checkpointed",
+      "wal-1",
+      "wal-2",
+    ]);
+  });
+});
+
+describe("dataModeOf", () => {
+  it("is in place only on the upstream home", () => {
+    const { input, legacyHome, l3Home } = makeHome();
+    assert.equal(dataModeOf(`${legacyHome}/`, input), IN_PLACE_MODE);
+    assert.equal(dataModeOf(l3Home, input), "l3");
   });
 });
