@@ -22587,5 +22587,17 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "90dc1a10c5f91071": ["Kunde inte lista fästa mål: ", ["cause"]],
+  "a76c815f75905b7c": ["Kunde inte ändra fäststatus för anslutningen: ", ["cause"]],
+  "2738331b829934c0": "Kunde inte fästa miljön",
+  "97f8c83ea826b655": "Kunde inte lossa miljön",
+  "fd9d8d170c75cbb5": "Det gick inte att fästa miljön.",
+  "4836930a469c8a9c": "Det gick inte att lossa miljön.",
+  "70cf445fcddd0a13": "Lossa",
+  "a0264063c718257f": "Fäst",
+  "3f48a92617b7e6ce": "Fästa",
+  "f505b62311ba6476": "Andra miljöer",
+  "36fe056f9e13d36f": ["Lossa ", ["label"]],
+  "b71568956ab7ff02": ["Fäst ", ["label"]]
 }

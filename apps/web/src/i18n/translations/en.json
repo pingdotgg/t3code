@@ -22442,5 +22442,17 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "90dc1a10c5f91071": ["Could not list pinned targets: ", ["cause"]],
+  "a76c815f75905b7c": ["Could not set connection pinned: ", ["cause"]],
+  "2738331b829934c0": "Could not pin environment",
+  "97f8c83ea826b655": "Could not unpin environment",
+  "fd9d8d170c75cbb5": "Failed to pin the environment.",
+  "4836930a469c8a9c": "Failed to unpin the environment.",
+  "70cf445fcddd0a13": "Unpin",
+  "a0264063c718257f": "Pin",
+  "3f48a92617b7e6ce": "Pinned",
+  "f505b62311ba6476": "Other environments",
+  "36fe056f9e13d36f": ["Unpin ", ["label"]],
+  "b71568956ab7ff02": ["Pin ", ["label"]]
 }

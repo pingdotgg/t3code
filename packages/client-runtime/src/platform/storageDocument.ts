@@ -29,6 +29,9 @@ export const ConnectionCatalogDocument = Schema.Struct({
   disabledEnvironmentIds: Schema.Array(EnvironmentId).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
+  pinnedEnvironmentIds: Schema.Array(EnvironmentId).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
 });
 export type ConnectionCatalogDocument = typeof ConnectionCatalogDocument.Type;
 
@@ -39,6 +42,7 @@ export const EMPTY_CONNECTION_CATALOG_DOCUMENT: ConnectionCatalogDocument = Obje
   credentials: [],
   remoteDpopTokens: [],
   disabledEnvironmentIds: [],
+  pinnedEnvironmentIds: [],
 });
 
 export function replaceCatalogValue<A>(
@@ -154,6 +158,7 @@ export function registerConnectionInCatalog(
 export function removeConnectionFromCatalog(
   document: ConnectionCatalogDocument,
   environmentId: EnvironmentId,
+  options?: { readonly preservePin?: boolean },
 ): ConnectionCatalogDocument {
   const next = setRoutesInCatalog(document, environmentId, []);
   return {
@@ -168,6 +173,9 @@ export function removeConnectionFromCatalog(
       (value) => value,
       environmentId,
     ),
+    pinnedEnvironmentIds: options?.preservePin
+      ? next.pinnedEnvironmentIds
+      : removeCatalogValue(next.pinnedEnvironmentIds, (value) => value, environmentId),
     ...(next.githubRoutingPermissions === undefined
       ? {}
       : {
@@ -192,6 +200,26 @@ export function setConnectionEnabledInCatalog(
   return {
     ...document,
     disabledEnvironmentIds: registered && !enabled ? [...without, environmentId] : without,
+  };
+}
+
+export function setConnectionPinnedInCatalog(
+  document: ConnectionCatalogDocument,
+  environmentId: EnvironmentId,
+  pinned: boolean,
+): ConnectionCatalogDocument {
+  const alreadyPinned = document.pinnedEnvironmentIds.includes(environmentId);
+  if (alreadyPinned === pinned) {
+    return document;
+  }
+  const without = removeCatalogValue(
+    document.pinnedEnvironmentIds,
+    (value) => value,
+    environmentId,
+  );
+  return {
+    ...document,
+    pinnedEnvironmentIds: pinned ? [...without, environmentId] : without,
   };
 }
 

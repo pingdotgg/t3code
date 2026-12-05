@@ -1,4 +1,4 @@
-import { useGT } from "gt-react-native";
+import { T, useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 
 import { useNavigation } from "@react-navigation/native";
@@ -8,6 +8,7 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { AppText as Text } from "../../components/ui/AppText";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { LocalEnvironmentList } from "./LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
@@ -21,8 +22,11 @@ export function ConnectionsRouteScreen() {
     onReconnectEnvironment,
     onRemoveEnvironmentPress,
     onSetEnvironmentEnabled,
+    onSetEnvironmentPinned,
     onUpdateEnvironment,
   } = useRemoteConnections();
+  const pinnedEnvironments = connectedEnvironments.filter((environment) => environment.isPinned);
+  const unpinnedEnvironments = connectedEnvironments.filter((environment) => !environment.isPinned);
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [expandedId, setExpandedId] = useState<EnvironmentId | null>(null);
@@ -54,15 +58,57 @@ export function ConnectionsRouteScreen() {
           paddingTop: 16,
         }}
       >
-        <LocalEnvironmentList
-          environments={connectedEnvironments}
-          expandedId={expandedId}
-          onToggle={handleToggle}
-          onReconnect={onReconnectEnvironment}
-          onRemove={onRemoveEnvironmentPress}
-          onSetEnabled={onSetEnvironmentEnabled}
-          onUpdate={onUpdateEnvironment}
-        />
+        {pinnedEnvironments.length > 0 ? (
+          <View collapsable={false} className="gap-5">
+            <View collapsable={false} className="gap-3">
+              <View className="px-1">
+                <Text className="text-sm font-t3-bold uppercase text-foreground-muted">
+                  <T context="section heading for pinned environments">Pinned</T>
+                </Text>
+              </View>
+              <LocalEnvironmentList
+                environments={pinnedEnvironments}
+                expandedId={expandedId}
+                onToggle={handleToggle}
+                onReconnect={onReconnectEnvironment}
+                onRemove={onRemoveEnvironmentPress}
+                onSetEnabled={onSetEnvironmentEnabled}
+                onSetPinned={onSetEnvironmentPinned}
+                onUpdate={onUpdateEnvironment}
+              />
+            </View>
+            {unpinnedEnvironments.length > 0 ? (
+              <View collapsable={false} className="gap-3">
+                <View className="px-1">
+                  <Text className="text-sm font-t3-bold uppercase text-foreground-muted">
+                    <T context="section heading for unpinned environments">Other environments</T>
+                  </Text>
+                </View>
+                <LocalEnvironmentList
+                  environments={unpinnedEnvironments}
+                  expandedId={expandedId}
+                  onToggle={handleToggle}
+                  onReconnect={onReconnectEnvironment}
+                  onRemove={onRemoveEnvironmentPress}
+                  onSetEnabled={onSetEnvironmentEnabled}
+                  onSetPinned={onSetEnvironmentPinned}
+                  onUpdate={onUpdateEnvironment}
+                />
+              </View>
+            ) : null}
+          </View>
+        ) : (
+          <LocalEnvironmentList
+            environments={connectedEnvironments}
+            expandedId={expandedId}
+            onToggle={handleToggle}
+            onReconnect={onReconnectEnvironment}
+            onRemove={onRemoveEnvironmentPress}
+            onSetEnabled={onSetEnvironmentEnabled}
+            onSetPinned={onSetEnvironmentPinned}
+            onUpdate={onUpdateEnvironment}
+          />
+        )}
         {connectedEnvironments
           .filter((environment) => environment.connectionState === "connected")
           .map((environment) => (

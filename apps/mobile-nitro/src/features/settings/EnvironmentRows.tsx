@@ -89,6 +89,10 @@ export function setEnvironmentEnabled(environmentId: EnvironmentId, enabled: boo
   void runAtomCommand(appAtomRegistry, environmentCatalog.setEnabled, { environmentId, enabled });
 }
 
+export function setEnvironmentPinned(environmentId: EnvironmentId, pinned: boolean): void {
+  void runAtomCommand(appAtomRegistry, environmentCatalog.setPinned, { environmentId, pinned });
+}
+
 const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string | Msg> = {
   registered: msg`It stays on your ${{ connect: "T3 Connect" }} account and keeps its host space. Deregister it under ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }} to free it.`,
   unregistered: msg`It's no longer on your ${{ connect: "T3 Connect" }} account.`,
@@ -420,6 +424,17 @@ export function ConnectionEnvironmentRow(props: {
             </Text>
           )}
         </Pressable>
+        <Pressable
+          onPress={() => setEnvironmentPinned(environmentId, entry.pinned !== true)}
+          layout={{ minWidth: 40, minHeight: 40, alignItems: "center", justifyContent: "center" }}
+        >
+          <Icon
+            name="pin"
+            size={15}
+            color={entry.pinned === true ? theme.foreground : theme.iconMuted}
+            opacity={entry.pinned === true ? 1 : 0.45}
+          />
+        </Pressable>
         <Switch
           value={status.enabled}
           disabled={status.unsupported && !status.canRetry}
@@ -526,6 +541,8 @@ function CloudRowShell(props: {
   readonly value: boolean;
   readonly disabled: boolean;
   readonly onValueChange: (enabled: boolean) => void;
+  readonly pinned?: boolean;
+  readonly onTogglePinned?: () => void;
   readonly onOpen?: () => void;
   readonly chevron: "open" | "dimmed" | null;
 }) {
@@ -573,6 +590,19 @@ function CloudRowShell(props: {
             : `${props.statusText} ${m(msg("Trace ID:"))} ${props.traceId}`}
         </Text>
       </Pressable>
+      {props.onTogglePinned === undefined ? null : (
+        <Pressable
+          onPress={props.onTogglePinned}
+          layout={{ minWidth: 40, minHeight: 40, alignItems: "center", justifyContent: "center" }}
+        >
+          <Icon
+            name="pin"
+            size={15}
+            color={props.pinned === true ? theme.foreground : theme.iconMuted}
+            opacity={props.pinned === true ? 1 : 0.45}
+          />
+        </Pressable>
+      )}
       <Switch value={props.value} disabled={props.disabled} onChange={props.onValueChange} />
       {props.chevron === null ? null : (
         <Pressable
@@ -623,6 +653,8 @@ function ConnectedCloudRow(props: {
       value={status.enabled}
       disabled={status.unsupported && !status.canRetry}
       onValueChange={(enabled) => setEnvironmentEnabled(environmentId, enabled)}
+      pinned={presentation.entry.pinned === true}
+      onTogglePinned={() => setEnvironmentPinned(environmentId, presentation.entry.pinned !== true)}
       {...(open === undefined ? {} : { onOpen: () => open(environmentId) })}
       chevron={open === undefined ? null : "open"}
     />
