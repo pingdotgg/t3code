@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -80,6 +80,20 @@ vi.mock(import("../state/session"), async (original) => {
     ...(await original()),
     useEnvironmentScope: hasScope as never,
     readEnvironmentScope: hasScope as never,
+  };
+});
+const fileChecks = vi.hoisted(() => new Map<string, unknown>());
+vi.mock(import("../state/projects"), async (original) => {
+  const actual = await original();
+  type FileMetadata = typeof actual.projectEnvironment.fileMetadata;
+  return {
+    ...actual,
+    projectEnvironment: {
+      ...actual.projectEnvironment,
+      fileMetadata: ((target: Parameters<FileMetadata>[0]) =>
+        fileChecks.get(target.input.path) ??
+        actual.projectEnvironment.fileMetadata(target)) as FileMetadata,
+    },
   };
 });
 const deniedEnvironmentId = vi.hoisted(() => "denied-environment");
@@ -163,6 +177,7 @@ function setup() {
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
   threadWorktrees.clear();
+  fileChecks.clear();
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
 }
@@ -413,6 +428,22 @@ describe("ChatMarkdown inline code paths", () => {
     );
 
     expect(screen.container.textContent).toContain("gives avatars/u1.webp.");
+  });
+
+  it("labels a path by its file name unless the check answers that no file is there", async () => {
+    setup();
+    fileChecks.set("/repo/src/lib.rs", Atom.make(AsyncResult.success({ kind: "file" })));
+    fileChecks.set("/repo/docs/stack.md", Atom.make(AsyncResult.success(null)));
+    fileChecks.set("/repo/src/new.rs", Atom.make(AsyncResult.initial(true)));
+    await using screen = await renderText(
+      "`src/lib.rs` exists, `docs/stack.md` does not, `src/new.rs` is being checked.",
+      { cwd: "/repo", environmentId: EnvironmentId.make("workspace") },
+    );
+
+    expect(screen.container.textContent).toContain(
+      "lib.rs exists, docs/stack.md does not, new.rs is being checked.",
+    );
+    expect(screen.container.textContent).not.toContain("src/");
   });
 });
 

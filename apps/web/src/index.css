@@ -2150,6 +2150,17 @@ code {
   white-space: nowrap;
 }
 
+/* A written path can outgrow the line, and its file name is at the end. */
+.chat-markdown-file-link-written {
+  display: inline;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.chat-markdown-file-link-written > [data-slot="context-chip-label"] {
+  white-space: normal;
+}
+
 .chat-markdown-file-link > :is(svg, img) {
   display: inline;
   margin-inline-end: 0.2em;

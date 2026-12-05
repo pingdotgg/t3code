@@ -1,5 +1,5 @@
 import { useNativeFileDrag } from "../../useNativeFileDrag";
-import { useFileMetadata } from "../../hooks/useFileMetadata";
+import { useFileIsMissing, useFileMetadata } from "../../hooks/useFileMetadata";
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import {
@@ -40,6 +40,8 @@ interface MarkdownFileLinkProps {
   panelPath: string | null;
   line?: number | undefined;
   label: string;
+  /** The path as the message wrote it. It replaces `label` while no file is known at the target. */
+  writtenPath?: string | undefined;
   copyMarkdown: string;
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
@@ -66,7 +68,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   workspaceRelativePath,
   panelPath,
   line,
-  label,
+  label: fileLabel,
+  writtenPath,
   copyMarkdown,
   theme,
   threadRef,
@@ -84,6 +87,12 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const gt = useGT();
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
   const isDirectory = useFileMetadata(environmentId, iconPath)?.kind === "directory";
+  const showsWrittenPath = useFileIsMissing(environmentId, iconPath) && writtenPath !== undefined;
+  const label = showsWrittenPath ? writtenPath : fileLabel;
+  const className = cn(
+    MARKDOWN_FILE_LINK_CLASS_NAME,
+    showsWrittenPath && "chat-markdown-file-link-written",
+  );
   const handleOpenInEditor = () => {
     if (!onOpen) {
       return;
@@ -357,7 +366,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       kind={chipKind}
       dir="ltr"
       render={<a href={href} />}
-      className={MARKDOWN_FILE_LINK_CLASS_NAME}
+      className={className}
       data-markdown-copy={copyMarkdown}
       onClick={(event) => {
         event.preventDefault();
@@ -397,7 +406,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       render={<button type="button" />}
       aria-label={gt`File options for ${{ label }}`}
       aria-haspopup="menu"
-      className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
+      className={cn(className, "select-text")}
       data-markdown-copy={copyMarkdown}
       onClick={handleContextMenu}
       onContextMenu={handleContextMenu}
@@ -438,6 +447,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.panelPath === next.panelPath &&
     previous.line === next.line &&
     previous.label === next.label &&
+    previous.writtenPath === next.writtenPath &&
     previous.copyMarkdown === next.copyMarkdown &&
     previous.theme === next.theme &&
     previous.threadRef === next.threadRef &&

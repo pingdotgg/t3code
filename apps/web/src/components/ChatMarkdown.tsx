@@ -1032,6 +1032,7 @@ function useChatMarkdownState(
     fileLinkMeta: MarkdownFileLinkMeta,
     copyMarkdown: string,
     mediaSource?: string,
+    writtenPath?: string,
   ) => {
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
@@ -1078,6 +1079,7 @@ function useChatMarkdownState(
           },
           fileLinkParentSuffixByPath,
         )}
+        writtenPath={writtenPath}
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}
         threadRef={threadRef}
@@ -1236,6 +1238,8 @@ function MarkdownCode({
         fileLinkMeta,
         `\`${codeText}\``,
         inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
+        // The label is the file name, so only a path with a folder loses text to it.
+        /[\\/]/.test(codeText) ? codeText.trim() : undefined,
       );
     }
   }

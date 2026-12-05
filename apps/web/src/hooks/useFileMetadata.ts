@@ -17,11 +17,12 @@ import {
   normalizeFileMetadataPath,
 } from "@t3tools/shared/path";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
+import type { AsyncResult } from "effect/reactivity";
 import { useContext } from "react";
 
 import { useEnvironmentScope } from "../state/session";
 import { projectEnvironment } from "../state/projects";
-import { useEnvironmentQueryData } from "../state/query";
+import { useEnvironmentQueryData, useEnvironmentQuerySelector } from "../state/query";
 import { FileMetadataThreadContext } from "./FileMetadataThreadProvider";
 
 export function getFileMetadataQueryAtom(
@@ -77,4 +78,22 @@ export function useFileMetadata(
       ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef, true)
       : null,
   );
+}
+
+const answeredMissing = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
+  result._tag === "Success" && result.value === null;
+
+/**
+ * Whether nothing vouches for a file at `path`: the server answered that none is there, or nobody
+ * can be asked. A check still in flight is not an answer, so a file that exists never reads as
+ * missing while its first check runs.
+ */
+export function useFileIsMissing(environmentId: EnvironmentId | null | undefined, path: string) {
+  const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
+  const threadRef = useContext(FileMetadataThreadContext);
+  const query =
+    environmentId && canRead
+      ? getFileMetadataQueryAtom(environmentId, path, undefined, threadRef, true)
+      : null;
+  return useEnvironmentQuerySelector(query, answeredMissing) || query === null;
 }
