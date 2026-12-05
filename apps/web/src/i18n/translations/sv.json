@@ -9820,8 +9820,10 @@
   "ef2f7c9e97179446": ["Tillåta ", ["server"], " att köra ", ["tool"], "?"],
   "f068d785016c5b55": ["Skicka det här meddelandet från ", ["server"], "?"],
   "87a3348166130447": ["Spara ", ["names"], " från ", ["server"], "?"],
+  "a4427248763b54c6": ["Tillåtet i den här konversationen: ", ["tools"]],
   "bdbb9f9945e2b8cf": "Avsluta helskärm",
   "993cd6be4bbfd191": ["Appen ", ["server"]],
+  "cb4e1300af07b4be": "Återkalla verktygsåtkomst",
   "dfc9e11501adf0a2": [
     "Appen ",
     {
@@ -9844,6 +9846,7 @@
     },
     "-server i den här miljön. Uppdatera servern för att använda den."
   ],
+  "26492f348b3f378b": "Granska verktygsbegäran",
   "d71d9f0421ae5254": [
     "Appen ",
     {
@@ -9859,6 +9862,9 @@
       "v": "v"
     }
   ],
+  "64acf77e3e824f0b": "Om du tillåter detta i konversationen kan förhandsvisningen använda verktyget igen, även för att göra ändringar, tills du stänger eller läser in T3 Code på nytt.",
+  "51217f7f2c7c9d5d": "Tillåt i den här konversationen",
+  "65947ad9a6cae20d": "Tillåt en gång",
   "03266c0790a8be16": ["Inloggad på ", ["server"]],
   "247271111f0b1553": ["Logga in på ", ["server"]],
   "8aecbd38f1facf71": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
