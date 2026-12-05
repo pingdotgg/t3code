@@ -75,10 +75,20 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         body.textContainer.lineFragmentPadding = 0
         body.textContainer.widthTracksTextView = false
         body.linkTextAttributes = [.foregroundColor: UIColor.systemBlue]
-        contentView.addSubview(body)
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    // UIKit keeps hidden cells in the collection. When the display changes,
+    // it can draw their entire text into one bitmap. Keep the layout for reuse
+    // but attach the text view only while the row is on screen.
+    func setDisplayed(_ displayed: Bool) {
+        if displayed {
+            contentView.insertSubview(body, aboveSubview: bubble)
+        } else {
+            body.removeFromSuperview()
+        }
+    }
 
     override func prepareForReuse() {
         super.prepareForReuse()

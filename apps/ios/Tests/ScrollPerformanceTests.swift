@@ -251,6 +251,9 @@ final class ScrollPerformanceTests: XCTestCase {
             XCTAssertLessThan(positions[1], positions[0])
             XCTAssertEqual(positions[2], positions[0])
             left.scrollToBottom(animated: false)
+            await drain(left)
+            // A hidden text view left in the window can allocate a bitmap for all 1,500 lines on a fold.
+            XCTAssertNil(first?.window)
         }
         await drain(left)
         for (name, list) in [("left", reading), ("right", following)] {

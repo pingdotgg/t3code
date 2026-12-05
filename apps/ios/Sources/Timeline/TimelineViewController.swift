@@ -789,7 +789,13 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        if let cell = cell as? TimelineCell { configure(cell, at: indexPath.item) }
+        guard let cell = cell as? TimelineCell else { return }
+        cell.setDisplayed(true)
+        configure(cell, at: indexPath.item)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? TimelineCell)?.setDisplayed(false)
     }
 
     private func configure(_ cell: TimelineCell, at index: Int) {
