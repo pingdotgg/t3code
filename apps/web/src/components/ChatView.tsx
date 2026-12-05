@@ -409,7 +409,11 @@ import {
 } from "./chat/useSystemComposerBanners";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
-import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
+import {
+  draftFanoutSelectionsAtom,
+  draftSendInFlightAtom,
+  draftSendState,
+} from "./chat/chatViewSend";
 import {
   isCompactCommandMessage,
   type LocalThreadErrorEntry,
@@ -784,6 +788,7 @@ export default function ChatView(props: ChatViewProps) {
   const [scrollToEndClearance, setScrollToEndClearance] = useState(0);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
+  const sendInFlight = useAtomValue(draftSendInFlightAtom(routeThreadKey));
   const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
   const setMultipleModelSelections = (
     selections: SetStateAction<ReadonlyArray<ModelSelection> | null>,
@@ -2729,7 +2734,7 @@ export default function ChatView(props: ChatViewProps) {
     project: activeProject,
     environmentLabel: activeEnvironment?.label ?? null,
     sendMayLeaveDraftThread: multipleModelSelections !== null || automaticEnvironment,
-    sendBusy: isSendBusy,
+    sendBusy: isSendBusy || sendInFlight,
   });
   const composerBannerItems = (() => {
     const fallbackSelection = draftFallback?.selection;

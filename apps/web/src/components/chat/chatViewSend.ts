@@ -48,12 +48,16 @@ import {
   waitForRevertedMessage,
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { recallComposerMessage } from "./composerPromptHistory";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
 export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
   Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
+);
+export const draftSendInFlightAtom = Atom.family((_routeKey: string) =>
+  Atom.make(false).pipe(Atom.keepAlive),
 );
 const draftSendStateByRouteKey = new Map<
   string,
@@ -65,7 +69,18 @@ const draftSendStateByRouteKey = new Map<
 export function draftSendState(routeKey: string) {
   let state = draftSendStateByRouteKey.get(routeKey);
   if (!state) {
-    state = { sendInFlight: { current: false }, uncertainSubmissions: { current: new Map() } };
+    const inFlight = draftSendInFlightAtom(routeKey);
+    state = {
+      sendInFlight: {
+        get current() {
+          return appAtomRegistry.get(inFlight);
+        },
+        set current(value: boolean) {
+          appAtomRegistry.set(inFlight, value);
+        },
+      },
+      uncertainSubmissions: { current: new Map() },
+    };
     draftSendStateByRouteKey.set(routeKey, state);
   }
   return state;

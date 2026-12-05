@@ -67,7 +67,10 @@ const PNG = Uint8Array.from(
 );
 
 /** Accepts every attachment upload without sending its bytes, until disposed. */
-function acceptAttachmentUploads(): Disposable {
+function acceptAttachmentUploads(gate?: {
+  readonly ready: Promise<void>;
+  readonly onStart: () => void;
+}): Disposable {
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
     Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
   );
@@ -79,7 +82,10 @@ function acceptAttachmentUploads(): Disposable {
   const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
     this: XMLHttpRequest,
   ) {
-    queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
+    if (gate) {
+      gate.onStart();
+      void gate.ready.then(() => this.dispatchEvent(new ProgressEvent("load")));
+    } else queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
   });
   return {
     [Symbol.dispose]: () => {
@@ -414,7 +420,15 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it.each(["pm", "standard", "standard-failed", "image-first", "role-first"] as const)(
+it.each([
+  "pm",
+  "standard",
+  "standard-failed",
+  "image-first",
+  "role-first",
+  "upload-remount",
+  "upload-remount-failed",
+] as const)(
   "Start PM Session opens a named draft and sends as %s under the same thread",
   async (sendRole) => {
     using _environment = installFakeEnvironment([]);
@@ -517,6 +531,7 @@ it.each(["pm", "standard", "standard-failed", "image-first", "role-first"] as co
       ORCHESTRATION_V2_WS_METHODS.launchThread,
       (input: OrchestrationV2ThreadLaunchInput & { readonly threadId: ThreadId }) => {
         launches.push(input);
+        if (sendRole === "upload-remount-failed") return Effect.fail(new LaunchRefused());
         return launchFakeThread(input);
       },
     );
@@ -534,7 +549,16 @@ it.each(["pm", "standard", "standard-failed", "image-first", "role-first"] as co
         compression.gate = null;
       },
     };
-    using _uploads = acceptAttachmentUploads();
+    const upload = Promise.withResolvers<void>();
+    const uploadStarted = Promise.withResolvers<void>();
+    const remountDuringUpload =
+      sendRole === "upload-remount" || sendRole === "upload-remount-failed";
+    using _uploads = acceptAttachmentUploads(
+      remountDuringUpload
+        ? { ready: upload.promise, onStart: () => uploadStarted.resolve() }
+        : undefined,
+    );
+    using _releaseUpload = { [Symbol.dispose]: () => upload.resolve() };
     const start = page.getByRole("button", { name: "Start PM session for Platform" });
     await expect.element(start).toBeEnabled();
     await userEvent.click(start);
@@ -544,7 +568,39 @@ it.each(["pm", "standard", "standard-failed", "image-first", "role-first"] as co
     const pmThreadId = roleWrites[0]?.threadId;
     expect(roleWrites).toEqual([{ threadId: pmThreadId, role: "pm" }]);
 
-    if (sendRole === "image-first" || sendRole === "role-first") {
+    if (remountDuringUpload) {
+      const draftPath = router.history.location.pathname;
+      const editor = page.getByTestId("composer-editor");
+      await userEvent.click(editor);
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([PNG], "upload-pm.png", { type: "image/png" }));
+      editor
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+      await expect.element(page.getByRole("img", { name: "upload-pm.png" })).toBeVisible();
+      await userEvent.keyboard("plan the release{Enter}");
+      await uploadStarted.promise;
+      await router.navigate({
+        to: "/workspace/$metaProjectId",
+        params: { metaProjectId: "meta-platform" },
+      });
+      await expect.element(page.getByTestId("composer-editor")).not.toBeInTheDocument();
+      await router.navigate({ href: draftPath });
+      const standardButton = page.getByRole("button", { name: "Start a standard thread instead" });
+      await expect.element(standardButton).toBeVisible();
+      await expect.element(standardButton).toBeDisabled();
+      expect(launches).toHaveLength(0);
+      expect(roleWrites).toEqual([{ threadId: pmThreadId, role: "pm" }]);
+      upload.resolve();
+      if (sendRole === "upload-remount-failed") {
+        await expect.element(standardButton).toBeEnabled();
+        expect(launches).toHaveLength(1);
+        expect(records.get(pmThreadId!)).toEqual({ role: "pm", metaProjectId: "meta-platform" });
+        return;
+      }
+    } else if (sendRole === "image-first" || sendRole === "role-first") {
       compression.gate = imagePreparation.promise;
       const editor = page.getByTestId("composer-editor");
       await userEvent.click(editor);
@@ -603,7 +659,10 @@ it.each(["pm", "standard", "standard-failed", "image-first", "role-first"] as co
       params: { environmentId: ENVIRONMENT_ID, threadId: pmThreadId! },
     });
     // The persisted view reads the PM record after launch, while the draft banner has gone.
-    const expectedRole = sendRole === "pm" || sendRole === "standard-failed" ? "pm" : "standard";
+    const expectedRole =
+      sendRole === "pm" || sendRole === "standard-failed" || remountDuringUpload
+        ? "pm"
+        : "standard";
     await expect
       .element(page.getByRole("switch", { name: "Toggle PM role for this thread" }))
       .toHaveAttribute("aria-checked", String(expectedRole === "pm"));
