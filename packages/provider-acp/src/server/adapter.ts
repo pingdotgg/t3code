@@ -44,6 +44,7 @@ import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
 import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -1616,6 +1617,12 @@ function acpToolCallDiffUnpreviewable(content: unknown): boolean {
   );
 }
 
+// Always quoted, so whitespace in a path stays inside its token.
+function quotedPatchPath(path: string): string {
+  const quoted = quoteGitPatchPath(path);
+  return quoted.startsWith('"') ? quoted : `"${quoted}"`;
+}
+
 export function acpToolCallDiffPatch(content: unknown): string | undefined {
   if (!Array.isArray(content) || acpToolCallDiffUnpreviewable(content)) {
     return undefined;
@@ -1637,12 +1644,12 @@ export function acpToolCallDiffPatch(content: unknown): string | undefined {
         typeof change?.path === "string"
       ) {
         const oldPath = typeof change.oldPath === "string" ? change.oldPath : change.path;
-        const before = change.operation === "add" ? "/dev/null" : JSON.stringify(`a/${oldPath}`);
+        const before = change.operation === "add" ? "/dev/null" : quotedPatchPath(`a/${oldPath}`);
         const after =
-          change.operation === "delete" ? "/dev/null" : JSON.stringify(`b/${change.path}`);
+          change.operation === "delete" ? "/dev/null" : quotedPatchPath(`b/${change.path}`);
         return [
           {
-            text: `diff --git ${JSON.stringify(`a/${oldPath}`)} ${JSON.stringify(`b/${change.path}`)}\n--- ${before}\n+++ ${after}\n${patch.text.trimStart()}`,
+            text: `diff --git ${quotedPatchPath(`a/${oldPath}`)} ${quotedPatchPath(`b/${change.path}`)}\n--- ${before}\n+++ ${after}\n${patch.text.trimStart()}`,
           },
         ];
       }
@@ -1664,7 +1671,19 @@ export function acpToolCallDiffPatch(content: unknown): string | undefined {
     );
     return structured === undefined || structured.hunks.length === 0
       ? []
-      : [{ text: formatPatch(structured, FILE_HEADERS_ONLY), path: diff.path }];
+      : [
+          {
+            text: formatPatch(
+              {
+                ...structured,
+                oldFileName: quoteGitPatchPath(structured.oldFileName),
+                newFileName: quoteGitPatchPath(structured.newFileName),
+              },
+              FILE_HEADERS_ONLY,
+            ),
+            path: diff.path,
+          },
+        ];
   });
   // Diff parsers split at Git headers once one exists, so every section then needs its own.
   const hasGitHeader = patches.some(({ text }) => /^diff --git /m.test(text));
@@ -1673,7 +1692,7 @@ export function acpToolCallDiffPatch(content: unknown): string | undefined {
     : patches
         .map(({ text, path }) =>
           hasGitHeader && path !== undefined
-            ? `diff --git ${JSON.stringify(`a/${path}`)} ${JSON.stringify(`b/${path}`)}\n${text}`
+            ? `diff --git ${quotedPatchPath(`a/${path}`)} ${quotedPatchPath(`b/${path}`)}\n${text}`
             : text,
         )
         .join("\n");

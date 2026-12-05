@@ -76,6 +76,15 @@ describe("antigravityEditPatch", () => {
     expect(antigravityEditPatch({ path, rawInput: replace, readPreEditFile: () => crlf })).toBe(
       expected,
     );
+    expect(
+      antigravityEditPatch({
+        path: "/workspace/odd\u0007\tname.ts",
+        rawInput: replace,
+        readPreEditFile: () => file,
+      }),
+    ).toBe(
+      `--- "/workspace/odd\\a\\tname.ts"\n+++ "/workspace/odd\\a\\tname.ts"\n@@ -10,1 +10,1 @@\n-const target = 10;\n+const target = 100;\n`,
+    );
     // A target written with CRLF previews the same lines, without carriage returns.
     expect(
       antigravityEditPatch({

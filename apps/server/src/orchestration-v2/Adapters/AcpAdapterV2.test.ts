@@ -467,6 +467,32 @@ describe("acpToolCallDiffPatch", () => {
         "",
       ].join("\n"),
     );
+    assert.equal(
+      acpToolCallDiffPatch([
+        { type: "diff", path: "/repo/odd\u0007\tname.txt", oldText: "x\n", newText: "X\n" },
+        {
+          type: "diff",
+          changes: [{ operation: "modify", path: "/repo/bell\u0007.ts" }],
+          patch: { format: "git_patch", text: "@@ -1 +1 @@\n-a\n+A\n" },
+        },
+      ]),
+      [
+        'diff --git "a//repo/odd\\a\\tname.txt" "b//repo/odd\\a\\tname.txt"',
+        '--- "/repo/odd\\a\\tname.txt"',
+        '+++ "/repo/odd\\a\\tname.txt"',
+        "@@ -1,1 +1,1 @@",
+        "-x",
+        "+X",
+        "",
+        'diff --git "a//repo/bell\\a.ts" "b//repo/bell\\a.ts"',
+        '--- "a//repo/bell\\a.ts"',
+        '+++ "b//repo/bell\\a.ts"',
+        "@@ -1 +1 @@",
+        "-a",
+        "+A",
+        "",
+      ].join("\n"),
+    );
   });
 });
 
