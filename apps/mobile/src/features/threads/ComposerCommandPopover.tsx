@@ -7,6 +7,8 @@ import type {
   EnvironmentMachineKind,
   PullRequestContextMetadata,
   ScopedThreadRef,
+  ProviderInstanceId,
+  ServerProvider,
   ServerProviderPlugin,
   ServerProviderSkill,
   ServerProviderSlashCommand,
@@ -75,6 +77,8 @@ export type ComposerCommandItem =
       readonly id: string;
       readonly type: "skill";
       readonly skill: ServerProviderSkill;
+      readonly sourceProvider?: ServerProvider | null;
+      readonly delegatedInstanceId?: ProviderInstanceId;
       readonly label: string;
       readonly description: string;
     }
@@ -82,6 +86,7 @@ export type ComposerCommandItem =
       readonly id: string;
       readonly type: "plugin";
       readonly plugin: ServerProviderPlugin;
+      readonly sourceProvider?: ServerProvider | null;
       readonly label: string;
       readonly description: string;
     }
@@ -199,6 +204,8 @@ const CommandRow = memo(function CommandRow(props: {
   readonly isSlashSkill: boolean;
 }) {
   const iconName = itemIcon(props.item);
+  const sourceProvider =
+    props.item.type === "skill" || props.item.type === "plugin" ? props.item.sourceProvider : null;
 
   return (
     <Pressable
@@ -230,7 +237,7 @@ const CommandRow = memo(function CommandRow(props: {
       <Text
         className={cn(
           "shrink-0 text-base font-t3-medium text-foreground",
-          props.item.type === "thread" && "max-w-[45%]",
+          (props.item.type === "thread" || sourceProvider) && "max-w-[45%]",
         )}
         numberOfLines={1}
       >
@@ -247,6 +254,21 @@ const CommandRow = memo(function CommandRow(props: {
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
           {props.item.description}
         </Text>
+      ) : sourceProvider ? (
+        <View className="flex-1" />
+      ) : null}
+      {sourceProvider ? (
+        <View
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel={sourceProvider.displayName ?? sourceProvider.driver}
+        >
+          <ProviderIcon
+            iconUrl={sourceProvider.iconUrl}
+            provider={sourceProvider.driver}
+            size={16}
+          />
+        </View>
       ) : null}
     </Pressable>
   );

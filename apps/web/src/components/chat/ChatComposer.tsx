@@ -55,6 +55,7 @@ import { formatComposerModelMention } from "@t3tools/client-runtime/composer-mod
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  serializeComposerDelegatedSkillMention,
   serializeComposerFileLink,
   serializeComposerPluginMention,
 } from "@t3tools/shared/composerTrigger";
@@ -283,7 +284,11 @@ import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { useComposerRestingTransition } from "./useComposerRestingTransition";
 import { ComposerCommandMenuLayer } from "./ComposerCommandMenuLayer";
 import { useRestingComposerControlsLayout } from "./useRestingComposerControlsLayout";
-import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
+import { supportsProviderSkillDelegation } from "@t3tools/shared/inlineSkills";
+import {
+  ProviderSkillWorkspaceSnapshotRefresh,
+  useProviderWorkspaceSnapshotRefresh,
+} from "./useProviderWorkspaceSnapshotRefresh";
 import { useComposerProviderModel } from "./useComposerProviderModel";
 import { useComposerImageGroups } from "./useComposerImageGroups";
 import { useComposerStash } from "./useComposerStash";
@@ -993,6 +998,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  const delegatedSkillProviders = providerInstanceEntries
+    .filter(
+      (entry) =>
+        entry.instanceId !== selectedProviderEntry?.instanceId &&
+        entry.enabled &&
+        supportsProviderSkillDelegation(entry.snapshot),
+    )
+    .map((entry) => entry.snapshot);
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
@@ -1192,6 +1205,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProvider,
     selectedProviderStatus,
     selectedProviderSkills,
+    delegatedSkillProviders,
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
@@ -2082,7 +2096,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (item.type === "plugin" && trigger.kind !== "path") return;
       const replacement =
         (item.type === "skill"
-          ? "$" + item.skill.name
+          ? item.delegatedInstanceId
+            ? serializeComposerDelegatedSkillMention({
+                instanceId: item.delegatedInstanceId,
+                name: item.skill.name,
+                displayName: item.label,
+              })
+            : "$" + item.skill.name
           : serializeComposerPluginMention(item.plugin)) + " ";
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
@@ -3798,6 +3818,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
               {composerSuggestionsVisible && (
                 <ComposerCommandMenuLayer anchor={composerMenuAnchor}>
+                  {composerTrigger?.kind === "path"
+                    ? delegatedSkillProviders.map((provider) => (
+                        <ProviderSkillWorkspaceSnapshotRefresh
+                          key={provider.instanceId}
+                          environmentId={environmentId}
+                          gitCwd={gitCwd}
+                          instanceId={provider.instanceId}
+                        />
+                      ))
+                    : null}
                   <ComposerCommandMenu
                     listId={composerSuggestionListId}
                     items={composerMenuItems}

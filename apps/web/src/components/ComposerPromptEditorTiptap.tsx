@@ -347,6 +347,7 @@ const ComposerSkillExtension = Node.create({
       skillName: { default: "" },
       skillLabel: { default: "" },
       skillDescription: { default: null },
+      source: { default: null },
     };
   },
   parseHTML() {
@@ -453,9 +454,11 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
   const skills = use(RichComposerSkillsContext);
   const skillName = (node.attrs.skillName as string) ?? "";
   const skillDescription = (node.attrs.skillDescription as string | null) ?? null;
-  const skill = skills.find(
-    (candidate) => candidate.name === skillName && isProviderSkillUserInvocable(candidate),
-  );
+  const skill = node.attrs.source
+    ? undefined
+    : skills.find(
+        (candidate) => candidate.name === skillName && isProviderSkillUserInvocable(candidate),
+      );
   // The node outlives a provider switch, so its stored label can be another provider's.
   const skillLabel = skill
     ? formatProviderSkillDisplayName(skill)
@@ -1527,6 +1530,7 @@ function ComposerPromptEditorTiptapInner(
           const isChip = (token: (typeof tokens)[number] | undefined) =>
             token?.type === "mention" ||
             token?.type === "plugin" ||
+            token?.type === "delegated-skill" ||
             (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
             (token?.type === "model" && isKnownModel(token.instanceId, token.model));
           const lastToken = tokens.at(-1);
