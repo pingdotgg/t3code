@@ -1,4 +1,4 @@
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { type EnvironmentId, type ProviderInstanceId } from "@t3tools/contracts";
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
@@ -13,6 +13,23 @@ const providerWorkspaceSnapshotRefresh = createProviderWorkspaceSnapshotRefreshA
   providers: serverEnvironment.providersValueAtom,
   refreshProviders: serverEnvironment.refreshProviders,
 });
+
+export function ProviderSkillWorkspaceSnapshotRefresh(input: {
+  readonly environmentId: EnvironmentId;
+  readonly gitCwd: string | null;
+  readonly instanceId: ProviderInstanceId;
+}) {
+  useAtomMount(
+    input.gitCwd
+      ? providerWorkspaceSnapshotRefresh({
+          environmentId: input.environmentId,
+          instanceId: input.instanceId,
+          cwd: input.gitCwd,
+        })
+      : idleRefreshAtom,
+  );
+  return null;
+}
 
 const idleRefreshAtom: Atom.Atom<ProviderWorkspaceSnapshotRefreshState | undefined> = Atom.make<
   ProviderWorkspaceSnapshotRefreshState | undefined

@@ -25,6 +25,11 @@ export function planClaudeSkillDispatch(
   /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
 ): ClaudeSkillDispatch | undefined {
+  const leadingSkill = /^\/([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/u.exec(
+    prompt.slice(mentionsFrom),
+  )?.[1];
+  if (leadingSkill !== undefined && skills.has(leadingSkill)) return undefined;
+
   const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
     const name = match[2] ?? "";
     const skill = skills.get(name);

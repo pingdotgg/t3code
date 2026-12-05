@@ -44,6 +44,7 @@ import { withTurnStartReservation, withWorkspaceLease } from "../workspace/works
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { makeRestoreMissingWorktree } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -67,6 +68,9 @@ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { delegateSelectedSkills } from "./ProviderSkillDelegation.ts";
+import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
@@ -270,12 +274,14 @@ export const layer: Layer.Layer<
   | GitWorkflowService.GitWorkflowService
   | ProjectService.ProjectService
   | ProviderAuthService.ProviderAuthService
+  | ProviderRegistry.ProviderRegistry
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | RunExecutionService.RunExecutionServiceV2
   | RuntimePolicy.RuntimePolicyV2
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | TaskFolders.TaskFolders
+  | ThreadManagementService.ThreadManagementService
 > = Layer.effect(
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
@@ -287,6 +293,14 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
+    const skillDelegationContext = yield* Effect.context<
+      | ProviderRegistry.ProviderRegistry
+      | ThreadManagementService.ThreadManagementService
+      | ProjectService.ProjectService
+      | IdAllocator.IdAllocatorV2
+      | FileSystem.FileSystem
+      | ServerConfig.ServerConfig
+    >();
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
@@ -994,13 +1008,25 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const messageText = withMessageSenderNote(
-        providerMessage,
-        projectComposerContextForProvider({
+      const delegated = yield* delegateSelectedSkills({
+        thread: projection.thread,
+        run,
+        message: providerMessage,
+        text: projectComposerContextForProvider({
           text: providerMessage.text,
           records: providerMessage.context?.records ?? [],
         }),
-      );
+      }).pipe(Effect.provideContext(skillDelegationContext), Effect.result);
+      if (delegated._tag === "Failure") {
+        yield* settleStartFailure({
+          signal: "skill-delegation-failure",
+          title: "Could not start the selected skill",
+          error: delegated.failure,
+          message: userFacingDispatchErrorMessage(delegated.failure) ?? delegated.failure.message,
+        });
+        return;
+      }
+      const messageText = withMessageSenderNote(providerMessage, delegated.success);
       // Native goal commands go verbatim; handoff history waits a turn.
       const goalDriver =
         session.driver === "codex" ||

@@ -36,6 +36,7 @@ export const layer = Layer.mergeAll(
   }),
   Layer.mock(ProjectService.ProjectService)({
     getById: () => Effect.succeedNone,
+    workspaceScanDirectory: Effect.succeed,
   }),
 );
 

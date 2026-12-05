@@ -15,6 +15,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
+const EMPTY_SKILL_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@t3tools/contracts";
@@ -29,11 +30,16 @@ import {
   setComposerDraftContext,
   useComposerDraftSelection,
 } from "../../state/use-composer-drafts";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import {
+  formatProviderSkillDisplayName,
+  isDelegatableProviderSkill,
+  supportsProviderSkillDelegation,
+} from "@t3tools/shared/inlineSkills";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   detectComposerTrigger,
   replaceTextRange,
+  serializeComposerDelegatedSkillMention,
   serializeComposerFileLink,
   serializeComposerPluginMention,
   type ComposerTrigger,
@@ -242,7 +248,14 @@ export function resolveComposerCommandSelection(input: {
   } else if (item.type === "plugin") {
     replacement = serializeComposerPluginMention(item.plugin) + " ";
   } else if (item.type === "skill") {
-    replacement = `$${item.skill.name} `;
+    replacement =
+      (item.delegatedInstanceId
+        ? serializeComposerDelegatedSkillMention({
+            instanceId: item.delegatedInstanceId,
+            name: item.skill.name,
+            displayName: item.label,
+          })
+        : "$" + item.skill.name) + " ";
   } else if (item.type === "slash-command") {
     replacement = `/${item.command} `;
   } else if (item.type === "provider-slash-command") {
@@ -275,6 +288,7 @@ export function useComposerCommandMenu({
   onOpenModelPicker,
   modelOptions,
   modelProviders,
+  skillProviders = EMPTY_SKILL_PROVIDERS,
   onFreshSession,
   offersSideChat = false,
 }: {
@@ -301,6 +315,7 @@ export function useComposerCommandMenu({
   readonly onOpenModelPicker: () => void;
   readonly modelOptions?: ReadonlyArray<ModelOption>;
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
+  readonly skillProviders?: ReadonlyArray<ServerProvider>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
@@ -327,6 +342,11 @@ export function useComposerCommandMenu({
     ? resolveProviderSkillsForCwd(selectedProviderStatus, projectCwd)
     : [];
   const selectedProviderInstanceId = selectedProviderStatus?.instanceId;
+  const delegatedSkillProviders = skillProviders.filter(
+    (provider) =>
+      provider.instanceId !== selectedProviderInstanceId &&
+      supportsProviderSkillDelegation(provider),
+  );
   const refreshWorkspaceSnapshot = useAtomRefresh(
     environmentId && projectCwd && selectedProviderInstanceId
       ? providerWorkspaceSnapshotRefresh({
@@ -447,6 +467,7 @@ export function useComposerCommandMenu({
           id: `skill:${skill.name}`,
           type: "skill" as const,
           skill,
+          sourceProvider: selectedProviderStatus,
           label: `skill:${skill.name}`,
           description: skill.shortDescription ?? skill.description ?? "",
         }));
@@ -454,19 +475,39 @@ export function useComposerCommandMenu({
       return [...commandItems, ...skillItems];
     }
 
-    function skillItems(fromMention = false) {
-      const enabledSkills = dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable));
+    function skillItems(fromMention = false, delegate?: ServerProvider) {
+      const availableSkills = delegate
+        ? resolveProviderSkillsForCwd(delegate, projectCwd).filter(
+            (skill) =>
+              isDelegatableProviderSkill(skill) &&
+              !skills.some(
+                (localSkill) =>
+                  isProviderSkillUserInvocable(localSkill) && localSkill.path === skill.path,
+              ),
+          )
+        : skills;
+      const enabledSkills = dedupeProviderSkillsByName(
+        availableSkills.filter(isProviderSkillUserInvocable),
+      );
       const normalizedQuery = normalizeSearchQuery(query, {
         trimLeadingPattern: /^\p{Sc}+/u,
       });
 
       const itemOf = (skill: (typeof enabledSkills)[number]) => ({
-        id: "skill:" + skill.name,
+        id: delegate
+          ? "delegated-skill:" + JSON.stringify([delegate.instanceId, skill.name])
+          : "skill:" + skill.name,
         type: "skill" as const,
         skill,
+        sourceProvider: delegate ?? selectedProviderStatus,
+        ...(delegate && { delegatedInstanceId: delegate.instanceId }),
         label: formatProviderSkillDisplayName(skill),
         description: [
-          fromMention ? gt("Skill", { $context: "agent skill" }) : "",
+          delegate
+            ? (delegate.displayName ?? delegate.driver)
+            : fromMention
+              ? gt("Skill", { $context: "agent skill" })
+              : "",
           skill.shortDescription ?? skill.description,
         ]
           .filter(Boolean)
@@ -564,10 +605,12 @@ export function useComposerCommandMenu({
       return [
         ...slashItems(true),
         ...skillItems(true),
+        ...delegatedSkillProviders.flatMap((provider) => skillItems(true, provider)),
         ...searchComposerPlugins(selectedProviderStatus, projectCwd, query).map((plugin) => ({
           id: "plugin:" + plugin.id,
           type: "plugin" as const,
           plugin,
+          sourceProvider: selectedProviderStatus,
           label: plugin.displayName,
           description: [gt("Plugin"), plugin.marketplace, plugin.description]
             .filter(Boolean)
@@ -727,6 +770,7 @@ export function useComposerCommandMenu({
     trigger,
     items,
     skills,
+    delegatedSkillProviders,
     isLoading:
       trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
     error:

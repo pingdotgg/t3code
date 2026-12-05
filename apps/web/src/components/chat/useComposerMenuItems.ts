@@ -24,7 +24,10 @@ import {
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import {
+  formatProviderSkillDisplayName,
+  isDelegatableProviderSkill,
+} from "@t3tools/shared/inlineSkills";
 
 import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
@@ -33,6 +36,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   searchComposerPlugins,
+  resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useVisibleThreadShells } from "~/state/entities";
@@ -80,6 +84,7 @@ export function useComposerMenuItems({
   selectedProvider,
   selectedProviderStatus,
   selectedProviderSkills,
+  delegatedSkillProviders,
   selectedProviderSlashCommands,
   showSkillsInSlashMenu,
   workspaceSkillsScanning,
@@ -100,6 +105,7 @@ export function useComposerMenuItems({
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderStatus: ServerProvider | null;
+  readonly delegatedSkillProviders: ReadonlyArray<ServerProvider>;
   readonly selectedProviderSkills: ServerProvider["skills"];
   readonly selectedProviderSlashCommands: ServerProvider["slashCommands"];
   readonly showSkillsInSlashMenu: boolean;
@@ -221,10 +227,43 @@ export function useComposerMenuItems({
           ? [
               ...slashItems(true),
               ...skillItems(),
+              ...delegatedSkillProviders.flatMap((provider) =>
+                searchProviderSkills(
+                  resolveProviderSkillsForCwd(provider, gitCwd).filter(
+                    (skill) =>
+                      isDelegatableProviderSkill(skill) &&
+                      !selectedProviderSkills.some(
+                        (localSkill) =>
+                          localSkill.enabled &&
+                          localSkill.userInvocable !== false &&
+                          localSkill.path === skill.path,
+                      ),
+                  ),
+                  query,
+                  20,
+                )
+                  .slice(0, 20)
+                  .map((skill) => ({
+                    id: "delegated-skill:" + JSON.stringify([provider.instanceId, skill.name]),
+                    type: "skill" as const,
+                    skill,
+                    provider: provider.driver,
+                    sourceProvider: provider,
+                    delegatedInstanceId: provider.instanceId,
+                    label: formatProviderSkillDisplayName(skill),
+                    description: [
+                      provider.displayName ?? provider.driver,
+                      skill.shortDescription ?? skill.description,
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  })),
+              ),
               ...searchComposerPlugins(selectedProviderStatus, gitCwd, query).map((plugin) => ({
                 id: "plugin:" + plugin.id,
                 type: "plugin" as const,
                 plugin,
+                sourceProvider: selectedProviderStatus,
                 label: plugin.displayName,
                 description: [gt("Plugin"), plugin.marketplace, plugin.description]
                   .filter(Boolean)
@@ -336,6 +375,7 @@ export function useComposerMenuItems({
             id: `skill:${selectedProvider}:${skill.name}`,
             type: "skill" as const,
             provider: selectedProvider,
+            sourceProvider: selectedProviderStatus,
             skill,
             label: `/skill:${skill.name}`,
             description:
@@ -377,6 +417,7 @@ export function useComposerMenuItems({
         id: `skill:${selectedProvider}:${skill.name}`,
         type: "skill" as const,
         provider: selectedProvider,
+        sourceProvider: selectedProviderStatus,
         skill,
         label: formatProviderSkillDisplayName(skill),
         description:
