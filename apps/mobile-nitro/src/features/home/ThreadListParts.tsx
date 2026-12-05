@@ -15,6 +15,9 @@ const SHELF_LABELS = {
   settled: msg({ context: "thread list section" })`Settled`,
 } as const;
 
+// apps/mobile's sidebar pane: an 8 pt list gutter plus 0.75 rem (10.5 pt) of row padding.
+const SIDEBAR_EDGE_INSET = 18.5;
+
 /** apps/mobile's ThreadListV2ShelfHeader: a label, the shelf's count, and a disclosure chevron. */
 export function ShelfHeader(props: {
   readonly kind: keyof typeof SHELF_LABELS;
@@ -35,8 +38,8 @@ export function ShelfHeader(props: {
         alignItems: "center",
         gap: 8,
         minHeight: 32,
-        paddingLeft: 20,
-        paddingRight: 20,
+        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
       }}
     >
       <Text fontSize={13} fontWeight="medium" color={color} numberOfLines={1} layout={{ flex: 1 }}>
@@ -68,8 +71,8 @@ export function ShowMoreRow(props: {
         alignItems: "center",
         gap: 10,
         minHeight: 36,
-        paddingLeft: 20,
-        paddingRight: 20,
+        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
       }}
     >
       <Icon name="chevron.down" size={14} color={color} />
