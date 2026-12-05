@@ -49,6 +49,7 @@ import {
   threadContextsReferencedByAnswer,
 } from "../../pendingUserInput";
 import {
+  moveQuestionAttachmentsToDraft,
   questionAttachmentDraftId,
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
@@ -536,7 +537,7 @@ export function usePendingThreadRequests(input: {
       return;
     }
     // The option replaces the custom answer. Anything typed there is the
-    // user's text, so it goes back to the thread draft instead of vanishing.
+    // user's, with what they attached, so it goes back to the thread draft.
     const displacedAnswer =
       readPendingUserInputDraft(draftScope).activePendingDraftAnswers[questionId]?.customAnswer;
     const currentPrompt =
@@ -571,6 +572,7 @@ export function usePendingThreadRequests(input: {
           ),
           { appendReference: false },
         );
+        moveQuestionAttachmentsToDraft([questionTarget], composerDraftTarget);
       }
     }
     setPendingUserInputAnswersByRequestId((existing) => {

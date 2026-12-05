@@ -14,7 +14,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { create } from "zustand";
-import { DraftId, useComposerDraftStore } from "./composerDraftStore";
+import { type ComposerThreadTarget, DraftId, useComposerDraftStore } from "./composerDraftStore";
 import {
   cancelPreparingComposerImages,
   countPreparingComposerImages,
@@ -193,12 +193,31 @@ function returnUnsentAnswersToThreadDraft(
     ),
   );
   const wasUnanswered = (key: string) => key.startsWith(threadPrefix) && !otherRequestKeys.has(key);
-  for (const key of preparingKeys.filter(wasUnanswered)) {
-    movePreparingComposerImagesToThread(key, target);
-  }
-  const questionDrafts = Object.entries(store.draftsByThreadKey).filter(([key]) =>
-    wasUnanswered(key),
+  moveQuestionAttachmentsToDraft(
+    [...new Set([...preparingKeys, ...Object.keys(store.draftsByThreadKey)])].filter(wasUnanswered),
+    target,
   );
+}
+
+/** Moves the questions' images and files, including ones still preparing, into `target`. */
+export function moveQuestionAttachmentsToDraft(
+  questionKeys: ReadonlyArray<string>,
+  target: ComposerThreadTarget,
+): void {
+  const store = useComposerDraftStore.getState();
+  if (typeof target !== "string") {
+    for (const key of questionKeys) {
+      const preparing = countPreparingComposerImages(key);
+      if (preparing === 0) continue;
+      movePreparingComposerImagesToThread(key, target);
+      // Moved images finish into the thread, so they no longer hold this question's send.
+      changeQuestionAttachmentPreparation(DraftId.make(key), -preparing);
+    }
+  }
+  const questionDrafts = questionKeys.flatMap((key) => {
+    const draft = store.draftsByThreadKey[key];
+    return draft ? [[key, draft] as const] : [];
+  });
   const images = questionDrafts.flatMap(([, draft]) => draft.images);
   const files = questionDrafts.flatMap(([, draft]) => draft.files);
   if (images.length === 0 && files.length === 0) return;
