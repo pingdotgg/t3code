@@ -2155,6 +2155,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         secrets(yield* service.updateSettings(patch({ ...elsewhere, secret: SECRET_REDACTED }))),
         kept(""),
       );
+      // The marker as a Latin-1 round trip leaves it is still the marker, here and at a new address.
+      const mangled = "\u00e2\u0080\u00a2".repeat(6);
+      yield* service.updateSettings(patch({ ...saved, secret: "saved-fixture" }));
+      assert.deepEqual(
+        secrets(yield* service.updateSettings(patch({ ...saved, secret: mangled }))),
+        kept("saved-fixture"),
+      );
+      assert.deepEqual(
+        secrets(yield* service.updateSettings(patch({ ...elsewhere, secret: mangled }))),
+        kept(""),
+      );
+      // No re-encoding changes one bullet differently from the rest, so these are typed secrets.
+      for (const typed of [
+        "\u00e2\u20ac\u00a2" + "\u00e2\u0080\u00a2".repeat(5),
+        "\u2022".repeat(7),
+      ]) {
+        assert.deepEqual(
+          secrets(yield* service.updateSettings(patch({ ...saved, secret: typed }))),
+          kept(typed),
+        );
+      }
       assert.deepEqual(
         secrets(yield* service.updateSettings(patch({ ...saved, secret: "typed-fixture" }))),
         kept("typed-fixture"),
@@ -2295,6 +2316,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.deepEqual(removed.cloudSpeechCredentials, { openai: "", xai: work, openrouter: "" });
       assert.equal(removed.easDeviceHosts[0]?.accessToken, "");
       assert.deepEqual(Object.keys(removed.secretProviders), ["work"]);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
+  it.effect("does not take a re-encoded redaction marker in the settings file for a key", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const store = yield* ServerSecretStore.ServerSecretStore;
+      const mangled = "\u00e2\u20ac\u00a2".repeat(6);
+      const source = (managementKey: string) => ({
+        kind: "cliproxy",
+        url: "https://hub.test",
+        managementKey,
+        enabled: true,
+      });
+      const secretName = (id: string) =>
+        `usage-limit-source-${Buffer.from(id).toString("base64url")}`;
+      // An earlier build stored the re-encoded marker as this source's key.
+      yield* store.set(secretName("stored"), new TextEncoder().encode(mangled));
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({
+          usageLimitSources: { copied: source(mangled), stored: source(SECRET_REDACTED) },
+        }),
+      );
+
+      const settings = yield* (yield* ServerSettingsModule.ServerSettingsService).getSettings;
+
+      assert.equal(
+        settings.usageLimitSources[UsageLimitSourceId.make("copied")]?.managementKey,
+        "",
+      );
+      assert.equal(
+        settings.usageLimitSources[UsageLimitSourceId.make("stored")]?.managementKey,
+        "",
+      );
+      assert.isFalse(yield* fs.exists(path.join(config.secretsDir, `${secretName("copied")}.bin`)));
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
