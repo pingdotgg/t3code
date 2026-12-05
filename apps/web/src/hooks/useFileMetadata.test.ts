@@ -19,7 +19,7 @@ it.each([
   ["report:42", "/workspace", "/workspace/report:42"],
   ["/workspace/report:42", undefined, "/workspace/report:42"],
 ])("stats the literal chip path %s in %s", (path, cwd, expected) => {
-  expect(getFileMetadataQueryAtom(environmentId, path, cwd, null, true)).toBe(expected);
+  expect(getFileMetadataQueryAtom(environmentId, path, cwd, true)).toBe(expected);
 });
 
 it("still strips line positions from terminal link references", () => {
