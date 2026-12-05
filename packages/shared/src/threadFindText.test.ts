@@ -39,6 +39,7 @@ it("indexes the spaces typed at the start of a user's lines, as the bubble shows
   ]);
   const indexed = (text: string) =>
     searchableMessageSegments({ role: "user", text, streaming: false });
+  expect(indexed(">   [!TIP]*not alert*\n>   line 2")).toEqual(["  [!TIP]not alert", "   line 2"]);
   // A task's checkbox does not move where its continuation lines start.
   expect(indexed("- [ ] task\n    detail")).toEqual([" task", "   detail"]);
   // A space or tab written as a character reference is dropped there, as without the indentation.
