@@ -17,7 +17,10 @@ vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
 }));
 
 import { act, fakeTimers, render } from "../../../test/render";
+import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { threadContextReference } from "../../lib/composerContextRecords";
+import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
@@ -277,4 +280,49 @@ it("sets the custom answer's image aside with its text when an option replaces i
     images: [expect.objectContaining({ id: "shade" })],
   });
   expect(store.getComposerDraft(questionDraft)?.images ?? []).toEqual([]);
+});
+
+it("gives the image back to a custom answer restored with undo, which keeps its thread chip", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("restored-attachments-environment");
+  const projection = questionProjection(threadRef.threadId, ["restored"]);
+  const threadDraft = { environmentId, threadId: projection.thread.id };
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "restored",
+    "question-0",
+  );
+  const reference = threadContextRecord(
+    { environmentId, threadId: ThreadId.make("reference-thread") },
+    "Reference work",
+  );
+  const answer = `Like ${formatInlineContextReference(threadContextReference(reference))}`;
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+  );
+  const store = useComposerDraftStore.getState();
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
+  store.setThreadContexts(questionDraft, [reference]);
+  store.addImages(questionDraft, [
+    {
+      type: "image",
+      id: "shade",
+      name: "shade.png",
+      mimeType: "image/png",
+      sizeBytes: 5,
+      previewUrl: "blob:shade",
+      file: new File(["shade"], "shade.png", { type: "image/png" }),
+    },
+  ]);
+
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  expect(store.getComposerDraft(threadDraft)?.images).toHaveLength(1);
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", answer));
+
+  expect(store.getComposerDraft(threadDraft)?.images ?? []).toEqual([]);
+  expect(store.getComposerDraft(questionDraft)).toMatchObject({
+    images: [expect.objectContaining({ id: "shade", previewUrl: "blob:shade" })],
+    threadContexts: [reference],
+  });
 });
