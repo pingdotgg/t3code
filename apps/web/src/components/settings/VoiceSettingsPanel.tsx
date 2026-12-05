@@ -1831,12 +1831,18 @@ export function VoiceSettingsPanel() {
               ? gt`Apple Speech handles silence itself.`
               : destination.cloudProvider === "openai"
                 ? gt`OpenAI handles silence itself.`
-                : gt`Skip silence and background noise before transcribing.`
+                : destination.cloudProvider === "openrouter"
+                  ? gt`Not available with OpenRouter.`
+                  : gt`Skip silence and background noise before transcribing.`
           }
           control={
             <Switch
               aria-label={gt`Silence filtering`}
-              disabled={destination.device || destination.cloudProvider === "openai"}
+              disabled={
+                destination.device ||
+                destination.cloudProvider === "openai" ||
+                destination.cloudProvider === "openrouter"
+              }
               checked={settings.speechSilenceFiltering}
               onCheckedChange={(checked) =>
                 void updateClientSettings({ speechSilenceFiltering: checked })

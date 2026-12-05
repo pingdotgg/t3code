@@ -20135,6 +20135,7 @@
   "a80be162a9d3b484": "Silence filtering",
   "8a0ee30310422da0": "Apple Speech handles silence itself.",
   "faa84e2e7a110a61": "OpenAI handles silence itself.",
+  "6bbaf73ad3b961f6": "Not available with OpenRouter.",
   "3483526c02430954": "Skip silence and background noise before transcribing.",
   "668fb6a958fc31ba": "Remove filler words",
   "0d6a19b554e8592c": "Not available with Apple Speech.",
