@@ -28,7 +28,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
-import { ToggleRow } from "../settings/controls.tsx";
+import { SwitchGlyph } from "../settings/controls.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 
 const PAGE_SIZE = 100;
@@ -120,6 +120,9 @@ function BranchRow(props: {
   readonly subtitle: string | undefined;
   readonly selected: boolean;
   readonly disabled: boolean;
+  /** The rows share one card: the first and last round its corners. */
+  readonly first: boolean;
+  readonly last: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -128,34 +131,54 @@ function BranchRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 12,
-        minHeight: 52,
-        paddingLeft: 20,
-        paddingRight: 20,
-        paddingTop: 6,
-        paddingBottom: 6,
+        gap: 11,
+        paddingLeft: 15,
+        paddingRight: 16,
+        paddingTop: 12,
+        paddingBottom: 12,
       }}
     >
-      <Icon name="arrow.triangle.branch" size={16} color={theme.iconMuted} />
-      <View layout={{ flex: 1, gap: 2 }}>
+      <Icon name="arrow.triangle.branch" size={17} color={theme.iconMuted} />
+      <View layout={{ flex: 1 }}>
         <Text
           fontSize={16}
+          fontWeight="medium"
           color={props.disabled ? theme.tertiary : theme.foreground}
           numberOfLines={1}
           ellipsizeMode="tail"
+          layout={{ height: 24 }}
         >
           {props.branch.name}
         </Text>
         {props.subtitle === undefined ? null : (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ height: 16 }}>
             {props.subtitle}
           </Text>
         )}
       </View>
-      {props.selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+      {props.selected ? <Icon name="checkmark" size={16} color={theme.foreground} /> : null}
     </View>
   );
-  return props.disabled ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;
+  return (
+    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: props.last ? 12 : 0 }}>
+      <View
+        layout={{ overflow: "hidden" }}
+        style={{
+          background: theme.groupedCard,
+          cornerRadius: props.first || props.last ? 24 : 0,
+          maskedCorners: [
+            ...(props.first ? (["topLeft", "topRight"] as const) : []),
+            ...(props.last ? (["bottomLeft", "bottomRight"] as const) : []),
+          ],
+        }}
+      >
+        {props.first ? null : (
+          <View layout={{ height: 1, marginLeft: 44 }} style={{ background: theme.separator }} />
+        )}
+        {props.disabled ? row : <Pressable onPress={props.onPress}>{row}</Pressable>}
+      </View>
+    </View>
+  );
 }
 
 function BranchPicker(props: { readonly draft: NewChatDraft }) {
@@ -213,17 +236,32 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
         title={{ text: worktree ? m(msg("Base branch")) : m(msg("Branch")) }}
         search={{ placeholder: m(msg("Find a branch")), onChange: setQuery, debounceMs: 150 }}
       />
-      <ScrollPage paddingTop={12} paddingBottom={24}>
+      <ScrollPage paddingTop={16} paddingBottom={24}>
         {worktree && context.isGitRepo ? (
           <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
-            <GroupedSection
-              footer={m(msg("Fetches the base branch and starts the worktree from its remote."))}
-            >
-              <ToggleRow
-                title={m(msg("Start from remote"))}
-                value={context.startFromOrigin}
-                onChange={(startFromOrigin) => updateNewChat({ startFromOrigin })}
-              />
+            <GroupedSection>
+              <Pressable
+                onPress={() => updateNewChat({ startFromOrigin: !context.startFromOrigin })}
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  height: 49,
+                  paddingLeft: 14,
+                  paddingRight: 14,
+                }}
+              >
+                <Text
+                  fontSize={16}
+                  fontWeight="medium"
+                  color={theme.foreground}
+                  numberOfLines={1}
+                  layout={{ flex: 1 }}
+                >
+                  {m(msg("Start from remote"))}
+                </Text>
+                <SwitchGlyph on={context.startFromOrigin} disabled={false} />
+              </Pressable>
             </GroupedSection>
           </View>
         ) : null}
@@ -254,7 +292,8 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
             {...(pages.error === null ? {} : { detail: pages.error })}
           />
         ) : null}
-        {branches.map((branch) => {
+        {/* One List cell per branch, so a long ref list only mounts the rows on screen. */}
+        {branches.map((branch, index) => {
           // The outbox starts a checkout in the project folder, so another worktree's branch waits.
           const elsewhere =
             !worktree &&
@@ -264,12 +303,14 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
             <BranchRow
               key={`${branch.remoteName ?? "local"}:${branch.name}`}
               branch={branch}
+              first={index === 0}
+              last={index === branches.length - 1}
               subtitle={
                 switching === branch.name
                   ? m(msg("Switching…"))
                   : elsewhere
                     ? m(msg("Checked out in another worktree"))
-                    : branchBadge(branch, project, m)
+                    : branchBadge(branch, project, m)?.toUpperCase()
               }
               selected={branch.name === selected}
               disabled={switching !== null || elsewhere || (!worktree && !canSwitch)}

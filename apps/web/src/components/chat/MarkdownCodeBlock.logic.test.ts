@@ -17,3 +17,29 @@ describe("isClosedCodeFence", () => {
     }
   });
 });
+
+describe("isClosedCodeFence in a blockquote", () => {
+  const quotedPre = (source: string) => {
+    const quote = markdownTree(source).children.find(
+      (child) => child.type === "element" && child.tagName === "blockquote",
+    );
+    const quoted =
+      quote?.type === "element" ? quote.children.find((c) => c.type === "element") : undefined;
+    const code = quoted?.type === "element" ? quoted.children[0] : undefined;
+    const content = code?.type === "element" ? code.children[0] : undefined;
+    if (quoted?.type !== "element" || content?.type !== "text") {
+      throw new Error("Expected a quoted code block");
+    }
+    return isClosedCodeFence(quoted, source, content.value);
+  };
+  const body = ["> ```mermaid", "> graph TD", ">   A --> B"];
+
+  it("does not treat the next outer fence opener as the quote's closer", () => {
+    expect(quotedPre([...body, "```"].join("\n"))).toBe(false);
+    expect(quotedPre([...body, "```text"].join("\n"))).toBe(false);
+  });
+
+  it("recognizes a genuine quoted closing fence", () => {
+    expect(quotedPre([...body, "> ```"].join("\n"))).toBe(true);
+  });
+});

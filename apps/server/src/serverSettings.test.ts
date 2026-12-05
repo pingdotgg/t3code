@@ -40,6 +40,7 @@ import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSe
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -497,6 +498,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         ),
       );
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "shows clients saved OTLP URLs redacted and keeps them when the redacted form is saved back",
+    () =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const tracesUrl = "https://user:otlp-password@otel.example/v1/traces?api_key=otlp-key";
+        const metricsUrl = "http://localhost:4318/v1/metrics";
+        const saved = yield* serverSettings.updateSettings({
+          observability: { otlpTracesUrl: tracesUrl, otlpMetricsUrl: metricsUrl },
+        });
+
+        const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+          secretReferences: true,
+        });
+        assert.notInclude(JSON.stringify(client), "otlp-password");
+        assert.notInclude(JSON.stringify(client), "otlp-key");
+        assert.equal(client.observability.otlpMetricsUrl, metricsUrl);
+        // The same form the server config reports for a running endpoint, so Settings can compare them.
+        assert.equal(client.observability.otlpTracesUrl, redactConfiguredUrl(tracesUrl));
+
+        const echoed = yield* serverSettings.updateSettings({
+          observability: client.observability,
+        });
+        assert.equal(echoed.observability.otlpTracesUrl, tracesUrl);
+        assert.equal(echoed.observability.otlpMetricsUrl, metricsUrl);
+
+        const edited = yield* serverSettings.updateSettings({
+          observability: { otlpTracesUrl: "https://otel.example/v1/traces" },
+        });
+        assert.equal(edited.observability.otlpTracesUrl, "https://otel.example/v1/traces");
+      }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("keeps an external settings edit that the watcher has not reloaded yet", () =>
@@ -2576,7 +2610,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   );
 
   it.effect(
-    "reads MCP servers pasted into settings.json as written, without touching the file",
+    "reads MCP servers pasted into settings.json as written, showing their secrets redacted",
     () =>
       Effect.gen(function* () {
         const serverConfig = yield* ServerConfig.ServerConfig;
@@ -2592,7 +2626,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             },
             gmail: {
               serverUrl: "https://gmailmcp.googleapis.com/mcp/v1",
-              oauth: { clientId: "client-id", clientSecret: "${GMAIL_CLIENT_SECRET}" },
+              oauth: { clientId: "client-id", clientSecret: "hand-edited-secret" },
             },
             docs: {
               command: "npx",
@@ -2616,7 +2650,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             transport: {
               type: "http",
               url: "https://mcp.linear.app/mcp",
-              headers: [{ name: "Authorization", value: "Bearer hand-edited", sensitive: false }],
+              headers: [{ name: "Authorization", value: "Bearer hand-edited", sensitive: true }],
             },
           },
           gmail: {
@@ -2627,7 +2661,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               headers: [],
               oauth: {
                 clientId: "client-id",
-                clientSecret: { value: "${GMAIL_CLIENT_SECRET}", sensitive: false },
+                clientSecret: { value: "hand-edited-secret", sensitive: true },
               },
             },
           },
@@ -2651,6 +2685,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         );
         // Even a key typed into the file is left where it is.
         assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), file);
+
+        // A client sees the header and client secret redacted; saving that view keeps their values.
+        const forClient = ServerSettingsModule.redactServerSettingsForClient(settings, {
+          secretReferences: true,
+        });
+        const headers = (server: (typeof settings.mcpServers)[string] | undefined) =>
+          server?.transport.type === "http" ? server.transport.headers : [];
+        const clientSecret = (server: (typeof settings.mcpServers)[string] | undefined) =>
+          server?.transport.type === "http" ? server.transport.oauth?.clientSecret : undefined;
+        assert.deepEqual(headers(forClient.mcpServers.linear), [
+          { name: "Authorization", value: "", sensitive: true, valueRedacted: true },
+        ]);
+        assert.deepEqual(clientSecret(forClient.mcpServers.gmail), {
+          value: "",
+          sensitive: true,
+          valueRedacted: true,
+        });
+        yield* serverSettings.updateSettings({
+          mcpServers: { linear: forClient.mcpServers.linear!, gmail: forClient.mcpServers.gmail! },
+        });
+        const saved = yield* serverSettings.getSettings;
+        assert.equal(headers(saved.mcpServers.linear)[0]?.value, "Bearer hand-edited");
+        assert.equal(clientSecret(saved.mcpServers.gmail)?.value, "hand-edited-secret");
+        const savedFile = yield* fileSystem.readFileString(serverConfig.settingsPath);
+        assert.notInclude(savedFile, "Bearer hand-edited");
+        assert.notInclude(savedFile, "hand-edited-secret");
       }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
@@ -3005,7 +3065,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         },
       });
 
-      const environment = yield* resolveProviderInstanceTerminalEnvironment({
+      const { env: environment } = yield* resolveProviderInstanceTerminalEnvironment({
         deriveProviderInstanceConfigMap,
         serverSettings,
         path,
