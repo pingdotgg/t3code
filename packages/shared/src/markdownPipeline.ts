@@ -52,6 +52,8 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
   return (tree: MarkdownImageHastNode) => {
     const anchors: Array<MarkdownImageHastNode | null> = [];
     const anchorAt = new Map<MarkdownImageHastNode, MarkdownImageHastNode | null>();
+    // A bare `<a>` opened in an attributed anchor closes it only if the bare one closes too.
+    const nested = new Set<MarkdownImageHastNode>();
     let rawTextTag: string | undefined;
     const visit = (node: MarkdownImageHastNode) => {
       if (node.type === rawType && typeof node.value === "string") {
@@ -78,9 +80,15 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
           ) {
             rawTextTag = opening;
           } else if (opening === "a") {
-            anchors.push(node.value === tag && /^<a\s*\/?>$/i.test(tag) ? node : null);
+            const bare = node.value === tag && /^<a\s*\/?>$/i.test(tag);
+            if (anchors.at(-1) === null) {
+              if (bare) nested.add(node);
+              else anchors.pop();
+            }
+            anchors.push(bare ? node : null);
           } else if (closing === "a") {
-            anchors.pop();
+            const anchor = anchors.pop();
+            if (anchor && nested.has(anchor)) anchors.pop();
           }
         }
       } else if (rawType === "html" && node.type === "text" && (rawTextTag || anchors.length > 0)) {

@@ -13,6 +13,7 @@ import {
   getDefaultCloneUrl,
   githubIncompleteOwnerRepositoryMessage,
   normalizePastedCloneUrl,
+  resolveAddProjectEnvironment,
   sortAddProjectProviderSources,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
@@ -289,5 +290,20 @@ describe("add project shared logic", () => {
     expect(findExistingAddProject({ projects, environmentId: env, path: "/repo" })?.id).toBe(
       "project",
     );
+  });
+});
+
+describe("resolveAddProjectEnvironment", () => {
+  it("does not redirect an explicit unavailable environment to another environment", () => {
+    const offline = {
+      environmentId: EnvironmentId.make("environment-a"),
+      connectionState: "offline" as const,
+    };
+    const connected = {
+      environmentId: EnvironmentId.make("environment-b"),
+      connectionState: "connected" as const,
+    };
+    expect(resolveAddProjectEnvironment([offline, connected], offline.environmentId)).toBeNull();
+    expect(resolveAddProjectEnvironment([offline, connected], null)).toBe(connected);
   });
 });
