@@ -35,12 +35,8 @@ export function reviewPositionInPatch(
     } else if (!inHunks && text.startsWith("--- ")) {
       oldPath = headerPath(text, "a/");
     } else if (!inHunks && text.startsWith("+++ ")) {
-      const targetPath = headerPath(text, "b/") ?? oldPath;
-      inFile = targetPath === path;
-      renamedFrom =
-        inFile && oldPath !== null && oldPath.trim().length > 0 && oldPath !== path
-          ? oldPath
-          : undefined;
+      inFile = (headerPath(text, "b/") ?? oldPath) === path;
+      renamedFrom = inFile && oldPath !== null && oldPath !== path ? oldPath : undefined;
     } else if (text.startsWith("@@")) {
       // Every file's hunks count, so another file's `+++ ` source line is never a header.
       const header = HUNK_HEADER.exec(text);

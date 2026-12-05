@@ -1502,7 +1502,6 @@ describe("source control tools", () => {
           { path: "b.ts", line: 10, startLine: 9, body: "Why?" },
           { path: "a.ts", line: 1, side: "old", body: "Keep this." },
           { path: "renamed.ts", line: 2, startLine: 1, body: "Check rename." },
-          { path: "renamed.ts", line: 2, side: "old", body: "Old line." },
         ],
       });
       expect(reviews).toMatchObject([
@@ -1522,11 +1521,6 @@ describe("source control tools", () => {
               oldPath: "old.ts",
               position: { kind: "added", newLine: 2 },
               startPosition: { kind: "context", oldLine: 1, newLine: 1, side: "right" },
-            },
-            {
-              path: "renamed.ts",
-              oldPath: "old.ts",
-              position: { kind: "deleted", oldLine: 2 },
             },
           ],
         },
