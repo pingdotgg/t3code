@@ -488,7 +488,7 @@ const variablesOf = (transport: McpServerTransport) =>
 // Arguments compare one by one: `["a b"]` and `["a", "b"]` show the same command line.
 function sameAddress(found: McpServerTransport, saved: McpServerTransport) {
   if (found.type === "http" || saved.type === "http") {
-    return found.type === saved.type && found.url === saved.url;
+    return found.type === "http" && saved.type === "http" && found.url === saved.url;
   }
   return (
     found.command === saved.command &&
