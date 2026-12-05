@@ -12626,6 +12626,11 @@
   "023a426959e8afde": "Remove",
   "2753a3e4baa36a2a": "Method on this device",
   "fe0de592a034f8ce": "Needs iOS 26",
+  "b4239818d2052662": "Not available on this device",
+  "a5d663cb5eb06212": "Deletes the downloaded model from this device.",
+  "5d4b16777d8d0444": "Cancelling…",
+  "a0e3bdce805a6717": "Apple Speech isn't available here. Choose Parakeet in Settings → Voice.",
+  "aa8a2303603a510f": "Apple Speech isn't available here. Download Parakeet in Settings → Voice.",
   "5739aaca3ebea32a": "Built into iOS, in many languages.",
   "57f00705e43bc1c1": [
     "About 480 MB. Keep ",

@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { VoiceTranscriber } from "@t3tools/client-runtime/voice-input";
 import type { ParakeetState } from "../../native/parakeet";
 
-const platform = vi.hoisted(() => ({ OS: "ios" as "ios" | "android" }));
+const platform = vi.hoisted(() => ({
+  OS: "ios" as "ios" | "android",
+  Version: "18.5" as string | number,
+}));
 vi.mock("react-native", () => ({ Platform: platform }));
 
 import {
@@ -163,24 +166,47 @@ describe("resolveVoiceTranscriber", () => {
   it.each([
     [
       "ios",
+      "18.5",
       { status: "not-downloaded" },
       "Apple Speech needs iOS 26. Download Parakeet in Settings → Voice.",
     ],
-    ["ios", { status: "ready" }, "Apple Speech needs iOS 26. Choose Parakeet in Settings → Voice."],
     [
       "ios",
+      "18.5",
+      { status: "ready" },
+      "Apple Speech needs iOS 26. Choose Parakeet in Settings → Voice.",
+    ],
+    [
+      "ios",
+      "26.1",
+      { status: "not-downloaded" },
+      "Apple Speech isn't available here. Download Parakeet in Settings → Voice.",
+    ],
+    [
+      "ios",
+      "27.2",
+      { status: "ready" },
+      "Apple Speech isn't available here. Choose Parakeet in Settings → Voice.",
+    ],
+    [
+      "ios",
+      "18.5",
       { status: "unsupported" },
       "This device can't transcribe speech. See Settings → Voice.",
     ],
-    ["android", null, "This device can't transcribe speech. See Settings → Voice."],
-  ] as const)("explains that %s with Parakeet %o cannot transcribe", async (os, state, message) => {
-    platform.OS = os;
-    const parakeetState = state && { ...state, computeUnits: "neural-engine" as const };
-    expect(await resolve(sources({ parakeet: parakeetState, system: null }))).toMatchObject({
-      code: "unavailable",
-      message,
-    });
-  });
+    ["android", 36, null, "This device can't transcribe speech. See Settings → Voice."],
+  ] as const)(
+    "explains that %s %s with Parakeet %o cannot transcribe",
+    async (os, version, state, message) => {
+      platform.OS = os;
+      platform.Version = version;
+      const parakeetState = state && { ...state, computeUnits: "neural-engine" as const };
+      expect(await resolve(sources({ parakeet: parakeetState, system: null }))).toMatchObject({
+        code: "unavailable",
+        message,
+      });
+    },
+  );
 
   it("stops waiting when the tap is cancelled", async () => {
     const controller = new AbortController();

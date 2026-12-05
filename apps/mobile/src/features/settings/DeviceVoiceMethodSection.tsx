@@ -2,6 +2,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useGT } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
+import { useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -19,6 +20,7 @@ import {
   parakeetStateAtom,
 } from "../voice-input/deviceVoiceMethod";
 import { localVoiceTranscriberAtom, voiceInputAtom } from "../voice-input/VoiceInputProvider";
+import { appleSpeechNeedsNewerSystem } from "../voice-input/voiceTranscriberResolution";
 import { SettingsSection } from "./components/SettingsSection";
 
 const APPLE_SPEECH = "Apple Speech";
@@ -63,7 +65,10 @@ export function DeviceVoiceMethodSection() {
   const confirmRemove = () =>
     Dialog.confirm({
       title: gt`Remove ${{ model: PARAKEET }}?`,
-      message: gt`Frees about 480 MB. Dictation on this device uses ${{ engine: APPLE_SPEECH }} again.`,
+      message:
+        parakeetSelected && apple !== null
+          ? gt`Frees about 480 MB. Dictation on this device uses ${{ engine: APPLE_SPEECH }} again.`
+          : gt`Deletes the downloaded model from this device.`,
       confirmText: gt({ context: "verb, delete a downloaded model" })`Remove`,
       destructive: true,
       onConfirm: () => void removeParakeet(method === "parakeet"),
@@ -78,10 +83,12 @@ export function DeviceVoiceMethodSection() {
             apple === "checking"
               ? gt`Checking…`
               : apple === null
-                ? gt`Needs iOS 26`
+                ? appleSpeechNeedsNewerSystem()
+                  ? gt`Needs iOS 26`
+                  : gt`Not available on this device`
                 : gt`Built into iOS, in many languages.`
           }
-          selected={method === "apple-speech"}
+          selected={method === "apple-speech" && apple !== null}
           disabled={apple === null}
           onPress={() => setDeviceVoiceModel(null)}
         />
@@ -138,29 +145,8 @@ function ParakeetRows(props: {
         </View>
       );
     case "downloading":
-    case "preparing": {
-      const percent =
-        state.status === "downloading" ? Math.round((state.progress ?? 0) * 100) : undefined;
-      return (
-        <View className="border-t border-border-subtle">
-          <ListActionRow
-            icon="xmark"
-            label={PARAKEET}
-            description={
-              percent === undefined
-                ? gt`Preparing… · Tap to cancel`
-                : gt`${{ percent }}% downloaded · Tap to cancel`
-            }
-            onPress={() => void parakeetModel?.cancelDownload()}
-          />
-          <Progress
-            className="bg-grouped-card px-4 pb-3"
-            percent={percent}
-            label={gt`${{ model: PARAKEET }} download progress`}
-          />
-        </View>
-      );
-    }
+    case "preparing":
+      return <ParakeetProgressRow state={state} />;
     case "incomplete":
       return (
         <>
@@ -207,4 +193,39 @@ function ParakeetRows(props: {
         </>
       );
   }
+}
+
+function ParakeetProgressRow(props: { readonly state: ParakeetState }) {
+  const gt = useGT();
+  // Preparing can't be interrupted natively, so a cancel may take a while to land; say so at once.
+  const [cancelling, setCancelling] = useState(false);
+  const percent =
+    props.state.status === "downloading"
+      ? Math.round((props.state.progress ?? 0) * 100)
+      : undefined;
+  return (
+    <View className="border-t border-border-subtle">
+      <ListActionRow
+        icon="xmark"
+        label={PARAKEET}
+        description={
+          cancelling
+            ? gt`Cancelling…`
+            : percent === undefined
+              ? gt`Preparing… · Tap to cancel`
+              : gt`${{ percent }}% downloaded · Tap to cancel`
+        }
+        disabled={cancelling}
+        onPress={() => {
+          setCancelling(true);
+          void parakeetModel?.cancelDownload();
+        }}
+      />
+      <Progress
+        className="bg-grouped-card px-4 pb-3"
+        percent={percent}
+        label={gt`${{ model: PARAKEET }} download progress`}
+      />
+    </View>
+  );
 }

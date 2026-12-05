@@ -49,12 +49,22 @@ function routeMessage(problem: VoiceRouteProblem): string {
   }
 }
 
+/** Apple Speech needs iOS 26; on a newer system it can still be missing on unsupported hardware. */
+export function appleSpeechNeedsNewerSystem(): boolean {
+  return Platform.OS === "ios" && Number.parseInt(String(Platform.Version), 10) < 26;
+}
+
 function deviceMessage(parakeet: ParakeetState | null): string {
   if (Platform.OS !== "ios" || !parakeet || parakeet.status === "unsupported")
     return m(msg("This device can't transcribe speech. See Settings → Voice."));
-  return parakeet.status === "ready"
-    ? m(msg("Apple Speech needs iOS 26. Choose Parakeet in Settings → Voice."))
-    : m(msg("Apple Speech needs iOS 26. Download Parakeet in Settings → Voice."));
+  const ready = parakeet.status === "ready";
+  if (appleSpeechNeedsNewerSystem())
+    return ready
+      ? m(msg("Apple Speech needs iOS 26. Choose Parakeet in Settings → Voice."))
+      : m(msg("Apple Speech needs iOS 26. Download Parakeet in Settings → Voice."));
+  return ready
+    ? m(msg("Apple Speech isn't available here. Choose Parakeet in Settings → Voice."))
+    : m(msg("Apple Speech isn't available here. Download Parakeet in Settings → Voice."));
 }
 
 /**
