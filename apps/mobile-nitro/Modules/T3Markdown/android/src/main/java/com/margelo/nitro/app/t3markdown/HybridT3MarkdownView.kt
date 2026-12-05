@@ -1,11 +1,18 @@
 package com.margelo.nitro.app.t3markdown
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -14,12 +21,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.Layout
-import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.style.AbsoluteSizeSpan
 import android.text.style.BackgroundColorSpan
+import android.text.style.CharacterStyle
 import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.LeadingMarginSpan
@@ -32,6 +39,7 @@ import android.text.style.TypefaceSpan
 import android.util.Base64
 import android.util.LruCache
 import android.util.TypedValue
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -46,9 +54,11 @@ import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import java.io.File
 import java.lang.ref.WeakReference
+import java.text.BreakIterator
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.regex.Pattern
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
@@ -65,6 +75,7 @@ private constructor(
 ) : HybridT3MarkdownViewSpec(), NativeView, ViewOperations by nativeState {
   private var dirty = false
   private var onLinkPressListener: Callback<(url: String) -> Unit>? = null
+  private var onLinkMenuActionListener: Callback<(url: String, id: String) -> Unit>? = null
   private var onImagePressListener: Callback<(url: String) -> Unit>? = null
   private var onLayoutInvalidatedListener: Callback<() -> Unit>? = null
   private var onTaskListItemPressListener: Callback<(index: Double, checked: Boolean, text: String) -> Unit>? = null
@@ -92,6 +103,11 @@ private constructor(
       dirty = true
     }
 
+  override var linkMenusJson: String = ""
+
+  // The text view already measures to its content when offered more width than it needs.
+  override var hugsContent: Boolean = false
+
   override var blockSlotsJson: String = ""
 
   override fun setOnLayoutInvalidated(listener: Callback<() -> Unit>?) {
@@ -101,6 +117,10 @@ private constructor(
   override fun setOnLinkPress(listener: Callback<(url: String) -> Unit>?) {
     onLinkPressListener = listener
     textView.onLinkClick = { url -> handleLinkPress(url) }
+  }
+
+  override fun setOnLinkMenuAction(listener: Callback<(url: String, id: String) -> Unit>?) {
+    onLinkMenuActionListener = listener
   }
 
   override fun setOnImagePress(listener: Callback<(url: String) -> Unit>?) {
@@ -145,6 +165,38 @@ private constructor(
     } catch (_: Throwable) {}
   }
 
+  /** A long-pressed link's own menu from `linkMenusJson`, else Open and Copy. */
+  private fun showLinkMenu(url: String, x: Float, y: Float) {
+    val own = parseLinkMenus(linkMenusJson)[url]
+    val style = parseStyle(styleJson)
+    textView.setOnCreateContextMenuListener { menu, _, _ ->
+      if (own != null) {
+        for (item in own) {
+          menu.add(item.label).apply {
+            isEnabled = !item.disabled
+            setOnMenuItemClickListener {
+              onLinkMenuActionListener?.callAndForget(url, item.id)
+              true
+            }
+          }
+        }
+      } else {
+        menu.add(style.openLinkLabel).setOnMenuItemClickListener {
+          handleLinkPress(url)
+          true
+        }
+        menu.add(style.copyLinkLabel).setOnMenuItemClickListener {
+          val clipboard =
+            textView.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+          clipboard?.setPrimaryClip(ClipData.newPlainText(url, url))
+          true
+        }
+      }
+    }
+    textView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    textView.showContextMenu(x, y)
+  }
+
   private fun applyRenderedMarkdown() {
     val density = textView.resources.displayMetrics.density
     val style = parseStyle(styleJson)
@@ -176,13 +228,14 @@ private constructor(
   init {
     nativeState.bind(this)
     textView.onLinkClick = { url -> handleLinkPress(url) }
+    textView.onLinkLongClick = { url, x, y -> showLinkMenu(url, x, y) }
     textView.onImageClick = { url -> onImagePressListener?.callAndForget(url) }
   }
 
   companion object : HybridT3MarkdownViewSpec.Companion {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val styleCache = HashMap<String, MarkdownStyle>(16)
-    private val linkVariantCache = LruCache<String, Map<String, LinkVariant>>(64)
+    private val linkVariantCache = LruCache<String, DocumentLinks>(64)
     private val renderedCache = LruCache<String, CharSequence>(128)
     private val imageBitmapCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
       override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -204,33 +257,98 @@ private constructor(
     private fun cacheKey(styleJson: String, linksJson: String, density: Float, markdown: String): String =
       "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:$markdown"
 
-    private fun parseLinkVariants(json: String): Map<String, LinkVariant> {
-      if (json.isBlank()) return emptyMap()
-      linkVariantCache.get(json)?.let { return it }
+    private val linkMenuCache = LruCache<String, Map<String, List<LinkMenuItem>>>(16)
+
+    private fun parseLinkMenus(json: String): Map<String, List<LinkMenuItem>> {
+      if (json.isEmpty()) return emptyMap()
+      linkMenuCache.get(json)?.let { return it }
       val parsed = try {
-        val arr = JSONArray(json)
-        val map = HashMap<String, LinkVariant>(arr.length())
-        for (i in 0 until arr.length()) {
-          val obj = arr.optJSONObject(i) ?: continue
-          val url = obj.optString("url").takeIf { it.isNotEmpty() } ?: continue
-          val color = parseCssColor(obj.optString("color"))
-          val pillObj = obj.optJSONObject("pill")
-          val pill = pillObj?.let { p ->
-            LinkPill(
-              label = p.optString("label"),
-              radiusDp = p.optDouble("radius", 6.0).toFloat(),
-              padHDp = p.optDouble("paddingHorizontal", 5.0).toFloat(),
-              padVDp = p.optDouble("paddingVertical", 2.0).toFloat(),
-            )
+        val entries = JSONArray(json)
+        val map = HashMap<String, List<LinkMenuItem>>(entries.length())
+        for (i in 0 until entries.length()) {
+          val entry = entries.optJSONObject(i) ?: continue
+          val url = entry.optString("url")
+          val values = entry.optJSONArray("items") ?: continue
+          val items = ArrayList<LinkMenuItem>(values.length())
+          for (j in 0 until values.length()) {
+            val value = values.optJSONObject(j) ?: continue
+            val id = value.optString("id")
+            val label = value.optString("label")
+            if (id.isEmpty() || label.isEmpty()) continue
+            items.add(LinkMenuItem(id, label, value.optBoolean("disabled", false)))
           }
-          map[url] = LinkVariant(url = url, color = color, pill = pill)
+          if (url.isNotEmpty() && items.isNotEmpty()) map[url] = items
         }
         map
       } catch (_: Throwable) {
         emptyMap()
       }
+      linkMenuCache.put(json, parsed)
+      return parsed
+    }
+
+    private fun parseLinkVariant(obj: JSONObject): LinkVariant {
+      val pill = obj.optJSONObject("pill")
+      return LinkVariant(
+        color = parseCssColor(obj.optString("color")),
+        icon = obj.optString("icon"),
+        iconTint = parseCssColor(obj.optString("iconTint"))?.let {
+          PorterDuffColorFilter(it, PorterDuff.Mode.SRC_IN)
+        },
+        pill = pill?.let {
+          LinkPill(it.optString("label"), it.optDouble("paddingHorizontal", 5.0).toFloat())
+        },
+      )
+    }
+
+    private fun parseLinkVariants(json: String): DocumentLinks {
+      if (json.isBlank()) return DocumentLinks.NONE
+      linkVariantCache.get(json)?.let { return it }
+      val parsed = try {
+        val arr = JSONArray(json)
+        val map = HashMap<String, LinkVariant>(arr.length())
+        var textPattern: Pattern? = null
+        for (i in 0 until arr.length()) {
+          val obj = arr.optJSONObject(i) ?: continue
+          val pattern = obj.optString("textLinkPattern")
+          if (pattern.isNotEmpty()) {
+            if (textPattern == null) textPattern = compilePattern(pattern)
+            continue
+          }
+          val url = obj.optString("url")
+          // The first entry for a link wins, as the first matching variant does on iOS.
+          if (url.isNotEmpty() && !map.containsKey(url)) map[url] = parseLinkVariant(obj)
+        }
+        DocumentLinks(map, textPattern)
+      } catch (_: Throwable) {
+        DocumentLinks.NONE
+      }
       linkVariantCache.put(json, parsed)
       return parsed
+    }
+
+    private fun compilePattern(pattern: String): Pattern? =
+      try {
+        Pattern.compile(pattern)
+      } catch (_: Throwable) {
+        null
+      }
+
+    private val iconBitmaps = ConcurrentHashMap<String, Bitmap>()
+    private val missingIcons = ConcurrentHashMap.newKeySet<String>()
+
+    /** A link icon by its path in the app's assets, where the build puts the module's `vendor/icons`. */
+    private fun loadIcon(path: String?): Bitmap? {
+      if (path.isNullOrEmpty() || path.contains("..")) return null
+      iconBitmaps[path]?.let { return it }
+      if (missingIcons.contains(path)) return null
+      val bitmap = try {
+        AndroidHost.context.assets.open(path).use { BitmapFactory.decodeStream(it) }
+      } catch (_: Throwable) {
+        null
+      }
+      if (bitmap == null) missingIcons.add(path) else iconBitmaps[path] = bitmap
+      return bitmap
     }
 
     private fun parseStyle(json: String): MarkdownStyle {
@@ -244,12 +362,23 @@ private constructor(
         val strikeColor = parseCssColor(obj.optString("strikethroughColor")) ?: bodyColor
         val codeColor = parseCssColor(obj.optString("codeColor")) ?: strongColor
         val codeBg = parseCssColor(obj.optString("codeBlockBackgroundColor")) ?: 0x18808080
+        val inlineCodeBg = parseCssColor(obj.optString("codeBackgroundColor")) ?: codeBg
         val codeText = parseCssColor(obj.optString("codeBlockColor")) ?: bodyColor
         val codeBorder = parseCssColor(obj.optString("codeBlockBorderColor")) ?: 0x33808080
         val quoteColor = parseCssColor(obj.optString("blockquoteColor")) ?: bodyColor
         val quoteBorder = parseCssColor(obj.optString("blockquoteBorderColor")) ?: 0x66808080
         val hrColor = parseCssColor(obj.optString("thematicBreakColor")) ?: 0x33808080
         val bulletColor = parseCssColor(obj.optString("listStyleBulletColor")) ?: bodyColor
+        val labels = obj.optJSONObject("labels")
+        val linkVariants = ArrayList<Pair<Pattern, LinkVariant>>()
+        val variantValues = obj.optJSONArray("linkVariants")
+        if (variantValues != null) {
+          for (index in 0 until variantValues.length()) {
+            val entry = variantValues.optJSONObject(index) ?: continue
+            val pattern = compilePattern(entry.optString("pattern")) ?: continue
+            linkVariants.add(pattern to parseLinkVariant(entry))
+          }
+        }
         val syntaxObj = obj.optJSONObject("codeBlockSyntaxColors")
         val syntax = SyntaxColors(
           keyword = parseCssColor(syntaxObj?.optString("keyword")) ?: 0xFFCF222E.toInt(),
@@ -268,6 +397,7 @@ private constructor(
           strikethroughColor = strikeColor,
           inlineCodeColor = codeColor,
           inlineCodeFontSize = obj.optDouble("codeFontSize", 14.4).toFloat(),
+          inlineCodeBg = inlineCodeBg,
           codeBlockColor = codeText,
           codeBlockBg = codeBg,
           codeBlockBorder = codeBorder,
@@ -286,6 +416,12 @@ private constructor(
           ),
           syntax = syntax,
           isDark = isLightColor(bodyColor),
+          openLinkLabel = labels?.optString("openLink").orEmpty().ifEmpty { "Open link" },
+          copyLinkLabel = labels?.optString("copyLink").orEmpty().ifEmpty { "Copy link" },
+          linkVariants = linkVariants,
+          taskCheckedColor = parseCssColor(obj.optString("taskListCheckedColor")) ?: linkColor,
+          taskBorderColor = parseCssColor(obj.optString("taskListBorderColor")) ?: bulletColor,
+          taskCheckmarkColor = parseCssColor(obj.optString("taskListCheckmarkColor")) ?: Color.WHITE,
         )
       } catch (_: Throwable) {
         MarkdownStyle.DEFAULT
@@ -323,7 +459,7 @@ private constructor(
       styleJson: String,
       linksJson: String,
       style: MarkdownStyle,
-      links: Map<String, LinkVariant>,
+      links: DocumentLinks,
       density: Float,
       onImageLoaded: (() -> Unit)?,
     ): CharSequence {
@@ -409,19 +545,32 @@ private constructor(
     private val HEADING_RE = Regex("^(#{1,6})\\s+(.+?)\\s*#*$")
     private val HR_RE = Regex("^(\\s*[-*_]\\s*){3,}$")
     private val UL_RE = Regex("^(\\s*)[-*+]\\s+(.*)$")
-    private val OL_RE = Regex("^(\\s*)(\\d+)\\.\\s+(.*)$")
+    private val OL_RE = Regex("^(\\s*)(\\d+)[.)]\\s+(.*)$")
     private val TASK_RE = Regex("^\\[([ xX])]\\s+(.*)$")
     private val TABLE_SEP_RE = Regex("^\\|?(\\s*:?-+:?\\s*\\|)+(\\s*:?-+:?\\s*)?\\|?$")
+    private val ESCAPE_RE = Regex("\\\\([!-/:-@\\[-`{-~])")
 
     private val INLINE_RE = Regex(
-      "`([^`]+)`" +
+      // 1: a backslash escape
+      "\\\\([!-/:-@\\[-`{-~])" +
+        // 2: inline code
+        "|`([^`]+)`" +
+        // 3: image alt, 4/5: its destination
         "|!\\[([^\\]]*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
-        "|\\[([^\\]]+)\\]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)" +
+        // 6: link label, 7/8: its destination
+        "|\\[((?:\\\\.|[^\\]\\\\])+)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
+        // 9/10: strong
         "|\\*\\*([^*]+)\\*\\*" +
-        "|__([^_]+)__" +
+        "|(?<![A-Za-z0-9_])__([^_]+)__(?![A-Za-z0-9_])" +
+        // 11: strikethrough
         "|~~([^~]+)~~" +
+        // 12/13: emphasis; an underscore inside a word (snake_case) is text
         "|(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)" +
-        "|(?<!_)_([^_\\n]+)_(?!_)" +
+        "|(?<![A-Za-z0-9_])_([^_\\n]+)_(?![A-Za-z0-9_])" +
+        // 14: <scheme:autolink>, 15: <mail@autolink>
+        "|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*)>" +
+        "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
+        // 16: bare URL
         "|(https?://[^\\s<>()]+)",
     )
 
@@ -433,22 +582,99 @@ private constructor(
         "|\\b([A-Z][A-Za-z0-9_]+)\\b",
     )
 
+    private const val EXCLUSIVE = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+    // The style's block margins (markdownStyle.ts), which iOS adds up between two blocks.
+    private const val BLOCK_MARGIN_DP = 8f
+    private const val FENCED_MARGIN_TOP_DP = 4f
+    private const val FENCED_MARGIN_BOTTOM_DP = 12f
+    // The blockquote's BorderWidth and GapWidth.
+    private const val QUOTE_BAR_DP = 2f
+    private const val QUOTE_INDENT_DP = 14f
+    private const val MAX_QUOTE_DEPTH = 8
+    private const val CODE_PADDING_DP = 12f
+    // An icon and the text it covers are one unbreakable unit, kept this narrow so a long token wraps.
+    private const val ICON_RUN_EMS = 8f
+
+    private class RenderContext(
+      val style: MarkdownStyle,
+      val links: DocumentLinks,
+      val density: Float,
+      val onImageLoaded: (() -> Unit)?,
+    ) {
+      val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
+
+      fun dp(value: Float): Int = (value * density).roundToInt()
+
+      /** The document's own variant for `url`, else the first of the style's that matches it. */
+      fun variantFor(url: String): LinkVariant? {
+        links.byUrl[url]?.let { return it }
+        for ((pattern, variant) in style.linkVariants) {
+          if (pattern.matcher(url).find()) return variant
+        }
+        return null
+      }
+    }
+
     private fun renderMarkdown(
       raw: String,
       style: MarkdownStyle,
-      links: Map<String, LinkVariant>,
+      links: DocumentLinks,
       density: Float,
       onImageLoaded: (() -> Unit)?,
     ): SpannableStringBuilder {
       val sb = SpannableStringBuilder()
-      val lines = raw.replace("\r\n", "\n").split("\n")
-      val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
-      val dp = { v: Float -> (v * density).roundToInt() }
+      val context = RenderContext(style, links, density, onImageLoaded)
+      renderBlocks(sb, raw.replace("\r\n", "\n").split("\n"), context, 0)
+      return sb
+    }
+
+    /**
+     * A color under the spans already in the range. A span set later wins, so a link, inline code
+     * or a syntax token inside a heading or a quote is set again after the color that surrounds it.
+     */
+    private fun setBaseColor(sb: SpannableStringBuilder, start: Int, end: Int, color: Int) {
+      if (start >= end) return
+      val inner = sb.getSpans(start, end, CharacterStyle::class.java)
+      sb.setSpan(ForegroundColorSpan(color), start, end, EXCLUSIVE)
+      for (span in inner) {
+        if (span !is ForegroundColorSpan && span !is MarkdownLinkSpan) continue
+        val spanStart = sb.getSpanStart(span)
+        val spanEnd = sb.getSpanEnd(span)
+        val flags = sb.getSpanFlags(span)
+        sb.removeSpan(span)
+        sb.setSpan(span, spanStart, spanEnd, flags)
+      }
+    }
+
+    private fun startsBlock(trimmed: String): Boolean =
+      trimmed.startsWith("```") ||
+        trimmed.startsWith("~~~") ||
+        trimmed.startsWith(">") ||
+        HEADING_RE.matches(trimmed) ||
+        HR_RE.matches(trimmed)
+
+    /** `quoteDepth` is how many blockquotes hold these lines: what they draw is inset past the bars. */
+    private fun renderBlocks(
+      sb: SpannableStringBuilder,
+      lines: List<String>,
+      context: RenderContext,
+      quoteDepth: Int,
+    ) {
+      val style = context.style
+      val density = context.density
+      val origin = sb.length
+      val quoteInset = quoteDepth * context.dp(QUOTE_INDENT_DP)
+      var marginBottom = 0f
       var i = 0
 
-      fun appendBlockBreak() {
-        if (sb.isNotEmpty() && sb[sb.length - 1] != '\n') sb.append('\n')
-        if (sb.isNotEmpty()) sb.append('\n')
+      // Two blocks are a blank line apart, as tall as the margins between them.
+      fun appendBlockBreak(marginTop: Float = 0f, marginAfter: Float = BLOCK_MARGIN_DP) {
+        val gap = marginBottom + marginTop
+        marginBottom = marginAfter
+        if (sb.length == origin) return
+        if (sb[sb.length - 1] != '\n') sb.append('\n')
+        sb.append('\n')
+        sb.setSpan(BlockGapSpan(context.dp(gap)), sb.length - 1, sb.length, EXCLUSIVE)
       }
 
       while (i < lines.size) {
@@ -464,6 +690,7 @@ private constructor(
         if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
           val fenceChar = trimmed[0]
           val fenceLength = trimmed.takeWhile { it == fenceChar }.length
+          val fenceIndent = line.length - line.trimStart().length
           val langHint = trimmed.substring(fenceLength).trim().split(Regex("\\s+")).firstOrNull().orEmpty()
           val codeLines = ArrayList<String>()
           i++
@@ -471,39 +698,44 @@ private constructor(
           fun isClosingFence(candidate: String) =
             candidate.length >= fenceLength && candidate.all { it == fenceChar }
           while (i < lines.size && !isClosingFence(lines[i].trim())) {
-            codeLines.add(lines[i])
+            // A fence inside a list item is indented with it; its code is not.
+            val codeLine = lines[i]
+            var drop = 0
+            while (drop < fenceIndent && drop < codeLine.length && codeLine[drop] == ' ') drop++
+            codeLines.add(codeLine.substring(drop))
             i++
           }
           if (i < lines.size) i++
-          appendBlockBreak()
+          appendBlockBreak(FENCED_MARGIN_TOP_DP, FENCED_MARGIN_BOTTOM_DP)
           val codeStart = sb.length
           val codeBody = codeLines.joinToString("\n").ifEmpty { " " }
           sb.append(codeBody)
           val codeEnd = sb.length
-          sb.setSpan(TypefaceSpan("monospace"), codeStart, codeEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+          sb.setSpan(TypefaceSpan("monospace"), codeStart, codeEnd, EXCLUSIVE)
           sb.setSpan(
             AbsoluteSizeSpan((style.codeBlockFontSize * density).roundToInt(), false),
             codeStart,
             codeEnd,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            EXCLUSIVE,
           )
+          sb.setSpan(ForegroundColorSpan(style.codeBlockColor), codeStart, codeEnd, EXCLUSIVE)
           sb.setSpan(
-            ForegroundColorSpan(style.codeBlockColor),
+            LeadingMarginSpan.Standard(context.dp(CODE_PADDING_DP)),
             codeStart,
             codeEnd,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            EXCLUSIVE,
           )
           sb.setSpan(
-            LeadingMarginSpan.Standard(dp(10f), dp(10f)),
+            CodeBlockSpan(
+              style.codeBlockBg,
+              style.codeBlockBorder,
+              context.dp(8f).toFloat(),
+              context.dp(CODE_PADDING_DP),
+              quoteInset,
+            ),
             codeStart,
             codeEnd,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-          )
-          sb.setSpan(
-            CodeBlockBackgroundSpan(style.codeBlockBg, style.codeBlockBorder, dp(8f).toFloat()),
-            codeStart,
-            codeEnd,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            EXCLUSIVE,
           )
           applySyntaxHighlight(sb, codeStart, codeBody, langHint, style)
           continue
@@ -511,14 +743,14 @@ private constructor(
 
         // Thematic break
         if (HR_RE.matches(trimmed)) {
-          appendBlockBreak()
+          appendBlockBreak(BLOCK_MARGIN_DP)
           val start = sb.length
           sb.append(" ")
           sb.setSpan(
-            DividerSpan(style.hrColor, dp(1f).coerceAtLeast(1)),
+            DividerSpan(style.hrColor, context.dp(1f).coerceAtLeast(1), quoteInset),
             start,
             sb.length,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            EXCLUSIVE,
           )
           i++
           continue
@@ -527,46 +759,54 @@ private constructor(
         // Heading
         val heading = HEADING_RE.matchEntire(trimmed)
         if (heading != null) {
-          appendBlockBreak()
+          appendBlockBreak(BLOCK_MARGIN_DP)
           val level = heading.groupValues[1].length.coerceIn(1, 6)
           val content = heading.groupValues[2]
           val start = sb.length
-          appendInline(sb, content, style, links, density, onImageLoaded)
+          appendInline(sb, content, context)
           val end = sb.length
           val sizePx = (style.headingSizes[level - 1] * density).roundToInt()
-          sb.setSpan(AbsoluteSizeSpan(sizePx, false), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-          sb.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-          sb.setSpan(ForegroundColorSpan(style.strongColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+          sb.setSpan(AbsoluteSizeSpan(sizePx, false), start, end, EXCLUSIVE)
+          sb.setSpan(StyleSpan(Typeface.BOLD), start, end, EXCLUSIVE)
+          setBaseColor(sb, start, end, style.strongColor)
           i++
           continue
         }
 
-        // Blockquote
+        // Blockquote: its lines without their markers are blocks of their own, a nested quote among them.
         if (trimmed.startsWith(">")) {
-          appendBlockBreak()
-          val quoteStart = sb.length
-          var first = true
-          while (i < lines.size && lines[i].trim().startsWith(">")) {
-            val body = lines[i].trim().removePrefix(">").removePrefix(" ")
-            if (!first) sb.append('\n')
-            first = false
-            appendInline(sb, body, style, links, density, onImageLoaded)
+          val quoted = ArrayList<String>()
+          while (i < lines.size) {
+            val candidate = lines[i].trimStart()
+            if (!candidate.startsWith(">")) break
+            val body = candidate.substring(1).removePrefix(" ")
+            // Past this depth the markers are dropped, so a line of them cannot exhaust the stack.
+            quoted.add(if (quoteDepth + 1 >= MAX_QUOTE_DEPTH) body.trimStart { it == '>' || it.isWhitespace() } else body)
             i++
           }
+          appendBlockBreak()
+          val quoteStart = sb.length
+          renderBlocks(sb, quoted, context, quoteDepth + 1)
           val quoteEnd = sb.length
-          sb.setSpan(ForegroundColorSpan(style.blockquoteColor), quoteStart, quoteEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-          sb.setSpan(
-            LeadingMarginSpan.Standard(dp(14f), dp(14f)),
-            quoteStart,
-            quoteEnd,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-          )
-          sb.setSpan(
-            QuoteBarSpan(style.blockquoteBorder, dp(2.5f).coerceAtLeast(2)),
-            quoteStart,
-            quoteEnd,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-          )
+          if (quoteEnd > quoteStart) {
+            setBaseColor(sb, quoteStart, quoteEnd, style.blockquoteColor)
+            sb.setSpan(
+              LeadingMarginSpan.Standard(context.dp(QUOTE_INDENT_DP)),
+              quoteStart,
+              quoteEnd,
+              EXCLUSIVE,
+            )
+            sb.setSpan(
+              QuoteBarSpan(
+                style.blockquoteBorder,
+                context.dp(QUOTE_BAR_DP).coerceAtLeast(2),
+                quoteInset,
+              ),
+              quoteStart,
+              quoteEnd,
+              EXCLUSIVE,
+            )
+          }
           continue
         }
 
@@ -576,7 +816,7 @@ private constructor(
             i + 1 < lines.size &&
             TABLE_SEP_RE.matches(lines[i + 1].trim())
         ) {
-          appendBlockBreak()
+          appendBlockBreak(FENCED_MARGIN_TOP_DP, FENCED_MARGIN_BOTTOM_DP)
           val headerCells = splitTableRow(trimmed)
           val rows = ArrayList<List<String>>()
           i += 2
@@ -588,104 +828,119 @@ private constructor(
           headerCells.forEachIndexed { idx, cell ->
             if (idx > 0) sb.append("  ·  ")
             val cStart = sb.length
-            appendInline(sb, cell, style, links, density, onImageLoaded)
-            sb.setSpan(StyleSpan(Typeface.BOLD), cStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            sb.setSpan(ForegroundColorSpan(style.strongColor), cStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            appendInline(sb, cell, context)
+            sb.setSpan(StyleSpan(Typeface.BOLD), cStart, sb.length, EXCLUSIVE)
+            setBaseColor(sb, cStart, sb.length, style.strongColor)
           }
           for (row in rows) {
             sb.append('\n')
             row.forEachIndexed { idx, cell ->
               if (idx > 0) sb.append("  ·  ")
-              appendInline(sb, cell, style, links, density, onImageLoaded)
+              appendInline(sb, cell, context)
             }
           }
           sb.setSpan(
             AbsoluteSizeSpan(((style.bodyFontSize - 1.5f) * density).roundToInt(), false),
             start,
             sb.length,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            EXCLUSIVE,
           )
           continue
         }
 
         // Unordered or ordered list block
-        val ulMatch = UL_RE.matchEntire(line)
-        val olMatch = OL_RE.matchEntire(line)
-        if (ulMatch != null || olMatch != null) {
+        if (UL_RE.matches(line) || OL_RE.matches(line)) {
           appendBlockBreak()
-          var first = true
+          val listStart = sb.length
+          var itemStart = -1
+          var itemIndent = 0
+          var itemMargin = 0
+          fun closeItem() {
+            if (itemStart < 0) return
+            sb.setSpan(LeadingMarginSpan.Standard(itemIndent, itemMargin), itemStart, sb.length, EXCLUSIVE)
+            itemStart = -1
+          }
           while (i < lines.size) {
             val cur = lines[i]
             val u = UL_RE.matchEntire(cur)
             val o = if (u == null) OL_RE.matchEntire(cur) else null
-            if (u == null && o == null) break
-            if (!first) sb.append('\n')
-            first = false
-            val itemStart = sb.length
+            if (u == null && o == null) {
+              // An indented line continues the item above it.
+              val continuation = cur.trim()
+              if (
+                itemStart < 0 ||
+                  continuation.isEmpty() ||
+                  !cur.startsWith("  ") ||
+                  startsBlock(continuation)
+              ) {
+                break
+              }
+              sb.append(' ')
+              appendInline(sb, continuation, context)
+              i++
+              continue
+            }
+            closeItem()
+            if (sb.length > listStart) sb.append('\n')
+            itemStart = sb.length
             val indentDepth = ((u?.groupValues?.get(1) ?: o?.groupValues?.get(1) ?: "").length / 2).coerceAtMost(4)
-            val baseMargin = dp((16 + indentDepth * 14).toFloat())
             val bodyRaw = u?.groupValues?.get(2) ?: o?.groupValues?.get(3) ?: ""
             val task = if (u != null) TASK_RE.matchEntire(bodyRaw) else null
+            val checked = task != null && task.groupValues[1].equals("x", true)
             val marker = when {
-              task != null -> if (task.groupValues[1].equals("x", true)) "☑ " else "☐ "
-              u != null -> "• "
+              task != null -> if (checked) "☑ " else "☐ "
+              u != null -> if (indentDepth > 0) "◦ " else "• "
               else -> "${o!!.groupValues[2]}. "
             }
+            itemIndent = context.dp((indentDepth * 14).toFloat())
+            itemMargin = itemIndent + context.dp(if (task != null) TASK_MARKER_DP else 16f)
             val body = task?.groupValues?.get(2) ?: bodyRaw
             sb.append(marker)
             sb.setSpan(
-              ForegroundColorSpan(style.bulletColor),
+              if (task != null) {
+                TaskCheckboxSpan(
+                  checked,
+                  style.taskCheckedColor,
+                  style.taskBorderColor,
+                  style.taskCheckmarkColor,
+                  density,
+                )
+              } else {
+                ForegroundColorSpan(style.bulletColor)
+              },
               itemStart,
               itemStart + marker.length,
-              Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+              EXCLUSIVE,
             )
-            appendInline(sb, body, style, links, density, onImageLoaded)
-            sb.setSpan(
-              LeadingMarginSpan.Standard(dp((indentDepth * 14).toFloat()), baseMargin),
-              itemStart,
-              sb.length,
-              Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-            )
+            appendInline(sb, body.trimEnd(), context)
             i++
           }
+          closeItem()
+          sb.setSpan(SimpleLineHeightSpan(context.lineHeightPx), listStart, sb.length, EXCLUSIVE)
           continue
         }
 
-        // Paragraph
+        // Paragraph: its lines run on, unless one ends in a hard break (two spaces or a backslash).
         appendBlockBreak()
         val paraStart = sb.length
-        var first = true
+        var hardBreak = false
         while (i < lines.size) {
           val cur = lines[i]
           val curTrim = cur.trim()
-          if (
-            curTrim.isEmpty() ||
-              curTrim.startsWith("```") ||
-              curTrim.startsWith("~~~") ||
-              curTrim.startsWith(">") ||
-              HEADING_RE.matches(curTrim) ||
-              HR_RE.matches(curTrim) ||
-              UL_RE.matches(cur) ||
-              OL_RE.matches(cur)
-          ) {
+          if (curTrim.isEmpty() || startsBlock(curTrim) || UL_RE.matches(cur) || OL_RE.matches(cur)) {
             break
           }
-          if (!first) sb.append('\n')
-          first = false
-          appendInline(sb, cur, style, links, density, onImageLoaded)
+          if (sb.length > paraStart) sb.append(if (hardBreak) '\n' else ' ')
+          val continues = i + 1 < lines.size && lines[i + 1].isNotBlank()
+          val backslash = continues && curTrim.endsWith("\\") && !curTrim.endsWith("\\\\")
+          hardBreak = backslash || cur.endsWith("  ")
+          appendInline(sb, if (backslash) curTrim.dropLast(1) else curTrim, context)
           i++
         }
         if (sb.length > paraStart) {
-          sb.setSpan(
-            SimpleLineHeightSpan(lineHeightPx),
-            paraStart,
-            sb.length,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-          )
+          sb.setSpan(SimpleLineHeightSpan(context.lineHeightPx), paraStart, sb.length, EXCLUSIVE)
         }
       }
-
-      return sb
     }
 
     private fun splitTableRow(line: String): List<String> {
@@ -693,71 +948,162 @@ private constructor(
       return trimmed.split("|").map { it.trim() }
     }
 
-    private fun appendInline(
+    private fun hasRightToLeft(text: String): Boolean {
+      for (char in text) {
+        val direction = Character.getDirectionality(char)
+        if (
+          direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT ||
+            direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
+        ) {
+          return true
+        }
+      }
+      return false
+    }
+
+    /**
+     * How much of a link's text its icon span covers, from `start`: up to where a line may first
+     * break, so the icon stays with its first word, but no more than fits ICON_RUN_EMS.
+     */
+    private fun iconRunEnd(label: String, start: Int, fontSizePx: Float): Int {
+      val breaks = BreakIterator.getLineInstance()
+      breaks.setText(label)
+      var end = breaks.following(start).let { if (it == BreakIterator.DONE) label.length else it }
+      while (end > start + 1 && label[end - 1].isWhitespace()) end--
+      // Short words are the common case and need no measuring.
+      if (end - start > 12) {
+        val paint = TextPaint().apply { textSize = fontSizePx }
+        val budget = fontSizePx * (ICON_RUN_EMS - ICON_SLOT_RATIO)
+        end = start + paint.breakText(label, start, end, true, budget, null).coerceAtLeast(1)
+      }
+      if (end < label.length && Character.isLowSurrogate(label[end]) && Character.isHighSurrogate(label[end - 1])) {
+        end = if (end - 1 > start) end - 1 else end + 1
+      }
+      return end
+    }
+
+    /** A link as its variant draws it: a pill, its text behind an icon, or plain link text. */
+    private fun appendLink(
+      sb: SpannableStringBuilder,
+      label: String,
+      url: String,
+      context: RenderContext,
+      variant: LinkVariant? = context.variantFor(url),
+    ) {
+      val style = context.style
+      val start = sb.length
+      val color = variant?.color ?: style.linkColor
+      val icon = loadIcon(variant?.icon)
+      val pill = variant?.pill
+      if (variant != null && pill != null) {
+        val shown = pill.label.ifEmpty { label }
+        sb.append(shown)
+        sb.setSpan(
+          MarkdownPillLinkSpan(
+            url,
+            shown,
+            color,
+            icon,
+            variant.iconTint,
+            pill.padHDp * context.density,
+          ),
+          start,
+          sb.length,
+          EXCLUSIVE,
+        )
+        return
+      }
+      sb.append(label)
+      val iconStart = label.indexOfFirst { !it.isWhitespace() }
+      // A replacement reads as a neutral character, so right-to-left text keeps its words in order without one.
+      if (icon != null && iconStart >= 0 && !hasRightToLeft(label)) {
+        sb.setSpan(
+          MarkdownLinkIconSpan(icon, variant?.iconTint, color, style.linkUnderline),
+          start + iconStart,
+          start + iconRunEnd(label, iconStart, style.bodyFontSize * context.density),
+          EXCLUSIVE,
+        )
+      }
+      sb.setSpan(MarkdownLinkSpan(url, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
+    }
+
+    /** Plain text, where the document's `textLinkPattern` (a `$skill` or a model mention) makes links. */
+    private fun appendText(
       sb: SpannableStringBuilder,
       input: String,
-      style: MarkdownStyle,
-      links: Map<String, LinkVariant>,
-      density: Float,
-      onImageLoaded: (() -> Unit)?,
+      from: Int,
+      to: Int,
+      context: RenderContext,
     ) {
+      val pattern = context.links.textPattern
+      if (pattern == null) {
+        sb.append(input, from, to)
+        return
+      }
+      // The pattern looks around a mention, so it reads the whole line and matches in this run.
+      val matcher = pattern.matcher(input)
+      matcher.region(from, to)
+      matcher.useTransparentBounds(true)
+      matcher.useAnchoringBounds(false)
+      var cursor = from
+      while (matcher.find()) {
+        if (matcher.end() == matcher.start()) continue
+        sb.append(input, cursor, matcher.start())
+        val mention = matcher.group()
+        appendLink(sb, mention, mention, context)
+        cursor = matcher.end()
+      }
+      sb.append(input, cursor, to)
+    }
+
+    private fun appendInline(sb: SpannableStringBuilder, input: String, context: RenderContext) {
+      val style = context.style
+      val density = context.density
       var cursor = 0
       for (match in INLINE_RE.findAll(input)) {
-        if (match.range.first > cursor) {
-          sb.append(input, cursor, match.range.first)
-        }
-        val codeText = match.groups[1]?.value
-        val imgAlt = match.groups[2]?.value
-        val imgUrl = match.groups[3]?.value ?: match.groups[4]?.value
-        val linkLabel = match.groups[5]?.value
-        val linkUrl = match.groups[6]?.value
-        val boldA = match.groups[7]?.value
-        val boldB = match.groups[8]?.value
-        val strike = match.groups[9]?.value
-        val italicA = match.groups[10]?.value
-        val italicB = match.groups[11]?.value
-        val bareUrl = match.groups[12]?.value
+        if (match.range.first > cursor) appendText(sb, input, cursor, match.range.first, context)
+        val escaped = match.groups[1]?.value
+        val codeText = match.groups[2]?.value
+        val imgAlt = match.groups[3]?.value
+        val imgUrl = match.groups[4]?.value ?: match.groups[5]?.value
+        val linkLabel = match.groups[6]?.value
+        val linkUrl = match.groups[7]?.value ?: match.groups[8]?.value
+        val bold = match.groups[9]?.value ?: match.groups[10]?.value
+        val strike = match.groups[11]?.value
+        val italic = match.groups[12]?.value ?: match.groups[13]?.value
+        val autolink = match.groups[14]?.value
+        val mailAutolink = match.groups[15]?.value
+        val bareUrl = match.groups[16]?.value
 
         val start = sb.length
         when {
+          escaped != null -> sb.append(escaped)
           codeText != null -> {
-            val variant = links[codeText]
+            val variant = context.links.byUrl[codeText]
             if (variant?.pill != null) {
-              val label = variant.pill.label.ifEmpty { codeText }
-              sb.append(label)
-              val end = sb.length
-              sb.setSpan(
-                MarkdownPillLinkSpan(
-                  url = variant.url,
-                  label = label,
-                  color = variant.color ?: style.linkColor,
-                  radiusPx = variant.pill.radiusDp * density,
-                  padHPx = variant.pill.padHDp * density,
-                  padVPx = variant.pill.padVDp * density,
-                  density = density,
-                ),
-                start,
-                end,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-              )
+              appendLink(sb, codeText, codeText, context, variant)
             } else {
-              sb.append(' ').append(codeText).append(' ')
+              // A background needs room around the code; without one the code sits in the text.
+              val padded = Color.alpha(style.inlineCodeBg) != 0
+              if (padded) sb.append(' ')
+              sb.append(codeText)
+              if (padded) sb.append(' ')
               val end = sb.length
-              sb.setSpan(TypefaceSpan("monospace"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+              sb.setSpan(TypefaceSpan("monospace"), start, end, EXCLUSIVE)
               sb.setSpan(
                 AbsoluteSizeSpan((style.inlineCodeFontSize * density).roundToInt(), false),
                 start,
                 end,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                EXCLUSIVE,
               )
-              sb.setSpan(ForegroundColorSpan(style.inlineCodeColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-              sb.setSpan(BackgroundColorSpan(style.codeBlockBg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+              sb.setSpan(ForegroundColorSpan(style.inlineCodeColor), start, end, EXCLUSIVE)
+              if (padded) sb.setSpan(BackgroundColorSpan(style.inlineCodeBg), start, end, EXCLUSIVE)
             }
           }
           imgUrl != null -> {
-            val bitmap = requestImage(imgUrl, onImageLoaded)
+            val bitmap = requestImage(imgUrl, context.onImageLoaded)
             val placeholder = imgAlt?.takeIf { it.isNotEmpty() } ?: "image"
-            sb.append("\uFFFC")
+            sb.append("￼")
             val end = sb.length
             sb.setSpan(
               MarkdownImageSpan(
@@ -772,78 +1118,40 @@ private constructor(
               ),
               start,
               end,
-              Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+              EXCLUSIVE,
             )
           }
           linkLabel != null && linkUrl != null -> {
-            val variant = links[linkUrl]
-            if (variant?.pill != null) {
-              val label = variant.pill.label.ifEmpty { linkLabel }
-              sb.append(label)
-              val end = sb.length
-              sb.setSpan(
-                MarkdownPillLinkSpan(
-                  url = linkUrl,
-                  label = label,
-                  color = variant.color ?: style.linkColor,
-                  radiusPx = variant.pill.radiusDp * density,
-                  padHPx = variant.pill.padHDp * density,
-                  padVPx = variant.pill.padVDp * density,
-                  density = density,
-                ),
-                start,
-                end,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-              )
-            } else {
-              sb.append(linkLabel)
-              val end = sb.length
-              sb.setSpan(
-                MarkdownLinkSpan(linkUrl, variant?.color ?: style.linkColor, style.linkUnderline),
-                start,
-                end,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-              )
-            }
+            val label = if (linkLabel.contains('\\')) linkLabel.replace(ESCAPE_RE, "\$1") else linkLabel
+            appendLink(sb, label, linkUrl, context)
           }
-          boldA != null || boldB != null -> {
-            val inner = boldA ?: boldB!!
-            appendInline(sb, inner, style, links, density, onImageLoaded)
+          bold != null -> {
+            appendInline(sb, bold, context)
             val end = sb.length
-            sb.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            sb.setSpan(ForegroundColorSpan(style.strongColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(StyleSpan(Typeface.BOLD), start, end, EXCLUSIVE)
+            setBaseColor(sb, start, end, style.strongColor)
           }
           strike != null -> {
-            sb.append(strike)
+            appendInline(sb, strike, context)
             val end = sb.length
-            sb.setSpan(StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            sb.setSpan(ForegroundColorSpan(style.strikethroughColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(StrikethroughSpan(), start, end, EXCLUSIVE)
+            setBaseColor(sb, start, end, style.strikethroughColor)
           }
-          italicA != null || italicB != null -> {
-            val inner = italicA ?: italicB!!
-            appendInline(sb, inner, style, links, density, onImageLoaded)
-            val end = sb.length
-            sb.setSpan(StyleSpan(Typeface.ITALIC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+          italic != null -> {
+            appendInline(sb, italic, context)
+            sb.setSpan(StyleSpan(Typeface.ITALIC), start, sb.length, EXCLUSIVE)
           }
+          autolink != null -> appendLink(sb, autolink, autolink, context)
+          mailAutolink != null -> appendLink(sb, mailAutolink, "mailto:$mailAutolink", context)
           bareUrl != null -> {
             val cleaned = bareUrl.trimEnd('.', ',', ';', ':', ')', ']')
-            val trailing = bareUrl.substring(cleaned.length)
-            val variant = links[cleaned]
-            sb.append(cleaned)
-            sb.setSpan(
-              MarkdownLinkSpan(cleaned, variant?.color ?: style.linkColor, style.linkUnderline),
-              start,
-              sb.length,
-              Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-            )
-            if (trailing.isNotEmpty()) sb.append(trailing)
+            appendLink(sb, cleaned, cleaned, context)
+            if (cleaned.length < bareUrl.length) sb.append(bareUrl, cleaned.length, bareUrl.length)
           }
         }
         cursor = match.range.last + 1
       }
-      if (cursor < input.length) {
-        sb.append(input, cursor, input.length)
-      }
+      if (cursor < input.length) appendText(sb, input, cursor, input.length, context)
     }
 
     private fun applySyntaxHighlight(
@@ -1034,18 +1342,24 @@ private constructor(
   }
 }
 
-private data class LinkPill(
-  val label: String,
-  val radiusDp: Float,
-  val padHDp: Float,
-  val padVDp: Float,
-)
+private class LinkPill(val label: String, val padHDp: Float)
 
-private data class LinkVariant(
-  val url: String,
+private data class LinkMenuItem(val id: String, val label: String, val disabled: Boolean)
+
+/** How a link is drawn: with a `pill` as one unbreakable box, else as its own text behind the icon. */
+private class LinkVariant(
   val color: Int?,
+  val icon: String,
+  val iconTint: ColorFilter?,
   val pill: LinkPill?,
 )
+
+/** One document's `linksJson`: its links' variants by URL, and the plain text it links (mentions). */
+private class DocumentLinks(val byUrl: Map<String, LinkVariant>, val textPattern: Pattern?) {
+  companion object {
+    val NONE = DocumentLinks(emptyMap(), null)
+  }
+}
 
 private data class SyntaxColors(
   val keyword: Int = 0xFFCF222E.toInt(),
@@ -1065,6 +1379,7 @@ private data class MarkdownStyle(
   val strikethroughColor: Int = 0xFF71717A.toInt(),
   val inlineCodeColor: Int = 0xFF27272A.toInt(),
   val inlineCodeFontSize: Float = 14.4f,
+  val inlineCodeBg: Int = 0xFFF4F4F5.toInt(),
   val codeBlockColor: Int = 0xFF18181B.toInt(),
   val codeBlockBg: Int = 0xFFF4F4F5.toInt(),
   val codeBlockBorder: Int = 0xFFE4E4E7.toInt(),
@@ -1076,6 +1391,12 @@ private data class MarkdownStyle(
   val headingSizes: FloatArray = floatArrayOf(21f, 19f, 17f, 15f, 15f, 15f),
   val syntax: SyntaxColors = SyntaxColors(),
   val isDark: Boolean = false,
+  val openLinkLabel: String = "Open link",
+  val copyLinkLabel: String = "Copy link",
+  val linkVariants: List<Pair<Pattern, LinkVariant>> = emptyList(),
+  val taskCheckedColor: Int = 0xFF2563EB.toInt(),
+  val taskBorderColor: Int = 0xFF52525B.toInt(),
+  val taskCheckmarkColor: Int = Color.WHITE,
 ) {
   companion object {
     val DEFAULT = MarkdownStyle()
@@ -1097,26 +1418,51 @@ private class MarkdownLinkSpan(
   }
 }
 
+// The icon is a square of the text's size, followed by a quarter of it as a gap.
+private const val ICON_SLOT_RATIO = 1.25f
+// A task item's 14 dp checkbox and the gap after it.
+private const val TASK_BOX_DP = 14f
+private const val TASK_MARKER_DP = 22f
+
+// Drawing happens on the main thread only, so every icon shares these.
+private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+private val iconRect = RectF()
+private val iconMetrics = Paint.FontMetrics()
+
+/** `icon` as a square of the text's size at `x`, centred on the line of `text`. */
+private fun drawLinkIcon(
+  canvas: Canvas,
+  icon: Bitmap,
+  tint: ColorFilter?,
+  x: Float,
+  baseline: Float,
+  text: Paint,
+) {
+  val size = text.textSize
+  text.getFontMetrics(iconMetrics)
+  val top = baseline + (iconMetrics.ascent + iconMetrics.descent - size) / 2f
+  iconRect.set(x, top, x + size, top + size)
+  iconPaint.colorFilter = tint
+  canvas.drawBitmap(icon, null, iconRect, iconPaint)
+}
+
+/** A link as one unbreakable box: its icon, then `label` in place of the link's text. */
 private class MarkdownPillLinkSpan(
   val url: String,
   private val label: String,
   private val color: Int,
-  private val radiusPx: Float,
+  private val icon: Bitmap?,
+  private val iconTint: ColorFilter?,
   private val padHPx: Float,
-  private val padVPx: Float,
-  private val density: Float,
 ) : ReplacementSpan() {
-  private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = Color.argb(26, Color.red(this@MarkdownPillLinkSpan.color), Color.green(this@MarkdownPillLinkSpan.color), Color.blue(this@MarkdownPillLinkSpan.color))
-  }
-  private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    style = Paint.Style.STROKE
-    strokeWidth = 1f * density
-    color = Color.argb(60, Color.red(this@MarkdownPillLinkSpan.color), Color.green(this@MarkdownPillLinkSpan.color), Color.blue(this@MarkdownPillLinkSpan.color))
-  }
-  private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    color = this@MarkdownPillLinkSpan.color
+  private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+
+  // The run's paint carries the size and weight of the text around the pill (a heading, bold).
+  private fun labelPaint(source: Paint): TextPaint {
+    textPaint.set(source)
+    textPaint.color = color
+    textPaint.isUnderlineText = false
+    return textPaint
   }
 
   override fun getSize(
@@ -1126,8 +1472,9 @@ private class MarkdownPillLinkSpan(
     end: Int,
     fm: Paint.FontMetricsInt?,
   ): Int {
-    textPaint.textSize = paint.textSize * 0.90f
-    return ceil(textPaint.measureText(label) + padHPx * 2f + 2f * density).toInt()
+    val labelPaint = labelPaint(paint)
+    val slot = if (icon != null) labelPaint.textSize * ICON_SLOT_RATIO else 0f
+    return ceil(labelPaint.measureText(label) + slot + padHPx * 2f).toInt()
   }
 
   override fun draw(
@@ -1141,13 +1488,118 @@ private class MarkdownPillLinkSpan(
     bottom: Int,
     paint: Paint,
   ) {
-    textPaint.textSize = paint.textSize * 0.90f
-    val w = textPaint.measureText(label) + padHPx * 2f
-    val metrics = textPaint.fontMetrics
-    val rect = RectF(x, y + metrics.ascent - padVPx, x + w, y + metrics.descent + padVPx)
-    canvas.drawRoundRect(rect, radiusPx, radiusPx, bgPaint)
-    canvas.drawRoundRect(rect, radiusPx, radiusPx, borderPaint)
-    canvas.drawText(label, x + padHPx, y.toFloat(), textPaint)
+    val labelPaint = labelPaint(paint)
+    var left = x + padHPx
+    if (icon != null) {
+      drawLinkIcon(canvas, icon, iconTint, left, y.toFloat(), labelPaint)
+      left += labelPaint.textSize * ICON_SLOT_RATIO
+    }
+    canvas.drawText(label, left, y.toFloat(), labelPaint)
+  }
+}
+
+/**
+ * A link's icon in front of its first word, which the span covers and draws itself. A line can
+ * break on either side of a replacement, so an icon of its own could end a line without its link.
+ */
+private class MarkdownLinkIconSpan(
+  private val icon: Bitmap,
+  private val iconTint: ColorFilter?,
+  private val color: Int,
+  private val underline: Boolean,
+) : ReplacementSpan() {
+  override fun getSize(
+    paint: Paint,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    fm: Paint.FontMetricsInt?,
+  ): Int {
+    if (text == null) return 0
+    return ceil(paint.textSize * ICON_SLOT_RATIO + paint.measureText(text, start, end)).toInt()
+  }
+
+  override fun draw(
+    canvas: Canvas,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    x: Float,
+    top: Int,
+    y: Int,
+    bottom: Int,
+    paint: Paint,
+  ) {
+    if (text == null) return
+    // A replacement's paint has the run's size and weight but not the link's color.
+    val oldColor = paint.color
+    val oldUnderline = paint.isUnderlineText
+    paint.color = color
+    paint.isUnderlineText = underline
+    drawLinkIcon(canvas, icon, iconTint, x, y.toFloat(), paint)
+    canvas.drawText(text, start, end, x + paint.textSize * ICON_SLOT_RATIO, y.toFloat(), paint)
+    paint.color = oldColor
+    paint.isUnderlineText = oldUnderline
+  }
+}
+
+/** A task item's checkbox, drawn over its marker. */
+private class TaskCheckboxSpan(
+  private val checked: Boolean,
+  private val checkedColor: Int,
+  private val borderColor: Int,
+  private val checkmarkColor: Int,
+  private val density: Float,
+) : ReplacementSpan() {
+  private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val box = RectF()
+  private val checkmark = Path()
+
+  override fun getSize(
+    paint: Paint,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    fm: Paint.FontMetricsInt?,
+  ): Int = ceil(TASK_MARKER_DP * density).toInt()
+
+  override fun draw(
+    canvas: Canvas,
+    text: CharSequence?,
+    start: Int,
+    end: Int,
+    x: Float,
+    top: Int,
+    y: Int,
+    bottom: Int,
+    paint: Paint,
+  ) {
+    val size = TASK_BOX_DP * density
+    val radius = 3f * density
+    val stroke = 1.5f * density
+    val boxTop = y + (paint.ascent() + paint.descent() - size) / 2f
+    if (!checked) {
+      boxPaint.style = Paint.Style.STROKE
+      boxPaint.strokeWidth = stroke
+      boxPaint.color = borderColor
+      box.set(x + stroke / 2f, boxTop + stroke / 2f, x + size - stroke / 2f, boxTop + size - stroke / 2f)
+      canvas.drawRoundRect(box, radius, radius, boxPaint)
+      return
+    }
+    boxPaint.style = Paint.Style.FILL
+    boxPaint.color = checkedColor
+    box.set(x, boxTop, x + size, boxTop + size)
+    canvas.drawRoundRect(box, radius, radius, boxPaint)
+    checkmark.rewind()
+    checkmark.moveTo(x + size * 0.25f, boxTop + size * 0.52f)
+    checkmark.lineTo(x + size * 0.43f, boxTop + size * 0.70f)
+    checkmark.lineTo(x + size * 0.76f, boxTop + size * 0.32f)
+    boxPaint.style = Paint.Style.STROKE
+    boxPaint.strokeWidth = stroke
+    boxPaint.strokeCap = Paint.Cap.ROUND
+    boxPaint.strokeJoin = Paint.Join.ROUND
+    boxPaint.color = checkmarkColor
+    canvas.drawPath(checkmark, boxPaint)
   }
 }
 
@@ -1223,12 +1675,37 @@ private class MarkdownImageSpan(
   }
 }
 
-private class CodeBlockBackgroundSpan(
+/**
+ * A fenced code block's box: a rounded, bordered background behind its lines, with padding above
+ * the first and below the last. `inset` is where the box starts, past an enclosing quote's bars.
+ */
+private class CodeBlockSpan(
   private val bgColor: Int,
   private val borderColor: Int,
   private val radius: Float,
-) : LineBackgroundSpan {
+  private val padding: Int,
+  private val inset: Int,
+) : LineBackgroundSpan, LineHeightSpan {
   private val rect = RectF()
+
+  override fun chooseHeight(
+    text: CharSequence,
+    start: Int,
+    end: Int,
+    spanstartv: Int,
+    lineHeight: Int,
+    fm: Paint.FontMetricsInt,
+  ) {
+    val spanned = text as? Spanned ?: return
+    if (start <= spanned.getSpanStart(this)) {
+      fm.ascent -= padding
+      fm.top -= padding
+    }
+    if (end >= spanned.getSpanEnd(this)) {
+      fm.descent += padding
+      fm.bottom += padding
+    }
+  }
 
   override fun drawBackground(
     canvas: Canvas,
@@ -1243,24 +1720,40 @@ private class CodeBlockBackgroundSpan(
     end: Int,
     lineNumber: Int,
   ) {
+    val spanned = text as? Spanned
+    val first = spanned == null || start <= spanned.getSpanStart(this)
+    val last = spanned == null || end >= spanned.getSpanEnd(this)
     val oldColor = paint.color
     val oldStyle = paint.style
+    val oldStrokeWidth = paint.strokeWidth
+    val boxLeft = (left + inset).toFloat()
+    // Each line draws its slice of one rounded box that runs past the line where the block goes on.
+    val save = canvas.save()
+    canvas.clipRect(boxLeft, top.toFloat(), right.toFloat(), bottom.toFloat())
+    rect.set(
+      boxLeft + 0.5f,
+      if (first) top + 0.5f else top - radius * 2f,
+      right - 0.5f,
+      if (last) bottom - 0.5f else bottom + radius * 2f,
+    )
     paint.style = Paint.Style.FILL
     paint.color = bgColor
-    rect.set(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
-    canvas.drawRect(rect, paint)
-    paint.color = borderColor
+    canvas.drawRoundRect(rect, radius, radius, paint)
+    paint.style = Paint.Style.STROKE
     paint.strokeWidth = 1f
-    canvas.drawLine(left.toFloat(), top.toFloat(), left.toFloat(), bottom.toFloat(), paint)
-    canvas.drawLine(right.toFloat() - 1f, top.toFloat(), right.toFloat() - 1f, bottom.toFloat(), paint)
+    paint.color = borderColor
+    canvas.drawRoundRect(rect, radius, radius, paint)
+    canvas.restoreToCount(save)
     paint.color = oldColor
     paint.style = oldStyle
+    paint.strokeWidth = oldStrokeWidth
   }
 }
 
 private class QuoteBarSpan(
   private val color: Int,
   private val barWidth: Int,
+  private val inset: Int,
 ) : LineBackgroundSpan {
   override fun drawBackground(
     canvas: Canvas,
@@ -1279,7 +1772,8 @@ private class QuoteBarSpan(
     val oldStyle = paint.style
     paint.style = Paint.Style.FILL
     paint.color = color
-    canvas.drawRect(left.toFloat(), top.toFloat(), (left + barWidth).toFloat(), bottom.toFloat(), paint)
+    val barLeft = (left + inset).toFloat()
+    canvas.drawRect(barLeft, top.toFloat(), barLeft + barWidth, bottom.toFloat(), paint)
     paint.color = oldColor
     paint.style = oldStyle
   }
@@ -1288,6 +1782,7 @@ private class QuoteBarSpan(
 private class DividerSpan(
   private val color: Int,
   private val heightPx: Int,
+  private val inset: Int,
 ) : LineBackgroundSpan {
   override fun drawBackground(
     canvas: Canvas,
@@ -1305,8 +1800,25 @@ private class DividerSpan(
     val oldColor = paint.color
     paint.color = color
     val cy = (top + bottom) / 2f
-    canvas.drawRect(left.toFloat(), cy, right.toFloat(), cy + heightPx, paint)
+    canvas.drawRect((left + inset).toFloat(), cy, right.toFloat(), cy + heightPx, paint)
     paint.color = oldColor
+  }
+}
+
+/** The blank line between two blocks, as tall as the margins between them. */
+private class BlockGapSpan(private val heightPx: Int) : LineHeightSpan {
+  override fun chooseHeight(
+    text: CharSequence,
+    start: Int,
+    end: Int,
+    spanstartv: Int,
+    lineHeight: Int,
+    fm: Paint.FontMetricsInt,
+  ) {
+    fm.ascent = -heightPx
+    fm.top = -heightPx
+    fm.descent = 0
+    fm.bottom = 0
   }
 }
 
@@ -1333,12 +1845,19 @@ private class SimpleLineHeightSpan(private val targetHeight: Int) : LineHeightSp
 
 private class MarkdownTextView(context: android.content.Context) : TextView(context) {
   var onLinkClick: ((String) -> Unit)? = null
+  var onLinkLongClick: ((url: String, x: Float, y: Float) -> Unit)? = null
   var onImageClick: ((String) -> Unit)? = null
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private var downX = 0f
   private var downY = 0f
   private var activeLinkUrl: String? = null
   private var activeImageUrl: String? = null
+  // Armed only while a finger rests on a link; a move past the slop, a lift or a cancel disarms it.
+  private val linkLongPress = Runnable {
+    val url = activeLinkUrl ?: return@Runnable
+    activeLinkUrl = null
+    onLinkLongClick?.invoke(url, downX, downY)
+  }
 
   private var cachedWidth = Float.NaN
   private var cachedWidthMode = -1
@@ -1350,6 +1869,12 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
     }
+  }
+
+  override fun onDetachedFromWindow() {
+    removeCallbacks(linkLongPress)
+    activeLinkUrl = null
+    super.onDetachedFromWindow()
   }
 
   fun invalidateMeasureCache() {
@@ -1383,7 +1908,9 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
-    val spanned = text as? Spannable ?: return false
+    // `Spanned`, not `Spannable`: a TextView keeps the text it is given as a read-only SpannedString,
+    // so asking for the mutable kind found nothing and no link or image was ever pressed.
+    val spanned = text as? Spanned ?: return false
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         downX = event.x
@@ -1391,6 +1918,10 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
         val (linkUrl, imgUrl) = findTargetAt(spanned, event.x, event.y)
         activeLinkUrl = linkUrl
         activeImageUrl = imgUrl
+        removeCallbacks(linkLongPress)
+        if (linkUrl != null) {
+          postDelayed(linkLongPress, ViewConfiguration.getLongPressTimeout().toLong())
+        }
         return linkUrl != null || imgUrl != null
       }
       MotionEvent.ACTION_MOVE -> {
@@ -1400,10 +1931,12 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
         ) {
           activeLinkUrl = null
           activeImageUrl = null
+          removeCallbacks(linkLongPress)
         }
         return activeLinkUrl != null || activeImageUrl != null
       }
       MotionEvent.ACTION_UP -> {
+        removeCallbacks(linkLongPress)
         val link = activeLinkUrl
         val img = activeImageUrl
         activeLinkUrl = null
@@ -1419,6 +1952,7 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
         return false
       }
       MotionEvent.ACTION_CANCEL -> {
+        removeCallbacks(linkLongPress)
         activeLinkUrl = null
         activeImageUrl = null
         return false
@@ -1427,7 +1961,7 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
     return false
   }
 
-  private fun findTargetAt(spanned: Spannable, x: Float, y: Float): Pair<String?, String?> {
+  private fun findTargetAt(spanned: Spanned, x: Float, y: Float): Pair<String?, String?> {
     val layout = layout ?: return null to null
     val tx = (x - totalPaddingLeft + scrollX).toInt()
     val ty = (y - totalPaddingTop + scrollY).toInt()
