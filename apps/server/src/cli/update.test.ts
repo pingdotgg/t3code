@@ -679,6 +679,7 @@ it.layer(NodeServices.layer)("t3 update with a background service", (it) => {
         requestedVersion: version,
         allowDowngrade: false,
         assumeYes: false,
+        explicitBaseDir: baseDir,
       }).pipe(
         Effect.andThen(TestConsole.logLines),
         Effect.map((lines) => lines.join("\n")),
@@ -696,12 +697,13 @@ it.layer(NodeServices.layer)("t3 update with a background service", (it) => {
         ),
       );
 
+      // The home holds a space, so the printed commands are quoted to paste into a shell.
+      assert.include(output, `or run \`t3 service restart --base-dir '${baseDir}'\` later.`);
       assert.include(
         output,
-        `Background service still running the version before ${version}. Run \`t3 service restart\` when you are ready to switch it to ${version}.`,
+        `Background service still running the version before ${version}. Run \`t3 service restart --base-dir '${baseDir}'\` when you are ready to switch it to ${version}.`,
       );
-      // The home holds a space, so the printed command is quoted to paste into a shell.
-      assert.include(output, `  Run '${runtime.entryPath}'`);
+      assert.include(output, `  Run '${runtime.entryPath}' --base-dir '${baseDir}'\n`);
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Environment, { PATH: "" }),
@@ -941,6 +943,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         requestedVersion: "99.0.0",
         allowDowngrade: false,
         assumeYes: true,
+        explicitBaseDir: "/srv/t3 preview",
       }).pipe(
         Effect.flip,
         Effect.provide(
@@ -961,9 +964,10 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         ),
       );
 
+      // Only the home is quoted; the token substitution must still run in the shell.
       assert.equal(
         error.message,
-        "No release archive was found for t3@99.0.0. If it's behind auth, run `t3 update 99.0.0 --yes --github-token $(gh auth token)`.",
+        "No release archive was found for t3@99.0.0. If it's behind auth, run `t3 update --base-dir '/srv/t3 preview' 99.0.0 --yes --github-token $(gh auth token)`.",
       );
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
