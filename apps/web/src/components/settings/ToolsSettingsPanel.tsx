@@ -6,6 +6,7 @@ import {
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
+  type McpServerTransport,
 } from "@t3tools/contracts";
 import { AuthSettingsWriteScope, isManagedSettingPath } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -539,16 +540,25 @@ function AgentMcpServerRows({
   }
   const names = new Set(Object.keys(configs));
   // Added when T3 has it at the same address under the agent's name, or the suffixed name an
-  // import picks when that one is taken; another server sharing the name is offered.
+  // import picks when that one is taken; another server sharing the name is offered. The
+  // `${NAME}` references it carries must match too; written values are re-entered, so they can't.
+  const variablesOf = (transport: McpServerTransport) =>
+    transport.type === "stdio" ? transport.env : transport.headers;
   const inT3 = (server: AgentMcpServer) => {
     if (server.transport === undefined) return false;
     const base = suggestMcpServerName(server.name, new Set());
     const summary = mcpServerTransportSummary(server.transport);
+    const references = variablesOf(server.transport).filter((variable) => !variable.sensitive);
     return Object.entries(configs).some(
       ([name, config]) =>
         (name === base ||
           (name.startsWith(`${base}-`) && /^\d+$/.test(name.slice(base.length + 1)))) &&
-        mcpServerTransportSummary(config.transport) === summary,
+        mcpServerTransportSummary(config.transport) === summary &&
+        references.every((reference) =>
+          variablesOf(config.transport).some(
+            (variable) => variable.name === reference.name && variable.value === reference.value,
+          ),
+        ),
     );
   };
   // The agents found, once each, in the order they first appear.
