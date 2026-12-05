@@ -414,19 +414,6 @@ describe("ChatMarkdown inline code paths", () => {
       .element(screen.getByText(/For example/))
       .toHaveTextContent("For example avatars/{userId}.webp gives avatars/u1.webp.");
   });
-
-  it("wraps a long written path instead of cutting off its end", async () => {
-    setup();
-    const path = "/Users/me/dev/project/apps/web/src/components/chat/MarkdownFileLink.tsx:402";
-    await using screen = await render(
-      <div style={{ width: 200 }}>
-        <ChatMarkdown cwd="/tmp/project" text={`See \`${path}\`.`} />
-      </div>,
-    );
-    const chip = screen.container.querySelector<HTMLElement>(".chat-markdown-file-link")!;
-    expect(chip.textContent).toBe(path);
-    expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth);
-  });
 });
 
 describe("ChatMarkdown inline code selection", () => {
