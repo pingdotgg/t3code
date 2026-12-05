@@ -331,6 +331,7 @@ function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefinition {
       variantColors,
     );
   }
+  const syntax = parseThemeSyntax(theme.syntax);
 
   return {
     id: theme.id,
@@ -338,6 +339,7 @@ function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefinition {
     appearance: theme.appearance,
     colors: publishedThemeColors(theme, theme.appearance, theme.colors),
     ...(Object.keys(variants).length > 0 ? { variants } : {}),
+    ...(syntax ? { syntax } : {}),
     // Only the pure seeded form is guided-generator output. An exported file,
     // or seeds carrying explicit role overrides, must open Duplicate in the
     // advanced editor -- the guided one regenerates from canvas and accent and
