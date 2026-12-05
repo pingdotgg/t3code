@@ -14022,9 +14022,7 @@
   "13cf23e550bff7c3": "T3 Connect jest włączone, ale aplikacja nie może uzyskać dostępu do tego komputera.",
   "2a87380f9cfca8b4": "Zalogowano. Udostępnij ten komputer, aby aplikacja miała do niego dostęp.",
   "1f756cddcf5cbbd2": "Nie udało się zapisać konfiguracji Codex",
-  "cbd74fb932556cd7": "Sprawdź polecenie, a następnie naciśnij Enter, aby je uruchomić.",
   "e0d076c5eb27f9e9": "Nie udało się otworzyć terminala konfiguracji.",
-  "3bc215a0bf819a72": "Przygotowywanie polecenia...",
   "f05e14274ba999ff": ["Zainstaluj: ", ["agent"]],
   "b4279af606b15e73": [
     [
@@ -24367,5 +24365,8 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "1b2146f6e61d72ec": "Zamknij terminal",
+  "8a26265c1d4b65b8": "Zainstaluj go w tym środowisku poleceniem:",
+  "a1232ddc65d6b7cd": "Zainstaluj CLI"
 }

@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   getOnboardingProviderState,
   resolveOnboardingProviderLoginCommand,
+  resolveProviderTerminalCommand,
 } from "./providerReadiness.logic";
 
 const readyCodex: ServerProvider = {
@@ -84,5 +85,73 @@ describe("resolveOnboardingProviderLoginCommand", () => {
         "windows",
       ),
     ).toBe("& 'C:\\Program Files\\Codex & Tools\\codex.exe' login");
+  });
+
+  it.each([
+    ["a control character", "x\u0003id\r", "darwin"],
+    ["a curly quote PowerShell ends a string at", "C:\\x\u2019; evil", "windows"],
+  ] as const)("types the default command when the binary path holds %s", (_, binaryPath, os) => {
+    expect(
+      resolveOnboardingProviderLoginCommand(
+        readyCodex,
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { binaryPath },
+            },
+          },
+        },
+        os,
+      ),
+    ).toBe("codex login");
+  });
+
+  it("keeps a curly quote in a POSIX binary path, which only PowerShell treats as a quote", () => {
+    expect(
+      resolveOnboardingProviderLoginCommand(
+        readyCodex,
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { binaryPath: "/opt/O\u2019Brien/codex" },
+            },
+          },
+        },
+        "darwin",
+      ),
+    ).toBe("'/opt/O\u2019Brien/codex' login");
+  });
+});
+
+describe("resolveProviderTerminalCommand", () => {
+  const missing = (driver: string, extra: Partial<ServerProvider> = {}): ServerProvider => ({
+    ...readyCodex,
+    instanceId: ProviderInstanceId.make(driver),
+    driver: ProviderDriverKind.make(driver),
+    installed: false,
+    status: "error",
+    ...extra,
+  });
+
+  it.each([
+    [
+      "kiro",
+      "windows",
+      {},
+      `powershell -ExecutionPolicy ByPass -c "irm 'https://cli.kiro.dev/install.ps1' | iex"`,
+    ],
+    ["fx", "windows", {}, null],
+    ["antigravity", "linux", { setup: { canAuthenticate: true, canInstall: true } }, null],
+    ["constructor", "darwin", {}, null],
+    ["opencode", "darwin", { availability: "unavailable" }, null],
+    ["claudeAgent", "darwin", { status: "warning", auth: { status: "unknown" } }, null],
+  ] as const)("installs a missing %s on %s", (driver, platform, extra, expected) => {
+    expect(
+      resolveProviderTerminalCommand(missing(driver, extra), DEFAULT_SERVER_SETTINGS, platform),
+    ).toBe(expected);
   });
 });

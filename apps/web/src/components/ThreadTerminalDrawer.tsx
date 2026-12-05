@@ -500,6 +500,7 @@ interface TerminalViewportProps {
   runtimeEnv?: Record<string, string>;
   providerInstanceId?: ProviderInstanceId;
   onSessionExited: () => void;
+  onResized?: () => void;
   onAddTerminalContext?: (selection: TerminalContextSelection) => void;
   /** Focuses the viewport when it mounts; otherwise focus arrives through `focusTerminal`. */
   autoFocus?: boolean;
@@ -536,6 +537,7 @@ function TerminalSessionViewport({
   runtimeEnv,
   providerInstanceId,
   onSessionExited,
+  onResized,
   onAddTerminalContext,
   autoFocus = false,
   visible,
@@ -665,13 +667,18 @@ function TerminalSessionViewport({
     (listener: (session: TerminalSessionState) => void) =>
       appAtomRegistry.subscribe(terminalSessionAtom, listener),
   );
+  const handleResized = useEffectEvent(() => {
+    onResized?.();
+  });
   // The surface reports a resent grid like any other, so the next report is the retry.
   const resizeRetryGenerationRef = useRef<number | null>(null);
+  const latestResizeRequestRef = useRef(0);
   const resizeTerminal = useEffectEvent(async (cols: number, rows: number) => {
     const generation = writableSessionGeneration(readTerminalSession(), hasTerminalWriteAccess());
     const retry = generation !== null && generation === resizeRetryGenerationRef.current;
     resizeRetryGenerationRef.current = null;
     if (generation === null) return;
+    const request = ++latestResizeRequestRef.current;
     const result = await runTerminalResize({
       environmentId,
       input: { threadId, terminalId, cols, rows },
@@ -680,6 +687,11 @@ function TerminalSessionViewport({
     if (!retry && result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       resizeRetryGenerationRef.current = generation;
       terminalRef.current?.resendSize();
+      return;
+    }
+    // An in-flight resize finishes before a newer queued one; only the newest grid is the PTY's.
+    if (!isAtomCommandInterrupted(result) && request === latestResizeRequestRef.current) {
+      handleResized();
     }
   });
   const outputCursorRef = useRef<TerminalOutputCursor>(INITIAL_TERMINAL_OUTPUT_CURSOR);

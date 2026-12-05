@@ -13320,5 +13320,7 @@
         "other": ["Tried to check MCP servers ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "aa437dbb08838f86": ["Copied install command for ", ["provider"]],
+  "114d8fd57d8e0b27": ["Copy install command for ", ["provider"]]
 }

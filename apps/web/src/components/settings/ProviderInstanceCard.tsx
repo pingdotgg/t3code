@@ -43,6 +43,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { Badge } from "../ui/badge";
+import { ProviderInstallAction } from "../ProviderInstallTerminal";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
@@ -1417,7 +1418,17 @@ export function ProviderInstanceCard({
   return (
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
-        <SettingsRow title={gt`Status`} status={statusContent} />
+        {enabled && liveProvider && environmentId !== undefined && !managedDriverReason ? (
+          <ProviderInstallAction environmentId={environmentId} provider={liveProvider}>
+            {({ control, panel }) => (
+              <SettingsRow title={gt`Status`} status={statusContent} control={control}>
+                {panel}
+              </SettingsRow>
+            )}
+          </ProviderInstallAction>
+        ) : (
+          <SettingsRow title={gt`Status`} status={statusContent} />
+        )}
         <SettingsRow
           title={gt`Display name`}
           control={

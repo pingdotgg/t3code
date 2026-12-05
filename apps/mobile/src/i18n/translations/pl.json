@@ -14588,5 +14588,7 @@
         "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
       }
     ]
-  ]
+  ],
+  "aa437dbb08838f86": ["Skopiowano polecenie instalacji dla ", ["provider"]],
+  "114d8fd57d8e0b27": ["Kopiuj polecenie instalacji dla ", ["provider"]]
 }

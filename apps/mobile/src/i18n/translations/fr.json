@@ -13580,5 +13580,7 @@
         "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
       }
     ]
-  ]
+  ],
+  "aa437dbb08838f86": ["Commande d'installation pour ", ["provider"], " copiée"],
+  "114d8fd57d8e0b27": ["Copier la commande d'installation pour ", ["provider"]]
 }

@@ -12885,9 +12885,7 @@
   "13cf23e550bff7c3": "T3 Connect är på, men appen kan inte nå den här datorn.",
   "2a87380f9cfca8b4": "Inloggad. Dela den här datorn så att appen kan nå den.",
   "1f756cddcf5cbbd2": "Kunde inte spara Codex-konfigurationen",
-  "cbd74fb932556cd7": "Granska kommandot och tryck sedan på Enter för att köra det.",
   "e0d076c5eb27f9e9": "Kunde inte öppna konfigurationsterminalen.",
-  "3bc215a0bf819a72": "Förbereder kommando...",
   "f05e14274ba999ff": ["Installera ", ["agent"]],
   "b4279af606b15e73": [
     [
@@ -22583,5 +22581,8 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "1b2146f6e61d72ec": "Stäng terminalen",
+  "8a26265c1d4b65b8": "Installera den i den här miljön med:",
+  "a1232ddc65d6b7cd": "Installera CLI"
 }

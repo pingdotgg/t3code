@@ -13523,5 +13523,7 @@
         "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
       }
     ]
-  ]
+  ],
+  "aa437dbb08838f86": ["Comando de instalação para ", ["provider"], " copiado"],
+  "114d8fd57d8e0b27": ["Copiar comando de instalação para ", ["provider"]]
 }

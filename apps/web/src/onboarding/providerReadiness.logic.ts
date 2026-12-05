@@ -5,6 +5,7 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { resolveProviderInstallCommand } from "@t3tools/client-runtime/provider-install-commands";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -17,6 +18,10 @@ function quoteProviderBinary(
   fallback: string,
   platform: ExecutionEnvironmentPlatformOs,
 ): string {
+  // A control character typed into the PTY could cancel the quote or run before Enter.
+  if (/[\x00-\x1f\x7f]/.test(binaryPath)) return fallback;
+  // PowerShell also ends a single-quoted string at curly quotes; POSIX shells do not.
+  if (platform === "windows" && /[\u2018-\u201b]/.test(binaryPath)) return fallback;
   if (
     SAFE_SHELL_BINARY_PATTERN.test(binaryPath) &&
     (platform === "windows" || !binaryPath.includes("\\"))
@@ -44,31 +49,11 @@ export function getOnboardingProviderState(provider: ServerProvider | undefined)
   return "attention";
 }
 
-// These need no Node/npm and install where provider maintenance recognizes native binaries.
-const NATIVE_INSTALL_COMMANDS = {
-  claudeAgent: {
-    windows: "irm https://claude.ai/install.ps1 | iex",
-    posix: "curl -fsSL https://claude.ai/install.sh | bash",
-  },
-  codex: {
-    windows: "irm https://chatgpt.com/codex/install.ps1 | iex",
-    posix: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
-  },
-} as const;
-
-export function resolveOnboardingProviderInstallCommand(
-  driver: keyof typeof NATIVE_INSTALL_COMMANDS,
-  platform: ExecutionEnvironmentPlatformOs,
-): string {
-  const commands = NATIVE_INSTALL_COMMANDS[driver];
-  return platform === "windows" ? commands.windows : commands.posix;
-}
-
 export function resolveOnboardingProviderLoginCommand(
   provider: ServerProvider,
   settings: ServerSettings,
   platform: ExecutionEnvironmentPlatformOs,
-): string {
+): string | null {
   const instance = settings.providerInstances[provider.instanceId];
 
   if (provider.driver === "claudeAgent") {
@@ -83,5 +68,19 @@ export function resolveOnboardingProviderLoginCommand(
     return `${quoteProviderBinary(binaryPath, "codex", platform)} login`;
   }
 
-  return provider.driver;
+  return null;
+}
+
+/**
+ * What a setup terminal runs for a provider: its CLI installer while it is missing, or its login
+ * while it is signed out. Providers with an in-app installer install without a terminal.
+ */
+export function resolveProviderTerminalCommand(
+  provider: ServerProvider,
+  settings: ServerSettings,
+  platform: ExecutionEnvironmentPlatformOs,
+): string | null {
+  return provider.installed
+    ? resolveOnboardingProviderLoginCommand(provider, settings, platform)
+    : resolveProviderInstallCommand(provider, platform);
 }

@@ -13077,9 +13077,7 @@
   "13cf23e550bff7c3": "T3 Connect ist aktiv, aber die App kann diesen Computer nicht erreichen.",
   "2a87380f9cfca8b4": "Angemeldet. Gib diesen Computer frei, damit die App ihn erreichen kann.",
   "1f756cddcf5cbbd2": "Codex-Einrichtung konnte nicht gespeichert werden",
-  "cbd74fb932556cd7": "Prüfe den Befehl und drücke dann Enter, um ihn auszuführen.",
   "e0d076c5eb27f9e9": "Das Einrichtungsterminal konnte nicht geöffnet werden.",
-  "3bc215a0bf819a72": "Befehl wird vorbereitet...",
   "f05e14274ba999ff": [["agent"], " installieren"],
   "b4279af606b15e73": [
     [
@@ -22798,5 +22796,8 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "1b2146f6e61d72ec": "Terminal schließen",
+  "8a26265c1d4b65b8": "Auf dieser Umgebung installieren mit:",
+  "a1232ddc65d6b7cd": "CLI installieren"
 }

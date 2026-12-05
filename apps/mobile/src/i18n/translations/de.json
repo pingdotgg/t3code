@@ -13573,5 +13573,7 @@
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
       }
     ]
-  ]
+  ],
+  "aa437dbb08838f86": ["Installationsbefehl für ", ["provider"], " kopiert"],
+  "114d8fd57d8e0b27": ["Installationsbefehl für ", ["provider"], " kopieren"]
 }

@@ -13018,9 +13018,7 @@
   "13cf23e550bff7c3": "T3 Connect est activé, mais l’app ne parvient pas à joindre cet ordinateur.",
   "2a87380f9cfca8b4": "Connecté. Partagez cet ordinateur pour que l’app puisse le joindre.",
   "1f756cddcf5cbbd2": "Impossible d’enregistrer la configuration de Codex",
-  "cbd74fb932556cd7": "Vérifiez la commande, puis appuyez sur Enter pour l’exécuter.",
   "e0d076c5eb27f9e9": "Impossible d’ouvrir le terminal de configuration.",
-  "3bc215a0bf819a72": "Préparation de la commande...",
   "f05e14274ba999ff": ["Installer ", ["agent"]],
   "b4279af606b15e73": [
     [
@@ -22841,5 +22839,8 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "1b2146f6e61d72ec": "Fermer le terminal",
+  "8a26265c1d4b65b8": "Installez-le sur cet environnement avec :",
+  "a1232ddc65d6b7cd": "Installer la CLI"
 }

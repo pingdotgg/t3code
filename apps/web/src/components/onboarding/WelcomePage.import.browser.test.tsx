@@ -51,6 +51,7 @@ const state = vi.hoisted(() => ({
   openTerminal: vi.fn(),
   writeTerminal: vi.fn(),
   closeTerminal: vi.fn(),
+  fireTerminalResized: null as (() => void) | null,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
@@ -175,7 +176,10 @@ vi.mock(import("../../state/terminalSessions"), async (original) => {
 });
 vi.mock(import("../ThreadTerminalDrawer"), async (original) => ({
   ...(await original()),
-  TerminalViewport: () => <div />,
+  TerminalViewport: ({ onResized }: { onResized?: () => void }) => {
+    state.fireTerminalResized = onResized ?? null;
+    return <div />;
+  },
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -374,6 +378,7 @@ function setup() {
   for (const command of [state.openTerminal, state.writeTerminal, state.closeTerminal]) {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
+  state.fireTerminalResized = null;
   localStorage.removeItem(welcomeImportSelectionKey(primaryId));
   return now;
 }
@@ -381,6 +386,7 @@ function setup() {
 it("reads no agent history until Find my projects is pressed, which can also allow usage stats", async () => {
   using _now = setup();
   appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    environment: { platform: { os: "darwin" } },
     settings: { providerInstances: {} },
   });
   await using _screen = await mountWelcome({ findProjects: false });
@@ -455,15 +461,28 @@ it("checks an agent again once its install command finishes in the setup termina
   await using _screen = await mountWelcome();
   await vi.waitFor(() => button("Install"));
   await click("Install");
+  await vi.waitFor(() => expect(state.fireTerminalResized).not.toBeNull());
+  expect(state.writeTerminal).not.toHaveBeenCalled();
+  await act(async () => state.fireTerminalResized?.());
   await vi.waitFor(() => expect(state.writeTerminal).toHaveBeenCalledOnce());
+  await act(async () => state.fireTerminalResized?.());
+  expect(state.writeTerminal).toHaveBeenCalledOnce();
   const { terminalId } = state.openTerminal.mock.calls[0]![0].input;
   const runningTerminalIds = state.runningTerminalIds as Atom.Writable<ReadonlyArray<string>>;
   const recheck = { environmentId: primaryId, input: { instanceId: readyClaude.instanceId } };
 
   await act(async () => appAtomRegistry.set(runningTerminalIds, [terminalId]));
   expect(state.refreshProviders).not.toHaveBeenCalledWith(recheck);
+  // The CLI can appear while its installer is still running; signing in then would close it.
+  await act(async () =>
+    appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
+      { ...readyClaude, status: "error", auth: { status: "unauthenticated" } },
+    ]),
+  );
+  await vi.waitFor(() => expect(button("Sign in").disabled).toBe(true));
   // The shell stays open at its prompt after the install, so only the command exits.
   await act(async () => appAtomRegistry.set(runningTerminalIds, []));
   expect(state.refreshProviders).toHaveBeenCalledWith(recheck);
+  await vi.waitFor(() => expect(button("Sign in").disabled).toBe(false));
   expect(state.closeTerminal).not.toHaveBeenCalled();
 });

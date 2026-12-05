@@ -12734,9 +12734,7 @@
   "13cf23e550bff7c3": "T3 Connect is on, but the app cannot reach this computer.",
   "2a87380f9cfca8b4": "Signed in. Share this computer so the app can reach it.",
   "1f756cddcf5cbbd2": "Could not save Codex setup",
-  "cbd74fb932556cd7": "Review the command, then press Enter to run it.",
   "e0d076c5eb27f9e9": "Could not open the setup terminal.",
-  "3bc215a0bf819a72": "Preparing command...",
   "f05e14274ba999ff": ["Install ", ["agent"]],
   "b4279af606b15e73": [
     [
@@ -22438,5 +22436,8 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "1b2146f6e61d72ec": "Close terminal",
+  "8a26265c1d4b65b8": "Install it on this environment with:",
+  "a1232ddc65d6b7cd": "Install CLI"
 }

@@ -190,7 +190,7 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
               disabled={props.existingCliDisabled}
               onClick={() => props.onModeChange("existing")}
             >
-              <T>Use existing CLI</T>
+              {existingState === "install" ? <T>Install CLI</T> : <T>Use existing CLI</T>}
             </Button>
           ) : null
         }
