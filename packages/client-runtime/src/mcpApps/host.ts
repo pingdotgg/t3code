@@ -554,6 +554,8 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
     dispose: () => {
       disposed = true;
       closeToolApprovals();
+      for (const finish of hostRequests.values()) finish();
+      hostRequests.clear();
     },
   };
   return hostHandle;
