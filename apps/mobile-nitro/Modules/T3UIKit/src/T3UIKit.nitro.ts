@@ -1,0 +1,299 @@
+import { Android, iOS, type HybridObject } from "nitro-core";
+import type { ViewController } from "nitro-ui-renderer/hybrids";
+
+export * from "#nitro/T3UIKit";
+
+/** A toggle in a sheet's filter menu. */
+export interface SheetFilter {
+  readonly id: string;
+  readonly title: string;
+  readonly on: boolean;
+}
+
+/** A row in {@linkcode T3UIKit.chooseOption}. */
+export interface ChoiceOption {
+  readonly title: string;
+  readonly selected: boolean;
+}
+
+/** A button in {@linkcode T3UIKit.alert}: `default`, `cancel` or `destructive`. */
+export interface AlertButton {
+  readonly title: string;
+  readonly style: string;
+}
+
+/** Limits the attachment pickers apply while they copy picks into the app's cache. */
+export interface AttachmentPickerOptions {
+  /** At most this many picks; the photo picker stops selection there. */
+  readonly selectionLimit: number;
+  /** Lets the photo picker offer videos too. */
+  readonly includeVideos: boolean;
+  /** Images over this, or of another format, are rendered again as JPEG until they fit. */
+  readonly maxImageBytes: number;
+  /** Longer PNG and JPEG edges are scaled down to this. */
+  readonly maxImageEdge: number;
+  /** MIME types an image may keep its own bytes in. */
+  readonly imageMimeTypes: string[];
+}
+
+/** A picked file, copied under the cache directory's `composer-attachments/`. */
+export interface PickedAttachment {
+  /** Relative to the app's cache directory, as T3Platform's cache file APIs take it. */
+  readonly path: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  /** `image` (fitted to the options), `video` or `file`. */
+  readonly kind: string;
+  /** Pixel size of an image or video; 0 otherwise. */
+  readonly width: number;
+  readonly height: number;
+  /** A small JPEG of an image or video's first frame, relative to the cache; empty if none. */
+  readonly thumbnailPath: string;
+}
+
+/** One field of {@linkcode T3UIKit.promptSecrets}. */
+export interface SecretPromptField {
+  /** Read by VoiceOver. */
+  readonly label: string;
+  readonly placeholder: string;
+  /** Masked, with a button to show it. */
+  readonly secure: boolean;
+}
+
+/** What a picker returns: the copied picks and the names of those it could not read. */
+export interface AttachmentPickResult {
+  readonly attachments: PickedAttachment[];
+  readonly failedNames: string[];
+}
+
+/** UIKit behavior Nitro UI does not expose directly: sheets, keyboard dismissal, scroll edge effects. */
+@iOS({ language: "swift", implementation: { className: "HybridT3UIKit" } })
+@Android({ language: "kotlin", implementation: { className: "HybridT3UIKit" } })
+export declare class T3UIKit extends HybridObject {
+  public constructor();
+
+  /** Ends editing in the key window, which hides the keyboard. */
+  dismiss(): void;
+
+  /**
+   * Presents `content` (with a React root already rendered into it) as a page sheet inside a
+   * navigation controller: medium and large detents, a close button, a native search field and
+   * a filter menu of `filters`; an empty placeholder or filter list leaves that control out.
+   * One sheet at a time; presenting again replaces the callbacks.
+   */
+  presentSheet(
+    content: ViewController,
+    title: string,
+    searchPlaceholder: string,
+    filters: SheetFilter[],
+    onSearchTextChanged: (text: string) => void,
+    onFilterChanged: (id: string, on: boolean) => void,
+    onDismiss: () => void,
+  ): void;
+
+  /** Replaces the open sheet's filter menu. */
+  setSheetFilters(filters: SheetFilter[]): void;
+
+  dismissSheet(): void;
+
+  /**
+   * Replaces the app's UITabBar with apps/mobile's phone tab bar: a glass capsule of icon tabs
+   * (each labelled with its tab title for VoiceOver) and a glass compose circle beside it that
+   * calls `onPress`. `selectedSystemImages` holds each tab's selected-state symbol, or "" for none.
+   */
+  installComposeTab(
+    title: string,
+    systemImage: string,
+    selectedSystemImages: string[],
+    onPress: () => void,
+  ): void;
+
+  /** The app's language for the native alerts' own Cancel and OK buttons. */
+  setAlertButtonTitles(cancel: string, ok: string): void;
+
+  /** Hides the floating tab bar while a tab has a screen pushed, like apps/mobile on a phone. */
+  setComposeTabHidden(hidden: boolean): void;
+
+  /** A native action sheet over the top view controller; resolves the chosen index, or -1. */
+  chooseOption(title: string, options: ChoiceOption[]): Promise<number>;
+
+  /** A native alert over the top view controller; resolves the tapped button's index. */
+  alert(title: string, message: string, buttons: AlertButton[]): Promise<number>;
+
+  /** The camera permission: `granted`, `denied`, `restricted` or `undetermined`. */
+  cameraPermission(): string;
+
+  /** Asks for the camera when undetermined; resolves whether it is granted. */
+  requestCameraPermission(): Promise<boolean>;
+
+  /**
+   * A native alert with Cancel and one action (red when `destructive`); resolves whether the
+   * action was chosen. An empty `actionTitle` shows a plain alert with only OK.
+   */
+  confirm(
+    title: string,
+    message: string,
+    actionTitle: string,
+    destructive: boolean,
+  ): Promise<boolean>;
+
+  /** The system share sheet for a link. */
+  shareURL(url: string): void;
+
+  /**
+   * The system share sheet for base64 `data` as a file named `fileName`; resolves whether it was
+   * shared. Base64, since an ArrayBuffer parameter here clashes with the renderer's Swift header.
+   */
+  shareFile(base64: string, fileName: string): Promise<boolean>;
+
+  /**
+   * Saves an image or video URL (remote HTTP(S) or local file) to Photos on iOS, or to
+   * Pictures/T3 Code or Movies/T3 Code on Android 10+. Shows `toastMessage` on Android when non-empty.
+   */
+  saveToMediaLibrary(
+    url: string,
+    mimeType: string,
+    name: string,
+    toastMessage: string,
+  ): Promise<void>;
+
+  /** An alert with a text field; resolves the text, or undefined when cancelled. */
+  prompt(title: string, initialValue: string, confirmTitle: string): Promise<string | undefined>;
+
+  /**
+   * An alert of secret fields that stay out of autofill, suggestions and password saving; its
+   * action is enabled once every field has a value. Resolves the values in field order, or
+   * undefined when cancelled. The fields are emptied before the alert closes.
+   */
+  promptSecrets(
+    title: string,
+    message: string,
+    fields: SecretPromptField[],
+    confirmTitle: string,
+  ): Promise<string[] | undefined>;
+
+  /**
+   * A sheet with an inline date and time picker starting at `initialIso`, no earlier than
+   * `minimumIso`; resolves the chosen time as ISO 8601, or undefined when cancelled.
+   */
+  pickDate(
+    title: string,
+    confirmTitle: string,
+    initialIso: string,
+    minimumIso: string,
+  ): Promise<string | undefined>;
+
+  /**
+   * apps/mobile's undo toast: a glass capsule with a checkmark, `message` and an `actionTitle`
+   * button, above the top screen's bottom bars. Swiping it away calls `onDismiss`; one at a
+   * time, so showing another replaces it without calling the old `onDismiss`. An empty
+   * `actionTitle` leaves out the button.
+   */
+  showToast(
+    message: string,
+    actionTitle: string,
+    onAction: () => void,
+    onDismiss: () => void,
+  ): void;
+
+  /** Removes the toast, if any, without calling its callbacks. */
+  hideToast(): void;
+
+  /**
+   * The system photo picker (PHPickerViewController), multi-select up to the limit; picks are
+   * copied into the cache so they outlive the picker. Resolves empty when cancelled.
+   */
+  pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+
+  /**
+   * The document picker (UIDocumentPickerViewController) for any file, multi-select. Pictures in
+   * an image MIME type under `maxImageBytes` come back as fitted images; the rest as files.
+   */
+  pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+
+  /**
+   * Copies `file://` URLs (pasted or dropped images) into the cache like the photo picker's picks,
+   * fitting images to the options; the originals are left alone.
+   */
+  importAttachmentFiles(
+    fileURLs: string[],
+    options: AttachmentPickerOptions,
+  ): Promise<AttachmentPickResult>;
+
+  /**
+   * Quick Look over cache files (relative to the app's cache directory), opened at `index` and
+   * swiping between them: images, videos, PDFs, text and other documents it can draw.
+   */
+  previewCacheFiles(paths: string[], names: string[], index: number): void;
+
+  /** A light impact haptic, like apps/mobile's on list actions. */
+  impactHaptic(): void;
+
+  /** Whether frame hitch recording is on; it persists across launches. */
+  isHitchRecording(): boolean;
+  /** Turns frame hitch recording on or off. On keeps the display at its top rate. */
+  setHitchRecording(enabled: boolean): void;
+  /** A plain-text report of recorded frame hitches and the list binds inside them. */
+  hitchReport(): string;
+  /** Forgets recorded hitches and restarts the clock. */
+  clearHitches(): void;
+
+  /**
+   * Renders SVG source to PNG bytes, `pixelSize` on its longer edge, with CoreSVG, since UIImage
+   * cannot decode SVG. Rejects when CoreSVG cannot read it.
+   */
+  rasterizeSvg(svg: string, pixelSize: number): Promise<ArrayBuffer>;
+
+  /**
+   * Selects UTF-16 offsets `start`..`end` in the focused text input (a caret when equal).
+   * Nitro UI's TextInput keeps its selection across `setText`, so an insertion moves it here.
+   */
+  setFocusedTextSelection(start: number, end: number): void;
+
+  /** Whether any native List is currently being dragged or decelerating. */
+  isListScrolling(): boolean;
+
+  /** Resolves once no native List is dragging or decelerating and the main run loop is idle. */
+  waitForScrollIdle(): Promise<void>;
+
+  /**
+   * Configures global hardware keyboard shortcuts (`commandPalette`, `newTask`, `focusSearch`,
+   * `back`, `files`, `terminal`, `review`, `copyThreadReference`, `toggleSidebar`, `toggleInspector`, `cycleHost`,
+   * `paletteNext`, `palettePrevious`, `paletteDismiss`, `thread.jump.1`..`thread.jump.9`).
+   */
+  setHardwareKeyboardCommands(
+    enabledCommands: string[],
+    onCommand: ((command: string) => void) | undefined,
+  ): void;
+
+  /**
+   * Shows or updates the floating edge-docked dictation pill above navigation bars and sheets
+   * while recording/transcribing continues away from its composer.
+   */
+  showVoicePill(
+    phase: string,
+    label: string,
+    statusLabel: string,
+    elapsedText: string,
+    retryable: boolean,
+    onCancel: () => void,
+    onStop: () => void,
+    onRetry: () => void,
+  ): void;
+
+  /** Removes the floating dictation pill, if shown. */
+  hideVoicePill(): void;
+
+  /** Android-only: switches the bottom navigation style and syncs native chrome palette. */
+  setAndroidNavigationStyle(style: string): void;
+
+  /**
+   * iOS hardware/chrome posture: `"phone"`, `"pad"`, `"duo-folded"`, `"duo-unfolded-portrait"`,
+   * or `"duo-unfolded-landscape"`. Android always reports `"phone"`.
+   */
+  chromePosture(): string;
+
+  /** Subscribes to iOS chrome posture changes (folding/unfolding or rotating an iPhone Duo). */
+  setOnChromePostureChanged(listener: ((posture: string) => void) | undefined): void;
+}
