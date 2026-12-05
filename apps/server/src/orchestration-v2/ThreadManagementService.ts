@@ -1278,6 +1278,9 @@ const make = Effect.gen(function* () {
     const trySettle = Effect.gen(function* () {
       const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
       const records = yield* getProjectThreadRecords(input, ["runs"]);
+      const unsettledAt = records.thread.unsettledAt;
+      // An unsettle after the request is the newer intent and cancels it.
+      if (unsettledAt != null && !DateTime.isLessThan(unsettledAt, requestedAt)) return true;
       // Settling ends every watch; one the agent started after asking to settle must outlive it.
       if (
         threadPullRequestsOf(records.thread).some(
