@@ -750,12 +750,24 @@ server_running() {
     *Z*) return 1 ;;
   esac
 }
-# A runtime record vouches for its port only while its server runs as this account:
-# root can signal any account's process. Without ps to tell, trust server_running.
+# A runtime record vouches for its port only while its server is alive, not a zombie, and
+# runs as this account: root can signal any account's process. BusyBox ps has no -p, so
+# Linux falls back to /proc; when neither can tell, the record is not trusted.
 runtime_server_ours() {
-  server_running "$1" || return 1
-  ps -o uid= -p "$$" >/dev/null 2>&1 || return 0
-  [ "$(ps -o uid= -p "$1" 2>/dev/null | tr -d '[:space:]')" = "$(id -u)" ]
+  [ -n "$1" ] && kill -0 "$1" 2>/dev/null || return 1
+  if RUNTIME_STAT="$(ps -o stat= -p "$1" 2>/dev/null)" &&
+    RUNTIME_UID="$(ps -o uid= -p "$1" 2>/dev/null)"; then
+    :
+  elif [ -r "/proc/$1/status" ]; then
+    RUNTIME_STAT="$(sed -n 's/^State:[[:space:]]*\\([A-Za-z]\\).*/\\1/p' "/proc/$1/status" 2>/dev/null || true)"
+    RUNTIME_UID="$(sed -n 's/^Uid:[[:space:]]*\\([0-9]*\\).*/\\1/p' "/proc/$1/status" 2>/dev/null || true)"
+  else
+    return 1
+  fi
+  case "$RUNTIME_STAT" in
+    "" | *Z* | *X*) return 1 ;;
+  esac
+  [ "$(printf '%s' "$RUNTIME_UID" | tr -d '[:space:]')" = "$(id -u)" ]
 }
 # An older client replacing a same-or-newer server would run below the database's migrations.
 keeps_running_server() {

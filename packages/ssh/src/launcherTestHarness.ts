@@ -78,6 +78,8 @@ export function runLauncher(
     readonly initialPort?: number;
     // How ps reports the recorded server: exited but unreaped, or run by another account.
     readonly recordedServer?: { readonly stat?: string; readonly uid?: number };
+    // BusyBox ps rejects -p.
+    readonly psWithoutPid?: boolean;
     // A boot service between two servers holds the home with no runtime record yet.
     readonly serviceServing?: boolean;
     readonly allowFailure?: boolean;
@@ -166,7 +168,10 @@ fi`,
     // The test process stands in for a recorded server; report the serve command it would run.
     executable(
       "ps",
-      `if [ "$*" = "-ww -o args= -p $TEST_SERVER_PID" ]; then
+      `if [ "$TEST_PS_WITHOUT_PID" = 1 ]; then
+  case " $* " in *" -p "*) printf 'ps: unrecognized option: p\\n' >&2; exit 1 ;; esac
+fi
+if [ "$*" = "-ww -o args= -p $TEST_SERVER_PID" ]; then
   printf '/bin/sh %s/.t3/ssh-launch/test-target/run-t3.sh serve --host 127.0.0.1 --port 5999\\n' "$HOME"
   exit 0
 fi
@@ -245,6 +250,7 @@ ${script}`,
         TEST_READY_AT: String(options.readyAt ?? 1_000_000),
         TEST_INITIAL_PORT: options.initialPort === undefined ? "" : String(options.initialPort),
         TEST_SERVER_STAT: options.recordedServer?.stat ?? "",
+        TEST_PS_WITHOUT_PID: options.psWithoutPid ? "1" : "0",
         TEST_SERVER_UID:
           options.recordedServer?.uid === undefined ? "" : String(options.recordedServer.uid),
         TEST_PUBLISH_AFTER_FIRST_READ: options.publishAfterFirstRuntimeRead ? "1" : "0",
