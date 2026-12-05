@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -22,6 +23,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -57,6 +59,8 @@ import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.HybridViewController
 import com.margelo.nitro.renderer.HybridViewControllerSpec
 import com.margelo.nitro.renderer.ListScrollActivity
+import com.margelo.nitro.renderer.TextInputColors
+import com.margelo.nitro.renderer.TextInputTheme
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -71,6 +75,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import org.json.JSONObject
 
 class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   init {
@@ -114,7 +119,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     val controller = content as? HybridViewController ?: return
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
-      activeSheet?.dismiss()
+      dismissActiveSheet()
 
       val density = activity.resources.displayMetrics.density
       val dp = { value: Int -> (value * density).toInt() }
@@ -191,7 +196,26 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
       val contentView = controller.rootState.view
       (contentView.parent as? ViewGroup)?.removeView(contentView)
-      val host = FrameLayout(activity)
+      // BottomSheetBehavior hands drags to its first scrolling child only and takes the rest for
+      // itself, so a second list (the model picker's, beside its provider rail) never scrolled.
+      val host = object : FrameLayout(activity) {
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+          when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+              val lists = ArrayList<View>()
+              collectScrollingChildren(this, lists)
+              val touched = lists.firstOrNull { list ->
+                val bounds = Rect()
+                list.getGlobalVisibleRect(bounds) &&
+                  bounds.contains(event.rawX.toInt(), event.rawY.toInt())
+              }
+              dialog.behavior.isDraggable = touched == null || touched === lists.first()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dialog.behavior.isDraggable = true
+          }
+          return super.dispatchTouchEvent(event)
+        }
+      }
       host.addView(
         contentView,
         FrameLayout.LayoutParams(
@@ -217,7 +241,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         }
       }
       dialog.setOnDismissListener {
-        (contentView.parent as? ViewGroup)?.removeView(contentView)
+        // A stale sheet can dismiss after a newer one has taken the content.
+        if (contentView.parent === host) host.removeView(contentView)
         if (activeSheet === dialog) activeSheet = null
         onDismiss.callAndForget()
       }
@@ -226,11 +251,28 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  override fun dismissSheet() {
-    mainHandler.post {
-      activeSheet?.dismiss()
-      activeSheet = null
+  // In the order BottomSheetBehavior searches, so the first is the one it lets scroll.
+  private fun collectScrollingChildren(view: View, into: MutableList<View>) {
+    if (view.visibility != View.VISIBLE) return
+    if (view.isNestedScrollingEnabled) {
+      into.add(view)
+      return
     }
+    if (view is ViewGroup) {
+      for (index in 0 until view.childCount) collectScrollingChildren(view.getChildAt(index), into)
+    }
+  }
+
+  override fun dismissSheet() {
+    mainHandler.post { dismissActiveSheet() }
+  }
+
+  // A sheet left open across an activity recreation (a theme change) has lost its window, and
+  // dismissing it then throws.
+  private fun dismissActiveSheet() {
+    val sheet = activeSheet ?: return
+    activeSheet = null
+    runCatching { sheet.dismiss() }
   }
 
   override fun installComposeTab(
@@ -1044,9 +1086,23 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun setAndroidNavigationStyle(style: String) {
     mainHandler.post {
+      applyTextInputColors(style)
       val activity = runCatching { AndroidHost.activity }.getOrNull()
       AndroidNavigationChrome.applyNavigationConfig(style, activity)
     }
+  }
+
+  // Nitro UI's TextInput takes no color props, so the theme's colors ride on the chrome config.
+  // A bundle that predates them leaves the inputs on the Activity theme.
+  private fun applyTextInputColors(config: String) {
+    fun color(json: JSONObject, key: String): Int? =
+      json.optString(key).takeIf { it.isNotEmpty() }?.let(HybridComposerEditorView::parseColor)
+    val json = runCatching { JSONObject(config) }.getOrNull() ?: return
+    val text = color(json, "inputText") ?: return
+    val placeholder = color(json, "inputPlaceholder") ?: return
+    val cursor = color(json, "inputCursor") ?: return
+    val selection = (cursor and 0x00FFFFFF) or (0x52 shl 24)
+    TextInputTheme.colors = TextInputColors(text, placeholder, cursor, selection)
   }
 
   override fun chromePosture(): String = "phone"
