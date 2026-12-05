@@ -90,6 +90,12 @@ export const NativeImageJob = Schema.Struct({
   model: Schema.String,
 });
 
+export const JobStatus = Schema.Struct({
+  kind: Schema.String,
+  status: Schema.String,
+  childSessionID: Schema.optionalKey(Schema.String),
+});
+
 /** events resolves on subscription acceptance; subscribe before work because the stream is volatile. */
 export interface OpenCode2Api {
   readonly client: OpenCodeClient;
@@ -103,10 +109,13 @@ export interface OpenCode2Api {
     sessionID: string,
   ) => Effect.Effect<typeof ScriptJobs.Type, HttpClientError.HttpClientError | Schema.SchemaError>;
   readonly cancelScript: (id: string) => Effect.Effect<void, HttpClientError.HttpClientError>;
-  /** Running background jobs other than subagents owned by a session or the subagent sessions below it. */
+  /** Running background jobs owned by a session or the subagent sessions below it. */
   readonly runningJobs?: (
     sessionID: string,
-  ) => Effect.Effect<number, HttpClientError.HttpClientError | Schema.SchemaError>;
+  ) => Effect.Effect<
+    ReadonlyArray<typeof JobStatus.Type>,
+    HttpClientError.HttpClientError | Schema.SchemaError
+  >;
   readonly imageJobs: (
     sessionID: string,
   ) => Effect.Effect<ReadonlyArray<typeof NativeImageJob.Type>, OpenCode2ImageError>;
