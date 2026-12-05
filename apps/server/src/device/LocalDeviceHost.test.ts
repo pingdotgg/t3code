@@ -843,7 +843,7 @@ it.effect.each([
     platform: "darwin",
     environment: { PATH: "/usr/bin" },
     files: ["/usr/bin/java", `${macJbr}/bin/java`],
-    systemJdk: false,
+    working: [],
     expected: macJbr,
   },
   {
@@ -851,15 +851,23 @@ it.effect.each([
     platform: "darwin",
     environment: { PATH: "/usr/bin" },
     files: ["/usr/bin/java", `${macJbr}/bin/java`],
-    systemJdk: true,
+    working: ["/usr/bin/java"],
     expected: undefined,
   },
   {
-    name: "a JDK on PATH",
-    platform: "darwin",
-    environment: { PATH: "/jdk/bin:/usr/bin" },
-    files: ["/jdk/bin/java", `${macJbr}/bin/java`],
-    systemJdk: false,
+    name: "a broken java shim on PATH",
+    platform: "linux",
+    environment: { HOME: "/home/u", PATH: "/shims:/usr/bin" },
+    files: ["/shims/java", "/opt/android-studio/jbr/bin/java"],
+    working: [],
+    expected: "/opt/android-studio/jbr",
+  },
+  {
+    name: "a working JDK on PATH",
+    platform: "linux",
+    environment: { HOME: "/home/u", PATH: "/jdk/bin:/usr/bin" },
+    files: ["/jdk/bin/java", "/opt/android-studio/jbr/bin/java"],
+    working: ["/jdk/bin/java"],
     expected: undefined,
   },
   {
@@ -867,28 +875,20 @@ it.effect.each([
     platform: "darwin",
     environment: { PATH: "", JAVA_HOME: "/jdk" },
     files: [`${macJbr}/bin/java`],
-    systemJdk: false,
+    working: [],
     expected: "/jdk",
-  },
-  {
-    name: "Linux without Java",
-    platform: "linux",
-    environment: { HOME: "/home/u", PATH: "/usr/bin" },
-    files: ["/opt/android-studio/jbr/bin/java"],
-    systemJdk: false,
-    expected: "/opt/android-studio/jbr",
   },
   {
     name: "Windows without Java",
     platform: "win32",
     environment: { USERPROFILE: "C:\\Users\\u", Path: "C:\\Windows" },
     files: [`${windowsJbr}\\bin\\java.exe`],
-    systemJdk: false,
+    working: [],
     expected: windowsJbr,
   },
 ] as const)(
   "gives the hub Android Studio's JDK with $name",
-  ({ platform, environment, files, systemJdk, expected }) =>
+  ({ platform, environment, files, working, expected }) =>
     Effect.gen(function* () {
       const result = yield* LocalDeviceHost.__testing
         .hubEnvironment({ ...environment, ANDROID_HOME: "/sdk" })
@@ -904,7 +904,7 @@ it.effect.each([
           Effect.provideService(ProcessRunner.ProcessRunner, {
             run: (input) =>
               Effect.succeed(
-                processOutput(input.command === "/usr/libexec/java_home" && systemJdk ? 0 : 1),
+                processOutput((working as ReadonlyArray<string>).includes(input.command) ? 0 : 1),
               ),
           }),
           Effect.provide(platform === "win32" ? NodePath.layerWin32 : NodePath.layerPosix),

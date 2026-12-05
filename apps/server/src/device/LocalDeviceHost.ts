@@ -234,16 +234,16 @@ const bundledJavaHome = Effect.fn("LocalDeviceHost.bundledJavaHome")(function* (
   for (const directory of searchPath.split(windows ? ";" : ":")) {
     const command = directory && path.join(directory, java);
     if (!command || !(yield* exists(command))) continue;
-    if (platform !== "darwin" || command !== "/usr/bin/java") return null;
-    // macOS's /usr/bin/java is a launcher that fails unless a JDK is installed system-wide.
+    // A java on PATH can still be unusable: macOS's /usr/bin/java launcher without a JDK, or a
+    // version-manager shim with no version selected.
     const runner = yield* ProcessRunner.ProcessRunner;
-    const installed = yield* runner
-      .run({ command: "/usr/libexec/java_home", args: [], timeout: Duration.seconds(5) })
+    const works = yield* runner
+      .run({ command, args: ["-version"], env: environment, timeout: Duration.seconds(5) })
       .pipe(
         Effect.map((result) => result.code === 0),
         Effect.orElseSucceed(() => false),
       );
-    return installed ? null : jbr;
+    return works ? null : jbr;
   }
   return jbr;
 });
