@@ -4,6 +4,26 @@ import UIKit
 final class AppDelegate: UIResponder, UIApplicationDelegate {}
 
 @MainActor
+final class BackgroundSave {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    static func run(_ name: String, save: @escaping @MainActor () async -> Void) {
+        let time = BackgroundSave()
+        time.id = UIApplication.shared.beginBackgroundTask(withName: name) { time.end() }
+        Task {
+            await save()
+            time.end()
+        }
+    }
+
+    private func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
+@MainActor
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var rootWorkspace: WorkspaceController? { window?.rootViewController as? WorkspaceController }
@@ -66,11 +86,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         for controller in open { controller.saveReadingPosition() }
         ComposerDrafts.persist()
         guard !open.isEmpty else { return }
-        let app = UIApplication.shared
-        let task = app.beginBackgroundTask(withName: "Save recent conversations")
-        Task {
+        BackgroundSave.run("Save recent conversations") {
             for controller in open { await controller.data.flushCache() }
-            if task != .invalid { app.endBackgroundTask(task) }
         }
     }
 

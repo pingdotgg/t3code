@@ -80,7 +80,8 @@ final class ConnectClient {
     }
 
     private func token() async throws -> String {
-        guard let token = try await clerk.auth.getToken(.init(template: "t3-relay")) else {
+        // Match the other clients. A retry must not reuse a grant request's rejected token.
+        guard let token = try await clerk.auth.getToken(.init(template: "t3-relay", skipCache: true)) else {
             throw ConnectError.signedOut
         }
         return token

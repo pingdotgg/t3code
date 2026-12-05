@@ -557,12 +557,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     @objc private func flushEdits() {
         guard let writing else { return }
-        let app = UIApplication.shared
-        let task = app.beginBackgroundTask(withName: "Save file edits")
-        Task {
-            await writing.value
-            if task != .invalid { app.endBackgroundTask(task) }
-        }
+        BackgroundSave.run("Save file edits") { await writing.value }
     }
 
     private func updateControls() {
