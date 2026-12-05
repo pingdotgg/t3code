@@ -382,6 +382,8 @@ const cleanupFixture = (
     let sessionLive = true;
     let sessionLiveChecks = 0;
     let onLiveCheck: Effect.Effect<void> = Effect.void;
+    let onSnapshotRead: Effect.Effect<void> = Effect.void;
+    let checkpointRefQueries = 0;
     let outboxStatus: string | null = null;
     let scheduledThreadIds: string[] = [];
     let branchPullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
@@ -463,7 +465,7 @@ const cleanupFixture = (
                   ? []
                   : visible.filter((thread) => thread.archivedAt !== null),
             };
-          }),
+          }).pipe(Effect.tap(() => Effect.suspend(() => onSnapshotRead))),
         getThreadWorktreePaths: (input?: { includeArchived?: boolean }) =>
           Effect.sync(() =>
             threads.flatMap((thread) =>
@@ -559,6 +561,12 @@ const cleanupFixture = (
                         : strings.join("").includes("scheduled_tasks")
                           ? scheduledThreadIds.map((threadId) => ({ threadId }))
                           : [],
+            ).pipe(
+              Effect.tap(() =>
+                strings.join("").includes("retained_checkpoint_threads")
+                  ? Effect.sync(() => checkpointRefQueries++)
+                  : Effect.void,
+              ),
             )) as unknown as SqlClient.SqlClient),
       ),
       Effect.provideService(GitManager.GitManager, {
@@ -645,6 +653,9 @@ const cleanupFixture = (
       setOnLiveCheck: (hook: Effect.Effect<void>) => {
         onLiveCheck = hook;
       },
+      setOnSnapshotRead: (hook: Effect.Effect<void>) => {
+        onSnapshotRead = hook;
+      },
       setOutboxStatus: (status: string | null) => {
         outboxStatus = status;
       },
@@ -696,6 +707,7 @@ const cleanupFixture = (
       fullStatusCalls: () => fullStatusCalls,
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
+      checkpointRefQueries: () => checkpointRefQueries,
       sessionLiveChecks: () => sessionLiveChecks,
       activate: (domainEvents: Stream.Stream<OrchestrationV2DomainEvent>) => {
         events = domainEvents;
@@ -3627,6 +3639,56 @@ describe("orphan worktree reports", () => {
   );
 });
 
+const threadDeleted = (thread: OrchestrationV2ThreadShell): OrchestrationV2DomainEvent => ({
+  id: EventId.make(`event:thread:deleted:${thread.id}`),
+  type: "thread.deleted",
+  threadId: thread.id,
+  occurredAt: at(0),
+  payload: { ...thread, deletedAt: at(0), lastVisitedAt: null },
+});
+
+// Feeds hand-made domain events to the service after its startup sweep. `publish` returns once
+// the listener handled the event and the sweep it requested, if any, finished; `publish.send`
+// returns once the listener handled the event, so a sweep can send one without waiting on itself.
+const startWithEvents = Effect.fn("StorageCleanupTest.startWithEvents")(function* (
+  fixture: Effect.Success<ReturnType<typeof cleanupFixture>>,
+) {
+  const events = yield* Queue.unbounded<{
+    readonly event: OrchestrationV2DomainEvent;
+    readonly processed: Deferred.Deferred<void>;
+  }>();
+  yield* fixture.activate(
+    Stream.fromQueue(events).pipe(
+      Stream.flatMap(({ event, processed }) =>
+        Stream.succeed(event).pipe(
+          Stream.concat(
+            // The next pull acknowledges that the listener handled this event.
+            Stream.fromEffect(Deferred.succeed(processed, undefined)).pipe(Stream.drain),
+          ),
+        ),
+      ),
+    ),
+  );
+  yield* fixture.service.reports.pipe(
+    Stream.filter((report) => report !== null),
+    Stream.take(1),
+    Stream.runDrain,
+  );
+  yield* fixture.service.drain;
+  const send = Effect.fn("StorageCleanupTest.send")(function* (event: OrchestrationV2DomainEvent) {
+    const processed = yield* Deferred.make<void>();
+    yield* Queue.offer(events, { event, processed });
+    yield* Deferred.await(processed);
+  });
+  return Object.assign(
+    Effect.fn("StorageCleanupTest.publish")(function* (event: OrchestrationV2DomainEvent) {
+      yield* send(event);
+      yield* fixture.service.drain;
+    }),
+    { send },
+  );
+});
+
 describe("storage cleanup reports and local file policies", () => {
   it.effect.each([true, false])(
     "sweeps on runtime retirement rather than live error metadata, worktreeOnDelete=%s",
@@ -3643,37 +3705,8 @@ describe("storage cleanup reports and local file policies", () => {
             shell({ branch: "feature", worktreePath: fixture.worktree, deletedAt: at(0) }),
           ]);
           yield* fixture.fs.writeFileString(`${fixture.worktree}/tracked.txt`, "agent edit\n");
-          const events = yield* Queue.unbounded<{
-            readonly event: OrchestrationV2DomainEvent;
-            readonly processed: Deferred.Deferred<void>;
-          }>();
-          yield* fixture.activate(
-            Stream.fromQueue(events).pipe(
-              Stream.flatMap(({ event, processed }) =>
-                Stream.succeed(event).pipe(
-                  Stream.concat(
-                    // The next pull acknowledges that the listener handled this event.
-                    Stream.fromEffect(Deferred.succeed(processed, undefined)).pipe(Stream.drain),
-                  ),
-                ),
-              ),
-            ),
-          );
-          yield* fixture.service.reports.pipe(
-            Stream.filter((report) => report !== null),
-            Stream.take(1),
-            Stream.runDrain,
-          );
-          yield* fixture.service.drain;
+          const publish = yield* startWithEvents(fixture);
           const startupReads = fixture.snapshotReads();
-          const publish = Effect.fn("StorageCleanupTest.publish")(function* (
-            event: OrchestrationV2DomainEvent,
-          ) {
-            const processed = yield* Deferred.make<void>();
-            yield* Queue.offer(events, { event, processed });
-            yield* Deferred.await(processed);
-            yield* fixture.service.drain;
-          });
           const sessionUpdated = (
             status: "ready" | "error" | "stopped",
             text: string,
@@ -3716,18 +3749,215 @@ describe("storage cleanup reports and local file policies", () => {
           expect(fixture.sessionLiveChecks()).toBe(worktreeOnDelete ? 6 : 0);
 
           fixture.setSessionLive(true);
-          yield* publish({
-            id: EventId.make("event:thread:deleted"),
-            type: "thread.deleted",
-            threadId: ThreadId.make("thread-1"),
-            occurredAt: at(0),
-            payload: { ...shell({ deletedAt: at(0) }), lastVisitedAt: null },
-          });
-          // Deletion always sweeps so the deleted thread's checkpoint refs are pruned.
-          expect(fixture.snapshotReads()).toBe(startupReads + 2 * Number(worktreeOnDelete) + 1);
+          yield* publish(threadDeleted(shell()));
+          // A deletion sweeps only under worktreeOnDelete; its checkpoint refs wait for the hourly sweep.
+          expect(fixture.snapshotReads()).toBe(startupReads + 3 * Number(worktreeOnDelete));
           expect(fixture.sessionLiveChecks()).toBe(worktreeOnDelete ? 6 : 0);
         }),
       ),
+  );
+  it.effect(
+    "a deletion removes only the deleted thread's worktree and keeps the rest of the report",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture();
+          const archivedWorktree = `${fixture.worktree}-archived`;
+          yield* fixture.command(fixture.repo, [
+            "worktree",
+            "add",
+            "-b",
+            "archived",
+            archivedWorktree,
+          ]);
+          fixture.setStoredWorktreePaths([fixture.worktree, archivedWorktree]);
+          const doomed = shell({
+            branch: "feature",
+            worktreePath: fixture.worktree,
+            createdAt: at(0),
+          });
+          const archived = shell({
+            id: ThreadId.make("thread-2"),
+            branch: "archived",
+            worktreePath: archivedWorktree,
+            archivedAt: at(0),
+            createdAt: at(0),
+          });
+          fixture.setThreads([doomed, archived]);
+          const publish = yield* startWithEvents(fixture);
+          expect(yield* fixture.service.latestReport).toMatchObject({
+            counts: { removed: 0, kept: 2, failed: 0 },
+          });
+
+          // A month on, only a full sweep would remove the archived checkout.
+          fixture.advanceClock(30 * DAY_MS);
+          fixture.setThreads([archived]);
+          fixture.setDeletedThreads([{ ...doomed, deletedAt: at(0) }]);
+          yield* publish(threadDeleted(doomed));
+          expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+          expect(yield* fixture.fs.exists(archivedWorktree)).toBe(true);
+          expect(yield* fixture.service.latestReport).toMatchObject({
+            trigger: "automatic",
+            counts: { removed: 1, kept: 1, failed: 0 },
+            entries: [
+              { threadId: "thread-1", path: fixture.worktree, outcome: "removed" },
+              {
+                threadId: "thread-2",
+                path: archivedWorktree,
+                outcome: "kept",
+                reason: "Inactive for 0 of 8 days",
+              },
+            ],
+          });
+
+          expect(yield* fixture.service.runNow).toMatchObject({
+            counts: { removed: 1, kept: 0, failed: 0 },
+            entries: [{ threadId: "thread-2", path: archivedWorktree, outcome: "removed" }],
+          });
+          expect(yield* fixture.fs.exists(archivedWorktree)).toBe(false);
+        }),
+      ),
+  );
+  it.effect("a deletion's git work does not grow with the number of live worktrees", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        const storedPaths = [fixture.worktree];
+        const addWorktree = Effect.fn("StorageCleanupTest.addWorktree")(function* (name: string) {
+          const worktreePath = `${fixture.worktree}-${name}`;
+          yield* fixture.command(fixture.repo, ["worktree", "add", "-b", name, worktreePath]);
+          storedPaths.push(worktreePath);
+          fixture.setStoredWorktreePaths(storedPaths);
+          return worktreePath;
+        });
+        // Old and dirty: a full sweep inspects each one and keeps it.
+        const addLiveThread = Effect.fn("StorageCleanupTest.addLiveThread")(function* (
+          name: string,
+        ) {
+          const worktreePath = yield* addWorktree(name);
+          yield* fixture.fs.writeFileString(`${worktreePath}/tracked.txt`, "edit\n");
+          return shell({
+            id: ThreadId.make(name),
+            branch: name,
+            worktreePath,
+            archivedAt: at(-DAY_MS),
+          });
+        });
+        const secondPath = yield* addWorktree("second");
+        const first = shell({
+          branch: "feature",
+          worktreePath: fixture.worktree,
+          createdAt: at(0),
+        });
+        const second = shell({
+          id: ThreadId.make("second"),
+          branch: "second",
+          worktreePath: secondPath,
+          createdAt: at(0),
+        });
+        const live = [yield* addLiveThread("live-0")];
+        fixture.setThreads([first, second, ...live]);
+        const publish = yield* startWithEvents(fixture);
+
+        const deleteThread = Effect.fn("StorageCleanupTest.deleteThread")(function* (
+          deleted: OrchestrationV2ThreadShell,
+          worktreePath: string,
+          remaining: ReadonlyArray<OrchestrationV2ThreadShell>,
+        ) {
+          fixture.setThreads([...remaining]);
+          fixture.setDeletedThreads([{ ...deleted, deletedAt: at(0) }]);
+          const before = fixture.gitInspections();
+          yield* publish(threadDeleted(deleted));
+          expect(yield* fixture.fs.exists(worktreePath)).toBe(false);
+          return fixture.gitInspections() - before;
+        });
+        const withOneLive = yield* deleteThread(first, fixture.worktree, [second, ...live]);
+        live.push(...(yield* Effect.forEach(["live-1", "live-2", "live-3"], addLiveThread)));
+        const withFourLive = yield* deleteThread(second, secondPath, live);
+        expect(withOneLive).toBeGreaterThan(0);
+        expect(withFourLive).toBe(withOneLive);
+      }),
+    ),
+  );
+  it.effect("a deletion that removes nothing does not restate the last run's removals", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        const freshWorktree = `${fixture.worktree}-fresh`;
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "fresh", freshWorktree]);
+        fixture.setStoredWorktreePaths([fixture.worktree, freshWorktree]);
+        const stale = shell({ branch: "feature", worktreePath: fixture.worktree });
+        const fresh = shell({
+          id: ThreadId.make("thread-2"),
+          branch: "fresh",
+          worktreePath: freshWorktree,
+          createdAt: at(0),
+        });
+        fixture.setThreads([stale, fresh]);
+        const publish = yield* startWithEvents(fixture);
+        const startup = yield* fixture.service.latestReport;
+        expect(startup).toMatchObject({ counts: { removed: 1, kept: 1, failed: 0 } });
+        expect(startup?.bytesFreed).toBeGreaterThan(0);
+
+        yield* publish(threadDeleted(shell({ id: ThreadId.make("thread-3") })));
+        expect(yield* fixture.service.latestReport).toMatchObject({
+          trigger: "automatic",
+          counts: { removed: 0, kept: 1, failed: 0 },
+          bytesFreed: 0,
+          entries: [{ threadId: "thread-2", path: freshWorktree, outcome: "kept" }],
+        });
+      }),
+    ),
+  );
+  it.effect("a deletion clears the kept row of a worktree that is already gone", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        const thread = shell({
+          branch: "feature",
+          worktreePath: fixture.worktree,
+          createdAt: at(0),
+        });
+        fixture.setThreads([thread]);
+        const publish = yield* startWithEvents(fixture);
+        expect(yield* fixture.service.latestReport).toMatchObject({
+          counts: { removed: 0, kept: 1, failed: 0 },
+          entries: [{ path: fixture.worktree, outcome: "kept" }],
+        });
+
+        yield* fixture.command(fixture.repo, ["worktree", "remove", fixture.worktree]);
+        fixture.setThreads([]);
+        fixture.setDeletedThreads([{ ...thread, deletedAt: at(0) }]);
+        yield* publish(threadDeleted(thread));
+        expect(yield* fixture.service.latestReport).toMatchObject({
+          counts: { removed: 0, kept: 0, failed: 0 },
+          entries: [],
+        });
+      }),
+    ),
+  );
+  it.effect("the hourly full sweep still runs while a deletion arrives during every sweep", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        const { send } = yield* startWithEvents(fixture);
+        expect(fixture.checkpointRefQueries()).toBe(1);
+
+        fixture.setOnSnapshotRead(send(threadDeleted(shell())));
+        yield* send(threadDeleted(shell()));
+        for (const hours of [1, 2, 3]) {
+          yield* TestClock.adjust("1 hour");
+          // The current report, then three more sweeps: the one running now and two behind it.
+          yield* fixture.service.reports.pipe(Stream.take(4), Stream.runDrain);
+          expect(fixture.checkpointRefQueries()).toBe(1 + hours);
+        }
+      }),
+    ),
   );
   it.effect("automatically removes an eligible archived thread checkout", () =>
     runCleanupTest(

@@ -294,10 +294,12 @@ const scopeRef = Effect.fnUntraced(function* (scopeId: CheckpointScopeId, name: 
   return CheckpointRef.make(`${CHECKPOINT_REFS_PREFIX}/${Base64Url.encode(scopeKey)}/${name}`);
 });
 
-export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdinal")(
-  (input: { readonly scopeId: CheckpointScopeId; readonly ordinalWithinScope: number }) =>
-    scopeRef(input.scopeId, `ordinal/${input.ordinalWithinScope}`),
-);
+export const checkpointRefForScopeOrdinal = Effect.fnUntraced(function* (input: {
+  readonly scopeId: CheckpointScopeId;
+  readonly ordinalWithinScope: number;
+}) {
+  return yield* scopeRef(input.scopeId, `ordinal/${input.ordinalWithinScope}`);
+});
 
 function checkpointIdForScopeOrdinal(
   idAllocator: IdAllocator.IdAllocatorV2["Service"],
