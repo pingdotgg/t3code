@@ -21,7 +21,10 @@ describe("HTML in native Markdown", () => {
     [":codex-followup[# Draft]", ["# Draft"]],
     ["Intro<br>:codex-followup[# Draft]", ["Intro", "# Draft"]],
     [":codex-followup[   ## Draft]", ["## Draft"]],
-  ])("keeps a Codex follow-up hash literal in %j", async (directive, expectedText) => {
+    [":codex-followup[---]", ["---"]],
+    [":codex-followup[***]", ["***"]],
+    [":codex-followup[ _ _ _]", ["_ _ _"]],
+  ])("keeps a Codex follow-up label literal in %j", async (directive, expectedText) => {
     const source = `${directive}{prompt="Draft it"}`;
     const markdown = renderCodexInlineDirectivesAsMarkdown(source);
     for (const native of [
@@ -37,28 +40,6 @@ describe("HTML in native Markdown", () => {
       ).toEqual(expectedText);
     }
   });
-
-  it.each(["---", "***", " _ _ _"])(
-    "keeps a Codex follow-up label %j as text instead of a divider",
-    async (label) => {
-      const markdown = renderCodexInlineDirectivesAsMarkdown(
-        `:codex-followup[${label}]{prompt="Keep going"}`,
-      );
-      for (const native of [
-        markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
-        markdownForNativeParsing(markdown),
-      ]) {
-        const tree = await parseMarkdown(native);
-        expect(tree.children?.map(({ type }) => type)).toEqual(["Paragraph"]);
-        expect(
-          tree.children?.[0]?.children
-            ?.filter(({ type }) => type === "Text")
-            .map(({ content }) => content)
-            .join(""),
-        ).toBe(label.trim());
-      }
-    },
-  );
 
   it("preserves screenshot URLs and captions from GitHub HTML image embeds", () => {
     expect(
