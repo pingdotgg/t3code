@@ -50,7 +50,10 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
-import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
+import {
+  makeAntigravitySessionUpdateNormalizer,
+  normalizeAntigravitySessionUpdate,
+} from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -1744,10 +1747,12 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
   let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
   let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+  // One per runtime, as makeAntigravityAcpRuntime builds it.
+  const normalizeSessionUpdate = makeAntigravitySessionUpdateNormalizer();
   const send = (update: EffectAcpSchema.SessionUpdate) =>
     sessionUpdate === undefined
       ? Effect.die("the adapter must handle session updates")
-      : sessionUpdate(normalizeAntigravitySessionUpdate({ sessionId: "mock-session-1", update }));
+      : sessionUpdate(normalizeSessionUpdate({ sessionId: "mock-session-1", update }));
   const command = {
     toolCallId: "call_fetch",
     kind: "execute",
@@ -3050,6 +3055,49 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       );
       assert.notInclude(subagentStatuses, "interrupted");
       assert.equal(subagentStatuses.at(-1), "idle");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // agy streams a swarm worker's own tool calls on the coordinator's session, id'd `<worker conversation>:<call>`.
+  it.effect("keeps a swarm worker's tool calls off the coordinator's timeline", () =>
+    Effect.gen(function* () {
+      const worker = "6f7a1cc7-31cf-4220-b2bb-e0644d38e44b";
+      const workerEdit = `${worker}:call_14795061380707245429`;
+      const { startTurn, throughPromptSettled } = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        undefined,
+        {
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_swarm_add",
+              kind: "other",
+              title: "Run swarm",
+              status: "completed",
+              rawInput: { action: "add", name: "integrator", brief: "Apply the fixes" },
+              rawOutput: { conversation_id: worker },
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: workerEdit,
+              kind: "edit",
+              title: "b.txt",
+              status: "completed",
+              rawInput: { TargetFile: "b.txt" },
+            },
+          ],
+        },
+      );
+      yield* startTurn(1, false);
+      const prompt = yield* throughPromptSettled;
+      const leaked = prompt.filter(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.threadId === ThreadId.make("thread-antigravity-wake") &&
+          event.turnItem.nativeItemRef?.nativeId === workerEdit,
+      );
+      assert.lengthOf(leaked, 0, "the worker's edit belongs to its own subagent thread");
     }).pipe(Effect.provide(layerSession)),
   );
 

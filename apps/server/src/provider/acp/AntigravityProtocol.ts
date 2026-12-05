@@ -621,6 +621,44 @@ export function normalizeAntigravitySessionUpdate(
   };
 }
 
+// A session has few workers; past this the oldest is forgotten and its calls stay with the parent.
+const MAX_TRACKED_CHILD_CONVERSATIONS = 256;
+
+/**
+ * agy streams a child's own tool calls on its parent's session, id'd `<child conversation>:<call>`.
+ * One runtime's normalizer learns each child from the output of the call that launched it and
+ * re-addresses that child's calls to the child's session, where ACP child updates belong.
+ */
+export function makeAntigravitySessionUpdateNormalizer(): (
+  notification: EffectAcpSchema.SessionNotification,
+) => EffectAcpSchema.SessionNotification {
+  const children = new Set<string>();
+  return (notification) => {
+    const normalized = normalizeAntigravitySessionUpdate(notification);
+    const update = normalized.update;
+    if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+      return normalized;
+    }
+    const output = update.rawOutput;
+    const launched =
+      Predicate.isObject(output) && typeof output.conversation_id === "string"
+        ? output.conversation_id.trim()
+        : "";
+    if (launched.length > 0 && launched !== normalized.sessionId) {
+      children.delete(launched);
+      children.add(launched);
+      if (children.size > MAX_TRACKED_CHILD_CONVERSATIONS) {
+        children.delete(children.values().next().value!);
+      }
+    }
+    const separator = update.toolCallId.indexOf(":");
+    const child = separator > 0 ? update.toolCallId.slice(0, separator) : undefined;
+    return child !== undefined && children.has(child)
+      ? { ...normalized, sessionId: child }
+      : normalized;
+  };
+}
+
 function antigravityUpdateSteps(
   rawInput: unknown,
 ):

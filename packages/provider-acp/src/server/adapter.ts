@@ -5535,6 +5535,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
             const subagentUpdate = extractSubagentUpdate(toolCall);
             if (subagentUpdate === undefined) {
+              // The transcript already carries the child's calls; projecting both shows each twice.
+              if (flavor.readSubagentTranscript !== undefined) continue;
               yield* projectSubagentTool(
                 subagent,
                 notification.sessionId,
