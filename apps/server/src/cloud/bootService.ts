@@ -860,9 +860,37 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const host = input.host ?? { execPath: hostExecPath };
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+  const workingDirectory = yield* HostProcess.WorkingDirectory;
+  const isInside = (parent: string, child: string) => {
+    const relative = path.relative(parent, child);
+    return (
+      relative === "" ||
+      (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+    );
+  };
+  const isHomeOrAbove = (directory: string) => homeDir !== "" && isInside(directory, homeDir);
+  // The nearest enclosing repository below home, else the directory itself.
+  const projectRoot = Effect.fn("cloud.boot_service.projectRoot")(function* (directory: string) {
+    if (!path.isAbsolute(directory) || isHomeOrAbove(directory)) return undefined;
+    for (let candidate = directory; ; candidate = path.dirname(candidate)) {
+      if (yield* fs.exists(path.join(candidate, ".git")).pipe(Effect.orElseSucceed(() => false)))
+        return candidate;
+      const parent = path.dirname(candidate);
+      if (parent === candidate || isHomeOrAbove(parent)) return directory;
+    }
+  });
+  // A package runner (npx, pnpm dlx, npm run) or a project shell puts the project's own
+  // executables on PATH; the always-on service must not keep resolving names there. The shell's
+  // PWD keeps the project's path as reached through a symlink.
+  const projectDirectories = [
+    yield* projectRoot(workingDirectory),
+    yield* projectRoot(yield* Config.String("PWD").pipe(Config.withDefault(""))),
+  ].filter((directory) => directory !== undefined);
   const xmlSafeInstallerDirectories = installerPath.split(":").filter(
     (directory) =>
-      directory.length > 0 &&
+      path.isAbsolute(directory) &&
+      !/\/node_modules\/\.bin(\/|$)/.test(directory) &&
+      !projectDirectories.some((project) => isInside(project, directory)) &&
       Array.from(directory).every((character) => {
         const code = character.charCodeAt(0);
         return code >= 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
@@ -1435,7 +1463,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               );
             }
             // Read the final version after stopping the launcher; a remote update may finish after the status check.
+            // Uninstall keeps the state file, so without a unit there is no service to downgrade.
             if (
+              currentlyInstalled &&
               installedVersion !== undefined &&
               options?.allowDowngrade !== true &&
               compareExactServiceVersions(input.cliVersion, installedVersion) < 0

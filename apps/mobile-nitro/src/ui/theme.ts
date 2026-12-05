@@ -175,6 +175,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     dangerBackground: v["--color-danger"],
     dangerBorder: v["--color-danger-border"],
     primary: v["--color-primary"],
+    switchActiveTrack: v["--color-switch-active-track"],
     primaryForeground: v["--color-primary-foreground"],
     prominentAction: v["--color-prominent-action"],
     prominentActionForeground: v["--color-prominent-action-foreground"],
@@ -380,6 +381,10 @@ export function buildAndroidChromeConfigJson(input: {
     railUnselected: rail.unselectedColor,
     actionBg: v["--color-primary"],
     actionFg: v["--color-primary-foreground"],
+    inputText: flattenThemeColor(v["--color-foreground"], screen),
+    inputPlaceholder: flattenThemeColor(v["--color-placeholder"], screen),
+    inputCursor: flattenThemeColor(v["--color-focus"], screen),
+    searchCursor: flattenThemeColor(v["--color-primary-text"], screen),
     hasConnections,
     chatsTabIndex,
   });

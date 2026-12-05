@@ -29,6 +29,8 @@ NS_ASSUME_NONNULL_BEGIN
  * Icons are paths relative to the module's bundled `icons` folder.
  */
 - (void)applyLinksJSON:(NSString *)json NS_SWIFT_NAME(applyLinksJSON(_:));
+/** Links' own long-press menus: `[{ url, items: [{ id, label, icon?, disabled? }] }]`. */
+- (void)applyLinkMenusJSON:(NSString *)json NS_SWIFT_NAME(applyLinkMenusJSON(_:));
 
 /**
  * Active block slots and their reserved heights in points as JSON (`{"slotId": 120}`).
@@ -37,6 +39,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)applyBlockSlotsJSON:(NSString *)json NS_SWIFT_NAME(applyBlockSlotsJSON(_:));
 
 - (CGSize)measuredSizeForWidth:(CGFloat)width NS_SWIFT_NAME(measuredSize(forWidth:));
+/** The width the text needs when laid out in `width`; `width` itself for anything but plain text. */
+- (CGFloat)contentWidthForWidth:(CGFloat)width NS_SWIFT_NAME(contentWidth(forWidth:));
 
 /**
  * Pre-parses and renders a non-streaming document on a background queue, then builds its warm
@@ -53,6 +57,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /** A link tapped or opened from its menu; without it, web links open in Safari. */
 @property (nonatomic, copy, nullable) void (^onLinkPress)(NSString *url);
+/** An item of a link's own menu (`applyLinkMenusJSON:`) chosen, by its id. */
+@property (nonatomic, copy, nullable) void (^onLinkMenuAction)(NSString *url, NSString *itemId);
 /** An image tapped; without it, images are not tappable. */
 @property (nonatomic, copy, nullable) void (^onImagePress)(NSString *url);
 /** A GFM task-list checkbox toggled. */

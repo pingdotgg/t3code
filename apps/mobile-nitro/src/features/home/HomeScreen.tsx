@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
+  groupProjectIdsByEnvironment,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
@@ -308,7 +309,13 @@ function ChatsContent() {
     typeof selectedSplitDetail.params.threadId === "string"
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.threadId}`
       : null;
-  const shells = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const [query, setQuery] = useState("");
+  const searchQuery = query.trim();
+  const shells = useAtomValue(
+    searchQuery.length > 0
+      ? environmentThreadShells.liveNavigationThreadShellsAtom
+      : environmentThreadShells.navigationThreadShellsAtom,
+  );
   const launching = useAtomValue(launchingChatsAtom);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
   const allPendingTasks = useAtomValue(pendingTasksAtom);
@@ -320,8 +327,6 @@ function ChatsContent() {
   const operateScopes = useAtomValue(environmentOperateScopesAtom);
   const preferences = useAtomValue(preferencesAtom);
   const connectionStatus = useConnectionStatus();
-  const [query, setQuery] = useState("");
-  const searchQuery = query.trim();
 
   // apps/mobile's list chips: one machine or all, one project group or all, saved across launches.
   const connectedEnvironments = environments.filter(
@@ -418,7 +423,9 @@ function ChatsContent() {
   const threadSearch = useThreadSearch(
     searchEnvironmentIds,
     query,
-    projectRefs === null ? {} : { projectIds: projectRefs.map((ref) => ref.projectId) },
+    projectRefs === null
+      ? {}
+      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) },
   );
   const searchMatches = useThreadListSearchMatches(threads, threadSearch);
 
@@ -836,6 +843,8 @@ function ChatsContent() {
 
   const openEnvironments = () =>
     openAppLink({ kind: "settings", screen: { name: "Environments" } });
+  const openAddEnvironment = () =>
+    openAppLink({ kind: "settings", screen: { name: "AddEnvironment" } });
   const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
@@ -900,7 +909,7 @@ function ChatsContent() {
           detail={emptyState.detail}
           loading={emptyState.loading}
           {...(emptyState.showsAddEnvironment
-            ? { action: { label: m(msg("Add environment")), onPress: openEnvironments } }
+            ? { action: { label: m(msg("Add environment")), onPress: openAddEnvironment } }
             : {})}
         />
       )}
