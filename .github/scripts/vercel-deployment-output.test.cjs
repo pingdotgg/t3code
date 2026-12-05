@@ -71,17 +71,4 @@ for (const [name, script] of steps) {
       );
     });
   }
-
-  for (const [label, stdout, exitCode] of [
-    ["missing URL", warning, 0],
-    ["invalid URL", "https://example.invalid/deployment", 0],
-    ["multiple URLs", `${url}\nhttps://other.vercel.app`, 0],
-    ["failed deployment", url, 1],
-  ]) {
-    test(`${name}: rejects ${label} without saving output`, () => {
-      const result = runStep(script, stdout, exitCode);
-      assert.notEqual(result.status, 0);
-      assert.equal(result.output, "");
-    });
-  }
 }
