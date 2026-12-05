@@ -319,7 +319,9 @@ describe("browser trace export", () => {
             }),
           ),
           layerOtlpSerialization("http/json"),
-          Logger.layer([Logger.make(({ message }) => logs.push(NodeUtil.inspect(message, { depth: null })))]),
+          Logger.layer([
+            Logger.make(({ message }) => logs.push(NodeUtil.inspect(message, { depth: null }))),
+          ]),
         ]),
       );
 

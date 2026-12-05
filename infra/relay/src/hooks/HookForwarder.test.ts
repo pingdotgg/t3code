@@ -508,10 +508,7 @@ describe("HookForwarder", () => {
         `/v1/hooks/${endpointKey}/hook-1/super-secret-token;x=1`,
       ]) {
         spans.length = 0;
-        yield* traceRelayHttpRequestWith(
-          handler,
-          Layer.succeed(Tracer.Tracer, tracer),
-        ).pipe(
+        yield* traceRelayHttpRequestWith(handler, Layer.succeed(Tracer.Tracer, tracer)).pipe(
           Effect.provideService(
             HttpServerRequest.HttpServerRequest,
             HttpServerRequest.fromWeb(
