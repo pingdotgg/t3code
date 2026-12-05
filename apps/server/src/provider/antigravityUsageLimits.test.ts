@@ -58,6 +58,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly environment?: NodeJS.ProcessEnv;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -76,7 +77,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin" },
+    environment: { PATH: "/usr/bin:/bin", ...input.environment },
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -124,6 +125,22 @@ describe("Antigravity usage limits", () => {
             windowDurationMins: 10080,
           },
         ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps a mise shim on the user's mise directories", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          environment: { HOME: "/home/someone" },
+          script: [
+            `[ "$MISE_CONFIG_DIR" = /home/someone/.config/mise ] || exit 7`,
+            `[ "$MISE_DATA_DIR" = /home/someone/.local/share/mise ] || exit 7`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
       }).pipe(Effect.scoped),
     );
 
