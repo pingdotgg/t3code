@@ -6,12 +6,14 @@ import {
   type AcpRegistrySession,
   type ProviderInstanceId,
   type ScopedProjectRef,
-  type ProjectSettingsOverrides,
+  type WorkbenchWorkspace,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
-import { readEnvironment, useEnvironment, useEnvironmentProviders } from "../state/environments";
+import { useEnvironment, useEnvironmentProviders } from "../state/environments";
+import { useClientSettings } from "../hooks/useSettings";
+import { formatDateTimeTimestamp } from "../timestampFormat";
 import { serverEnvironment } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -25,11 +27,8 @@ import {
   DialogPopup,
   DialogTitle,
 } from "./ui/dialog";
-import { Input } from "./ui/input";
 import { DiscoveryList, DiscoveryListRow } from "./ui/discovery-list";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
-
-type Association = NonNullable<ProjectSettingsOverrides["workbench"]>;
 
 export function ProjectWorkbenchSettings({
   environmentId,
@@ -38,7 +37,7 @@ export function ProjectWorkbenchSettings({
 }: ScopedProjectRef & { label: string }) {
   const gt = useGT();
   const settings = useEnvironment(environmentId)?.serverConfig?.settings;
-  const binding = settings?.projectSettingsOverrides[projectId]?.workbench;
+  const binding = settings?.projectWorkbenchWorkspaces?.[projectId];
   const providers =
     useEnvironmentProviders()
       .get(environmentId)
@@ -50,31 +49,48 @@ export function ProjectWorkbenchSettings({
           provider.nativeSessions.canLoad,
       ) ?? [];
   const [instanceId, setInstanceId] = useState<ProviderInstanceId | null>(null);
-  const [workspaceId, setWorkspaceId] = useState("");
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const update = useAtomCommand(serverEnvironment.updateSettings, "Workbench project association");
-  async function save(next: Association | null) {
-    const current = readEnvironment(environmentId)?.serverConfig?.settings;
-    if (!current || !canWrite || saving) return;
-    const { workbench: _, ...rest } = current.projectSettingsOverrides[projectId] ?? {};
+  const list = useAtomCommand(
+    serverEnvironment.listAcpRegistrySessions,
+    "Identify Workbench workspace",
+  );
+  async function identify(id: ProviderInstanceId | null) {
+    setInstanceId(id);
+    setWorkspaceId(null);
+    if (!id) return;
+    setSaving(true);
+    const result = await list({ environmentId, input: { instanceId: id, projectId } });
+    setSaving(false);
+    if (result._tag !== "Success") {
+      setInstanceId(null);
+      return;
+    }
+    const rows = result.value.sessions;
+    const discovered = rows[0]?.workbench?.workspaceId;
+    if (discovered && rows.every((row) => row.workbench?.workspaceId === discovered)) {
+      setWorkspaceId(discovered);
+    }
+  }
+  async function save(next: WorkbenchWorkspace | null) {
+    if (!canWrite || saving) return;
     setSaving(true);
     const result = await update({
       environmentId,
       input: {
         patch: {
-          projectSettingsOverrides: {
-            [projectId]: next ? { ...rest, workbench: next } : rest,
-          },
+          projectWorkbenchWorkspaces: { [projectId]: next },
         },
       },
     });
     setSaving(false);
     if (result._tag === "Success") {
       setInstanceId(null);
-      setWorkspaceId("");
+      setWorkspaceId(null);
     }
   }
   if (!binding && !providers.length) return null;
@@ -111,7 +127,11 @@ export function ProjectWorkbenchSettings({
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <Select value={instanceId} disabled={!canWrite || saving} onValueChange={setInstanceId}>
+          <Select
+            value={instanceId}
+            disabled={!canRead || !canWrite || saving}
+            onValueChange={(id) => void identify(id)}
+          >
             <SelectTrigger aria-label={gt`Concord provider instance`}>
               <SelectValue placeholder={gt`Choose Concord provider`} />
             </SelectTrigger>
@@ -123,23 +143,30 @@ export function ProjectWorkbenchSettings({
               ))}
             </SelectPopup>
           </Select>
-          <Input
-            value={workspaceId}
-            maxLength={256}
-            disabled={!canWrite || saving}
-            aria-label={gt`Concord workspace ID`}
-            placeholder={gt`Concord workspace ID`}
-            onValueChange={setWorkspaceId}
-          />
+          {instanceId && (
+            <span role="status">
+              {workspaceId ??
+                (saving
+                  ? gt`Loading`
+                  : gt`No Workbench workspace identified. Check the provider and try again after a thread exists.`)}
+            </span>
+          )}
+          {instanceId && !workspaceId && !saving && (
+            <Button
+              size="sm"
+              disabled={!canRead || !canWrite}
+              onClick={() => void identify(instanceId)}
+            >{gt`Retry`}</Button>
+          )}
           <Button
             size="sm"
             disabled={
               !canWrite ||
               saving ||
               !providers.some((p) => p.instanceId === instanceId) ||
-              !workspaceId.trim()
+              !workspaceId
             }
-            onClick={() => instanceId && void save({ instanceId, workspaceId: workspaceId.trim() })}
+            onClick={() => instanceId && workspaceId && void save({ instanceId, workspaceId })}
           >{gt`Connect workspace`}</Button>
         </div>
       )}
@@ -153,11 +180,12 @@ export function WorkbenchThreadPicker({
   binding,
   onClose,
 }: ScopedProjectRef & {
-  binding: Association;
+  binding: WorkbenchWorkspace;
   onClose: () => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
+  const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const list = useAtomCommand(serverEnvironment.listAcpRegistrySessions, "Workbench session list");
@@ -241,6 +269,8 @@ export function WorkbenchThreadPicker({
                 setAttempt(attempt + 1);
               }}
             >{gt`Retry`}</Button>
+          ) : sessions.length > 0 && !rows.length ? (
+            gt`The provider no longer lists this workspace. Check the project connection.`
           ) : rows.length === 0 ? (
             gt`No recent threads in this workspace.`
           ) : (
@@ -257,7 +287,7 @@ export function WorkbenchThreadPicker({
                       #{session.workbench?.threadNumber} ·{" "}
                       {session.workbench?.creator ?? gt`Unknown creator`} ·{" "}
                       {session.updatedAt
-                        ? new Date(session.updatedAt).toLocaleString()
+                        ? formatDateTimeTimestamp(session.updatedAt, timestampFormat)
                         : gt`Unknown activity`}
                     </>
                   }

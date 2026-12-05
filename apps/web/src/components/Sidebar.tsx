@@ -70,6 +70,8 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  resolveProjectProviderInstanceEnabled,
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadId,
@@ -81,6 +83,7 @@ import {
   ChevronDownIcon,
   FolderIcon,
   FolderPlusIcon,
+  MessagesSquareIcon,
   PlusIcon,
   SettingsIcon,
 } from "lucide-react";
@@ -153,6 +156,7 @@ import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import {
+  readEnvironmentProviders,
   useEnvironmentIdentities,
   useConnectedEnvironmentIds,
   useEnvironmentMachines,
@@ -1074,9 +1078,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [workbenchProject, setWorkbenchProject] = useState<ScopedProjectRef | null>(null);
   const workbenchBinding =
     workbenchProject &&
-    serverConfigs.get(workbenchProject.environmentId)?.settings.projectSettingsOverrides[
+    serverConfigs.get(workbenchProject.environmentId)?.settings.projectWorkbenchWorkspaces?.[
       workbenchProject.projectId
-    ]?.workbench;
+    ];
   const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
   const [scrollActiveSearchResult, setScrollActiveSearchResult] = useState(true);
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
@@ -1347,6 +1351,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
   });
+  function workbenchTargets(group: SidebarProjectSnapshot) {
+    return group.memberProjects.flatMap((member) => {
+      const settings = serverConfigs.get(member.environmentId)?.settings;
+      const binding = settings?.projectWorkbenchWorkspaces?.[member.id];
+      if (
+        !settings ||
+        !binding ||
+        !readEnvironmentScope(member.environmentId, AuthOrchestrationReadScope) ||
+        !resolveProjectProviderInstanceEnabled(settings, member.id, binding.instanceId) ||
+        !readEnvironmentProviders(member.environmentId)?.some(
+          (p) =>
+            p.instanceId === binding.instanceId &&
+            p.nativeSessions?.canList &&
+            p.nativeSessions.canLoad,
+        )
+      )
+        return [];
+      return [{ member, binding }];
+    });
+  }
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1356,15 +1380,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const api = readLocalApi();
       if (!api) return;
       void (async () => {
+        const workspaces = workbenchTargets(group);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
               { id: "new-thread", label: gt`New thread` },
-              ...(group.memberProjects.length === 1 &&
-              serverConfigs.get(group.environmentId)?.settings.projectSettingsOverrides[group.id]
-                ?.workbench
-                ? [{ id: "open-workbench", label: gt`Open Workbench thread…` }]
-                : []),
+              ...workspaces.map(({ member, binding }) => ({
+                id: `open-workbench:${member.physicalProjectKey}`,
+                label:
+                  workspaces.length === 1
+                    ? gt`Open Workbench thread…`
+                    : `${gt`Open Workbench thread…`} (${binding.workspaceId}, ${member.workspaceRoot})`,
+              })),
               { id: "copy-path", label: gt`Copy path` },
               ...(canPinProject(group)
                 ? [
@@ -1380,12 +1407,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
         if (clicked._tag === "Failure") return;
+        const target = workspaces.find(
+          ({ member }) => clicked.value === `open-workbench:${member.physicalProjectKey}`,
+        )?.member;
+        if (target) {
+          setWorkbenchProject(scopeProjectRef(target.environmentId, target.id));
+          return;
+        }
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
-            return;
-          case "open-workbench":
-            setWorkbenchProject(scopeProjectRef(group.environmentId, group.id));
             return;
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
@@ -3444,6 +3475,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                         }
                         const project = projectGroupByScopeKey.get(item.value) ?? null;
+                        const targets = project ? workbenchTargets(project) : [];
                         const isSelected = project
                           ? projectScopeKeys.includes(item.value)
                           : projectScopeKeys.length === 0;
@@ -3497,19 +3529,50 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   ) : null
                                 }
                                 settings={
-                                  <Button
-                                    size="icon-xs"
-                                    variant="ghost-muted"
-                                    tabIndex={-1}
-                                    aria-hidden="true"
-                                    title={gt`Project settings for ${{ project: project.displayName }}`}
-                                    onPointerDown={(event) => event.stopPropagation()}
-                                    onClick={(event) => {
-                                      void handleProjectSettings(event, project);
-                                    }}
-                                  >
-                                    <SettingsIcon className="size-3.5" />
-                                  </Button>
+                                  <>
+                                    {targets.length > 0 && (
+                                      <Button
+                                        size="icon-xs"
+                                        variant="ghost-muted"
+                                        aria-label={gt`Open Workbench thread…`}
+                                        onPointerDown={(event) => event.stopPropagation()}
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          event.preventDefault();
+                                          suppressNextScopeChangeRef.current = true;
+                                          dispatchProjectScopeMenu({
+                                            type: "project-settings-opened",
+                                          });
+                                          const member = targets[0]?.member;
+                                          if (targets.length === 1 && member)
+                                            setWorkbenchProject(
+                                              scopeProjectRef(member.environmentId, member.id),
+                                            );
+                                          else
+                                            handleProjectFolderContextMenu(
+                                              project,
+                                              { x: event.clientX, y: event.clientY },
+                                              "mouse",
+                                            );
+                                        }}
+                                      >
+                                        <MessagesSquareIcon className="size-3.5" />
+                                      </Button>
+                                    )}
+                                    <Button
+                                      size="icon-xs"
+                                      variant="ghost-muted"
+                                      tabIndex={-1}
+                                      aria-hidden="true"
+                                      title={gt`Project settings for ${{ project: project.displayName }}`}
+                                      onPointerDown={(event) => event.stopPropagation()}
+                                      onClick={(event) => {
+                                        void handleProjectSettings(event, project);
+                                      }}
+                                    >
+                                      <SettingsIcon className="size-3.5" />
+                                    </Button>
+                                  </>
                                 }
                               />
                             ) : (

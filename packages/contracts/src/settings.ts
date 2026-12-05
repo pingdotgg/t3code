@@ -1267,15 +1267,15 @@ export const ProjectProviderInstanceOverride = Schema.Struct({
 });
 export type ProjectProviderInstanceOverride = typeof ProjectProviderInstanceOverride.Type;
 
+export const WorkbenchWorkspace = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  workspaceId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+});
+export type WorkbenchWorkspace = typeof WorkbenchWorkspace.Type;
+
 /** Absent keys inherit; null is a value for nullable settings.
  * providerInstances overrides fields per instance; other keys replace the whole setting. */
 export const ProjectSettingsOverrides = Schema.Struct({
-  workbench: Schema.optionalKey(
-    Schema.Struct({
-      instanceId: ProviderInstanceId,
-      workspaceId: TrimmedString.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-    }),
-  ),
   worktreeCleanup: Schema.optionalKey(WorktreeCleanup),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
@@ -1309,7 +1309,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   // Sparse: merged per name over the environment's value, not a replacement.
   mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
   disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
-} satisfies Record<ProjectScopedServerSettingKey | "providerInstances" | "workbench", unknown>);
+} satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
 // Whole-entry writers must round-trip unknown keys; keep the type closed to catch misspellings.
@@ -1520,6 +1520,7 @@ export const ServerSettings = Schema.Struct({
     ProjectId,
     keepUnknownOverrideKeys(ProjectSettingsOverrides),
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  projectWorkbenchWorkspaces: Schema.optionalKey(Schema.Record(ProjectId, WorkbenchWorkspace)),
   /** Fold once so restarts cannot undo later UI resets. */
   projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Rename old default provider names once so users can choose them again. */
@@ -1986,6 +1987,9 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  projectWorkbenchWorkspaces: Schema.optionalKey(
+    Schema.Record(ProjectId, Schema.NullOr(WorkbenchWorkspace)),
+  ),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(
     Schema.Record(

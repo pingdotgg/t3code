@@ -22445,9 +22445,10 @@
   "597a4d7105255f3f": "Disconnect workspace",
   "643f9250043db681": "Concord provider instance",
   "cb87de046aab9a59": "Choose Concord provider",
-  "4904cb2e0257b749": "Concord workspace ID",
+  "03a3d1b8f0aeb127": "No Workbench workspace identified. Check the provider and try again after a thread exists.",
   "7f0f5e75a0213658": "Connect workspace",
   "384695753060152b": "This connection cannot list threads.",
+  "4932eefd841c34b5": "The provider no longer lists this workspace. Check the project connection.",
   "7ab9db5b66377745": "No recent threads in this workspace.",
   "d451bd19743e5999": "Unknown creator",
   "323f73b6314ecf46": "Unknown activity"

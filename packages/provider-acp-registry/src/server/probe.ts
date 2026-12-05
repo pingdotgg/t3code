@@ -905,7 +905,7 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
               ? null
               : boundedText(session.updatedAt, 128) || null,
           importedThreadId: null,
-          ...(metadata ? { metadata } : {}),
+          ...(metadata && JSON.stringify(metadata).length <= 4096 ? { metadata } : {}),
         },
       ];
     });
