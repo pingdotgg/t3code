@@ -300,6 +300,29 @@ describe("omitOlderSettledShells", () => {
     expect(result.olderSettled.counts).toEqual(omit(projects.flat()).olderSettled.counts);
   });
 
+  it("keeps three visible recent rows per project when the newest rows have hidden tags", () => {
+    const projects = Array.from({ length: 100 }, (_, index) => {
+      const projectId = ProjectId.make(`project-${index}`);
+      return Array.from({ length: 7 }, (_, history) =>
+        row(`project-${index}-settled-${history}`, 10 + history, {
+          projectId,
+          ...(history < 3 ? { tags: ["private"] } : {}),
+        }),
+      );
+    });
+    const result = omitOlderSettledShells({
+      threads: [...newest, ...projects.flat()],
+      snapshotSequence: 7,
+      now,
+      keepRecentSettledByProject: true,
+      projectRecentHiddenTags: ["private"],
+    });
+    expect(result.threads.map(({ id }) => id)).toEqual([
+      ...newest.map(({ id }) => id),
+      ...projects.flatMap((history) => history.slice(3, 6).map(({ id }) => id)),
+    ]);
+  });
+
   it("keeps threads tied with the 25th newest", () => {
     const result = omit([...newest, row("tie", 2.4), row("older", 2.5)]);
     expect(result.threads.map((thread) => thread.id).slice(25)).toEqual(["tie"]);

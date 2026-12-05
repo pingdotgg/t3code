@@ -53,10 +53,21 @@ const seed = Effect.fn("scenario.seedProjectHistory")(
         threadId,
       });
     });
+    const tagPrivate = Effect.fn("scenario.tagPrivateConversation")(function* (threadId: ThreadId) {
+      yield* client["orchestration.dispatchCommand"]({
+        type: "thread.tag.set",
+        commandId: CommandId.make(yield* uuid),
+        threadId,
+        tag: "private",
+        tagged: true,
+      });
+    });
     const oldest = yield* create(atlas.id, "Oldest release");
     yield* settle(oldest);
     for (const name of ["Release prep", "Older release notes", "Previous release"]) {
-      yield* settle(yield* create(atlas.id, name));
+      const threadId = yield* create(atlas.id, name);
+      yield* settle(threadId);
+      if (name !== "Release prep") yield* tagPrivate(threadId);
     }
     const earlier = yield* create(atlas.id, "Earlier release");
     yield* settle(earlier);
@@ -65,6 +76,7 @@ const seed = Effect.fn("scenario.seedProjectHistory")(
       yield* settle(yield* create(beacon.id, `Beacon release ${index}`));
     }
     const atlasThread = yield* create(atlas.id, "Review release");
+    yield* tagPrivate(atlasThread);
     const beaconThread = yield* create(beacon.id, "Review release");
     return { oldest, earlier, atlasThread, beaconThread };
   },
@@ -115,6 +127,28 @@ test(
     await expect(atlasRow).toBeVisible();
     await atlasRow.tap();
     await expect(browser).toHaveURL(new RegExp(`/${atlasThread}$`));
+
+    const oldestInSidebar = screen.getByRole("button", /^Oldest release,.*Atlas$/);
+    await expect(oldestInSidebar).toHaveCount(0);
+    const hidePrivateConversations = (hideTaggedThreads: boolean) =>
+      runPromise(
+        Effect.gen(function* () {
+          const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+          yield* client["server.updateSettings"]({
+            patch: { hideTaggedThreads, hiddenThreadTags: ["private"] },
+          });
+        }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layer)),
+      );
+    await hidePrivateConversations(true);
+    await expect(atlasRow).toHaveCount(0);
+    await expect(oldestInSidebar).toBeVisible();
+    await oldestInSidebar.press("Enter");
+    await expect(browser).toHaveURL(new RegExp(`/${oldest}$`));
+    await app.screenshot("project-recent-conversations-with-hidden-tags");
+    await hidePrivateConversations(false);
+    await expect(atlasRow).toBeVisible();
+    await atlasRow.tap();
+    await expect(oldestInSidebar).toHaveCount(0);
 
     await screen.getByRole("button", "All conversations in Atlas").tap();
     const history = screen.getByRole("dialog", "All conversations in Atlas");

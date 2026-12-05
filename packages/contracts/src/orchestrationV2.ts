@@ -4194,6 +4194,7 @@ export const OrchestrationV2SubscribeShellInput = Schema.Struct({
    * servers that advertise `shellRecentSettledByProject`.
    */
   keepRecentSettledByProject: Schema.optionalKey(Schema.Boolean),
+  projectRecentHiddenTags: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type OrchestrationV2SubscribeShellInput = typeof OrchestrationV2SubscribeShellInput.Type;
 

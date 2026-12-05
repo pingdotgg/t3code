@@ -24,6 +24,7 @@ export interface ShellSnapshotOptions {
   readonly omitIdleSubagents?: boolean;
   readonly omitOlderSettled?: boolean;
   readonly keepRecentSettledByProject?: boolean;
+  readonly projectRecentHiddenTags?: ReadonlyArray<string>;
   /** The cursor of held rows loaded with these omissions; the server may answer `resumable`. */
   readonly resumeFrom?: number;
 }
@@ -57,6 +58,9 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
       ...(input.omitIdleSubagents === true ? { omitIdleSubagents: "1" } : {}),
       ...(input.omitOlderSettled === true ? { omitOlderSettled: "1" } : {}),
       ...(input.keepRecentSettledByProject === true ? { keepRecentSettledByProject: "1" } : {}),
+      ...(input.projectRecentHiddenTags === undefined
+        ? {}
+        : { projectRecentHiddenTags: input.projectRecentHiddenTags }),
       ...(input.resumeFrom === undefined ? {} : { resumeFrom: String(input.resumeFrom) }),
     },
   };

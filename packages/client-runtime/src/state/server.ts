@@ -23,6 +23,7 @@ import {
   type UsageSummary,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { getHiddenThreadTags } from "./threadTagFilter.ts";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -1352,13 +1353,7 @@ export function createServerEnvironmentAtoms<R, E>(
     ),
   );
   const hiddenThreadTagsAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      const settings = get(settingsValueAtom(environmentId));
-      if (settings?.hideTaggedThreads !== true) return null;
-      // Tags are trimmed on write; trim hand-edited entries so " private" still matches.
-      const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");
-      return tags.length > 0 ? tags : null;
-    }).pipe(
+    Atom.make((get) => getHiddenThreadTags(get(settingsValueAtom(environmentId)))).pipe(
       // Trimming makes a new array on every settings push; keep equal lists stable.
       Atom.withEquality(
         (a: ReadonlyArray<string> | null, b: ReadonlyArray<string> | null) =>

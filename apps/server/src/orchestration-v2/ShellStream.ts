@@ -181,8 +181,19 @@ function buildActiveShellSnapshot(input: {
 
 type ShellTrimRow = Pick<
   OrchestrationV2ThreadShell,
-  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "snoozedUntil"
-> & { readonly hasRemoteTasks?: boolean };
+  | "id"
+  | "projectId"
+  | "lineage"
+  | "settledOverride"
+  | "settledAt"
+  | "snoozedUntil"
+  | "tags"
+  | "delegatedFrom"
+> & {
+  readonly hasRemoteTasks?: boolean;
+  readonly hasDelegatedParent?: boolean;
+  readonly isHiddenFromProjectRecents?: boolean;
+};
 
 /**
  * What a subscriber's trims read across every active row. Computed from full shells or from the
@@ -204,6 +215,7 @@ const NEWEST_SETTLED_KEPT = 25;
 function shellTrimFacts(
   rows: ReadonlyArray<ShellTrimRow>,
   recentSettledNowMs?: number,
+  projectRecentHiddenTags: ReadonlyArray<string> = [],
 ): ShellTrimFacts {
   const subagentParentIds = new Set<string>();
   const subagentThreadIds = new Set<string>();
@@ -232,12 +244,29 @@ function shellTrimFacts(
   const recentSettledProjectThreadIds = new Set<ThreadId>();
   if (recentSettledNowMs !== undefined) {
     const recentByProject = new Map<ProjectId, number>();
+    const standaloneByProject = new Map<ProjectId, number>();
+    const hiddenTags = new Set(projectRecentHiddenTags);
     for (const { row } of settled) {
       if (!isProjectRecentSettledThread(row, recentSettledNowMs)) continue;
+      const delegated = row.hasDelegatedParent === true || row.delegatedFrom !== undefined;
+      if (
+        hiddenTags.size > 0 &&
+        (delegated ||
+          row.isHiddenFromProjectRecents === true ||
+          row.tags?.some((tag) => hiddenTags.has(tag)))
+      )
+        continue;
       const recent = recentByProject.get(row.projectId) ?? 0;
-      if (recent >= SHELL_RECENT_SETTLED_PER_PROJECT) continue;
-      recentByProject.set(row.projectId, recent + 1);
-      recentSettledProjectThreadIds.add(row.id);
+      const standalone = standaloneByProject.get(row.projectId) ?? 0;
+      if (recent < SHELL_RECENT_SETTLED_PER_PROJECT) {
+        recentByProject.set(row.projectId, recent + 1);
+        recentSettledProjectThreadIds.add(row.id);
+      }
+      // Delegated tasks may be nested under a thread in another environment or inherit its visibility.
+      if (!delegated && standalone < SHELL_RECENT_SETTLED_PER_PROJECT) {
+        standaloneByProject.set(row.projectId, standalone + 1);
+        recentSettledProjectThreadIds.add(row.id);
+      }
     }
   }
   const counts = new Map<ProjectId, number>();
@@ -364,6 +393,7 @@ export function omitOlderSettledShells(input: {
   readonly snapshotSequence: number;
   readonly now: DateTime.Utc;
   readonly keepRecentSettledByProject?: boolean;
+  readonly projectRecentHiddenTags?: ReadonlyArray<string>;
 }): {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly olderSettled: OrchestrationV2OlderSettledThreads;
@@ -373,6 +403,7 @@ export function omitOlderSettledShells(input: {
     shellTrimFacts(
       input.threads,
       input.keepRecentSettledByProject ? DateTime.toEpochMillis(input.now) : undefined,
+      input.projectRecentHiddenTags,
     ),
   );
 }
@@ -381,6 +412,7 @@ interface ShellSubscriberOptions {
   readonly omitIdleSubagents: boolean;
   readonly omitOlderSettled: boolean;
   readonly keepRecentSettledByProject?: boolean;
+  readonly projectRecentHiddenTags?: ReadonlyArray<string>;
 }
 
 function trimShellSnapshot(
@@ -467,7 +499,10 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
       .withTransaction(
         Effect.gen(function* () {
           const index = trims ? yield* input.listShellIndex : null;
-          const facts = index === null ? null : shellTrimFacts(index, recentSettledNowMs);
+          const facts =
+            index === null
+              ? null
+              : shellTrimFacts(index, recentSettledNowMs, options.projectRecentHiddenTags);
           return {
             facts,
             decodeThreads: yield* input.readThreads(

@@ -735,6 +735,7 @@ export const EnvironmentOrchestrationShellSnapshotQuery = Schema.Struct({
   omitIdleSubagents: Schema.optionalKey(Schema.String),
   omitOlderSettled: Schema.optionalKey(Schema.String),
   keepRecentSettledByProject: Schema.optionalKey(Schema.String),
+  projectRecentHiddenTags: Schema.optionalKey(Schema.fromJsonString(Schema.Array(Schema.String))),
   /**
    * The cursor of rows the client holds, loaded with the same omissions. The server answers
    * `resumable` instead of a snapshot when the socket can replay from it.

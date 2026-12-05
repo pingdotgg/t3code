@@ -518,6 +518,8 @@ export interface ActiveShellIndexEntry extends Pick<
   readonly mayBeLive: boolean;
   /** Whether it delegated a task to a linked environment, whose clients nest that task under it. */
   readonly hasRemoteTasks: boolean;
+  readonly hasDelegatedParent?: boolean;
+  readonly isHiddenFromProjectRecents?: boolean;
 }
 
 /** What thread listings filter and order an active thread by, without building its shell. */
@@ -633,10 +635,9 @@ export interface ProjectionStoreV2Shape {
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
   /** Every active thread, in shell order. */
-  readonly listActiveShellIndex: () => Effect.Effect<
-    ReadonlyArray<ActiveShellIndexEntry>,
-    ProjectionStoreV2Error
-  >;
+  readonly listActiveShellIndex: (
+    projectRecentHiddenTags?: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<ActiveShellIndexEntry>, ProjectionStoreV2Error>;
   /** Every active thread, or one project's. */
   readonly listActiveThreads: (
     projectId?: ProjectId,
@@ -9480,7 +9481,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const PENDING_ITEMS_INDEX = sql.literal(
       "INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx",
     );
-    const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* () {
+    const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* (
+      projectRecentHiddenTags?: ReadonlyArray<string>,
+    ) {
       const rows = yield* sql<{
         readonly thread_id: string;
         readonly project_id: string;
@@ -9495,6 +9498,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly snoozed_until: string | null;
         readonly may_be_live: number;
         readonly has_remote_tasks: number;
+        readonly has_delegated_parent: number;
+        readonly hidden_from_project_recents: number;
       }>`
         SELECT
           t.thread_id,
@@ -9554,7 +9559,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             WHERE subagent.origin = 'app_owned'
               AND subagent.child_thread_id IS NULL
               AND json_type(subagent.payload_json, '$.remoteChild') = 'object'
-          ) AS has_remote_tasks
+          ) AS has_remote_tasks,
+          ${projectRecentHiddenTags === undefined ? sql`0` : sql`${indexedField("$.delegatedFrom", "json_type")} = 'object'`}
+            AS has_delegated_parent,
+          ${
+            projectRecentHiddenTags?.length
+              ? sql`EXISTS (
+              SELECT 1 FROM json_each(t.payload_json, '$.tags') tag
+              WHERE tag.value IN (SELECT value FROM json_each(${JSON.stringify(projectRecentHiddenTags)}))
+            )`
+              : sql`0`
+          } AS hidden_from_project_recents
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
@@ -9574,6 +9589,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         mayBeLive: row.may_be_live === 1,
         hasRemoteTasks: row.has_remote_tasks === 1,
+        hasDelegatedParent: row.has_delegated_parent === 1,
+        isHiddenFromProjectRecents: row.hidden_from_project_recents === 1,
       }));
     }, Effect.mapError(shellSnapshotReadError));
 

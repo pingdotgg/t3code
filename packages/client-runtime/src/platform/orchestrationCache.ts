@@ -23,6 +23,7 @@ export const ShellCacheOrigin = Schema.Struct({
   omitIdleSubagents: Schema.Boolean,
   omitOlderSettled: Schema.Boolean,
   keepRecentSettledByProject: Schema.optionalKey(Schema.Literal(true)),
+  projectRecentHiddenTags: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Epoch milliseconds of that snapshot; replay does not renew it. */
   snapshotAt: Schema.Number,
 });

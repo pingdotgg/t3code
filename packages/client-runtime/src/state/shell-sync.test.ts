@@ -4,6 +4,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
+  type ServerConfigStreamEvent,
   ThreadId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -1187,9 +1188,11 @@ describe("environment shell cold start", () => {
       readonly keepRecentSettledByProject?: true;
       readonly legacyDescriptor?: true;
       readonly snapshot?: (count: number) => OrchestrationV2ShellSnapshot;
+      readonly cachedSnapshot?: OrchestrationV2ShellSnapshot;
     },
   ) {
     yield* TestClock.setTime(NOW);
+    const configUpdates = yield* Queue.unbounded<ServerConfigStreamEvent>();
     const subscriptions = yield* Queue.unbounded<{
       readonly input: unknown;
       readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
@@ -1257,6 +1260,7 @@ describe("environment shell cold start", () => {
         Effect.succeedSome({
           ...v2ShellSnapshot,
           snapshotSequence: CACHED_SEQUENCE,
+          ...early?.cachedSnapshot,
           ...(origin === undefined ? {} : { origin }),
         }),
       saveShell: (_environmentId, snapshot, origin?: Persistence.ShellCacheOrigin) =>
@@ -1321,12 +1325,19 @@ describe("environment shell cold start", () => {
           activeSession,
           Option.some({
             ...session(client),
+            subscribeServerConfig: () => Stream.fromQueue(configUpdates),
             initialConfig: (configRead === undefined
               ? Effect.void
               : Deferred.succeed(configRead, undefined)
             ).pipe(Effect.as(config as never)),
           }),
         ),
+      updateSettings: (settings: object) =>
+        Queue.offer(configUpdates, {
+          version: 1,
+          type: "settingsUpdated",
+          payload: { settings: settings as never },
+        }),
       reconnect: SubscriptionRef.set(activeSession, Option.some(session(client))),
       // The registry swaps a rotated bearer into the prepared connection of a live session.
       rotateCredential: SubscriptionRef.update(
@@ -1559,70 +1570,135 @@ describe("environment shell cold start", () => {
       }),
   );
 
-  it.effect("reloads the recent project rows once when a replay removes the held rows", () =>
+  it.effect.each(["in memory", "cached after unarchive"] as const)(
+    "reloads the recent project rows once when a replay removes the held rows (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const cachedResume = mode === "cached after unarchive";
+        const recent = [1, 2, 3, 4].map((index) => ({
+          ...v2ThreadShell,
+          id: ThreadId.make("project-recent-" + index),
+          settledOverride: "settled" as const,
+          settledAt: DateTime.makeUnsafe(NOW - (5 - index) * 1_000),
+        }));
+        const first = {
+          ...v2ShellSnapshot,
+          snapshotSequence: HTTP_SEQUENCE,
+          threads: recent.slice(1),
+          olderSettled: {
+            before: DateTime.formatIso(DateTime.makeUnsafe(NOW)),
+            asOfSequence: HTTP_SEQUENCE,
+            counts: [{ projectId: v2ThreadShell.projectId, count: 4 }],
+          },
+        };
+        const unarchived = {
+          ...recent[0]!,
+          id: ThreadId.make("older-unarchived"),
+          settledAt: DateTime.makeUnsafe(NOW - 5_000),
+        };
+        const resumeSequence = HTTP_SEQUENCE + (cachedResume ? 1 : 0);
+        const afterArchive = resumeSequence + 2;
+        const reloaded = {
+          ...first,
+          snapshotSequence: afterArchive,
+          threads: [...(cachedResume ? [unarchived] : []), ...recent.slice(0, 2)],
+          olderSettled: {
+            ...first.olderSettled,
+            asOfSequence: afterArchive,
+            counts: [{ projectId: v2ThreadShell.projectId, count: cachedResume ? 3 : 2 }],
+          },
+        };
+        const h = yield* makeColdStart(
+          cachedResume
+            ? {
+                ...RECENT_ORIGIN,
+                ...PROJECT_HISTORY_FLAGS,
+              }
+            : undefined,
+          {
+            keepRecentSettledByProject: true,
+            serverResumes: true,
+            snapshot: (count) => (count === 1 && !cachedResume ? first : reloaded),
+            ...(cachedResume
+              ? {
+                  cachedSnapshot: {
+                    ...first,
+                    snapshotSequence: resumeSequence,
+                    threads: [unarchived, ...first.threads],
+                  },
+                }
+              : {}),
+          },
+        );
+        expect(yield* Queue.take(h.loadOptions)).toEqual(
+          cachedResume
+            ? {
+                ...PROJECT_HISTORY_FLAGS,
+                resumeFrom: resumeSequence,
+              }
+            : PROJECT_HISTORY_FLAGS,
+        );
+        if (!cachedResume) {
+          yield* h.connect(PROJECT_HISTORY_CONFIG);
+          const initial = yield* Queue.take(h.subscriptions);
+          yield* Queue.offer(initial.events, { kind: "synchronized" });
+          yield* h.liveAt(HTTP_SEQUENCE);
+        }
+        yield* h.connect(PROJECT_HISTORY_CONFIG);
+        const resumed = yield* Queue.take(h.subscriptions);
+        expect(resumed.input).toMatchObject({
+          afterSequence: resumeSequence,
+          httpSnapshotFallback: true,
+        });
+        yield* Queue.offerAll(resumed.events, [
+          ...recent.slice(2).map((thread, index) => ({
+            kind: "thread.removed" as const,
+            location: "active" as const,
+            threadId: thread.id,
+            sequence: resumeSequence + index + 1,
+          })),
+          { kind: "synchronized" },
+        ]);
+        expect(yield* Queue.take(h.loadOptions)).toEqual(PROJECT_HISTORY_FLAGS);
+        const refreshed = yield* Queue.take(h.subscriptions);
+        expect(yield* Ref.get(h.httpLoads)).toBe(2);
+        expect(refreshed.input).toMatchObject({ afterSequence: afterArchive });
+        yield* Queue.offer(refreshed.events, { kind: "synchronized" });
+        const live = yield* h.liveAt(afterArchive);
+        expect(Option.getOrThrow(live.snapshot).threads.map(({ id }) => id)).toEqual(
+          reloaded.threads.map(({ id }) => id),
+        );
+        expect(yield* Queue.size(h.loadOptions)).toBe(0);
+      }),
+  );
+
+  it.effect("refreshes the environment shell when the recent history tag filter changes", () =>
     Effect.gen(function* () {
-      const recent = [1, 2, 3, 4].map((index) => ({
-        ...v2ThreadShell,
-        id: ThreadId.make("project-recent-" + index),
-        settledOverride: "settled" as const,
-        settledAt: DateTime.makeUnsafe(NOW - (5 - index) * 1_000),
-      }));
-      const first = {
-        ...v2ShellSnapshot,
-        snapshotSequence: HTTP_SEQUENCE,
-        threads: recent.slice(1),
-        olderSettled: {
-          before: DateTime.formatIso(DateTime.makeUnsafe(NOW)),
-          asOfSequence: HTTP_SEQUENCE,
-          counts: [{ projectId: v2ThreadShell.projectId, count: 4 }],
-        },
-      };
-      const afterArchive = HTTP_SEQUENCE + 2;
-      const reloaded = {
-        ...first,
-        snapshotSequence: afterArchive,
-        threads: recent.slice(0, 2),
-        olderSettled: {
-          ...first.olderSettled,
-          asOfSequence: afterArchive,
-          counts: [{ projectId: v2ThreadShell.projectId, count: 2 }],
-        },
-      };
       const h = yield* makeColdStart(undefined, {
         keepRecentSettledByProject: true,
         serverResumes: true,
-        snapshot: (count) => (count === 1 ? first : reloaded),
       });
       expect(yield* Queue.take(h.loadOptions)).toEqual(PROJECT_HISTORY_FLAGS);
       yield* h.connect(PROJECT_HISTORY_CONFIG);
       const initial = yield* Queue.take(h.subscriptions);
       yield* Queue.offer(initial.events, { kind: "synchronized" });
       yield* h.liveAt(HTTP_SEQUENCE);
-      yield* h.connect(PROJECT_HISTORY_CONFIG);
-      const resumed = yield* Queue.take(h.subscriptions);
-      expect(resumed.input).toMatchObject({
-        afterSequence: HTTP_SEQUENCE,
-        httpSnapshotFallback: true,
-      });
-      yield* Queue.offerAll(resumed.events, [
-        ...recent.slice(2).map((thread, index) => ({
-          kind: "thread.removed" as const,
-          location: "active" as const,
-          threadId: thread.id,
-          sequence: HTTP_SEQUENCE + index + 1,
-        })),
-        { kind: "synchronized" },
-      ]);
-      expect(yield* Queue.take(h.loadOptions)).toEqual(PROJECT_HISTORY_FLAGS);
+
+      yield* h.updateSettings({ hideTaggedThreads: true, hiddenThreadTags: [" private "] });
+      const filtered = { ...PROJECT_HISTORY_FLAGS, projectRecentHiddenTags: ["private"] };
+      expect(yield* Queue.take(h.loadOptions)).toEqual(filtered);
       const refreshed = yield* Queue.take(h.subscriptions);
-      expect(yield* Ref.get(h.httpLoads)).toBe(2);
-      expect(refreshed.input).toMatchObject({ afterSequence: afterArchive });
+      expect(refreshed.input).toMatchObject({ ...filtered, afterSequence: HTTP_SEQUENCE + 1 });
       yield* Queue.offer(refreshed.events, { kind: "synchronized" });
-      const live = yield* h.liveAt(afterArchive);
-      expect(Option.getOrThrow(live.snapshot).threads.map(({ id }) => id)).toEqual(
-        recent.slice(0, 2).map(({ id }) => id),
-      );
-      expect(yield* Queue.size(h.loadOptions)).toBe(0);
+      yield* h.liveAt(HTTP_SEQUENCE + 1);
+
+      yield* h.updateSettings({ hideTaggedThreads: false, hiddenThreadTags: ["private"] });
+      expect(yield* Queue.take(h.loadOptions)).toEqual(PROJECT_HISTORY_FLAGS);
+      const reset = yield* Queue.take(h.subscriptions);
+      expect(reset.input).not.toHaveProperty("projectRecentHiddenTags");
+      yield* Queue.offer(reset.events, { kind: "synchronized" });
+      yield* h.liveAt(HTTP_SEQUENCE + 2);
+      expect(yield* Ref.get(h.httpLoads)).toBe(3);
     }),
   );
 

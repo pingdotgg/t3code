@@ -1173,6 +1173,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     readonly omitIdleSubagents?: boolean;
     readonly omitOlderSettled?: boolean;
     readonly keepRecentSettledByProject?: boolean;
+    readonly projectRecentHiddenTags?: ReadonlyArray<string>;
   }) {
     const sql = yield* SqlClient.SqlClient;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -1203,7 +1204,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const loadSnapshot = Effect.fn("ws.orchestrationV2.loadShellSnapshot")(function* () {
       const forSubscriber = yield* loadSubscriberShellSnapshot({
         sql,
-        listShellIndex: threadManagement.listActiveShellIndex(),
+        listShellIndex: threadManagement.listActiveShellIndex(
+          input.keepRecentSettledByProject ? (input.projectRecentHiddenTags ?? []) : undefined,
+        ),
         readThreads: (threadIds) =>
           threadManagement.readShellSnapshot({
             location: "active",
@@ -1215,6 +1218,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           omitIdleSubagents: input.omitIdleSubagents === true,
           omitOlderSettled: input.omitOlderSettled === true,
           keepRecentSettledByProject: input.keepRecentSettledByProject === true,
+          ...(input.projectRecentHiddenTags === undefined
+            ? {}
+            : { projectRecentHiddenTags: input.projectRecentHiddenTags }),
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
