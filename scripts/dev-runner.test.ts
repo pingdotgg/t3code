@@ -179,6 +179,8 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           assert.equal(env.T3CODE_PORT, "13773");
           // Vite binds 127.0.0.1; a `localhost` pairing link could open another account's ::1.
           assert.equal(env.VITE_DEV_SERVER_URL, "http://127.0.0.1:5733");
+          // Vite binds this even when a HOST from .env would point it elsewhere.
+          assert.equal(env.T3CODE_DEV_WEB_HOST, "127.0.0.1");
           assert.equal(env.T3CODE_SINGLE_ORIGIN_DEV, "1");
         }),
     );
