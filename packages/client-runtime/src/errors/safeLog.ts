@@ -2,6 +2,10 @@ const SAFE_ERROR_LABEL =
   /^(?:Error|EvalError|RangeError|ReferenceError|SyntaxError|TypeError|URIError|AggregateError|DOMException|[A-Za-z][A-Za-z0-9]*(?:Error|Failure))$/;
 const SAFE_TRACE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const STACK_FRAME_LIMIT = 32;
+// Gecko/WebKit `name@location` frames; the location can contain `)`, so sanitize all of it.
+// Only Firefox's `line N > eval` suffix may follow it, so free text after a URL is not kept.
+const NAMED_STACK_FRAME =
+  /^([^@\s]*|(?:global|module|eval) code)@((?:https?|file):\/\/\S+)((?: line \d+ > \w+)*(?::\d+){0,2})$/;
 
 export interface SafeErrorLogAttributes {
   readonly errorType: "error" | "array" | "null" | "object" | "primitive";
@@ -26,19 +30,31 @@ function sanitizeStackUrl(value: string): string {
     url.hash = "";
     return url.toString() + position;
   } catch {
-    return value;
+    // Unparseable: keep only the scheme and position so credentials and queries cannot leak.
+    const scheme = /^[a-z]+:\/\//i.exec(value)?.[0] ?? "";
+    const position = /(?::\d+){1,2}$/.exec(value)?.[0] ?? "";
+    return `${scheme}[unparseable]${position}`;
   }
 }
 
+function sanitizeStackUrls(text: string): string {
+  return text.replace(/(?:https?|file):\/\/[^\s)]+/g, sanitizeStackUrl);
+}
+
 function sanitizeStackFrame(frame: string): string {
-  return frame.replace(/(?:https?|file):\/\/[^\s)]+/g, sanitizeStackUrl);
+  const named = NAMED_STACK_FRAME.exec(frame);
+  if (!named) {
+    return sanitizeStackUrls(frame);
+  }
+  const [, name = "", location = "", rest = ""] = named;
+  return `${sanitizeStackUrls(name)}@${sanitizeStackUrl(location)}${rest}`;
 }
 
 function readSafeStack(error: Error): string | undefined {
   try {
     const frames = error.stack
       ?.split(/\r?\n/)
-      .filter((line) => /^\s*at\s+/.test(line) || /^[^@\s]+@(?:https?|file):\/\//.test(line))
+      .filter((line) => /^\s*at\s+/.test(line) || NAMED_STACK_FRAME.test(line))
       .slice(0, STACK_FRAME_LIMIT)
       .map(sanitizeStackFrame);
     return frames && frames.length > 0 ? frames.join("\n") : undefined;
