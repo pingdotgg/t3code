@@ -451,9 +451,13 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
                 chat.view.constraints.contains { $0.identifier == "chat.followKeyboard" && $0.isActive }
             }
             XCTAssertTrue(followsKeyboard())
-            let searching = expectation(forNotification: UITextField.textDidBeginEditingNotification, object: nil)
+            let search = try XCTUnwrap(workspace.sidebar.tableView.tableHeaderView as? UISearchBar)
+            let searching = expectation(forNotification: UITextField.textDidBeginEditingNotification,
+                                        object: search.searchTextField)
             workspace.sidebar.focusSearch()
             await fulfillment(of: [searching], timeout: 3)
+            await layout(workspace)
+            XCTAssertTrue(search.searchTextField.isFirstResponder)
             XCTAssertFalse(followsKeyboard())
             chat.composer.focus()
             await layout(workspace)
