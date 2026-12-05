@@ -33,7 +33,7 @@ const props = (value: HostPressure) => ({
   threadTitles: { [`${environmentId}:${heavyThread}`]: "Port the sidebar" },
 });
 
-const pill = HtmlLocator.role("button", { name: "Memory is slowing agents on Build box" });
+const pill = HtmlLocator.role("button", { name: "Build box is low on memory" });
 
 describe("SidebarHostPressureWarning", () => {
   it.effect("warns about a strained machine and hides once dismissed until it clears", () =>
@@ -89,7 +89,7 @@ describe("SidebarHostPressureWarning", () => {
     const m = messagesFor("en");
     assert.strictEqual(
       threadHostPressureNote(pressure(), heavyThread, true, m),
-      "Using 6.00 GB while memory is slowing agents down. Stopping it helps the rest.",
+      "Using 6.00 GB while this machine is low on memory. Stopping it helps the rest.",
     );
     assert.strictEqual(
       threadHostPressureNote(pressure({ memory: "none", cpu: "severe" }), heavyThread, true, m),

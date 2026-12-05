@@ -81,7 +81,7 @@ const testLayer = Layer.mergeAll(
 it.effect("opens its details anchored to the pill on the first press", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(Host, {});
-    const pill = HtmlLocator.role("button", { name: "Memory is slowing agents on Build box" });
+    const pill = HtmlLocator.role("button", { name: "Build box is low on memory" });
 
     yield* play.expect(pill).toHaveAttribute("aria-expanded", "false");
     // Hovering first opens the pill's tooltip, which draws the pill again before the press.

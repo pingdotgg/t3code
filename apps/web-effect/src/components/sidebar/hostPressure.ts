@@ -75,7 +75,7 @@ export function threadHostPressureNote(
   const rankedBy = hostPressureRanking(pressure);
   const usage = hostPressureAgentUsage(m, agent, rankedBy);
   return rankedBy === "memory"
-    ? m(msg`Using ${{ usage }} while memory is slowing agents down. Stopping it helps the rest.`)
+    ? m(msg`Using ${{ usage }} while this machine is low on memory. Stopping it helps the rest.`)
     : m(msg`Using ${{ usage }} while this machine is overloaded. Stopping it helps the rest.`);
 }
 
@@ -94,7 +94,7 @@ export function machinesTitle(
   if (groups.size > 1) return m(msg`${{ count }} machines need attention`);
   switch ([...groups][0]!) {
     case "memory":
-      return m(msg`Memory is slowing agents on ${{ count }} machines`);
+      return m(msg`${{ count }} machines are low on memory`);
     case "disk":
       return m(msg`${{ count }} machines are almost out of disk space`);
     default:
@@ -105,9 +105,7 @@ export function machinesTitle(
 export function kindTitle(m: M, kind: HostPressureKind, name: string | null): string {
   switch (kind) {
     case "memory":
-      return name === null
-        ? m(msg`Memory is slowing agents down`)
-        : m(msg`Memory is slowing agents on ${{ name }}`);
+      return name === null ? m(msg`Low on memory`) : m(msg`${{ name }} is low on memory`);
     case "disk":
       return name === null
         ? m(msg`Almost out of disk space`)
