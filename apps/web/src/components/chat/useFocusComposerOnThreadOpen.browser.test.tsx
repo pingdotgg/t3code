@@ -21,6 +21,9 @@ function ThreadProbe(props: { threadId: string }) {
       <div data-sidebar-row="thread:beta">
         <input aria-label="Thread title" />
       </div>
+      <button type="button" data-draft-project-trigger="">
+        No project
+      </button>
       <textarea aria-label="Message" ref={composerRef} />
     </div>
   );
@@ -42,4 +45,10 @@ it("keeps the sidebar rename input when a double-click opens another thread", as
   await screen.rerender(<ThreadProbe threadId="beta" />);
   await act(() => vi.advanceTimersToNextFrame());
   await expect.element(renameInput).toHaveFocus();
+
+  const projectTrigger = screen.getByRole("button", { name: "No project" });
+  projectTrigger.element().focus();
+  await screen.rerender(<ThreadProbe threadId="gamma" />);
+  await act(() => vi.advanceTimersToNextFrame());
+  await expect.element(projectTrigger).toHaveFocus();
 });
