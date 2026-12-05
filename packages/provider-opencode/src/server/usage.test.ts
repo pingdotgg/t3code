@@ -1018,6 +1018,7 @@ describe("openCodeUsageReader", () => {
           windowStartMs: 0,
           fromMemory: true,
         });
+        assert.strictEqual(fromMemoryAfterAllDeleted[0]?.refreshing, true);
         assert.deepStrictEqual(
           fromMemoryAfterAllDeleted
             .flatMap((source) => source.files ?? [])

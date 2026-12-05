@@ -789,6 +789,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       }
     }
   }
+  if (error && snapshotChanged) rootScanCache.delete(root);
   if (snapshotChanged && options?.stateDir !== undefined) {
     yield* schedulePersistForStateDir(options.stateDir);
   }
@@ -898,8 +899,6 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
             if (cachedRoot !== undefined && cachedRoot.coveredSinceMs <= windowStartMs) {
               const filtered =
                 cachedRoot.missing && !cachedRoot.error ? null : filterFiles(cachedRoot.files);
-              const hasRecords =
-                filtered !== null && filtered.some((file) => file.records.length > 0);
               return {
                 dir,
                 files: filtered,
@@ -907,7 +906,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
                 ...(cachedRoot.error
                   ? { message: "Some OpenCode history could not be read." }
                   : {}),
-                ...(hasRecords ? { refreshing: true as const } : {}),
+                refreshing: true as const,
               };
             }
             const prefix = `${dir}${path.sep}`;

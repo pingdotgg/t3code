@@ -892,13 +892,18 @@ export const make = Effect.gen(function* () {
             ? (instance.config as Record<string, unknown>)
             : undefined;
         const safeEnv = (instance.environment ?? [])
-          .filter(
-            (variable): variable is typeof variable & { readonly value: string } =>
-              !variable.sensitive &&
-              typeof variable.value === "string" &&
-              SAFE_USAGE_ENV_KEYS.has(variable.name),
+          .filter((variable) => SAFE_USAGE_ENV_KEYS.has(variable.name))
+          .map(
+            (variable) =>
+              [
+                variable.name,
+                typeof variable.value === "string"
+                  ? variable.sensitive
+                    ? `sha256:${hashCacheDiscriminator(variable.value)}`
+                    : variable.value
+                  : `secret:${variable.value.provider}:${variable.value.reference}`,
+              ] as const,
           )
-          .map((variable) => [variable.name, variable.value] as const)
           .sort(([a], [b]) => a.localeCompare(b));
         const piSessionDir =
           instance.driver === "pi" && typeof instanceConfig?.["launchArgs"] === "string"
