@@ -177,7 +177,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         request?.cancel()
         render?.cancel()
         document = nil
-        navigationItem.rightBarButtonItems = nil
+        navigationItem.pinnedTrailingGroup = nil
+        navigationItem.titleMenuProvider = nil
         navigationItem.prompt = nil
         if !keepingPosition { text.attributedText = nil }
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
@@ -203,7 +204,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 message.secondaryButtonProperties.primaryAction = UIAction { [weak self] _ in self?.read() }
                 contentUnavailableConfiguration = message
                 text.attributedText = nil
-                navigationItem.rightBarButtonItem = editButton
+                setFileAction(editButton)
             }
             self?.request = nil
             self?.resumeIfReady()
@@ -220,6 +221,21 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func preview() {
         AttachmentPreview.presentWorkspaceFile(path, files: files, from: self)
+    }
+
+    // The cover shares its navigation bar with the clock. Keep the primary
+    // action visible and put secondary actions in the file title menu.
+    private func setFileAction(_ action: UIBarButtonItem?) {
+        navigationItem.pinnedTrailingGroup = action.map {
+            UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil)
+        }
+    }
+
+    private func fileMenu(_ actions: [UIMenuElement]) -> UIMenu {
+        if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
+            return UIMenu(children: [action] + actions)
+        }
+        return UIMenu(children: actions)
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
@@ -260,9 +276,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             }
             actions.insert(toggle, at: 0)
         }
-        var buttons = [UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: actions))]
-        if let editButton { buttons.append(editButton) }
-        navigationItem.rightBarButtonItems = buttons
+        navigationItem.titleMenuProvider = { [weak self] _ in self?.fileMenu(actions) }
+        setFileAction(editButton)
         navigationItem.prompt = document.truncated ? String(localized: "Partial file. Open the full file from the menu.")
             : serverCopy ? String(localized: "Read only") : nil
         updateFormatting()
@@ -380,8 +395,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func configureEditorButtons() {
-        let more = UIDeferredMenuElement.uncached { [weak self] complete in complete(self?.editActions() ?? []) }
-        let menu = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [more]))
+        navigationItem.titleMenuProvider = { [weak self] _ in
+            guard let self, !saving else { return nil }
+            return fileMenu(editActions())
+        }
         let action: UIBarButtonItem
         if edit?.original != nil {
             action = UIBarButtonItem(barButtonSystemItem: .save, target: self, action: #selector(save))
@@ -391,7 +408,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 self?.copyAll()
             })
         }
-        navigationItem.rightBarButtonItems = [action, menu]
+        setFileAction(action)
         updateControls()
     }
 
@@ -562,8 +579,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
 
     private func updateControls() {
         guard let edit else { return }
-        navigationItem.rightBarButtonItems?.last?.isEnabled = !saving
-        navigationItem.rightBarButtonItem?.isEnabled = edit.changed && !saving
+        navigationItem.pinnedTrailingGroup?.barButtonItems.first?.isEnabled = edit.changed && !saving
         if text.isEditable != (edit.original != nil && !saving) { text.isEditable = edit.original != nil && !saving }
     }
 

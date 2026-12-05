@@ -82,6 +82,17 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         if selected != nil { updateToolbar(topViewController) }
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard let file = topViewController as? SourceFileViewController,
+              let window = view.window, let close = file.navigationItem.leftBarButtonItem,
+              close.accessibilityIdentifier == "tools.close" else { return }
+        // On the cover, Back and Close together push the file title off the bar.
+        let compact = window.traitCollection.horizontalSizeClass == .compact && viewControllers.count > 1
+            && file.navigationItem.titleMenuProvider != nil
+        if close.isHidden != compact { close.isHidden = compact }
+    }
+
     func updateButtons() {
         let available = workspace?.availableActions(for: source ?? workspace?.chat) ?? []
         buttons = []
@@ -130,8 +141,11 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         #endif
         item.backButtonDisplayMode = .minimal
         guard item.leftBarButtonItem?.accessibilityIdentifier != "tools.close" else { return }
-        let close = UIBarButtonItem(image: UIImage(systemName: "bubble.left.and.bubble.right"), style: .plain, target: self, action: #selector(close))
-        close.accessibilityLabel = String(localized: "Close")
+        let action = UIAction(title: String(localized: "Close"), image: UIImage(systemName: "bubble.left.and.bubble.right")) {
+            [weak self] _ in self?.close()
+        }
+        let close = UIBarButtonItem(primaryAction: action)
+        close.accessibilityLabel = action.title
         close.accessibilityIdentifier = "tools.close"
         item.leftItemsSupplementBackButton = true
         item.leftBarButtonItems = [close] + (item.leftBarButtonItems ?? [])

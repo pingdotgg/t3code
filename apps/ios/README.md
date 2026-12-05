@@ -29,7 +29,7 @@ Unfold in landscape to see both chats again. The app remembers the pair and the 
 
 Tap **+/−** beside the message field to review uncommitted changes. A single changed file opens directly. Reopening a working copy checks for edits. Hold **+/−** for all workspace tools. With two chats side by side, a tool opens opposite its chat. Tap the chat bubbles to return to both conversations.
 
-To try code from a reply, copy the code block and open the file link or **Files**. Tap **Edit** to work in the same pane. You can still scroll the reply or type in chat. Check the machine name before you save. Switch to **Terminal** to run the project checks.
+To try code from a reply, copy the code block and open the file link or **Files**. Tap **Edit** to work in the same pane. You can still scroll the reply or type in chat. Tap the filename for **Undo**, **Find** and other file actions. On a narrow screen, this menu also has **Close** to return to chat. Check the machine name before you save. Switch to **Terminal** to run the project checks.
 
 The editor keeps a protected copy as you type. After an interruption, tap **Resume editing** above the composer or see **Unsaved files** in **Files** for that checkout. For drafts from earlier builds, open the original file once and tap **Draft**. Saving, discarding or removing the machine clears the local copy. Save before you quit because the last edit may still be writing.
 
