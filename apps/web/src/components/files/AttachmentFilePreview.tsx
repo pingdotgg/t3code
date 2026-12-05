@@ -303,6 +303,7 @@ export function AttachmentFilePreview(props: {
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
+  const visibleContent = needsText ? content : null;
   const showsRawText =
     failure === null &&
     needsText &&
@@ -521,12 +522,14 @@ export function AttachmentFilePreview(props: {
           )}
         </FileSurfaceAction>
       ) : null}
-      {failure === null && (content || streamsText) ? (
+      {failure === null && (visibleContent || streamsText) ? (
         <FileSurfaceAction
-          label={isCopied ? gt`Copied` : content?.truncated ? gt`Copy preview` : gt`Copy contents`}
+          label={
+            isCopied ? gt`Copied` : visibleContent?.truncated ? gt`Copy preview` : gt`Copy contents`
+          }
           onPress={() => {
-            if (content) {
-              void copyToClipboard(content.text, undefined);
+            if (visibleContent) {
+              void copyToClipboard(visibleContent.text, undefined);
               return;
             }
             const copy = copyContents.current;
@@ -611,7 +614,7 @@ export function AttachmentFilePreview(props: {
           {actions}
         </div>
       )}
-      {content?.truncated ? (
+      {visibleContent?.truncated ? (
         <FileSurfaceNotice>
           {props.sizeBytes > 0
             ? gt`Preview limited to the first 1 MB of a ${{ size: sizeFormat.format(props.sizeBytes) }} byte file. Save the file to read it in full.`
