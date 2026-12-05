@@ -20,7 +20,11 @@ import {
   openCodeForkSourceAssistantId,
   openCodeForkSourceSessionId,
 } from "./usage.fixture.ts";
-import { openCodeUsageReader, readOpenCodeUsage } from "./usage.ts";
+import {
+  awaitOpenCodeUsageCachePersisted,
+  openCodeUsageReader,
+  readOpenCodeUsage,
+} from "./usage.ts";
 
 const readerWorkers = vi.hoisted(() => ({ started: 0, enabled: false }));
 
@@ -769,6 +773,107 @@ describe("openCodeUsageReader", () => {
         sources.map((source) => source.dir).sort(),
         [defaultRoot, instanceRoot, xdgRoot].sort(),
       );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("persists OpenCode snapshots to stateDir and skips reopening unchanged databases", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "opencode-cache-root-" });
+      const stateDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "opencode-cache-state-",
+      });
+      const dbPath = path.join(dir, "opencode.db");
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        db.exec(
+          "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+        );
+        db.prepare(
+          "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)",
+        ).run(
+          "msg-cache-1",
+          "ses-cache-1",
+          1780000000000,
+          1780000000000,
+          JSON.stringify({
+            id: "msg-cache-1",
+            sessionID: "ses-cache-1",
+            role: "assistant",
+            modelID: "claude-sonnet-4-5",
+            providerID: "anthropic",
+            cost: 0.12,
+            time: { created: 1780000000000 },
+            tokens: { input: 200, output: 40, reasoning: 0, cache: { read: 10, write: 0 } },
+          }),
+        );
+      } finally {
+        db.close();
+      }
+      if (openCodeUsageReader.kind !== "scan") throw new Error("Expected an OpenCode scan reader");
+      const scanInput = {
+        instances: [
+          {
+            instanceId: ProviderInstanceId.make("opencode"),
+            config: undefined,
+            environment: { OPENCODE_DATA_DIR: dir },
+            configured: true,
+          },
+        ],
+        settings: DEFAULT_SERVER_SETTINGS,
+        windowStartMs: 0,
+        retentionCutoffMs: 0,
+        awaitRefresh: true,
+        stateDir,
+      };
+      const first = yield* openCodeUsageReader
+        .scan(scanInput)
+        .pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.HomeDirectory, dir),
+        );
+      assert.strictEqual(first[0]?.files?.[0]?.records.length, 1);
+
+      // Untouched DB short-circuits via snapshot cache without executing SQL queries.
+      let sqlStatements = 0;
+      const originalPrepare = NodeSqlite.DatabaseSync.prototype.prepare;
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(NodeSqlite.DatabaseSync.prototype, "prepare").mockImplementation(function (
+            this: NodeSqlite.DatabaseSync,
+            sql: string,
+          ) {
+            sqlStatements += 1;
+            return originalPrepare.call(this, sql);
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+      const second = yield* openCodeUsageReader
+        .scan({ ...scanInput, maxStaleMs: 60_000 })
+        .pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.HomeDirectory, dir),
+        );
+      assert.strictEqual(second[0]?.files?.[0]?.records.length, 1);
+      assert.strictEqual(sqlStatements, 0);
+
+      const provisional = yield* openCodeUsageReader
+        .scan({ ...scanInput, fromMemory: true })
+        .pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.HomeDirectory, dir),
+        );
+      assert.strictEqual(provisional[0]?.refreshing, true);
+      assert.strictEqual(provisional[0]?.files?.[0]?.records.length, 1);
+
+      // Disk cache file is written into stateDir so a cold restart can reuse it.
+      yield* awaitOpenCodeUsageCachePersisted(stateDir);
+      const persisted = yield* fileSystem.readFileString(
+        path.join(stateDir, "usage-opencode-cache-v1.json"),
+      );
+      assert.include(persisted, "msg-cache-1");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

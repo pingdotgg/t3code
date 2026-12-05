@@ -4607,4 +4607,248 @@ describe("UsageService", () => {
       );
     }),
   );
+
+  it.effect(
+    "reuses fresh superset scans and cached summaries under maxStaleMs while bypassing them on explicit refresh",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        const earlier = NodePath.join(NodePath.dirname(transcript), "earlier.jsonl");
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(earlier, claudeLine(1, 5));
+          await NodeFSP.writeFile(
+            transcript,
+            claudeLine(2, 7).replace("2026-08-01T10:00:00Z", "2026-08-02T12:00:00Z"),
+          );
+        });
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(layerService({ prefix: "usage-service-max-stale", home, settings })),
+        );
+
+        const wide = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(wide), 12);
+
+        // Append new usage on disk; a maxStaleMs read reuses the fresh scan without walking disk.
+        yield* Effect.promise(() =>
+          NodeFSP.appendFile(
+            transcript,
+            claudeLine(3, 9).replace("2026-08-01T10:00:00Z", "2026-08-02T13:00:00Z"),
+          ),
+        );
+        yield* TestClock.adjust("10 seconds");
+        const cachedWide = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
+        assert.strictEqual(totalOutputTokens(cachedWide), 12);
+
+        // Narrower window reuses the fresh wide scan's cached files and pre-aggregated rollups.
+        const narrow = yield* service.readSummary({
+          ...WINDOW,
+          sinceDay: UsageDay.make("2026-08-02"),
+          untilDay: UsageDay.make("2026-08-02"),
+          maxStaleMs: 60_000,
+        });
+        assert.strictEqual(totalOutputTokens(narrow), 7);
+
+        // Explicit refresh (no maxStaleMs) scans disk immediately and sees the new record.
+        const refreshed = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(refreshed), 21);
+
+        // Once maxStaleMs expires, stale reuse stops and a fresh scan runs again.
+        yield* Effect.promise(() =>
+          NodeFSP.appendFile(
+            transcript,
+            claudeLine(4, 4).replace("2026-08-01T10:00:00Z", "2026-08-02T14:00:00Z"),
+          ),
+        );
+        yield* TestClock.adjust("65 seconds");
+        const expired = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
+        assert.strictEqual(totalOutputTokens(expired), 25);
+      }),
+  );
+
+  it.effect(
+    "refreshes stale cached LiteLLM rates in the background without blocking readSummary",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(transcript, claudeLine(1, 5, "claude-fable-5")),
+        );
+        const releaseFetch = yield* Deferred.make<void>();
+        const fetchStarted = yield* Deferred.make<void>();
+        let fetchCount = 0;
+        const serviceLayer = layerService({
+          prefix: "usage-service-bg-rates",
+          home,
+          settings,
+          ratesResponse: () => {
+            fetchCount += 1;
+            if (fetchCount === 1) {
+              return Effect.succeed(
+                Response.json({
+                  "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+                }),
+              );
+            }
+            return Deferred.succeed(fetchStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseFetch)),
+              Effect.as(
+                Response.json({
+                  "claude-fable-5": { input_cost_per_token: 2e-5, output_cost_per_token: 1e-4 },
+                }),
+              ),
+            );
+          },
+        });
+
+        const first = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
+        const initial = yield* first.readSummary(WINDOW);
+        assert.strictEqual(initial.pricing.status, "fresh");
+        assert.closeTo(initial.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+
+        // Advance past the 24h TTL: the next scan answers immediately with cached rates while
+        // the slow network refresh completes in the background.
+        yield* TestClock.adjust(Duration.hours(25));
+        const stale = yield* first.readSummary(WINDOW);
+        assert.strictEqual(stale.pricing.status, "cached");
+        assert.closeTo(stale.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+
+        yield* Deferred.await(fetchStarted);
+        yield* Deferred.succeed(releaseFetch, undefined);
+        // Waiting on refreshRates synchronizes on ratesLock without triggering a third HTTP fetch.
+        const refreshedPricing = yield* first.refreshRates;
+        assert.strictEqual(refreshedPricing.status, "fresh");
+        assert.strictEqual(fetchCount, 2);
+        const after = yield* first.readSummary(WINDOW);
+        assert.strictEqual(after.pricing.status, "fresh");
+        assert.closeTo(after.buckets[0]?.costUsd ?? -1, 0.0007, 1e-12);
+      }),
+  );
+
+  it.effect(
+    "matches exact aggregation with pre-aggregated daily rollups across duplicates, aliases, overrides, filters, and malformed lines",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-09-05T12:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        const dir = NodePath.dirname(transcript);
+        const dupFile = NodePath.join(dir, "dup.jsonl");
+        const isolatedFile = NodePath.join(dir, "isolated.jsonl");
+        const malformedFile = NodePath.join(dir, "malformed.jsonl");
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5, "model-a"));
+          await NodeFSP.writeFile(
+            dupFile,
+            claudeLine(1, 8, "model-a") + claudeLine(2, 3, "model-b"),
+          );
+          await NodeFSP.writeFile(
+            isolatedFile,
+            claudeLine(10, 11, "model-alias") + claudeLine(11, 4, "model-b"),
+          );
+          await NodeFSP.writeFile(malformedFile, "{bad json\n" + claudeLine(12, 2, "model-a"));
+        });
+        const configuredSettings = {
+          ...settings,
+          usageModelAliases: { "model-alias": "model-a" },
+          usagePriceOverrides: {
+            "model-a": { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 4 },
+            "model-b": { inputCostPerMillionTokens: 1, outputCostPerMillionTokens: 2 },
+          },
+        };
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-rollup-equivalence",
+              home,
+              settings: configuredSettings,
+            }),
+          ),
+        );
+
+        const full = yield* service.readSummary(WINDOW);
+        const filtered = yield* service.readSummary({
+          ...WINDOW,
+          modelFilter: { exclude: [{ model: "model-b" }] },
+        });
+        // Re-reading exercises the cached PreAggregatedFileRollup path on isolated files.
+        const secondFull = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(secondFull.buckets, full.buckets);
+        assert.deepStrictEqual(
+          secondFull.sources.map((s) => [
+            s.scannedFiles,
+            s.skippedFiles,
+            s.malformedRecords,
+            s.distinctSessions,
+          ]),
+          full.sources.map((s) => [
+            s.scannedFiles,
+            s.skippedFiles,
+            s.malformedRecords,
+            s.distinctSessions,
+          ]),
+        );
+        // Cross-file duplicate msg-1 merged max(5, 8) = 8; total = 8 + 3 + 11 + 4 + 2 = 28.
+        assert.strictEqual(totalOutputTokens(full), 28);
+        // Filtered excludes model-b (3 + 4 = 7), keeping 8 + 11 + 2 = 21.
+        assert.strictEqual(totalOutputTokens(filtered), 21);
+      }),
+  );
+
+  it.effect(
+    "answers cold provisional reads from the persisted summary snapshot and invalidates it when rates change",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        const serviceLayer = layerService({
+          prefix: "usage-service-persisted-summary",
+          home,
+          settings,
+          ratesDocument: {
+            "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const initial = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(initial), 5);
+          yield* service.awaitPersisted;
+
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const summaryPath = NodePath.join(stateDir, "usage-summary-cache-v1.json");
+          assert.isTrue(yield* (yield* FileSystem.FileSystem).exists(summaryPath));
+
+          // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.
+          yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 9)));
+          const restarted = yield* UsageService.make;
+          const fast = yield* restarted.readSummary({ ...WINDOW, provisional: true });
+          assert.strictEqual(totalOutputTokens(fast), 5);
+          assert.strictEqual(
+            fast.sources.find((source) => source.fingerprint.provider === "claude")?.refreshing,
+            true,
+          );
+
+          // Changing usage-model-rates.json invalidates the persisted summary snapshot.
+          const ratesPath = NodePath.join(stateDir, "usage-model-rates.json");
+          const fetchedAtMs = yield* Clock.currentTimeMillis;
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              ratesPath,
+              JSON.stringify({
+                fetchedAtMs,
+                document: {
+                  "claude-fable-5": { input_cost_per_token: 2e-5, output_cost_per_token: 1e-4 },
+                },
+              }),
+            ),
+          );
+          const repriced = yield* UsageService.make;
+          const savedRepriced = yield* repriced.readSummary({ ...WINDOW, provisional: true });
+          assert.strictEqual(totalOutputTokens(savedRepriced), 5);
+          assert.closeTo(savedRepriced.buckets[0]?.costUsd ?? -1, 10 * 2e-5 + 5 * 1e-4, 1e-12);
+        }).pipe(Effect.scoped, Effect.provide(serviceLayer));
+      }),
+  );
 });

@@ -13,7 +13,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
 
-import { makeAntigravityUsageCache, readAntigravityUsage } from "./antigravityUsageReader.ts";
+import {
+  decodeAntigravityUsageCache,
+  encodeAntigravityUsageCache,
+  makeAntigravityUsageCache,
+  readAntigravityUsage,
+  readAntigravityUsageFromCache,
+} from "./antigravityUsageReader.ts";
 
 const openDatabase = Effect.fn("openDatabase")(function* (filename: string) {
   const context = yield* Layer.build(NodeSqliteClient.layer({ filename }));
@@ -68,7 +74,7 @@ const TABLES =
 const createTables = (db: Effect.Success<ReturnType<typeof openDatabase>>) =>
   Effect.forEach(TABLES.split("; "), db.exec, { discard: true });
 
-const records = (result: Effect.Success<ReturnType<typeof readAntigravityUsage>>) =>
+const records = (result: Pick<Effect.Success<ReturnType<typeof readAntigravityUsage>>, "files">) =>
   result.files.flatMap((file) => file.records);
 
 describe("readAntigravityUsage", () => {
@@ -752,5 +758,76 @@ describe("readAntigravityUsage", () => {
         ],
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "persists and reloads the Antigravity usage cache and serves fromMemory reads without disk I/O",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        const stamp1 = [...protoNumber(1, 1780000000), ...protoNumber(2, 0)];
+        const stamp2 = [...protoNumber(1, 1780500000), ...protoNumber(2, 0)];
+        const usage1 = [...protoNumber(1, 1026), ...protoNumber(2, 50), ...protoText(11, "r-1")];
+        const usage2 = [...protoNumber(1, 1026), ...protoNumber(2, 80), ...protoText(11, "r-2")];
+        yield* seedDatabase(path.join(dir, "cached-session.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, usage1),
+                  ...protoText(19, "Claude Opus 4.6"),
+                  ...protoBytes(9, protoBytes(4, stamp1)),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, usage2), ...protoBytes(8, stamp2)]),
+            ]);
+          }),
+        );
+        yield* seedDatabase(path.join(dir, "empty-session.db"), (db) => createTables(db));
+
+        const firstCache = makeAntigravityUsageCache();
+        const first = yield* readAntigravityUsage(dir, 0, firstCache);
+        assert.isTrue(firstCache.dirty);
+        assert.strictEqual(records(first).length, 2);
+
+        const reloadedCache = makeAntigravityUsageCache();
+        const decoded = decodeAntigravityUsageCache(
+          JSON.parse(encodeAntigravityUsageCache(firstCache)),
+        );
+        for (const [canonical, entry] of decoded) reloadedCache.databases.set(canonical, entry);
+
+        const fromMemoryFull = yield* readAntigravityUsageFromCache([dir], 0, reloadedCache);
+        assert.deepStrictEqual(
+          records(fromMemoryFull).map((record) => [
+            record.dedupeKey,
+            record.totals.uncachedInputTokens,
+          ]),
+          [
+            ["antigravity:11:r-2", 80],
+            ["antigravity:11:r-1", 50],
+          ],
+        );
+
+        const fromMemoryWindowed = yield* readAntigravityUsageFromCache(
+          [dir],
+          1780400000000,
+          reloadedCache,
+        );
+        assert.deepStrictEqual(
+          records(fromMemoryWindowed).map((record) => record.dedupeKey),
+          ["antigravity:11:r-2"],
+        );
+
+        // Unchanged disk scan against reloaded cache keeps dirty false and reuses cached resolution.
+        const second = yield* readAntigravityUsage(dir, 0, reloadedCache);
+        assert.isFalse(reloadedCache.dirty);
+        assert.deepStrictEqual(records(second), records(first));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
