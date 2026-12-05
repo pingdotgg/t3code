@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -186,6 +187,7 @@ export const make = Effect.gen(function* () {
         stages: ordered.map(emptyStage),
         error: null,
         sequence: (lastSequenceByThread.get(input.threadId) ?? -1) + 1,
+        attemptId: SecureRandom.uuidV4Unsafe(),
       };
       lastSequenceByThread.set(input.threadId, snapshot.sequence);
       yield* Ref.update(setups, (current) => {
