@@ -331,6 +331,9 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   const output: NodeJS.ProcessEnv = {
     ...baseEnv,
     PORT: String(webPort),
+    // Vite's loadRepoEnv can restore HOST, or this, from .env; set in every mode, it keeps
+    // Vite's bind on the announced URL.
+    T3CODE_DEV_WEB_HOST: DEV_WEB_LOOPBACK_HOST,
     VITE_DEV_SERVER_URL: devUrl?.toString() ?? `http://${DEV_WEB_LOOPBACK_HOST}:${webPort}`,
   };
 
@@ -358,8 +361,6 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
     // An inherited HOST pins Vite's HMR socket via explicitHost in apps/web/vite.config.ts.
     // Only desktop mode should set it.
     delete output.HOST;
-    // Vite's loadRepoEnv can restore HOST from .env; this keeps its bind on the announced URL.
-    output.T3CODE_DEV_WEB_HOST = DEV_WEB_LOOPBACK_HOST;
     if (mode === "dev" || mode === "dev:web") {
       // Browser dev is single-origin: everything (including /ws) is proxied
       // through Vite, so the client must resolve its backend from
@@ -377,7 +378,6 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
       delete output.T3CODE_SINGLE_ORIGIN_DEV;
     }
   } else {
-    delete output.T3CODE_DEV_WEB_HOST;
     output.T3CODE_PORT = String(serverPort);
     output.VITE_HTTP_URL = `http://${DESKTOP_DEV_LOOPBACK_HOST}:${serverPort}`;
     output.VITE_WS_URL = `ws://${DESKTOP_DEV_LOOPBACK_HOST}:${serverPort}`;

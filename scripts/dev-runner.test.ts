@@ -104,6 +104,29 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       }),
     );
 
+    it.effect.each(["dev", "dev:web", "dev:desktop"] as const)(
+      "pins Vite to the host of the URL it announces in %s mode",
+      (mode) =>
+        Effect.gen(function* () {
+          // An inherited value, like one from .env, must not move Vite's bind.
+          const env = yield* createDevRunnerEnv({
+            mode,
+            baseEnv: { T3CODE_DEV_WEB_HOST: "::1" },
+            serverOffset: 0,
+            webOffset: 0,
+            t3Home: undefined,
+            browser: undefined,
+            autoBootstrapProjectFromCwd: undefined,
+            logWebSocketEvents: undefined,
+            host: undefined,
+            port: undefined,
+            devUrl: undefined,
+          });
+          assert.equal(env.T3CODE_DEV_WEB_HOST, "127.0.0.1");
+          assert.equal(env.VITE_DEV_SERVER_URL, "http://127.0.0.1:5733");
+        }),
+    );
+
     it.effect("turns product analytics off unless the developer opts in", () =>
       Effect.gen(function* () {
         const input = {
