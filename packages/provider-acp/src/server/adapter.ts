@@ -183,11 +183,14 @@ const ACP_LOADED_COMMANDS_WAIT: Duration.Input = "2 seconds";
 const ACP_PROMPT_INACTIVITY_SLICE_MILLIS = 60_000;
 const ACP_HOST_SLEEP_TOLERANCE_MILLIS = 10_000;
 
-// pi-agent-core agents (oh-my-pi) end a turn while background work runs and reject
-// prompts until it finishes; the prompt is resent rather than failing the turn.
+// Some agents answer session/prompt before they release the turn and reject prompts until
+// it is released: pi-agent-core (oh-my-pi) while background work runs, Mistral Vibe while its
+// harness settles the turn. The prompt is resent rather than failing the turn.
 function isAgentBusyPromptError(error: EffectAcpErrors.AcpError): boolean {
   return (
-    error._tag === "AcpRequestError" && error.errorMessage.startsWith("Agent is already processing")
+    error._tag === "AcpRequestError" &&
+    (error.errorMessage.startsWith("Agent is already processing") ||
+      error.errorMessage.startsWith("A turn is already running"))
   );
 }
 

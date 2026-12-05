@@ -6888,23 +6888,23 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("delivers a follow-up the agent rejects while it is still processing", () =>
+  it.effect.each([
+    // pi-agent-core based agents (oh-my-pi) end a turn but keep background work running.
+    "Agent is already processing. Use steer() or followUp() to queue messages, or wait for completion.",
+    // Mistral Vibe answers a prompt before its harness releases the turn.
+    "A turn is already running",
+  ])("delivers a follow-up the agent rejects while busy: %s", (busyMessage) =>
     Effect.gen(function* () {
       let promptCalls = 0;
       const rejected = yield* Deferred.make<void>();
       const harness = yield* makePromptInactivityHarness({
         environment: () => ({}),
-        // pi-agent-core based agents (oh-my-pi) end a turn but keep background work running.
         wrapPrompt: (prompt) => (payload, options) => {
           promptCalls += 1;
           return promptCalls === 2
             ? Deferred.succeed(rejected, undefined).pipe(
                 Effect.andThen(
-                  Effect.fail(
-                    EffectAcpErrors.AcpRequestError.internalError(
-                      "Agent is already processing. Use steer() or followUp() to queue messages, or wait for completion.",
-                    ),
-                  ),
+                  Effect.fail(EffectAcpErrors.AcpRequestError.internalError(busyMessage)),
                 ),
               )
             : prompt(payload, options);
