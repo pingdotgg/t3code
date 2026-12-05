@@ -716,15 +716,12 @@ const make = Effect.gen(function* () {
               refreshToken: refreshed.success.refreshToken ?? token.refreshToken,
             };
             // The issuer may already have retired the old refresh token: until the new grant is
-            // saved, it stays the one this process uses.
+            // saved, it stays the one this process uses, even if this call is interrupted mid-save.
+            unsaved.set(key, next);
             yield* writeStored(server, next).pipe(
               Effect.tap(() => Effect.sync(() => unsaved.delete(key))),
               Effect.catch(() =>
-                Effect.sync(() => unsaved.set(key, next)).pipe(
-                  Effect.andThen(
-                    Effect.logWarning("mcp-client-oauth.save-failed", { server: server.name }),
-                  ),
-                ),
+                Effect.logWarning("mcp-client-oauth.save-failed", { server: server.name }),
               ),
             );
             return next;
