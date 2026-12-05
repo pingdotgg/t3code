@@ -5,7 +5,7 @@ import Animated, { interpolate, useAnimatedProps, useAnimatedStyle } from "react
 import { androidWorkspaceNavigationColors } from "../features/layout/workspace/android-workspace-navigation-colors";
 import { FLOATING_TABS } from "../features/layout/workspace/floating-workspace-tabs";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
-import { PULL_THRESHOLD as THRESHOLD } from "./pull-action-wheel";
+import { PULL_THRESHOLD as THRESHOLD } from "@t3tools/client-runtime/pull-action-wheel";
 import { pullStage, useTonePalette, type PullActionWheelState } from "./PullActionWheel";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 

@@ -8,7 +8,7 @@ import {
   selectedPullAction,
   trackPull,
   type PullSamples,
-} from "./pull-action-wheel";
+} from "./pullActionWheel.ts";
 
 describe("pull readiness", () => {
   function drag(from: number, to: number, speed: number, start = { at: 0, y: 0 }) {

@@ -15,7 +15,7 @@ import {
 import { processColor, type ImageSourcePropType } from "react-native";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 
-import { PULL_THRESHOLD as THRESHOLD } from "./pull-action-wheel";
+import { PULL_THRESHOLD as THRESHOLD } from "@t3tools/client-runtime/pull-action-wheel";
 import {
   PULL_STAGE_EMERGING,
   PULL_STAGE_OPEN,

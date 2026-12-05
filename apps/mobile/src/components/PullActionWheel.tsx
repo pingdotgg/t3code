@@ -33,7 +33,7 @@ import {
   selectedPullAction,
   trackPull,
   type PullSamples,
-} from "./pull-action-wheel";
+} from "@t3tools/client-runtime/pull-action-wheel";
 
 export type PullActionTone = "primary" | "success" | "warning";
 

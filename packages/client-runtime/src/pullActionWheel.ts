@@ -6,7 +6,7 @@ export const STRETCH_PULL_TRAVEL = 140;
 // A flick crosses the threshold and lifts within ~70ms while still moving; a deliberate pull
 // holds there first and slows down to let go. Speeds are in pt or dp per ms.
 export const PULL_HOLD_MS = 150;
-export const PULL_RELEASE_MAX_SPEED = 1;
+const PULL_RELEASE_MAX_SPEED = 1;
 export const PULL_SPEED_WINDOW_MS = 50;
 
 export type PullSamples = ReadonlyArray<{ readonly at: number; readonly y: number }>;
@@ -46,15 +46,15 @@ export function isPullReady(crossedAt: number | null, samples: PullSamples, now:
 
 // The default action's cone is centred on straight up, and the other actions share the rest of
 // the fan equally; past the fan's edges the outer action holds.
-export const PULL_FAN_DEGREES = 135;
-export const PULL_DEFAULT_CONE_DEGREES = 24;
+const PULL_FAN_DEGREES = 135;
+const PULL_DEFAULT_CONE_DEGREES = 24;
 // A finger resting on the line between two cones would flip the selection back and forth.
-export const PULL_AIM_HYSTERESIS_DEGREES = 4;
+const PULL_AIM_HYSTERESIS_DEGREES = 4;
 // Closer to where the pull started than this, the finger's direction is noise.
-export const PULL_AIM_MIN_TRAVEL = 16;
+const PULL_AIM_MIN_TRAVEL = 16;
 
 /** Degrees from straight up, positive to the right, of `dx` sideways and `dy` upward travel. */
-export function pullFingerAngle(dx: number, dy: number) {
+function pullFingerAngle(dx: number, dy: number) {
   "worklet";
   return (Math.atan2(dx, dy) * 180) / Math.PI;
 }

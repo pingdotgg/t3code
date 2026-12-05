@@ -23,7 +23,7 @@ import { useId, type ComponentProps } from "react";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 import { useResolveClassNames } from "uniwind";
 
-import { PULL_THRESHOLD as THRESHOLD } from "./pull-action-wheel";
+import { PULL_THRESHOLD as THRESHOLD } from "@t3tools/client-runtime/pull-action-wheel";
 import {
   usePullWheelView,
   useToneColors,

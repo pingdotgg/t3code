@@ -2,7 +2,7 @@ import { requireNativeView } from "expo";
 import type { PropsWithChildren } from "react";
 import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 
-import { PULL_THRESHOLD, STRETCH_PULL_TRAVEL } from "../components/pull-action-wheel";
+import { PULL_THRESHOLD, STRETCH_PULL_TRAVEL } from "@t3tools/client-runtime/pull-action-wheel";
 import type { T3ScrollPullProps } from "./T3ScrollPull";
 
 export type { ScrollPullEvent } from "./T3ScrollPull";
