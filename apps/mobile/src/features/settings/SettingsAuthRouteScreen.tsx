@@ -10,6 +10,7 @@ import { View } from "react-native";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { T3ConnectProfilePage } from "../cloud/T3ConnectProfilePage";
+import { GoogleBrowserSignIn } from "./GoogleBrowserSignIn";
 
 const USER_PROFILE_CUSTOM_PAGES = [
   {
@@ -53,7 +54,12 @@ function ConfiguredSettingsAuthRouteScreen() {
             onHostBack={handleHostBack}
           />
         ) : (
-          <AuthView isDismissible={false} onHostBack={handleHostBack} />
+          <>
+            <View className="flex-1">
+              <AuthView isDismissible={false} onHostBack={handleHostBack} />
+            </View>
+            <GoogleBrowserSignIn />
+          </>
         )
       ) : null}
     </View>
