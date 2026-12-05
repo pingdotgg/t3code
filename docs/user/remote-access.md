@@ -91,7 +91,7 @@ This installs an AppArmor profile for Chrome's sandbox plus missing libraries an
 
 ## Choose a machine
 
-In the web or desktop app, go to **Settings → Environments → List**. Each machine shows its status, connection, CPU, memory, disk, uptime, and running threads. Select a column header to sort by it. Select it again to reverse the order.
+In the web or desktop app, go to **Settings → Environments → List**. Each machine shows its status, connection, CPU, memory, disk, uptime, and running threads. Select a column header to sort by it. Select it again to reverse the order. A narrow window hides the headers, so sort from **Sort and group** there.
 
 Use **Sort and group** to group machines by type, by network, or by availability. **Network** uses the connection in use, so a nearby machine reached through Tailscale counts as remote. Sort by **Total RAM** to find the largest machine. A machine that is offline keeps the memory size from its last connection.
 
