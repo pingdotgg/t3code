@@ -57,7 +57,12 @@ import {
 } from "./adapter.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T3_DELEGATED_RESULT_COMMAND,
+  piDelegatedResultPrompt,
+  PI_T3_SERVICE_TIER_COMMAND,
+  T3_PI_DELEGATED_RESULT_KEY_ENV,
+} from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 
 const layerTest = Layer.mergeAll(
@@ -5189,6 +5194,66 @@ describe("PiAdapterV2", () => {
             .filter((request) => request["type"] === "prompt").length,
           1,
         );
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "routes verified child results through the bridge but leaves user steering unchanged",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* startTurn(runtime, providerThread);
+        yield* fake.takeRequest("prompt");
+        const running = yield* takeEvent(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+        );
+        if (running.type !== "provider_turn.updated") return assert.fail("Missing running turn");
+        const runId = RunId.make("run:thread-pi-test:1");
+        const target = {
+          threadId: THREAD_ID,
+          runId,
+          providerThread,
+          providerTurnId: running.providerTurn.id,
+        };
+        const text = "Delegated task example finished";
+        const messageId = "message:thread-pi-test:child-result" as never;
+        yield* runtime.steerTurn({
+          ...target,
+          message: {
+            messageId,
+            text,
+            attachments: [],
+            createdBy: "system",
+            creationSource: "server",
+            delegatedCompletion: {
+              parentRunId: runId,
+              generation: 1,
+              taskIds: [NodeId.make("child")],
+            },
+          },
+        });
+        const delivered = yield* fake.takeRequest("prompt");
+        const [command, , encoded] = String(delivered["message"]).split(" ");
+        assert.equal(command, `/${PI_T3_DELEGATED_RESULT_COMMAND}`);
+        assert.deepEqual(JSON.parse(Buffer.from(encoded!, "base64url").toString()), {
+          id: messageId,
+          text,
+        });
+        const key = fake.lastSpawn().env[T3_PI_DELEGATED_RESULT_KEY_ENV];
+        if (typeof key !== "string") return assert.fail("Missing delegated result transport key");
+        assert.equal(delivered["message"], piDelegatedResultPrompt(key, messageId, text));
+        yield* runtime.steerTurn({
+          ...target,
+          message: { messageId, text, attachments: [], createdBy: "user", creationSource: "web" },
+        });
+        assert.equal((yield* fake.takeRequest("prompt"))["message"], text);
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
