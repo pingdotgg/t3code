@@ -17431,9 +17431,6 @@
     ["request"],
     " dans le prompt ; seul ce qu’il nomme parvient à l’agent."
   ],
-  "8df605370a81a1fa": "Ignorer les requêtes de plus de",
-  "dc16de3948864be0": "minutes, facultatif",
-  "731eb6db78ec1eeb": "Exécuter chaque requête",
   "80d426b3ede86087": "Clé de requête en double",
   "805ab2a23801be1d": "modèle, facultatif",
   "bd129acbdbfac7e9": "Clé de regroupement",
@@ -19593,12 +19590,6 @@
   "8717a38de691b3cc": "Choisissez une date et une heure.",
   "445228987d55156c": "Cette heure n’existe pas dans votre fuseau horaire.",
   "d06cdbf2d15062e4": "Choisissez une heure.",
-  "cc10e21581cfcf1b": "Limite d’âge non valide",
-  "7e3fe38a53ce718a": [
-    "Saisissez un nombre entier de minutes entre 1 et ",
-    ["max"],
-    ", ou laissez vide."
-  ],
   "6c71c50dd1924719": "La clé de requête en double doit contenir un espace réservé de requête valide.",
   "0d056a98f0a43182": "La clé de regroupement doit contenir un espace réservé de requête valide.",
   "29b296900c01419b": "Paramètres du webhook non valides",

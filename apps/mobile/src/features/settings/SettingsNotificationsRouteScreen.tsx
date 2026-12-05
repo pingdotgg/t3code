@@ -21,6 +21,8 @@ import {
   supportsAndroidLiveUpdateSettings,
 } from "../agent-awareness/androidNotifications";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
+import { requestAgentAwarenessPushSync } from "../agent-awareness/pushRegistration";
+import { easProjectId } from "../agent-awareness/pushToken";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import { runtime } from "../../lib/runtime";
 import { SettingsRow } from "./components/SettingsRow";
@@ -53,7 +55,9 @@ export function SettingsNotificationsRouteScreen() {
   const agentAwarenessSubtitle =
     Platform.OS === "android" && !agentAwarenessPushAvailable
       ? gt`Install a newer app build to enable notifications`
-      : agentAwarenessPlatform.subtitle;
+      : agentAwarenessPushAvailable && easProjectId() === null
+        ? gt`Alerts arrive only while the app is open: this build has no EAS project ID for push.`
+        : agentAwarenessPlatform.subtitle;
   const insets = useSafeAreaInsets();
   const notificationStatus = useAtomValue(notificationStatusAtom);
   const setNotificationStatus = useAtomSet(notificationStatusAtom);
@@ -76,6 +80,7 @@ export function SettingsNotificationsRouteScreen() {
     }
     if (result.value.type === "granted") {
       setNotificationStatus("enabled");
+      requestAgentAwarenessPushSync();
       return;
     }
     if (result.value.type === "unsupported") {

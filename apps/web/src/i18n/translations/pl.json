@@ -18760,9 +18760,6 @@
     ["request"],
     "; do agenta trafia tylko to, co wskażesz."
   ],
-  "8df605370a81a1fa": "Pomiń żądania starsze niż",
-  "dc16de3948864be0": "minuty, opcjonalnie",
-  "731eb6db78ec1eeb": "Uruchamiaj każde żądanie",
   "80d426b3ede86087": "Klucz duplikowania żądań",
   "805ab2a23801be1d": "szablon, opcjonalnie",
   "bd129acbdbfac7e9": "Klucz scalania",
@@ -20974,8 +20971,6 @@
   "8717a38de691b3cc": "Wybierz datę i godzinę.",
   "445228987d55156c": "Taka godzina nie istnieje w Twojej strefie czasowej.",
   "d06cdbf2d15062e4": "Wybierz godzinę.",
-  "cc10e21581cfcf1b": "Nieprawidłowy limit wieku",
-  "7e3fe38a53ce718a": ["Podaj pełne minuty od 1 do ", ["max"], " albo zostaw puste."],
   "6c71c50dd1924719": "Klucz duplikowania żądań musi zawierać prawidłowy placeholder żądania.",
   "0d056a98f0a43182": "Klucz scalania musi zawierać prawidłowy placeholder żądania.",
   "29b296900c01419b": "Nieprawidłowe ustawienia webhooka",

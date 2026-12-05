@@ -17270,9 +17270,6 @@
     ["request"],
     " i prompten; bara det den nämner når agenten."
   ],
-  "8df605370a81a1fa": "Hoppa över begäranden äldre än",
-  "dc16de3948864be0": "minuter, valfritt",
-  "731eb6db78ec1eeb": "Kör varje begäran",
   "80d426b3ede86087": "Nyckel för dubblettbegäran",
   "805ab2a23801be1d": "mall, valfritt",
   "bd129acbdbfac7e9": "Sammanslagningsnyckel",
@@ -19416,8 +19413,6 @@
   "8717a38de691b3cc": "Välj ett datum och en tid.",
   "445228987d55156c": "Den tiden finns inte i din tidszon.",
   "d06cdbf2d15062e4": "Välj en tid.",
-  "cc10e21581cfcf1b": "Ogiltig åldersgräns",
-  "7e3fe38a53ce718a": ["Ange hela minuter från 1 till ", ["max"], ", eller lämna tomt."],
   "6c71c50dd1924719": "Nyckeln för dubblettbegäran måste innehålla en giltig platshållare för begäran.",
   "0d056a98f0a43182": "Sammanslagningsnyckeln måste innehålla en giltig platshållare för begäran.",
   "29b296900c01419b": "Ogiltiga webhook-inställningar",

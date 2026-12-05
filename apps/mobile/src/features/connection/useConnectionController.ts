@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@l3tools/contracts";
 
 import { environmentCatalog } from "../../connection/catalog";
+import { unregisterAgentAwarenessPushCommand } from "../agent-awareness/pushUnregisterCommand";
 import {
   connectPairingUrl as connectPairingUrlAtom,
   updateBearerConnection,
@@ -19,16 +20,24 @@ export function useConnectionController() {
     environmentCatalog.setEnabled,
     "environment toggle",
   );
+  const unregisterPush = useAtomCommand(unregisterAgentAwarenessPushCommand, {
+    reportFailure: false,
+  });
 
   const connectPairingUrl = (pairingUrl: string, expectedEnvironmentId?: EnvironmentId) =>
     connectPairingUrlMutation({
       pairingUrl,
       ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
     });
-  const removeEnvironment = (environmentId: EnvironmentId) =>
-    removeEnvironmentMutation(environmentId);
-  const setEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>
-    setEnvironmentEnabledMutation({ environmentId, enabled });
+  // Unreachable once removed or switched off, so it forgets this device first.
+  const removeEnvironment = async (environmentId: EnvironmentId) => {
+    await unregisterPush(environmentId);
+    return removeEnvironmentMutation(environmentId);
+  };
+  const setEnvironmentEnabled = async (environmentId: EnvironmentId, enabled: boolean) => {
+    if (!enabled) await unregisterPush(environmentId);
+    return setEnvironmentEnabledMutation({ environmentId, enabled });
+  };
   const updateEnvironment = (
     environmentId: EnvironmentId,
     updates: { readonly label: string; readonly displayUrl: string },

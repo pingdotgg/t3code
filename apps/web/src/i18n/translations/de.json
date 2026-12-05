@@ -17380,9 +17380,6 @@
     ["request"],
     " im Prompt; nur was er nennt, erreicht den Agenten."
   ],
-  "8df605370a81a1fa": "Anfragen überspringen, die älter sind als",
-  "dc16de3948864be0": "Minuten, optional",
-  "731eb6db78ec1eeb": "Jede Anfrage ausführen",
   "80d426b3ede86087": "Schlüssel für doppelte Anfragen",
   "805ab2a23801be1d": "Vorlage, optional",
   "bd129acbdbfac7e9": "Zusammenfassungsschlüssel",
@@ -19538,8 +19535,6 @@
   "8717a38de691b3cc": "Wähle ein Datum und eine Uhrzeit.",
   "445228987d55156c": "Diese Uhrzeit existiert in deiner Zeitzone nicht.",
   "d06cdbf2d15062e4": "Wähle eine Uhrzeit.",
-  "cc10e21581cfcf1b": "Ungültige Altersgrenze",
-  "7e3fe38a53ce718a": ["Gib ganze Minuten von 1 bis ", ["max"], " ein oder lass das Feld leer."],
   "6c71c50dd1924719": "Der Schlüssel für doppelte Anfragen muss einen gültigen Anfrage-Platzhalter enthalten.",
   "0d056a98f0a43182": "Der Zusammenfassungsschlüssel muss einen gültigen Anfrage-Platzhalter enthalten.",
   "29b296900c01419b": "Ungültige Webhook-Einstellungen",

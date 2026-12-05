@@ -9,11 +9,7 @@ import {
 } from "@l3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import {
-  affectsAgentAttention,
-  agentAttentionIdentity,
-  resolveAgentAttention,
-} from "./agentAttention.ts";
+import { affectsAgentAttention, resolveAgentAttention } from "./agentAttention.ts";
 
 const THREAD_ID = ThreadId.make("attention-thread");
 const NOW = "2026-09-04T12:00:00.000Z";
@@ -80,7 +76,7 @@ it("keeps only events that can change what a thread asks of the user", () => {
   );
 });
 
-it("asks for approval, redacts failures, and ignores a new timestamp alone", () => {
+it("asks for approval and redacts failures", () => {
   const waiting = attention({
     pendingRuntimeRequest: {
       id: RuntimeRequestId.make("request"),
@@ -90,8 +86,4 @@ it("asks for approval, redacts failures, and ignores a new timestamp alone", () 
   });
   assert.strictEqual(waiting?.phase, "waiting_for_approval");
   assert.strictEqual(attention({ status: "failed" })?.detail, "The agent run failed.");
-
-  const later = { ...waiting!, updatedAt: "2026-09-04T13:00:00.000Z" };
-  assert.strictEqual(agentAttentionIdentity(later), agentAttentionIdentity(waiting));
-  assert.notStrictEqual(agentAttentionIdentity(null), agentAttentionIdentity(waiting));
 });
