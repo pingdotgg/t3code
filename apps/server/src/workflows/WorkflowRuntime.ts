@@ -515,8 +515,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
       if (Option.isNone(source)) continue;
-      const unchanged =
-        seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []));
+      const unchanged = seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []));
       // A failed load does not know every file it would import, such as a helper not yet created.
       if (unchanged && !broken.has(name)) continue;
       const loaded = yield* load(file, name);
