@@ -7,6 +7,7 @@ import type {
   FileItem,
   FileFinder as FileFinderType,
   GrepCursor,
+  GrepMatch,
   MixedItem,
   Result,
   WatchEvent,
@@ -373,14 +374,70 @@ function findWordRanges(
 function mapContentMatchRanges(
   line: string,
   byteRanges: ReadonlyArray<readonly [number, number]>,
+  rawLine?: Buffer,
 ): Array<{ readonly start: number; readonly end: number }> {
-  const lineBytes = Buffer.from(line);
-  const toStringIndex = (byteOffset: number) => lineBytes.subarray(0, byteOffset).toString().length;
+  const lineBytes = rawLine ?? Buffer.from(line);
+  const toStringIndex = (byteOffset: number) =>
+    Math.min(
+      line.length,
+      lineBytes.subarray(0, Math.max(0, Math.min(lineBytes.length, byteOffset))).toString().length,
+    );
   return byteRanges.map(([startByte, endByte]) => ({
     start: toStringIndex(startByte),
     end: toStringIndex(endByte),
   }));
 }
+
+// fff reports raw file byte offsets in matchRanges, while invalid UTF-8 expands to 3-byte U+FFFD in lineContent.
+const readRawLinesForMatches = Effect.fn("WorkspaceSearchIndex.readRawLinesForMatches")(function* (
+  cwd: string,
+  path: Path.Path,
+  items: ReadonlyArray<GrepMatch>,
+) {
+  return yield* Effect.promise(async (signal) => {
+    const rawLines = new Map<GrepMatch, Buffer>();
+    const buffer = Buffer.allocUnsafe(CONTENT_LINE_MAX_LENGTH);
+    for (const [relativePath, fileMatches] of Map.groupBy(items, (match) => match.relativePath)) {
+      if (signal.aborted) break;
+      try {
+        const handle = await NodeFSP.open(path.join(cwd, relativePath), "r");
+        try {
+          for (const match of fileMatches) {
+            let read = 0;
+            while (read < buffer.length && !signal.aborted) {
+              const { bytesRead } = await handle.read(
+                buffer,
+                read,
+                buffer.length - read,
+                match.byteOffset + read,
+              );
+              if (bytesRead === 0) break;
+              read += bytesRead;
+            }
+            if (signal.aborted) break;
+            const slice = buffer.subarray(0, read);
+            const lf = slice.indexOf(0x0a);
+            const atLineEnd = lf !== -1 || read < buffer.length;
+            let raw = lf === -1 ? slice : slice.subarray(0, lf);
+            if (atLineEnd) while (raw.at(-1) === 0x0d) raw = raw.subarray(0, -1);
+            const decoded = raw.toString("utf8");
+            if (
+              (atLineEnd ? decoded === match.lineContent : decoded.startsWith(match.lineContent)) &&
+              match.matchRanges.every(([, end]) => end <= raw.length)
+            ) {
+              rawLines.set(match, Buffer.from(raw));
+            }
+          }
+        } finally {
+          await handle.close();
+        }
+      } catch {
+        // Missing or unreadable files fall back to Buffer.from(match.lineContent).
+      }
+    }
+    return rawLines;
+  });
+});
 
 function escapeRegExp(input: string): string {
   return input.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
@@ -1559,12 +1616,24 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         continue;
       }
 
-      for (const match of result.items) {
-        if (isIgnoredPath(ignoredPaths, match.relativePath, hostIsWindows)) continue;
+      const visibleItems = result.items.filter(
+        (match) => !isIgnoredPath(ignoredPaths, match.relativePath, hostIsWindows),
+      );
+      const rawLineMatches = wholeWordPrefilter
+        ? []
+        : visibleItems.filter(
+            (match) => match.matchRanges.length > 0 && match.lineContent.includes("\uFFFD"),
+          );
+      const rawLines =
+        rawLineMatches.length > 0
+          ? yield* readRawLinesForMatches(cwd, path, rawLineMatches)
+          : undefined;
+
+      for (const match of visibleItems) {
         const matchRanges = (
           wholeWordPrefilter
             ? findWordRanges(match.lineContent, wholeWordPrefilter.word)
-            : mapContentMatchRanges(match.lineContent, match.matchRanges)
+            : mapContentMatchRanges(match.lineContent, match.matchRanges, rawLines?.get(match))
         ).filter((range) => !input.wholeWord || isWholeWordRange(match.lineContent, range));
         // fff reports hits past its 512-char lineContent cap with no ranges, so whole words can't be verified there.
         if (input.wholeWord && matchRanges.length === 0) continue;
