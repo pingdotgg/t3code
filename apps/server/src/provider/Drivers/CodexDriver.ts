@@ -218,7 +218,11 @@ export const CodexDriver: ProviderDriver<
     });
     const stampIdentity: typeof stampInstance = (draft) => ({
       ...stampInstance(draft),
-      setup: { canAuthenticate: true, canInstall: true },
+      // The vendor installer puts `codex` on PATH, so it cannot fill a custom binary path.
+      setup: {
+        canAuthenticate: true,
+        canInstall: ["", "codex"].includes(config.binaryPath.trim()),
+      },
     });
     yield* materializeCodexShadowHome(homeLayout).pipe(
       Effect.mapError(
