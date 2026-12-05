@@ -98,6 +98,23 @@ export function relayProtectedErrorText(error: RelayProtectedError): MarkedText 
       return [msg("Relay rejected an expired agent activity publish proof.")];
     case "RelayAgentActivityPublishProofInvalidError":
       return [msg`Relay rejected the agent activity publish proof (${{ reason: error.reason }}).`];
+    case "RelayHostRequestInvalidError":
+      switch (error.reason) {
+        case "invite_used":
+          return [msg("This setup invite was already used by another machine.")];
+        case "invalid_address":
+          return [msg("That email address is not valid.")];
+        case "key_mismatch":
+          return [msg("This request belongs to a different machine key.")];
+        case "invalid_proof":
+          return [msg("Relay rejected the machine's signed request.")];
+      }
+    case "RelayHostRequestNotFoundError":
+      return [msg("This machine request was not found for your account.")];
+    case "RelayHostRequestConflictError":
+      return [msg`This machine request is already ${{ status: error.status }}.`];
+    case "RelayHostRequestRateLimitedError":
+      return [msg("Too many machines are waiting for this address. Approve or reject them first.")];
     case "RelayInternalError":
       return [msg`Relay encountered an internal error (${{ reason: error.reason }}).`];
   }
