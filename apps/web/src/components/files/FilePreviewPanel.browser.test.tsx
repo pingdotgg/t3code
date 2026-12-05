@@ -827,7 +827,10 @@ describe("rendered Markdown keyboard scrolling", () => {
     await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
   });
 
-  it("scrolls with PageDown once focus moves into the panel", async () => {
+  it.each([
+    ["focus moves into the panel", undefined],
+    ["a tree row opens the file", "[data-file-content-focus]"],
+  ])("scrolls with PageDown once %s", async (_case, selector) => {
     using _settings = setup();
     using _style = withAppCss();
     await using _screen = await render(
@@ -846,7 +849,9 @@ describe("rendered Markdown keyboard scrolling", () => {
     });
     const focus = createWorkspaceFocusController(document);
     using _focus = { [Symbol.dispose]: focus.dispose };
-    focus.focus("panel");
+    if (selector) focus.request({ area: "panel", selector });
+    else focus.focus("panel");
+    await vi.waitFor(() => expect(document.activeElement).toBe(scroller()));
     await userEvent.keyboard("{PageDown}");
     await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
   });

@@ -220,9 +220,10 @@ export function ChunkedMarkdown(props: {
         drawDistance={800}
         recycleItems={false}
         // Keyboard scrolling only moves the focused element, and clicks keep Select All inside
-        // the preview; F6 and opening the file land here too.
+        // the preview; F6 and opening the file (from the tree too) land here.
         tabIndex={-1}
         data-workspace-focus-default
+        data-file-content-focus
         className="h-full scrollbar-gutter-both outline-none"
         contentContainerClassName="py-5"
         ListFooterComponent={props.loading ? spinner : null}
