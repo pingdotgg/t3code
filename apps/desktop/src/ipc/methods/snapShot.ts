@@ -153,13 +153,34 @@ export const checkSnapShotShortcut = DesktopIpc.makeIpcMethod({
   }),
 });
 
+let stopWatchingSuppressingDocument: (() => void) | undefined;
+
 export const setSnapShotShortcutSuppressed = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.SET_SNAP_SHOT_SHORTCUT_SUPPRESSED_CHANNEL,
   payload: Schema.Boolean,
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.snapShot.setShortcutSuppressed")(function* (suppressed, event) {
-    yield* ensureTrustedSnapShotSender(event);
-    yield* (yield* DesktopSnapShot.DesktopSnapShot).setShortcutSuppressed(suppressed);
+    const renderer = (yield* ensureTrustedSnapShotSender(event)).webContents;
+    const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
+    const runFork = Effect.runForkWith(yield* Effect.context<never>());
+    stopWatchingSuppressingDocument?.();
+    stopWatchingSuppressingDocument = undefined;
+    yield* snapShot.setShortcutSuppressed(suppressed);
+    if (!suppressed) return;
+    // A document that dies or navigates mid-recording can never lift its suppression.
+    const release = () => {
+      stopWatchingSuppressingDocument?.();
+      stopWatchingSuppressingDocument = undefined;
+      runFork(snapShot.setShortcutSuppressed(false));
+    };
+    renderer.on("did-navigate", release);
+    renderer.on("render-process-gone", release);
+    renderer.on("destroyed", release);
+    stopWatchingSuppressingDocument = () => {
+      renderer.removeListener("did-navigate", release);
+      renderer.removeListener("render-process-gone", release);
+      renderer.removeListener("destroyed", release);
+    };
   }),
 });
 
