@@ -1140,9 +1140,9 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       );
       attached.attachedSessionId = undefined;
       const nativeThreadId = started.state.session.id;
+      const sameNativeSession = nativeThreadId === sessionIdOf();
       // A same-session resume can settle the tracked turn while its history is unavailable.
-      attached.unreconciledSessionId =
-        nativeId && nativeThreadId === sessionIdOf() ? nativeThreadId : undefined;
+      attached.unreconciledSessionId = nativeId && sameNativeSession ? nativeThreadId : undefined;
       const watermark = started.state.eventId ?? started.lastEventId;
       if (attached.unreconciledSessionId !== undefined) {
         adoption.snapshot = { state: started.state, watermark };
@@ -1153,6 +1153,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         retainedTurnIds(retainedHistory, nativeTurns).map((id, index) => [id, index + 1]),
       );
       const updatedAt = yield* DateTime.now;
+      if (!sameNativeSession) state.activeTurn = undefined;
       const thread: OrchestrationV2ProviderThread = {
         ...(ensureInput.existingProviderThread ?? {
           id: idAllocator.derive.providerThread({
@@ -1177,8 +1178,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         updatedAt,
       };
       const runningTurn = nativeTurns.find((turn) => turn.status === "in_progress");
-      const trackedTurnId =
-        nativeThreadId === sessionIdOf() ? state.activeTurn?.nativeTurnId : undefined;
+      const trackedTurnId = state.activeTurn?.nativeTurnId;
       // The open response's history and event watermark describe the same instant.
       state.historyWatermark = watermark === undefined ? undefined : { eventId: watermark };
       state.entries.clear();

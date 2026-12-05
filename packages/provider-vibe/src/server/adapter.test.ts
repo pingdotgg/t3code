@@ -205,9 +205,33 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
     });
   const notify = (method: string, params: Record<string, unknown>) =>
     send({ jsonrpc: "2.0", method, params: { sessionId: "native-session", ...params } });
+  const now = yield* DateTime.now;
   return {
     runtime,
     providerThread,
+    appThread: {
+      id: threadId,
+      projectId: ProjectId.make("project"),
+      title: "Vibe test",
+      createdBy: "user",
+      creationSource: "web",
+      providerInstanceId: providerThread.providerInstanceId,
+      modelSelection,
+      runtimeMode: runtimePolicy.runtimeMode,
+      interactionMode: runtimePolicy.interactionMode,
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: providerThread.id,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    } satisfies ProviderAdapter.ProviderAdapterV2TurnInput["appThread"],
     threadId,
     modelSelection,
     runtimePolicy,
@@ -1073,7 +1097,6 @@ describe("Vibe adapter against an in-memory app-server", () => {
           takeEvent,
           takeRequest,
         } = vibe;
-        const now = yield* DateTime.now;
         const host = yield* ProviderHost.ProviderHost;
         const fs = yield* FileSystem.FileSystem;
         const appName = "Example Editor";
@@ -1126,29 +1149,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           runId: RunId.make(`run-${ordinal}`),
           attemptId: RunAttemptId.make(`attempt-${ordinal}`),
           rootNodeId: NodeId.make(`root-${ordinal}`),
-          appThread: {
-            id: threadId,
-            projectId: ProjectId.make("project"),
-            title: "Vibe test",
-            createdBy: "user",
-            creationSource: "web",
-            providerInstanceId: providerThread.providerInstanceId,
-            modelSelection,
-            runtimeMode: runtimePolicy.runtimeMode,
-            interactionMode: runtimePolicy.interactionMode,
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: providerThread.id,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
+          appThread: vibe.appThread,
           message: {
             messageId: MessageId.make(`message-${ordinal}`),
             text: "Fix this layout",
@@ -1354,6 +1355,83 @@ describe("Vibe adapter against an in-memory app-server", () => {
           { type: "text", text: expect.stringContaining("<pull_request_linking>") },
           { type: "image" },
         ]);
+      }).pipe(Effect.provide(layerTest)),
+    ),
+  );
+
+  it.effect("unblocks a replayed turn when recovery adopts a new native session", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const oldSessionId = "native-session";
+        const newSessionId = "replacement-session";
+        let sessionStarts = 0;
+        const vibe = yield* openFakeVibe((method) => {
+          if (method === "session/start" && ++sessionStarts === 2) {
+            return { result: { state: { session: { id: newSessionId } } } };
+          }
+          if (method === "session/history/list") {
+            return { result: { items: [] } };
+          }
+          if (method === "session/resume") {
+            return {
+              result: {
+                state: {
+                  session: { id: oldSessionId },
+                  turns: [{ id: "orphaned-turn", sessionId: oldSessionId, status: "in_progress" }],
+                },
+              },
+            };
+          }
+          if (method === "turn/start") {
+            return {
+              result: {
+                turn: { id: "new-turn", sessionId: newSessionId, status: "in_progress" },
+              },
+            };
+          }
+          return undefined;
+        });
+        const { runtime, providerThread, threadId, modelSelection, runtimePolicy } = vibe;
+        const turnInput: ProviderAdapter.ProviderAdapterV2TurnInput = {
+          appThread: vibe.appThread,
+          threadId,
+          providerThread,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("retry"),
+          attemptId: RunAttemptId.make("retry-attempt"),
+          rootNodeId: NodeId.make("retry-root"),
+          runOrdinal: 2,
+          providerTurnOrdinal: 2,
+          message: {
+            messageId: MessageId.make("retry-message"),
+            text: "Continue the task",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        };
+        const resumed = yield* runtime.resumeThread({ providerThread });
+        expect(resumed.status).toBe("active");
+        expect(yield* Effect.flip(runtime.startTurn(turnInput))).toMatchObject({
+          _tag: "ProviderAdapterProtocolError",
+          detail: "Wait for the active Vibe turn to finish before starting another.",
+        });
+
+        const replacement = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+          existingProviderThread: { ...resumed, nativeThreadRef: null },
+          forceNewNativeThread: true,
+        });
+        expect(replacement).toMatchObject({
+          id: providerThread.id,
+          nativeThreadRef: { nativeId: newSessionId },
+          status: "idle",
+        });
+        yield* runtime.startTurn({ ...turnInput, providerThread: replacement });
+        expect(yield* vibe.takeRequest("turn/start")).toMatchObject({ sessionId: newSessionId });
       }).pipe(Effect.provide(layerTest)),
     ),
   );
