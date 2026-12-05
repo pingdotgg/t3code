@@ -10,6 +10,7 @@ import { BotIcon } from "lucide-react";
 import { useState } from "react";
 
 import { resolvePmDraftSession } from "~/pmBoard.logic";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useMetaProject } from "~/state/metaProjects";
 import { pmBoardEnvironment, usePmBoard, usePmBoardActions } from "~/state/pmBoard";
 import type { ComposerBannerStackItem } from "../chat/ComposerBannerStack";
@@ -70,17 +71,16 @@ export function usePmDraftSessionBanner(input: {
   readonly sendMayLeaveDraftThread: boolean;
 }): ComposerBannerStackItem | null {
   const gt = useGT();
-  const { board } = usePmBoard(
-    input.draftThreadId === null ? null : input.environmentId,
-    input.draftThreadId,
-  );
+  const workspaceEnvironmentId = usePrimaryEnvironmentId();
+  const boardThreadId = input.sendMayLeaveDraftThread ? null : input.draftThreadId;
+  const { board } = usePmBoard(boardThreadId === null ? null : input.environmentId, boardThreadId);
   const session = resolvePmDraftSession({
     board,
     sendMayLeaveDraftThread: input.sendMayLeaveDraftThread,
   });
   const metaProjectId = session?.metaProjectId ?? null;
   const workspace = useMetaProject(
-    metaProjectId === null ? null : input.environmentId,
+    metaProjectId === null ? null : workspaceEnvironmentId,
     metaProjectId === null ? null : MetaProjectId.make(metaProjectId),
   ).data;
   if (session === null || input.draftThreadId === null) return null;
