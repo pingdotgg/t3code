@@ -96,6 +96,72 @@ describe("Word preview limits", () => {
   );
 });
 
+describe("Word relationship targets", () => {
+  it.each([" https://", "\\\\my server\\share"])(
+    "drops untrimmed or UNC hyperlink relationships without failing (%s)",
+    async (target) => {
+      const result = await prepared(
+        await wordFile(
+          paragraph("Body text"),
+          {},
+          "",
+          `<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${target}"/>`,
+        ),
+      );
+      expect(result.truncated).toBe(false);
+      expect(await result.part("word/document.xml")).toContain("Body text");
+      expect(await result.part("word/_rels/document.xml.rels")).not.toContain("rId9");
+    },
+  );
+
+  it.each([
+    ["header 1.xml", "word/header 1.xml"],
+    ["/word/header 1.xml", "word/header 1.xml"],
+    ["%2E%2E/word/header 1.xml", "word/header 1.xml"],
+  ])("keeps header references whose literal ZIP path matches %s", async (target, zipPath) => {
+    const result = await prepared(
+      await wordFile(
+        paragraph("Body text"),
+        {},
+        '<w:headerReference w:type="default" r:id="hdr"/>',
+        `<Relationship Id="hdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="${target}"/>`,
+        { [zipPath]: `<w:hdr ${W}>${paragraph("Header text")}</w:hdr>` },
+      ),
+    );
+    expect(result.truncated).toBe(false);
+    expect(await result.part("word/document.xml")).toContain("<w:headerReference");
+    expect(await result.part(zipPath)).toContain("Header text");
+  });
+
+  it("rejects %2e-encoded parent traversal aliasing word/document.xml", async () => {
+    await expect(
+      prepareOffice(
+        await wordFile(
+          paragraph("Body text"),
+          {},
+          "",
+          `<Relationship Id="hdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="%2e%2e/word/document.xml"/>`,
+        ),
+        "docx",
+      ),
+    ).rejects.toMatchObject({ code: "word-limited-aliased-part" });
+  });
+
+  it("retains embedded media whose literal ZIP path contains spaces", async () => {
+    const result = await prepared(
+      await wordFile(
+        `<w:p><w:r><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="img"/></w:r></w:p>`,
+        {},
+        "",
+        `<Relationship Id="img" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/my img.png"/>`,
+        { "word/media/my img.png": "PNGDATA" },
+      ),
+    );
+    expect(result.truncated).toBe(false);
+    expect(await result.part("word/media/my img.png")).toBe("PNGDATA");
+  });
+});
+
 async function workbookFile(
   target: string,
   sheetPath: string,
