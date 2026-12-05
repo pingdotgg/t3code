@@ -1811,7 +1811,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..7095b73d02e559e20b410ce98d49fc0b80a019f1 100644
+index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..81a045c051dc33e435a969c319f2f2a0e32c59d9 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,59 @@
@@ -2180,15 +2180,18 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..7095b73d02e559e20b410ce98d49fc0b
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -334,6 +528,7 @@ class HybridListView private constructor(
+@@ -334,7 +528,10 @@ class HybridListView private constructor(
    override fun close() {
      if (isClosed) return
      isClosed = true
 +    ListScrollActivity.setScrolling(recyclerView, false)
      shell.onLayoutRequested = null
++    // The runtime drops an update it was holding for reattachment, and the cleanup has to be scheduled anew.
++    isApplyScheduled = false
      clearRefreshControl()
      clearDataSource()
-@@ -377,13 +572,20 @@ class HybridListView private constructor(
+     RuntimeResources.unregister(this)
+@@ -377,13 +574,20 @@ class HybridListView private constructor(
        val availableHeight = if (horizontal) appliedCrossAxisSize else null
        val width = descriptor.width ?: availableWidth
        val height = descriptor.height ?: availableHeight
@@ -2216,7 +2219,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..7095b73d02e559e20b410ce98d49fc0b
        renderer.callSync(cellId, holder.container, descriptor.id, index)
      }
    }
-@@ -405,7 +607,11 @@ class HybridListView private constructor(
+@@ -405,7 +609,11 @@ class HybridListView private constructor(
      view: CellView,
      val container: HybridView,
      val cellId: Int,
@@ -2229,7 +2232,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..7095b73d02e559e20b410ce98d49fc0b
  
    private class CellView(context: Context, private val content: ViewState) : ViewGroup(context) {
      init {
-@@ -432,9 +638,12 @@ class HybridListView private constructor(
+@@ -432,9 +640,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -2243,7 +2246,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..7095b73d02e559e20b410ce98d49fc0b
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -443,8 +652,16 @@ class HybridListView private constructor(
+@@ -443,8 +654,16 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
