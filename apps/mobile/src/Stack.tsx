@@ -109,6 +109,8 @@ import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppea
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
+import { SettingsAgentRouteScreen } from "./features/settings/agents/SettingsAgentRouteScreen";
+import { SettingsAgentNewRouteScreen } from "./features/settings/agents/SettingsAgentNewRouteScreen";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
@@ -296,6 +298,14 @@ const SETTINGS_SCREENS = {
   SettingsProviderAccounts: createNativeStackScreen({
     screen: SettingsProviderAccountsRouteScreen,
     linking: "settings/provider-accounts",
+    options: settingsPage(),
+  }),
+  SettingsAgent: createNativeStackScreen({
+    screen: SettingsAgentRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsAgentNew: createNativeStackScreen({
+    screen: SettingsAgentNewRouteScreen,
     options: settingsPage(),
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({

@@ -35,6 +35,7 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { AgentRows } from "./agents/AgentRows";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -102,6 +103,7 @@ function EnvironmentProviders({
   );
   return (
     <>
+      <AgentRows environment={environment} />
       {accounts.map((provider, index) => (
         <ProviderAccount
           key={provider.instanceId}
