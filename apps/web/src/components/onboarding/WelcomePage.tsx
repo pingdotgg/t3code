@@ -696,6 +696,8 @@ function AgentsSection({
   };
 
   const everyAgent = [...firstClass, ...found, ...available];
+  // With rows above it, the fold only adds agents; alone, it is where setup starts.
+  const listsAgents = firstClass.length > 0 || found.length > 0;
   const notes = [
     !canOperateTerminal && everyAgent.some((provider) => terminalStepOf(provider) !== null)
       ? gt`This connection cannot control terminals.`
@@ -782,10 +784,10 @@ function AgentsSection({
               <span
                 className={cn(
                   "text-sm group-hover:text-foreground",
-                  found.length > 0 ? "text-muted-foreground" : "text-foreground",
+                  listsAgents ? "text-muted-foreground" : "text-foreground",
                 )}
               >
-                {found.length > 0 ? gt`Add more agents` : gt`Set up an agent`}
+                {listsAgents ? gt`Add more agents` : gt`Set up an agent`}
               </span>
               {showMore ? null : <AgentLogoStack providers={available} acp={acpAllowed} />}
               <ChevronDownIcon className="ml-auto size-4 text-muted-foreground group-data-panel-open:rotate-180" />
