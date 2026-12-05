@@ -81,12 +81,16 @@ export const isRelayHookPath = (url: string): boolean => {
   return version?.toLowerCase() === "v1" && hooks?.toLowerCase() === "hooks";
 };
 
+/**
+ * Keeps the endpoint key, and the hook id only when the path has the hook route's shape. Any
+ * other segment after the endpoint key may be a token, so it is redacted.
+ */
 export const redactRelayHookUrl = (url: string): string => {
   const segments = relayRoutedSegments(url);
-  if (segments.length >= 5) {
-    segments[4] = "redacted";
-  }
-  return `/${segments.join("/")}`;
+  const redacted = segments.map((segment, index) =>
+    index < 3 || (index === 3 && segments.length === 5) ? segment : "redacted",
+  );
+  return `/${redacted.join("/")}`;
 };
 
 /** Budget decoded tokens so equivalent spellings share limits and wrong tokens cannot exhaust a real sender's budget. */

@@ -531,6 +531,33 @@ describe("HookForwarder", () => {
         ).not.toContain("super-secret-token");
       }
 
+      // Paths without the hook route's shape miss the route but still keep the token out of spans.
+      for (const path of [
+        `/v1/hooks/${endpointKey}//super-secret-token`,
+        `/v1/hooks/${endpointKey}/hook-1/super-secret-token/extra`,
+      ]) {
+        spans.length = 0;
+        yield* traceRelayHttpRequestWith(handler, Layer.succeed(Tracer.Tracer, tracer)).pipe(
+          Effect.provideService(
+            HttpServerRequest.HttpServerRequest,
+            HttpServerRequest.fromWeb(
+              new Request(`https://relay.test${path}`, { method: "POST", body: "{}" }),
+            ),
+          ),
+        );
+        yield* Effect.yieldNow;
+        expect(
+          spans.find((span) => span.kind === "server")?.attributes.get("url.path"),
+          path,
+        ).toMatch(new RegExp(`^/v1/hooks/${endpointKey}/redacted`));
+        expect(
+          spans
+            .flatMap((span) => [span.name, ...Array.from(span.attributes.values(), String)])
+            .join("\n"),
+          path,
+        ).not.toContain("super-secret-token");
+      }
+
       spans.length = 0;
       const failing = makeHarness({
         execute: (request) =>
