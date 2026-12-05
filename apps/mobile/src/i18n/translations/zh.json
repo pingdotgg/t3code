@@ -307,6 +307,16 @@
   "79be67c8885af022": "重新连接",
   "d3525873a1d4f72a": "新标签页",
   "25ac3bfd75b701a9": ["有新设备登录了 ", ["environment"]],
+  "eafabd7f251f7a5b": [
+    "有新设备登录了 ",
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个环境"]
+      }
+    ]
+  ],
   "dc169b011b0738a6": [
     ["device"],
     " 已通过 ",
@@ -324,6 +334,24 @@
     "已通过 ",
     ["product"],
     " 连接。如果不是你本人，请在那台电脑的 T3 Code 中前往 设置 → 访问权限 将其移除。"
+  ],
+  "264a434905bff2fe": [
+    ["device"],
+    " 已通过 ",
+    ["product"],
+    " 连接。如果不是你本人，请在每台电脑的 T3 Code 中前往 设置 → 访问权限 将其移除。"
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 台设备"]
+      }
+    ],
+    "已通过 ",
+    ["product"],
+    " 连接。如果不是你本人，请在每台电脑的 T3 Code 中前往 设置 → 访问权限 将其移除。"
   ],
   "1b724aa461039271": "拒绝",
   "24cb27df6ff1c9fc": "批准",
@@ -12276,5 +12304,104 @@
   "1ab119761e56e578": "同时设置浅色和深色外观",
   "24acaf6376f08666": [["theme"], " 主题"],
   "fc81bc22e1922b68": [["mode"], " 外观"],
-  "8d545d54c0a9e950": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“专注模式”仅显示最终回答。审批、提问和错误始终显示。"
+  "8d545d54c0a9e950": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“专注模式”仅显示最终回答。审批、提问和错误始终显示。",
+  "8c543c73a3b7c3f5": "移除 MCP 服务器",
+  "97c5edf5963a188d": "列出 MCP 服务器",
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已检查 MCP 服务器 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已列出 MCP 服务器",
+        "declined": "已拒绝列出 MCP 服务器",
+        "failed": "无法列出 MCP 服务器",
+        "inProgress": "正在列出 MCP 服务器",
+        "other": "正在列出 MCP 服务器",
+        "stopped": "已停止列出 MCP 服务器"
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已移除 ", ["count"], " 个 MCP 服务器"]
+      }
+    ]
+  ],
+  "eb9a5eca00ab1289": "设置 MCP 服务器",
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已设置 MCP 服务器",
+        "declined": "已拒绝设置 MCP 服务器",
+        "failed": "无法设置 MCP 服务器",
+        "inProgress": "正在设置 MCP 服务器",
+        "other": "正在设置 MCP 服务器",
+        "stopped": "已停止设置 MCP 服务器"
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已设置 ", ["count"], " 个 MCP 服务器"]
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已移除 MCP 服务器",
+        "declined": "已拒绝移除 MCP 服务器",
+        "failed": "无法移除 MCP 服务器",
+        "inProgress": "正在移除 MCP 服务器",
+        "other": "正在移除 MCP 服务器",
+        "stopped": "已停止移除 MCP 服务器"
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试设置 ", ["count"], " 个 MCP 服务器"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试移除 ", ["count"], " 个 MCP 服务器"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试检查 MCP 服务器 ", ["count"], " 次"]
+      }
+    ]
+  ]
 }

@@ -315,6 +315,17 @@
   "79be67c8885af022": "Reconnect",
   "d3525873a1d4f72a": "New tab",
   "25ac3bfd75b701a9": ["New device signed in to ", ["environment"]],
+  "eafabd7f251f7a5b": [
+    "New device signed in to ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environment"],
+        "other": [["count"], " environments"]
+      }
+    ]
+  ],
   "dc169b011b0738a6": [
     ["device"],
     " connected through ",
@@ -333,6 +344,25 @@
     " connected through ",
     ["product"],
     ". If this was not you, remove them in Settings → Access in T3 Code on that computer."
+  ],
+  "264a434905bff2fe": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in T3 Code on each computer."
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in T3 Code on each computer."
   ],
   "1b724aa461039271": "Deny",
   "24cb27df6ff1c9fc": "Approve",
@@ -13183,5 +13213,110 @@
   "1ab119761e56e578": "Sets both light and dark appearances",
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "8c543c73a3b7c3f5": "Remove an MCP server",
+  "97c5edf5963a188d": "List MCP servers",
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked MCP servers ", ["count"], " time"],
+        "other": ["Checked MCP servers ", ["count"], " times"]
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed MCP servers",
+        "declined": "Declined to list MCP servers",
+        "failed": "Failed to list MCP servers",
+        "inProgress": "Listing MCP servers",
+        "other": "Listing MCP servers",
+        "stopped": "Stopped listing MCP servers"
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Removed ", ["count"], " MCP server"],
+        "other": ["Removed ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "eb9a5eca00ab1289": "Set up an MCP server",
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Set up an MCP server",
+        "declined": "Declined to set up an MCP server",
+        "failed": "Failed to set up an MCP server",
+        "inProgress": "Setting up an MCP server",
+        "other": "Setting up an MCP server",
+        "stopped": "Stopped setting up an MCP server"
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set up ", ["count"], " MCP server"],
+        "other": ["Set up ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Removed an MCP server",
+        "declined": "Declined to remove an MCP server",
+        "failed": "Failed to remove an MCP server",
+        "inProgress": "Removing an MCP server",
+        "other": "Removing an MCP server",
+        "stopped": "Stopped removing an MCP server"
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set up ", ["count"], " MCP server"],
+        "other": ["Tried to set up ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to remove ", ["count"], " MCP server"],
+        "other": ["Tried to remove ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check MCP servers ", ["count"], " time"],
+        "other": ["Tried to check MCP servers ", ["count"], " times"]
+      }
+    ]
+  ]
 }

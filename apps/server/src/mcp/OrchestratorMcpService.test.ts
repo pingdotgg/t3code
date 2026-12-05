@@ -196,6 +196,7 @@ describe("OrchestratorMcpService", () => {
               return snapshot;
             }),
           delegatedTaskResultPending: () => Effect.succeed(false),
+          findAppOwnedTaskThreadId: () => Effect.succeed(null),
           dispatch: (command) =>
             Ref.update(acknowledgementCommandIds, (commandIds) => [
               ...commandIds,
