@@ -118,6 +118,84 @@ describe("IndexedDB connection recovery", () => {
       expect(second.close).toHaveBeenCalledOnce();
     }),
   );
+
+  it.effect(
+    "conditional discard keeps a newer save written before corrupt-entry cleanup runs",
+    () =>
+      Effect.gen(function* () {
+        vi.stubGlobal("window", {});
+        const stores = new Map<string, Map<string, string>>([
+          ["shell", new Map()],
+          ["thread", new Map()],
+        ]);
+        const environmentId = EnvironmentId.make("env-race");
+        const threadId = ThreadId.make("thread-race");
+        const threadKey = `${environmentId}:${threadId}`;
+        stores.get("shell")!.set(environmentId, "{corrupt-shell");
+        stores.get("thread")!.set(threadKey, "{corrupt-thread");
+
+        let replaceOnNextReadwrite = true;
+        const deletedKeys: Array<string> = [];
+        const database = Object.assign(new EventTarget(), {
+          close: vi.fn(),
+          transaction: (storeName: string, mode: IDBTransactionMode) => {
+            const tx = Object.assign(new EventTarget(), { error: null });
+            const map = stores.get(storeName)!;
+            return Object.assign(tx, {
+              objectStore: () => ({
+                get: (key: string) => {
+                  // Simulate another tab replacing the corrupt entry before cleanup commits.
+                  if (mode === "readwrite" && replaceOnNextReadwrite) {
+                    map.set(key, '{"newer":"valid-replacement"}');
+                  }
+                  const request = Object.assign(new EventTarget(), {
+                    result: map.get(key),
+                    error: null,
+                  });
+                  queueMicrotask(() => {
+                    request.dispatchEvent(new Event("success"));
+                    if (mode === "readwrite") {
+                      queueMicrotask(() => tx.dispatchEvent(new Event("complete")));
+                    }
+                  });
+                  return request;
+                },
+                delete: (key: string) => {
+                  deletedKeys.push(`${storeName}:${key}`);
+                  map.delete(key);
+                },
+              }),
+            });
+          },
+        }) as unknown as IDBDatabase;
+        vi.stubGlobal("indexedDB", {
+          open: () => {
+            const request = Object.assign(new EventTarget(), { result: database, error: null });
+            queueMicrotask(() => request.dispatchEvent(new Event("success")));
+            return request;
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const cache = yield* Persistence.EnvironmentCacheStore;
+          expect(Option.isNone(yield* cache.loadShell(environmentId))).toBe(true);
+          expect(Option.isNone(yield* cache.loadThread(environmentId, threadId))).toBe(true);
+          expect(deletedKeys).toEqual([]);
+          expect(stores.get("shell")!.get(environmentId)).toBe('{"newer":"valid-replacement"}');
+          expect(stores.get("thread")!.get(threadKey)).toBe('{"newer":"valid-replacement"}');
+
+          // Unchanged corrupt entries are still discarded once.
+          replaceOnNextReadwrite = false;
+          stores.get("shell")!.set(environmentId, "{still-corrupt");
+          stores.get("thread")!.set(threadKey, "{still-corrupt");
+          expect(Option.isNone(yield* cache.loadShell(environmentId))).toBe(true);
+          expect(Option.isNone(yield* cache.loadThread(environmentId, threadId))).toBe(true);
+          expect(deletedKeys).toEqual([`shell:${environmentId}`, `thread:${threadKey}`]);
+          expect(stores.get("shell")!.has(environmentId)).toBe(false);
+          expect(stores.get("thread")!.has(threadKey)).toBe(false);
+        }).pipe(Effect.provide(ConnectionStorage.layer));
+      }),
+  );
 });
 
 describe("browser GitHub routing permissions", () => {

@@ -268,6 +268,92 @@ describe("composerDraftStore addImages", () => {
     expect(revokeSpy).toHaveBeenCalledWith("blob:second");
     expect(store.replaceImageFile(threadRef, "missing", edited)).toBe(false);
   });
+
+  it("keeps saved photos intact when editing or adding a second photo hits storage quota", async () => {
+    const backing = createMemoryStorage();
+    const quotaStorage = {
+      getItem: (key: string) => backing.getItem(key),
+      removeItem: (key: string) => backing.removeItem(key),
+      setItem: (key: string, value: string) => {
+        if (value.includes("OVERSIZED")) {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        }
+        backing.setItem(key, value);
+      },
+    };
+    vi.stubGlobal("localStorage", quotaStorage);
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const draftModule = await import("./composerDraftStore");
+      const store = draftModule.useComposerDraftStore.getState();
+      const originalFile = new File([new Uint8Array(4).fill(1)], "photo.png", {
+        type: "image/png",
+      });
+      const first = {
+        ...makeImage({ id: "photo-1", previewUrl: "blob:original", sizeBytes: 4 }),
+        file: originalFile,
+      };
+      const firstPersisted = {
+        id: "photo-1",
+        name: first.name,
+        mimeType: first.mimeType,
+        sizeBytes: 4,
+        dataUrl: "data:image/png;base64,AQEBAQ==",
+      };
+      store.addImages(threadRef, [first]);
+      await store.syncPersistedAttachments(threadRef, [firstPersisted]);
+      expect(store.getComposerDraft(threadRef)?.persistedAttachments).toEqual([firstPersisted]);
+
+      // 1. Failed same-ID edit must keep original live file, previewUrl, and disk bytes intact.
+      const editedFile = new File([new Uint8Array(16).fill(2)], "photo.png", {
+        type: "image/png",
+      });
+      const editedPersisted = {
+        id: "photo-1",
+        name: "photo.png",
+        mimeType: "image/png",
+        sizeBytes: 16,
+        dataUrl: "data:image/png;base64,OVERSIZED_EDIT",
+      };
+      expect(
+        store.replaceImageFile(threadRef, "photo-1", editedFile, {
+          persisted: editedPersisted,
+          expectedFile: originalFile,
+        }),
+      ).toBe(false);
+      expect(revokeSpy).not.toHaveBeenCalled();
+      expect(store.getComposerDraft(threadRef)?.images[0]?.file).toBe(originalFile);
+      expect(store.getComposerDraft(threadRef)?.persistedAttachments).toEqual([firstPersisted]);
+
+      // 2. Adding an oversized second photo must retain the first photo and warn only about the second.
+      const second = makeImage({ id: "photo-2", previewUrl: "blob:second", sizeBytes: 16 });
+      const secondPersisted = {
+        id: "photo-2",
+        name: second.name,
+        mimeType: second.mimeType,
+        sizeBytes: 16,
+        dataUrl: "data:image/png;base64,OVERSIZED_SECOND",
+      };
+      store.addImages(threadRef, [second]);
+      await store.syncPersistedAttachments(threadRef, [firstPersisted, secondPersisted]);
+
+      const afterFailure = store.getComposerDraft(threadRef);
+      expect(afterFailure?.persistedAttachments).toEqual([firstPersisted]);
+      expect(afterFailure?.nonPersistedImageIds).toEqual(["photo-2"]);
+
+      // Subsequent text save still keeps the first photo saved in storage.
+      store.setPrompt(threadRef, "keep my photo");
+      await vi.advanceTimersByTimeAsync(300);
+      const raw = backing.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+      expect(raw).toContain("AQEBAQ==");
+      expect(raw).not.toContain("OVERSIZED");
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });
 
 describe("composerDraftStore file attachments", () => {
