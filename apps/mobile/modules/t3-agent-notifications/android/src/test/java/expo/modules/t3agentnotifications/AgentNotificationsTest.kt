@@ -65,6 +65,14 @@ abstract class AgentNotificationsFixture {
     "alert_body" to "Done: Test project",
     "alert_path" to "/threads/environment/thread",
   )
+
+  protected fun alertChildren() = manager.activeNotifications.filter {
+    it.tag == "t3-agent-alert" || it.tag?.startsWith("t3-agent-alert-thread:") == true
+  }
+
+  protected fun alertSummaries() = manager.activeNotifications.filter {
+    it.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+  }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -78,13 +86,14 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     for (id in 1..64) AgentNotifications.receive(context, update("alert-$id", false))
     assertTrue(manager.activeNotifications.isEmpty())
     AgentNotifications.receive(context, update("alert-0", false))
-    assertTrue(manager.activeNotifications.single().tag.startsWith("t3-agent-alert"))
+    assertEquals("t3-agent-alert-thread:environment/thread", alertChildren().single().tag)
   }
 
   @Test
-  fun alertsStackByThreadGroup() {
+  fun alertsShareOneAppWideGroup() {
     AgentNotifications.receive(context, update("grouped", false))
-    assertEquals("environment/thread", manager.activeNotifications.single().notification.group)
+    assertEquals("t3-agent-alert", alertChildren().single().notification.group)
+    assertEquals("t3-agent-alert", alertSummaries().single().notification.group)
   }
 
   @Test
@@ -93,7 +102,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     AgentNotifications.receive(context, update("no-launcher", false))
     assertEquals(
       "Test thread",
-      manager.activeNotifications.single().notification.extras.getString(Notification.EXTRA_TITLE)
+      alertChildren().single().notification.extras.getString(Notification.EXTRA_TITLE)
     )
   }
 
@@ -102,7 +111,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     lifecycle.currentState = Lifecycle.State.RESUMED
     AgentNotifications.setThreadOnScreen("/threads/environment/other")
     AgentNotifications.receive(context, update("elsewhere", false))
-    assertTrue(manager.activeNotifications.single().tag.startsWith("t3-agent-alert"))
+    assertEquals("t3-agent-alert-thread:environment/thread", alertChildren().single().tag)
   }
 
   @Test
@@ -134,7 +143,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
 
     AgentNotifications.receive(context, update("later-background-completion", false))
 
-    assertTrue(manager.activeNotifications.single().tag.startsWith("t3-agent-alert"))
+    assertEquals("t3-agent-alert-thread:environment/thread", alertChildren().single().tag)
   }
 
   @Test
@@ -147,7 +156,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
       update("foreground-completion", false) + ("alert_body" to "Suppressed in foreground")
     )
 
-    val alert = manager.activeNotifications.single().notification
+    val alert = alertChildren().single().notification
     val text = alert.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
     assertEquals("Done: Test project", text)
   }
@@ -160,12 +169,12 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     AgentNotifications.receive(context, update("second", false) + ("alert_body" to "Failed"))
     AgentNotifications.receive(context, update("late", false) + late)
 
-    val alert = manager.activeNotifications.single()
+    val alert = alertChildren().single()
     val text = alert.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
     assertEquals("Failed", text)
     manager.cancel(alert.tag, alert.id)
     AgentNotifications.receive(context, update("late-after-swipe", false) + late)
-    assertTrue(manager.activeNotifications.isEmpty())
+    assertTrue(alertChildren().isEmpty())
 
     AgentNotifications.clear(context)
     assertTrue(manager.activeNotifications.isEmpty())
@@ -187,7 +196,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
       grouped + ("alert_body" to "A retry must not replace this alert")
     )
 
-    val alert = manager.activeNotifications.single()
+    val alert = alertChildren().single()
     assertEquals("5 agents finished", alert.notification.extras.getString(Notification.EXTRA_TITLE))
     assertEquals(titles, alert.notification.extras.getString(Notification.EXTRA_BIG_TEXT))
     assertEquals("t3code-dev://", shadowOf(alert.notification.contentIntent).savedIntent.dataString)
@@ -202,13 +211,13 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     )
     lifecycle.currentState = Lifecycle.State.RESUMED
     AgentNotifications.receive(context, grouped)
-    assertEquals(1, manager.activeNotifications.count { it.tag.startsWith("t3-agent-alert") })
+    assertEquals(1, alertChildren().size)
     lifecycle.currentState = Lifecycle.State.CREATED
     AgentNotifications.receive(context, grouped)
 
-    assertEquals(2, manager.activeNotifications.size)
+    assertEquals(3, manager.activeNotifications.size)
     assertEquals(1, manager.activeNotifications.count { it.tag == "t3-agent-activity" })
-    assertEquals(1, manager.activeNotifications.count { it.tag.startsWith("t3-agent-alert") })
+    assertEquals(1, alertChildren().size)
   }
 
   @Test
@@ -216,11 +225,11 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     val message = update("attention", true)
     AgentNotifications.receive(context, message)
     AgentNotifications.configure(context, "device", "user", "t3code-dev", true)
-    assertEquals(2, manager.activeNotifications.size)
+    assertEquals(3, manager.activeNotifications.size)
     AgentNotifications.dismiss(context)
     AgentNotifications.configure(context, "device", "user", "t3code-dev", true)
     AgentNotifications.receive(context, message)
-    assertTrue(manager.activeNotifications.single().tag.startsWith("t3-agent-alert"))
+    assertEquals("t3-agent-alert-thread:environment/thread", alertChildren().single().tag)
   }
 
   @Test
@@ -533,7 +542,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     AgentNotifications.expire(context, expiresAt + 60_000)
     assertEquals(1, manager.activeNotifications.count { it.tag == "t3-agent-activity" })
     AgentNotifications.expire(context, expiresAt + 2 * 60 * 60 * 1000L)
-    assertEquals(1, manager.activeNotifications.count { it.tag.startsWith("t3-agent-alert") })
+    assertEquals(1, alertChildren().size)
     assertTrue(manager.activeNotifications.none { it.tag == "t3-agent-activity" })
     assertTrue(alarms.scheduledAlarms.isEmpty())
   }
@@ -561,8 +570,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   @Test
   fun alertsAndActivityUseVersionAppropriatePriorityAndPromotion() {
     AgentNotifications.receive(context, update("work", true))
-    val alerts = manager.activeNotifications.filter { it.tag.startsWith("t3-agent-alert") }
-    val alert = alerts.single().notification
+    val alert = alertChildren().single().notification
     val card = manager.activeNotifications.single { it.tag == "t3-agent-activity" }.notification
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       assertEquals(Notification.PRIORITY_HIGH, alert.priority)
@@ -647,7 +655,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     )
     assertTrue(manager.activeNotifications.isEmpty())
     AgentNotifications.receive(context, update("valid", true))
-    assertEquals(2, manager.activeNotifications.size)
+    assertEquals(3, manager.activeNotifications.size)
   }
 
   @Test
@@ -658,7 +666,7 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     assertTrue(manager.activeNotifications.isEmpty())
     shadowOf(manager).setNotificationsEnabled(true)
     AgentNotifications.receive(context, message)
-    assertEquals(2, manager.activeNotifications.size)
+    assertEquals(3, manager.activeNotifications.size)
   }
 }
 
@@ -769,8 +777,8 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     AgentNotifications.receive(context, completion)
     AgentNotifications.receive(context, completion.filterKeys { !it.startsWith("alert_") })
 
-    val alert = manager.activeNotifications.single()
-    assertTrue(alert.tag.startsWith("t3-agent-alert"))
+    val alert = alertChildren().single()
+    assertEquals("t3-agent-alert-thread:environment/thread", alert.tag)
     assertEquals("Test thread", alert.notification.extras.getString(Notification.EXTRA_TITLE))
     assertFalse(alert.notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
     AgentNotifications.receive(context, update("next-run", true))
@@ -809,7 +817,7 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
       context,
       finished("older-alert", now + 900000) + ("updated_at" to (now - 1000).toString())
     )
-    assertEquals(2, manager.activeNotifications.size)
+    assertEquals(3, manager.activeNotifications.size)
     assertEquals(1, manager.activeNotifications.count { it.tag == "t3-agent-activity" })
     // A newer replay of a finish can show its card before the original alert lands.
     val finish = finished("finish", now + 960000)
@@ -823,7 +831,7 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
       finish + mapOf("updated_at" to (now + 1000).toString(), "alert_body" to "Finished")
     )
     assertTrue(manager.activeNotifications.none { it.tag == "t3-agent-activity" })
-    val alert = manager.activeNotifications.single().notification
+    val alert = alertChildren().single().notification
     assertEquals("Finished", alert.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
     AgentNotifications.receive(
       context,
@@ -836,6 +844,7 @@ class AgentNotificationsCompletionTest : AgentNotificationsFixture() {
     assertTrue(manager.activeNotifications.none { it.tag == "t3-agent-activity" })
     shadowOf(manager).setNotificationsEnabled(false)
     AgentNotifications.receive(context, update("revoked-permission", true))
-    assertEquals(1, manager.activeNotifications.size)
+    assertEquals(1, alertChildren().size)
+    assertEquals(1, alertSummaries().size)
   }
 }
