@@ -20,7 +20,8 @@ it("the tour's overview step does not count its own zoom-out as tried", async ()
   }
   await using _screen = await render(
     <>
-      <div data-layout-strip="" />
+      {/* A sized anchor: a popover hides while its anchor is out of view. */}
+      <div data-layout-strip="" style={{ width: 320, height: 32 }} />
       <LayoutOnboarding />
     </>,
   );

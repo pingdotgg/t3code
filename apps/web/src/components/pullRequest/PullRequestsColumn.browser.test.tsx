@@ -58,6 +58,16 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
   useNavigate: (() => prPageState.noop) as never,
   useSearch: (() => prPageState.search) as never,
 }));
+// The page reads its pane's address; the cases set it here, as they set the route's search.
+vi.mock(import("~/layout/pageNavigation"), async (original) => ({
+  ...(await original()),
+  useLayoutPageLocation: (() => ({
+    href: "/pull-requests",
+    pathname: "/pull-requests",
+    hash: "",
+    search: prPageState.search,
+  })) as never,
+}));
 vi.mock(import("~/state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   return {
@@ -441,11 +451,8 @@ describe("PullRequestsPage host filter", () => {
     };
 
     await using screen = await render(<PullRequestsPage />);
-    // The redesign names the menu once and shows the picked host as its text.
-    const providerFilter = screen.getByRole("button", { name: "Filter by provider", exact: true });
 
-    await expect.element(providerFilter).toHaveTextContent("GitHub");
-    await userEvent.click(providerFilter);
+    await userEvent.click(screen.getByRole("button", { name: "Filter by provider: GitHub" }));
     await expect.element(page.getByRole("menuitemradio", { name: "GitHub" })).toBeVisible();
     await expect.element(page.getByRole("menuitemradio", { name: "GitLab" })).toBeVisible();
     await expect.element(page.getByRole("menuitemradio", { name: "Azure DevOps" })).toBeVisible();
@@ -476,8 +483,7 @@ describe("PullRequestsPage host filter", () => {
     ])!;
     await screen.rerender(<PullRequestsPage />);
 
-    await expect.element(providerFilter).toHaveTextContent("GitLab");
-    await userEvent.click(providerFilter);
+    await userEvent.click(screen.getByRole("button", { name: "Filter by provider: GitLab" }));
     await expect.element(page.getByRole("menuitemradio", { name: "GitHub" })).toBeVisible();
     await expect.element(page.getByRole("menuitemradio", { name: "GitLab" })).toBeVisible();
     await expect
@@ -499,8 +505,7 @@ describe("PullRequestsPage host filter", () => {
     ])!;
     await screen.rerender(<PullRequestsPage />);
 
-    await expect.element(providerFilter).toHaveTextContent("GitHub");
-    await userEvent.click(providerFilter);
+    await userEvent.click(screen.getByRole("button", { name: "Filter by provider: GitHub" }));
     await expect.element(page.getByRole("menuitemradio", { name: "GitHub" })).toBeVisible();
     await expect
       .element(page.getByRole("menuitemradio", { name: "GitLab" }))
@@ -520,8 +525,7 @@ describe("PullRequestsPage host filter", () => {
     prPageState.hostList.data = mergePullRequestLists([[env2, answer([])]])!;
     await screen.rerender(<PullRequestsPage />);
 
-    await expect.element(providerFilter).toHaveTextContent("Azure DevOps");
-    await userEvent.click(providerFilter);
+    await userEvent.click(screen.getByRole("button", { name: "Filter by provider: Azure DevOps" }));
     await expect.element(page.getByRole("menuitemradio", { name: "Azure DevOps" })).toBeVisible();
     await expect
       .element(page.getByRole("menuitemradio", { name: "GitHub" }))
