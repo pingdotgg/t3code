@@ -1,9 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Reads portal-owned screenshot files at the native boundary.
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import * as NodeWorkerThreads from "node:worker_threads";
 import type { SnapShotKeyChord } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { nativeImage } from "electron";
+import type { LinuxCaptureResizeRequest } from "./LinuxCaptureResizeWorker.ts";
 
 // Keep dbus-next out of desktop detection and PNG reads in the main process.
 
@@ -120,14 +123,47 @@ export function portalShortcutTrigger(shortcut: SnapShotKeyChord): string {
 const PNG_HEADER = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const MAX_PNG_BYTES = 32 * 1024 * 1024;
 
-export function resizeLinuxCapture(png: Buffer): Buffer {
+const MAX_WIDTH = 2_560;
+const MAX_HEIGHT = 1_600;
+
+function shrinkInWorker(png: Buffer): Promise<Buffer | undefined> {
+  return new Promise((resolve) => {
+    const worker = new NodeWorkerThreads.Worker(
+      NodePath.join(__dirname, "snapShot", "LinuxCaptureResizeWorker.cjs"),
+    );
+    const finish = (result: Buffer | undefined) => {
+      resolve(result);
+      void worker.terminate();
+    };
+    worker.once("message", (result: ArrayBuffer | undefined) =>
+      finish(result ? Buffer.from(result) : undefined),
+    );
+    worker.once("error", () => finish(undefined));
+    worker.once("exit", () => finish(undefined));
+    const copy = new Uint8Array(png).buffer;
+    worker.postMessage(
+      { png: copy, maxWidth: MAX_WIDTH, maxHeight: MAX_HEIGHT } satisfies LinuxCaptureResizeRequest,
+      [copy],
+    );
+  });
+}
+
+export async function resizeLinuxCapture(png: Buffer): Promise<Buffer> {
   if (png.length > MAX_PNG_BYTES || !png.subarray(0, 8).equals(PNG_HEADER)) {
     throw new Error("Invalid or oversized window screenshot.");
   }
+  // Decoding, resizing and encoding a 4K+ capture blocks the main loop for hundreds of ms.
+  // The worker covers plain 8-bit RGB(A); anything else, or any worker failure, uses nativeImage.
+  const oversized =
+    png.length >= 24 &&
+    png.toString("latin1", 12, 16) === "IHDR" &&
+    (png.readUInt32BE(16) > MAX_WIDTH || png.readUInt32BE(20) > MAX_HEIGHT);
+  const shrunk = oversized ? await shrinkInWorker(png).catch(() => undefined) : undefined;
+  if (shrunk) return shrunk;
   const image = nativeImage.createFromBuffer(png);
   if (image.isEmpty()) throw new Error("The window screenshot is empty.");
   const { width, height } = image.getSize();
-  const scale = Math.min(2_560 / width, 1_600 / height, 1);
+  const scale = Math.min(MAX_WIDTH / width, MAX_HEIGHT / height, 1);
   return scale < 1
     ? image
         .resize({
@@ -152,7 +188,7 @@ export async function readPortalPng(uri: string): Promise<Buffer> {
       if (!bytesRead) throw new Error("Incomplete screenshot file.");
       offset += bytesRead;
     }
-    return resizeLinuxCapture(buffer);
+    return await resizeLinuxCapture(buffer);
   } finally {
     await file.close();
   }
