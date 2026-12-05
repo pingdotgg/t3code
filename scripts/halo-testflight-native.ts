@@ -345,6 +345,8 @@ const prepareContext = Effect.fn("haloNative.prepareContext")(function* (input: 
   const publicEnv = Object.fromEntries(PUBLIC_KEYS.map((name) => [name, repoEnv[name]]));
   const env = {
     ...host,
+    // CocoaPods fails on a non-UTF-8 locale.
+    LANG: host.LANG?.toUpperCase().includes("UTF-8") ? host.LANG : "en_US.UTF-8",
     ...publicEnv,
     APP_VARIANT: "production",
     T3CODE_IOS_PERSONAL_TEAM: "0",

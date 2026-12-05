@@ -76,7 +76,11 @@ const readUploadEnv = Effect.forEach(UPLOAD_HOST_KEYS, (key) =>
 ).pipe(
   Effect.map((entries) => {
     const host = Object.fromEntries(entries.filter(([, value]) => value !== undefined));
-    return { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", ...host };
+    // Apple's /usr/bin/rsync starts its helper from PATH, and Homebrew's rsync rejects its flags.
+    const path = ["/usr/bin", ...(host.PATH ?? "/bin:/usr/sbin:/sbin").split(":")]
+      .filter((entry, index, all) => entry && all.indexOf(entry) === index)
+      .join(":");
+    return { ...host, PATH: path };
   }),
 );
 
