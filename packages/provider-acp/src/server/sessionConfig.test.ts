@@ -260,4 +260,21 @@ describe("acpProviderOptionDescriptors", () => {
       options: [{ id: exactValue, label: "Exact" }],
     });
   });
+
+  it("clips long names without splitting an emoji", () => {
+    const [descriptor] = acpProviderOptionDescriptors({
+      configOptions: [
+        {
+          id: "effort",
+          name: `${"a".repeat(255)}😀`,
+          type: "select",
+          currentValue: "x",
+          options: [{ value: "x", name: "X" }],
+        },
+      ],
+      modeState: undefined,
+    });
+
+    expect(descriptor?.label).toBe("a".repeat(255));
+  });
 });
