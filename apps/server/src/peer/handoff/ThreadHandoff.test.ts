@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   linkOriginIsFenced,
   MessageId,
   OrchestratorMcpFailure,
@@ -14,6 +15,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
@@ -387,6 +389,7 @@ const makeLaptop = (
     return {
       links: Context.get(linking, PeerLinks.PeerLinks),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
+      sink: Context.get(core, EventSink.EventSinkV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
     };
@@ -1134,6 +1137,53 @@ it.live("settling a thread with no move reads no runs or messages", () =>
         .filter((query): query is string => typeof query === "string");
       expect(queries.length).toBeGreaterThan(0);
       expect(queries.filter((query) => /projection_(runs|messages)\b/.test(query))).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("truncating a long exported message does not split an emoji surrogate pair", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const now = yield* DateTime.now;
+      yield* a.sink.write({
+        events: [
+          {
+            id: EventId.make("event:laptop-login:emoji-boundary"),
+            type: "message.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              createdBy: "agent",
+              creationSource: "server",
+              id: MessageId.make("message:laptop-login:emoji-boundary"),
+              threadId,
+              runId: null,
+              nodeId: null,
+              role: "assistant",
+              text: `${"a".repeat(199_999)}🚀`,
+              attachments: [],
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return expect.fail(`not departed: ${moved.state}`);
+
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      const imported = there.messages.find((message) => message.role === "assistant");
+      expect(imported?.text.isWellFormed()).toBe(true);
+      expect(imported?.text.length).toBe(199_999);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
