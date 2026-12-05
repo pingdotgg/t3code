@@ -686,17 +686,18 @@ const make = Effect.gen(function* () {
       const locate = reviewPositionsInPatch(diff.patch, pending);
       for (const comment of pending) {
         const side = comment.side ?? "new";
-        const position = locate(comment.path, comment.line, side);
+        const end = locate(comment.path, comment.line, side);
         const start =
           comment.startLine === undefined
             ? undefined
             : locate(comment.path, comment.startLine, side);
-        if (position !== null) lineShown.add(comment);
-        if (position === null || start === null) continue;
+        if (end !== null) lineShown.add(comment);
+        if (end === null || start === null) continue;
         placed.set(comment, {
           path: comment.path,
-          position,
-          ...(start === undefined ? {} : { startPosition: start }),
+          ...(end.oldPath === undefined ? {} : { oldPath: end.oldPath }),
+          position: end.position,
+          ...(start === undefined ? {} : { startPosition: start.position }),
           body: comment.body,
         });
       }

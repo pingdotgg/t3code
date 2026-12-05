@@ -5,6 +5,12 @@ import { HUNK_HEADER, headerPath } from "./pullRequestReviewGuideNormalize.ts";
 /** `new` numbers a line in the PR's head, `old` in its base. */
 export type ReviewLineSide = "new" | "old";
 
+export interface ReviewPatchPosition {
+  readonly position: PullRequestReviewPosition;
+  /** The file's path in the base, present only when the patch renames it. */
+  readonly oldPath?: string;
+}
+
 interface ReviewTarget {
   readonly path: string;
   readonly line: number;
@@ -12,7 +18,7 @@ interface ReviewTarget {
   readonly side?: ReviewLineSide | undefined;
 }
 
-type Lines = Map<number, PullRequestReviewPosition | null>;
+type Lines = Map<number, ReviewPatchPosition | null>;
 
 /** Walks a patch once and finds where every requested line sits, or null when it does not show it. */
 export function reviewPositionsInPatch(patch: string, targets: ReadonlyArray<ReviewTarget>) {
@@ -29,12 +35,18 @@ export function reviewPositionsInPatch(patch: string, targets: ReadonlyArray<Rev
   }
 
   let oldPath: string | null = null;
+  let renamedFrom: string | undefined;
   let file: Record<ReviewLineSide, Lines> | undefined;
   let inHunks = false;
   let oldLine = 0;
   let newLine = 0;
   const fill = (lines: Lines, line: number, position: PullRequestReviewPosition) => {
-    if (lines.get(line) === null) lines.set(line, position);
+    if (lines.get(line) === null) {
+      lines.set(
+        line,
+        renamedFrom === undefined ? { position } : { position, oldPath: renamedFrom },
+      );
+    }
   };
   for (let start = 0, end = 0; start < patch.length; start = end + 1) {
     const newline = patch.indexOf("\n", start);
@@ -42,6 +54,7 @@ export function reviewPositionsInPatch(patch: string, targets: ReadonlyArray<Rev
     const text = patch.slice(start, newline !== -1 && patch[end - 1] === "\r" ? end - 1 : end);
     if (text.startsWith("diff --git ")) {
       oldPath = null;
+      renamedFrom = undefined;
       file = undefined;
       inHunks = false;
     } else if (!inHunks && text.startsWith("--- ")) {
@@ -49,6 +62,8 @@ export function reviewPositionsInPatch(patch: string, targets: ReadonlyArray<Rev
     } else if (!inHunks && text.startsWith("+++ ")) {
       const path = headerPath(text, "b/") ?? oldPath;
       file = path === null ? undefined : files.get(path);
+      renamedFrom =
+        file !== undefined && oldPath !== null && oldPath !== path ? oldPath : undefined;
     } else if (text.startsWith("@@")) {
       // Every file's hunks count, so another file's `+++ ` source line is never a header.
       const header = HUNK_HEADER.exec(text);
