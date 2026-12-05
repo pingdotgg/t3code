@@ -164,7 +164,7 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-      forkBots: readForkBotMenuState(threadRef.environmentId, thread.botId), // fork: bots
+      forkBots: readForkBotMenuState(threadRef.environmentId, thread.botId, threadRef.threadId), // fork: bots
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();

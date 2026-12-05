@@ -3,7 +3,13 @@ import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 
-export type ForkBotMenuId = "bot" | "bot:none" | "bot:make" | `bot:set:${string}`;
+export type ForkBotMenuId =
+  | "bot"
+  | "bot:none"
+  | "bot:make"
+  | `bot:set:${string}`
+  | "bot-threads"
+  | `bot-thread:${string}`;
 
 /** The Claude Code skill that turns a thread into a bot, sent like the composer's `/q`. */
 export const FORK_MAKE_BOT_PROMPT = "/make-bot";
@@ -12,6 +18,8 @@ export interface ForkBotMenuState {
   readonly current: string | null;
   /** Null until the environment answers, or when it cannot list bots. */
   readonly list: ForkBotsListResult | null;
+  /** The open threads this bot thread owns, newest first. */
+  readonly owned?: ReadonlyArray<{ readonly id: string; readonly title: string }>;
 }
 
 export function forkBotMenuItems(
@@ -61,12 +69,27 @@ export function forkBotMenuItems(
           }
         : { disabled: true, detail: hint }),
     },
+    ...(state.owned && state.owned.length > 0
+      ? [
+          {
+            id: "bot-threads" as const,
+            label: resolve(msg({ context: "submenu: the threads a bot owns" })`Threads`),
+            icon: "message-square",
+            children: state.owned.map((thread) => ({
+              id: `bot-thread:${thread.id}` as const,
+              label: thread.title,
+            })),
+          },
+        ]
+      : []),
   ];
 }
 
 export type ForkBotMenuAction =
   | { readonly kind: "set"; readonly botId: string | null }
   | { readonly kind: "make" }
+  /** Opens a thread this bot owns. */
+  | { readonly kind: "open"; readonly threadId: string }
   /** A pick that would move a bot thread to another bot; it does nothing. */
   | { readonly kind: "ignore" };
 
@@ -76,6 +99,8 @@ export function forkBotMenuAction(
   current: string | null | undefined,
 ): ForkBotMenuAction | undefined {
   if (id === "bot:make") return { kind: "make" };
+  if (id.startsWith("bot-thread:"))
+    return { kind: "open", threadId: id.slice("bot-thread:".length) };
   if (id === "bot:none") return { kind: "set", botId: null };
   if (!id.startsWith("bot:set:")) return undefined;
   // A bot thread only clears its bot; moving it to another takes No bot, then the new one.

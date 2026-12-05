@@ -2921,7 +2921,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 titleRegeneration: configLoaded,
               },
               snoozePresets,
-              forkBots: readForkBotMenuState(threadRef.environmentId, thread.botId), // fork: bots
+              forkBots: readForkBotMenuState(
+                threadRef.environmentId,
+                thread.botId,
+                threadRef.threadId,
+              ), // fork: bots
             }),
             position,
             source,

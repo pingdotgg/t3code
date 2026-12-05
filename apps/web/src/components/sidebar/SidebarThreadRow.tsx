@@ -159,6 +159,7 @@ import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import { type ForkBotRowView, forkBotRowItemClassName } from "./forkBotRow"; // fork: bots
+import { ForkThreadOwnerMark } from "./ForkThreadOwnerMark"; // fork: bots
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -1620,6 +1621,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return (
           <>
             {(!isRenaming && props.bot?.label) || title /* fork: bots */}
+            {thread.ownerBotThreadId && !props.bot ? ( // fork: bots
+              <ForkThreadOwnerMark
+                environmentId={thread.environmentId}
+                ownerThreadId={thread.ownerBotThreadId}
+              />
+            ) : null}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>

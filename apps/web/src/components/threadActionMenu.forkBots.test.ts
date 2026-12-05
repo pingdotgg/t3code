@@ -100,3 +100,30 @@ describe("forkBotMenuAction", () => {
     expect(forkBotMenuAction("bot:set:ops-watch", "ops-watch")).toEqual({ kind: "ignore" });
   });
 });
+
+describe("Threads submenu", () => {
+  const threadsItem = (overrides: Partial<ThreadActionMenuState>) =>
+    buildThreadActionMenuItems({ ...state, ...overrides }).find(
+      (item) => item.id === "bot-threads",
+    );
+
+  it("lists a bot thread's open owned threads, each opening its thread", () => {
+    const owned = [
+      { id: "thread:budget", title: "Close out the budget" },
+      { id: "thread:venue", title: "Venue follow-up" },
+    ];
+    expect(threadsItem({ forkBots: { current: "cfo", list, owned } })?.children).toEqual([
+      { id: "bot-thread:thread:budget", label: "Close out the budget" },
+      { id: "bot-thread:thread:venue", label: "Venue follow-up" },
+    ]);
+    expect(forkBotMenuAction("bot-thread:thread:budget", "cfo")).toEqual({
+      kind: "open",
+      threadId: "thread:budget",
+    });
+  });
+
+  it("is absent when the bot owns no open threads", () => {
+    expect(threadsItem({ forkBots: { current: "cfo", list, owned: [] } })).toBeUndefined();
+    expect(threadsItem({ forkBots: { current: "cfo", list } })).toBeUndefined();
+  });
+});

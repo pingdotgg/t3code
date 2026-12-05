@@ -10,7 +10,11 @@ import {
   type ForkBot,
   ForkBotsListResult,
   type ScopedThreadRef,
+  ThreadId,
 } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useNavigate } from "@tanstack/react-router";
+import { buildThreadRouteParams } from "../threadRoutes";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
@@ -181,11 +185,28 @@ export function useForkBotNextRuns(
 export function readForkBotMenuState(
   environmentId: EnvironmentId,
   current: string | null,
+  threadId?: ThreadId,
 ): ForkBotMenuState {
+  const owned =
+    current === null || threadId === undefined ? [] : forkOwnedThreads(environmentId, threadId);
   const settings = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
-  if (!settings?.forkBotsDirectory) return { current, list: { directory: null, bots: [] } };
+  if (!settings?.forkBotsDirectory) return { current, list: { directory: null, bots: [] }, owned };
   const list = AsyncResult.getOrElse(appAtomRegistry.get(botsListAtom(environmentId)), () => null);
-  return { current, list };
+  return { current, list, owned };
+}
+
+/** The open threads a bot thread owns, newest first: what its Threads submenu lists. */
+function forkOwnedThreads(environmentId: EnvironmentId, threadId: ThreadId) {
+  return appAtomRegistry
+    .get(environmentThreadShells.threadShellsAtom)
+    .filter(
+      (thread) =>
+        thread.environmentId === environmentId &&
+        thread.ownerBotThreadId === threadId &&
+        thread.archivedAt === null,
+    )
+    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+    .map((thread) => ({ id: thread.id, title: thread.title }));
 }
 
 /** Sends `/here` to each bot thread at once, so every bot opens a session; reports failures once. */
@@ -229,6 +250,7 @@ export function useStartForkBotSessions() {
 
 /** Runs a Bot submenu pick and reports a failure as a toast; false for any other menu id. */
 export function useForkBotMenuHandler() {
+  const navigate = useNavigate();
   const setBot = useOrchestrationCommand(threadEnvironment.setBot, { reportFailure: false });
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   return async (
@@ -240,6 +262,15 @@ export function useForkBotMenuHandler() {
     if (action === undefined) return false;
     if (action.kind === "ignore") return true;
     const { environmentId, threadId } = target;
+    if (action.kind === "open") {
+      await navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(
+          scopeThreadRef(environmentId, ThreadId.make(action.threadId)),
+        ),
+      });
+      return true;
+    }
     const result =
       action.kind === "set"
         ? await setBot({ environmentId, input: { threadId, botId: action.botId } })
