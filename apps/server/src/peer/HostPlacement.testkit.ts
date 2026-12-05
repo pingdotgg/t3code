@@ -40,7 +40,8 @@ export const load = (cpuUtilization: number, availableGiB: number): HostResource
 
 export interface Peer {
   readonly environmentId: string;
-  readonly resources: HostResourcesSnapshot | undefined;
+  /** A function reads the load afresh on each probe, for a machine whose load changes between calls. */
+  readonly resources: HostResourcesSnapshot | undefined | (() => HostResourcesSnapshot);
   readonly projects?: ReadonlyArray<{ id: string; canonicalKey: string }>;
   readonly launch?: "ok" | "refuse" | "drop";
   readonly access?: "read-only" | "approval-required" | "full-access";
@@ -112,6 +113,8 @@ export const hostMocks = (input: {
             },
           ]);
           const peer = byId.get(environmentId)!;
+          const resources =
+            typeof peer.resources === "function" ? peer.resources() : peer.resources;
           const result = (() => {
             switch (tool) {
               case "t3_environment_read":
@@ -134,7 +137,7 @@ export const hostMocks = (input: {
                       truncated: false,
                     },
                   },
-                  ...(peer.resources === undefined ? {} : { resources: peer.resources }),
+                  ...(resources === undefined ? {} : { resources }),
                 };
               case "t3_project_list":
                 return {

@@ -33,6 +33,7 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -75,6 +76,14 @@ export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>
 );
 
 type ThreadScope = McpInvocationContext.McpThreadInvocationScope;
+
+const remoteDelegateCommandId = (scope: Pick<ThreadScope, "requestNamespace">, key: string) =>
+  CommandId.make(
+    `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
+  );
+
+export const recordedTaskId = (scope: Pick<ThreadScope, "requestNamespace">, key: string): NodeId =>
+  IdAllocator.derive.delegatedTaskNode({ commandId: remoteDelegateCommandId(scope, key) });
 
 /** `orchestrator_capabilities` there. Its toolkit imports this module, so it is described here. */
 export const RemoteCapabilitiesTool = Tool.make("orchestrator_capabilities", {
@@ -412,9 +421,7 @@ const make = Effect.gen(function* () {
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
       );
-      const commandId = CommandId.make(
-        `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
-      );
+      const commandId = remoteDelegateCommandId(scope, key);
       const remoteChild: OrchestrationV2RemoteTaskChild = {
         environmentId: target.environmentId,
         threadId: launched.threadId,

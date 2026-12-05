@@ -2504,6 +2504,24 @@ const make = Effect.gen(function* () {
     return yield* restore(readTask(scope, taskId, Option.isNone(waited), true));
   });
 
+  const recordedRemoteTaskId = Effect.fn("OrchestratorMcpService.recordedRemoteTaskId")(function* (
+    scope: McpThreadInvocationScope,
+    key: string,
+  ) {
+    const taskId = RemoteDelegation.recordedTaskId(scope, key);
+    const tasks = yield* loadTasks(scope.thread.threadId, [taskId]);
+    return tasks.find((task) => task.id === taskId && task.remoteChild !== undefined)?.id;
+  });
+
+  const taskResult = (
+    scope: McpThreadInvocationScope,
+    taskId: NodeId,
+    input: Pick<OrchestratorMcpDelegateTaskInput, "mode" | "timeoutMs">,
+  ) =>
+    input.mode === "wait"
+      ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+      : readTask(scope, taskId, false, true);
+
   /**
    * A task that runs in a linked environment, answered from its row here:
    * the follower records its result once its thread there ends.
@@ -3234,9 +3252,7 @@ const make = Effect.gen(function* () {
           ...(title === undefined ? {} : { title }),
           target: { ...input.target, environmentId },
         });
-        return yield* input.mode === "wait"
-          ? awaitTask(scope, taskId, taskId, input.timeoutMs)
-          : readTask(scope, taskId, false, true);
+        return yield* taskResult(scope, taskId, input);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       if (
@@ -3269,6 +3285,15 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      if (
+        input.clientRequestId !== undefined &&
+        input.isolation === "worktree" &&
+        input.target?.environmentId === undefined &&
+        !isRetryOfAcceptedDelegation
+      ) {
+        const recordedId = yield* recordedRemoteTaskId(scope, key);
+        if (recordedId !== undefined) return yield* taskResult(scope, recordedId, input);
+      }
       const target = yield* resolveTargetRechecking({
         parent,
         target: input.target,
@@ -3375,14 +3400,10 @@ const make = Effect.gen(function* () {
           startFromOrigin: false,
         };
       }
-      // A child in a new worktree has no files here to stay for, so it starts on the least
-      // loaded linked machine unless the agent named one. A retry with a request id could not
-      // tell whether the first call placed it elsewhere, so it keeps the machine it names.
-      if (
-        baseCommitSha !== undefined &&
-        input.target?.environmentId === undefined &&
-        input.clientRequestId === undefined
-      ) {
+      if (baseCommitSha !== undefined && input.target?.environmentId === undefined) {
+        const requestKey = input.clientRequestId === undefined ? undefined : commandId;
+        const settle = (outcome: Option.Option<HostPlacement.HostOffer>) =>
+          requestKey === undefined ? Effect.void : hostPlacement.settle(requestKey, outcome);
         const chosen = yield* hostPlacement.choose({
           projectId: parent.thread.projectId,
           instanceId: target.modelSelection.instanceId,
@@ -3390,9 +3411,10 @@ const make = Effect.gen(function* () {
           interactionMode,
           probeTimeout: PLACEMENT_PROBE_TIMEOUT,
           reuseProbesFor: PLACEMENT_REUSE_PROBES_FOR,
+          ...(requestKey === undefined ? {} : { requestKey }),
         });
         if (Option.isSome(chosen)) {
-          const { link, projectId, instanceId } = chosen.value;
+          const { link, projectId, instanceId, mayBeRunning } = chosen.value;
           // The same path as a task the agent sent there itself.
           const placed = yield* remoteDelegation
             .delegate(
@@ -3415,21 +3437,30 @@ const make = Effect.gen(function* () {
             )
             .pipe(
               Effect.asSome,
-              // A refusal there started nothing, so the child starts here instead.
+              // A refusal there of a first attempt started nothing, so the child starts here instead.
               Effect.catchIf(
-                (error) => !HostPlacement.mayHaveStarted(error),
+                (error) => mayBeRunning !== true && !HostPlacement.mayHaveStarted(error),
                 (error) =>
                   Effect.logWarning("host-placement.refused", {
                     environmentId: link.environmentId,
                     failure: error,
-                  }).pipe(Effect.as(Option.none<{ readonly taskId: NodeId }>())),
+                  }).pipe(
+                    Effect.andThen(settle(Option.none())),
+                    Effect.as(Option.none<{ readonly taskId: NodeId }>()),
+                  ),
+              ),
+              Effect.mapError((error) =>
+                mayBeRunning === true
+                  ? failure(
+                      error.code,
+                      `${error.message} A first attempt with this clientRequestId may already be running in ${link.label}. Read that machine's threads before retrying.`,
+                    )
+                  : error,
               ),
             );
           if (Option.isSome(placed)) {
-            const { taskId } = placed.value;
-            return yield* input.mode === "wait"
-              ? awaitTask(scope, taskId, taskId, input.timeoutMs)
-              : readTask(scope, taskId, false, true);
+            yield* settle(chosen);
+            return yield* taskResult(scope, placed.value.taskId, input);
           }
         }
       }

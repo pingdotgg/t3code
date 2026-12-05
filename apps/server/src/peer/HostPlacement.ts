@@ -35,6 +35,9 @@ import * as HostResources from "../resourceTelemetry/HostResources.ts";
 /** How long a start counts against the machine it went to: its load takes about this long to show. */
 const PENDING_WINDOW_MS = Duration.toMillis(Duration.seconds(60));
 
+const REQUEST_KEY_MEMORY_MS = Duration.toMillis(Duration.hours(1));
+const MAX_REMEMBERED_KEYS = 1_000;
+
 /**
  * Whether a failed launch may still have started the chat there. Transport trouble and server
  * errors come back as `orchestration_error`; every other code is a refusal that started nothing.
@@ -47,6 +50,14 @@ export interface HostOffer {
   readonly link: PeerLinkSummary;
   readonly projectId: ProjectId;
   readonly instanceId: ProviderInstanceId;
+  /** Set when an earlier launch under the same request key may already run there. */
+  readonly mayBeRunning?: true;
+}
+
+interface Answer {
+  readonly offer: Option.Option<HostOffer>;
+  readonly at: number;
+  readonly unsettled: boolean;
 }
 
 interface Reading {
@@ -65,18 +76,26 @@ export interface PlacementRequest {
   readonly probeTimeout: Duration.Duration;
   /** A machine probed, or the link list read, within this long ago is not asked again; the answer stands. */
   readonly reuseProbesFor: Duration.Duration;
+  /**
+   * Names the call that asks, scoped to its caller. A call that repeats a key gets the answer the
+   * first one got, a machine or this one, so a retry cannot start a second chat elsewhere. An
+   * answer naming a machine stands until `settle` reports how its launch ended.
+   */
+  readonly requestKey?: string;
 }
 
 /**
- * Picks the machine for a chat that could start on any linked one. Scheduled fires and delegated
- * children share one pending-starts count, so they do not herd onto one machine. It returns the
- * linked machine, or nothing when the chat should start here, and never fails: a probe that fails
- * or times out leaves that machine out.
+ * Picks the machine for a chat that could start on any linked one, or none to start here; it never
+ * fails: a probe that fails or times out leaves that machine out. Scheduled fires and delegated
+ * children share one pending-starts count, so they do not herd onto one machine. Answers to a
+ * `requestKey` stay in memory, a thousand at most, and a settled one for an hour.
  */
 export class HostPlacement extends Context.Reference<{
   readonly choose: (input: PlacementRequest) => Effect.Effect<Option.Option<HostOffer>>;
+  /** The launch for `requestKey` ended: on that machine, or here after a refusal that started nothing. */
+  readonly settle: (requestKey: string, outcome: Option.Option<HostOffer>) => Effect.Effect<void>;
 }>("t3/peer/HostPlacement", {
-  defaultValue: () => ({ choose: () => Effect.succeedNone }),
+  defaultValue: () => ({ choose: () => Effect.succeedNone, settle: () => Effect.void }),
 }) {}
 
 const make = Effect.gen(function* () {
@@ -94,6 +113,7 @@ const make = Effect.gen(function* () {
     ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly at: number }>
   >([]);
   const readings = yield* Ref.make<ReadonlyMap<string, Reading>>(new Map());
+  const answers = yield* Ref.make<ReadonlyMap<string, Answer>>(new Map());
   // Listing links pings each one for its status, which takes seconds when one is down.
   const listing = yield* Ref.make<
     { readonly links: ReadonlyArray<PeerLinkSummary>; readonly at: number } | undefined
@@ -216,7 +236,7 @@ const make = Effect.gen(function* () {
     return fresh;
   });
 
-  const choose = Effect.fn("HostPlacement.choose")(
+  const decide = Effect.fn("HostPlacement.decide")(
     function* (input: PlacementRequest) {
       if (!(yield* links.enabled)) return Option.none<HostOffer>();
       const usable = (yield* listLinks(input.reuseProbesFor)).filter(
@@ -296,7 +316,61 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  return { choose };
+  const withAnswer = (stored: ReadonlyMap<string, Answer>, key: string, answer: Answer) => {
+    const next = new Map(stored).set(key, answer);
+    if (next.size > MAX_REMEMBERED_KEYS) {
+      const oldestFirst = [...next].toSorted(([, left], [, right]) => left.at - right.at);
+      const evicted = oldestFirst.find(([, kept]) => !kept.unsettled) ?? oldestFirst[0];
+      if (evicted !== undefined) next.delete(evicted[0]);
+    }
+    return next;
+  };
+
+  const repeated = (answer: Answer) =>
+    answer.unsettled
+      ? Option.map(answer.offer, (offer) => ({ ...offer, mayBeRunning: true as const }))
+      : answer.offer;
+
+  const choose = Effect.fn("HostPlacement.choose")(function* (input: PlacementRequest) {
+    const key = input.requestKey;
+    if (key === undefined) return yield* decide(input);
+    const now = yield* Clock.currentTimeMillis;
+    const earlier = yield* Ref.modify(answers, (stored) => {
+      const live = new Map(
+        [...stored].filter(([, kept]) => kept.unsettled || now - kept.at < REQUEST_KEY_MEMORY_MS),
+      );
+      return [live.get(key), live];
+    });
+    if (earlier !== undefined) return repeated(earlier);
+    const decided = yield* decide(input);
+    const first = yield* Ref.modify(answers, (stored) => {
+      const kept = stored.get(key);
+      return kept !== undefined
+        ? [kept, stored]
+        : [
+            undefined,
+            withAnswer(stored, key, { offer: decided, at: now, unsettled: Option.isSome(decided) }),
+          ];
+    });
+    return first === undefined ? decided : repeated(first);
+  });
+
+  const settle = Effect.fn("HostPlacement.settle")(function* (
+    key: string,
+    outcome: Option.Option<HostOffer>,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const offer = Option.map(outcome, ({ link, projectId, instanceId }) => ({
+      link,
+      projectId,
+      instanceId,
+    }));
+    yield* Ref.update(answers, (stored) =>
+      withAnswer(stored, key, { offer, at: now, unsettled: false }),
+    );
+  });
+
+  return { choose, settle };
 });
 
 export const layer = Layer.effect(HostPlacement, make);
