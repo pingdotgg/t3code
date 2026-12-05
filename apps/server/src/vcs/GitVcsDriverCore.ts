@@ -145,7 +145,7 @@ const REMOTE_HEAD_REFRESH_INTERVAL = Duration.minutes(5);
 // Git's own `gc.autoPackLimit` default.
 const SMALL_PACK_MERGE_THRESHOLD = 50;
 const SMALL_PACK_MERGE_BUDGET_BYTES = 256 * 1024 * 1024;
-const SMALL_PACK_MERGE_TIMEOUT = Duration.minutes(2);
+const SMALL_PACK_MERGE_TIMEOUT = Duration.minutes(5);
 const SMALL_PACK_MERGE_INTERVAL = Duration.hours(1);
 
 const STATUS_UPSTREAM_REFRESH_FAILURE_BASE_COOLDOWN = Duration.seconds(30);
@@ -2070,14 +2070,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "-v",
         ]);
         // Older Git's geometric repack can corrupt packs (2.37), and mishandles alternates (2.41)
-        // and partial clones (2.53). A running `git gc` is the user's own maintenance.
-        if (
-          /^alternate: /m.test(countObjects) ||
-          !(yield* gitAtLeast(cwd, 37)) ||
-          (yield* fileSystem.exists(path.join(gitCommonDir, "gc.pid")))
-        ) {
-          return;
-        }
+        // and partial clones (2.53).
+        if (/^alternate: /m.test(countObjects) || !(yield* gitAtLeast(cwd, 37))) return;
         const packDirectory = path.join(gitCommonDir, "objects", "pack");
         const packs: Array<{ name: string; size: number }> = [];
         for (const name of yield* fileSystem.readDirectory(packDirectory)) {
@@ -2085,8 +2079,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (name.startsWith("multi-pack-index")) return;
           if (name.endsWith(".promisor") && !(yield* gitAtLeast(cwd, 53))) return;
           if (!name.endsWith(".pack")) continue;
-          const info = yield* fileSystem.stat(path.join(packDirectory, name));
-          packs.push({ name, size: Number(info.size) });
+          const info = yield* fileSystem.stat(path.join(packDirectory, name)).pipe(
+            Effect.catchIf(
+              ({ reason }) => reason._tag === "NotFound",
+              () => Effect.succeed(null),
+            ),
+          );
+          if (info !== null) packs.push({ name, size: Number(info.size) });
         }
         const kept: string[] = [];
         let rewritten = Number(/^size: (\d+)\r?$/m.exec(countObjects)?.[1] ?? 0) * 1024;
@@ -2095,7 +2094,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (rewritten > SMALL_PACK_MERGE_BUDGET_BYTES) kept.push(`--keep-pack=${name}`);
         }
         if (packs.length - kept.length > 1) {
-          // Packs keep their deltas without a window; skipping the search keeps it well in time.
           yield* executeGit(
             "GitVcsDriver.mergeSmallPacks",
             cwd,
@@ -2107,7 +2105,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "-n",
               "-q",
               "--geometric=2",
-              "--window=0",
+              "--no-pack-kept-objects",
               "--no-write-bitmap-index",
               ...kept,
             ],
