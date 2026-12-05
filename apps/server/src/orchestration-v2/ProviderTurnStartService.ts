@@ -1435,7 +1435,10 @@ export const layer: Layer.Layer<
       // A failed read fails the start: a turn that ran without the note would count as telling it.
       const stoppedRunIds = projection.runs
         .filter(
-          (source) => source.providerThreadId === run.providerThreadId && cohortWasStopped(source),
+          (source) =>
+            source.providerThreadId === run.providerThreadId &&
+            source.status !== "rolled_back" &&
+            cohortWasStopped(source),
         )
         .map((source) => source.id);
       const stoppedTasks =

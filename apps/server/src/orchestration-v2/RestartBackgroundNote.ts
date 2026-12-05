@@ -174,7 +174,12 @@ export function pendingStoppedDelegatedTasks(input: {
 }): ReadonlyArray<OrchestrationV2Subagent> {
   const stoppedRunIds = new Set(
     input.runs
-      .filter((run) => run.providerThreadId === input.providerThreadId && cohortWasStopped(run))
+      .filter(
+        (run) =>
+          run.providerThreadId === input.providerThreadId &&
+          run.status !== "rolled_back" &&
+          cohortWasStopped(run),
+      )
       .map((run) => run.id),
   );
   if (stoppedRunIds.size === 0) return [];
@@ -191,6 +196,7 @@ export function pendingStoppedDelegatedTasks(input: {
   for (const run of input.runs) {
     if (
       run.providerThreadId === input.providerThreadId &&
+      run.status !== "rolled_back" &&
       !input.compactionMessageIds.has(run.userMessageId) &&
       completedRunIds.has(run.id)
     ) {
