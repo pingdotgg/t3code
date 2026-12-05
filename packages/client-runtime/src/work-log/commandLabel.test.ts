@@ -299,6 +299,10 @@ describe("commandDisplayText with shell option terminators", () => {
     ["bash -cO extglob 'pytest'", "pytest", "pytest"],
     ["bash -oOc pipefail extglob -- 'printf ok'", "printf", "printf ok"],
     ["bash -co pipefail -c 'printf ok'", "printf", "printf ok"],
+    ["bash -oe pipefail -c 'git status'", "git", "git status"],
+    ["bash -oO pipefail globstar -c 'git status'", "git", "git status"],
+    ["bash -c -oe pipefail 'git status'", "git", "git status"],
+    ["fish -olog -c 'git status'", "git", "git status"],
     ["zsh -bc '-tool'", "-tool", "-tool"],
     ["zsh +bc 'git status'", "git", "git status"],
   ])("unwraps -c bundled with other shell options: %s", (input, program, script) => {
