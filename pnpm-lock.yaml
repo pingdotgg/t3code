@@ -6,6 +6,9 @@ importers:
   .:
     configDependencies: {}
     packageManagerDependencies:
+      '@pnpm/exe':
+        specifier: 12.14.0
+        version: 12.14.0
       pnpm:
         specifier: 12.14.0
         version: 12.14.0
@@ -89,6 +92,11 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@pnpm/exe@12.14.0':
+    resolution: {integrity: sha512-iZCbiKegYUapNVkZY4O8vjXt9EF/j34LbDvew6qUM5g/HrxMY38cFJaoE8+5ZWQfbt2YCsLfufI5TTh+GxUbWw==}
+    engines: {node: '>=18.*'}
+    hasBin: true
+
   pnpm@12.14.0:
     resolution: {integrity: sha512-wYum2HmT09Fky16JSPMrLAbuhUSH4GzY2GeBNC+z5btGNDZwNHEehoArqpw3vqkGzhkprQjXCITJfYAd8TOJpg==}
     engines: {node: '>=18.*'}
@@ -137,6 +145,23 @@ snapshots:
 
   '@pnpm/exe.win32-x64@12.14.0':
     optional: true
+
+  '@pnpm/exe@12.14.0':
+    optionalDependencies:
+      '@pnpm/exe.android-arm64': 12.14.0
+      '@pnpm/exe.android-x64': 12.14.0
+      '@pnpm/exe.darwin-arm64': 12.14.0
+      '@pnpm/exe.darwin-x64': 12.14.0
+      '@pnpm/exe.freebsd-x64': 12.14.0
+      '@pnpm/exe.linux-arm64': 12.14.0
+      '@pnpm/exe.linux-arm64-musl': 12.14.0
+      '@pnpm/exe.linux-ppc64': 12.14.0
+      '@pnpm/exe.linux-riscv64': 12.14.0
+      '@pnpm/exe.linux-s390x': 12.14.0
+      '@pnpm/exe.linux-x64': 12.14.0
+      '@pnpm/exe.linux-x64-musl': 12.14.0
+      '@pnpm/exe.win32-arm64': 12.14.0
+      '@pnpm/exe.win32-x64': 12.14.0
 
   pnpm@12.14.0:
     optionalDependencies:
@@ -306,7 +331,7 @@ overrides:
   expo-audio: 58.0.12
   expo-network: 58.0.5
   '@clerk/expo-native-components': 1.0.0
-  '@cursor/sdk': 1.5.4
+  '@cursor/sdk': 1.5.5
   expo-sharing: 58.0.23
   expo-widgets: 58.0.29
   '@ff-labs/fff-node': 0.11.0
@@ -392,7 +417,7 @@ pnpmfileChecksum: sha256-G0L7+qfid3Wo9BlLIlMyF/+fqBnAnqHKSe0HlWAtlg8=
 patchedDependencies:
   '@alchemy.run/test@2.0.0-beta.85': 29c0539ea71d9cc372f0b16558640599beb9bc609605feb2a493da268d72713e
   '@clerk/expo-native-components@1.0.0': 7a808b92da8460750b85818552e13be3fb73d111691c7db76965970351e124e4
-  '@cursor/sdk@1.5.4': 2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e
+  '@cursor/sdk@1.5.5': 555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9
   '@effect/platform-node-shared@4.2.0': 393050df0c8016bd28dd54bd330bd658ad48bc1a7b0fc25c007d772fc430f987
   '@effect/vitest@4.2.0': ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0
   '@exodus/bytes@1.15.1': ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8
@@ -1068,8 +1093,8 @@ importers:
         specifier: ^0.3.321
         version: 0.3.321(@anthropic-ai/sdk@0.93.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7)
       '@cursor/sdk':
-        specifier: 1.5.4
-        version: 1.5.4(patch_hash=2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e)(zod@4.6.7)
+        specifier: 1.5.5
+        version: 1.5.5(patch_hash=555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9)(zod@4.6.7)
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(bufferutil@4.1.0)(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)(utf-8-validate@6.0.6)
@@ -2034,8 +2059,8 @@ importers:
   packages/provider-cursor:
     dependencies:
       '@cursor/sdk':
-        specifier: 1.5.4
-        version: 1.5.4(patch_hash=2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e)(zod@4.6.7)
+        specifier: 1.5.5
+        version: 1.5.5(patch_hash=555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9)(zod@4.6.7)
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -4109,38 +4134,38 @@ packages:
     resolution: {integrity: sha512-bPlN9S9O1A0euCpEWE4qnvB5YDuyYVsUTrxSgmAM1Is0j4tICHoVyOVAXfWMP/kS9ZrjvyIXWV2PmomiAXXqOw==}
     engines: {node: '>=20.19.0'}
 
-  '@cursor/sdk-darwin-arm64@1.5.4':
-    resolution: {integrity: sha512-YVB33M6yCUOrxAkowX9oNVVicNfuzzkDzxzPX6zNONAtBvK4vKE4ov3nhWVMlWLN+X4Ktee19v9qXFvZ9Ik2WQ==}
+  '@cursor/sdk-darwin-arm64@1.5.5':
+    resolution: {integrity: sha512-orJJ1j6mvCMylOijWil0TeRarGacPHriBzlmw7wXqtYiCA6T/oAfnF2m1OLuwDVP8oDRgDcZj+NwlgstFmVXdw==}
     cpu: [arm64]
     os: [darwin]
     hasBin: true
 
-  '@cursor/sdk-darwin-x64@1.5.4':
-    resolution: {integrity: sha512-qInxFjJg7oGBxJ7cV34tF7sJp4LErCi3QHxKUTTVq+38RTageKjFb7HCmgMIHkSKhARwHy/ldc//b5VlcYygPg==}
+  '@cursor/sdk-darwin-x64@1.5.5':
+    resolution: {integrity: sha512-M6kOazyQmZI/mjbFC35GejyW/smtd1vmTBhViFUjjigYU4MdUd0wfdm41ELSLO9JoRh4WsWZ+TYUIwMFokgImg==}
     cpu: [x64]
     os: [darwin]
     hasBin: true
 
-  '@cursor/sdk-linux-arm64@1.5.4':
-    resolution: {integrity: sha512-G3qqp2R3TgCeHNBtyAHS4/0XhMtqg/szOI7H4zFu0nl4mTBUAF6CTV8HaQALdnnkb4R5R3oc/VXxAmn5UK/Z9Q==}
+  '@cursor/sdk-linux-arm64@1.5.5':
+    resolution: {integrity: sha512-3AK6jO1p2fYWr11zKs/gwHF/BlQ4tRt5lFFFCXJCUl5TtqjpE7PuDMx1WPYnvUYZKHZ74ELhMJr/yv+qWbUetw==}
     cpu: [arm64]
     os: [linux]
     hasBin: true
 
-  '@cursor/sdk-linux-x64@1.5.4':
-    resolution: {integrity: sha512-xn4yK4H++3u82RqTFgIPBa2mib3YGKRrmVLp5RgysEOOHlIDG6ajwhw8M49f16eB52Z8QJhZfi7PSQY68I4+yw==}
+  '@cursor/sdk-linux-x64@1.5.5':
+    resolution: {integrity: sha512-F4Lf/AjZUiM01RR3OieIgRVGdprXNYzO5ZpNImQYETaR38FeUFS+CLmntvpJDgGTCR3/a7YOIWeVcP1Ag1HECw==}
     cpu: [x64]
     os: [linux]
     hasBin: true
 
-  '@cursor/sdk-win32-x64@1.5.4':
-    resolution: {integrity: sha512-wFmFnEYXjAe2xiFHwUTFJw0CK2PQJl464S3BwSDr6HT2vn7skRNWqt4Ww30PBpcpFSQE9v6424HD0VbjqUG/LA==}
+  '@cursor/sdk-win32-x64@1.5.5':
+    resolution: {integrity: sha512-XyyDjB48Pq5Y78Albq7uNSL43uUI+7AYY141wsnYsVT67p1YZvJmJvErQq9MCEGQDtSMPCbIDVf1uqTzYo2TeQ==}
     cpu: [x64]
     os: [win32]
     hasBin: true
 
-  '@cursor/sdk@1.5.4':
-    resolution: {integrity: sha512-S4PQluh6jFxZdPVlb6IULDoNMn9j5EnF7AtxJioHcCopQh/Np4/iHtgqMTb2hdnH+XnEb0Djo69F43wmjCJhpQ==}
+  '@cursor/sdk@1.5.5':
+    resolution: {integrity: sha512-V2lMLr9RJYcOoes94o7w00b52fO8EZJVJDs4vb22nNjizQVt1Dgj93qMdYLUy2ING4Ls5UAtTUWkxREhssjvJA==}
     engines: {node: '>=22.13'}
     peerDependencies:
       zod: ^3.25.0 || ^4.0.0
@@ -16536,31 +16561,31 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.1': {}
 
-  '@cursor/sdk-darwin-arm64@1.5.4':
+  '@cursor/sdk-darwin-arm64@1.5.5':
     optional: true
 
-  '@cursor/sdk-darwin-x64@1.5.4':
+  '@cursor/sdk-darwin-x64@1.5.5':
     optional: true
 
-  '@cursor/sdk-linux-arm64@1.5.4':
+  '@cursor/sdk-linux-arm64@1.5.5':
     optional: true
 
-  '@cursor/sdk-linux-x64@1.5.4':
+  '@cursor/sdk-linux-x64@1.5.5':
     optional: true
 
-  '@cursor/sdk-win32-x64@1.5.4':
+  '@cursor/sdk-win32-x64@1.5.5':
     optional: true
 
-  '@cursor/sdk@1.5.4(patch_hash=2f38a1db81226ba2173155dfd3bc94d22a9f147b9f834305287edd16622a191e)(zod@4.6.7)':
+  '@cursor/sdk@1.5.5(patch_hash=555fbe36fdc91b00f3d97ea9b4815b4b72a60a627e5d338c001ebdf6d2b872f9)(zod@4.6.7)':
     dependencies:
       '@statsig/js-client': 3.31.0
       zod: 4.6.7
     optionalDependencies:
-      '@cursor/sdk-darwin-arm64': 1.5.4
-      '@cursor/sdk-darwin-x64': 1.5.4
-      '@cursor/sdk-linux-arm64': 1.5.4
-      '@cursor/sdk-linux-x64': 1.5.4
-      '@cursor/sdk-win32-x64': 1.5.4
+      '@cursor/sdk-darwin-arm64': 1.5.5
+      '@cursor/sdk-darwin-x64': 1.5.5
+      '@cursor/sdk-linux-arm64': 1.5.5
+      '@cursor/sdk-linux-x64': 1.5.5
+      '@cursor/sdk-win32-x64': 1.5.5
 
   '@date-fns/tz@1.5.0': {}
 
