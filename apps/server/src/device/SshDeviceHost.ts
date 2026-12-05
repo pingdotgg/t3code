@@ -393,6 +393,10 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
             ...identityArgs(config),
             "-o",
             "ExitOnForwardFailure=yes",
+            // A user's config could clear the -L forwards, which ssh would then never bind
+            // while still running the command that prints the marker.
+            "-o",
+            "ClearAllForwardings=no",
             // Multiplexed clients exit after handing forwards to the master; own this connection.
             "-o",
             "ControlMaster=no",
@@ -458,6 +462,12 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         cause: new Error(stderr || "SSH did not confirm its forwarded ports."),
       });
     }
+    const forwardLost = () =>
+      new DeviceHost.DeviceHostError({
+        hostId: config.id,
+        step: "waiting for SSH forward",
+        cause: new Error(stderr || "SSH exited and released its forwarded ports."),
+      });
     const hubOrigin = `http://127.0.0.1:${hubPort}`;
     const next = {
       nodePath: remote.nodePath,
@@ -507,7 +517,17 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
             step: "waiting for SSH forward",
             cause: new Error(stderr || "Forwarded endpoint did not answer."),
           }),
-      }).pipe(Effect.provideService(HttpClient.HttpClient, http));
+      }).pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
+        Effect.raceFirst(
+          child.exitCode.pipe(Effect.ignore, Effect.andThen(Effect.fail(forwardLost()))),
+        ),
+      );
+    }
+    // The marker vouches for the ports only while ssh holds them. Once it exits, whoever binds
+    // them next would receive the tokens that onReady and later requests send.
+    if (!(yield* child.isRunning.pipe(Effect.orElseSucceed(() => false)))) {
+      return yield* forwardLost();
     }
     if (next.agentDevice) yield* onReady({ ...next, agentDevice: next.agentDevice });
     ready = next.agentDevice

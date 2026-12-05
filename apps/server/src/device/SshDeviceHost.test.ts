@@ -181,9 +181,11 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     yield* host.stopAgent;
     expect(forwards).toBe(1);
     const multiplexingOff = ["ControlMaster=no", "ControlPath=none", "ControlPersist=no"];
+    // A user's ssh config must not be able to drop the forwards while ssh still prints its marker.
+    const forwardsKept = [...multiplexingOff, "ClearAllForwardings=no"];
     expect(tunnelArgs.length).toBeGreaterThan(0);
     for (const args of tunnelArgs) {
-      for (const option of multiplexingOff) {
+      for (const option of forwardsKept) {
         const index = args.indexOf(option);
         expect(index).toBeGreaterThan(0);
         expect(args[index - 1]).toBe("-o");
@@ -229,6 +231,10 @@ it.effect("sends nothing to a forwarded port until ssh reports it holds the port
           stderr: Stream.make(new TextEncoder().encode("Could not request local forwarding.\n")),
           all: Stream.empty,
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(forwarding ? 255 : 0)),
+          exitStatus: Effect.succeed({
+            _tag: "Exited",
+            code: ChildProcessSpawner.ExitCode(forwarding ? 255 : 0),
+          }),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           stdin: Sink.drain,
@@ -262,6 +268,68 @@ it.effect("sends nothing to a forwarded port until ssh reports it holds the port
     expect(result._tag).toBe("Failure");
     expect(yield* host.current).toBeNull();
     expect(requests).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("does not go ready on a forward whose ssh exited after confirming it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped();
+    // ssh held the ports long enough to print its marker, then exited and freed them.
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.sync(() => {
+        const forwarding = command._tag === "StandardCommand" && command.args.includes("-L");
+        const output = forwarding
+          ? FORWARDS_HELD
+          : JSON.stringify({
+              nodePath: "/node",
+              platforms: [{ platform: "ios", available: true }],
+              hubPort: 1234,
+              hubToken: "hub-token",
+              helpers: { serveSimAxSettings: null, serveSimCli: null },
+            });
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(123),
+          stdout: Stream.make(new TextEncoder().encode(output)),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(forwarding ? 255 : 0)),
+          exitStatus: Effect.succeed({
+            _tag: "Exited",
+            code: ChildProcessSpawner.ExitCode(forwarding ? 255 : 0),
+          }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        });
+      }),
+    );
+    const statuses: string[] = [];
+    const host = yield* SshDeviceHost.make(
+      { kind: "ssh", id: "test", label: "Test", target: "test.example" },
+      undefined,
+      (status) =>
+        Effect.sync(() => {
+          statuses.push(status);
+        }),
+    ).pipe(
+      Effect.provide(Layer.mergeAll(ServerConfig.layerTest(home, home), Net.layer)),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        // Whoever took the freed port answers the readiness probe.
+        HttpClient.make((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response("ok"))),
+        ),
+      ),
+    );
+    const result = yield* host.ensureReady(() => Effect.void).pipe(Effect.result);
+    expect(result._tag).toBe("Failure");
+    expect(statuses).not.toContain("ready");
+    expect(yield* host.current).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
