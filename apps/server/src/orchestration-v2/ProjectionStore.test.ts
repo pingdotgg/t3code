@@ -6563,6 +6563,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const discovery = yield* projectionStore
         .getPullRequestSnapshot({})
         .pipe(Effect.withTracer(trace.tracer));
+      const discoveryQuery = trace.statements.find((query) =>
+        query.includes("FROM orchestration_v2_projection_threads t"),
+      );
+      assert.isDefined(discoveryQuery);
+      const discoveryPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${discoveryQuery}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(discoveryPlan, "orchestration_v2_projection_threads_active_shell_idx");
+      assert.notInclude(discoveryPlan, "TEMP B-TREE");
+      // Repeated reads reuse decoded PullRequestThread objects while payload_json is unchanged.
+      const discoveryAgain = yield* projectionStore.getPullRequestSnapshot({});
+      assert.strictEqual(
+        discoveryAgain.threads.find((thread) => thread.id === readThreadId),
+        discovery.threads.find((thread) => thread.id === readThreadId),
+      );
       assert.deepEqual(
         discovery.threads
           .map((thread) => thread.id)
@@ -6597,11 +6614,25 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         WHERE thread_id = ${readThreadId}
       `;
       yield* settledPayload(DateTime.formatIso(now), null);
+      const unsettledTrace = traceSqlStatements();
       assert.isFalse(
-        (yield* projectionStore.getPullRequestSnapshot({ unsettledOnly: true })).threads.some(
+        (yield* projectionStore
+          .getPullRequestSnapshot({ unsettledOnly: true })
+          .pipe(Effect.withTracer(unsettledTrace.tracer))).threads.some(
           (thread) => thread.id === readThreadId,
         ),
       );
+      const unsettledQuery = unsettledTrace.statements.find((query) =>
+        query.includes("FROM orchestration_v2_projection_threads t"),
+      );
+      assert.isDefined(unsettledQuery);
+      const unsettledPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${unsettledQuery}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(unsettledPlan, "orchestration_v2_projection_threads_active_shell_idx");
+      assert.notInclude(unsettledPlan, "TEMP B-TREE");
       assert.strictEqual(
         (yield* projectionStore.getPullRequestSnapshot({ threadId: readThreadId })).threads.length,
         1,
@@ -8526,7 +8557,24 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (row) => row.id === threadId,
         ),
       );
-      assert.strictEqual(yield* store.getLimitRecoveryWakeAt(now), DateTime.toEpochMillis(reset));
+      const wakeTrace = traceSqlStatements();
+      assert.strictEqual(
+        yield* store.getLimitRecoveryWakeAt(now).pipe(Effect.withTracer(wakeTrace.tracer)),
+        DateTime.toEpochMillis(reset),
+      );
+      const wakeQuery = wakeTrace.statements.find((query) =>
+        query.includes("FROM orchestration_v2_projection_threads"),
+      );
+      assert.isDefined(wakeQuery);
+      const wakePlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${wakeQuery}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(
+        wakePlan,
+        "USING INDEX orchestration_v2_projection_threads_limit_recovery_idx",
+      );
       assert.isNull(yield* store.getLimitRecoveryWakeAt(reset));
       const due = (yield* store.getLimitRecoveryCandidates({
         ...recoveryOptions,

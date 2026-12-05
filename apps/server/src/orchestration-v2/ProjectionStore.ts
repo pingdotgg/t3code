@@ -5465,11 +5465,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             MIN(CASE WHEN julianday(snoozed_until) > julianday(${nowIso})
               THEN (julianday(snoozed_until) - 2440587.5) * 86400000 END) AS snooze_ms
           FROM (
-            SELECT json_extract(payload_json, '$.limitRecovery.resetAt') AS reset_at,
-              json_extract(payload_json, '$.snoozedUntil') AS snoozed_until
+            -- Spelled as in 132_LimitRecoveryAutoResumeIndex so the covering partial index serves it.
+            SELECT
+              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.resetAt') END AS reset_at,
+              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END AS snoozed_until
             FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL
-              AND json_extract(payload_json, '$.limitRecovery.autoResume') = 1
+              AND CASE WHEN json_valid(payload_json) THEN
+                json_extract(payload_json, '$.limitRecovery.autoResume') = 1
+                ELSE 0 END
           )
         `;
         const wakes = [rows[0]?.reset_ms, rows[0]?.snooze_ms].filter(
@@ -9535,6 +9539,63 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return { providerThreadsByThreadId, pendingTurnItemsByThreadId };
     });
 
+    // Migration 98 indexes these exact expressions, so reads take them from the index instead
+    // of parsing every active thread's payload. Changing one here needs a matching index change.
+    const indexedField = (
+      path: string,
+      read: "json_extract" | "json_type" = "json_extract",
+      alias = "t",
+    ) =>
+      sql.literal(
+        `CASE WHEN json_valid(${alias}.payload_json) THEN ${read}(${alias}.payload_json, '${path}') END`,
+      );
+
+    // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload
+    // digest matches. A full read (prune) drops threads that left the result.
+    const makeThreadDecodeCache = <A, E, R>(
+      decode: (payloadJson: string) => Effect.Effect<A, E, R>,
+    ) => {
+      const encoder = new TextEncoder();
+      const entries = new Map<string, { readonly digest: string; readonly value: A }>();
+      return (
+        rows: ReadonlyArray<{ readonly thread_id: string; readonly payload_json: string }>,
+        prune: boolean,
+      ) =>
+        Effect.gen(function* () {
+          let cacheHits = 0;
+          const values = yield* Effect.forEach(rows, (row) =>
+            Effect.gen(function* () {
+              const digest = yield* digests.digestHex(
+                Digest.sha256,
+                encoder.encode(row.payload_json),
+              );
+              const cached = entries.get(row.thread_id);
+              if (cached?.digest === digest) {
+                cacheHits++;
+                return cached.value;
+              }
+              const value = yield* decode(row.payload_json);
+              entries.set(row.thread_id, { digest, value });
+              return value;
+            }),
+          );
+          yield* Effect.annotateCurrentSpan({
+            "orchestration_v2.projection_row_count": rows.length,
+            "orchestration_v2.decode_cache_hit_count": cacheHits,
+            "orchestration_v2.decode_cache_miss_count": rows.length - cacheHits,
+          });
+          if (prune) {
+            const currentIds = new Set(rows.map((row) => row.thread_id));
+            for (const id of entries.keys()) {
+              if (!currentIds.has(id)) entries.delete(id);
+            }
+          }
+          return values;
+        });
+    };
+
+    const decodeSettlementThreads = makeThreadDecodeCache(decodeThreadPayload);
+
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
       sql
         .withTransaction(
@@ -9578,18 +9639,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               LIMIT 1
             )
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
-              AND json_extract(t.payload_json, '$.archivedAt') IS NULL
-              AND json_extract(t.payload_json, '$.settledOverride') IS NULL
-              AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
+              AND t.archived_at IS NULL
+              AND ${indexedField("$.settledOverride")} IS NULL
+              AND ${indexedField("$.pinnedAt")} IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
               AND (
-                json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
-                OR NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_threads parent
-                  WHERE parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
-                    AND parent.deleted_at IS NULL
-                    AND json_extract(parent.payload_json, '$.archivedAt') IS NULL
-                    AND json_extract(parent.payload_json, '$.settledOverride') IS NOT 'settled'
+                ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
+                OR ${indexedField("$.lineage.parentThreadId")} IS NULL
+                OR ${indexedField("$.lineage.parentThreadId")} NOT IN (
+                  SELECT parent.thread_id
+                  FROM orchestration_v2_projection_threads parent
+                  WHERE parent.deleted_at IS NULL
+                    AND parent.archived_at IS NULL
+                    AND ${indexedField("$.settledOverride", "json_extract", "parent")} IS NOT 'settled'
                 )
                 -- A pinned or long-lived parent may never settle, so a child also settles once
                 -- its own run has ended and its parent holds every result it produced. A
@@ -9652,6 +9714,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               )
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
+            const decoded = yield* decodeSettlementThreads(rows, threadId === undefined);
             if (rows.length === 0) return [];
             const threadIds = rows.map((row) => ThreadId.make(row.thread_id));
             const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
@@ -9659,9 +9722,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
                 pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds),
               });
-            return yield* Effect.forEach(rows, (row) =>
+            return yield* Effect.forEach(rows, (row, index) =>
               Effect.gen(function* () {
-                const thread = yield* decodeThreadPayload(row.payload_json);
+                const thread = decoded[index]!;
                 const status = shellStatusFromStoredRunStatus(row.latest_run_status);
                 const latestRunId =
                   row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
@@ -10164,21 +10227,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map(decodeShellSnapshot),
       );
 
+    const decodePullRequestSnapshotThreads = makeThreadDecodeCache((payloadJson) =>
+      decodePullRequestThread(payloadJson).pipe(
+        Effect.map((thread) => ({ ...thread, pullRequests: threadPullRequestsOf(thread) })),
+      ),
+    );
     const getPullRequestSnapshot: ProjectionStoreV2Shape["getPullRequestSnapshot"] = Effect.fn(
       "ProjectionStore.getPullRequestSnapshot",
     )(function* ({ threadId, unsettledOnly = false }) {
       const { rows, sequenceRows } = yield* sql.withTransaction(
         Effect.gen(function* () {
-          const rows = yield* sql<PayloadRow>`
-          SELECT t.payload_json FROM orchestration_v2_projection_threads t
+          const rows = yield* sql<PayloadRow & { readonly thread_id: string }>`
+          SELECT t.thread_id, t.payload_json FROM orchestration_v2_projection_threads t
           WHERE t.deleted_at IS NULL${
             threadId === undefined
               ? sql` AND t.archived_at IS NULL`
               : sql` AND t.thread_id = ${threadId}`
           }${
             unsettledOnly
-              ? sql` AND json_extract(t.payload_json, '$.settledAt') IS NULL
-                AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'`
+              ? sql` AND ${indexedField("$.settledAt")} IS NULL
+                AND ${indexedField("$.settledOverride")} IS NOT 'settled'`
               : sql``
           }
           ORDER BY t.updated_at ASC, t.thread_id ASC
@@ -10191,11 +10259,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }),
       );
       // Decode after releasing the reader, keeping rows and sequence from the same transaction.
-      const threads = yield* Effect.forEach(rows, (row) =>
-        decodePullRequestThread(row.payload_json).pipe(
-          Effect.map((thread) => ({ ...thread, pullRequests: threadPullRequestsOf(thread) })),
-        ),
-      );
+      const threads = yield* decodePullRequestSnapshotThreads(rows, threadId === undefined);
       return { snapshotSequence: sequenceRows[0]?.snapshot_sequence ?? 0, threads };
     }, Effect.mapError(shellSnapshotReadError));
 
@@ -10304,12 +10368,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows[0]?.count ?? 0;
     }, Effect.mapError(shellSnapshotReadError));
 
-    // Migration 98 indexes these exact expressions, so the read takes them from the index instead
-    // of parsing every active thread's payload. Changing one here needs a matching index change.
-    const indexedField = (path: string, read: "json_extract" | "json_type" = "json_extract") =>
-      sql.literal(
-        `CASE WHEN json_valid(t.payload_json) THEN ${read}(t.payload_json, '${path}') END`,
-      );
     // The planner otherwise scans the whole (thread_id, type, status) index for this list.
     const PENDING_ITEMS_INDEX = sql.literal(
       "INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx",

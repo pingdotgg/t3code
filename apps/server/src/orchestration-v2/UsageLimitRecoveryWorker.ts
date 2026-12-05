@@ -79,14 +79,28 @@ export function limitRecoveryCommand(
   };
 }
 
-// Events that can make a thread a candidate or change its command; streaming items cannot.
-const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
-  event.type.startsWith("thread.") ||
-  event.type === "run.created" ||
-  event.type === "run.updated" ||
-  event.type === "runtime-request.updated" ||
-  event.type.startsWith("provider-session.") ||
-  (event.type === "turn-item.updated" && event.payload.type === "error");
+// Events that can make a thread a candidate or change its command; streaming items cannot,
+// and neither can the frequent pull request, issue and visit bookkeeping on a thread.
+const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) => {
+  switch (event.type) {
+    case "thread.pull-request-synced":
+    case "thread.pull-request-link-updated":
+    case "thread.issue-synced":
+    case "thread.visited":
+    case "thread.visit-recorded":
+      return false;
+    case "turn-item.updated":
+      return event.payload.type === "error";
+    default:
+      return (
+        event.type.startsWith("thread.") ||
+        event.type === "run.created" ||
+        event.type === "run.updated" ||
+        event.type === "runtime-request.updated" ||
+        event.type.startsWith("provider-session.")
+      );
+  }
+};
 
 const makeSweep = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;

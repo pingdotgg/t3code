@@ -1007,18 +1007,20 @@ const make = Effect.gen(function* () {
             ? [{ ...normalizeThreadPullRequestKey(link), state }]
             : [];
         });
-        yield* Effect.forEach(matching, ({ host, repository, number }) =>
-          Effect.gen(function* () {
-            yield* engine.dispatch({
-              type: "thread.pull-request.unlink",
+        if (matching.length > 0) {
+          yield* engine
+            .dispatch({
+              type: "thread.pull-request.unlink-many",
               commandId: yield* commandId("mcp-pr-unlink", thread.id),
               threadId: thread.id,
-              host,
-              repository,
-              number,
-            });
-          }).pipe(Effect.catchCause(dispatchFailure(PullRequestUnlinkFailedError))),
-        );
+              pullRequests: matching.map(({ host, repository, number }) => ({
+                host,
+                repository,
+                number,
+              })),
+            })
+            .pipe(Effect.catchCause(dispatchFailure(PullRequestUnlinkFailedError)));
+        }
         // Numbers grouped by repository and state keep a large batch's result small.
         const groups = Map.groupBy(matching, (pr) => `${pr.host}/${pr.repository}/${pr.state}`);
         return {

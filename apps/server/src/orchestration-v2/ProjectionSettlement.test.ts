@@ -436,7 +436,37 @@ it.effect("sql: a subagent thread becomes a candidate once its parent is done", 
     });
     const ids = () =>
       store.getSettlementCandidates().pipe(Effect.map((rows) => rows.map((row) => row.id)));
-    assert.deepEqual(yield* ids(), [parent]);
+    const statements: Array<string> = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          end(endTime, exit);
+          const query = span.attributes.get("db.query.text");
+          if (typeof query === "string") statements.push(query);
+        };
+        return span;
+      },
+    });
+    assert.deepEqual(yield* ids().pipe(Effect.withTracer(tracer)), [parent]);
+    const settlementQuery = statements.find((statement) =>
+      statement.includes("FROM orchestration_v2_projection_threads t"),
+    );
+    assert.isDefined(settlementQuery);
+    const sql = yield* SqlClient.SqlClient;
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${settlementQuery}`,
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(plan, "SCAN t USING INDEX orchestration_v2_projection_threads_active_shell_idx");
+    assert.include(plan, "LIST SUBQUERY");
+    assert.include(
+      plan,
+      "SCAN parent USING INDEX orchestration_v2_projection_threads_active_shell_idx",
+    );
+    assert.notInclude(plan, "TEMP B-TREE");
 
     const parentThread = yield* store.getThread(parent);
     for (const [type, overrides] of [

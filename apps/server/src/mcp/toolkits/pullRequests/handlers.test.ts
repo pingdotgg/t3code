@@ -433,8 +433,13 @@ describe("pull request toolkit handlers", () => {
         remaining: 2,
       });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
-        { type: "thread.pull-request.unlink", number: 1 },
-        { type: "thread.pull-request.unlink", number: 3 },
+        {
+          type: "thread.pull-request.unlink-many",
+          pullRequests: [
+            { host: "github.com", repository: "t3tools/t3code", number: 1 },
+            { host: "github.com", repository: "t3tools/t3code", number: 3 },
+          ],
+        },
       ]);
     }),
   );
