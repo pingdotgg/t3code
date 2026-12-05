@@ -144,7 +144,10 @@ export function useAttachmentDocument(input: {
     ? (Option.getOrNull(AsyncResult.error(text))?.message ??
       resolve(msg("Could not read this file.")))
     : null;
-  const table = content && delimiter ? parseDelimitedPreview(content.text, delimiter) : null;
+  const table =
+    content && delimiter
+      ? parseDelimitedPreview(content.text, delimiter, { inputComplete: !content.truncated })
+      : null;
   const presentation = attachmentDocumentPresentation({
     kind,
     hasTable: table !== null,

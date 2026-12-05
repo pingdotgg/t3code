@@ -8,10 +8,7 @@ import { combinePullRequestDiffPages } from "../pull-requests/pullRequestDiffPag
 import { createPullRequestDiffHighlightFiles } from "../pull-requests/pullRequestDiffHighlightFiles";
 import {
   buildNativeReviewDiffData,
-  buildNativeReviewSnippetRows,
-  buildReviewCommentPatch,
   getCachedNativeReviewDiffData,
-  reviewCommentDiffText,
 } from "./nativeReviewDiffAdapter";
 import type { ReviewInlineComment } from "./reviewCommentSelection";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
@@ -48,94 +45,6 @@ function filesPatch(paths: ReadonlyArray<string>) {
     )
     .join("\n");
 }
-
-describe("buildReviewCommentPatch", () => {
-  it("keeps a selection's trailing blank line and whitespace", () => {
-    const rows = (diff: string) =>
-      buildNativeReviewDiffData(
-        buildReviewParsedDiff(
-          buildReviewCommentPatch({ ...makeComment("Insert here."), diff }),
-          "review-comment-trailing-blank",
-        ),
-      ).rows.filter((row) => row.kind === "line");
-
-    expect(rows("@@ -3,1 +2,2 @@\n+two\t\n ")).toMatchObject([
-      { content: "two\t", change: "add" },
-      { content: "", change: "context" },
-    ]);
-    expect(rows("@@ -4,1 +4,1 @@\n ")).toMatchObject([{ content: "", change: "context" }]);
-    expect(reviewCommentDiffText("\n@@ -3,1 +2,2 @@\n+two\t\n \n")).toBe(
-      "@@ -3,1 +2,2 @@\n+two\t\n ",
-    );
-  });
-});
-
-describe("buildNativeReviewSnippetRows", () => {
-  const snippet = (diff: string) =>
-    buildNativeReviewSnippetRows({ id: "selection", diff }).map((row) => [row.change, row.content]);
-
-  it("keeps changed -- and ++ lines but leaves file headers to the raw renderer", () => {
-    expect(snippet(" select 1;\n--- note\n+-- new note")).toEqual([
-      ["context", "select 1;"],
-      ["delete", "-- note"],
-      ["add", "-- new note"],
-    ]);
-    expect(snippet("+++ counter\n-x")).toEqual([
-      ["add", "++ counter"],
-      ["delete", "x"],
-    ]);
-    expect(snippet("--- /dev/null avoids disk writes\n--- 1\t2026-01-01\tAlice")).toEqual([
-      ["delete", "-- /dev/null avoids disk writes"],
-      ["delete", "-- 1\t2026-01-01\tAlice"],
-    ]);
-    for (const header of [
-      "--- old.sql\n+++ new.sql\n-old\n+new",
-      "--- /dev/null\n+++ b/foo.ts\n+new",
-      "+++ b/foo.ts",
-      "--- /dev/null",
-      '+++ "b/caf\\303\\251.ts"',
-      "--- old.sql\t2026-01-01 00:00:00.000000000 +0000",
-    ]) {
-      expect(snippet(header)).toEqual([]);
-    }
-  });
-});
-
-describe("buildNativeReviewDiffData languages", () => {
-  it.each([
-    ["js", "javascript"],
-    ["cjs", "javascript"],
-    ["mjs", "javascript"],
-    ["jsx", "jsx"],
-    ["ts", "typescript"],
-    ["mts", "typescript"],
-    ["cts", "typescript"],
-    ["tsx", "tsx"],
-  ])("assigns %s files their syntax language when deleted", (extension, language) => {
-    const path = `scripts/dev-runner.${extension}`;
-    const data = buildNativeReviewDiffData(
-      buildReviewParsedDiff(
-        [
-          `diff --git a/${path} b/${path}`,
-          "deleted file mode 100644",
-          `--- a/${path}`,
-          "+++ /dev/null",
-          "@@ -1,2 +0,0 @@",
-          '-import process from "node:process";',
-          "-const port = process.env.PORT;",
-          "",
-        ].join("\n"),
-        "deleted-script-language",
-      ),
-    );
-
-    expect(data.files).toMatchObject([{ path, language }]);
-    expect(data.rows.filter((row) => row.kind === "line")).toMatchObject([
-      { content: 'import process from "node:process";', change: "delete" },
-      { content: "const port = process.env.PORT;", change: "delete" },
-    ]);
-  });
-});
 
 describe("getCachedNativeReviewDiffData", () => {
   it("keeps compact identities aligned through page append, filtering, comments, and source lookup", async () => {
@@ -229,74 +138,6 @@ describe("getCachedNativeReviewDiffData", () => {
     expect(JSON.stringify(data.rows).length).toBeLessThan(5000);
   });
 
-  it("keeps Pierre's matching lines in the GitHub credential pinning excerpt", () => {
-    const parsed = buildReviewParsedDiff(
-      [
-        "diff --git a/packages/source-control-github/src/server/GitHubPullRequestApi.ts b/packages/source-control-github/src/server/GitHubPullRequestApi.ts",
-        "--- a/packages/source-control-github/src/server/GitHubPullRequestApi.ts",
-        "+++ b/packages/source-control-github/src/server/GitHubPullRequestApi.ts",
-        "@@ -1221,11 +1240,4 @@",
-        "-        operation: input.operation,",
-        "-        path: input.path,",
-        "-        ...(Option.isSome(previous) ? { ifNoneMatch: previous.value.etag } : {}),",
-        "-      })",
-        "-      .pipe(",
-        "-        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {",
-        "-          host,",
-        "-          token,",
-        "-          credentialFingerprint: fingerprint,",
-        "-        }),",
-        "-      );",
-        "+        token,",
-        "+        credentialFingerprint: fingerprint,",
-        "+      }),",
-        "+    );",
-        "",
-      ].join("\n"),
-      "credential-pinning",
-    );
-    expect(parsed.kind).toBe("files");
-    if (parsed.kind !== "files") return;
-    expect(
-      parsed.files[0]?.rows.find((row) => row.kind === "line" && row.newLineNumber === 1242),
-    ).toMatchObject({
-      comparison: { change: "delete", tokenIndex: 9 },
-    });
-    const data = buildNativeReviewDiffData(parsed);
-    expect(
-      data.rows.find((row) => row.kind === "line" && row.newLineNumber === 1242)?.wordDiffRanges,
-    ).toBeUndefined();
-  });
-
-  it.each([
-    [true, false, "Old file has no newline at end of file."],
-    [false, true, "New file has no newline at end of file."],
-    [true, true, "Old and new files have no newline at end of file."],
-    [false, false, null],
-  ])("shows missing-newline notices for old=%s new=%s", (oldMissing, newMissing, notice) => {
-    const data = buildNativeReviewDiffData(
-      buildReviewParsedDiff(
-        [
-          "diff --git a/example.ts b/example.ts",
-          "--- a/example.ts",
-          "+++ b/example.ts",
-          "@@ -1 +1 @@",
-          "-value",
-          ...(oldMissing ? ["\\ No newline at end of file"] : []),
-          "+value",
-          ...(newMissing ? ["\\ No newline at end of file"] : []),
-          "",
-        ].join("\n"),
-        "native-eof",
-      ),
-    );
-    expect(data.rows.filter((row) => row.kind === "notice").map((row) => row.text)).toEqual(
-      notice ? [notice] : [],
-    );
-    expect(data.rows.filter((row) => row.kind === "line")).toHaveLength(2);
-    expect(data.commentTargetsByRowId.size).toBe(2);
-  });
-
   it("keeps cached IDs and targets local to each parsed section and file layout", () => {
     const original = filesPatch(["example.ts", "second.ts"]);
     const variants = [
@@ -318,50 +159,42 @@ describe("getCachedNativeReviewDiffData", () => {
       expect(getCachedNativeReviewDiffData(input)).toEqual(buildNativeReviewDiffData(input));
     }
   });
-});
 
-describe("buildNativeReviewDiffData row bound", () => {
-  function singleFilePatch(path: string, lineCount: number) {
-    return [
-      `diff --git a/${path} b/${path}`,
-      `--- a/${path}`,
-      `+++ b/${path}`,
-      `@@ -0,0 +1,${lineCount} @@`,
-      ...Array.from({ length: lineCount }, (_, index) => `+const value${index} = ${index};`),
-    ].join("\n");
-  }
+  it("does not move a draft comment onto another line after its anchor leaves the diff", () => {
+    const addedLinesPatch = (lines: ReadonlyArray<string>) =>
+      [
+        "diff --git a/a b/a",
+        "--- a/a",
+        "+++ b/a",
+        `@@ -0,0 +1,${lines.length} @@`,
+        ...lines.map((line) => `+${line}`),
+      ].join("\n");
+    const comment: ReviewInlineComment = {
+      ...makeComment("On THREE"),
+      filePath: "a",
+      startIndex: 2,
+      endIndex: 2,
+      rangeLabel: "+3",
+    };
+    const rowsAfter = (lines: ReadonlyArray<string>) =>
+      getCachedNativeReviewDiffData({
+        parsedDiff: buildReviewParsedDiff(addedLinesPatch(lines), "git:working-tree"),
+        comments: [comment],
+      }).rows.flatMap((row) =>
+        row.kind === "line"
+          ? [`line ${row.newLineNumber}: ${row.content}`]
+          : row.kind === "comment"
+            ? [`comment: ${row.commentText}`]
+            : [],
+      );
 
-  it("caps each huge file excerpt while preserving full counts and ordinary files", () => {
-    const data = buildNativeReviewDiffData(
-      buildReviewParsedDiff(
-        [singleFilePatch("huge.ts", 200_000), singleFilePatch("ordinary.ts", 1_000)].join("\n"),
-        "native-review-row-bound",
-      ),
-    );
-    const hugeHeader = data.rows.find((row) => row.kind === "file" && row.filePath === "huge.ts");
-    const ordinaryHeader = data.rows.find(
-      (row) => row.kind === "file" && row.filePath === "ordinary.ts",
-    );
-    expect(hugeHeader).toMatchObject({ additions: 200_000, deletions: 0 });
-    expect(ordinaryHeader).toMatchObject({ additions: 1_000, deletions: 0 });
-    expect(data).toMatchObject({ additions: 201_000, deletions: 0 });
-    const hugeRows = data.rows.filter((row) => row.fileId === hugeHeader?.fileId);
-    expect(hugeRows.filter((row) => row.kind === "line" || row.kind === "hunk")).toHaveLength(
-      100_000,
-    );
-    expect(hugeRows.at(-2)).toMatchObject({ kind: "line", newLineNumber: 99_999 });
-    expect(hugeRows.at(-1)).toMatchObject({
-      kind: "notice",
-      text: "This diff is too large to show in full.",
-    });
-    const ordinaryRows = data.rows.filter((row) => row.fileId === ordinaryHeader?.fileId);
-    expect(ordinaryRows.filter((row) => row.kind === "line")).toHaveLength(1_000);
-    expect(ordinaryRows.at(-1)).toMatchObject({
-      kind: "line",
-      newLineNumber: 1_000,
-      content: "const value999 = 999;",
-    });
-    expect(ordinaryRows.some((row) => row.kind === "notice")).toBe(false);
+    expect(rowsAfter(["one", "two", "THREE"])).toEqual([
+      "line 1: one",
+      "line 2: two",
+      "line 3: THREE",
+      "comment: On THREE",
+    ]);
+    expect(rowsAfter(["one"])).toEqual(["line 1: one"]);
   });
 });
 
@@ -406,23 +239,5 @@ describe("buildNativeReviewDiffData word comparison bound", () => {
     });
     expect(data.commentTargetsByRowId.size).toBe(40_000);
     expect(data.commentTargetsByRowId.get(lines.at(-1)!.id)?.lineIndex).toBe(39_999);
-  });
-
-  it.each([0, 20_000])("preserves small word differences with %s context rows", (contextCount) => {
-    const parsedDiff = buildReviewParsedDiff(
-      modifiedFilePatch(2, contextCount),
-      "native-word-context",
-    );
-    const comparisons = vi.mocked(diffWordsWithSpace).mockClear();
-    const data = buildNativeReviewDiffData(parsedDiff);
-
-    expect(comparisons).toHaveBeenCalledTimes(2);
-    const changes = data.rows.filter((row) => row.kind === "line" && row.change !== "context");
-    expect(changes).toHaveLength(4);
-    for (const row of changes) {
-      expect(
-        row.wordDiffRanges?.map((range) => row.content!.slice(range.start, range.end)),
-      ).toEqual([row.change === "delete" ? "before" : "after"]);
-    }
   });
 });

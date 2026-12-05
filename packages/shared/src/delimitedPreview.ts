@@ -13,37 +13,45 @@ export function filePreviewDelimiter(file: { name: string; mimeType?: string }):
 export function parseDelimitedPreview(
   text: string,
   delimiter: "," | ";" | "\t",
-  limits: {
-    maxRows: number;
-    maxColumns: number;
-    maxCellLength: number;
+  {
+    maxRows = 100,
+    maxColumns = 30,
+    maxCellLength = 2000,
+    detectCsv = true,
+    stripBom = true,
+    inputComplete = true,
+  }: {
+    maxRows?: number;
+    maxColumns?: number;
+    maxCellLength?: number;
     detectCsv?: boolean;
     stripBom?: boolean;
-  } = {
-    maxRows: 100,
-    maxColumns: 30,
-    maxCellLength: 2000,
-  },
+    inputComplete?: boolean;
+  } = {},
 ) {
-  if (delimiter === "," && limits.detectCsv !== false) {
-    delimiter = csvPreviewDelimiter(text, limits.stripBom !== false);
+  if (delimiter === "," && detectCsv) {
+    const detector = createCsvPreviewDetector({ stripBom });
+    delimiter = detector.push(text) ?? detector.finish(inputComplete);
   }
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
   let quoted = false;
   let truncated = false;
-  let rowStart = limits.stripBom !== false && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  let rowStart = stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  // At the start of a file, skip blank lines so the first nonempty record is the header.
+  // Worker pages pass stripBom: false and can start on an interior blank record.
+  while (stripBom && (text[rowStart] === "\r" || text[rowStart] === "\n")) rowStart++;
   const endCell = () => {
-    if (cell.length > limits.maxCellLength) {
-      let end = limits.maxCellLength;
+    if (cell.length > maxCellLength) {
+      let end = maxCellLength;
       const before = cell.charCodeAt(end - 1);
       const after = cell.charCodeAt(end);
       if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
       cell = cell.slice(0, end);
       truncated = true;
     }
-    if (row.length < limits.maxColumns) row.push(cell);
+    if (row.length < maxColumns) row.push(cell);
     else truncated = true;
     cell = "";
   };
@@ -51,7 +59,7 @@ export function parseDelimitedPreview(
     const char = text[index];
     if (char === '"') {
       if (quoted && text[index + 1] === '"') {
-        if (cell.length <= limits.maxCellLength) cell += '"';
+        if (cell.length <= maxCellLength) cell += '"';
         else truncated = true;
         index++;
         continue;
@@ -68,10 +76,10 @@ export function parseDelimitedPreview(
         row = [];
         if (char === "\r" && text[index + 1] === "\n") index++;
         rowStart = index + 1;
-        if (rows.length === limits.maxRows)
+        if (rows.length === maxRows)
           return { rows, truncated: truncated || index < text.length - 1 };
       }
-    } else if (cell.length <= limits.maxCellLength) cell += char;
+    } else if (cell.length <= maxCellLength) cell += char;
     else truncated = true;
   }
   if (rowStart < text.length) {
@@ -81,35 +89,95 @@ export function parseDelimitedPreview(
   return { rows, truncated: truncated || quoted };
 }
 
-export function csvPreviewDelimiter(text: string, stripBom = true) {
-  // Semicolons win only when they are consistent across the first two records and commas are not.
-  const commas = [0, 0];
-  const semicolons = [0, 0];
-  let record = 0;
-  let second = false;
-  let quoted = false;
+// Push text until a delimiter is returned, or finish at the end of the sample. Records are
+// compared with the header until one tells the two delimiters apart; a lasting tie keeps commas.
+export function createCsvPreviewDetector({ stripBom = true } = {}) {
+  let headerCommas = 0;
+  let headerSemicolons = 0;
+  let commas = 0;
+  let semicolons = 0;
+  let inHeader = true;
+  let dataRecords = 0;
+  let hasContent = false;
+  let quote: "plain" | "quoted" | "closed" = "plain";
+  let quotedRecordStart = false;
   let fieldStart = true;
-  const start = stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
-  for (let index = start; index < text.length; index++) {
-    const char = text[index];
-    if (quoted) {
-      if (char !== '"') continue;
-      if (text[index + 1] === '"') index++;
-      else quoted = false;
-    } else if (char === '"' && fieldStart) quoted = true;
-    else if (char === "\n" || char === "\r") {
-      if (record === 1) break;
-      if (char === "\r" && text[index + 1] === "\n") index++;
-      record = 1;
-      fieldStart = true;
-      continue;
-    } else if (char === ",") commas[record]!++;
-    else if (char === ";") semicolons[record]!++;
-    second ||= record === 1;
-    fieldStart = char === "," || char === ";";
+  let afterCr = false;
+  let first = true;
+
+  function endRecord(): "," | ";" | undefined {
+    const content = hasContent;
+    const recordCommas = commas;
+    const recordSemicolons = semicolons;
+    hasContent = false;
+    commas = 0;
+    semicolons = 0;
+    if (!content) return;
+    if (inHeader) {
+      inHeader = false;
+      headerCommas = recordCommas;
+      headerSemicolons = recordSemicolons;
+      return headerSemicolons === 0 ? "," : undefined;
+    }
+    dataRecords++;
+    if (recordSemicolons !== headerSemicolons) return ",";
+    if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
-  if (semicolons[0]! <= commas[0]!) return ",";
-  if (!second) return ";";
-  const consistentCommas = commas[0]! > 0 && commas[1] === commas[0];
-  return semicolons[1] === semicolons[0] && !consistentCommas ? ";" : ",";
+
+  return {
+    push(text: string): "," | ";" | undefined {
+      if (text.length === 0) return;
+      const start = first && stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+      first = false;
+      for (let index = start; index < text.length; index++) {
+        const char = text[index];
+        if (afterCr) {
+          afterCr = false;
+          if (char === "\n") continue;
+        }
+        if (quote === "quoted") {
+          hasContent = true;
+          if (char === '"') quote = "closed";
+          continue;
+        }
+        if (quote === "closed") {
+          if (char === '"') {
+            quote = "quoted";
+            continue;
+          }
+          quote = "plain";
+          // A record's first field is quoted under either delimiter, so what follows its close decides.
+          if (quotedRecordStart) {
+            quotedRecordStart = false;
+            if (char === "," || char === ";") return char;
+          }
+        }
+        if (char === "\n" || char === "\r") {
+          const delimiter = endRecord();
+          if (delimiter !== undefined) return delimiter;
+          afterCr = char === "\r";
+          fieldStart = true;
+          continue;
+        }
+        const recordStart = !hasContent;
+        hasContent = true;
+        if (char === '"' && fieldStart) {
+          quote = "quoted";
+          quotedRecordStart = recordStart;
+        } else if (char === ",") commas++;
+        else if (char === ";") semicolons++;
+        fieldStart = char === "," || char === ";";
+      }
+    },
+    finish(inputComplete: boolean): "," | ";" {
+      if (inputComplete && (inHeader || hasContent) && quote !== "quoted") {
+        const delimiter = endRecord();
+        if (delimiter !== undefined) return delimiter;
+      }
+      if (dataRecords > 0 || inHeader) return ",";
+      if (inputComplete) return headerSemicolons > headerCommas ? ";" : ",";
+      // Trust a comma-free header unless the partial record already rules it out.
+      return headerCommas === 0 && semicolons <= headerSemicolons ? ";" : ",";
+    },
+  };
 }
