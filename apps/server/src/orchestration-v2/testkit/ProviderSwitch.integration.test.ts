@@ -47,7 +47,6 @@ import {
   resolveAttachmentPath,
   toSafeThreadAttachmentSegment,
 } from "../../attachmentStore.ts";
-import * as ServerConfig from "../../config.ts";
 import { CommandPolicyCapabilityUnsupportedError } from "../CommandPolicy.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
@@ -107,6 +106,9 @@ function unimplemented(driver: ProviderDriverKind, detail: string) {
 it.live("delivers the selected skill's attachments to the child provider", () =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("delegated-skill-attachments");
+    const config = yield* ProviderReplayHarness.makeReplayServerConfig(
+      "delegated-skill-attachments",
+    ).pipe(Effect.provide(NodeServices.layer));
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
     const slug = "review-attachment";
     const layer = ProviderReplayHarness.layerWithRegistry(
@@ -138,6 +140,7 @@ it.live("delivers the selected skill's attachments to the child provider", () =>
       ]),
       {
         runEffectWorker: false,
+        serverConfig: config,
         providerSnapshots: [
           {
             driver: CLAUDE_DRIVER,
@@ -165,7 +168,7 @@ it.live("delivers the selected skill's attachments to the child provider", () =>
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const { attachmentsDir } = config;
       const fs = yield* FileSystem.FileSystem;
       const bytes = "PDF fixture";
       const attachment = {

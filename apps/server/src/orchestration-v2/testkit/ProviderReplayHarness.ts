@@ -306,6 +306,7 @@ export function layerWithRegistry<Error>(
       ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]
     >;
     readonly providerSnapshots?: ReadonlyArray<ServerProvider>;
+    readonly serverConfig?: ServerConfig.ServerConfig["Service"];
   } = {},
 ): Layer.Layer<
   | Orchestrator.OrchestratorV2
@@ -314,14 +315,16 @@ export function layerWithRegistry<Error>(
   | EventSink.EventSinkV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | CommandOutputRecorder.CommandOutputRecorder
-  | ThreadCommandExecutor.ThreadCommandExecutor
-  | ServerConfig.ServerConfig,
+  | ThreadCommandExecutor.ThreadCommandExecutor,
   Error | MigrationError | PlatformError.PlatformError | SqlError
 > {
-  const layerServerConfig = Layer.effect(
-    ServerConfig.ServerConfig,
-    makeReplayServerConfig(scenario.name).pipe(Effect.orDie),
-  ).pipe(Layer.provide(NodeServices.layer));
+  const layerServerConfig =
+    options.serverConfig === undefined
+      ? Layer.effect(
+          ServerConfig.ServerConfig,
+          makeReplayServerConfig(scenario.name).pipe(Effect.orDie),
+        ).pipe(Layer.provide(NodeServices.layer))
+      : Layer.succeed(ServerConfig.ServerConfig, options.serverConfig);
   const layerRuntimeBase =
     scenario.runtimePolicyOverride === undefined
       ? RuntimePolicy.layer
@@ -604,7 +607,6 @@ export function layerWithRegistry<Error>(
     Layer.provide(Layer.merge(layerStores, layerEffectExecutorProvided)),
   );
   const layerReplayRuntime = Layer.mergeAll(
-    layerServerConfig,
     layerEffectOutboxProvided,
     layerOrchestratorProvided,
     layerProviderSessionManagerProvided,
