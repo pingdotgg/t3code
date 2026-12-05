@@ -4,19 +4,16 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { transform } from "oxc-transform-react";
 import { describe, expect, it } from "vite-plus/test";
+import { webCompilerSourceFiles } from "./reactCompilerCoverage.core";
 
 const repoRoot = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
   "../../..",
 );
 
-const webSourceFiles = NodeFS.readdirSync(NodePath.join(repoRoot, "apps/web/src"), {
-  recursive: true,
-})
-  .map(String)
-  .filter((file) => /\.tsx?$/.test(file) && !/\.(test|browser)\.tsx?$/.test(file))
-  .filter((file) => !file.endsWith(".gen.ts"))
-  .map((file) => `apps/web/src/${file}`);
+const webSourceFiles = webCompilerSourceFiles(
+  NodeFS.readdirSync(NodePath.join(repoRoot, "apps/web/src"), { recursive: true }).map(String),
+);
 
 // ChatView is ~9k lines. Compiling it takes ~9s on a fast machine and can pass the
 // 15s project limit on loaded CI runners, so slow files get a 60s limit below.
