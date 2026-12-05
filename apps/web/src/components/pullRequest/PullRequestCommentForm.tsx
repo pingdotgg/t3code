@@ -13,7 +13,7 @@ import { toastManager } from "../ui/toast";
 import { useWorkItemCommentForm, WorkItemCommentForm } from "../workItem/WorkItemCommentForm";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
-import { pullRequestReviewKey } from "./pullRequestReviewStore";
+import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -44,10 +44,14 @@ export function PullRequestCommentForm({
   onClose: () => void;
 }) {
   const gt = useGT();
+  const reviewKey = pullRequestReviewKey(reference);
+  // Kept outside the form, which unmounts when the user leaves the pull request.
+  const body = usePullRequestReviewStore((store) => store.commentBodies[reviewKey] ?? "");
+  const setCommentBody = usePullRequestReviewStore((store) => store.setCommentBody);
   const postComment = useAtomCommand(pullRequestEnvironment.comment, {
     reportFailure: false,
   });
-  const inlineConfirm = useInlineActionConfirm(pullRequestReviewKey(reference));
+  const inlineConfirm = useInlineActionConfirm(reviewKey);
   const followUpAction =
     detail.state === "open" &&
     detail.capabilities.actions.includes("close") &&
@@ -82,6 +86,11 @@ export function PullRequestCommentForm({
     active,
     textareaRef,
     locked: actionPending,
+    draft: {
+      body,
+      posting: false,
+      setBody: (next: string) => setCommentBody(reviewKey, next),
+    },
     onSubmit: submit,
   });
 

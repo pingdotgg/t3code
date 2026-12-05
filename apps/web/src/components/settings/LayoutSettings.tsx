@@ -1,8 +1,7 @@
 /**
  * Settings > Layout (pen tmkl7): the template new panes open from
- * ("Your layout"), where opened things land ("Behavior") and what sidebar
- * thread cards show ("Sidebar thread rows"). All live in client settings and
- * apply to every project and environment on this device.
+ * ("Your layout") and where opened things land ("Behavior"). Both live in
+ * client settings and apply to every project and environment on this device.
  */
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -53,7 +52,6 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { LayoutEditor } from "./LayoutEditor";
-import { SidebarRowLayoutSection } from "./SidebarRowLayoutRow";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -231,7 +229,6 @@ export function LayoutSettings() {
       {scrollingWorkspaces && isElectron && isMacPlatform(navigator.platform) ? (
         <TrackpadSection />
       ) : null}
-      <SidebarRowLayoutSection />
     </SettingsPageContainer>
   );
 }

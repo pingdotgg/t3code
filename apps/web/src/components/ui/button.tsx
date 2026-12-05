@@ -128,7 +128,7 @@ const contentButtonVariants = cva("outline-none", {
       breadcrumb:
         "inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.75 rounded-control px-2.5 text-left text-control [&>:first-child]:shrink-0 text-muted-foreground [-webkit-app-region:no-drag] hover:surface-ghost-hover hover:text-foreground focus-visible:inset-ring-2 focus-visible:inset-ring-ring",
       "tab-close":
-        "flex size-4 cursor-pointer items-center justify-center rounded-kbd text-foreground opacity-0 [-webkit-app-region:no-drag] group-hover/tab:opacity-100 focus-visible:opacity-100 focus-visible:inset-ring-2 focus-visible:inset-ring-ring",
+        "flex size-6 cursor-pointer items-center justify-center rounded-kbd text-foreground opacity-0 [-webkit-app-region:no-drag] group-hover/tab:opacity-100 focus-visible:opacity-100 focus-visible:inset-ring-2 focus-visible:inset-ring-ring",
       // The machines map (settings/EnvironmentsMap): its cards and the access names on its links.
       "fleet-route-pill":
         "flex cursor-pointer items-center gap-1.5 rounded-badge border border-border bg-(--map-canvas-background) px-1.5 text-caption leading-none outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:border-primary aria-pressed:text-primary data-on-demand:z-10 data-on-demand:shadow-sm/5 transition-colors duration-150 motion-reduce:transition-none data-faded:border-border/50 data-faded:text-muted-foreground/45 data-[health=expired]:text-destructive data-[health=failing]:text-destructive data-[health=unreachable]:text-muted-foreground data-[health=expiring]:text-warning data-[health=ok]:text-foreground/70",

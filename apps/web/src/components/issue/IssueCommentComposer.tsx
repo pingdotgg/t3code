@@ -10,6 +10,7 @@ import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@t3tools/con
 import { msg, useGT } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { useContext, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { m } from "~/i18n/messages";
 import { issueEnvironment } from "~/state/issues";
@@ -56,6 +57,8 @@ export function IssueCommentComposer({
     if (blocked !== null) return false;
     const pending = beginIssueCommentPost(registry, draftAtom, text);
     if (pending === null) return false;
+    const popup = textareaRef.current?.closest<HTMLElement>("[data-slot='popover-popup']");
+    if (popup?.contains(document.activeElement)) popup.focus({ preventScroll: true });
     const result = await comment({
       environmentId,
       input: {
@@ -64,8 +67,11 @@ export function IssueCommentComposer({
         ...(audiences ? { audience: pending.audience } : {}),
       },
     });
-    finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success");
+    flushSync(() =>
+      finishIssueCommentPost(registry, draftAtom, pending, result._tag === "Success"),
+    );
     if (result._tag === "Failure") {
+      if (document.activeElement === popup) textareaRef.current?.focus({ preventScroll: true });
       toastManager.add({
         type: "error",
         title: m(msg("The comment could not be posted")),

@@ -40,9 +40,30 @@ const read = (key: string) => {
   }
 };
 
+const jsonDecoders = new WeakMap<Schema.Top, (input: string) => unknown>();
+const jsonEncoders = new WeakMap<Schema.Top, (input: unknown) => string>();
+
+function getJsonDecoder<T, E>(schema: Schema.Codec<T, E>): (input: string) => T {
+  let cached = jsonDecoders.get(schema);
+  if (!cached) {
+    cached = Schema.decodeSync(Schema.fromJsonString(schema)) as (input: string) => unknown;
+    jsonDecoders.set(schema, cached);
+  }
+  return cached as (input: string) => T;
+}
+
+function getJsonEncoder<T, E>(schema: Schema.Codec<T, E>): (input: T) => string {
+  let cached = jsonEncoders.get(schema);
+  if (!cached) {
+    cached = Schema.encodeSync(Schema.fromJsonString(schema)) as (input: unknown) => string;
+    jsonEncoders.set(schema, cached);
+  }
+  return cached as (input: T) => string;
+}
+
 const decode = <T, E>(key: string, schema: Schema.Codec<T, E>, value: string) => {
   try {
-    return Schema.decodeSync(Schema.fromJsonString(schema))(value);
+    return getJsonDecoder(schema)(value);
   } catch (cause) {
     throw new LocalStorageOperationError({ operation: "decode", storageKey: key, cause });
   }
@@ -50,7 +71,7 @@ const decode = <T, E>(key: string, schema: Schema.Codec<T, E>, value: string) =>
 
 const encode = <T, E>(key: string, schema: Schema.Codec<T, E>, value: T) => {
   try {
-    return Schema.encodeSync(Schema.fromJsonString(schema))(value);
+    return getJsonEncoder(schema)(value);
   } catch (cause) {
     throw new LocalStorageOperationError({ operation: "encode", storageKey: key, cause });
   }
@@ -131,24 +152,63 @@ export function readLocalStorageValue<T, E>(
   return decodeOrInitial(key, schema, readSerializedValue(key), initialValue);
 }
 
+const localStorageListeners = new Map<string, Set<() => void>>();
+let attachedStorageWindow: Window | null = null;
+
+function handleSharedStorageChange(event: StorageEvent) {
+  if (event.key === null) {
+    for (const listeners of Array.from(localStorageListeners.values())) {
+      for (const listener of Array.from(listeners)) listener();
+    }
+    return;
+  }
+  const listeners = localStorageListeners.get(event.key);
+  if (!listeners) return;
+  for (const listener of Array.from(listeners)) listener();
+}
+
+function handleSharedLocalChange(event: Event) {
+  const key = (event as CustomEvent<LocalStorageChangeDetail>).detail?.key;
+  if (typeof key !== "string") return;
+  const listeners = localStorageListeners.get(key);
+  if (!listeners) return;
+  for (const listener of Array.from(listeners)) listener();
+}
+
 /** Fires on writes from this tab and from other tabs. */
 export function subscribeLocalStorageKey(key: string, onChange: () => void): () => void {
-  const handleStorageChange = (event: StorageEvent) => {
-    if (event.key === key || event.key === null) {
-      onChange();
+  if (typeof window === "undefined") return () => {};
+  if (attachedStorageWindow !== window) {
+    if (attachedStorageWindow !== null) {
+      attachedStorageWindow.removeEventListener("storage", handleSharedStorageChange);
+      attachedStorageWindow.removeEventListener(
+        LOCAL_STORAGE_CHANGE_EVENT,
+        handleSharedLocalChange,
+      );
     }
-  };
-  const handleLocalChange = (event: CustomEvent<LocalStorageChangeDetail>) => {
-    if (event.detail.key === key) {
-      onChange();
-    }
-  };
-
-  window.addEventListener("storage", handleStorageChange);
-  window.addEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleLocalChange as EventListener);
+    window.addEventListener("storage", handleSharedStorageChange);
+    window.addEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleSharedLocalChange);
+    attachedStorageWindow = window;
+  }
+  let listeners = localStorageListeners.get(key);
+  if (!listeners) {
+    listeners = new Set();
+    localStorageListeners.set(key, listeners);
+  }
+  listeners.add(onChange);
   return () => {
-    window.removeEventListener("storage", handleStorageChange);
-    window.removeEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleLocalChange as EventListener);
+    listeners.delete(onChange);
+    if (listeners.size === 0) {
+      localStorageListeners.delete(key);
+      if (localStorageListeners.size === 0 && attachedStorageWindow !== null) {
+        attachedStorageWindow.removeEventListener("storage", handleSharedStorageChange);
+        attachedStorageWindow.removeEventListener(
+          LOCAL_STORAGE_CHANGE_EVENT,
+          handleSharedLocalChange,
+        );
+        attachedStorageWindow = null;
+      }
+    }
   };
 }
 

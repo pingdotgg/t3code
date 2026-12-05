@@ -247,6 +247,7 @@ const SKIPPED_ARGUMENTS = new Set([
   "--completions",
   // Scripts and machine-readable output; a prompt would stall them or corrupt their output.
   "--json",
+  "--token-only",
   "--yes",
   "-y",
 ]);
@@ -265,13 +266,13 @@ const topLevelCommand = (args: ReadonlyArray<string>) => {
 const PROMPT_TIMEOUT = Duration.seconds(30);
 
 /** `/proc/<pid>/stat` fields after the parenthesized command name: state ppid pgrp session tty_nr tpgid. */
-export const isForegroundProcStat = (stat: string) => {
+const isForegroundProcStat = (stat: string) => {
   const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
   return fields[2] !== undefined && fields[2] !== "" && fields[2] === fields[5];
 };
 
 /** Output of `ps -o tpgid=,pgid=`; tpgid is -1 without a controlling terminal. */
-export const isForegroundPs = (output: string) => {
+const isForegroundPs = (output: string) => {
   const [tpgid, pgid] = output.trim().split(/\s+/);
   return tpgid !== undefined && tpgid !== "" && tpgid === pgid;
 };

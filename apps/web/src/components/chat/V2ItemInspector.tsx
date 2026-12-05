@@ -22,6 +22,7 @@ import { memo, type ReactNode, Suspense, use } from "react";
 
 import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
 import { useOpenLink } from "../../browser/useOpenLink";
+import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
@@ -223,6 +224,7 @@ export function FetchedToolOutput(props: {
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly source?: TurnItemSource | undefined;
   readonly showImages?: boolean;
+  readonly showsViewedImage?: boolean;
 }) {
   const { output } = useFetchedTurnItem(props.projectedItem, props.environmentId, props.source);
   return (
@@ -230,7 +232,11 @@ export function FetchedToolOutput(props: {
       {props.showImages !== false ? (
         <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />
       ) : null}
-      <ToolOutput {...output} onImageExpand={props.onImageExpand} />
+      <ToolOutput
+        {...output}
+        empty={output.empty && !props.showsViewedImage}
+        onImageExpand={props.onImageExpand}
+      />
     </div>
   );
 }
@@ -256,7 +262,9 @@ function WebSearchResultLink(props: {
             event,
             preference: linkTargetPreference,
             canOpenInApp: canOpenLinksInApp(props.threadRef),
-          }) !== "app"
+          }) !== "app" &&
+          // Chromium downloads Alt-clicked links, so desktop sends them to the system browser itself.
+          !(isElectron && event.altKey)
         ) {
           return;
         }

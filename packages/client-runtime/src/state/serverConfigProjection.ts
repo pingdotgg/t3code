@@ -1,6 +1,8 @@
 import {
   worstHostPressureLevel,
   applyServerProviderDeltas,
+  expandCompactServerConfig,
+  expandProviderModelCapabilities,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
@@ -103,6 +105,36 @@ function withHeldProviderCatalogs(
   });
 }
 
+/** Puts model option descriptors a server sent once, as profiles, back on each model. */
+export function expandServerConfigStreamEvent(
+  event: ServerConfigStreamEvent,
+): ServerConfigStreamEvent {
+  switch (event.type) {
+    case "compactSnapshot":
+      return { version: 1, type: "snapshot", config: expandCompactServerConfig(event.config) };
+    case "providerStatuses": {
+      const { providers, modelCapabilityProfiles: profiles } = event.payload;
+      return profiles === undefined
+        ? event
+        : {
+            ...event,
+            payload: { providers: expandProviderModelCapabilities(providers, profiles) },
+          };
+    }
+    case "providerStatusDeltas": {
+      const { providers, modelCapabilityProfiles: profiles } = event.payload;
+      return profiles === undefined
+        ? event
+        : {
+            ...event,
+            payload: { providers: expandProviderModelCapabilities(providers, profiles) },
+          };
+    }
+    default:
+      return event;
+  }
+}
+
 export function applyServerConfigProjection(
   current: Option.Option<ServerConfigProjection>,
   event: ServerConfigStreamEvent,
@@ -195,14 +227,13 @@ export function applyServerConfigProjection(
         // session records this `none` and replays it to subscribers holding a warning.
         const calm = worstHostPressureLevel(event.payload) === "none";
         if (calm && projection.config.hostPressure === undefined) return current;
+        const nextPressure = calm
+          ? undefined
+          : reuseUnchanged(projection.config.hostPressure, event.payload);
+        if (!calm && nextPressure === projection.config.hostPressure) return current;
         const { hostPressure: _previous, ...config } = projection.config;
         return Option.some({
-          config: calm
-            ? config
-            : {
-                ...config,
-                hostPressure: reuseUnchanged(projection.config.hostPressure, event.payload),
-              },
+          config: calm ? config : { ...config, hostPressure: nextPressure },
           latestEvent: event,
           source: "live",
         });
@@ -216,5 +247,8 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    // Callers expand it into a `snapshot` first.
+    case "compactSnapshot":
+      return current;
   }
 }

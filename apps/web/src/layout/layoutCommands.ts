@@ -256,9 +256,12 @@ const ESCAPE_BLOCKING_POPUP_SLOTS = [
   '[data-slot="autocomplete-popup"]',
   '[data-slot="sheet-popup"]',
 ];
+// The web build's context menu is plain DOM without Base UI's open attributes.
 const ESCAPE_BLOCKING_POPUP_SELECTOR = ESCAPE_BLOCKING_POPUP_SLOTS.map(
   (selector) => `${selector}:is([data-open],[data-ending-style])`,
-).join(",");
+)
+  .concat('[data-context-menu="true"]')
+  .join(",");
 const ESCAPE_BLOCKING_TARGET_SELECTOR = ESCAPE_BLOCKING_POPUP_SLOTS.join(",");
 
 /** Commands the chat route answers without a ChatView, so a new tab can keep waiting. */
@@ -321,6 +324,12 @@ export function useLayoutKeyboardCommands(): void {
         command === "rightPanel.close" ||
         command === "terminal.close"
       ) {
+        // An open popup owns the press: nothing behind it closes.
+        if (openLayerMatches(ESCAPE_BLOCKING_POPUP_SELECTOR)) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
         const layout = useLayoutStore.getState().layout;
         const focusedPane = selectFocusedPane(layout);
         const selectedTabIds = focusedPane ? readSelectedLayoutTabIds(focusedPane.id) : [];

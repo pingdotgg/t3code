@@ -516,12 +516,12 @@ function ThreadTerminalTab({ threadRef }: { threadRef: ScopedThreadRef }) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const bridge = useThreadChatBridge(threadRef);
   const shortcutLabels = useTerminalShortcutLabels();
-  const { paneId } = useLayoutPane();
+  const { paneId, visible } = useLayoutPane();
   return (
     <PersistentThreadTerminalDrawer
       threadRef={threadRef}
       threadId={threadRef.threadId}
-      active
+      active={visible}
       launchContext={bridge?.terminalLaunchContext ?? null}
       {...shortcutLabels}
       keybindings={keybindings}
@@ -1010,6 +1010,7 @@ function ThreadSurfaceContent({
             onOpenFile={(relativePath) =>
               useRightPanelStore.getState().openFile(threadRef, relativePath)
             }
+            onAttachFile={bridge?.attachFile}
             onNavigateFolder={(relativePath, folderTrail, keepSource) =>
               useRightPanelStore
                 .getState()

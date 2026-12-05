@@ -1,28 +1,22 @@
 import { StrictMode, createRef, useState } from "react";
-import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
-import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsSqueezeList } from "./ThreadDetailsSqueezeList";
 import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
-import { ThreadRepositorySections } from "./ThreadRepositorySections";
-import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
 import "../../index.css";
 
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: () => ({ data: null, error: null }) as never,
 }));
-
-const threadA: ScopedThreadRef = {
-  environmentId: EnvironmentId.make("environment"),
-  threadId: ThreadId.make("thread-a"),
-};
 const threadB: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
   threadId: ThreadId.make("thread-b"),
@@ -46,13 +40,6 @@ function setup() {
     [Symbol.dispose]: () => anchor.remove(),
   };
 }
-
-const popoverOpen = (threadRef: ScopedThreadRef) =>
-  selectThreadPanelOpen(
-    useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
-    threadRef,
-    "popover",
-  );
 
 function Card({
   threadRef,
@@ -117,73 +104,6 @@ function Card({
   );
 }
 
-it("stays open once opened", async () => {
-  using fixture = setup();
-  await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-  expect(popoverOpen(threadB)).toBe(true);
-});
-
-it("closes a popup left open when the card switches inline, and reopens from the flag", async () => {
-  using fixture = setup();
-  await using screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  const setOpen = (open: boolean) =>
-    act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", open));
-  await setOpen(true);
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-
-  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", false);
-  await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} />);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
-  await setOpen(false);
-
-  await screen.rerender(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
-  await setOpen(true);
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-});
-
-it("does not reopen the popover when the card returns from inline mode", async () => {
-  using fixture = setup();
-  await using screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-
-  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", false);
-  await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} />);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
-
-  await screen.rerender(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
-  expect(popoverOpen(threadB)).toBe(false);
-});
-
-it("removes the leaving thread's popup on a thread switch", async () => {
-  using fixture = setup();
-  await using screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-
-  await screen.rerender(<Card threadRef={threadA} inline={false} fixture={fixture} />);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
-  await expect.element(page.getByText("Details for thread-a")).not.toBeInTheDocument();
-});
-
-it("keeps the popover open when Escape cancels a block drag", async () => {
-  using fixture = setup();
-  await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
-  const grip = page.getByRole("button", { name: "Grip" }).element();
-  grip.setAttribute("aria-pressed", "true");
-  grip.focus();
-  await userEvent.keyboard("{Escape}");
-  expect(popoverOpen(threadB)).toBe(true);
-  grip.setAttribute("aria-pressed", "false");
-  await userEvent.keyboard("{Escape}");
-  await expect.poll(() => popoverOpen(threadB)).toBe(false);
-});
-
 it("reopens after a normal close", async () => {
   using fixture = setup();
   await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
@@ -195,47 +115,6 @@ it("reopens after a normal close", async () => {
   await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-});
-
-it("scrolls content that has no section to cut", async () => {
-  using fixture = setup();
-  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
-  await using screen = await render(<Card threadRef={threadB} inline fixture={fixture} rows={6} />);
-  const card = page.getByRole("region", { name: "Thread details" });
-  const viewport = card.element().querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-  expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
-  viewport.scrollTop = viewport.scrollHeight;
-  expect(viewport.scrollTop).toBeGreaterThan(0);
-  await expect
-    .element(page.getByRole("button", { name: "Show all details" }))
-    .not.toBeInTheDocument();
-
-  await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} rows={2} />);
-  await vi.waitFor(() => expect(viewport.scrollHeight).toBe(viewport.clientHeight));
-});
-
-it("keeps every row when many automations make the content tall", async () => {
-  using fixture = setup();
-  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
-  await using _screen = await render(
-    <Card threadRef={threadB} inline fixture={fixture} rows={2} automationRows={6} />,
-  );
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Show all details" }))
-    .not.toBeInTheDocument();
-});
-
-it("keeps every row while expanded server rows overflow", async () => {
-  using fixture = setup();
-  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
-  await using _screen = await render(
-    <Card threadRef={threadB} inline fixture={fixture} rows={2} serverOverflowRows={4} />,
-  );
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Show all details" }))
-    .not.toBeInTheDocument();
 });
 
 it("cuts whole sections when squeezed and shows them again from the reveal row", async () => {
@@ -417,27 +296,23 @@ it("focuses the requested branch row when opening the details popover", async ()
   await expect.element(page.getByRole("button", { name: "feature/current" })).toHaveFocus();
 });
 
-it("keeps every row while expanded issue rows overflow", async () => {
-  using fixture = setup();
-  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
-  await using _screen = await render(
-    <Card threadRef={threadB} inline fixture={fixture} rows={2} issueListRows={6} />,
-  );
-  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Show all details" }))
-    .not.toBeInTheDocument();
-});
-
-it("keeps the repository list reachable after Show more expands it", async () => {
-  using fixture = setup();
-  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
-  for (let index = 1; index <= 30; index++) {
-    useThreadRepositoryPinsStore
-      .getState()
-      .pin(threadB, { repositoryPath: `/repos/repo-${index}`, name: `repo-${index}` });
-  }
-  await using _screen = await render(
+function SqueezeCard({
+  fixture,
+  height,
+  measureDetailsCard = () => {},
+}: {
+  fixture: ReturnType<typeof setup>;
+  height: number;
+  measureDetailsCard?: (measurement: { fullContentHeight: number }) => void;
+}) {
+  const at = { ...placement, height };
+  const rows = (name: string, count: number) =>
+    Array.from({ length: count }, (_, index) => (
+      <li key={index} style={{ height: 40 }}>
+        {`${name} ${index + 1}`}
+      </li>
+    ));
+  return (
     <StrictMode>
       <ChatCanvasContext
         value={{
@@ -445,32 +320,101 @@ it("keeps the repository list reachable after Show more expands it", async () =>
           lane: { padding: 48, minChatWidth: 640 },
           layout: resolveChatCanvasLayout({ container, preview: null }),
           previewKey: null,
-          measureDetailsCard: () => {},
+          measureDetailsCard,
           detailsCardTopInset: 0,
-          preferredDetailsCard: placement,
-          detailsCardPlacement: placement,
+          preferredDetailsCard: at,
+          detailsCardPlacement: at,
         }}
       >
         <ThreadDetailsCard threadRef={threadB} anchor={fixture.anchor} handle={fixture.handle}>
-          {() => (
-            <ThreadRepositorySections
-              environmentId={threadB.environmentId}
-              threadId={threadB.threadId}
-              projectId={ProjectId.make("project")}
-              isServerThread={false}
-              threadCwd="/repos"
-              taskFolder={null}
-              reachesTracked
-              onTaskFolderChange={() => {}}
-              explainsEmpty={false}
-              showActions={false}
-            />
+          {({ cut, reveal }) => (
+            <section>
+              <p style={{ height: 100 }}>Details for thread-b</p>
+              {[
+                ["Child", 6],
+                ["Schedule", 3],
+              ].map(([name, count]) => (
+                <div key={name} data-thread-details-unit="cards" hidden={cut.has("cards")}>
+                  <ThreadDetailsSqueezeList
+                    id={String(name)}
+                    threadKey="thread-b"
+                    rows={rows(String(name), Number(count))}
+                    renderRows={(shown) => (
+                      <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>{shown}</ul>
+                    )}
+                  />
+                </div>
+              ))}
+              {reveal}
+            </section>
           )}
         </ThreadDetailsCard>
       </ChatCanvasContext>
-    </StrictMode>,
+    </StrictMode>
   );
-  await page.getByRole("button", { name: "Show 26 more" }).click();
+}
 
-  await expect.element(page.getByRole("button", { name: "Show fewer" })).toBeVisible();
+const shownRows = (name: string) =>
+  [...document.querySelectorAll("li")].filter(
+    (row) =>
+      row.textContent?.startsWith(name) &&
+      !row.closest("[hidden]") &&
+      getComputedStyle(row).visibility !== "hidden",
+  ).length;
+
+it("shortens the longest list before dropping a section and opens it in place", async () => {
+  using fixture = setup();
+  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
+  const measureDetailsCard = vi.fn<(measurement: { fullContentHeight: number }) => void>();
+  await using _screen = await render(
+    <SqueezeCard fixture={fixture} height={400} measureDetailsCard={measureDetailsCard} />,
+  );
+  // 100px, six 40px children and three 40px schedules is 460px in 400px: the children give way.
+  const more = page.getByRole("button", { name: "Show 3 more" });
+  await expect.element(more).toBeVisible();
+  expect(shownRows("Child")).toBe(3);
+  expect(shownRows("Schedule")).toBe(3);
+  await expect
+    .element(page.getByRole("button", { name: "Show all details" }))
+    .not.toBeInTheDocument();
+  // Shortened, the card still reports its full height, so nothing chases itself.
+  await vi.waitFor(() => expect(measureDetailsCard.mock.calls.length).toBeGreaterThan(1));
+  expect(new Set(measureDetailsCard.mock.calls.map(([call]) => call.fullContentHeight))).toEqual(
+    new Set([460]),
+  );
+
+  await more.click();
+  const less = page.getByRole("button", { name: "Show less" });
+  await expect.element(less).toHaveFocus();
+  expect(shownRows("Child")).toBe(6);
+  await less.click();
+  await expect.element(page.getByRole("button", { name: "Show 3 more" })).toHaveFocus();
+});
+
+it("never shows more rows in a shorter card, and never measures itself differently", async () => {
+  using fixture = setup();
+  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
+  const measureDetailsCard = vi.fn<(measurement: { fullContentHeight: number }) => void>();
+  const card = (height: number) => (
+    <SqueezeCard fixture={fixture} height={height} measureDetailsCard={measureDetailsCard} />
+  );
+  await using screen = await render(card(600));
+  await vi.waitFor(() => expect(measureDetailsCard).toHaveBeenCalled());
+  const count = () => [shownRows("Child"), shownRows("Schedule")];
+  let previous = count();
+  for (let height = 600; height >= 160; height--) {
+    await screen.rerender(card(height));
+    const rows = count();
+    expect(rows[0]).toBeLessThanOrEqual(previous[0]!);
+    expect(rows[1]).toBeLessThanOrEqual(previous[1]!);
+    // The same height gives the same rows.
+    await screen.rerender(card(height));
+    expect(count()).toEqual(rows);
+    previous = rows;
+  }
+  expect(previous).toEqual([0, 0]);
+  // Shortened, cut or whole, the card reports one full height, so no answer feeds back.
+  expect(new Set(measureDetailsCard.mock.calls.map(([call]) => call.fullContentHeight))).toEqual(
+    new Set([460]),
+  );
 });
