@@ -231,6 +231,27 @@ export function moveQuestionAttachmentsToDraft(
   for (const [key] of questionDrafts) clearQuestionAttachmentDraft(DraftId.make(key), movedIds);
 }
 
+/** Undo put the displaced answer back, so the attachments it took to `from` return to its question. */
+export function returnDisplacedAttachmentsToQuestion(
+  from: ComposerThreadTarget,
+  questionKey: DraftId,
+  ids: ReadonlySet<string>,
+): void {
+  const store = useComposerDraftStore.getState();
+  const draft = store.getComposerDraft(from);
+  const images = draft?.images.filter(({ id }) => ids.has(id)) ?? [];
+  const files = draft?.files.filter(({ id }) => ids.has(id)) ?? [];
+  if (images.length === 0 && files.length === 0) return;
+  // Removing from `from` revokes its preview URL, so the question gets its own.
+  store.addImages(
+    questionKey,
+    images.map((image) => ({ ...image, previewUrl: URL.createObjectURL(image.file) })),
+  );
+  store.addFiles(questionKey, files);
+  for (const { id } of images) store.removeImage(from, id);
+  for (const { id } of files) store.removeFile(from, id);
+}
+
 // Resolution can come from anywhere: another device, an interrupt, the turn
 // ending, or a reload over drafts for requests resolved meanwhile. One listener,
 // so unsent answers and their chips are read before their drafts are pruned.

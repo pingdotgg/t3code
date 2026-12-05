@@ -189,6 +189,11 @@ it("sets the custom answer's image aside with its text when an option is chosen"
   // regression: #49325 the image stayed on the question and was sent with the option answer
   expect(draft(draftTarget)?.images.map((image) => image.id)).toEqual(["photo"]);
   expect(draft(questionDraft)?.images ?? []).toEqual([]);
+
+  // Undo puts the text back into the answer, and its image goes back with it.
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "see this"));
+  expect(draft(draftTarget)?.images ?? []).toEqual([]);
+  expect(draft(questionDraft)?.images.map((image) => image.id)).toEqual(["photo"]);
 });
 
 function QuestionPositionProbe(props: ProbeProps) {

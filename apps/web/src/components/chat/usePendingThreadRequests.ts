@@ -51,6 +51,7 @@ import {
 import {
   moveQuestionAttachmentsToDraft,
   questionAttachmentDraftId,
+  returnDisplacedAttachmentsToQuestion,
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
   useQuestionAttachmentPreparation,
@@ -307,7 +308,12 @@ export function usePendingThreadRequests(input: {
   const userInputResponsesInFlight = useRef(new Set<string>());
   // In the order the text went into the thread draft, which is how a copy is found again.
   const displacedAnswers = useRef<
-    Array<{ readonly draft: string; readonly key: string; readonly text: string }>
+    Array<{
+      readonly draft: string;
+      readonly key: string;
+      readonly text: string;
+      readonly attachments?: { readonly questionKey: DraftId; readonly ids: ReadonlySet<string> };
+    }>
   >([]);
   // This hook outlives a thread switch, and each thread has its own draft.
   const displacedDraftKey =
@@ -545,11 +551,7 @@ export function usePendingThreadRequests(input: {
     const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
     if (nextPrompt !== currentPrompt) {
       setComposerDraftPrompt(composerDraftTarget, nextPrompt);
-      displacedAnswers.current.push({
-        draft: displacedDraftKey,
-        key: `${activePendingRequestKey}:${questionId}`,
-        text: displacedAnswer ?? "",
-      });
+      let attachments: { questionKey: DraftId; ids: ReadonlySet<string> } | undefined;
       toastManager.add({
         type: "info",
         title: m(msg("Your typed text was set aside")),
@@ -572,8 +574,19 @@ export function usePendingThreadRequests(input: {
           ),
           { appendReference: false },
         );
+        const questionDraft = store.getComposerDraft(questionTarget);
+        const ids = new Set(
+          [...(questionDraft?.images ?? []), ...(questionDraft?.files ?? [])].map(({ id }) => id),
+        );
         moveQuestionAttachmentsToDraft([questionTarget], composerDraftTarget);
+        attachments = { questionKey: questionTarget, ids };
       }
+      displacedAnswers.current.push({
+        draft: displacedDraftKey,
+        key: `${activePendingRequestKey}:${questionId}`,
+        text: displacedAnswer ?? "",
+        ...(attachments ? { attachments } : {}),
+      });
     }
     setPendingUserInputAnswersByRequestId((existing) => {
       const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
@@ -628,6 +641,13 @@ export function usePendingThreadRequests(input: {
       later,
     );
     if (nextPrompt !== currentPrompt) setComposerDraftPrompt(composerDraftTarget, nextPrompt);
+    if (displaced.attachments) {
+      returnDisplacedAttachmentsToQuestion(
+        composerDraftTarget,
+        displaced.attachments.questionKey,
+        displaced.attachments.ids,
+      );
+    }
   });
   const onChangeActivePendingUserInputCustomAnswer = makePendingCustomAnswerSetter({
     activePendingUserInput,
