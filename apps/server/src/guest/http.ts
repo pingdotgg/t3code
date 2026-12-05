@@ -28,11 +28,28 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse, Multipart } from "ef
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import { htmlRenderFileName } from "@t3tools/shared/htmlRender";
+import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
+import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 
 import { eventStreamResponse } from "../eventStreamResponse.ts";
 import { assetFileResponse, downloadContentDisposition } from "../http.ts";
 import type { GuestUpload } from "./guestAttachments.ts";
 import { GuestShareAccessError, GuestShareService } from "./GuestShareService.ts";
+
+const compactGuestStreamEvent = (event: GuestStreamEvent): GuestStreamEvent => {
+  if (event.type !== "thread" || event.item.kind !== "snapshot") return event;
+  const deduped = dedupeSnapshotBodies(event.item.projection);
+  const compacted = omitLocalVisibleTurnItems(deduped);
+  return {
+    type: "thread",
+    item: {
+      ...event.item,
+      projection: compacted ?? deduped,
+      ...(compacted === null ? {} : { turnItemsOmitLocalVisible: true as const }),
+      idTable: true as const,
+    },
+  };
+};
 
 const NO_STORE = { "cache-control": "no-store" };
 // A file never runs as a page on this origin, whatever its bytes.
@@ -206,7 +223,9 @@ const streamRoute = HttpRouter.add(
   Effect.gen(function* () {
     const guestShares = yield* GuestShareService;
     return yield* guestShares.stream(yield* sessionToken).pipe(
-      Effect.map((events) => eventStreamResponse(events, encodeStreamEvent)),
+      Effect.map((events) =>
+        eventStreamResponse(events, (event) => encodeStreamEvent(compactGuestStreamEvent(event))),
+      ),
       Effect.catchTags({ GuestShareAccessError: errorResponse }),
     );
   }),
@@ -276,7 +295,7 @@ const historyRoute = HttpRouter.add(
     const guestShares = yield* GuestShareService;
     return yield* guestShares.history(yield* sessionToken, cursor).pipe(
       Effect.flatMap((page) =>
-        encodeHistoryPage(page).pipe(
+        encodeHistoryPage({ ...page, idTable: true as const }).pipe(
           Effect.mapError(() => new GuestShareAccessError({ reason: "unavailable" })),
         ),
       ),
