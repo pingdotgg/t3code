@@ -32,6 +32,12 @@ describe("withoutPreviewAssetToken", () => {
       `http://127.0.0.1:64970/api/assets/${TOKEN}/a`,
     ],
     [`//cdn.example/api/assets/${TOKEN}/a`, `//cdn.example/api/assets/${TOKEN}/a`],
+    [
+      `<img src="//127.0.0.1:6497/api/assets/${TOKEN}/logo.png">`,
+      '<img src="//127.0.0.1:6497/api/assets/logo.png">',
+    ],
+    [`//127.0.0.1:6497/api/assets/${TOKEN}/logo.png`, "//127.0.0.1:6497/api/assets/logo.png"],
+    [`//127.0.0.1:64970/api/assets/${TOKEN}/a`, `//127.0.0.1:64970/api/assets/${TOKEN}/a`],
     [`<img src="/api/assets/${TOKEN}/logo.png">`, '<img src="/api/assets/logo.png">'],
     [`url(/api/assets/${TOKEN}/bg.png)`, "url(/api/assets/bg.png)"],
     [

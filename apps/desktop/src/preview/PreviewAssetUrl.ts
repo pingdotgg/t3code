@@ -10,15 +10,18 @@ const FORMS = [
 
 /**
  * Text with each opened file's `/api/assets/<token>/` address shortened to `/api/assets/`. Only
- * T3's own addresses change: root-relative paths and absolute URLs on `origin`, the T3 server that
- * serves the previewed file. Annotations persist in the thread, so they record the file's path
+ * T3's own addresses change: root-relative paths, and absolute or scheme-relative URLs on
+ * `origin`, the T3 server that serves the previewed file. Annotations persist in the thread, so they record the file's path
  * rather than its short-lived access URL.
  */
 export function withoutPreviewAssetToken(text: string, origin: string): string {
-  const absolute = /^https?:\/\/[^/]+$/i.test(origin);
+  const absolute = /^https?:(\/\/[^/]+)$/i.exec(origin);
   return FORMS.reduce((result, form) => {
     const separator = escapeRegExp(form.separator);
-    const before = absolute ? `|${escapeRegExp(form.origin(origin))}` : "";
+    // `//host:port` is the same server when the page's scheme matches the origin's.
+    const before = absolute
+      ? `|${escapeRegExp(form.origin(origin))}|${escapeRegExp(form.origin(absolute[1]!))}`
+      : "";
     // Tokens are `<base64url payload>.<base64url HMAC-SHA256>` (`AssetAccess.ts`), so other
     // `/api/assets/` paths stay intact. A relative path starts the text or follows a delimiter.
     const address = new RegExp(
