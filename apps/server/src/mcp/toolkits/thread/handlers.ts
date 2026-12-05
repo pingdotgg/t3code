@@ -1,5 +1,6 @@
 import {
   type CommandId,
+  MessageId,
   type RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
@@ -110,6 +111,12 @@ const required = <A>(value: A | undefined, name: string) =>
 const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
+const writesOwnChildThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
+  handle: (params: P) => Effect.Effect<A, E, R>,
+) =>
+  McpToolAccess.writesThreads((params: P) => [params.threadId], handle, {
+    ownChildren: "at-their-runtime-mode",
+  });
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
@@ -235,11 +242,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         };
       }),
     ),
-    writesThread((input) =>
+    writesOwnChildThread((input) =>
       Effect.gen(function* () {
         const modelSelection = yield* required(input.modelSelection, "modelSelection");
         const {
           threads,
+          shell,
           projection: { thread },
         } = yield* readThread(input.threadId);
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
@@ -254,9 +262,38 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ? thread.modelSelection.options
               : undefined,
         });
-        const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
+        const commandId = yield* newCommandId();
+        // A thread a usage limit stopped resumes on the instance it moves to, as the clients' Resume does.
+        const limitedRunId =
+          shell.archivedAt === null &&
+          shell.status === "failed" &&
+          shell.lastErrorClass === "usage_limit" &&
+          modelSelection.instanceId !== shell.providerInstanceId
+            ? shell.latestRunId
+            : null;
         const result = yield* threads
-          .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })
+          .dispatch(
+            limitedRunId === null
+              ? {
+                  type: modelSelectionCommandType(shell.providerInstanceId, modelSelection),
+                  threadId: shell.id,
+                  commandId,
+                  modelSelection,
+                }
+              : {
+                  type: "message.dispatch",
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  commandId,
+                  threadId: shell.id,
+                  messageId: MessageId.make(commandId),
+                  text: "Continue where you left off.",
+                  attachments: [],
+                  modelSelection,
+                  manualContinuationOfRunId: limitedRunId,
+                  dispatchMode: { type: "start_immediately" },
+                },
+          )
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };
       }),
