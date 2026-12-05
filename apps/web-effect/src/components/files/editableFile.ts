@@ -243,10 +243,15 @@ export const RenderEditableFile = Mount.makeStream(
             onLineSelectionEnd: selectLines,
             onEditChange: (event) => {
               const contents = event.file.contents;
-              // The editor applies a file reloaded from disk as an undoable edit. Undoing it would autosave
-              // the earlier contents over the file on disk, so the reloaded file starts a new history.
-              if (text === current.contents && contents === current.contents) {
+              // The editor echoes a file reloaded from disk with one line ending for the whole file, so a
+              // mixed-EOL file is not an edit. It applies the reload as an undoable edit; undoing it would
+              // autosave the earlier contents over the file on disk, so the reload starts a new history.
+              if (
+                text === current.contents &&
+                diffs.normalizeLineBreaks(contents) === diffs.normalizeLineBreaks(current.contents)
+              ) {
                 event.editor.getEditState()?.document?.clearHistory();
+                return;
               }
               if (replacing || contents === text) return;
               text = contents;
