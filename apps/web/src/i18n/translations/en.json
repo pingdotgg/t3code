@@ -129,7 +129,7 @@
   "605a491783d18b3f": "Could not read this thread through {via}",
   "50f19209548b70d9": "{via} may need an update before it can read linked threads.",
   "3d624e57d675358c": "Linked environments is off on {via}",
-  "01b2231effdb835f": "Turn it on in {via}'s Settings → Labs to read threads on the machines it links to.",
+  "ced464675a508f8b": "Turn on Linked environments in {via}'s settings to read threads on the machines it links to.",
   "e767e8901a0a3f35": "{via} is no longer linked to {label}",
   "df3cd6ccd77084b4": "Link it again in {via}'s Settings → Connections to read its threads from here.",
   "3920637506407ca0": "The link from {via} to {label} expired",

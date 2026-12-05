@@ -1,23 +1,32 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ModelSelection } from "@t3tools/contracts";
+import {
+  resolveEnvironmentMachineKind,
+  type EnvironmentId,
+  type ModelSelection,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
+import { ModelBrandIcon } from "../../components/ModelBrandIcon";
+import type { AppBarMenu } from "../../components/ui/AppBar.types";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
-import { ListActionRow } from "../../components/ui/ListActionRow";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
-import { ListRow } from "../../components/ui/ListRow";
+import { Button } from "../../components/ui/Button";
+import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { buildModelOptions } from "../../lib/modelOptions";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { Sheet } from "../../components/ui/Sheet";
+import { cn } from "../../lib/cn";
+import { buildModelOptions, type ModelOption } from "../../lib/modelOptions";
 import {
   describeModelPresetEffort,
   MAX_MODEL_PRESETS,
   modelPresetEffortChoices,
   resolveModelPreset,
-  SUGGESTED_MODEL_PRESETS,
   type ModelPreset,
 } from "../../lib/modelPresets";
 import { uuidv4 } from "../../lib/uuid";
@@ -67,6 +76,14 @@ export function SettingsModelSwitcherRouteScreen() {
       )
     : undefined;
   const choices = selectedOption ? modelPresetEffortChoices(selectedOption) : [];
+  const currentEffort =
+    selectedOption && draft?.selection
+      ? describeModelPresetEffort(selectedOption, draft.selection)
+      : "";
+  const chooseEffort = (label: string) => {
+    const choice = choices.find((entry) => entry.label === label);
+    if (draft && choice) setDraft({ ...draft, selection: choice.selection });
+  };
 
   const updatePresets = (
     transform: (current: readonly ModelPreset[]) => readonly ModelPreset[],
@@ -138,259 +155,386 @@ export function SettingsModelSwitcherRouteScreen() {
     setDraft(null);
   };
 
+  const presetName = (preset: ModelPreset, option: ModelOption | null) =>
+    preset.label || option?.shortName || option?.label || preset.selection.model;
+  const remove = (preset: ModelPreset) => {
+    if (!environment) return;
+    void updatePresets((current) =>
+      current.filter(
+        (entry) => entry.id !== preset.id || entry.environmentId !== environment.environmentId,
+      ),
+    );
+    if (draft?.id === preset.id) setDraft(null);
+  };
+  const edit = (preset: ModelPreset) =>
+    setDraft({
+      id: preset.id,
+      selection: preset.selection,
+      label: preset.label ?? "",
+      isNew: false,
+      choosingModel: false,
+    });
+  const machineMenu: AppBarMenu | null =
+    availableTargets.length > 1
+      ? {
+          title: gt("Choose environment"),
+          icon: ENVIRONMENT_MACHINE_SYMBOLS[
+            resolveEnvironmentMachineKind((environment ?? availableTargets[0]!).serverConfig)
+          ],
+          items: availableTargets.map((target) => ({
+            id: target.environmentId,
+            title: target.label,
+            icon: ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(target.serverConfig)],
+            selected: environment?.environmentId === target.environmentId,
+            onPress: () => {
+              setEnvironmentId(target.environmentId);
+              setDraft(null);
+              setDrag(null);
+            },
+          })),
+        }
+      : null;
+  const canSave =
+    !draft?.choosingModel &&
+    ready &&
+    selectedOption !== undefined &&
+    draft?.selection != null &&
+    environment !== undefined &&
+    resolveModelPreset(
+      { id: draft.id, environmentId: environment.environmentId, selection: draft.selection },
+      options,
+    ) !== null;
+
   return (
-    <SettingsScreen title={gt("Model Switcher")}>
+    <SettingsScreen title={gt("Models")} {...(machineMenu ? { menus: [machineMenu] } : {})}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         contentContainerClassName="gap-3 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {availableTargets.length === 0 ? (
+        {!environment ? (
           <Text className="px-2 text-foreground-muted">
-            {gt("Connect an environment to configure model presets.")}
+            {gt("Connect an environment to choose your models.")}
           </Text>
         ) : (
-          <SettingsSection title={gt("Environment")}>
-            {availableTargets.map((target, index) => (
-              <ListChoiceRow
-                key={target.environmentId}
-                label={target.label}
-                selected={environment?.environmentId === target.environmentId}
-                separated={index > 0}
-                onPress={() => {
-                  setEnvironmentId(target.environmentId);
-                  setDraft(null);
-                  setDrag(null);
-                }}
-              />
-            ))}
+          <SettingsSection
+            title={availableTargets.length > 1 ? environment.label : undefined}
+            footer={gt("The composer's model slider shows these, in this order.")}
+          >
+            {presets.map((preset, index) => {
+              const option = resolveModelPreset(preset, options);
+              const name = presetName(preset, option);
+              const effort = option ? describeModelPresetEffort(option, preset.selection) : "";
+              return (
+                <View
+                  key={preset.id}
+                  className={index > 0 ? "border-t border-border-subtle" : undefined}
+                  onLayout={(event) => {
+                    const height = event.nativeEvent.layout.height;
+                    setHeights((current) =>
+                      current.get(preset.id) === height
+                        ? current
+                        : new Map(current).set(preset.id, height),
+                    );
+                  }}
+                  style={{
+                    zIndex: index === dragFrom ? 1 : 0,
+                    transform: [
+                      {
+                        translateY:
+                          index === dragFrom
+                            ? (drag?.translation ?? 0)
+                            : dragFrom < dragTo && index > dragFrom && index <= dragTo
+                              ? -(heights.get(drag!.id) ?? 0)
+                              : dragFrom > dragTo && index < dragFrom && index >= dragTo
+                                ? (heights.get(drag!.id) ?? 0)
+                                : 0,
+                      },
+                    ],
+                  }}
+                >
+                  <View className="min-h-12 flex-row items-center bg-grouped-card">
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt("Remove {name}", { name })}
+                      disabled={!ready}
+                      onPress={() => remove(preset)}
+                      className="h-12 w-11 items-center justify-center active:opacity-60"
+                    >
+                      <SymbolView
+                        name="xmark.circle.fill"
+                        size={18}
+                        tintColorClassName="accent-danger-foreground"
+                        type="monochrome"
+                      />
+                    </Pressable>
+                    <Menu
+                      style={{ flex: 1 }}
+                      shouldOpenOnLongPress
+                      title={name}
+                      actions={[
+                        { id: "edit", title: gt("Edit"), image: "pencil" },
+                        {
+                          id: "remove",
+                          title: gt("Remove"),
+                          image: "trash",
+                          attributes: { destructive: true },
+                        },
+                      ]}
+                      onPressAction={({ nativeEvent }) => {
+                        if (nativeEvent.event === "edit") edit(preset);
+                        if (nativeEvent.event === "remove") remove(preset);
+                      }}
+                    >
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={[name, effort].filter(Boolean).join(", ")}
+                        accessibilityHint={gt("Edits this model. Touch and hold for more.")}
+                        disabled={!ready}
+                        onPress={() => edit(preset)}
+                        className="min-h-12 flex-row items-center gap-3 py-2 pr-2 active:opacity-60"
+                      >
+                        <ModelBrandIcon
+                          model={preset.selection.model}
+                          driver={option?.providerDriver}
+                          iconUrl={option?.providerIconUrl}
+                          size={20}
+                        />
+                        <View className="min-w-0 flex-1">
+                          <Text className="text-base text-foreground" numberOfLines={1}>
+                            {name}
+                          </Text>
+                          {option === null ? (
+                            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                              {gt("Unavailable on this environment")}
+                            </Text>
+                          ) : preset.label && preset.label !== option.label ? (
+                            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                              {option.label}
+                            </Text>
+                          ) : null}
+                        </View>
+                        {effort ? (
+                          <Text className="text-sm text-foreground-muted">{effort}</Text>
+                        ) : null}
+                      </Pressable>
+                    </Menu>
+                    {ready && presets.length > 1 ? (
+                      <SettingsDragHandle
+                        title={name}
+                        canMoveUp={index > 0}
+                        canMoveDown={index < presets.length - 1}
+                        onStart={() => setDrag({ id: preset.id, from: index, translation: 0 })}
+                        onMove={(translation) =>
+                          setDrag({ id: preset.id, from: index, translation })
+                        }
+                        onEnd={(translation, cancelled) => {
+                          const to = cancelled ? index : dropIndex(index, translation);
+                          if (to === index) {
+                            setDrag(null);
+                            return;
+                          }
+                          const drop = { id: preset.id, from: index, translation };
+                          setDrag(drop);
+                          void move(environment.environmentId, preset.id, to).finally(() => {
+                            setDrag((current) => (current === drop ? null : current));
+                          });
+                        }}
+                        onStep={(direction) => {
+                          void move(
+                            environment.environmentId,
+                            preset.id,
+                            index + (direction === "up" ? -1 : 1),
+                          );
+                        }}
+                      />
+                    ) : (
+                      <View className="w-3" />
+                    )}
+                  </View>
+                </View>
+              );
+            })}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !ready || presets.length >= MAX_MODEL_PRESETS }}
+              disabled={!ready || presets.length >= MAX_MODEL_PRESETS}
+              onPress={() =>
+                setDraft({
+                  id: uuidv4(),
+                  selection: null,
+                  label: "",
+                  isNew: true,
+                  choosingModel: true,
+                })
+              }
+              className={cn(
+                "min-h-12 flex-row items-center bg-grouped-card pr-4 active:opacity-60",
+                presets.length > 0 && "border-t border-border-subtle",
+                (!ready || presets.length >= MAX_MODEL_PRESETS) && "opacity-50",
+              )}
+            >
+              <View className="h-12 w-11 items-center justify-center">
+                <SymbolView name="plus" size={16} tintColorClassName="accent-primary-text" />
+              </View>
+              <Text className="flex-1 text-base text-primary-text">{gt("Add model")}</Text>
+              <Text className="text-sm text-foreground-muted">
+                {gt("{count} of {max}", { count: presets.length, max: MAX_MODEL_PRESETS })}
+              </Text>
+            </Pressable>
           </SettingsSection>
         )}
-        {environment ? (
-          <>
-            <SettingsSection
-              title={gt("Presets")}
-              footer={gt("Choose up to {max} presets per environment. We recommend {suggested}.", {
-                max: MAX_MODEL_PRESETS,
-                suggested: SUGGESTED_MODEL_PRESETS,
-              })}
-            >
-              {presets.map((preset, index) => {
-                const option = resolveModelPreset(preset, options);
-                const effort = option ? describeModelPresetEffort(option, preset.selection) : "";
-                const description = option
-                  ? [option.providerLabel, option.label, effort].filter(Boolean).join(" · ")
-                  : gt("Unavailable: {provider} · {model}", {
-                      provider: preset.selection.instanceId,
-                      model: preset.selection.model,
-                    });
-                return (
-                  <View
-                    key={preset.id}
-                    className={index > 0 ? "border-t border-border-subtle" : undefined}
-                    onLayout={(event) => {
-                      const height = event.nativeEvent.layout.height;
-                      setHeights((current) =>
-                        current.get(preset.id) === height
-                          ? current
-                          : new Map(current).set(preset.id, height),
-                      );
-                    }}
-                    style={{
-                      zIndex: index === dragFrom ? 1 : 0,
-                      transform: [
-                        {
-                          translateY:
-                            index === dragFrom
-                              ? (drag?.translation ?? 0)
-                              : dragFrom < dragTo && index > dragFrom && index <= dragTo
-                                ? -(heights.get(drag!.id) ?? 0)
-                                : dragFrom > dragTo && index < dragFrom && index >= dragTo
-                                  ? (heights.get(drag!.id) ?? 0)
-                                  : 0,
-                        },
-                      ],
-                    }}
-                  >
-                    <View className="flex-row items-center bg-grouped-card">
-                      <View className="min-w-0 flex-1">
-                        <ListRow
-                          label={preset.label || option?.label || preset.selection.model}
-                          description={description}
-                          disabled={!ready}
-                          onPress={() =>
-                            setDraft({
-                              id: preset.id,
-                              selection: preset.selection,
-                              label: preset.label ?? "",
-                              isNew: false,
-                              choosingModel: false,
-                            })
-                          }
-                        />
-                      </View>
-                      {ready && presets.length > 1 ? (
-                        <SettingsDragHandle
-                          title={preset.label || option?.label || preset.selection.model}
-                          canMoveUp={index > 0}
-                          canMoveDown={index < presets.length - 1}
-                          onStart={() => setDrag({ id: preset.id, from: index, translation: 0 })}
-                          onMove={(translation) =>
-                            setDrag({ id: preset.id, from: index, translation })
-                          }
-                          onEnd={(translation, cancelled) => {
-                            const to = cancelled ? index : dropIndex(index, translation);
-                            if (to === index) {
-                              setDrag(null);
-                              return;
-                            }
-                            const drop = { id: preset.id, from: index, translation };
-                            setDrag(drop);
-                            void move(environment.environmentId, preset.id, to).finally(() => {
-                              setDrag((current) => (current === drop ? null : current));
-                            });
-                          }}
-                          onStep={(direction) => {
-                            void move(
-                              environment.environmentId,
-                              preset.id,
-                              index + (direction === "up" ? -1 : 1),
-                            );
-                          }}
-                        />
-                      ) : null}
-                    </View>
-                    <ListActionRow
-                      tone="danger"
-                      label={gt("Remove {name}", {
-                        name: preset.label || option?.label || preset.selection.model,
-                      })}
-                      disabled={!ready}
-                      onPress={() => {
-                        void updatePresets((current) =>
-                          current.filter(
-                            (entry) =>
-                              entry.id !== preset.id ||
-                              entry.environmentId !== environment.environmentId,
-                          ),
-                        );
-                        if (draft?.id === preset.id) setDraft(null);
-                      }}
-                    />
-                  </View>
-                );
-              })}
-              {presets.length > 0 ? <View className="border-t border-border-subtle" /> : null}
-              <ListRow
-                label={gt("Add preset")}
-                icon="plus"
-                disabled={!ready || presets.length >= MAX_MODEL_PRESETS}
-                onPress={() =>
-                  setDraft({
-                    id: uuidv4(),
-                    selection: null,
-                    label: "",
-                    isNew: true,
-                    choosingModel: false,
-                  })
+      </ScrollView>
+      {draft && environment ? (
+        <Sheet
+          title={draft.isNew ? gt("Add model") : gt("Edit model")}
+          onClose={() => setDraft(null)}
+        >
+          <ScrollView
+            key={draft.choosingModel ? "models" : "form"}
+            contentInsetAdjustmentBehavior="automatic"
+            keyboardShouldPersistTaps="handled"
+            contentContainerClassName="gap-4 px-5 pt-2 pb-8"
+          >
+            {draft.choosingModel ? (
+              <SettingsSection
+                footer={
+                  options.length === 0
+                    ? gt("No models are available on this environment.")
+                    : undefined
                 }
-              />
-            </SettingsSection>
-            {draft ? (
+              >
+                {options.map((option, index) => (
+                  <Pressable
+                    key={option.key}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: selectedOption?.key === option.key }}
+                    accessibilityLabel={`${option.label}, ${option.providerLabel}`}
+                    onPress={() => {
+                      const variants = modelPresetEffortChoices(option);
+                      const current = describeModelPresetEffort(option, option.selection);
+                      setDraft({
+                        ...draft,
+                        choosingModel: false,
+                        selection:
+                          (variants.find((choice) => choice.label === current) ?? variants[0])
+                            ?.selection ?? option.selection,
+                      });
+                    }}
+                    className={cn(
+                      "min-h-11 flex-row items-center gap-3 bg-grouped-card px-4 py-2 active:opacity-60",
+                      index > 0 && "border-t border-border-subtle",
+                    )}
+                  >
+                    <ModelBrandIcon
+                      model={option.selection.model}
+                      driver={option.providerDriver}
+                      iconUrl={option.providerIconUrl}
+                      size={18}
+                    />
+                    <Text className="min-w-0 flex-1 text-base text-foreground" numberOfLines={1}>
+                      {option.label}
+                    </Text>
+                    <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                      {option.providerLabel}
+                    </Text>
+                    {selectedOption?.key === option.key ? (
+                      <SymbolView
+                        name="checkmark"
+                        size={15}
+                        tintColorClassName="accent-primary-text"
+                        weight="semibold"
+                      />
+                    ) : null}
+                  </Pressable>
+                ))}
+              </SettingsSection>
+            ) : (
               <>
+                <SettingsSection title={gt("Model")}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt("Change model, {model}", {
+                      model: selectedOption?.label ?? draft.selection?.model ?? "",
+                    })}
+                    onPress={() => setDraft({ ...draft, choosingModel: true })}
+                    className="min-h-12 flex-row items-center gap-3 bg-grouped-card px-4 py-2 active:opacity-60"
+                  >
+                    {draft.selection ? (
+                      <ModelBrandIcon
+                        model={draft.selection.model}
+                        driver={selectedOption?.providerDriver}
+                        iconUrl={selectedOption?.providerIconUrl}
+                        size={20}
+                      />
+                    ) : null}
+                    <Text className="min-w-0 flex-1 text-base text-foreground" numberOfLines={1}>
+                      {selectedOption?.label ?? draft.selection?.model ?? gt("Choose model")}
+                    </Text>
+                    <SymbolView
+                      name="chevron.right"
+                      size={14}
+                      tintColorClassName="accent-chevron"
+                      weight="semibold"
+                    />
+                  </Pressable>
+                </SettingsSection>
+                {choices.length > 1 && draft.selection && selectedOption ? (
+                  <SettingsSection title={gt("Effort")}>
+                    {choices.length <= 4 ? (
+                      <SegmentedControl
+                        variant="card"
+                        options={choices.map((choice) => ({
+                          value: choice.label,
+                          label: choice.label,
+                        }))}
+                        selected={currentEffort}
+                        onSelect={chooseEffort}
+                      />
+                    ) : (
+                      <Menu
+                        title={gt("Effort")}
+                        actions={choices.map((choice) => ({
+                          id: choice.label,
+                          title: choice.label,
+                          state: choice.label === currentEffort ? ("on" as const) : undefined,
+                        }))}
+                        onPressAction={({ nativeEvent }) => chooseEffort(nativeEvent.event)}
+                      >
+                        <View
+                          accessibilityRole="button"
+                          accessibilityLabel={gt("Effort: {effort}", { effort: currentEffort })}
+                          className="min-h-12 flex-row items-center gap-2 px-4 py-3"
+                        >
+                          <Text className="flex-1 text-base text-foreground">{currentEffort}</Text>
+                          <SymbolView
+                            name="chevron.down"
+                            size={13}
+                            tintColorClassName="accent-chevron"
+                            weight="semibold"
+                          />
+                        </View>
+                      </Menu>
+                    )}
+                  </SettingsSection>
+                ) : null}
                 <SettingsSection title={gt("Display name (optional)")}>
                   <AppTextInput
                     accessibilityLabel={gt("Display name (optional)")}
                     value={draft.label}
                     onChangeText={(label) => setDraft({ ...draft, label })}
-                    placeholder={gt("Use model name")}
+                    placeholder={selectedOption?.label ?? gt("Use model name")}
                     className="min-h-12 px-4 py-3 text-base text-foreground"
                   />
                 </SettingsSection>
-                <SettingsSection
-                  title={gt("Model")}
-                  footer={
-                    options.length === 0
-                      ? gt("No models are available on this environment.")
-                      : undefined
-                  }
-                >
-                  {draft.choosingModel ? (
-                    options.map((option, index) => (
-                      <ListChoiceRow
-                        key={option.key}
-                        label={option.label}
-                        description={option.providerLabel}
-                        selected={selectedOption?.key === option.key}
-                        separated={index > 0}
-                        onPress={() => {
-                          const variants = modelPresetEffortChoices(option);
-                          const effort = describeModelPresetEffort(option, option.selection);
-                          setDraft({
-                            ...draft,
-                            choosingModel: false,
-                            selection:
-                              (variants.find((choice) => choice.label === effort) ?? variants[0])
-                                ?.selection ?? option.selection,
-                          });
-                        }}
-                      />
-                    ))
-                  ) : (
-                    <ListRow
-                      label={selectedOption?.label ?? draft.selection?.model ?? gt("Choose model")}
-                      description={selectedOption?.providerLabel}
-                      disabled={options.length === 0}
-                      onPress={() => setDraft({ ...draft, choosingModel: true })}
-                    />
-                  )}
-                </SettingsSection>
-                {!draft.choosingModel && choices.length > 1 ? (
-                  <SettingsSection title={gt("Effort")}>
-                    {choices.map((choice, index) => (
-                      <ListChoiceRow
-                        key={choice.label}
-                        label={choice.label}
-                        selected={
-                          draft.selection !== null &&
-                          describeModelPresetEffort(selectedOption!, draft.selection) ===
-                            choice.label
-                        }
-                        separated={index > 0}
-                        onPress={() => setDraft({ ...draft, selection: choice.selection })}
-                      />
-                    ))}
-                  </SettingsSection>
-                ) : null}
-                <SettingsSection>
-                  <ListRow
-                    label={gt("Save preset")}
-                    disabled={
-                      draft.choosingModel ||
-                      !ready ||
-                      !selectedOption ||
-                      !draft.selection ||
-                      !resolveModelPreset(
-                        {
-                          id: draft.id,
-                          environmentId: environment.environmentId,
-                          selection: draft.selection,
-                        },
-                        options,
-                      )
-                    }
-                    onPress={save}
-                  />
-                  <ListRow label={gt("Cancel")} onPress={() => setDraft(null)} />
-                </SettingsSection>
+                <Button label={gt("Save")} disabled={!canSave} onPress={save} fullWidth />
               </>
-            ) : null}
-          </>
-        ) : null}
-      </ScrollView>
+            )}
+          </ScrollView>
+        </Sheet>
+      ) : null}
     </SettingsScreen>
   );
 }

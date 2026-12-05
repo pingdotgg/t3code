@@ -46,9 +46,13 @@ vi.mock("react-native-gesture-handler", () => ({
 vi.mock("react-native-reanimated", async () => {
   const { useState } = await import("react");
   return {
-    default: { View: () => null },
+    default: { View: ({ children }: { children?: ReactNode }) => <div>{children}</div> },
+    FadeIn: { duration: () => ({}) },
     runOnJS: (callback: unknown) => callback,
     useAnimatedStyle: () => ({}),
+    useReducedMotion: () => false,
+    withSpring: (value: number) => value,
+    withTiming: (value: number) => value,
     useSharedValue: <T,>(initial: T) =>
       useState(() => {
         let value = initial;
@@ -56,8 +60,8 @@ vi.mock("react-native-reanimated", async () => {
       })[0],
   };
 });
-vi.mock("../../components/ProviderIcon", () => ({
-  ProviderIcon: ({ provider }: { provider?: string }) => <span data-provider={provider} />,
+vi.mock("../../components/ModelBrandIcon", () => ({
+  ModelBrandIcon: ({ model }: { model: string }) => <span data-model={model} />,
 }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
@@ -65,6 +69,7 @@ vi.mock("../../components/ui/AppText", () => ({
 vi.mock("../../components/ui/GlassSurface", () => ({
   GlassSurface: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
+vi.mock("../../lib/designTokens", () => ({ MOBILE_MOTION: { adjust: 0, enter: 0, exit: 0 } }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeVariables: {} }),
 }));
@@ -74,6 +79,7 @@ const CODEX = {
   selectionKey: "codex",
   label: "Codex",
   effort: "Medium",
+  model: "gpt-6.2-astra",
   driver: "codex",
   accentColor: undefined,
   iconUrl: undefined,
@@ -85,6 +91,7 @@ const CLAUDE = {
   selectionKey: "claude",
   label: "Claude",
   effort: "High",
+  model: "claude-opus-5-5",
   driver: "claudeAgent",
 };
 const ANTIGRAVITY = {
@@ -93,6 +100,7 @@ const ANTIGRAVITY = {
   selectionKey: "agy",
   label: "Antigravity",
   effort: "Low",
+  model: "gemini-4-neon",
   driver: "antigravity",
 };
 const LAST = 286;
@@ -138,7 +146,7 @@ describe("ModelPresetRail", () => {
     using screen = setup();
     screen.tap(LAST);
     expect(screen.container.textContent).toBe("AntigravityLow");
-    expect(screen.container.querySelector('[data-provider="antigravity"]')).not.toBeNull();
+    expect(screen.container.querySelector('[data-model="gemini-4-neon"]')).not.toBeNull();
 
     act(() => {
       harness.pan.onActivate?.({ x: LAST, canceled: false });

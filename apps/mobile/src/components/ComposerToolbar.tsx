@@ -25,7 +25,8 @@ const COMPOSER_TOOLBAR_FADE_WIDTH = 18;
 const COMPOSER_TOOLBAR_SCROLL_EPSILON = 4;
 const INLINE_CONTROL_LABEL_ENTERING = FadeIn.duration(160);
 export function ComposerInlineControl(props: {
-  readonly size?: "regular" | "large";
+  /** compact is a filled chip with a 44pt touch target, for dense context rows. */
+  readonly size?: "regular" | "large" | "compact";
   readonly accessibilityHint?: string;
   readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
@@ -53,7 +54,8 @@ export function ComposerInlineControl(props: {
   const reducedMotion = useReducedMotion();
   // Keep the picker anchored to its parent while the editor changes height.
   const animatesLabel = props.iconOnly !== undefined;
-  const iconSize = props.size === "large" ? 20 : smallIconSize;
+  const compact = props.size === "compact";
+  const iconSize = props.size === "large" ? 20 : compact ? smallIconSize - 2 : smallIconSize;
   return (
     <Animated.View
       style={{
@@ -68,7 +70,12 @@ export function ComposerInlineControl(props: {
         accessibilityState={
           props.static ? undefined : { disabled: props.disabled, selected: props.selected }
         }
-        className="h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle"
+        className={
+          compact
+            ? "h-8 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 active:bg-subtle-strong"
+            : "h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle"
+        }
+        hitSlop={compact ? { top: 6, bottom: 6 } : undefined}
         disabled={props.disabled || props.static}
         onPress={props.onPress}
         onLongPress={props.onLongPress}
@@ -112,7 +119,11 @@ export function ComposerInlineControl(props: {
           >
             <Text
               className={cn(
-                props.size === "large" ? "text-base font-t3-medium" : "text-sm font-t3-medium",
+                props.size === "large"
+                  ? "text-base font-t3-medium"
+                  : compact
+                    ? "text-[13px] font-t3-medium"
+                    : "text-sm font-t3-medium",
                 props.tone === "warning"
                   ? "text-warning-foreground"
                   : props.emphasized || props.selected
@@ -137,7 +148,7 @@ export function ComposerInlineControl(props: {
         {props.showChevron === false ? null : (
           <SymbolView
             name={props.chevronDirection === "right" ? "chevron.right" : "chevron.down"}
-            size={Math.round((props.size === "large" ? 12 : 10) * scale)}
+            size={Math.round((props.size === "large" ? 12 : compact ? 8 : 10) * scale)}
             tintColorClassName={
               props.emphasized || props.selected ? "accent-icon" : "accent-icon-muted"
             }

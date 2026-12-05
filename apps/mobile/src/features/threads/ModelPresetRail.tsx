@@ -8,19 +8,62 @@ import {
   usePanGesture,
   useTapGesture,
 } from "react-native-gesture-handler";
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  runOnJS,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+  type EntryExitAnimationFunction,
+} from "react-native-reanimated";
 
-import { ProviderIcon } from "../../components/ProviderIcon";
+import { ModelBrandIcon } from "../../components/ModelBrandIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
+import { MOBILE_MOTION } from "../../lib/designTokens";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { presetStopForPosition } from "./model-preset-switcher";
 
-const THUMB_SIZE = 26;
-const DOT_SIZE = 6;
-const TRACK_PADDING = 4;
+const THUMB_SIZE = 44;
+const DOT_SIZE = 7;
+const TRACK_PADDING = 8;
+const TRACK_HEIGHT = THUMB_SIZE + TRACK_PADDING * 2;
 const DRAG_DISTANCE = 5;
+const DRAG_THUMB_SCALE = 1.08;
+const SNAP_SPRING = { damping: 20, stiffness: 260, mass: 0.7 } as const;
+const PRESENT_SPRING = { damping: 18, stiffness: 240, mass: 0.8 } as const;
+const LABEL_ENTERING = FadeIn.duration(MOBILE_MOTION.adjust);
+
+const railEntering: EntryExitAnimationFunction = () => {
+  "worklet";
+  return {
+    initialValues: { opacity: 0, transform: [{ translateY: 18 }, { scale: 0.9 }] },
+    animations: {
+      opacity: withTiming(1, { duration: MOBILE_MOTION.adjust }),
+      transform: [
+        { translateY: withSpring(0, PRESENT_SPRING) },
+        { scale: withSpring(1, PRESENT_SPRING) },
+      ],
+    },
+  };
+};
+
+const railExiting: EntryExitAnimationFunction = () => {
+  "worklet";
+  return {
+    initialValues: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }] },
+    animations: {
+      opacity: withTiming(0, { duration: MOBILE_MOTION.exit }),
+      transform: [
+        { translateY: withTiming(12, { duration: MOBILE_MOTION.exit }) },
+        { scale: withTiming(0.94, { duration: MOBILE_MOTION.exit }) },
+      ],
+    },
+  };
+};
 const RAIL_KEYBOARD_COMMANDS = [
   "paletteNext",
   "palettePrevious",
@@ -32,6 +75,7 @@ const RAIL_KEYBOARD_COMMANDS = [
 interface ModelPresetDisplay {
   readonly label: string;
   readonly effort: string;
+  readonly model: string;
   readonly driver: string | undefined;
   readonly iconUrl: string | undefined;
   readonly accentColor: string | undefined;
@@ -77,6 +121,9 @@ export function ModelPresetRail(props: {
   const count = stops.length;
   const width = useSharedValue(0);
   const gestureIndex = useSharedValue(-1);
+  const dragging = useSharedValue(false);
+  const dragX = useSharedValue(0);
+  const reducedMotion = useReducedMotion();
 
   const previewStopById = (id: string, selectionKey: string) => {
     const state = session.current;
@@ -124,6 +171,7 @@ export function ModelPresetRail(props: {
     "worklet";
     const trackWidth = width.get();
     if (trackWidth <= 0) return;
+    dragX.set(Math.max(0, Math.min(trackWidth - THUMB_SIZE, x - TRACK_PADDING - THUMB_SIZE / 2)));
     const next = presetStopForPosition(x - TRACK_PADDING, trackWidth, count, THUMB_SIZE);
     if (next !== gestureIndex.get()) {
       gestureIndex.set(next);
@@ -138,10 +186,12 @@ export function ModelPresetRail(props: {
     onActivate: (event) => {
       gestureIndex.set(-1);
       updateStop(event.x);
+      dragging.set(true);
     },
     onUpdate: (event) => updateStop(event.x),
     onDeactivate: (event) => {
       if (!event.canceled) updateStop(event.x);
+      dragging.set(false);
     },
   });
   const tap = useTapGesture({
@@ -154,15 +204,29 @@ export function ModelPresetRail(props: {
   });
   const gesture = useCompetingGestures(pan, tap);
   const position = count < 2 ? 0.5 : Math.max(0, previewIndex) / (count - 1);
-  const thumbStyle = useAnimatedStyle(() => ({
-    opacity: previewIndex < 0 || width.get() === 0 ? 0 : 1,
-    transform: [{ translateX: position * Math.max(0, width.get() - THUMB_SIZE) }],
+  // While dragging the thumb follows the finger; on release it springs to the chosen stop.
+  const settle = (value: number) => {
+    "worklet";
+    return reducedMotion ? value : withSpring(value, SNAP_SPRING);
+  };
+  const thumbStyle = useAnimatedStyle(() => {
+    const offset = position * Math.max(0, width.get() - THUMB_SIZE);
+    return {
+      opacity: previewIndex < 0 || width.get() === 0 ? 0 : 1,
+      transform: [{ translateX: dragging.get() ? dragX.get() : settle(offset) }],
+    };
+  });
+  const thumbPressStyle = useAnimatedStyle(() => ({
+    transform: [
+      { scale: withSpring(dragging.get() && !reducedMotion ? DRAG_THUMB_SCALE : 1, SNAP_SPRING) },
+    ],
   }));
   const fillStyle = useAnimatedStyle(() => {
     const trackWidth = width.get();
     if (previewIndex < 0 || trackWidth <= 0) return { width: 0 };
     const thumbWidth = Math.min(THUMB_SIZE, trackWidth);
-    return { width: thumbWidth + position * (trackWidth - thumbWidth) };
+    if (dragging.get()) return { width: thumbWidth + dragX.get() };
+    return { width: settle(thumbWidth + position * (trackWidth - thumbWidth)) };
   });
   const step = (delta: number) => {
     const choice = session.current.preview;
@@ -190,41 +254,64 @@ export function ModelPresetRail(props: {
   const model = previewStop ?? props.activeModel;
   const detail = previewStop?.available === false ? gt("Unavailable") : model.effort;
   const accent = model.accentColor ?? theme["--color-update-foreground"];
+  const fillColorStyle = useAnimatedStyle(() => ({
+    backgroundColor: reducedMotion
+      ? accent
+      : withTiming(accent, { duration: MOBILE_MOTION.adjust }),
+  }));
   const accessibilityText = detail ? `${model.label}, ${detail}` : model.label;
 
   return (
-    <GlassSurface
+    <Animated.View
       accessibilityViewIsModal
       onAccessibilityEscape={cancel}
-      className="w-full max-w-[360px] self-center border border-composer-border px-3 py-1.5"
-      fallbackColor={theme["--color-composer-surface"]}
-      style={{ borderRadius: 22 }}
+      entering={reducedMotion ? FadeIn.duration(MOBILE_MOTION.adjust) : railEntering}
+      exiting={reducedMotion ? undefined : railExiting}
+      pointerEvents="box-none"
+      className="w-full max-w-[440px] gap-3 self-center"
     >
       <View
+        pointerEvents="none"
         accessible={count === 0}
         accessibilityLabel={count === 0 ? accessibilityText : undefined}
         accessibilityElementsHidden={count > 0}
         importantForAccessibility={count > 0 ? "no-hide-descendants" : "auto"}
-        className="min-h-7 flex-row items-center justify-center gap-1.5 px-1"
+        className="min-h-8 items-center justify-center px-4"
       >
-        {model.driver ? (
-          <ProviderIcon provider={model.driver} iconUrl={model.iconUrl} size={14} />
-        ) : null}
-        <Text textRole="footnote" className="shrink font-t3-bold text-foreground" numberOfLines={1}>
-          {model.label}
-        </Text>
-        {detail ? (
+        <Animated.View
+          key={previewStop ? `${previewStop.id}:${previewStop.selectionKey}` : "active"}
+          entering={reducedMotion ? undefined : LABEL_ENTERING}
+          className="max-w-full flex-row items-center gap-2"
+        >
+          {model.driver ? (
+            <ModelBrandIcon
+              model={model.model}
+              driver={model.driver}
+              iconUrl={model.iconUrl}
+              size={18}
+            />
+          ) : null}
           <Text
-            textRole="footnote"
-            className="shrink"
+            textRole="title"
+            className="shrink font-t3-semibold text-foreground"
             numberOfLines={1}
-            style={{
-              color: previewStop?.available === false ? theme["--color-foreground-muted"] : accent,
-            }}
           >
-            {detail}
+            {model.label}
           </Text>
-        ) : null}
+          {detail ? (
+            <Text
+              textRole="title"
+              className="shrink"
+              numberOfLines={1}
+              style={{
+                color:
+                  previewStop?.available === false ? theme["--color-foreground-muted"] : accent,
+              }}
+            >
+              {detail}
+            </Text>
+          ) : null}
+        </Animated.View>
       </View>
 
       {count > 0 ? (
@@ -233,7 +320,7 @@ export function ModelPresetRail(props: {
             accessible
             collapsable={false}
             accessibilityRole="adjustable"
-            accessibilityLabel={gt("Model Switcher")}
+            accessibilityLabel={gt("Models")}
             accessibilityValue={{
               min: 1,
               max: count,
@@ -252,17 +339,26 @@ export function ModelPresetRail(props: {
               if (nativeEvent.actionName === "activate") confirm();
               if (nativeEvent.actionName === "dismiss") cancel();
             }}
-            className="h-11 justify-center"
-            style={{ direction: "ltr", paddingHorizontal: TRACK_PADDING }}
+            className="justify-center"
+            style={{ direction: "ltr", height: TRACK_HEIGHT, paddingHorizontal: TRACK_PADDING }}
           >
+            <GlassSurface
+              pointerEvents="none"
+              className="absolute inset-0 border border-composer-border"
+              fallbackColor={theme["--color-composer-surface"]}
+              style={{ borderRadius: TRACK_HEIGHT / 2 }}
+            >
+              {null}
+            </GlassSurface>
             <View
               pointerEvents="none"
-              className="h-8 justify-center overflow-hidden rounded-full bg-subtle-strong"
+              className="justify-center"
+              style={{ height: THUMB_SIZE }}
               onLayout={(event) => width.set(event.nativeEvent.layout.width)}
             >
               <Animated.View
-                className="absolute left-0 rounded-full opacity-80"
-                style={[{ height: THUMB_SIZE, backgroundColor: accent }, fillStyle]}
+                className="absolute left-0 rounded-full"
+                style={[{ height: THUMB_SIZE }, fillStyle, fillColorStyle]}
               />
               <View
                 className={count === 1 ? "items-center" : "flex-row items-center justify-between"}
@@ -275,19 +371,24 @@ export function ModelPresetRail(props: {
                     style={{
                       height: DOT_SIZE,
                       width: DOT_SIZE,
-                      opacity: stop.available ? 0.68 : 0.26,
+                      opacity: stop.available ? 0.6 : 0.22,
                     }}
                   />
                 ))}
               </View>
               <Animated.View
-                className="absolute left-0 rounded-full bg-foreground"
+                className="absolute left-0"
                 style={[{ height: THUMB_SIZE, width: THUMB_SIZE }, thumbStyle]}
-              />
+              >
+                <Animated.View
+                  className="flex-1 rounded-full bg-foreground shadow-[0_2px_8px] shadow-adaptive-black-a15-a35"
+                  style={thumbPressStyle}
+                />
+              </Animated.View>
             </View>
           </View>
         </GestureDetector>
       ) : null}
-    </GlassSurface>
+    </Animated.View>
   );
 }

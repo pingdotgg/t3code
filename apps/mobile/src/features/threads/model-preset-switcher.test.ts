@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ModelOption } from "../../lib/modelOptions";
 import { presetSelectionKey } from "../../lib/modelPresets";
 import {
+  modelBrand,
+  modelFamilyAccent,
   modelSupportsPresetRuntime,
   presetStopForPosition,
   suggestedModelPresets,
@@ -147,5 +149,22 @@ describe("model preset switcher", () => {
         "full-access",
       ),
     ).toBe(false);
+  });
+
+  it("colors the rail by model family, whichever provider runs it", () => {
+    expect(modelFamilyAccent("gpt-5.5", "cursor")).toBe("#3b82f6");
+    expect(modelFamilyAccent("claude-opus-5-5", "antigravity")).toBe("#d97757");
+    expect(modelFamilyAccent("gemini-3.8-flash", "antigravity")).toBe("#34a853");
+    expect(modelFamilyAccent("default", "codex")).toBe("#3b82f6");
+    expect(modelFamilyAccent("grok-4.7", "grok")).toBeUndefined();
+  });
+
+  it("names the company behind a model for its logo", () => {
+    expect(modelBrand("gpt-6.2-sol", "codex")).toBe("openai");
+    expect(modelBrand("gpt-5.5", "cursor")).toBe("openai");
+    expect(modelBrand("claude-fable-5-2", "claudeAgent")).toBe("anthropic");
+    expect(modelBrand("gemini-4-neon", "antigravity")).toBe("google");
+    expect(modelBrand("default", "claudeAgent")).toBe("anthropic");
+    expect(modelBrand("grok-4.7", "grok")).toBeUndefined();
   });
 });

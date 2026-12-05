@@ -101,6 +101,7 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsModelSwitcher: [
     msg("model presets", { $context: "settings search keyword" }),
+    msg("model switcher", { $context: "settings search keyword" }),
     msg("effort", { $context: "settings search keyword" }),
   ],
   SettingsFollowUp: [
@@ -163,7 +164,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg("drafts", { $context: "settings search keyword" }),
   ],
   SettingsAdvanced: [
-    msg("beta", { $context: "settings search keyword" }),
     msg("linked environments", { $context: "settings search keyword" }),
     msg("link machine", { $context: "settings search keyword" }),
     msg("fast worktree checkout", { $context: "settings search keyword" }),
@@ -174,7 +174,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("restart", { $context: "settings search keyword" }),
     msg("manage environments", { $context: "settings search keyword" }),
     msg("diagnostics", { $context: "settings search keyword" }),
-    msg("labs", { $context: "settings search keyword" }),
+    msg("features", { $context: "settings search keyword" }),
     msg("maintenance", { $context: "settings search keyword" }),
   ],
   SettingsUsage: [

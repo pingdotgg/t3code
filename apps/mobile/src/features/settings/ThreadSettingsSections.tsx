@@ -39,7 +39,7 @@ export function SettingsLabsRouteScreen() {
   const insets = useSafeAreaInsets();
 
   return (
-    <SettingsScreen title={gt("Labs")}>
+    <SettingsScreen title={gt("Features")}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -296,7 +296,7 @@ function AgentFeedbackSection() {
   );
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "agentFeedback beta update",
+    label: "agentFeedback feature update",
     reportFailure: true,
   });
   if (supported.length === 0) return null;
@@ -311,8 +311,8 @@ function AgentFeedbackSection() {
             key={environment.environmentId}
             title={
               supported.length === 1
-                ? gt("Beta: Agent feedback")
-                : gt("Beta: Agent feedback · {label}", { label: environment.label })
+                ? gt("Agent feedback")
+                : gt("Agent feedback · {label}", { label: environment.label })
             }
             {...(managed
               ? { footer: gt("Managed by {organization}.", { organization: policy?.organization }) }
@@ -348,7 +348,7 @@ function AgentFeedbackSection() {
   );
 }
 
-/** One switch per connected machine that offers the beta, since each machine's own setting decides. */
+/** One switch per connected machine that offers the feature, since each machine's own setting decides. */
 function MachineBetaSection({
   title,
   icon,
@@ -371,13 +371,13 @@ function MachineBetaSection({
   );
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: `${setting} beta update`,
+    label: `${setting} feature update`,
     reportFailure: true,
   });
   if (supported.length === 0) return null;
   return (
     <View className="gap-3">
-      <SettingsSection title={gt("Beta: {feature}", { feature: title })}>
+      <SettingsSection title={title}>
         {supported.map((environment) => {
           const policy = environment.serverConfig?.managedPolicy;
           const managed = isManagedSettingPath(policy, setting);

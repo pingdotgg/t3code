@@ -129,7 +129,7 @@
   "605a491783d18b3f": "Não foi possível ler esta thread por {via}",
   "50f19209548b70d9": "Talvez {via} precise de uma atualização para ler threads vinculadas.",
   "3d624e57d675358c": "Ambientes vinculados está desativado em {via}",
-  "01b2231effdb835f": "Ative em Configurações → Labs de {via} para ler threads das máquinas vinculadas a ele.",
+  "ced464675a508f8b": "Turn on Linked environments in {via}'s settings to read threads on the machines it links to.",
   "e767e8901a0a3f35": "{via} não está mais vinculado a {label}",
   "df3cd6ccd77084b4": "Vincule novamente em Configurações → Conexões de {via} para ler as threads dele daqui.",
   "3920637506407ca0": "O vínculo de {via} com {label} expirou",

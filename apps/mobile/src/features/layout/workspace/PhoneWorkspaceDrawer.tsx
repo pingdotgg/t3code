@@ -1,4 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
+import { AsyncResult } from "effect/reactivity";
+import { Image } from "expo-image";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
@@ -13,8 +16,11 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useKeyboardState } from "react-native-keyboard-controller";
 
+import { HALO_ICON_SOURCE } from "../../../components/brandAssets";
 import { AppText, AppTextInput } from "../../../components/ui/AppText";
-import { SymbolView, type AppSymbolName } from "../../../components/ui/AppSymbol";
+import { SymbolView } from "../../../components/ui/AppSymbol";
+import { ControlPill } from "../../../components/ui/ControlPill";
+import { Menu } from "../../../components/ui/Menu";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
@@ -22,6 +28,15 @@ import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
 import { PhoneWorkspaceDrawerContext } from "./phone-workspace-drawer-context";
 import { WORKSPACE_TAB_LABELS } from "./navigation-tabs";
+import type { DrawerOrganization } from "../../../persistence/mobile-preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
+import { useAtomCommand } from "../../../state/use-atom-command";
+
+const DRAWER_ORGANIZATIONS: ReadonlyArray<DrawerOrganization> = [
+  "priority",
+  "project",
+  "chronological",
+];
 
 export function PhoneWorkspaceDrawer(props: {
   readonly enabled: boolean;
@@ -85,42 +100,86 @@ export function PhoneWorkspaceDrawer(props: {
     .onEnd((event) => {
       if (event.translationX > 40) runOnJS(open)();
     });
-  const rows: ReadonlyArray<{ label: string; icon: AppSymbolName; onPress: () => void }> = [
-    { label: gt("New chat"), icon: "square.and.pencil", onPress: startNewTask },
-    { label: gt("Threads"), icon: "text.bubble", onPress: () => selectTab("threads") },
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const organization: DrawerOrganization =
+    (AsyncResult.isSuccess(preferences) ? preferences.value.drawerOrganization : undefined) ??
+    "project";
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const organizationTitles: Record<DrawerOrganization, string> = {
+    priority: gt("Priority"),
+    project: gt("By project"),
+    chronological: gt("Chronological list"),
+  };
+  const organizationIcons: Record<DrawerOrganization, string> = {
+    priority: "bell",
+    project: "folder",
+    chronological: "clock.arrow.circlepath",
+  };
+  const pages: ReadonlyArray<{ id: string; title: string; image: string; open: () => void }> = [
     {
-      label: gt("Projects"),
-      icon: "folder",
-      onPress: () => navigation.dispatch(StackActions.push("SettingsProjectOverview")),
+      id: "activity",
+      title: gt("Agent activity"),
+      image: "bolt.circle",
+      open: () => navigation.dispatch(StackActions.push("AgentActivity")),
     },
     {
-      label: gt("Agent activity"),
-      icon: "bolt.circle",
-      onPress: () => navigation.dispatch(StackActions.push("AgentActivity")),
+      id: "pull-requests",
+      title: gt("Pull requests"),
+      image: PullRequestGlyph.pullRequest,
+      open: () => selectTab("pullRequests"),
     },
     {
-      label: gt("Automations"),
-      icon: "clock",
-      onPress: () => navigation.dispatch(StackActions.push("SettingsScheduledTasks")),
+      id: "issues",
+      title: m(WORKSPACE_TAB_LABELS.issues),
+      image: "smallcircle.filled.circle",
+      open: () => selectTab("issues"),
     },
     {
-      label: gt("Pull requests"),
-      icon: PullRequestGlyph.pullRequest,
-      onPress: () => selectTab("pullRequests"),
+      id: "settings",
+      title: gt("Settings"),
+      image: "gearshape",
+      open: () => selectTab("settings"),
     },
-    {
-      label: m(WORKSPACE_TAB_LABELS.issues),
-      icon: "git.issue",
-      onPress: () => selectTab("issues"),
-    },
-    { label: gt("Usage"), icon: "chart.bar.xaxis", onPress: () => selectTab("usage") },
-    {
-      label: gt("Environments"),
-      icon: "desktopcomputer",
-      onPress: () => navigation.dispatch(StackActions.push("SettingsEnvironments")),
-    },
-    { label: gt("Settings"), icon: "gearshape", onPress: () => selectTab("settings") },
   ];
+  const shortcuts = [
+    {
+      id: "automations",
+      title: gt("Automations"),
+      image: "clock",
+      open: () => navigation.dispatch(StackActions.push("SettingsScheduledTasks")),
+    },
+    { id: "usage", title: gt("Usage"), image: "chart.bar.xaxis", open: () => selectTab("usage") },
+  ] as const;
+  const menuActions = [
+    {
+      id: "organize",
+      title: "",
+      displayInline: true,
+      subactions: DRAWER_ORGANIZATIONS.map((mode) => ({
+        id: `organize:${mode}`,
+        title: organizationTitles[mode],
+        image: organizationIcons[mode],
+        state: mode === organization ? ("on" as const) : ("off" as const),
+      })),
+    },
+    {
+      id: "pages",
+      title: "",
+      displayInline: true,
+      subactions: pages.map(({ id, title, image }) => ({ id, title, image })),
+    },
+  ];
+  const onMenuAction = (event: string) => {
+    const mode = DRAWER_ORGANIZATIONS.find((candidate) => event === `organize:${candidate}`);
+    if (mode) {
+      void savePreferences({ drawerOrganization: mode });
+      return;
+    }
+    const page = pages.find((candidate) => candidate.id === event);
+    if (!page) return;
+    close();
+    page.open();
+  };
 
   return (
     <PhoneWorkspaceDrawerContext value={props.enabled ? { open } : null}>
@@ -164,7 +223,25 @@ export function PhoneWorkspaceDrawer(props: {
               ]}
             >
               <View style={styles.navigation}>
-                <AppText className="px-3 pb-2 text-xl font-semibold">Halo</AppText>
+                <View style={styles.header}>
+                  <View className="flex-1 flex-row items-center gap-2.5 px-3">
+                    <Image
+                      source={HALO_ICON_SOURCE}
+                      accessibilityIgnoresInvertColors
+                      style={styles.logo}
+                    />
+                    <AppText className="text-xl font-semibold">Halo</AppText>
+                  </View>
+                  <Menu
+                    accessible
+                    accessibilityRole="button"
+                    accessibilityLabel={gt("Sidebar options")}
+                    actions={menuActions}
+                    onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
+                  >
+                    <ControlPill icon="ellipsis" accessibilityLabel={gt("Sidebar options")} />
+                  </Menu>
+                </View>
                 <AppTextInput
                   accessibilityLabel={gt("Search threads")}
                   placeholder={gt("Search", { $context: "search field placeholder" })}
@@ -174,26 +251,44 @@ export function PhoneWorkspaceDrawer(props: {
                   onBlur={() => setSearchFocused(false)}
                   autoCapitalize="none"
                   returnKeyType="search"
-                  className="mb-2"
+                  className="mb-1"
                 />
+                {!searchFocused && !keyboardVisible ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt("New chat")}
+                    onPress={() => {
+                      close();
+                      startNewTask();
+                    }}
+                    style={styles.row}
+                  >
+                    <SymbolView
+                      name="square.and.pencil"
+                      size={18}
+                      tintColor={colors["--color-foreground"]}
+                    />
+                    <AppText className="ml-3 text-base">{gt("New chat")}</AppText>
+                  </Pressable>
+                ) : null}
                 {!searchFocused && !keyboardVisible
-                  ? rows.map((row) => (
+                  ? shortcuts.map((shortcut) => (
                       <Pressable
-                        key={row.label}
+                        key={shortcut.id}
                         accessibilityRole="button"
-                        accessibilityLabel={row.label}
+                        accessibilityLabel={shortcut.title}
                         onPress={() => {
                           close();
-                          row.onPress();
+                          shortcut.open();
                         }}
                         style={styles.row}
                       >
                         <SymbolView
-                          name={row.icon}
+                          name={shortcut.image}
                           size={18}
                           tintColor={colors["--color-foreground"]}
                         />
-                        <AppText className="ml-3 text-base">{row.label}</AppText>
+                        <AppText className="ml-3 text-base">{shortcut.title}</AppText>
                       </Pressable>
                     ))
                   : null}
@@ -203,6 +298,7 @@ export function PhoneWorkspaceDrawer(props: {
                 visible={visible}
                 onNavigate={close}
                 showProjectGroups
+                organization={organization}
                 expandedProjects={expandedProjects}
                 onToggleProject={toggleProject}
               />
@@ -219,5 +315,7 @@ const styles = StyleSheet.create({
   backdrop: { backgroundColor: "rgba(0, 0, 0, 0.48)" },
   drawer: { position: "absolute", left: 0, top: 0, bottom: 0 },
   navigation: { paddingHorizontal: 12, paddingBottom: 4 },
+  header: { flexDirection: "row", alignItems: "center", paddingBottom: 8 },
+  logo: { width: 30, height: 30, borderRadius: 8 },
   row: { minHeight: 44, paddingHorizontal: 12, flexDirection: "row", alignItems: "center" },
 });

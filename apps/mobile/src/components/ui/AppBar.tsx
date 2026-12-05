@@ -86,6 +86,13 @@ export function AppBar(props: AppBarProps) {
     phoneDrawer && route?.name === "Thread" && !threadParent && props.onBackToList
       ? phoneDrawer
       : null;
+  const blocksHomeSwipe = phoneDrawerButton !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- iPhone has no thread list behind a conversation, so its back swipe must not reveal Home
+  useLayoutEffect(() => {
+    if (!blocksHomeSwipe || props.embedded || props.sheet) return;
+    navigation?.setOptions({ gestureEnabled: false });
+    return () => navigation?.setOptions({ gestureEnabled: true });
+  }, [blocksHomeSwipe, navigation, props.embedded, props.sheet]);
   const rootBack =
     !layout.usesSplitView && props.onBackToList && navigation?.canGoBack() === false
       ? props.onBackToList

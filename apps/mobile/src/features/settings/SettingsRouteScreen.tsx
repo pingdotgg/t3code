@@ -250,7 +250,7 @@ function useSettingsIndexSections(connections: readonly SettingsListRow[]): Sett
       rows: [
         page("SettingsAppearance", "paintbrush", gt("Appearance")),
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt("Conversations")),
-        page("SettingsModelSwitcher", "slider.horizontal.3", gt("Model Switcher")),
+        page("SettingsModelSwitcher", "brain", gt("Models")),
         page("SettingsVoice", "mic", gt("Voice")),
       ],
     },

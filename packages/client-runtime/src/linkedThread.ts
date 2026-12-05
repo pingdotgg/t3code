@@ -158,7 +158,7 @@ export function linkedThreadFailure(
         title: resolve(msg("Linked environments is off on {via}", { via })),
         detail: resolve(
           msg(
-            "Turn it on in {via}'s Settings → Labs to read threads on the machines it links to.",
+            "Turn on Linked environments in {via}'s settings to read threads on the machines it links to.",
             {
               via,
             },

@@ -129,7 +129,7 @@
   "605a491783d18b3f": "No se pudo leer este hilo a través de {via}",
   "50f19209548b70d9": "Puede que {via} necesite actualizarse para poder leer hilos vinculados.",
   "3d624e57d675358c": "Entornos vinculados está desactivado en {via}",
-  "01b2231effdb835f": "Actívalo en Ajustes → Labs de {via} para leer hilos de las máquinas que vincula.",
+  "ced464675a508f8b": "Turn on Linked environments in {via}'s settings to read threads on the machines it links to.",
   "e767e8901a0a3f35": "{via} ya no está vinculado a {label}",
   "df3cd6ccd77084b4": "Vuelve a vincularlo en Ajustes → Conexiones de {via} para leer sus hilos desde aquí.",
   "3920637506407ca0": "El vínculo de {via} a {label} ha caducado",

@@ -111,8 +111,6 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
-const COMPACT_DRAFT_CONTEXT_HEIGHT = 340;
-
 function NewTaskWorkspaceIcon(props: {
   readonly workspaceMode: "local" | "worktree";
   readonly worktreePath: string | null;
@@ -787,120 +785,125 @@ export function NewTaskDraftScreen(props: {
   const placeholder = flow.isScratchDraft
     ? gt("Ask anything")
     : gt("What should we build in {project}?", { project: contextProjectLabel });
-  const contextControls = (
-    <View className="flex-row items-center gap-1">
-      <View className="min-w-0 shrink">
-        <ComposerInlineControl
-          accessibilityHint={gt("Opens the project picker")}
-          accessibilityLabel={gt("Project: {project}", { project: contextProjectLabel })}
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          icon="folder"
-          label={contextProjectLabel}
-          maxWidth="100%"
-          onPress={chooseProject}
-        />
-      </View>
-      <View className="min-w-0 shrink">
-        <ComposerInlineControl
-          accessibilityLabel={
-            connectionState === "connected"
-              ? gt("Choose environment, {label}, Connected", { label: selectedEnvironmentLabel })
-              : gt("Choose environment, {label}, Offline", { label: selectedEnvironmentLabel })
-          }
-          chevronDirection="right"
-          disabled={isComposerInteractionLocked}
-          renderIcon={(size) => (
-            <EnvironmentMachineSymbol
-              kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
-              size={size}
-              tintColorClassName="accent-icon-muted"
-            />
-          )}
-          label={selectedEnvironmentLabel}
-          maxWidth="100%"
-          onPress={() => openContextPicker("NewTaskEnvironment")}
-          suffix={
-            connectionState === "connected" ? null : (
-              <ConnectionStatusDot state="error" pulse={false} size={6} />
-            )
-          }
-        />
-      </View>
-    </View>
-  );
-
   const startsNewWorktree = flow.workspaceMode === "worktree";
   const offersRepositoryChoice =
     startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
-  const workspaceControls = (compact: boolean) => (
-    <View className={compact ? "flex-row items-center gap-x-1" : "items-start"}>
-      <View className="min-w-0 shrink">
-        <ComposerInlineControl
-          accessibilityHint={
-            flow.workspaceMode === "local"
-              ? gt("Switches to a new worktree")
-              : gt("Switches to the current checkout")
-          }
-          accessibilityLabel={workspaceLabel}
-          disabled={isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)}
-          renderIcon={(size) => (
-            <NewTaskWorkspaceIcon
-              workspaceMode={flow.workspaceMode}
-              worktreePath={flow.selectedWorktreePath}
-              size={size}
+  // One flat run of chips in reading order: project, machine, workspace, branch.
+  const contextChips = (
+    <>
+      <ComposerInlineControl
+        size="compact"
+        accessibilityHint={gt("Opens the project picker")}
+        accessibilityLabel={gt("Project: {project}", { project: contextProjectLabel })}
+        chevronDirection="right"
+        disabled={isComposerInteractionLocked}
+        icon="folder"
+        label={contextProjectLabel}
+        maxWidth={170}
+        onPress={chooseProject}
+      />
+      <ComposerInlineControl
+        size="compact"
+        accessibilityLabel={
+          connectionState === "connected"
+            ? gt("Choose environment, {label}, Connected", { label: selectedEnvironmentLabel })
+            : gt("Choose environment, {label}, Offline", { label: selectedEnvironmentLabel })
+        }
+        chevronDirection="right"
+        disabled={isComposerInteractionLocked}
+        renderIcon={(size) => (
+          <EnvironmentMachineSymbol
+            kind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
+            size={size}
+            tintColorClassName="accent-icon-muted"
+          />
+        )}
+        label={selectedEnvironmentLabel}
+        maxWidth={190}
+        onPress={() => openContextPicker("NewTaskEnvironment")}
+        suffix={
+          connectionState === "connected" ? null : (
+            <ConnectionStatusDot state="error" pulse={false} size={6} />
+          )
+        }
+      />
+      {flow.canChooseWorkspace ? (
+        <>
+          <ComposerInlineControl
+            size="compact"
+            accessibilityHint={
+              flow.workspaceMode === "local"
+                ? gt("Switches to a new worktree")
+                : gt("Switches to the current checkout")
+            }
+            accessibilityLabel={workspaceLabel}
+            disabled={
+              isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)
+            }
+            renderIcon={(size) => (
+              <NewTaskWorkspaceIcon
+                workspaceMode={flow.workspaceMode}
+                worktreePath={flow.selectedWorktreePath}
+                size={size}
+              />
+            )}
+            label={workspaceLabel}
+            maxWidth={170}
+            onPress={() =>
+              flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")
+            }
+            showChevron={false}
+            suffix={
+              <SymbolView
+                name="arrow.left.arrow.right"
+                size={9}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+            }
+            suffixWidth={10}
+          />
+          {offersRepositoryChoice ? (
+            <ComposerInlineControl
+              size="compact"
+              accessibilityHint={gt("Chooses the repositories the new worktree holds")}
+              accessibilityLabel={gt("Repositories in the new worktree: {selection}", {
+                selection: flow.worktreeRepositorySelection.label,
+              })}
+              chevronDirection="right"
+              disabled={isComposerInteractionLocked}
+              icon="folder.badge.plus"
+              label={flow.worktreeRepositorySelection.label}
+              maxWidth={190}
+              onPress={() => openContextPicker("NewTaskRepositories")}
+              {...(flow.worktreeRepositorySelection.needsChoice
+                ? { tone: "warning" as const }
+                : {})}
+            />
+          ) : null}
+          {startsNewWorktree && !flow.isGitRepo ? (
+            <Text className="px-1 text-[13px] text-foreground-muted" numberOfLines={1}>
+              <T>Each repository starts from its own default branch</T>
+            </Text>
+          ) : (
+            <ComposerInlineControl
+              size="compact"
+              accessibilityLabel={
+                startsNewWorktree
+                  ? gt("Base branch: {branch}", { branch: selectedBranchLabel })
+                  : gt("Branch: {branch}", { branch: selectedBranchLabel })
+              }
+              chevronDirection="right"
+              disabled={isComposerInteractionLocked || !flow.isGitRepo}
+              icon="arrow.triangle.branch"
+              label={showBranchLoading ? gt("Loading branches…") : selectedBranchLabel}
+              maxWidth={190}
+              onPress={() => openContextPicker("NewTaskBranch")}
             />
           )}
-          label={workspaceLabel}
-          maxWidth="100%"
-          onPress={() =>
-            flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")
-          }
-          showChevron={false}
-        />
-      </View>
-
-      {offersRepositoryChoice ? (
-        <View className="min-w-0 shrink">
-          <ComposerInlineControl
-            accessibilityHint={gt("Chooses the repositories the new worktree holds")}
-            accessibilityLabel={gt("Repositories in the new worktree: {selection}", {
-              selection: flow.worktreeRepositorySelection.label,
-            })}
-            chevronDirection="right"
-            disabled={isComposerInteractionLocked}
-            icon="folder.badge.plus"
-            label={flow.worktreeRepositorySelection.label}
-            maxWidth="100%"
-            onPress={() => openContextPicker("NewTaskRepositories")}
-            {...(flow.worktreeRepositorySelection.needsChoice ? { tone: "warning" as const } : {})}
-          />
-        </View>
+        </>
       ) : null}
-      {startsNewWorktree && !flow.isGitRepo ? (
-        <View className="min-h-8 min-w-0 shrink justify-center px-2">
-          <Text className="text-sm text-foreground-muted" numberOfLines={1}>
-            <T>Each repository starts from its own default branch</T>
-          </Text>
-        </View>
-      ) : (
-        <View className="min-w-0 shrink">
-          <ComposerInlineControl
-            accessibilityLabel={
-              startsNewWorktree
-                ? gt("Base branch: {branch}", { branch: selectedBranchLabel })
-                : gt("Branch: {branch}", { branch: selectedBranchLabel })
-            }
-            chevronDirection="right"
-            disabled={isComposerInteractionLocked || !flow.isGitRepo}
-            icon="arrow.triangle.branch"
-            label={showBranchLoading ? gt("Loading branches…") : selectedBranchLabel}
-            maxWidth="100%"
-            onPress={() => openContextPicker("NewTaskBranch")}
-          />
-        </View>
-      )}
-    </View>
+    </>
   );
 
   const draftControls = (viewportHeight: number) => (
@@ -942,18 +945,16 @@ export function NewTaskDraftScreen(props: {
             horizontal
             contentInsetAdjustmentBehavior="never"
             keyboardShouldPersistTaps="handled"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ alignItems: "center", gap: 6, paddingHorizontal: 4 }}
           >
-            {contextControls}
-            {flow.canChooseWorkspace ? workspaceControls(true) : null}
+            {contextChips}
           </NativeScrollView>
         </View>
       ) : (
-        <>
-          {contextControls}
-          {flow.canChooseWorkspace
-            ? workspaceControls(viewportHeight < COMPACT_DRAFT_CONTEXT_HEIGHT)
-            : null}
-        </>
+        <View className="flex-row flex-wrap items-center gap-x-1.5 gap-y-2 px-1">
+          {contextChips}
+        </View>
       )}
     </View>
   );

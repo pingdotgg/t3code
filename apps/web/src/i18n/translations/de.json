@@ -129,7 +129,7 @@
   "605a491783d18b3f": "Dieser Thread konnte nicht über {via} gelesen werden",
   "50f19209548b70d9": "{via} braucht möglicherweise ein Update, bevor es verknüpfte Threads lesen kann.",
   "3d624e57d675358c": "Verknüpfte Umgebungen ist auf {via} deaktiviert",
-  "01b2231effdb835f": "Aktiviere es in den Einstellungen → Labs von {via}, um Threads auf den damit verknüpften Rechnern zu lesen.",
+  "ced464675a508f8b": "Turn on Linked environments in {via}'s settings to read threads on the machines it links to.",
   "e767e8901a0a3f35": "{via} ist nicht mehr mit {label} verknüpft",
   "df3cd6ccd77084b4": "Verknüpfe es erneut in den Einstellungen → Verbindungen von {via}, um seine Threads von hier aus zu lesen.",
   "3920637506407ca0": "Die Verknüpfung von {via} zu {label} ist abgelaufen",

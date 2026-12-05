@@ -20,7 +20,7 @@ export function SettingsAdvancedRouteScreen() {
       >
         <SettingsSection>
           <SettingsRow icon="stethoscope" label={gt("Diagnostics")} target="SettingsDiagnostics" />
-          <SettingsRow icon="flask" label={gt("Labs")} target="SettingsLabs" />
+          <SettingsRow icon="flask" label={gt("Features")} target="SettingsLabs" />
           <SettingsRow
             icon="arrow.clockwise"
             label={gt("Maintenance")}

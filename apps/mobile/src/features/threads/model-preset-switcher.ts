@@ -74,3 +74,26 @@ export function presetStopForPosition(
   const progress = Math.max(0, Math.min(1, (x - thumb / 2) / (width - thumb)));
   return Math.round(progress * (count - 1));
 }
+
+export type ModelBrand = "openai" | "anthropic" | "google";
+
+const MODEL_FAMILIES = [
+  { pattern: /gemini/, brand: "google", color: "#34a853" },
+  { pattern: /claude|opus|sonnet|haiku|fable/, brand: "anthropic", color: "#d97757" },
+  { pattern: /gpt|codex|^o\d/, brand: "openai", color: "#3b82f6" },
+] as const;
+const DRIVER_BRANDS: Record<string, ModelBrand> = { codex: "openai", claudeAgent: "anthropic" };
+
+/** The company behind a model, from its name first so GPT on Cursor still reads as OpenAI. */
+export function modelBrand(model: string, driver: string | undefined): ModelBrand | undefined {
+  const slug = model.toLowerCase();
+  return (
+    MODEL_FAMILIES.find((family) => family.pattern.test(slug))?.brand ??
+    (driver ? DRIVER_BRANDS[driver] : undefined)
+  );
+}
+
+export function modelFamilyAccent(model: string, driver: string | undefined): string | undefined {
+  const brand = modelBrand(model, driver);
+  return MODEL_FAMILIES.find((family) => family.brand === brand)?.color;
+}

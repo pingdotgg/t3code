@@ -129,7 +129,7 @@
   "605a491783d18b3f": "{via}을(를) 통해 이 스레드를 읽지 못했습니다",
   "50f19209548b70d9": "연결된 스레드를 읽으려면 {via}을(를) 업데이트해야 할 수 있습니다.",
   "3d624e57d675358c": "{via}에서 연결된 환경이 꺼져 있습니다",
-  "01b2231effdb835f": "{via}의 설정 → Labs에서 켜면 연결된 기기의 스레드를 읽을 수 있습니다.",
+  "ced464675a508f8b": "Turn on Linked environments in {via}'s settings to read threads on the machines it links to.",
   "e767e8901a0a3f35": "{via}이(가) 더 이상 {label}에 연결되어 있지 않습니다",
   "df3cd6ccd77084b4": "여기에서 스레드를 읽으려면 {via}의 설정 → 연결에서 다시 연결하세요.",
   "3920637506407ca0": "{via}에서 {label}(으)로의 연결이 만료되었습니다",

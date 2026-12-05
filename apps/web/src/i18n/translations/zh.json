@@ -129,7 +129,7 @@
   "605a491783d18b3f": "无法通过 {via} 读取此会话",
   "50f19209548b70d9": "{via} 可能需要更新后才能读取关联的会话。",
   "3d624e57d675358c": "{via} 上的关联环境已关闭",
-  "01b2231effdb835f": "在 {via} 的设置 → Labs 中开启，即可读取其关联机器上的会话。",
+  "ced464675a508f8b": "Turn on Linked environments in {via}'s settings to read threads on the machines it links to.",
   "e767e8901a0a3f35": "{via} 已不再关联 {label}",
   "df3cd6ccd77084b4": "在 {via} 的设置 → 连接中重新关联，即可从这里读取其会话。",
   "3920637506407ca0": "{via} 到 {label} 的关联已过期",

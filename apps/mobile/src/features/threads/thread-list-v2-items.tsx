@@ -800,6 +800,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly searchMatch?: EnvironmentThreadSearchMatch;
   readonly searchQuery?: string;
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
+  /** One line for the phone drawer: the title, plus a status only when the chat has one. */
+  readonly compact?: "indented" | "flush";
+  readonly compactContext?: string | null;
 }) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const titleTypography = useScaledTextRole("body");
@@ -1647,8 +1650,100 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     cardContent
   );
 
+  const compactContent = props.compact ? (
+    <View
+      className={cn(
+        "min-h-10 flex-row items-center gap-2 py-2 pr-3",
+        props.compact === "indented" ? "pl-10" : "pl-3",
+      )}
+    >
+      <Text
+        className={cn(
+          "min-w-0 flex-1 text-sm",
+          selected
+            ? selectedThreadRowColors.foregroundClassName
+            : recede
+              ? rowAppearance.mutedForegroundClassName
+              : rowAppearance.foregroundClassName,
+          isRegeneratingTitle && "opacity-55",
+        )}
+        numberOfLines={1}
+      >
+        {thread.title}
+        {props.compactContext ? (
+          <Text
+            className={
+              selected
+                ? selectedThreadRowColors.mutedForegroundClassName
+                : rowAppearance.tertiaryForegroundClassName
+            }
+          >
+            {`  ${props.compactContext}`}
+          </Text>
+        ) : null}
+      </Text>
+      {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+      {showsWoke || statusLabel ? (
+        <View className="flex-row items-center gap-1">
+          <SymbolView
+            name={showsWoke ? "bell.badge" : statusLabel!.icon}
+            size={12}
+            tintColorClassName={
+              selected
+                ? selectedThreadRowColors.iconTintClassName
+                : showsWoke
+                  ? "accent-warning-foreground"
+                  : statusLabel!.iconTintClassName
+            }
+            type="monochrome"
+            weight="semibold"
+          />
+          {showsWoke || statusLabel!.label ? (
+            <Text
+              className={cn(
+                "text-xs font-t3-medium",
+                selected
+                  ? selectedThreadRowColors.foregroundClassName
+                  : showsWoke
+                    ? "text-warning-foreground"
+                    : statusLabel!.className,
+              )}
+            >
+              {showsWoke
+                ? gt("Woke", { $context: "thread came back from snooze" })
+                : statusLabel!.label}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  ) : null;
+
   const rowContent = (close: () => void) =>
-    variant === "card" ? (
+    compactContent ? (
+      <RowPressable
+        key={`${thread.environmentId}:${thread.id}`}
+        interactionClassName={rowAppearance.interactionClassName}
+        interactionOpacity={rowAppearance.interactionOpacity}
+        accessibilityHint={swipeAccessibilityHint}
+        accessibilityLabel={rowAccessibilityLabel}
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
+        accessibilityActions={rowAccessibilityActions}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
+          if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
+        }}
+        className={rowAppearance.className}
+        onPress={() => {
+          close();
+          selectThread();
+        }}
+        style={rowAppearance.style}
+      >
+        {compactContent}
+      </RowPressable>
+    ) : variant === "card" ? (
       <RowPressable
         key={`${thread.environmentId}:${thread.id}`}
         interactionClassName={rowAppearance.interactionClassName}

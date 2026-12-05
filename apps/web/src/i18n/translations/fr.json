@@ -129,7 +129,7 @@
   "605a491783d18b3f": "Impossible de lire ce fil via {via}",
   "50f19209548b70d9": "{via} a peut-être besoin d’une mise à jour pour lire les fils associés.",
   "3d624e57d675358c": "Les environnements associés sont désactivés sur {via}",
-  "01b2231effdb835f": "Activez-les dans Paramètres → Labs de {via} pour lire les fils des machines qui lui sont associées.",
+  "ced464675a508f8b": "Turn on Linked environments in {via}'s settings to read threads on the machines it links to.",
   "e767e8901a0a3f35": "{via} n’est plus associé à {label}",
   "df3cd6ccd77084b4": "Associez-le à nouveau dans Paramètres → Connexions de {via} pour lire ses fils d’ici.",
   "3920637506407ca0": "L’association de {via} à {label} a expiré",

@@ -5,6 +5,7 @@ import type {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 
+import type { DrawerOrganization } from "../../../persistence/mobile-preferences";
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import { uuidv4 } from "../../../lib/uuid";
 import { usePendingTaskListActions } from "../../home/usePendingTaskListActions";
@@ -48,11 +49,17 @@ export function WorkspaceThreadSidebar(
     readonly showProjectGroups?: boolean;
     readonly expandedProjects?: ReadonlySet<string>;
     readonly onToggleProject?: (key: string) => void;
+    readonly organization?: DrawerOrganization;
   } = {},
 ) {
   const navigation = useNavigation();
-  const { layout, setPrimarySidebarSearchQuery, revealPrimarySidebar, openWorkspaceTab } =
-    useAdaptiveWorkspaceLayout();
+  const {
+    layout,
+    setPrimarySidebarSearchQuery,
+    revealPrimarySidebar,
+    openWorkspaceTab,
+    startNewTaskIn,
+  } = useAdaptiveWorkspaceLayout();
   const { panes, primarySidebarSearchQuery } = useWorkspacePaneState();
   const selectDetail = useSelectWorkspaceDetail();
   const openThreadPullRequests = useOpenThreadPullRequests();
@@ -67,6 +74,15 @@ export function WorkspaceThreadSidebar(
       showProjectGroups={props.showProjectGroups}
       expandedProjects={props.expandedProjects}
       onToggleProject={props.onToggleProject}
+      organization={props.organization}
+      onNewChatInProject={
+        props.showProjectGroups
+          ? (project) => {
+              props.onNavigate?.();
+              startNewTaskIn(project);
+            }
+          : undefined
+      }
       width={props.width ?? layout.listPaneWidth ?? 0}
       visible={props.visible ?? panes.primarySidebarVisible}
       onRequestVisibility={revealPrimarySidebar}

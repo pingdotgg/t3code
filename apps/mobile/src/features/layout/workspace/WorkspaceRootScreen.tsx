@@ -50,6 +50,7 @@ import {
 } from "./useSystemWorkspaceTabBar";
 import { openSettings } from "../../settings/settings-navigation";
 import { usePhoneWorkspaceDrawer } from "./phone-workspace-drawer-context";
+import { PhoneChatLauncher } from "./PhoneChatLauncher";
 import { withNativeGlassHeaderItem } from "../native-glass-header-items";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
@@ -197,7 +198,11 @@ function WorkspaceRootContent() {
           ) : enabled.length === 0 ? (
             <WorkspaceNoTabs />
           ) : state.selectedTab === "threads" ? (
-            <HomeRouteScreen />
+            drawer ? (
+              <PhoneChatLauncher />
+            ) : (
+              <HomeRouteScreen />
+            )
           ) : state.selectedTab === "pullRequests" ? (
             <PullRequestsScreen />
           ) : state.selectedTab === "issues" ? (

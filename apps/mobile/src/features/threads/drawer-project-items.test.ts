@@ -4,23 +4,26 @@ import { describe, expect, it } from "vite-plus/test";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import type { ThreadListV2ListItem } from "./threadListV2";
 import {
+  chronologicalDrawerItems,
+  drawerDateBucket,
   drawerListOptions,
   drawerProjectItems,
   showDrawerProjectGroups,
 } from "./drawer-project-items";
 
 const environmentId = EnvironmentId.make("env");
-const project = (key: string, refs: string[]): HomeProjectScope =>
+const project = (key: string, refs: string[], pinned = false): HomeProjectScope =>
   ({
     key,
     title: key,
+    pinned,
     projectRefs: refs.map((ref) => ({ environmentId, projectId: ProjectId.make(ref) })),
   }) as unknown as HomeProjectScope;
-const thread = (key: string, projectId: string): ThreadListV2ListItem =>
+const thread = (key: string, projectId: string, updatedAt = "2026-12-05T12:00:00.000Z") =>
   ({
     type: "v2-thread",
     key,
-    item: { thread: { environmentId, projectId: ProjectId.make(projectId) } },
+    item: { thread: { environmentId, projectId: ProjectId.make(projectId), updatedAt } },
   }) as ThreadListV2ListItem;
 const pending = (key: string, projectId: string): ThreadListV2ListItem =>
   ({
@@ -56,7 +59,7 @@ describe("drawer project groups", () => {
 
   it("shows collapsed project headings without rendering their threads", () => {
     const rows = drawerProjectItems([project("project", ["a"])], [thread("chat", "a")], new Set());
-    expect(rows.map((row) => row.type)).toEqual(["drawer-projects-label", "drawer-project"]);
+    expect(rows.map((row) => row.type)).toEqual(["drawer-section-label", "drawer-project"]);
     expect(rows[1]).toMatchObject({ title: "project", expanded: false, count: 1 });
   });
 
@@ -67,7 +70,7 @@ describe("drawer project groups", () => {
       new Set(["group"]),
     );
     expect(rows.map((row) => row.type)).toEqual([
-      "drawer-projects-label",
+      "drawer-section-label",
       "drawer-project",
       "drawer-project-thread",
       "drawer-project-thread",
@@ -84,7 +87,88 @@ describe("drawer project groups", () => {
     expect(rows[4]).toMatchObject({ title: "other", expanded: false, count: 1 });
   });
 
+  it("shows five chats per open project with a row to reveal the rest", () => {
+    const chats = Array.from({ length: 8 }, (_, index) => thread(`chat-${index}`, "a"));
+    const keys = (rows: ReturnType<typeof drawerProjectItems>) =>
+      rows.flatMap((row) => (row.type === "drawer-project-thread" ? [row.item.key] : []));
+    const capped = drawerProjectItems([project("p", ["a"])], chats, new Set(["p"]));
+    expect(keys(capped)).toEqual(["chat-0", "chat-1", "chat-2", "chat-3", "chat-4"]);
+    expect(capped.at(-1)).toMatchObject({
+      type: "drawer-project-more",
+      projectKey: "p",
+      hiddenCount: 3,
+      showingAll: false,
+    });
+
+    const all = drawerProjectItems([project("p", ["a"])], chats, new Set(["p"]), new Set(["p"]));
+    expect(keys(all)).toHaveLength(8);
+    expect(all.at(-1)).toMatchObject({ type: "drawer-project-more", showingAll: true });
+  });
+
+  it("keeps the open chat visible past the limit and adds no row at five or fewer", () => {
+    const chats = Array.from({ length: 7 }, (_, index) => thread(`chat-${index}`, "a"));
+    const rows = drawerProjectItems(
+      [project("p", ["a"])],
+      chats,
+      new Set(["p"]),
+      new Set(),
+      (item) => item.key === "chat-6",
+    );
+    expect(
+      rows.flatMap((row) => (row.type === "drawer-project-thread" ? [row.item.key] : [])),
+    ).toEqual(["chat-0", "chat-1", "chat-2", "chat-3", "chat-4", "chat-6"]);
+    expect(rows.at(-1)).toMatchObject({ type: "drawer-project-more", hiddenCount: 1 });
+
+    const few = drawerProjectItems([project("p", ["a"])], chats.slice(0, 5), new Set(["p"]));
+    expect(few.some((row) => row.type === "drawer-project-more")).toBe(false);
+  });
+
   it("does not create project sections when no projects are present", () => {
     expect(drawerProjectItems([], [thread("chat", "a")], new Set())).toEqual([]);
+  });
+
+  it("lists pinned projects under their own heading ahead of the rest", () => {
+    const rows = drawerProjectItems(
+      [project("pinned", ["a"], true), project("other", ["b"])],
+      [],
+      new Set(),
+    );
+    expect(
+      rows.map((row) => (row.type === "drawer-section-label" ? row.section : row.key)),
+    ).toEqual(["pinned", "drawer-project:pinned", "projects", "drawer-project:other"]);
+  });
+
+  it("buckets dates relative to the start of today", () => {
+    const now = new Date(2026, 11, 5, 9);
+    const at = (days: number) => new Date(2026, 11, 5 - days, 12).getTime();
+    expect(drawerDateBucket(at(0), now)).toEqual({ kind: "today" });
+    expect(drawerDateBucket(at(1), now)).toEqual({ kind: "yesterday" });
+    expect(drawerDateBucket(at(5), now)).toEqual({ kind: "week" });
+    expect(drawerDateBucket(at(20), now)).toEqual({ kind: "month" });
+    expect(drawerDateBucket(new Date(2026, 8, 3).getTime(), now)).toEqual({
+      kind: "calendar",
+      year: 2026,
+      month: 8,
+    });
+  });
+
+  it("lists chats newest first under date headings, with drafts leading", () => {
+    const now = new Date("2026-12-05T18:00:00.000Z");
+    const rows = chronologicalDrawerItems(
+      [
+        thread("old", "a", "2026-12-01T12:00:00.000Z"),
+        pending("draft", "a"),
+        thread("new", "b", "2026-12-05T17:00:00.000Z"),
+      ],
+      now,
+    );
+    expect(rows.map((row) => row.key)).toEqual([
+      "drawer-section:recent",
+      "drawer-chrono:draft",
+      "drawer-date:today",
+      "drawer-chrono:new",
+      "drawer-date:week",
+      "drawer-chrono:old",
+    ]);
   });
 });

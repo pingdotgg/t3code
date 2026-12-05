@@ -93,7 +93,11 @@ import {
 import { startOpeningDetail } from "./workspace/useSelectWorkspaceDetail";
 import { useWorkspaceTabs } from "./workspace/WorkspaceTabsContext";
 import { HomeListOptionsProvider } from "../home/home-list-options";
-import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
+import {
+  buildHomeProjectScopes,
+  resolveHomeProjectFilterScope,
+  type HomeProjectScope,
+} from "../home/homeThreadList";
 import { newTaskDestination, newTaskFilteredProject } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
@@ -110,7 +114,7 @@ import {
   NativeWorkspaceInspectorContext,
 } from "../../native/v5-workspace-context";
 
-import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
+import { useDeviceType, useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { AndroidHingeObserver } from "../../native/AndroidHingeObserver";
 import { WindowHingeContext } from "../../native/window-hinge-context";
 import { useAndroidWorkspaceRoot } from "./workspace/AndroidWorkspaceTabsProvider";
@@ -221,6 +225,7 @@ function useStableActions(actions: Required<AdaptiveWorkspaceActions>): Adaptive
   });
   const [stable] = useState((): AdaptiveWorkspaceActions => ({
     startNewTask: () => latest.current.startNewTask(),
+    startNewTaskIn: (project) => latest.current.startNewTaskIn(project),
     selectDetail: (detail, sheet) => latest.current.selectDetail(detail, sheet),
     registerWorkspaceInspector: (content, routeKey, revealKey) =>
       latest.current.registerWorkspaceInspector(content, routeKey, revealKey),
@@ -280,6 +285,7 @@ function AdaptiveWorkspaceLayoutContent(
   const usesPresentationHost = use(WorkspacePresentationHostContext);
   const windowDimensions = useWindowDimensions();
   const nativeMetrics = useNativeLayoutMetrics();
+  const deviceType = useDeviceType();
   const { width: viewportWidth, height } = nativeMetrics ?? windowDimensions;
   const pathname = props.pathname;
   const workspace = useWorkspaceTabs();
@@ -598,8 +604,10 @@ function AdaptiveWorkspaceLayoutContent(
   const projects = useProjects();
   const compactAndroidSettings =
     Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
+  // The iPhone drawer has no thread list, so its old saved filter must not pick the project.
+  const usesPhoneDrawer = Platform.OS === "ios" && deviceType === "phone" && !layout.usesSplitView;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
-  const handleStartNewTask = () => {
+  const handleStartNewTask = (chosenScope?: HomeProjectScope) => {
     const state = rootStackState(navigation);
     const currentRoute = workspaceRoutesOf(
       state?.routes.slice(0, state.index + 1) ?? [],
@@ -630,11 +638,17 @@ function AdaptiveWorkspaceLayoutContent(
       appAtomRegistry.get(savedConnectionsByIdAtom)[listFilters.environmentId] !== undefined
         ? listFilters.environmentId
         : null;
-    const filteredScope = resolveHomeProjectFilterScope(
-      buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGroupingMode }),
-      projects,
-      { selectedProjectKey: listFilters?.projectKey ?? null, projectGroupingMode },
-    );
+    const filteredScope = usesPhoneDrawer
+      ? undefined
+      : resolveHomeProjectFilterScope(
+          buildHomeProjectScopes({
+            projects,
+            environmentId: listEnvironmentId,
+            projectGroupingMode,
+          }),
+          projects,
+          { selectedProjectKey: listFilters?.projectKey ?? null, projectGroupingMode },
+        );
     const connectedEnvironmentIds = new Set(
       appAtomRegistry
         .get(workspaceConnections.environmentsAtom)
@@ -645,6 +659,14 @@ function AdaptiveWorkspaceLayoutContent(
       projects,
       requestId: uuidv4(),
       useLastProject: saved?.useLastProjectForNewThreads,
+      chosenProject: chosenScope
+        ? newTaskFilteredProject(
+            chosenScope,
+            null,
+            connectedEnvironmentIds,
+            saved?.lastThreadProject,
+          )
+        : undefined,
       currentProject: environmentId && projectId ? { environmentId, projectId } : undefined,
       filteredProject: filteredScope
         ? newTaskFilteredProject(
@@ -953,7 +975,8 @@ function AdaptiveWorkspaceLayoutContent(
   );
 
   const actions = useStableActions({
-    startNewTask: handleStartNewTask,
+    startNewTask: () => handleStartNewTask(),
+    startNewTaskIn: handleStartNewTask,
     selectDetail: handleSelectDetail,
     registerWorkspaceInspector,
     setPrimarySidebarSearchQuery,
