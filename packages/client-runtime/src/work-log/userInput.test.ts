@@ -96,6 +96,16 @@ describe("question text preview", () => {
     expect(
       getQuestionTextPreview(answer({ q1: "| Fruit |\n| --- |\nApple\n```\n| x |\n```" })),
     ).toBe("``` | x | ```");
+    expect(
+      getQuestionTextPreview(answer({ q1: "| Item |\n| --- |\nApple\n***\nWhich item?" })),
+    ).toBe("*** Which item?");
+  });
+
+  it("keeps indented code rows out of table detection", () => {
+    const indented = "Example:\n\n    | Fruit |\n    | --- |\n    | Apple |\n\nPick one?";
+    expect(getQuestionTextPreview(answer({ q1: indented }))).toBe(
+      "Example: | Fruit | | --- | | Apple | Pick one?",
+    );
   });
 
   it("falls back to the cleaned question text when nothing was answered", () => {

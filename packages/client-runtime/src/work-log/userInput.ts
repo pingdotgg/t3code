@@ -59,9 +59,13 @@ function isTableDelimiterRow(line: string | undefined, columns: number): boolean
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
-// GFM ends a table body at a blank line or at the start of another block.
+// GFM ends a table body at a blank line or at the start of another block: a fence,
+// heading, blockquote, list item or thematic break.
 const TABLE_BODY_END =
-  /^\s*$|^ {0,3}(?:`{3}|~{3}|#{1,6}(?:\s|$)|>|[-*+](?:\s|$)|\d{1,9}[.)](?:\s|$))/;
+  /^\s*$|^ {0,3}(?:`{3}|~{3}|#{1,6}(?:\s|$)|>|[-*+](?:\s|$)|\d{1,9}[.)](?:\s|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
+
+// A line indented four spaces (or a tab) is indented code, never a table row.
+const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 
 // Flattened GFM tables read as rows of pipes, so a one-line preview keeps only the prose
 // around them, or the header cells when the question is only a table. Fenced code is
@@ -89,7 +93,7 @@ function questionTextForPreview(text: string): string {
       prose.push(line);
       continue;
     }
-    const header = line.includes("|") ? tableCells(line) : undefined;
+    const header = line.includes("|") && !INDENTED_CODE.test(line) ? tableCells(line) : undefined;
     if (header && isTableDelimiterRow(lines[index], header.length)) {
       tableHeaders.push(...header.filter(Boolean));
       index += 1;
