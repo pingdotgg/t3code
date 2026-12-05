@@ -1226,4 +1226,84 @@ describe("signed APNs registration metadata", () => {
       ),
     );
   });
+
+  it.effect("re-localizes queued push notifications using the current device locale", () => {
+    const attempts: DeliveryAttempts.DeliveryAttemptInput[] = [];
+    const bodies: Array<Record<string, unknown>> = [];
+    const currentState: RelayAgentActivityState = {
+      ...state,
+      phase: "waiting_for_input",
+      headline: "Input",
+      deepLink: "/threads/thread",
+    };
+    const payload = makeApnsDeliveryJobPayload({
+      kind: "push_notification",
+      userId: target.user_id,
+      deviceId: target.device_id,
+      token: "unchanged-token",
+      aggregate: null,
+      notification: {
+        title: "Thread",
+        body: "Input: Project",
+        environmentId: currentState.environmentId,
+        threadId: currentState.threadId,
+        deepLink: currentState.deepLink,
+        phase: currentState.phase,
+        updatedAt: currentState.updatedAt,
+      },
+      createdAt: "1970-01-01T00:00:00.000Z",
+      expiresAt: "1970-01-01T00:10:00.000Z",
+      jobId: "relocalize-push-notification",
+    });
+    const signed = signApnsDeliveryJob({
+      secret: config.apnsDeliveryJobSigningSecret,
+      payload,
+    });
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      const result = yield* deliveries.processSignedJob(yield* signed);
+      expect(result.ok).toBe(true);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).toMatchObject({
+        aps: {
+          alert: {
+            title: "Thread",
+            body: "待输入：Project",
+          },
+        },
+        body: {
+          environmentId: "env",
+          threadId: "thread",
+          deepLink: "/threads/thread",
+        },
+      });
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          attempts,
+          config: signingConfig,
+          currentActivityStates: [currentState],
+          currentTargets: [
+            {
+              ...target,
+              push_token: "unchanged-token",
+              locale: "zh",
+            },
+          ],
+          execute: (request) =>
+            Effect.sync(() => {
+              if (request.body._tag === "Uint8Array") {
+                bodies.push(
+                  JSON.parse(new TextDecoder().decode(request.body.body)) as Record<
+                    string,
+                    unknown
+                  >,
+                );
+              }
+              return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+            }),
+        }),
+      ),
+    );
+  });
 });

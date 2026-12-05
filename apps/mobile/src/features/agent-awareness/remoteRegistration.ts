@@ -686,6 +686,7 @@ function startPendingDeviceRegistration(): void {
 function enqueueDeviceRegistration(input: DeviceRegistrationInput, context: string): void {
   if (
     activeDeviceRegistration &&
+    !pendingDeviceRegistration &&
     !registrationAddsInformation(activeDeviceRegistration.input, input)
   ) {
     return;

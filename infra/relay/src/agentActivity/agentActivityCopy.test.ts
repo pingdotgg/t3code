@@ -33,6 +33,7 @@ const aggregate: RelayAgentActivityAggregateState = {
 describe("agentActivityCopy", () => {
   it("resolves app locales and their regional variants", () => {
     expect(resolveAgentActivityLocale("zh")).toBe("zh");
+    expect(resolveAgentActivityLocale("pl")).toBe("pl");
     expect(resolveAgentActivityLocale("pt-br")).toBe("pt-BR");
     expect(resolveAgentActivityLocale("zh-Hans-CN")).toBe("zh");
     expect(resolveAgentActivityLocale("nl")).toBeNull();
@@ -73,6 +74,15 @@ describe("agentActivityCopy", () => {
         agentActivityCopy("ru"),
       )?.title,
     ).toBe("5 агентов завершили работу");
+    expect(alertForActivityRows([row, row], agentActivityCopy("pl"))?.title).toBe(
+      "2 agenty wymagają uwagi",
+    );
+    expect(
+      alertForActivityRows(
+        Array.from({ length: 5 }, () => finished),
+        agentActivityCopy("pl"),
+      )?.title,
+    ).toBe("5 agentów ukończyło pracę");
   });
 
   it("localizes statuses and sends only the counts the aggregate can show", () => {

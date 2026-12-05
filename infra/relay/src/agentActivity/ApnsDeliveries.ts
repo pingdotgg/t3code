@@ -546,34 +546,35 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const stateIdentityIsCurrent = Effect.fnUntraced(function* (input: {
+  const resolveCurrentNotificationState = Effect.fnUntraced(function* (input: {
     readonly userId: string;
-    readonly environmentId: string;
-    readonly threadId: string;
-    readonly phase: RelayAgentActivityAggregateState["activities"][number]["phase"];
-    readonly updatedAt: string;
+    readonly notification: ApnsNotificationPayload;
   }) {
+    if (input.notification.phase === undefined || input.notification.updatedAt === undefined) {
+      return { current: true as const, state: null };
+    }
     return yield* activityRows
       .getForUserThread({
         userId: input.userId,
-        environmentId: input.environmentId,
-        threadId: input.threadId,
+        environmentId: input.notification.environmentId,
+        threadId: input.notification.threadId,
       })
       .pipe(
-        Effect.map(
-          (current) =>
-            current !== null &&
-            current.phase === input.phase &&
-            current.updatedAt === input.updatedAt,
+        Effect.map((current) =>
+          current !== null &&
+          current.phase === input.notification.phase &&
+          current.updatedAt === input.notification.updatedAt
+            ? { current: true as const, state: current }
+            : { current: false as const, state: null },
         ),
         // Fail closed: this recheck is what stops a transferred environment's
         // content from reaching the previous owner's devices.
         Effect.catchCause((cause) =>
           Effect.logWarning("agent-activity state recheck failed; skipping queued delivery", {
             cause,
-            environmentId: input.environmentId,
-            threadId: input.threadId,
-          }).pipe(Effect.as(false)),
+            environmentId: input.notification.environmentId,
+            threadId: input.notification.threadId,
+          }).pipe(Effect.as({ current: false as const, state: null })),
         ),
       );
   });
@@ -606,22 +607,6 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.as(false)),
       ),
     );
-  });
-
-  const notificationStateIsCurrent = Effect.fnUntraced(function* (input: {
-    readonly userId: string;
-    readonly notification: ApnsNotificationPayload;
-  }) {
-    if (input.notification.phase === undefined || input.notification.updatedAt === undefined) {
-      return true;
-    }
-    return yield* stateIdentityIsCurrent({
-      userId: input.userId,
-      environmentId: input.notification.environmentId,
-      threadId: input.notification.threadId,
-      phase: input.notification.phase,
-      updatedAt: input.notification.updatedAt,
-    });
   });
 
   const currentSignedJobTarget = Effect.fnUntraced(function* (input: {
@@ -824,10 +809,6 @@ const make = Effect.gen(function* () {
       "relay.environment_id": notification.environmentId,
       "relay.thread_id": notification.threadId,
     });
-    const request = apns.makePushNotificationRequest({
-      token: input.token,
-      notification,
-    });
     const recoverTransportError = (cause: Apns.ApnsError) =>
       recoverApnsDeliveryTransportError(
         {
@@ -870,12 +851,11 @@ const make = Effect.gen(function* () {
         kind: "push_notification",
       });
     }
-    if (
-      !(yield* notificationStateIsCurrent({
-        userId: input.target.user_id,
-        notification,
-      }))
-    ) {
+    const stateCheck = yield* resolveCurrentNotificationState({
+      userId: input.target.user_id,
+      notification,
+    });
+    if (!stateCheck.current) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
         apnsReason: "Stale agent activity state skipped.",
@@ -904,6 +884,18 @@ const make = Effect.gen(function* () {
       });
       return staleJobResult({ deviceId: input.target.device_id, kind: "push_notification" });
     }
+    const deliveryNotification = stateCheck.state
+      ? sanitizeApnsNotificationPayload({
+          ...notificationForActivity(stateCheck.state, agentActivityCopy(currentTarget.locale)),
+          environmentId: notification.environmentId,
+          threadId: notification.threadId,
+          deepLink: notification.deepLink,
+        })
+      : notification;
+    const request = apns.makePushNotificationRequest({
+      token: input.token,
+      notification: deliveryNotification,
+    });
     const result = yield* apns
       .sendPushNotificationRequest({
         credentials: credentialsForTarget(config.apns, deliveryTarget),

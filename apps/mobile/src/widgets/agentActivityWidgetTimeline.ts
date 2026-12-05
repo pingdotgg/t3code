@@ -87,19 +87,19 @@ export function agentActivityText(
 function agentActivityStatus(phase: AgentActivityPhase, resolve: MessageResolver): string {
   switch (phase) {
     case "starting":
-      return resolve(msg("Connecting", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Connecting`);
     case "running":
-      return resolve(msg("Working", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Working`);
     case "waiting_for_approval":
-      return resolve(msg("Approval", { $context: "agent waits for an approval" }));
+      return resolve(msg({ context: "agent waits for an approval" })`Approval`);
     case "waiting_for_input":
-      return resolve(msg("Input", { $context: "agent waits for user input" }));
+      return resolve(msg({ context: "agent waits for user input" })`Input`);
     case "completed":
-      return resolve(msg("Done", { $context: "agent work status" }));
+      return resolve(msg({ context: "agent work status" })`Done`);
     case "failed":
-      return resolve(msg("Failed", { $context: "agent work status" }));
+      return resolve(msg({ context: "agent work status" })`Failed`);
     case "stale":
-      return resolve(msg("Waiting", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Waiting`);
   }
 }
 
