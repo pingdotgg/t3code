@@ -828,7 +828,6 @@ describe("rendered Markdown select all", () => {
 });
 
 describe("rendered Markdown relative images", () => {
-
   it.each([["2026-11-23T14:05/README.md", "/workspace/2026-11-23T14:05/diagram.png"]])(
     "resolves relative images in %s against its folder",
     async (relativePath, expectedPath) => {
@@ -843,7 +842,6 @@ describe("rendered Markdown relative images", () => {
     },
   );
 });
-
 
 describe("file breadcrumb reveal", () => {
   it("reveals the current breadcrumb without scrolling an ancestor strip", async () => {

@@ -69,37 +69,38 @@ function threadInput(threadId: string, branch: string) {
 type ThreadInput = ReturnType<typeof threadInput>;
 type Shortcuts = ReturnType<typeof useThreadLifecycle>["shortcuts"];
 
-it.each([
-  { remote: true, link: "Open question" },
-])("opens the child in its environment ($remote, $link)", async ({ remote, link }) => {
-  setup();
-  const parent = threadInput("parent", "main");
-  const childEnvironmentId = remote ? EnvironmentId.make("remote") : environmentId;
-  state.childThreadInputs = [
-    {
-      id: ThreadId.make("child"),
-      environmentId: childEnvironmentId,
-      title: "Child",
-      hasPendingApprovals: false,
-      lineage: { sideChat: false },
-    } as EnvironmentThreadShell,
-  ];
-  await using screen = await render(
-    <RestoreBranchHarness
-      thread={parent}
-      currentRouteThreadKeyRef={{ current: parent.routeThreadKey }}
-      refreshGitStatus={() => undefined}
-      focusComposer={() => undefined}
-    />,
-    { router: "/environment:test/parent" },
-  );
-  await screen.getByRole("button", { name: link, exact: true }).click();
-  await vi.waitFor(() =>
-    expect(screen.router?.state.location.pathname).toBe(
-      `/${encodeURIComponent(childEnvironmentId)}/child`,
-    ),
-  );
-});
+it.each([{ remote: true, link: "Open question" }])(
+  "opens the child in its environment ($remote, $link)",
+  async ({ remote, link }) => {
+    setup();
+    const parent = threadInput("parent", "main");
+    const childEnvironmentId = remote ? EnvironmentId.make("remote") : environmentId;
+    state.childThreadInputs = [
+      {
+        id: ThreadId.make("child"),
+        environmentId: childEnvironmentId,
+        title: "Child",
+        hasPendingApprovals: false,
+        lineage: { sideChat: false },
+      } as EnvironmentThreadShell,
+    ];
+    await using screen = await render(
+      <RestoreBranchHarness
+        thread={parent}
+        currentRouteThreadKeyRef={{ current: parent.routeThreadKey }}
+        refreshGitStatus={() => undefined}
+        focusComposer={() => undefined}
+      />,
+      { router: "/environment:test/parent" },
+    );
+    await screen.getByRole("button", { name: link, exact: true }).click();
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe(
+        `/${encodeURIComponent(childEnvironmentId)}/child`,
+      ),
+    );
+  },
+);
 
 it("keeps approval-only child threads out of the composer notice", async () => {
   setup();

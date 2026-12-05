@@ -30,7 +30,6 @@ function matchedSearch(url: string) {
 }
 
 describe("pull requests route search", () => {
-
   it("keeps a project member selection without narrowing to its server", () => {
     const search = matchedSearch("/pull-requests?projectId=main&projectEnvironmentId=env-cups");
     expect(search?.projectId).toBe("main");

@@ -770,7 +770,6 @@ describe("resolveSidebarRouteReveal", () => {
       }),
     ).toEqual({ pendingKey: null, widensScope: false });
   });
-
 });
 
 describe("groupSidebarThreadsByProject", () => {
@@ -862,7 +861,6 @@ describe("resolveScopedNewThreadProjectRef", () => {
     ).toBe(remote);
   });
 });
-
 
 describe("shouldCreateNewThreadInCurrentProject", () => {
   it("opens the picker when several projects are open, or only archived ones exist", () => {

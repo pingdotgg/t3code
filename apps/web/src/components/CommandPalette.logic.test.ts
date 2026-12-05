@@ -79,7 +79,6 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 }
 
 describe("buildThreadActionItems", () => {
-
   it("keeps main's empty-query actions and twelve recent threads in order", () => {
     const items = buildThreadActionItems({
       threads: Array.from({ length: 13 }, (_, index) =>

@@ -42,27 +42,6 @@ const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeProjectSettingsOverrides = Schema.decodeUnknownSync(ProjectSettingsOverrides);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
-  it.each([{ terminalPlacement: "new-tab" }, { template: "retired-shape" }])(
-    "strips server layout while retaining unknown project override keys: %j",
-    (layout) => {
-      const input = {
-        layout,
-        projectSettingsOverrides: { project: { layout, defaultAutoPull: true } },
-      };
-      const settings = decodeServerSettings(input);
-      expect(settings).not.toHaveProperty("layout");
-      expect(settings.projectSettingsOverrides).toEqual({
-        project: { layout, defaultAutoPull: true },
-      });
-      expect(decodeServerSettingsPatch(input)).toEqual({
-        projectSettingsOverrides: { project: { layout, defaultAutoPull: true } },
-      });
-      expect(decodeProjectSettingsOverrides({ layout, defaultAutoPull: true })).toEqual({
-        defaultAutoPull: true,
-      });
-    },
-  );
-
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();
@@ -359,7 +338,6 @@ describe("server model preferences", () => {
   });
 });
 
-
 describe("client layout settings", () => {
   it("preserves absence so old clients can migrate their primary environment's layout", () => {
     expect(decodeClientSettings({}).layout).toBeUndefined();
@@ -386,4 +364,25 @@ describe("client layout settings", () => {
       layout: { template: DEFAULT_LAYOUT_TEMPLATE },
     });
   });
+
+  it.each([{ terminalPlacement: "new-tab" }, { template: "retired-shape" }])(
+    "strips server layout while retaining unknown project override keys: %j",
+    (layout) => {
+      const input = {
+        layout,
+        projectSettingsOverrides: { project: { layout, defaultAutoPull: true } },
+      };
+      const settings = decodeServerSettings(input);
+      expect(settings).not.toHaveProperty("layout");
+      expect(settings.projectSettingsOverrides).toEqual({
+        project: { layout, defaultAutoPull: true },
+      });
+      expect(decodeServerSettingsPatch(input)).toEqual({
+        projectSettingsOverrides: { project: { layout, defaultAutoPull: true } },
+      });
+      expect(decodeProjectSettingsOverrides({ layout, defaultAutoPull: true })).toEqual({
+        defaultAutoPull: true,
+      });
+    },
+  );
 });

@@ -292,7 +292,6 @@ it("ticks a description checkbox placed after an attachment and edits from the t
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
 });
 
-
 it.each(["review", "issue-comment", "resolved-reply"] as const)(
   "reveals a linked %s in the summary conversation",
   async (kind) => {

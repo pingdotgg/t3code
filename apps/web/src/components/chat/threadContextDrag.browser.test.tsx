@@ -113,5 +113,4 @@ describe("useThreadContextDrop", () => {
 
     expect(received).toEqual(["thread-dragged"]);
   });
-
 });

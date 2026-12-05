@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
-import { resolveThreadDetailsCut, type ThreadDetailsFoldSection, type ThreadDetailsList, type ThreadDetailsUnit } from "./threadDetailsCardLayout";
+import {
+  resolveThreadDetailsCut,
+  type ThreadDetailsFoldSection,
+  type ThreadDetailsList,
+  type ThreadDetailsUnit,
+} from "./threadDetailsCardLayout";
 
 const preview: ChatCanvasPreview = {
   key: "browser:one",

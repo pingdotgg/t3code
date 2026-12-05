@@ -396,7 +396,6 @@ describe("EnvironmentProviderSettings instance removal", () => {
   });
 });
 
-
 describe("EnvironmentProviderSettings provider list", () => {
   it("selects from status text while keeping the enable switch independent", async () => {
     await setup();

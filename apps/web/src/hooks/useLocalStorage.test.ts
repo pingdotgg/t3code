@@ -26,7 +26,6 @@ afterEach(() => {
 });
 
 describe("local storage errors", () => {
-
   it("shares window listeners across keys and detaches when the last subscriber unsubscribes", async () => {
     const storage = createStorage();
     const listeners = new Map<string, Set<EventListener>>();

@@ -513,6 +513,8 @@ describe("project settings permissions", () => {
 });
 
 describe("project settings scope", () => {
+  const scopeMenu = () => page.getByRole("button", { name: /^Settings scope:/ });
+
   it("lists only the selected environment's projects and keeps it when one is opened", async () => {
     setup();
     const [primaryProject, remoteProject] = state.projects;

@@ -4,6 +4,7 @@ import {
   isContextMenuOpen,
   showContextMenuFallback,
 } from "./contextMenuFallback";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const items = [
   { id: "heading", label: "Thread actions", header: true },

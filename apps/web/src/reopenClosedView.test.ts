@@ -44,7 +44,6 @@ beforeEach(() => {
 });
 
 describe("reopenClosedView", () => {
-
   it("restores a chat at its saved pane position without reopening it twice", async () => {
     const original = useLayoutStore.getState().layout;
     using _restore = { [Symbol.dispose]: () => useLayoutStore.setState({ layout: original }) };

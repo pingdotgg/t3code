@@ -334,7 +334,6 @@ describe("theme files", () => {
   });
 });
 
-
 describe("stored theme preferences", () => {
   it("follows system light and dark after switching the house colors", () => {
     const halves = themeVariantHalves(

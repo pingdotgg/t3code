@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { observeSidebarDraftPromotion, type SidebarRouteReveal, useActiveRowReveal } from "./routeReveal";
+import {
+  observeSidebarDraftPromotion,
+  type SidebarRouteReveal,
+  useActiveRowReveal,
+} from "./routeReveal";
 
 const ROW_HEIGHT_PX = 24;
 

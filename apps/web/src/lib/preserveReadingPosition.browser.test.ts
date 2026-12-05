@@ -74,5 +74,4 @@ describe("preserveReadingPosition", () => {
     scroller.style.width = "300px";
     await vi.waitFor(() => expect(Math.abs(markerTop() - before)).toBeLessThan(2));
   });
-
 });

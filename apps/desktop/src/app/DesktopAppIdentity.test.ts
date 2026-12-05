@@ -203,6 +203,9 @@ describe("DesktopAppIdentity", () => {
     },
   );
 
+  const PACKAGED_MAC_ICONS =
+    "/Applications/T3 Code.app/Contents/Resources/app.asar/apps/server/dist/client/app-icons";
+
   it.effect("restores the bundle's Dock icon when switching back to Default", () => {
     const calls: ElectronAppCalls = { setAboutPanelOptions: [], setDockIcon: [], setName: [] };
     return withIdentity(
@@ -270,5 +273,4 @@ describe("DesktopAppIdentity", () => {
       },
     );
   });
-
 });

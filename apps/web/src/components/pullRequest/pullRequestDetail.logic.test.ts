@@ -454,7 +454,6 @@ describe("review thread conversations", () => {
       lineSuffix: ":12",
     });
   });
-
 });
 
 describe("fix findings handoff", () => {

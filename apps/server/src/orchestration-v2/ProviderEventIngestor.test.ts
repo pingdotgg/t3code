@@ -225,6 +225,7 @@ function threadCreatedEvent(
 
 const layer = it.layer(layerTest);
 
+layer("context breakdown", (it) => {
   it.effect.each(["claudeAgent", "codex"])(
     "persists and streams the last category split for %s",
     (provider) =>
@@ -303,6 +304,7 @@ const layer = it.layer(layerTest);
         assert.deepEqual(replayed.at(-1)?.event, live);
       }),
   );
+});
 
 layer("ProviderEventIngestorV2", (it) => {
   it.effect("normalizes provider events through the real event log and projection store", () =>

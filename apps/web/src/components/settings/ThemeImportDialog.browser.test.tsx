@@ -9,6 +9,7 @@ import {
   getCustomThemes,
   invalidateCustomThemes,
   themeColorToHex,
+  THEME_FILE_VERSION,
 } from "../../themePalette";
 import { ThemeImportDialog } from "./ThemeImportDialog";
 
@@ -44,6 +45,19 @@ function themeJsonc(name: string, background: string) {
     "tokenColors": [],
   }`;
 }
+
+const theme = (name: string, accent = "#3b82f6", css?: string) => ({
+  version: THEME_FILE_VERSION,
+  name,
+  appearance: "dark",
+  colors: { accent },
+  ...(css ? { css } : {}),
+});
+
+const themeFile = (name: string, accent?: string, css?: string) =>
+  new File([JSON.stringify(theme(name, accent, css))], `${name}.json`, {
+    type: "application/json",
+  });
 
 it("keeps edits to a staged theme when adding another file", async () => {
   using _themes = isolateThemes();

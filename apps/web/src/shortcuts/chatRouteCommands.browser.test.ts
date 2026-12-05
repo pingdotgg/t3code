@@ -100,7 +100,6 @@ function selectThread(threadKey: string) {
 }
 
 describe("chat route commands", () => {
-
   it("adopts open surfaces as their chats restore, retaining focus and later user closes", async () => {
     using stack = new DisposableStack();
     const layout = useLayoutStore.getState().layout;
