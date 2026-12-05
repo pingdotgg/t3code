@@ -107,8 +107,9 @@ const SavedProfilesJson = Schema.fromJsonString(
 const decodeSavedProfiles = Schema.decodeUnknownEffect(SavedProfilesJson);
 const encodeSavedProfiles = Schema.encodeSync(SavedProfilesJson);
 const RENDER_SCALE = 2;
-// Chromium allows three unacked frames, so 100 ms pacing caps viewers near 30 fps.
-const SCREENCAST_ACK_PACE_MS = 100;
+// Chromium sends its next frame once one is acked, so the spacing of acks caps viewers near
+// 30 fps however many unacked frames the host allows (headless Chromium three, desktop one).
+const SCREENCAST_ACK_INTERVAL_MS = 33;
 const SCREENCAST_SETTLE_MS = 200;
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
@@ -247,7 +248,7 @@ const OFFER_SELECT_MENU_SCRIPT = `function (labelLimit, optionLimit) {
   );
   return {
     options: this.offered.map((option) => ({
-      label: option.label.slice(0, labelLimit),
+      label: option.label.slice(0, labelLimit).replace(/[\\uD800-\\uDBFF]$/u, ""),
       disabled: option.matches(":disabled"),
     })),
     selectedIndex: this.offered.indexOf(select.options[select.selectedIndex]),
@@ -509,6 +510,8 @@ interface ServerTab {
   /** Released when an HTTP auth challenge holds a navigation until it is answered. */
   readonly authWaiters: Set<() => void>;
   setting: PreviewViewportSetting;
+  /** The setting a desktop tab was last sized for; `setting` may run ahead of it. */
+  desktopSetting: PreviewViewportSetting;
   colorScheme: PreviewAppearancePreference;
   zoomFactor: number;
   /** Last usable CSS size measured on the desktop. */
@@ -576,6 +579,20 @@ const DOWNLOAD_LIMIT = 20;
 const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// Cut between grapheme clusters: half an emoji serializes to a lone surrogate escape, which
+// provider JSON parsers reject, and half a flag or joined emoji draws as a different character.
+const cutText = (text: string, limit: number) => {
+  if (text.length <= limit) return text;
+  let kept = "";
+  for (const { segment } of graphemes.segment(text)) {
+    if (kept.length + segment.length > limit) break;
+    kept += segment;
+  }
+  return kept;
+};
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
@@ -831,8 +848,8 @@ const make = Effect.gen(function* () {
     tab.dialog
       ? {
           type: tab.dialog.type,
-          message: tab.dialog.message.slice(0, 4000),
-          defaultValue: tab.dialog.defaultValue.slice(0, 4000),
+          message: cutText(tab.dialog.message, 4_000),
+          defaultValue: cutText(tab.dialog.defaultValue, 4_000),
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
         }
       : null;
@@ -1127,17 +1144,31 @@ const make = Effect.gen(function* () {
     for (const viewer of tab.viewers) viewer.push({ _tag: "viewport", ...size });
   };
 
+  const offerViewerSize = (
+    tab: ServerTab,
+    size: { readonly width: number; readonly height: number } | null,
+  ) => {
+    runFork(
+      desktopChannel.viewerSize(
+        { threadId: tab.threadId, tabId: tab.tabId },
+        size && { width: size.width, height: size.height },
+      ),
+    );
+  };
+
   const applySetting = async (tab: ServerTab, setting: PreviewViewportSetting) => {
     tab.setting = setting;
 
-    if (tab.desktop) return;
-    const size =
-      fixedViewportSize(setting) ??
-      [...tab.viewers]
-        .map((viewer) => viewer.requestedSize)
-        .filter((requested) => requested !== null)
-        .sort((left, right) => right.order - left.order)[0] ??
-      UNATTACHED_FILL_VIEWPORT;
+    const latest = [...tab.viewers]
+      .map((viewer) => viewer.requestedSize)
+      .filter((requested) => requested !== null)
+      .sort((left, right) => right.order - left.order)[0];
+    if (tab.desktop) {
+      tab.desktopSetting = setting;
+      offerViewerSize(tab, setting._tag === "fill" ? (latest ?? null) : null);
+      return;
+    }
+    const size = fixedViewportSize(setting) ?? latest ?? UNATTACHED_FILL_VIEWPORT;
     await tab.page.setViewportSize({ width: size.width, height: size.height });
     await applyZoom(tab);
     await broadcastViewport(tab);
@@ -1380,6 +1411,7 @@ const make = Effect.gen(function* () {
       dialog: null,
       authWaiters: new Set(),
       setting: snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
+      desktopSetting: snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
       colorScheme: "system",
       zoomFactor: 1,
       desktopViewport: null,
@@ -2339,6 +2371,11 @@ const make = Effect.gen(function* () {
     return Promise.race([read, deadline]).finally(() => clearTimeout(timer));
   };
 
+  const statusUrlOf = (tab: ServerTab, loadError = loadErrorOf(tab)): string | null => {
+    const url = ServerBrowserPage.withoutDataPayload(tab.page.url());
+    return loadError?.url ?? (url === "about:blank" ? null : url);
+  };
+
   const statusWithTitle = async (
     tab: ServerTab | undefined,
     agentSessionId?: string,
@@ -2354,9 +2391,8 @@ const make = Effect.gen(function* () {
         ...profileStatus(),
       };
     }
-    const url = ServerBrowserPage.withoutDataPayload(tab.page.url());
     const loadError = loadErrorOf(tab);
-    const statusUrl = loadError?.url ?? (url === "about:blank" ? null : url);
+    const statusUrl = statusUrlOf(tab, loadError);
     const [viewport, title] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
@@ -2392,11 +2428,7 @@ const make = Effect.gen(function* () {
         .filter((candidate) => candidate.threadId === tab.threadId)
         .map((candidate) => ({
           tabId: candidate.tabId,
-          url:
-            candidate.page.url() === "about:blank"
-              ? null
-              : (loadErrorOf(candidate)?.url ??
-                ServerBrowserPage.withoutDataPayload(candidate.page.url())),
+          url: statusUrlOf(candidate),
           ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
           owner: tabOwner(candidate),
           ownedByCaller: candidate.control.agentId === agentSessionId,
@@ -3302,15 +3334,13 @@ const make = Effect.gen(function* () {
         return;
       }
       if (event.type === "resized") {
-        // Desktop tabs only record the setting, so status need not wait behind an agent action.
-        if (tab.desktop) tab.setting = event.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT;
+        const setting = event.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT;
+        // Desktop tabs record the setting at once, so status need not wait behind an agent action.
+        if (tab.desktop) tab.setting = setting;
         await tab.control
           .system(async () => {
-            if (
-              !viewportSettingsEqual(event.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT, tab.setting)
-            ) {
-              await applySetting(tab, event.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT);
-            }
+            const applied = tab.desktop ? tab.desktopSetting : tab.setting;
+            if (!viewportSettingsEqual(setting, applied)) await applySetting(tab, setting);
             await applyRendering(tab, event.snapshot);
             const request = event.request;
             if (request?.clear === "cookies") await tab.cdp.send("Network.clearBrowserCookies");
@@ -3512,7 +3542,7 @@ const make = Effect.gen(function* () {
       }
       case "text":
         if (typeof message.text === "string" && message.text.length > 0) {
-          await session.send("Input.insertText", { text: message.text.slice(0, 10_000) });
+          await session.send("Input.insertText", { text: cutText(message.text, 10_000) });
         }
         return;
       case "resize": {
@@ -3520,7 +3550,11 @@ const make = Effect.gen(function* () {
         const height = Math.min(Math.round(num(message.height)), 2160);
         if (width < 100 || height < 100) return;
         viewer.requestedSize = { width, height, order: ++viewerResizeOrder };
-        if (tab.setting._tag !== "fill" || tab.desktop) return;
+        if (tab.setting._tag !== "fill") return;
+        if (tab.desktop) {
+          offerViewerSize(tab, { width, height });
+          return;
+        }
         const current = tab.page.viewportSize();
         if (current?.width === width && current.height === height) return;
         await tab.page.setViewportSize({ width, height });
@@ -3637,6 +3671,12 @@ const make = Effect.gen(function* () {
     const quality = Math.min(100, Math.max(1, Math.round(input.quality)));
     // Chromium may drop the final frame during a burst; send a still when it settles.
     let framesInFlight = 0;
+    let nextAckAt = 0;
+    const ackTurn = () => {
+      const ackAt = Math.max(Date.now(), nextAckAt);
+      nextAckAt = ackAt + SCREENCAST_ACK_INTERVAL_MS;
+      return sleepUntil(ackAt);
+    };
     let mayHaveDropped = false;
     let motion = false;
     const recentFrames: Array<number> = [];
@@ -3719,6 +3759,7 @@ const make = Effect.gen(function* () {
         Effect.promise(async () => {
           await tab.control.disconnect(viewer.id, () => releaseViewerInput(viewer, session));
           tab.viewers.delete(viewer);
+          if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
           broadcastControl(tab);
           reportLiveTabs();
         }),
@@ -3786,7 +3827,7 @@ const make = Effect.gen(function* () {
         _tag: "frame",
         data: Buffer.from(frame.data, "base64"),
         ack: Effect.promise(() =>
-          sleepUntil(arrivedAt + SCREENCAST_ACK_PACE_MS).then(() => {
+          ackTurn().then(() => {
             framesInFlight -= 1;
             return session
               .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
@@ -3814,9 +3855,11 @@ const make = Effect.gen(function* () {
               await taking;
               pushFileChooser(tab);
             } else if (message.type === "releaseControl") {
-              const releasing = tab.control.release(viewer.id, () =>
-                releaseViewerInput(viewer, session),
-              );
+              const releasing = tab.control.release(viewer.id, async () => {
+                await releaseViewerInput(viewer, session);
+                // The released viewer's size no longer applies to a hidden desktop tab.
+                if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
+              });
               broadcastControl(tab);
               await releasing;
             } else if (
