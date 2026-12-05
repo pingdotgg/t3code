@@ -27,6 +27,7 @@ import type {
   TerminalContextRecord,
   ThreadContextRecord,
   ThreadId,
+  UnknownContextRecord,
 } from "@t3tools/contracts";
 import { mFallback, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
@@ -57,6 +58,7 @@ import {
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import type { MessageResolver } from "~/i18n/messages";
 import { changeRequestTermKind } from "~/components/pullRequest/changeRequestTerm";
+import { threadContextRecordFromSharedThread } from "./sharedThreadContextBridge.logic";
 
 const PREVIEW_LABEL_MAX_CHARS = 48;
 const RESPONSE_LABEL_MAX_CHARS = 64;
@@ -602,7 +604,7 @@ export function buildMessageContext(input: {
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
-  threadContexts?: ReadonlyArray<ThreadContextRecord>;
+  threadContexts?: ReadonlyArray<ThreadContextRecord | UnknownContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
@@ -631,7 +633,10 @@ export function buildMessageContext(input: {
 export function asKnownContextRecord(
   record: ComposerContextRecord | undefined,
 ): KnownComposerContextRecord | undefined {
-  if (!record || "payload" in record) return undefined;
+  if (!record) return undefined;
+  if ("payload" in record) {
+    return threadContextRecordFromSharedThread(record) ?? undefined;
+  }
   return record;
 }
 

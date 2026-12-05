@@ -2,7 +2,7 @@ import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
-import { followStreamInEnvironment } from "./environmentStreams.ts";
+import { followStreamInEnvironment, runStreamInEnvironment } from "./environmentStreams.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 export { runStreamInEnvironment, followStreamInEnvironment } from "./environmentStreams.ts";
 import {
@@ -30,6 +30,7 @@ import {
   type EnvironmentRpcFailure,
   type EnvironmentRpcStreamFailure,
   type EnvironmentRpcStreamValue,
+  type EnvironmentStreamCommandRpcTag,
   type EnvironmentSubscriptionRpcTag,
   type EnvironmentUnaryRpcTag,
   EnvironmentRpcUnavailableError,
@@ -37,6 +38,7 @@ import {
   request,
   requestGuarded,
   RpcPermissionGuard,
+  runStreamGuarded,
   subscribe,
 } from "../rpc/client.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -1186,6 +1188,81 @@ export function createEnvironmentRpcCommand<
         Effect.onExit((exit) => options.onSettled?.(target, registry, exit) ?? Effect.void),
       );
     },
+  });
+  return {
+    ...command,
+    requiredScopes: permissions.requiredScopes,
+    permissionAtom: permissions.permissionAtom,
+  };
+}
+
+export function createEnvironmentRpcStreamCommand<
+  R,
+  ER,
+  TTag extends EnvironmentStreamCommandRpcTag,
+  Input extends EnvironmentRpcInput<TTag> = EnvironmentRpcInput<TTag>,
+>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+  options: {
+    readonly label: string;
+    readonly tag: TTag;
+  },
+) {
+  const permissions = createCommandPermissions(runtime, options.tag);
+  const command = createRuntimeCommand(runtime, {
+    label: options.label,
+    execute: (
+      target: {
+        readonly environmentId: EnvironmentIdType;
+        readonly input: Input;
+        readonly onEvent?: (event: EnvironmentRpcStreamValue<TTag>) => void;
+        readonly signal?: AbortSignal;
+      },
+      registry,
+    ) =>
+      permissions.authorize(registry, target.environmentId, target.input).pipe(
+        Effect.andThen(() => {
+          const streamEffect = runStreamInEnvironment(
+            target.environmentId,
+            runStreamGuarded(options.tag, target.input).pipe(
+              Stream.tap((event) =>
+                Effect.sync(() => {
+                  target.onEvent?.(event);
+                }),
+              ),
+            ),
+          ).pipe(
+            Stream.runLast,
+            Effect.provideService(RpcPermissionGuard, {
+              authorize: (id, method, payload) =>
+                createCommandPermissions(runtime, method).authorize(registry, id, payload),
+            }),
+          );
+          const signal = target.signal;
+          if (!signal) {
+            return streamEffect;
+          }
+          const abortEffect = Effect.callback<void>((resume) => {
+            if (signal.aborted) {
+              resume(Effect.void);
+              return;
+            }
+            const onAbort = () => resume(Effect.void);
+            signal.addEventListener("abort", onAbort, { once: true });
+            return Effect.sync(() => {
+              signal.removeEventListener("abort", onAbort);
+            });
+          });
+          return Effect.raceFirst(
+            streamEffect.pipe(Effect.map((last) => ({ _tag: "done" as const, last }))),
+            abortEffect.pipe(Effect.as({ _tag: "aborted" as const })),
+          ).pipe(
+            Effect.flatMap((outcome) =>
+              outcome._tag === "aborted" ? Effect.interrupt : Effect.succeed(outcome.last),
+            ),
+          );
+        }),
+      ),
   });
   return {
     ...command,

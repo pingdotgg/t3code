@@ -1,0 +1,329 @@
+import { EnvironmentId, type SandboxEntry, type SandboxProfileInfo } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  normalizeRepoIdentifier,
+  partitionConsolidatedTargets,
+  rankSandboxesForProject,
+  repoMatchesSandbox,
+  resolveEffectiveProfile,
+  resolveRunTargetTriggerSummary,
+  summarizeSandboxTarget,
+  validateDraftSandboxName,
+} from "./BranchToolbarSandboxSelector.logic";
+
+const PROFILES: SandboxProfileInfo[] = [
+  {
+    name: "dev",
+    provider: "modal",
+    sandboxCount: 2,
+    plugins: ["ssh", "github"],
+    isDefault: true,
+    source: null,
+    shared: true,
+    hasT3Plugin: false,
+    hasSshPlugin: true,
+    hasTailscalePlugin: false,
+  },
+  {
+    name: "t3-cloud",
+    provider: "modal",
+    sandboxCount: 1,
+    plugins: ["t3"],
+    isDefault: false,
+    source: null,
+    shared: false,
+    hasT3Plugin: true,
+    hasSshPlugin: false,
+    hasTailscalePlugin: false,
+  },
+];
+
+const SANDBOXES: SandboxEntry[] = [
+  {
+    name: "zeta-asleep",
+    profile: "dev",
+    status: "asleep",
+    since: null,
+    owner: null,
+    repo: "cole/other-repo",
+    branch: "main",
+    kind: null,
+    sshHost: "sbx-zeta",
+    hasT3Plugin: false,
+    hasSshPlugin: true,
+  },
+  {
+    name: "alpha-awake-other",
+    profile: "dev",
+    status: "awake",
+    since: "5m",
+    owner: null,
+    repo: "cole/unrelated",
+    branch: "main",
+    kind: null,
+    sshHost: "sbx-alpha",
+    hasT3Plugin: false,
+    hasSshPlugin: true,
+  },
+  {
+    name: "match-asleep",
+    profile: "t3-cloud",
+    status: "asleep",
+    since: null,
+    owner: null,
+    repo: "https://github.com/Spandrel/sbxctl.git",
+    branch: "feat/x",
+    kind: null,
+    sshHost: null,
+    hasT3Plugin: true,
+    hasSshPlugin: false,
+  },
+  {
+    name: "match-awake",
+    profile: "dev",
+    status: "awake",
+    since: "1m",
+    owner: null,
+    repo: "spandrel/sbxctl",
+    branch: "main",
+    kind: null,
+    sshHost: "sbx-match",
+    hasT3Plugin: false,
+    hasSshPlugin: true,
+  },
+];
+
+describe("BranchToolbarSandboxSelector.logic", () => {
+  it("normalizes git HTTPS, SCP, and slug repo identifiers", () => {
+    expect(normalizeRepoIdentifier("https://github.com/Spandrel/sbxctl.git")).toBe(
+      "spandrel/sbxctl",
+    );
+    expect(normalizeRepoIdentifier("git@github.com:Spandrel/sbxctl.git")).toBe("spandrel/sbxctl");
+    expect(normalizeRepoIdentifier("spandrel/sbxctl")).toBe("spandrel/sbxctl");
+    expect(normalizeRepoIdentifier("   ")).toBeNull();
+  });
+
+  it("matches sandbox repos against project remote URLs", () => {
+    expect(repoMatchesSandbox("spandrel/sbxctl", "https://github.com/Spandrel/sbxctl.git")).toBe(
+      true,
+    );
+    expect(repoMatchesSandbox("sbxctl", "git@github.com:spandrel/sbxctl.git")).toBe(true);
+    expect(repoMatchesSandbox("other/repo", "git@github.com:spandrel/sbxctl.git")).toBe(false);
+  });
+
+  it("ranks repo matches first, then awake status, then name", () => {
+    const ranked = rankSandboxesForProject({
+      sandboxes: SANDBOXES,
+      projectRepoUrl: "git@github.com:spandrel/sbxctl.git",
+    });
+    expect(ranked.map((entry) => entry.name)).toEqual([
+      "match-awake",
+      "match-asleep",
+      "alpha-awake-other",
+      "zeta-asleep",
+    ]);
+  });
+
+  it("validates draft sandbox names", () => {
+    expect(validateDraftSandboxName("")).toBeNull();
+    expect(validateDraftSandboxName("my-box-1")).toBeNull();
+    expect(validateDraftSandboxName("a")).toBeNull();
+    expect(validateDraftSandboxName("-bad")).not.toBeNull();
+    expect(validateDraftSandboxName("UpperCase")).not.toBeNull();
+    expect(validateDraftSandboxName("a".repeat(64))).not.toBeNull();
+  });
+
+  it("resolves effective profile with fallback to default", () => {
+    expect(resolveEffectiveProfile(PROFILES, "dev", "t3-cloud")).toBe("t3-cloud");
+    expect(resolveEffectiveProfile(PROFILES, "dev", "missing")).toBe("dev");
+    expect(resolveEffectiveProfile(PROFILES, null)).toBe("dev");
+    expect(resolveEffectiveProfile([], "dev")).toBeNull();
+  });
+
+  it("summarizes trigger labels across all sandbox modes", () => {
+    expect(
+      summarizeSandboxTarget({
+        target: { mode: "local" },
+        sandboxes: SANDBOXES,
+        defaultProfile: "dev",
+      }),
+    ).toEqual({
+      mode: "local",
+      label: "Local",
+      isAwake: false,
+      profile: null,
+    });
+
+    expect(
+      summarizeSandboxTarget({
+        target: { mode: "new", profile: "t3-cloud" },
+        sandboxes: SANDBOXES,
+        defaultProfile: "dev",
+      }),
+    ).toEqual({
+      mode: "new",
+      label: "New (t3-cloud)",
+      isAwake: false,
+      profile: "t3-cloud",
+    });
+
+    expect(
+      summarizeSandboxTarget({
+        target: { mode: "existing", sandboxName: "match-awake" },
+        sandboxes: SANDBOXES,
+        defaultProfile: "dev",
+      }),
+    ).toEqual({
+      mode: "existing",
+      label: "match-awake",
+      isAwake: true,
+      profile: "dev",
+    });
+  });
+
+  it("partitions machine environments while deduplicating connected sandboxes and preserving primary", () => {
+    const macId = EnvironmentId.make("env-mac");
+    const sandboxEnvId = EnvironmentId.make("env-sbx-match");
+    const remoteServerId = EnvironmentId.make("env-remote");
+    const environments = [
+      { environmentId: macId, isPrimary: true, label: "MacBook Pro" },
+      { environmentId: sandboxEnvId, isPrimary: false, label: "match-awake" },
+      { environmentId: remoteServerId, isPrimary: false, label: "Build Box" },
+    ] as const;
+
+    const partitioned = partitionConsolidatedTargets({
+      availableEnvironments: environments,
+      sandboxes: SANDBOXES,
+      matchConnectedEnvironment: (sandbox) => {
+        if (sandbox.name === "match-awake") return sandboxEnvId;
+        if (sandbox.name === "zeta-asleep") return macId;
+        return null;
+      },
+    });
+
+    expect(partitioned.machineEnvironments.map((env) => env.environmentId)).toEqual([
+      macId,
+      remoteServerId,
+    ]);
+    expect(partitioned.sandboxConnectedEnvironmentIds).toEqual(new Set([sandboxEnvId, macId]));
+    expect(partitioned.connectedEnvBySandboxName.get("match-awake")).toBe(sandboxEnvId);
+    expect(partitioned.connectedEnvBySandboxName.has("alpha-awake-other")).toBe(false);
+  });
+
+  it("resolves consolidated trigger summaries across machine, auto balance, and sandbox states", () => {
+    expect(
+      resolveRunTargetTriggerSummary({
+        target: { mode: "local" },
+        sandboxes: SANDBOXES,
+        defaultProfile: "dev",
+        activeEnvironment: { label: "MacBook Pro", machine: "laptop" },
+      }),
+    ).toEqual({
+      kind: "machine",
+      label: "MacBook Pro",
+      machine: "laptop",
+      isAwake: false,
+      hasStatusDot: false,
+      isHighlighted: false,
+    });
+
+    expect(
+      resolveRunTargetTriggerSummary({
+        target: { mode: "local" },
+        sandboxes: SANDBOXES,
+        defaultProfile: "dev",
+        activeEnvironment: { label: "MacBook Pro", machine: "laptop" },
+        autoEnvironmentLabel: "Auto balance",
+      }),
+    ).toEqual({
+      kind: "auto",
+      label: "Auto balance",
+      machine: "laptop",
+      isAwake: false,
+      hasStatusDot: false,
+      isHighlighted: false,
+    });
+
+    expect(
+      resolveRunTargetTriggerSummary({
+        target: { mode: "existing", sandboxName: "match-awake" },
+        sandboxes: SANDBOXES,
+        defaultProfile: "dev",
+        activeEnvironment: { label: "MacBook Pro", machine: "laptop" },
+      }),
+    ).toEqual({
+      kind: "sandbox-existing",
+      label: "match-awake",
+      machine: "server",
+      isAwake: true,
+      hasStatusDot: true,
+      isHighlighted: true,
+    });
+
+    expect(
+      resolveRunTargetTriggerSummary({
+        target: { mode: "local" },
+        sandboxes: SANDBOXES,
+        defaultProfile: "dev",
+        activeEnvironment: { label: "match-asleep", machine: "server" },
+        activeSandboxFromEnvironment: SANDBOXES[2],
+      }),
+    ).toEqual({
+      kind: "sandbox-existing",
+      label: "match-asleep",
+      machine: "server",
+      isAwake: false,
+      hasStatusDot: true,
+      isHighlighted: true,
+    });
+
+    expect(
+      resolveRunTargetTriggerSummary({
+        target: { mode: "new", sandboxName: "custom-box", profile: "t3-cloud" },
+        sandboxes: SANDBOXES,
+        defaultProfile: "dev",
+        activeEnvironment: { label: "MacBook Pro", machine: "laptop" },
+      }),
+    ).toEqual({
+      kind: "sandbox-new",
+      label: "custom-box",
+      machine: "server",
+      isAwake: false,
+      hasStatusDot: false,
+      isHighlighted: true,
+    });
+
+    expect(
+      resolveRunTargetTriggerSummary({
+        target: { mode: "new", profile: "t3-cloud" },
+        sandboxes: SANDBOXES,
+        defaultProfile: "dev",
+        activeEnvironment: { label: "MacBook Pro", machine: "laptop" },
+      }),
+    ).toEqual({
+      kind: "sandbox-new",
+      label: "New · t3-cloud",
+      machine: "server",
+      isAwake: false,
+      hasStatusDot: false,
+      isHighlighted: true,
+    });
+
+    expect(
+      resolveRunTargetTriggerSummary({
+        target: { mode: "new" },
+        sandboxes: SANDBOXES,
+        defaultProfile: null,
+        activeEnvironment: { label: "MacBook Pro", machine: "laptop" },
+      }),
+    ).toEqual({
+      kind: "sandbox-new",
+      label: "New sandbox",
+      machine: "server",
+      isAwake: false,
+      hasStatusDot: false,
+      isHighlighted: true,
+    });
+  });
+});

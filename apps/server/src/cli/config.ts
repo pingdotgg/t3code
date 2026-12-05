@@ -175,6 +175,10 @@ const EnvServerConfig = Config.all({
     Config.map(Option.getOrUndefined),
   ),
   lan: Config.Boolean("T3CODE_LAN").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  sharedSessionsDir: Config.String("T3CODE_SHARED_SESSIONS_DIR").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
 });
 
 const DevAuthTokenConfig = Config.Redacted("T3CODE_DEV_AUTH_TOKEN").pipe(
@@ -554,6 +558,10 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     logWebSocketEvents,
     tailscaleServeEnabled,
     tailscaleServePort,
+    sharedSessionsDir:
+      env.sharedSessionsDir && env.sharedSessionsDir.trim().length > 0
+        ? env.sharedSessionsDir.trim()
+        : undefined,
   };
 
   return config;

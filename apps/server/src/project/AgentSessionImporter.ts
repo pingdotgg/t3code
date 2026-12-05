@@ -252,6 +252,8 @@ const make = Effect.gen(function* () {
             });
           }
           const driver = ProviderDriverKind.make(thread.source);
+          // Standalone Antigravity history lives outside T3's ACP profile, so imports start portable.
+          const isPortableImport = thread.source === "antigravity";
           // Pi resumes by session file path; its session UUID only names the thread.
           const nativeThreadId =
             thread.source === "pi" ? source.filePath : thread.providerSessionId;
@@ -264,8 +266,9 @@ const make = Effect.gen(function* () {
               runtimeMode,
               status: "stopped",
               lastSeenAt: thread.updatedAt,
-              resumeCursor:
-                thread.source === "claudeAgent"
+              resumeCursor: isPortableImport
+                ? null
+                : thread.source === "claudeAgent"
                   ? { threadId, resume: thread.providerSessionId }
                   : { threadId: nativeThreadId },
               runtimePayload: { cwd: outcome.worktree?.path ?? project.workspaceRoot },
@@ -335,11 +338,13 @@ const make = Effect.gen(function* () {
           }
 
           const model = thread.model ?? DEFAULT_MODEL_BY_PROVIDER[driver] ?? DEFAULT_MODEL;
-          const providerThreadId = idAllocator.derive.providerThread({
-            driver,
-            providerInstanceId: thread.providerInstanceId,
-            nativeThreadId,
-          });
+          const providerThreadId = isPortableImport
+            ? null
+            : idAllocator.derive.providerThread({
+                driver,
+                providerInstanceId: thread.providerInstanceId,
+                nativeThreadId,
+              });
           const createdAt = dateTime(thread.createdAt);
           const updatedAt = dateTime(thread.updatedAt);
           const appThread: OrchestrationV2AppThread = {
@@ -378,28 +383,31 @@ const make = Effect.gen(function* () {
             lastVisitedAt: null,
             deletedAt: null,
           };
-          const providerThread: OrchestrationV2ProviderThread = {
-            id: providerThreadId,
-            driver,
-            providerInstanceId: thread.providerInstanceId,
-            providerSessionId: null,
-            appThreadId: threadId,
-            ownerNodeId: null,
-            nativeThreadRef: {
-              driver,
-              nativeId: nativeThreadId,
-              strength: "strong",
-            },
-            nativeConversationHeadRef: null,
-            status: "idle",
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-            handoffIds: [],
-            forkedFrom: null,
-            pendingBackgroundTasks: [],
-            createdAt,
-            updatedAt,
-          };
+          const providerThread: OrchestrationV2ProviderThread | null =
+            providerThreadId === null
+              ? null
+              : {
+                  id: providerThreadId,
+                  driver,
+                  providerInstanceId: thread.providerInstanceId,
+                  providerSessionId: null,
+                  appThreadId: threadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: {
+                    driver,
+                    nativeId: nativeThreadId,
+                    strength: "strong",
+                  },
+                  nativeConversationHeadRef: null,
+                  status: "idle",
+                  firstRunOrdinal: null,
+                  lastRunOrdinal: null,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  pendingBackgroundTasks: [],
+                  createdAt,
+                  updatedAt,
+                };
 
           const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
             {
@@ -422,20 +430,27 @@ const make = Effect.gen(function* () {
             ...thread.messages.flatMap((message, index) =>
               messageEvents({ threadId, index, message }),
             ),
-            {
-              id: EventId.make(`${IMPORT_EVENT_PREFIX}:provider-thread:${providerThreadId}`),
-              type: "provider-thread.updated",
-              threadId,
-              driver,
-              providerInstanceId: thread.providerInstanceId,
-              occurredAt: updatedAt,
-              payload: providerThread,
-            },
+            ...(providerThread === null
+              ? []
+              : [
+                  {
+                    id: EventId.make(`${IMPORT_EVENT_PREFIX}:provider-thread:${providerThread.id}`),
+                    type: "provider-thread.updated" as const,
+                    threadId,
+                    driver,
+                    providerInstanceId: thread.providerInstanceId,
+                    occurredAt: updatedAt,
+                    payload: providerThread,
+                  },
+                ]),
           ];
           // A deleted thread comes back as its transcript alone. Finish its purge, then create
           // it again in the tombstone: clients reload a thread whose replay holds a creation.
           const committed = Option.isNone(existing)
-            ? yield* eventSink.write({ unlessNativeThreadOwned: providerThread, events })
+            ? yield* eventSink.write({
+                ...(providerThread === null ? {} : { unlessNativeThreadOwned: providerThread }),
+                events,
+              })
             : yield* threadCommands.withLock(
                 threadId,
                 Effect.gen(function* () {
@@ -452,7 +467,7 @@ const make = Effect.gen(function* () {
                   }
                   // The tombstone keeps the first import's creation event, and its id with it.
                   return yield* eventSink.write({
-                    unlessNativeThreadOwned: providerThread,
+                    ...(providerThread === null ? {} : { unlessNativeThreadOwned: providerThread }),
                     events: yield* Effect.forEach(events, (event) =>
                       Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
                         ...event,

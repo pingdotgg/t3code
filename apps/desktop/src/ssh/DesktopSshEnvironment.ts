@@ -95,7 +95,7 @@ export const resolveDesktopSshCliRunner = (
   }
   const releaseBaseUrl = env[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined;
   return {
-    archiveVersion: environment.appVersion,
+    archiveVersion: environment.isPackaged ? environment.appVersion : serverPackageJson.version,
     ...(releaseBaseUrl === undefined ? {} : { releaseBaseUrl }),
   };
 };

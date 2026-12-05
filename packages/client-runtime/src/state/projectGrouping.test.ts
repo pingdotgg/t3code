@@ -659,3 +659,116 @@ describe("memberIconFallbacks", () => {
     expect(memberIconFallbacks(members, root, root)).toEqual([web, server, remoteRoot]);
   });
 });
+
+describe("sidebarProjectGroupLinks", () => {
+  const remoteEnv = EnvironmentId.make("sandbox-env");
+
+  it("groups a remote project without repositoryIdentity into its linked git source project", () => {
+    const localGit = makeProject("local-git", "/Users/alice/spandrel/sbxctl");
+    const remoteSandbox = makeProject("remote-sandbox", "/work/sbxctl", {
+      environmentId: remoteEnv,
+      repositoryIdentity: null,
+    });
+    const groupingSettings: ProjectGroupingSettings = {
+      ...settings("repository"),
+      sidebarProjectGroupLinks: {
+        [derivePhysicalProjectKey(remoteSandbox)]: deriveLogicalProjectKeyFromSettings(
+          localGit,
+          settings("repository"),
+        ),
+      },
+    };
+
+    const groups = buildProjectGroups({
+      projects: [localGit, remoteSandbox],
+      settings: groupingSettings,
+    });
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.members.map((member) => member.project.id)).toEqual([
+      localGit.id,
+      remoteSandbox.id,
+    ]);
+  });
+
+  it("groups a remote project without repositoryIdentity into a non-git source project", () => {
+    const localPlain = makeProject("local-plain", "/Users/alice/plain-dir", {
+      repositoryIdentity: null,
+    });
+    const remoteSandbox = makeProject("remote-sandbox", "/work/plain-dir", {
+      environmentId: remoteEnv,
+      repositoryIdentity: null,
+    });
+    const groupingSettings: ProjectGroupingSettings = {
+      ...settings("repository"),
+      sidebarProjectGroupLinks: {
+        [derivePhysicalProjectKey(remoteSandbox)]: derivePhysicalProjectKey(localPlain),
+      },
+    };
+
+    const groups = buildProjectGroups({
+      projects: [localPlain, remoteSandbox],
+      settings: groupingSettings,
+    });
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.members.map((member) => member.project.id)).toEqual([
+      localPlain.id,
+      remoteSandbox.id,
+    ]);
+  });
+
+  it("keeps a remote project with its own distinct repositoryIdentity in its own repository group", () => {
+    const localGit = makeProject("local-git", "/Users/alice/repo-a");
+    const remoteOtherRepo = makeProject("remote-other", "/work/repo-b", {
+      environmentId: remoteEnv,
+      repositoryIdentity: {
+        ...repositoryIdentity,
+        canonicalKey: "github.com/t3tools/other-repo",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://github.com/t3tools/other-repo.git",
+        },
+        name: "other-repo",
+        displayName: "Other Repo",
+      },
+    });
+    const groupingSettings: ProjectGroupingSettings = {
+      ...settings("repository"),
+      sidebarProjectGroupLinks: {
+        [derivePhysicalProjectKey(remoteOtherRepo)]: deriveLogicalProjectKeyFromSettings(
+          localGit,
+          settings("repository"),
+        ),
+      },
+    };
+
+    const groups = buildProjectGroups({
+      projects: [localGit, remoteOtherRepo],
+      settings: groupingSettings,
+    });
+    expect(groups).toHaveLength(2);
+  });
+
+  it("respects separate grouping mode even when a group link is present", () => {
+    const localGit = makeProject("local-git", "/Users/alice/spandrel/sbxctl");
+    const remoteSandbox = makeProject("remote-sandbox", "/work/sbxctl", {
+      environmentId: remoteEnv,
+      repositoryIdentity: null,
+    });
+    const groupingSettings: ProjectGroupingSettings = {
+      ...settings("separate"),
+      sidebarProjectGroupLinks: {
+        [derivePhysicalProjectKey(remoteSandbox)]: deriveLogicalProjectKeyFromSettings(
+          localGit,
+          settings("repository"),
+        ),
+      },
+    };
+
+    const groups = buildProjectGroups({
+      projects: [localGit, remoteSandbox],
+      settings: groupingSettings,
+    });
+    expect(groups).toHaveLength(2);
+  });
+});

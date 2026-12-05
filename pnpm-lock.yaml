@@ -991,6 +991,9 @@ importers:
       '@t3tools/source-control-tanstack-source':
         specifier: workspace:*
         version: link:../../packages/source-control-tanstack-source
+      '@t3tools/ssh':
+        specifier: workspace:*
+        version: link:../../packages/ssh
       character-entities:
         specifier: 2.0.2
         version: 2.0.2
@@ -1073,9 +1076,6 @@ importers:
       '@t3tools/source-control-testing':
         specifier: workspace:*
         version: link:../../packages/source-control-testing
-      '@t3tools/ssh':
-        specifier: workspace:*
-        version: link:../../packages/ssh
       '@t3tools/tailscale':
         specifier: workspace:*
         version: link:../../packages/tailscale

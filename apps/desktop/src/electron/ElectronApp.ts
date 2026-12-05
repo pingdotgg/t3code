@@ -7,6 +7,8 @@ import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
 
+import desktopPackageJson from "../../package.json" with { type: "json" };
+
 export interface ElectronAppMetadata {
   readonly appVersion: string;
   readonly appPath: string;
@@ -113,14 +115,17 @@ export function toSystemLocaleTag(identifier: string, hourCycle?: "h12" | "h23")
 /** @public */
 export const make = ElectronApp.of({
   metadata: Effect.gen(function* () {
-    const appVersion = yield* Effect.try({
-      try: () => Electron.app.getVersion(),
-      catch: (cause) =>
-        new ElectronAppMetadataReadError({
-          property: "app-version",
-          cause,
-        }),
-    });
+    const isPackaged = Electron.app.isPackaged;
+    const appVersion = isPackaged
+      ? yield* Effect.try({
+          try: () => Electron.app.getVersion(),
+          catch: (cause) =>
+            new ElectronAppMetadataReadError({
+              property: "app-version",
+              cause,
+            }),
+        })
+      : desktopPackageJson.version;
     const appPath = yield* Effect.try({
       try: () => Electron.app.getAppPath(),
       catch: (cause) =>
@@ -133,7 +138,7 @@ export const make = ElectronApp.of({
     return {
       appVersion,
       appPath,
-      isPackaged: Electron.app.isPackaged,
+      isPackaged,
       resourcesPath: process.resourcesPath,
       runningUnderArm64Translation: Electron.app.runningUnderARM64Translation === true,
     };

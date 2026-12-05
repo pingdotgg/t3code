@@ -1,0 +1,596 @@
+import {
+  EnvironmentSupervisor,
+  type ConnectionCatalogEntry,
+} from "@t3tools/client-runtime/connection";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { request } from "@t3tools/client-runtime/rpc";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcStreamCommand,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  derivePhysicalProjectKeyFromPath,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  type EnvironmentId,
+  type SandboxConnectionInfo,
+  type SandboxEnsureEvent,
+  type SandboxEnsureInput,
+  type SandboxEntry,
+  type SandboxStatusInput,
+  type ServerProvider,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { Atom, type AtomRegistry } from "effect/reactivity";
+import { msg } from "gt-react";
+
+import { areSandboxProvidersSettled } from "../components/chat/useSandboxDispatch.logic";
+import { environmentCatalog } from "../connection/catalog";
+import { connectPairing, connectSshEnvironment } from "../connection/onboarding";
+import { connectionAtomRuntime } from "../connection/runtime";
+import { getClientSettings, updateClientSettings } from "../hooks/useSettings";
+import { m } from "../i18n/messages";
+import { newProjectId } from "../lib/utils";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readProjects, waitForProject } from "./entities";
+import { readEnvironmentProviders } from "./environments";
+import { projectEnvironment } from "./projects";
+import { serverEnvironment } from "./server";
+import { environmentShell } from "./shell";
+import { waitForAtomValue } from "./waitForAtomValue";
+
+const SANDBOX_ENV_READY_TIMEOUT_MS = 30_000;
+const SANDBOX_PROJECT_WAIT_TIMEOUT_MS = 15_000;
+const SANDBOX_PROVIDER_SETTLE_TIMEOUT_MS = 8_000;
+
+export class SandboxCancelledError extends Schema.TaggedError<SandboxCancelledError>()(
+  "SandboxCancelledError",
+  {},
+) {
+  override get message(): string {
+    return m(msg("Sandbox setup was cancelled."));
+  }
+}
+
+export const isSandboxCancelledError = Schema.is(SandboxCancelledError);
+
+const sandboxStatusRevisionAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel("sandbox:status-revision")),
+);
+
+const pendingForceRefreshEnvironments = new Set<EnvironmentId>();
+
+function bumpSandboxStatusRevision(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  forceRefresh: boolean,
+): void {
+  if (forceRefresh) {
+    pendingForceRefreshEnvironments.add(environmentId);
+  }
+  registry.update(sandboxStatusRevisionAtom(environmentId), (n) => n + 1);
+}
+
+export function invalidateSandboxStatus(environmentId: EnvironmentId, forceRefresh = false): void {
+  bumpSandboxStatusRevision(appAtomRegistry, environmentId, forceRefresh);
+}
+
+export const sandboxEnvironment = {
+  status: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+    label: "sandbox:status",
+    tag: WS_METHODS.sandboxStatus,
+    staleTimeMs: 15_000,
+    idleTtlMs: 2 * 60_000,
+    refreshTrigger: ({ environmentId }) => sandboxStatusRevisionAtom(environmentId),
+    execute: (input: SandboxStatusInput) =>
+      EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+        Effect.flatMap((supervisor) => {
+          const forceRefresh = pendingForceRefreshEnvironments.delete(
+            supervisor.target.environmentId,
+          );
+          return request(
+            WS_METHODS.sandboxStatus,
+            forceRefresh ? { ...input, refresh: true } : input,
+          );
+        }),
+      ),
+  }),
+  sleep: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "sandbox:sleep",
+    tag: WS_METHODS.sandboxSleep,
+    onSuccess: (target, registry) =>
+      Effect.sync(() => {
+        bumpSandboxStatusRevision(registry, target.environmentId, true);
+      }),
+  }),
+  remove: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "sandbox:remove",
+    tag: WS_METHODS.sandboxRemove,
+    onSuccess: (target, registry) =>
+      Effect.sync(() => {
+        bumpSandboxStatusRevision(registry, target.environmentId, true);
+      }),
+  }),
+  trustRepo: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "sandbox:trust-repo",
+    tag: WS_METHODS.sandboxTrustRepo,
+    onSuccess: (target, registry) =>
+      Effect.sync(() => {
+        bumpSandboxStatusRevision(registry, target.environmentId, true);
+      }),
+  }),
+  syncSessions: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "sandbox:sync-sessions",
+    tag: WS_METHODS.sandboxSyncSessions,
+    onSuccess: (target, registry) =>
+      Effect.sync(() => {
+        bumpSandboxStatusRevision(registry, target.environmentId, false);
+      }),
+  }),
+};
+
+const sandboxEnsureCommand = createEnvironmentRpcStreamCommand(connectionAtomRuntime, {
+  label: "sandbox:ensure",
+  tag: WS_METHODS.sandboxEnsure,
+});
+
+function defaultPreferServerSshBridge(): boolean {
+  return typeof window === "undefined" ? true : window.desktopBridge === undefined;
+}
+
+export async function streamSandboxEnsure(input: {
+  readonly environmentId: EnvironmentId;
+  readonly rpcInput: SandboxEnsureInput;
+  readonly onEvent?: (event: SandboxEnsureEvent) => void;
+  readonly signal?: AbortSignal;
+}): Promise<SandboxEnsureEvent> {
+  if (input.signal?.aborted) {
+    throw new SandboxCancelledError({});
+  }
+
+  let readyEvent: SandboxEnsureEvent | null = null;
+  let lastEvent: SandboxEnsureEvent | null = null;
+  const rpcInput: SandboxEnsureInput = {
+    ...input.rpcInput,
+    ...(input.rpcInput.preferServerSshBridge === undefined
+      ? { preferServerSshBridge: defaultPreferServerSshBridge() }
+      : {}),
+  };
+
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    sandboxEnsureCommand,
+    {
+      environmentId: input.environmentId,
+      input: rpcInput,
+      ...(input.signal ? { signal: input.signal } : {}),
+      onEvent: (event) => {
+        lastEvent = event;
+        if (event.stage === "ready" && event.connection) {
+          readyEvent = event;
+        }
+        input.onEvent?.(event);
+      },
+    },
+    {
+      label: sandboxEnsureCommand.label,
+      reportFailure: false,
+      reportDefect: true,
+    },
+  );
+
+  if (result._tag === "Failure") {
+    if (isAtomCommandInterrupted(result) || input.signal?.aborted) {
+      throw new SandboxCancelledError({});
+    }
+    const cause = squashAtomCommandFailure(result);
+    if (isSandboxCancelledError(cause)) {
+      throw cause;
+    }
+    throw new Error(
+      thrownErrorMessage(cause, m) ?? m(msg("Failed to start or connect to sandbox.")),
+    );
+  }
+
+  const finalEvent = readyEvent ?? Option.getOrUndefined(result.value) ?? lastEvent;
+  if (!finalEvent) {
+    throw new Error(m(msg("Sandbox setup finished without returning connection details.")));
+  }
+  if (finalEvent.stage === "error") {
+    throw new Error(finalEvent.error ?? finalEvent.message);
+  }
+  if (finalEvent.stage !== "ready" || !finalEvent.connection) {
+    throw new Error(m(msg("Sandbox did not become ready with a T3 Code connection.")));
+  }
+
+  invalidateSandboxStatus(input.environmentId, true);
+  return finalEvent;
+}
+
+function normalizeOrigin(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url.trim().replace(/\/+$/, "");
+  }
+}
+
+function normalizeWorkspaceRoot(path: string): string {
+  return path.replace(/\/+$/, "") || "/";
+}
+
+function entryMatchesSshHost(entry: ConnectionCatalogEntry, sshHost: string): boolean {
+  const routes = [entry.profile, ...(entry.alternateRoutes?.map((route) => route.profile) ?? [])];
+  for (const maybeProfile of routes) {
+    if (Option.isNone(maybeProfile)) continue;
+    const profile = maybeProfile.value;
+    if (
+      profile._tag === "SshConnectionProfile" &&
+      (profile.target.alias === sshHost || profile.target.hostname === sshHost)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function entryMatchesHttpOrigin(entry: ConnectionCatalogEntry, httpBaseUrl: string): boolean {
+  const targetOrigin = normalizeOrigin(httpBaseUrl);
+  const routes = [entry.profile, ...(entry.alternateRoutes?.map((route) => route.profile) ?? [])];
+  for (const maybeProfile of routes) {
+    if (Option.isNone(maybeProfile)) continue;
+    const profile = maybeProfile.value;
+    if (
+      profile._tag === "BearerConnectionProfile" &&
+      normalizeOrigin(profile.httpBaseUrl) === targetOrigin
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function matchSandboxConnectedEnvironment(
+  sandbox: Pick<SandboxEntry, "name" | "sshHost">,
+  entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
+): EnvironmentId | null {
+  for (const [environmentId, entry] of entries) {
+    if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
+    if (sandbox.sshHost && entryMatchesSshHost(entry, sandbox.sshHost)) {
+      return environmentId;
+    }
+  }
+  for (const [environmentId, entry] of entries) {
+    if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
+    if (entry.target._tag === "PrimaryConnectionTarget") continue;
+    if (entry.target.label === sandbox.name) {
+      return environmentId;
+    }
+    if (Option.isSome(entry.profile) && entry.profile.value.label === sandbox.name) {
+      return environmentId;
+    }
+  }
+  return null;
+}
+
+function findReusableEnvironmentForConnection(
+  connection: SandboxConnectionInfo,
+  sandboxName: string,
+): EnvironmentId | null {
+  const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
+  const isReadyAndLive = (environmentId: EnvironmentId) =>
+    appAtomRegistry.get(environmentShell.statusAtom(environmentId)) === "live" &&
+    Option.isSome(appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).snapshot) &&
+    appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)) !== null;
+
+  for (const [environmentId, entry] of entries) {
+    if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
+    if (connection.kind === "pairing") {
+      const matched =
+        entryMatchesHttpOrigin(entry, connection.httpBaseUrl) ||
+        (connection.sshHost ? entryMatchesSshHost(entry, connection.sshHost) : false);
+      if (matched && isReadyAndLive(environmentId)) {
+        return environmentId;
+      }
+    } else if (entryMatchesSshHost(entry, connection.sshHost) && isReadyAndLive(environmentId)) {
+      return environmentId;
+    }
+  }
+
+  const labelFallback = matchSandboxConnectedEnvironment(
+    { name: sandboxName, sshHost: connection.sshHost },
+    entries,
+  );
+  if (labelFallback !== null && isReadyAndLive(labelFallback)) {
+    return labelFallback;
+  }
+  return null;
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) {
+    throw new SandboxCancelledError({});
+  }
+}
+
+async function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
+  throwIfAborted(signal);
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) => {
+      const onAbort = () => reject(new SandboxCancelledError({}));
+      signal.addEventListener("abort", onAbort, { once: true });
+      void promise.finally(() => {
+        signal.removeEventListener("abort", onAbort);
+      });
+    }),
+  ]);
+}
+
+function projectTitleFromWorkdir(workdir: string, sandboxName: string): string {
+  const segment = workdir.replace(/\/+$/, "").split("/").filter(Boolean).pop();
+  if (!segment || segment === "work") return sandboxName;
+  return segment;
+}
+
+export interface ConnectSandboxEnvironmentInput {
+  readonly connection: SandboxConnectionInfo;
+  readonly sandboxName: string;
+  readonly sourceEnvironmentId?: EnvironmentId | null;
+  readonly sourceProject?: EnvironmentProject | null;
+  readonly signal?: AbortSignal;
+  readonly onStage?: (stage: "connecting" | "opening_project", message: string) => void;
+}
+
+async function linkSandboxProjectToSourceProject(input: {
+  readonly sourceProject: EnvironmentProject | null | undefined;
+  readonly environmentId: EnvironmentId;
+  readonly workspaceRoot: string;
+}): Promise<void> {
+  const { sourceProject, environmentId, workspaceRoot } = input;
+  if (!sourceProject) return;
+  const currentSettings = getClientSettings();
+  const sourceLogicalKey = deriveLogicalProjectKeyFromSettings(
+    sourceProject,
+    selectProjectGroupingSettings(currentSettings),
+  );
+  const remotePhysicalKey = derivePhysicalProjectKeyFromPath(environmentId, workspaceRoot);
+  if (
+    !sourceLogicalKey ||
+    !remotePhysicalKey ||
+    sourceLogicalKey === remotePhysicalKey ||
+    currentSettings.sidebarProjectGroupLinks[remotePhysicalKey] === sourceLogicalKey
+  ) {
+    return;
+  }
+  await updateClientSettings({
+    sidebarProjectGroupLinks: {
+      ...currentSettings.sidebarProjectGroupLinks,
+      [remotePhysicalKey]: sourceLogicalKey,
+    },
+  });
+}
+
+export async function waitForSandboxProvidersSettled(
+  environmentId: EnvironmentId,
+  signal?: AbortSignal,
+): Promise<ReadonlyArray<ServerProvider>> {
+  const providersAtom = Atom.make(
+    (get) => get(serverEnvironment.configValueAtom(environmentId))?.providers ?? [],
+  ).pipe(Atom.withLabel(`sandbox:providers-settled:${environmentId}`));
+
+  await raceWithAbort(
+    waitForAtomValue({
+      registry: appAtomRegistry,
+      atom: providersAtom,
+      predicate: areSandboxProvidersSettled,
+      timeoutMs: SANDBOX_PROVIDER_SETTLE_TIMEOUT_MS,
+    }),
+    signal,
+  );
+  return readEnvironmentProviders(environmentId) ?? [];
+}
+
+export interface PreparedSandboxWorkspace {
+  readonly environmentId: EnvironmentId;
+  readonly project: EnvironmentProject;
+  readonly sandboxName: string;
+  readonly sandboxWorkdir: string;
+}
+
+export async function connectAndPrepareSandboxEnvironment(
+  input: ConnectSandboxEnvironmentInput,
+): Promise<PreparedSandboxWorkspace> {
+  const { connection, sandboxName, signal, onStage } = input;
+  throwIfAborted(signal);
+
+  onStage?.("connecting", m(msg`Connecting to ${{ sandbox: sandboxName }}…`));
+
+  let environmentId = findReusableEnvironmentForConnection(connection, sandboxName);
+  if (environmentId === null) {
+    if (connection.kind === "pairing") {
+      const pairResult = await raceWithAbort(
+        runAtomCommand(
+          appAtomRegistry,
+          connectPairing,
+          { pairingUrl: connection.pairingUrl },
+          { label: connectPairing.label, reportFailure: false, reportDefect: true },
+        ),
+        signal,
+      );
+      if (pairResult._tag !== "Success") {
+        throw new Error(
+          thrownErrorMessage(squashAtomCommandFailure(pairResult), m) ??
+            m(msg("Could not pair with sandbox T3 server.")),
+        );
+      }
+      environmentId = pairResult.value;
+    } else {
+      const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+      if (!bridge) {
+        throw new Error(
+          m(msg("Direct SSH sandbox connections require the T3 desktop app or host SSH bridge.")),
+        );
+      }
+      const target = await raceWithAbort(bridge.resolveSshHost(connection.sshHost), signal);
+      throwIfAborted(signal);
+      const sshResult = await raceWithAbort(
+        runAtomCommand(
+          appAtomRegistry,
+          connectSshEnvironment,
+          { target, label: sandboxName },
+          { label: connectSshEnvironment.label, reportFailure: false, reportDefect: true },
+        ),
+        signal,
+      );
+      if (sshResult._tag !== "Success") {
+        throw new Error(
+          thrownErrorMessage(squashAtomCommandFailure(sshResult), m) ??
+            m(msg("Could not connect to sandbox over SSH.")),
+        );
+      }
+      environmentId = sshResult.value;
+    }
+  }
+
+  throwIfAborted(signal);
+
+  const readyAtom = Atom.make((get) => {
+    const status = get(environmentShell.statusAtom(environmentId));
+    const snapshot = get(environmentShell.stateValueAtom(environmentId)).snapshot;
+    const config = get(serverEnvironment.configValueAtom(environmentId));
+    return status === "live" && Option.isSome(snapshot) && config !== null;
+  }).pipe(Atom.withLabel(`sandbox:env-ready:${environmentId}`));
+
+  const becameReady = await raceWithAbort(
+    waitForAtomValue({
+      registry: appAtomRegistry,
+      atom: readyAtom,
+      predicate: Boolean,
+      timeoutMs: SANDBOX_ENV_READY_TIMEOUT_MS,
+    }),
+    signal,
+  );
+  if (!becameReady) {
+    throw new Error(
+      m(msg`Timed out waiting for ${{ sandbox: sandboxName }} to finish syncing with T3 Code.`),
+    );
+  }
+
+  throwIfAborted(signal);
+  onStage?.("opening_project", m(msg`Opening workspace in ${{ sandbox: sandboxName }}…`));
+
+  const normalizedWorkdir = normalizeWorkspaceRoot(connection.sandboxWorkdir);
+  const existingProject = readProjects().find(
+    (project) =>
+      project.environmentId === environmentId &&
+      normalizeWorkspaceRoot(project.workspaceRoot) === normalizedWorkdir,
+  );
+  if (existingProject) {
+    await raceWithAbort(
+      linkSandboxProjectToSourceProject({
+        sourceProject: input.sourceProject,
+        environmentId,
+        workspaceRoot: existingProject.workspaceRoot,
+      }),
+      signal,
+    );
+    if (input.sourceEnvironmentId) {
+      invalidateSandboxStatus(input.sourceEnvironmentId, false);
+    }
+    return {
+      environmentId,
+      project: existingProject,
+      sandboxName,
+      sandboxWorkdir: connection.sandboxWorkdir,
+    };
+  }
+
+  await raceWithAbort(
+    linkSandboxProjectToSourceProject({
+      sourceProject: input.sourceProject,
+      environmentId,
+      workspaceRoot: connection.sandboxWorkdir,
+    }),
+    signal,
+  );
+
+  const projectId = newProjectId();
+  const title = projectTitleFromWorkdir(
+    connection.sandboxWorkdir,
+    input.sourceProject?.title ?? sandboxName,
+  );
+  const createResult = await raceWithAbort(
+    runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.create,
+      {
+        environmentId,
+        input: {
+          projectId,
+          title,
+          workspaceRoot: connection.sandboxWorkdir,
+          createWorkspaceRootIfMissing: false,
+          defaultModelSelection: null,
+        },
+      },
+      {
+        label: projectEnvironment.create.label,
+        reportFailure: false,
+        reportDefect: true,
+      },
+    ),
+    signal,
+  );
+
+  if (createResult._tag !== "Success") {
+    const raceWinner = readProjects().find(
+      (project) =>
+        project.environmentId === environmentId &&
+        normalizeWorkspaceRoot(project.workspaceRoot) === normalizedWorkdir,
+    );
+    if (raceWinner) {
+      if (input.sourceEnvironmentId) {
+        invalidateSandboxStatus(input.sourceEnvironmentId, false);
+      }
+      return {
+        environmentId,
+        project: raceWinner,
+        sandboxName,
+        sandboxWorkdir: connection.sandboxWorkdir,
+      };
+    }
+    throw new Error(
+      thrownErrorMessage(squashAtomCommandFailure(createResult), m) ??
+        m(msg("Could not open workspace inside sandbox.")),
+    );
+  }
+
+  const project = await raceWithAbort(
+    waitForProject(scopeProjectRef(environmentId, projectId), SANDBOX_PROJECT_WAIT_TIMEOUT_MS),
+    signal,
+  );
+
+  if (input.sourceEnvironmentId) {
+    invalidateSandboxStatus(input.sourceEnvironmentId, false);
+  }
+
+  return {
+    environmentId,
+    project,
+    sandboxName,
+    sandboxWorkdir: connection.sandboxWorkdir,
+  };
+}

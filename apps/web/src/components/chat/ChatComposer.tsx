@@ -1,4 +1,5 @@
 import { copySnapshot } from "./copySnapshot";
+import { providerNeedsSignInBeforeSend } from "./providerSignIn.logic";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -49,6 +50,7 @@ import type {
 import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   clampManagedRuntimeMode,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -213,7 +215,7 @@ import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachmen
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
 import { readThreadShell } from "~/state/entities";
-import { useLinkedEnvironments } from "~/state/peerLinks";
+import { useLinkedEnvironments, useThreadReferenceEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type {
   ComposerContextRecord,
@@ -299,6 +301,7 @@ import { usePanelAnimationSettings } from "../../panelAnimations";
 import {
   readEnvironmentScope,
   readPreparedConnection,
+  useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
@@ -1085,11 +1088,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? undefined
       : clampManagedRuntimeMode(managedPolicy, compatibleRuntimeMode, compatibleRuntimeModes);
 
-  const providerSendBlockReason = getAntigravitySendBlockReason(
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const rawProviderSendBlockReason = getAntigravitySendBlockReason(
     selectedProviderEntry?.snapshot,
     selectedModel,
     m,
   );
+  const providerSendBlockReason =
+    canManageProviders &&
+    providerNeedsSignInBeforeSend(selectedProviderEntry?.snapshot) &&
+    selectedProviderEntry?.snapshot?.auth.status === "unauthenticated"
+      ? null
+      : rawProviderSendBlockReason;
   const sendDisabledReason =
     externalSendDisabledReason ??
     (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null) ??
@@ -1281,6 +1291,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const threadReferenceEnvironments = useThreadReferenceEnvironments(environmentId);
   const {
     items: composerMenuItems,
     isLoading: isComposerMenuLoading,
@@ -1289,6 +1300,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerTrigger,
     environmentId,
     linkedEnvironments,
+    threadReferenceEnvironments,
     gitCwd,
     activeThreadId,
     pullRequestProjectId,
@@ -1567,7 +1579,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     importContextFragmentStable,
   } = useComposerContextImport({
     environmentId,
-    linkedEnvironments,
+    linkedEnvironments: threadReferenceEnvironments,
     activeThread,
     activeThreadId,
     composerDraftTarget,
@@ -3389,7 +3401,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const records = refs.flatMap((ref) => {
       // The agent reads a linked machine's thread itself, like the `@` picker's; any other
       // machine's comes in as its transcript.
-      if (ref.environmentId !== environmentId && !linkedEnvironments.has(ref.environmentId)) {
+      if (
+        ref.environmentId !== environmentId &&
+        !threadReferenceEnvironments.has(ref.environmentId)
+      ) {
         void importDroppedThread(
           ref,
           () => isActive() && attachmentTargetKeyRef.current === attachmentTargetKey,

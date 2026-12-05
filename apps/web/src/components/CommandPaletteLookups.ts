@@ -55,6 +55,7 @@ export function useProjectLookups() {
 export const selectCommandPaletteClientSettings = (settings: ClientSettings) => ({
   sidebarProjectGroupingMode: settings.sidebarProjectGroupingMode,
   sidebarProjectGroupingOverrides: settings.sidebarProjectGroupingOverrides,
+  sidebarProjectGroupLinks: settings.sidebarProjectGroupLinks,
   sidebarProjectSortOrder: settings.sidebarProjectSortOrder,
   sidebarThreadSortOrder: settings.sidebarThreadSortOrder,
 });
@@ -68,6 +69,7 @@ export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<Environ
   const projectGroupingSettings = {
     sidebarProjectGroupingMode: clientSettings.sidebarProjectGroupingMode,
     sidebarProjectGroupingOverrides: clientSettings.sidebarProjectGroupingOverrides,
+    sidebarProjectGroupLinks: clientSettings.sidebarProjectGroupLinks,
   };
   const orderedProjects = orderItemsByPreferredIds({
     items: projects,

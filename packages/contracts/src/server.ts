@@ -8,6 +8,7 @@ import {
 } from "./environment.ts";
 import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts";
 import {
+  EnvironmentId,
   ForwardCompatibleArray,
   IsoDateTime,
   NonNegativeInt,
@@ -808,6 +809,18 @@ export const ServerConfig = Schema.Struct({
   usageLimitSources: Schema.optional(UsageLimitSourceSnapshots),
   /** Stream-only and opt-in, like `usageLimitSources`; absent while there is none. */
   hostPressure: Schema.optional(HostPressure),
+  /** Shared session mirror status across sandboxes and host environments. */
+  sharedSessions: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.Boolean,
+      environments: Schema.Array(
+        Schema.Struct({
+          environmentId: EnvironmentId,
+          label: TrimmedNonEmptyString,
+        }),
+      ),
+    }),
+  ),
 });
 export type ServerConfig = typeof ServerConfig.Type;
 

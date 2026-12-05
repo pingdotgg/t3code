@@ -1,0 +1,307 @@
+import type {
+  EnvironmentId,
+  EnvironmentMachineKind,
+  SandboxEntry,
+  SandboxProfileInfo,
+} from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+import type { DraftSandboxTarget } from "../composerDraftStore";
+import { m, type MessageResolver } from "../i18n/messages";
+
+const DEFAULT_DRAFT_SANDBOX_TARGET: DraftSandboxTarget = {
+  mode: "local",
+};
+
+const SANDBOX_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+const MAX_SANDBOX_NAME_LENGTH = 63;
+
+export function normalizeDraftSandboxTarget(
+  target: DraftSandboxTarget | undefined,
+): DraftSandboxTarget {
+  return target ?? DEFAULT_DRAFT_SANDBOX_TARGET;
+}
+
+export function validateDraftSandboxName(
+  name: string,
+  resolve: MessageResolver = m,
+): string | null {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (trimmed.length > MAX_SANDBOX_NAME_LENGTH) {
+    return resolve(msg("Sandbox name must be 63 characters or fewer."));
+  }
+  if (!SANDBOX_NAME_PATTERN.test(trimmed)) {
+    return resolve(
+      msg("Use lowercase letters, numbers, and hyphens (start and end with a letter or number)."),
+    );
+  }
+  return null;
+}
+
+export function normalizeRepoIdentifier(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (trimmed.length === 0) return null;
+
+  // SSH SCP-like syntax: git@github.com:owner/repo(.git)
+  const scpMatch = /^[^@/\s]+@[^:/\s]+:(.+)$/.exec(trimmed);
+  if (scpMatch?.[1]) {
+    return scpMatch[1]
+      .replace(/\.git$/i, "")
+      .replace(/^\/+/, "")
+      .toLowerCase();
+  }
+
+  // URL syntax: https://github.com/owner/repo(.git) or ssh://...
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const path = parsed.pathname.replace(/^\/+/, "").replace(/\.git$/i, "");
+      return path.length > 0 ? path.toLowerCase() : null;
+    } catch {
+      return trimmed.replace(/\.git$/i, "").toLowerCase();
+    }
+  }
+
+  return trimmed
+    .replace(/\.git$/i, "")
+    .replace(/^\/+/, "")
+    .toLowerCase();
+}
+
+export function repoMatchesSandbox(
+  sandboxRepo: string | null | undefined,
+  projectRepoUrl: string | null | undefined,
+): boolean {
+  const left = normalizeRepoIdentifier(sandboxRepo);
+  const right = normalizeRepoIdentifier(projectRepoUrl);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  // Also match owner/repo against bare repo name if either side lacks an owner slash
+  if (!left.includes("/") || !right.includes("/")) {
+    const leftBase = left.split("/").pop();
+    const rightBase = right.split("/").pop();
+    return Boolean(leftBase && rightBase && leftBase === rightBase);
+  }
+  return false;
+}
+
+export function resolveEffectiveProfile(
+  profiles: ReadonlyArray<SandboxProfileInfo>,
+  defaultProfile: string | null,
+  selectedProfile?: string,
+): string | null {
+  if (selectedProfile && profiles.some((profile) => profile.name === selectedProfile)) {
+    return selectedProfile;
+  }
+  if (defaultProfile && profiles.some((profile) => profile.name === defaultProfile)) {
+    return defaultProfile;
+  }
+  return profiles.find((profile) => profile.isDefault)?.name ?? profiles[0]?.name ?? null;
+}
+
+export function rankSandboxesForProject(input: {
+  readonly sandboxes: ReadonlyArray<SandboxEntry>;
+  readonly projectRepoUrl?: string | null | undefined;
+  readonly preferredProfile?: string | null | undefined;
+}): ReadonlyArray<SandboxEntry> {
+  const { sandboxes, projectRepoUrl, preferredProfile } = input;
+  return [...sandboxes].toSorted((left, right) => {
+    const leftRepoScore = repoMatchesSandbox(left.repo, projectRepoUrl) ? 0 : 1;
+    const rightRepoScore = repoMatchesSandbox(right.repo, projectRepoUrl) ? 0 : 1;
+    if (leftRepoScore !== rightRepoScore) return leftRepoScore - rightRepoScore;
+
+    if (preferredProfile) {
+      const leftProfileScore = left.profile === preferredProfile ? 0 : 1;
+      const rightProfileScore = right.profile === preferredProfile ? 0 : 1;
+      if (leftProfileScore !== rightProfileScore) return leftProfileScore - rightProfileScore;
+    }
+
+    const leftStatusScore = left.status === "awake" ? 0 : 1;
+    const rightStatusScore = right.status === "awake" ? 0 : 1;
+    if (leftStatusScore !== rightStatusScore) return leftStatusScore - rightStatusScore;
+
+    return left.name.localeCompare(right.name);
+  });
+}
+
+export interface SandboxTriggerSummary {
+  readonly mode: DraftSandboxTarget["mode"];
+  readonly label: string;
+  readonly isAwake: boolean;
+  readonly profile: string | null;
+}
+
+export function summarizeSandboxTarget(
+  input: {
+    readonly target: DraftSandboxTarget;
+    readonly sandboxes: ReadonlyArray<SandboxEntry>;
+    readonly defaultProfile: string | null;
+  },
+  resolve: MessageResolver = m,
+): SandboxTriggerSummary {
+  const { target, sandboxes, defaultProfile } = input;
+  if (target.mode === "local") {
+    return {
+      mode: "local",
+      label: resolve(msg("Local")),
+      isAwake: false,
+      profile: null,
+    };
+  }
+  if (target.mode === "new") {
+    const profile = target.profile ?? defaultProfile ?? null;
+    const customName = target.sandboxName?.trim();
+    return {
+      mode: "new",
+      label:
+        customName && customName.length > 0
+          ? customName
+          : profile
+            ? resolve(msg`New (${{ profile }})`)
+            : resolve(msg("New sandbox")),
+      isAwake: false,
+      profile,
+    };
+  }
+  const selectedName = target.sandboxName?.trim() ?? "";
+  const matched = selectedName ? sandboxes.find((entry) => entry.name === selectedName) : undefined;
+  return {
+    mode: "existing",
+    label: matched?.name ?? (selectedName || resolve(msg("Select sandbox"))),
+    isAwake: matched?.status === "awake",
+    profile: matched?.profile ?? null,
+  };
+}
+
+export function partitionConsolidatedTargets<
+  TEnv extends { readonly environmentId: EnvironmentId; readonly isPrimary: boolean },
+>(input: {
+  readonly availableEnvironments: readonly TEnv[];
+  readonly sandboxes: ReadonlyArray<SandboxEntry>;
+  readonly matchConnectedEnvironment: (sandbox: SandboxEntry) => EnvironmentId | null;
+}): {
+  readonly machineEnvironments: readonly TEnv[];
+  readonly sandboxConnectedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly connectedEnvBySandboxName: ReadonlyMap<string, EnvironmentId>;
+} {
+  const connectedEnvBySandboxName = new Map<string, EnvironmentId>();
+  const sandboxConnectedEnvironmentIds = new Set<EnvironmentId>();
+  for (const sandbox of input.sandboxes) {
+    const connectedEnvId = input.matchConnectedEnvironment(sandbox);
+    if (connectedEnvId === null) continue;
+    connectedEnvBySandboxName.set(sandbox.name, connectedEnvId);
+    sandboxConnectedEnvironmentIds.add(connectedEnvId);
+  }
+  const machineEnvironments = input.availableEnvironments.filter(
+    (env) => env.isPrimary || !sandboxConnectedEnvironmentIds.has(env.environmentId),
+  );
+  return {
+    machineEnvironments,
+    sandboxConnectedEnvironmentIds,
+    connectedEnvBySandboxName,
+  };
+}
+
+export type RunTargetTriggerKind = "machine" | "auto" | "sandbox-new" | "sandbox-existing";
+
+export interface RunTargetTriggerSummary {
+  readonly kind: RunTargetTriggerKind;
+  readonly label: string;
+  readonly machine: EnvironmentMachineKind;
+  readonly isAwake: boolean;
+  readonly hasStatusDot: boolean;
+  readonly isHighlighted: boolean;
+}
+
+export function resolveRunTargetTriggerSummary(
+  input: {
+    readonly target: DraftSandboxTarget;
+    readonly sandboxes: ReadonlyArray<SandboxEntry>;
+    readonly defaultProfile: string | null;
+    readonly activeEnvironment: {
+      readonly label: string;
+      readonly machine: EnvironmentMachineKind;
+    } | null;
+    readonly autoEnvironmentLabel?: string | undefined;
+    readonly activeSandboxFromEnvironment?: SandboxEntry | null | undefined;
+  },
+  resolve: MessageResolver = m,
+): RunTargetTriggerSummary {
+  const {
+    target,
+    sandboxes,
+    defaultProfile,
+    activeEnvironment,
+    autoEnvironmentLabel,
+    activeSandboxFromEnvironment,
+  } = input;
+
+  if (target.mode === "new") {
+    const profile = target.profile ?? defaultProfile ?? null;
+    const customName = target.sandboxName?.trim();
+    const label =
+      customName && customName.length > 0
+        ? customName
+        : profile
+          ? resolve(msg`New · ${{ profile }}`)
+          : resolve(msg("New sandbox"));
+    return {
+      kind: "sandbox-new",
+      label,
+      machine: "server",
+      isAwake: false,
+      hasStatusDot: false,
+      isHighlighted: true,
+    };
+  }
+
+  if (target.mode === "existing") {
+    const selectedName = target.sandboxName?.trim() ?? "";
+    const matched = selectedName
+      ? sandboxes.find((entry) => entry.name === selectedName)
+      : undefined;
+    return {
+      kind: "sandbox-existing",
+      label: matched?.name ?? (selectedName || resolve(msg("Select sandbox"))),
+      machine: "server",
+      isAwake: matched?.status === "awake",
+      hasStatusDot: selectedName.length > 0,
+      isHighlighted: true,
+    };
+  }
+
+  if (autoEnvironmentLabel) {
+    return {
+      kind: "auto",
+      label: autoEnvironmentLabel,
+      machine: activeEnvironment?.machine ?? "server",
+      isAwake: false,
+      hasStatusDot: false,
+      isHighlighted: false,
+    };
+  }
+
+  if (activeSandboxFromEnvironment) {
+    return {
+      kind: "sandbox-existing",
+      label: activeSandboxFromEnvironment.name,
+      machine: "server",
+      isAwake: activeSandboxFromEnvironment.status === "awake",
+      hasStatusDot: true,
+      isHighlighted: true,
+    };
+  }
+
+  return {
+    kind: "machine",
+    label: activeEnvironment?.label ?? resolve(msg("This device")),
+    machine: activeEnvironment?.machine ?? "server",
+    isAwake: false,
+    hasStatusDot: false,
+    isHighlighted: false,
+  };
+}

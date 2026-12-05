@@ -403,6 +403,25 @@ type LegacyPersistedComposerDraftStoreState = PersistedComposerDraftStoreState &
   LegacyStickyModelFields &
   LegacyV2StoreFields;
 
+const DraftSandboxModeSchema = Schema.Literals(["local", "new", "existing"]);
+export type DraftSandboxMode = typeof DraftSandboxModeSchema.Type;
+
+const DraftSandboxTargetSchema = Schema.Struct({
+  mode: DraftSandboxModeSchema,
+  profile: Schema.optionalKey(Schema.String),
+  sandboxName: Schema.optionalKey(Schema.String),
+  repoUrl: Schema.optionalKey(Schema.String),
+  useCurrentBranch: Schema.optionalKey(Schema.Boolean),
+});
+
+export interface DraftSandboxTarget {
+  readonly mode: DraftSandboxMode;
+  readonly profile?: string;
+  readonly sandboxName?: string;
+  readonly repoUrl?: string;
+  readonly useCurrentBranch?: boolean;
+}
+
 const PersistedDraftThreadState = Schema.Struct({
   threadId: ThreadId,
   environmentId: Schema.String,
@@ -422,6 +441,7 @@ const PersistedDraftThreadState = Schema.Struct({
     Schema.Struct({ url: Schema.String, branch: Schema.String }),
   ),
   worktreeRepositories: Schema.optionalKey(Schema.Array(Schema.String)),
+  sandboxTarget: Schema.optionalKey(DraftSandboxTargetSchema),
   promotedTo: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({
@@ -527,6 +547,7 @@ export interface DraftSessionState {
    * until the user chooses, which leaves the choice to the server's default.
    */
   worktreeRepositories?: ReadonlyArray<string>;
+  sandboxTarget?: DraftSandboxTarget;
   promotedTo?: ScopedThreadRef | null;
 }
 
@@ -637,7 +658,12 @@ interface ComposerDraftStoreState {
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       worktreeRepositories?: ReadonlyArray<string> | null;
+      sandboxTarget?: DraftSandboxTarget | null;
     },
+  ) => void;
+  setDraftSandboxTarget: (
+    threadRef: ComposerThreadTarget,
+    sandboxTarget: DraftSandboxTarget | undefined,
   ) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
   clearProjectDraftThreadById: (
@@ -1803,8 +1829,55 @@ function createDraftThreadState(
     ...(!projectChanged && existingThread?.worktreeRepositories !== undefined
       ? { worktreeRepositories: existingThread.worktreeRepositories }
       : {}),
+    ...(!projectChanged && existingThread?.sandboxTarget !== undefined
+      ? { sandboxTarget: existingThread.sandboxTarget }
+      : {}),
     promotedTo: null,
   };
+}
+
+function normalizeDraftSandboxTarget(candidate: unknown): DraftSandboxTarget | undefined {
+  if (!candidate || typeof candidate !== "object") return undefined;
+  const raw = candidate as Record<string, unknown>;
+  if (raw.mode !== "local" && raw.mode !== "new" && raw.mode !== "existing") {
+    return undefined;
+  }
+  const normalized: DraftSandboxTarget = {
+    mode: raw.mode,
+    ...(typeof raw.profile === "string" && raw.profile.length > 0 ? { profile: raw.profile } : {}),
+    ...(typeof raw.sandboxName === "string" && raw.sandboxName.length > 0
+      ? { sandboxName: raw.sandboxName }
+      : {}),
+    ...(typeof raw.repoUrl === "string" && raw.repoUrl.length > 0 ? { repoUrl: raw.repoUrl } : {}),
+    ...(typeof raw.useCurrentBranch === "boolean"
+      ? { useCurrentBranch: raw.useCurrentBranch }
+      : {}),
+  };
+  if (
+    normalized.mode === "local" &&
+    normalized.profile === undefined &&
+    normalized.sandboxName === undefined &&
+    normalized.repoUrl === undefined &&
+    normalized.useCurrentBranch === undefined
+  ) {
+    return undefined;
+  }
+  return normalized;
+}
+
+function sandboxTargetsEqual(
+  left: DraftSandboxTarget | undefined,
+  right: DraftSandboxTarget | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.mode === right.mode &&
+    left.profile === right.profile &&
+    left.sandboxName === right.sandboxName &&
+    left.repoUrl === right.repoUrl &&
+    left.useCurrentBranch === right.useCurrentBranch
+  );
 }
 
 function worktreeRepositoriesEqual(
@@ -1866,6 +1939,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.workspaceExplicit === right.workspaceExplicit &&
     checkoutPullRequestsEqual(left.checkoutPullRequest, right.checkoutPullRequest) &&
     worktreeRepositoriesEqual(left.worktreeRepositories, right.worktreeRepositories) &&
+    sandboxTargetsEqual(left.sandboxTarget, right.sandboxTarget) &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
 }
@@ -2045,6 +2119,11 @@ function normalizePersistedDraftThreads(
               worktreeRepositories: candidateDraftThread.worktreeRepositories.filter(
                 (path): path is string => typeof path === "string",
               ),
+            }
+          : {}),
+        ...(normalizeDraftSandboxTarget(candidateDraftThread.sandboxTarget)
+          ? {
+              sandboxTarget: normalizeDraftSandboxTarget(candidateDraftThread.sandboxTarget)!,
             }
           : {}),
         promotedTo,
@@ -2525,10 +2604,11 @@ export function partializeComposerDraftStoreState(
     if (!keptSessionKeys.has(threadKey)) {
       continue;
     }
-    const { worktreeRepositories, ...persistedDraftThread } = draftThread;
+    const { worktreeRepositories, sandboxTarget, ...persistedDraftThread } = draftThread;
     persistedDraftThreadsByThreadKey[threadKey] = {
       ...persistedDraftThread,
       ...(worktreeRepositories ? { worktreeRepositories: [...worktreeRepositories] } : {}),
+      ...(sandboxTarget ? { sandboxTarget } : {}),
     };
   }
   return {
@@ -2834,6 +2914,9 @@ function toHydratedDraftThreadState(
     ...(persistedDraftThread.worktreeRepositories
       ? { worktreeRepositories: persistedDraftThread.worktreeRepositories }
       : {}),
+    ...(persistedDraftThread.sandboxTarget
+      ? { sandboxTarget: persistedDraftThread.sandboxTarget }
+      : {}),
     promotedTo: persistedDraftThread.promotedTo
       ? scopeThreadRef(
           persistedDraftThread.promotedTo.environmentId as EnvironmentId,
@@ -3104,6 +3187,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   ? undefined
                   : existing.worktreeRepositories
                 : (options.worktreeRepositories ?? undefined);
+            const sandboxTarget =
+              options.sandboxTarget === undefined
+                ? projectChanged
+                  ? undefined
+                  : existing.sandboxTarget
+                : normalizeDraftSandboxTarget(options.sandboxTarget ?? undefined);
             const nextDraftThread: DraftThreadState = {
               threadId: existing.threadId,
               environmentId: nextProjectRef.environmentId,
@@ -3132,6 +3221,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : {}),
               ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
               ...(worktreeRepositories ? { worktreeRepositories } : {}),
+              ...(sandboxTarget ? { sandboxTarget } : {}),
               promotedTo: existing.promotedTo ?? null,
             };
             const isUnchanged =
@@ -3156,6 +3246,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 nextDraftThread.worktreeRepositories,
                 existing.worktreeRepositories,
               ) &&
+              sandboxTargetsEqual(nextDraftThread.sandboxTarget, existing.sandboxTarget) &&
               scopedThreadRefsEqual(nextDraftThread.promotedTo, existing.promotedTo);
             if (isUnchanged) {
               return state;
@@ -3178,6 +3269,33 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                     },
                   }
                 : {}),
+            };
+          });
+        },
+        setDraftSandboxTarget: (threadRef, sandboxTarget) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) {
+            return;
+          }
+          set((state) => {
+            const existing = state.draftThreadsByThreadKey[threadKey];
+            if (!existing) {
+              return state;
+            }
+            const normalizedTarget = normalizeDraftSandboxTarget(sandboxTarget);
+            if (sandboxTargetsEqual(existing.sandboxTarget, normalizedTarget)) {
+              return state;
+            }
+            const { sandboxTarget: _prevSandboxTarget, ...rest } = existing;
+            const nextDraftThread: DraftThreadState = {
+              ...rest,
+              ...(normalizedTarget ? { sandboxTarget: normalizedTarget } : {}),
+            };
+            return {
+              draftThreadsByThreadKey: {
+                ...state.draftThreadsByThreadKey,
+                [threadKey]: nextDraftThread,
+              },
             };
           });
         },

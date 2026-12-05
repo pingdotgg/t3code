@@ -1,0 +1,164 @@
+import * as Schema from "effect/Schema";
+
+export const SandboxState = Schema.Literals(["awake", "asleep"]);
+export type SandboxState = typeof SandboxState.Type;
+
+export const SandboxProfileInfo = Schema.Struct({
+  name: Schema.String,
+  provider: Schema.String,
+  sandboxCount: Schema.Int,
+  plugins: Schema.Array(Schema.String),
+  isDefault: Schema.Boolean,
+  source: Schema.NullOr(Schema.String),
+  shared: Schema.Boolean,
+  hasT3Plugin: Schema.Boolean,
+  hasSshPlugin: Schema.Boolean,
+  hasTailscalePlugin: Schema.Boolean,
+  error: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type SandboxProfileInfo = typeof SandboxProfileInfo.Type;
+
+export const SandboxEntry = Schema.Struct({
+  name: Schema.String,
+  profile: Schema.String,
+  status: SandboxState,
+  since: Schema.NullOr(Schema.String),
+  owner: Schema.NullOr(Schema.String),
+  repo: Schema.NullOr(Schema.String),
+  branch: Schema.NullOr(Schema.String),
+  kind: Schema.NullOr(Schema.String),
+  sshHost: Schema.NullOr(Schema.String),
+  hasT3Plugin: Schema.Boolean,
+  hasSshPlugin: Schema.Boolean,
+});
+export type SandboxEntry = typeof SandboxEntry.Type;
+
+export const SandboxUntrustedRepoConfig = Schema.Struct({
+  file: Schema.String,
+  changed: Schema.Boolean,
+});
+export type SandboxUntrustedRepoConfig = typeof SandboxUntrustedRepoConfig.Type;
+
+export const SandboxStatusInput = Schema.Struct({
+  projectCwd: Schema.optional(Schema.String),
+  refresh: Schema.optional(Schema.Boolean),
+});
+export type SandboxStatusInput = typeof SandboxStatusInput.Type;
+
+export const SandboxStatusResult = Schema.Struct({
+  available: Schema.Boolean,
+  sbxPath: Schema.NullOr(Schema.String),
+  defaultProfile: Schema.NullOr(Schema.String),
+  untrustedRepoConfig: Schema.NullOr(SandboxUntrustedRepoConfig),
+  profiles: Schema.Array(SandboxProfileInfo),
+  sandboxes: Schema.Array(SandboxEntry),
+  error: Schema.NullOr(Schema.String),
+});
+export type SandboxStatusResult = typeof SandboxStatusResult.Type;
+
+export const SandboxEnsureMode = Schema.Literals(["new", "existing"]);
+export type SandboxEnsureMode = typeof SandboxEnsureMode.Type;
+
+export const SandboxEnsureInput = Schema.Struct({
+  mode: SandboxEnsureMode,
+  name: Schema.optional(Schema.String),
+  profile: Schema.optional(Schema.String),
+  repo: Schema.optional(Schema.String),
+  branch: Schema.optional(Schema.String),
+  projectCwd: Schema.optional(Schema.String),
+  preferServerSshBridge: Schema.optional(Schema.Boolean),
+});
+export type SandboxEnsureInput = typeof SandboxEnsureInput.Type;
+
+export const SandboxPairingConnectionInfo = Schema.Struct({
+  kind: Schema.Literal("pairing"),
+  pairingUrl: Schema.String,
+  httpBaseUrl: Schema.String,
+  sandboxWorkdir: Schema.String,
+  sshHost: Schema.NullOr(Schema.String),
+});
+export type SandboxPairingConnectionInfo = typeof SandboxPairingConnectionInfo.Type;
+
+export const SandboxSshConnectionInfo = Schema.Struct({
+  kind: Schema.Literal("ssh"),
+  sshHost: Schema.String,
+  sandboxWorkdir: Schema.String,
+});
+export type SandboxSshConnectionInfo = typeof SandboxSshConnectionInfo.Type;
+
+export const SandboxConnectionInfo = Schema.Union([
+  SandboxPairingConnectionInfo,
+  SandboxSshConnectionInfo,
+]);
+export type SandboxConnectionInfo = typeof SandboxConnectionInfo.Type;
+
+export const SandboxEnsureStage = Schema.Literals([
+  "checking",
+  "creating",
+  "waking",
+  "booting",
+  "connecting",
+  "ready",
+  "error",
+]);
+export type SandboxEnsureStage = typeof SandboxEnsureStage.Type;
+
+export const SandboxEnsureEvent = Schema.Struct({
+  stage: SandboxEnsureStage,
+  message: Schema.String,
+  logLine: Schema.optional(Schema.String),
+  sandboxName: Schema.optional(Schema.String),
+  profile: Schema.optional(Schema.String),
+  connection: Schema.optional(SandboxConnectionInfo),
+  error: Schema.optional(Schema.String),
+});
+export type SandboxEnsureEvent = typeof SandboxEnsureEvent.Type;
+
+export const SandboxSleepInput = Schema.Struct({
+  name: Schema.String,
+  projectCwd: Schema.optional(Schema.String),
+});
+export type SandboxSleepInput = typeof SandboxSleepInput.Type;
+
+export const SandboxRemoveInput = Schema.Struct({
+  name: Schema.String,
+  force: Schema.optional(Schema.Boolean),
+  projectCwd: Schema.optional(Schema.String),
+});
+export type SandboxRemoveInput = typeof SandboxRemoveInput.Type;
+
+export const SandboxTrustRepoInput = Schema.Struct({
+  projectCwd: Schema.String,
+  baseProfile: Schema.optional(Schema.String),
+});
+export type SandboxTrustRepoInput = typeof SandboxTrustRepoInput.Type;
+
+export const SandboxActionResult = Schema.Struct({
+  ok: Schema.Boolean,
+  message: Schema.String,
+});
+export type SandboxActionResult = typeof SandboxActionResult.Type;
+
+export const SandboxSyncSessionsInput = Schema.Struct({
+  projectCwd: Schema.optional(Schema.String),
+  pushOnly: Schema.optional(Schema.Boolean),
+  pullOnly: Schema.optional(Schema.Boolean),
+});
+export type SandboxSyncSessionsInput = typeof SandboxSyncSessionsInput.Type;
+
+export const SandboxSyncSessionsResult = Schema.Struct({
+  ok: Schema.Boolean,
+  enabled: Schema.Boolean,
+  uploaded: Schema.Array(Schema.String),
+  downloaded: Schema.Array(Schema.String),
+  reloaded: Schema.Array(Schema.String),
+  message: Schema.optional(Schema.String),
+});
+export type SandboxSyncSessionsResult = typeof SandboxSyncSessionsResult.Type;
+
+export class SandboxOperationError extends Schema.TaggedError<SandboxOperationError>()(
+  "SandboxOperationError",
+  {
+    message: Schema.String,
+  },
+) {}

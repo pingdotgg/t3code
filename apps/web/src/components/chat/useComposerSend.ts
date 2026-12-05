@@ -24,6 +24,7 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   type ComposerContextRecord,
   DEFAULT_MODEL,
   type EnvironmentId,
@@ -31,8 +32,10 @@ import {
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
   type ScopedThreadRef,
+  type ServerProvider,
   type ThreadContextRecord,
   type ThreadId,
+  type UnknownContextRecord,
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
@@ -88,10 +91,12 @@ import {
   composerTargetKey,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type DraftSandboxTarget,
   type DraftThreadEnvMode,
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
+import type { SandboxComposerSendPayload } from "./useSandboxDispatch";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import {
   collectInlineContextIds,
@@ -105,6 +110,7 @@ import {
   previewAnnotationContextReference,
   responseContextReference,
 } from "../../lib/composerContextRecords";
+import { resolveSharedThreadContextsForEnvironment } from "../../lib/sharedThreadContextBridge";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
@@ -137,8 +143,12 @@ import {
   holdComposerSend,
   watchComposerSendEdits,
 } from "./preparingComposerImages";
+import {
+  providerNeedsSignInBeforeSend,
+  resolveModelSelectionAfterSignIn,
+} from "./providerSignIn.logic";
 import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useLinkedEnvironments, useThreadReferenceEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -313,6 +323,14 @@ interface ComposerSendInput {
   }) => Promise<AtomCommandResult<void, unknown>>;
   /** Links a checked-out pull request to its thread; best effort, failures only logged. */
   readonly linkCheckoutPullRequest: (threadRef: ScopedThreadRef, url: string) => void;
+  readonly sandboxTarget?: DraftSandboxTarget | undefined;
+  readonly sandboxCanQueuePrompt?: boolean | undefined;
+  readonly onSendToSandbox?:
+    | ((payload: SandboxComposerSendPayload) => Promise<boolean>)
+    | undefined;
+  readonly ensureProviderSignedIn?:
+    | ((provider: ServerProvider) => Promise<ServerProvider | null>)
+    | undefined;
 }
 
 /**
@@ -397,8 +415,13 @@ export function useComposerSend(input: ComposerSendInput) {
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
+    sandboxTarget,
+    sandboxCanQueuePrompt = false,
+    onSendToSandbox,
+    ensureProviderSignedIn,
   } = input;
-  const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const explicitLinkedEnvironments = useLinkedEnvironments(environmentId);
+  const linkedEnvironments = useThreadReferenceEnvironments(environmentId);
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();
   const clientSettingsHydrated = useClientSettingsHydrated();
@@ -702,21 +725,31 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       const started = await settlePromise(async () => {
         if (!hasSendableContent) return onSideChat(undefined);
-        const attachments = await prepareTurnAttachments({
-          environmentId,
-          attachments: snapshot.attachments,
-          usesAttachmentUploads: capabilities.supportsAttachmentUploads,
-          draftTarget: composerDraftTarget,
-        });
+        const sideChatText = snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT;
+        const [attachments, resolvedSideChatThreadContexts] = await Promise.all([
+          prepareTurnAttachments({
+            environmentId,
+            attachments: snapshot.attachments,
+            usesAttachmentUploads: capabilities.supportsAttachmentUploads,
+            draftTarget: composerDraftTarget,
+          }),
+          resolveSharedThreadContextsForEnvironment({
+            targetEnvironmentId: environmentId,
+            explicitLinkedEnvironments,
+            text: sideChatText,
+            threadContexts: snapshot.threadContexts,
+          }),
+        ]);
         // `onSideChat` forks the thread on screen, which may have changed during the upload.
         if (currentRouteThreadKeyRef.current !== routeThreadKey) return false;
         const attachmentIds = boundAttachmentIds(attachments, snapshot.attachments);
         return onSideChat({
           attachments,
           ...withMessageContext({
-            text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+            text: sideChatText,
             context: buildMessageContext({
               ...snapshot,
+              threadContexts: resolvedSideChatThreadContexts,
               attachments: snapshot.attachments.map((attachment, index) => ({
                 attachment,
                 attachmentId: attachmentIds[index]!,
@@ -1027,6 +1060,121 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContextsSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
+    const buildOutgoingMessageContext = (
+      attachmentIds: ReadonlyArray<string>,
+      threadContextsOverride?: ReadonlyArray<ThreadContextRecord | UnknownContextRecord>,
+    ) =>
+      buildMessageContext({
+        terminalContexts: composerTerminalContextsSnapshot,
+        reviewComments: composerReviewCommentsSnapshot,
+        previewAnnotations: composerPreviewAnnotationsSnapshot,
+        threadContexts: threadContextsOverride ?? composerThreadContextsSnapshot,
+        environmentContexts: composerEnvironmentContextsSnapshot,
+        replyTo,
+        attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
+          attachment,
+          attachmentId: attachmentIds[index] ?? attachment.id,
+        })),
+      });
+    const rawMessageTextForSend = messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT;
+    const outgoingMessageText = formatOutgoingPrompt({
+      provider: ctxSelectedProvider,
+      model: ctxSelectedModel,
+      models: ctxSelectedProviderModels,
+      effort: ctxSelectedPromptEffort,
+      text: rawMessageTextForSend,
+    });
+    if (
+      !isServerThread &&
+      onSendToSandbox &&
+      (sandboxCanQueuePrompt || (sandboxTarget && sandboxTarget.mode !== "local"))
+    ) {
+      if (
+        isCurrentRouteThread() &&
+        composerRef.current?.validateProviderInput(outgoingMessageText) === false
+      ) {
+        return;
+      }
+      const draftBeforeSend = useComposerDraftStore
+        .getState()
+        .getComposerDraft(composerDraftTarget);
+      sendInFlightRef.current = true;
+      await onSendToSandbox({
+        sandboxTarget: sandboxTarget ?? { mode: "local" },
+        draftBeforeSend,
+        rawMessageText: rawMessageTextForSend,
+        outgoingMessageText,
+        title: deriveComposerSendTitle(sendSnapshot),
+        attachments: composerAttachmentsSnapshot,
+        files: composerFilesSnapshot,
+        threadContexts: composerThreadContextsSnapshot,
+        buildOutgoingMessageContext,
+        selectedModelSelection: ctxSelectedModelSelection,
+        selectedProviderDriverKind: ctxSelectedProvider,
+        runtimeMode,
+        interactionMode: DEFAULT_INTERACTION_MODE,
+        composerClearOnSuccess: () => {
+          clearComposerDraftContent(composerDraftTarget);
+          if (currentRouteThreadKeyRef.current === routeThreadKey) {
+            promptRef.current = "";
+            composerImagesRef.current = [];
+            composerFilesRef.current = [];
+            composerTerminalContextsRef.current = [];
+            composerRef.current?.resetCursorState();
+          }
+        },
+      }).finally(() => {
+        sendInFlightRef.current = false;
+      });
+      return;
+    }
+
+    let effectiveSelectedModelSelection = ctxSelectedModelSelection;
+    let effectiveOutgoingMessageText = outgoingMessageText;
+    if (
+      multipleModelSelections === null &&
+      ensureProviderSignedIn &&
+      readEnvironmentScope(environmentId, AuthProvidersManageScope)
+    ) {
+      const liveProvider =
+        (appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ?? []).find(
+          (provider) => provider.instanceId === ctxSelectedModelSelection.instanceId,
+        ) ??
+        providerInstanceEntries.find(
+          (entry) => entry.instanceId === ctxSelectedModelSelection.instanceId,
+        )?.snapshot;
+      if (liveProvider && providerNeedsSignInBeforeSend(liveProvider)) {
+        const draftBeforeSignIn = useComposerDraftStore
+          .getState()
+          .getComposerDraft(composerDraftTarget);
+        sendInFlightRef.current = true;
+        const signedInProvider = await ensureProviderSignedIn(liveProvider).finally(() => {
+          sendInFlightRef.current = false;
+        });
+        if (!signedInProvider) return;
+        if (
+          composerDraftContentChanged(
+            draftBeforeSignIn,
+            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+          )
+        ) {
+          setThreadError(
+            threadIdForSend,
+            m(msg("Draft changed while signing in. Review it and send again.")),
+          );
+          return;
+        }
+        const resolvedAfterSignIn = resolveModelSelectionAfterSignIn({
+          selection: effectiveSelectedModelSelection,
+          provider: signedInProvider,
+          rawMessageText: rawMessageTextForSend,
+          defaultOutgoingText: effectiveOutgoingMessageText,
+        });
+        effectiveSelectedModelSelection = resolvedAfterSignIn.selection;
+        effectiveOutgoingMessageText = resolvedAfterSignIn.text;
+      }
+    }
+
     // Until Git status loads the folder counts as a repository, which would refuse a plain
     // folder's worktree send for want of a base branch, so ask once before deciding.
     let projectIsGitRepo = knownIsGitRepo ?? true;
@@ -1139,34 +1287,14 @@ export function useComposerSend(input: ComposerSendInput) {
     // Records bind attachments by the id each side knows: the local id for the optimistic
     // row, the upload id (or local id on the data-URL path) on the wire; the server
     // rebinds them to the persisted id.
-    const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
-      buildMessageContext({
-        terminalContexts: composerTerminalContextsSnapshot,
-        reviewComments: composerReviewCommentsSnapshot,
-        previewAnnotations: composerPreviewAnnotationsSnapshot,
-        threadContexts: composerThreadContextsSnapshot,
-        environmentContexts: composerEnvironmentContextsSnapshot,
-        replyTo,
-        attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
-          attachment,
-          attachmentId: attachmentIds[index] ?? attachment.id,
-        })),
-      });
     const outgoingMessageContext = buildOutgoingMessageContext(
       composerAttachmentsSnapshot.map((attachment) => attachment.id),
     );
     const messageIdForSend = newMessageId();
     const messageCreatedAt = new Date().toISOString();
-    const outgoingMessageText = formatOutgoingPrompt({
-      provider: ctxSelectedProvider,
-      model: ctxSelectedModel,
-      models: ctxSelectedProviderModels,
-      effort: ctxSelectedPromptEffort,
-      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-    });
     if (
       isCurrentRouteThread() &&
-      composerRef.current?.validateProviderInput(outgoingMessageText) === false
+      composerRef.current?.validateProviderInput(effectiveOutgoingMessageText) === false
     ) {
       return;
     }
@@ -1435,7 +1563,7 @@ export function useComposerSend(input: ComposerSendInput) {
       setSetupQueueSendThreadKey(activeThreadKey);
     } else if (isCurrentRouteThread()) {
       beginLocalDispatch({
-        providerInstanceId: ctxSelectedModelSelection.instanceId,
+        providerInstanceId: effectiveSelectedModelSelection.instanceId,
         preparingWorktree: multipleModelSelections !== null || Boolean(baseBranchForWorktree),
         submissionIntent:
           submissionIntent === "background" && !isLocalDraftThread
@@ -1483,7 +1611,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const optimisticMessage: ChatMessage = {
       id: messageIdForSend,
       role: "user",
-      text: outgoingMessageText,
+      text: effectiveOutgoingMessageText,
       ...(optimisticAttachments.length > 0 ? { attachments: optimisticAttachments } : {}),
       ...(outgoingMessageContext !== undefined ? { context: outgoingMessageContext } : {}),
       runId: null,
@@ -1532,9 +1660,12 @@ export function useComposerSend(input: ComposerSendInput) {
 
     const title = deriveComposerSendTitle(sendSnapshot);
     const threadCreateModelSelection = createModelSelection(
-      ctxSelectedModelSelection.instanceId,
-      ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
-      ctxSelectedModelSelection.options,
+      effectiveSelectedModelSelection.instanceId,
+      effectiveSelectedModelSelection.model ||
+        ctxSelectedModel ||
+        activeProjectDefaultModelSelection?.model ||
+        DEFAULT_MODEL,
+      effectiveSelectedModelSelection.options,
     );
 
     let failure: AtomCommandResult<unknown, unknown> | null = null;
@@ -1554,14 +1685,23 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
-    const turnAttachmentsResult = await settlePromise(async () => {
-      const turnAttachments = await turnAttachmentsPromise;
-      const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
-      if (liveFileBlockReason !== null) {
-        throw new Error(liveFileBlockReason);
-      }
-      return turnAttachments;
+    const resolvedThreadContextsPromise = resolveSharedThreadContextsForEnvironment({
+      targetEnvironmentId: environmentId,
+      explicitLinkedEnvironments,
+      text: effectiveOutgoingMessageText,
+      threadContexts: composerThreadContextsSnapshot,
     });
+    const [turnAttachmentsResult, resolvedThreadContexts] = await Promise.all([
+      settlePromise(async () => {
+        const turnAttachments = await turnAttachmentsPromise;
+        const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
+        if (liveFileBlockReason !== null) {
+          throw new Error(liveFileBlockReason);
+        }
+        return turnAttachments;
+      }),
+      resolvedThreadContextsPromise,
+    ]);
     if (failure === null && turnAttachmentsResult._tag === "Failure") {
       failure = turnAttachmentsResult;
     }
@@ -1578,7 +1718,7 @@ export function useComposerSend(input: ComposerSendInput) {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: ctxSelectedModelSelection,
+          modelSelection: effectiveSelectedModelSelection,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
         },
@@ -1642,13 +1782,14 @@ export function useComposerSend(input: ComposerSendInput) {
             role: "user",
             attachments: turnAttachmentsResult.value,
             ...withMessageContext({
-              text: outgoingMessageText,
+              text: effectiveOutgoingMessageText,
               context: buildOutgoingMessageContext(
                 boundAttachmentIds(turnAttachmentsResult.value, composerAttachmentsSnapshot),
+                resolvedThreadContexts,
               ),
             }),
           },
-          modelSelection: ctxSelectedModelSelection,
+          modelSelection: effectiveSelectedModelSelection,
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
@@ -1661,14 +1802,14 @@ export function useComposerSend(input: ComposerSendInput) {
       if (backgroundThreadRef) {
         try {
           backgroundDraftOpened = Boolean(
-            await handleNewThread(
-              scopeProjectRef(activeProject.environmentId, activeProject.id),
-              resolveBackgroundDraftWorkspaceOptions({
+            await handleNewThread(scopeProjectRef(activeProject.environmentId, activeProject.id), {
+              ...resolveBackgroundDraftWorkspaceOptions({
                 envMode: sendEnvMode,
                 branch: activeThreadBranch,
                 startFromOrigin,
               }),
-            ),
+              preserveEnvironment: true,
+            }),
           );
         } catch (error) {
           clearBackgroundDraftSubmissionByRef(backgroundThreadRef);
@@ -1690,7 +1831,7 @@ export function useComposerSend(input: ComposerSendInput) {
           void refreshProviders({
             environmentId,
             input: {
-              instanceId: ctxSelectedModelSelection.instanceId,
+              instanceId: effectiveSelectedModelSelection.instanceId,
               cwd: activeThread.worktreePath ?? activeProject.workspaceRoot,
               fresh: true,
             },

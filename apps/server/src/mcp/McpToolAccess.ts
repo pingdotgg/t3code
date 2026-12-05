@@ -3,6 +3,8 @@ import {
   type OrchestrationV2LinkOrigin,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  type OrchestratorMcpThreadListInput,
+  type OrchestratorMcpThreadReadInput,
   type ProviderInteractionMode,
   type RuntimeMode,
   type ThreadId,
@@ -24,6 +26,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as SharedSessionStore from "../sharedSessions/SharedSessionStore.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import {
   assertFullAccessNamingLink,
@@ -461,6 +464,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
 ) {
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+  const sharedSessions = yield* Effect.serviceOption(SharedSessionStore.SharedSessionStore);
   const handlers: Record<string, unknown> = { ...checked };
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
     const tool = toolkit.tools[name];
@@ -484,19 +488,84 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     const here = handlers[name] as (
       params: object,
     ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
+    const isSharedSessionHistoryTool = name === "t3_thread_list" || name === "t3_thread_read";
     handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
-        if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
+
+        const trySharedSessionFallback = Effect.fnUntraced(
+          function* (targetEnv: EnvironmentId) {
+            if (!isSharedSessionHistoryTool || Option.isNone(sharedSessions)) {
+              return Option.none<unknown>();
+            }
+            if (name === "t3_thread_list") {
+              return yield* sharedSessions.value.listThreads(scope, targetEnv, {
+                ...(params as Omit<OrchestratorMcpThreadListInput, "environmentId">),
+                environmentId: targetEnv,
+              });
+            }
+            if (name === "t3_thread_read") {
+              return yield* sharedSessions.value.readThread(scope, targetEnv, {
+                ...(params as Omit<OrchestratorMcpThreadReadInput, "environmentId">),
+                environmentId: targetEnv,
+              });
+            }
+            return Option.none<unknown>();
+          },
+          Effect.mapError((error) => error as unknown as Tool.Failure<Tools[keyof Tools]>),
+        );
+
+        if (scope.linkedEnvironments === false) {
+          if (isSharedSessionHistoryTool && Option.isSome(sharedSessions)) {
+            yield* (remote as RemoteCheck<typeof params>)(params);
+            const shared = yield* trySharedSessionFallback(target);
+            if (Option.isSome(shared)) return shared.value;
+          }
+          return yield* PeerForwarding.linkedEnvironmentsOff;
+        }
         yield* (remote as RemoteCheck<typeof params>)(params);
-        if (Option.isNone(forwarding)) return yield* linksUnavailable;
-        const result = yield* forwarding.value.call(scope, tool, target, {
-          ...params,
-          environmentId,
-        });
-        return forwarded === undefined ? result : yield* forwarded(params, target, result);
+        if (Option.isNone(forwarding)) {
+          const shared = yield* trySharedSessionFallback(target);
+          if (Option.isSome(shared)) return shared.value;
+          return yield* linksUnavailable;
+        }
+        const forwardedResult = yield* forwarding.value
+          .call(scope, tool, target, {
+            ...params,
+            environmentId,
+          })
+          .pipe(
+            Effect.catch((error) =>
+              isSharedSessionHistoryTool && Option.isSome(sharedSessions)
+                ? trySharedSessionFallback(target).pipe(
+                    Effect.flatMap(
+                      Option.match({
+                        onNone: () => Effect.fail(error),
+                        onSome: Effect.succeed,
+                      }),
+                    ),
+                    // Skip post-forward transformation if we served directly from the shared store.
+                    Effect.map((result) => ({ fromSharedStore: true as const, result })),
+                  )
+                : Effect.fail(error),
+            ),
+            Effect.map((value) =>
+              typeof value === "object" &&
+              value !== null &&
+              "fromSharedStore" in value &&
+              (value as { readonly fromSharedStore?: unknown }).fromSharedStore === true
+                ? (value as { readonly fromSharedStore: true; readonly result: unknown })
+                : { fromSharedStore: false as const, result: value },
+            ),
+          );
+        if (forwardedResult.fromSharedStore) {
+          return forwardedResult.result;
+        }
+        return forwarded === undefined
+          ? forwardedResult.result
+          : yield* forwarded(params, target, forwardedResult.result);
       });
   }
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.

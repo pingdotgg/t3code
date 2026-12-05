@@ -254,6 +254,8 @@ import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
+import * as SandboxService from "./sandbox/SandboxService.ts";
+import * as SharedSessionStore from "./sharedSessions/SharedSessionStore.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
@@ -1579,6 +1581,8 @@ export const layerWsRpc = (
       const usage = yield* UsageService.UsageService;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const sandboxService = yield* SandboxService.SandboxService;
+      const sharedSessions = yield* Effect.serviceOption(SharedSessionStore.SharedSessionStore);
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const repositoryIdentityResolver =
         yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -1961,6 +1965,10 @@ export const layerWsRpc = (
             : directEndpoints.resolve(),
         });
 
+        const sharedSessionsStatus = Option.isSome(sharedSessions)
+          ? yield* sharedSessions.value.getStatus().pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
+
         return {
           environment,
           auth,
@@ -2027,6 +2035,7 @@ export const layerWsRpc = (
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
+          ...(sharedSessionsStatus === undefined ? {} : { sharedSessions: sharedSessionsStatus }),
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };
@@ -3467,6 +3476,22 @@ export const layerWsRpc = (
           worktreeSetupTracker
             .cancel(input.threadId)
             .pipe(Effect.map((cancelled) => ({ cancelled }))),
+        [WS_METHODS.sandboxStatus]: (input) => sandboxService.status(input),
+        [WS_METHODS.sandboxEnsure]: (input) => sandboxService.ensure(input),
+        [WS_METHODS.sandboxSleep]: (input) => sandboxService.sleep(input),
+        [WS_METHODS.sandboxRemove]: (input) => sandboxService.remove(input),
+        [WS_METHODS.sandboxTrustRepo]: (input) => sandboxService.trustRepo(input),
+        [WS_METHODS.sandboxSyncSessions]: (input) =>
+          Option.isSome(sharedSessions)
+            ? sharedSessions.value.syncNow(input)
+            : Effect.succeed({
+                ok: false,
+                enabled: false,
+                uploaded: [],
+                downloaded: [],
+                reloaded: [],
+                message: "Shared session sync is unavailable.",
+              }),
         [WS_METHODS.vcsRefreshStatus]: (input) =>
           vcsStatusBroadcaster.refreshStatus(input.cwd, { localOnly: input.localOnly ?? false }),
         [WS_METHODS.vcsPull]: (input) =>
@@ -4018,6 +4043,8 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const sandboxService = yield* SandboxService.SandboxService;
+    const sharedSessions = yield* Effect.serviceOption(SharedSessionStore.SharedSessionStore);
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4058,7 +4085,62 @@ export const layer = Layer.unwrap(
         const clientAnalyticsProps = readClientAnalyticsProps(request);
         yield* analytics.recordOwners(readClientOwners(request), "client");
         const reportProfiles = yield* serverBrowser.profileReporter;
-        const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
+        const baseRpcLayer = layerWsRpc(
+          session,
+          clientAnalyticsProps,
+          serverBrowser,
+          reportProfiles,
+          readSettingsClient(url.value),
+        ).pipe(
+          Layer.provideMerge(RpcSerialization.layerJson),
+          // Handler-context reporters see only request defects, not server-wide defects.
+          Layer.provide(DefectReporter.layer),
+          Layer.provide(AcpRegistrySessions.layer),
+          Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+          // Installs outlive the connection that started them and lock across clients.
+          Layer.provide(
+            Layer.succeed(
+              ProviderMaintenanceRunner.ProviderMaintenanceRunner,
+              providerMaintenanceRunner,
+            ),
+          ),
+          Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
+          Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
+          // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
+          Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
+          Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
+          Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
+          Layer.provide(
+            Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
+          ),
+          Layer.provide(OtlpEndpointCheck.layer),
+          Layer.provide(
+            Layer.succeed(
+              PullRequestReviewGuideService.PullRequestReviewGuideService,
+              reviewGuides,
+            ),
+          ),
+          Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+          Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
+          Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
+          Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
+          Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+          Layer.provide(Layer.succeed(SandboxService.SandboxService, sandboxService)),
+          Layer.provide(
+            SourceControlDiscovery.layer.pipe(
+              Layer.provide(
+                SourceControlProviderRegistry.layer.pipe(
+                  Layer.provide(SourceControlBuiltInDrivers.layer),
+                  Layer.provideMerge(GitVcsDriver.layer),
+                  Layer.provide(
+                    VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        const rpcWebSocketEffect = Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
             Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol)),
@@ -4085,64 +4167,18 @@ export const layer = Layer.unwrap(
             Effect.forkScoped,
           );
           return httpEffect;
-        }).pipe(
-          Effect.provide(
-            layerWsRpc(
-              session,
-              clientAnalyticsProps,
-              serverBrowser,
-              reportProfiles,
-              readSettingsClient(url.value),
-            ).pipe(
-              Layer.provideMerge(RpcSerialization.layerJson),
-              // Handler-context reporters see only request defects, not server-wide defects.
-              Layer.provide(DefectReporter.layer),
-              Layer.provide(AcpRegistrySessions.layer),
-              Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
-              // Installs outlive the connection that started them and lock across clients.
-              Layer.provide(
-                Layer.succeed(
-                  ProviderMaintenanceRunner.ProviderMaintenanceRunner,
-                  providerMaintenanceRunner,
-                ),
-              ),
-              Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
-              Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
-              // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
-              Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-              Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
-              Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
-              Layer.provide(
-                Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
-              ),
-              Layer.provide(OtlpEndpointCheck.layer),
-              Layer.provide(
-                Layer.succeed(
-                  PullRequestReviewGuideService.PullRequestReviewGuideService,
-                  reviewGuides,
-                ),
-              ),
-              Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
-              Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
-              Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
-              Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
-              Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
-              Layer.provide(
-                SourceControlDiscovery.layer.pipe(
+        });
+        const rpcWebSocketHttpEffect = yield* Option.isSome(sharedSessions)
+          ? rpcWebSocketEffect.pipe(
+              Effect.provide(
+                baseRpcLayer.pipe(
                   Layer.provide(
-                    SourceControlProviderRegistry.layer.pipe(
-                      Layer.provide(SourceControlBuiltInDrivers.layer),
-                      Layer.provideMerge(GitVcsDriver.layer),
-                      Layer.provide(
-                        VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
-                      ),
-                    ),
+                    Layer.succeed(SharedSessionStore.SharedSessionStore, sharedSessions.value),
                   ),
                 ),
               ),
-            ),
-          ),
-        );
+            )
+          : rpcWebSocketEffect.pipe(Effect.provide(baseRpcLayer));
         const splitFrames = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
         const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
           Effect.provideService(

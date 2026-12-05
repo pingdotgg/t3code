@@ -26,7 +26,12 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 
-import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
+import {
+  useComposerDraftStore,
+  type DraftId,
+  type DraftSandboxTarget,
+} from "../composerDraftStore";
+import { BranchToolbarRunTargetSelector } from "./BranchToolbarRunTargetSelector";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
 import {
@@ -119,6 +124,16 @@ interface BranchToolbarProps {
   trailing?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
+  sandboxTarget?: DraftSandboxTarget | undefined;
+  onSandboxTargetChange?: ((target: DraftSandboxTarget) => void) | undefined;
+  sandboxHostEnvironmentId?: EnvironmentId | undefined;
+  sandboxProjectCwd?: string | null | undefined;
+  onLaunchSandboxNow?: (() => void) | undefined;
+  sandboxLaunchBusy?: boolean | undefined;
+  sandboxHasDraftContent?: boolean | undefined;
+  repoUrl?: string | undefined;
+  currentBranch?: string | null | undefined;
+  sandboxDisabled?: boolean | undefined;
 }
 
 function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string) {
@@ -665,6 +680,16 @@ export const BranchToolbar = memo(function BranchToolbar({
   availableEnvironments,
   onEnvironmentChange,
   trailing,
+  sandboxTarget,
+  onSandboxTargetChange,
+  sandboxHostEnvironmentId,
+  sandboxProjectCwd,
+  onLaunchSandboxNow,
+  sandboxLaunchBusy = false,
+  sandboxHasDraftContent = false,
+  repoUrl,
+  currentBranch = null,
+  sandboxDisabled = false,
 }: BranchToolbarProps) {
   const m = useMessages();
   const branchSelectorRef = useRef<BranchToolbarBranchSelectorHandle>(null);
@@ -676,6 +701,8 @@ export const BranchToolbar = memo(function BranchToolbar({
   const activeWorktreePath = forceNewWorktree ? null : worktreePath;
   const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
+  const showSandboxSelector = !isServerThread && onSandboxTargetChange !== undefined;
+  const sandboxActive = showSandboxSelector && (sandboxTarget?.mode ?? "local") !== "local";
 
   const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
   const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
@@ -737,8 +764,15 @@ export const BranchToolbar = memo(function BranchToolbar({
 
   if (!activeProject) return null;
 
+  const effectiveSandboxHostEnvironmentId = sandboxHostEnvironmentId ?? environmentId;
+  const effectiveSandboxProjectCwd =
+    sandboxProjectCwd !== undefined ? sandboxProjectCwd : activeProject.workspaceRoot;
+
   const startsNewWorktree =
-    showGitControls && effectiveEnvMode === "worktree" && activeWorktreePath === null;
+    showGitControls &&
+    effectiveEnvMode === "worktree" &&
+    activeWorktreePath === null &&
+    !sandboxActive;
   const offersRepositoryChoice =
     startsNewWorktree &&
     !isServerThread &&
@@ -749,29 +783,80 @@ export const BranchToolbar = memo(function BranchToolbar({
     return (
       <div className="flex w-full flex-col" data-thread-panel-run-context>
         {panelSection !== "branch" ? (
-          <RunContextSelector
-            displayMode="panel"
-            workspaceRoot={activeProject.workspaceRoot}
-            forceNewWorktree={forceNewWorktree}
-            offersWorkspaceModes={showGitControls}
-            autoEnvironmentLabel={autoEnvironmentLabel}
-            onAutoEnvironment={onAutoEnvironment}
-            envLocked={envLocked}
-            envModeLocked={envModeLocked}
-            environmentId={environmentId}
-            availableEnvironments={availableEnvironments}
-            showEnvironmentPicker={showEnvironmentPicker}
-            showEnvironmentIndicator={activeEnvironmentOption !== null}
-            onEnvironmentChange={onEnvironmentChange}
-            effectiveEnvMode={effectiveEnvMode}
-            activeWorktreePath={activeWorktreePath}
-            onEnvModeChange={onEnvModeChange}
-            previousWorktreeLabel={previousWorktreeLabel}
-            previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
-            onUsePreviousWorktree={onUsePreviousWorktree}
-            addTargets={addTargets}
-            onAddToMachine={onAddToMachine}
-          />
+          showSandboxSelector ? (
+            <>
+              <BranchToolbarRunTargetSelector
+                displayMode="panel"
+                environmentId={environmentId}
+                sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}
+                availableEnvironments={availableEnvironments ?? []}
+                autoEnvironmentLabel={autoEnvironmentLabel}
+                onAutoEnvironment={onAutoEnvironment}
+                {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
+                addTargets={addTargets}
+                {...(addTargets.length > 0 ? { onAddToMachine } : {})}
+                projectCwd={effectiveSandboxProjectCwd}
+                currentBranch={currentBranch}
+                repoUrl={repoUrl}
+                value={sandboxTarget}
+                onChange={onSandboxTargetChange}
+                {...(onLaunchSandboxNow ? { onLaunchNow: onLaunchSandboxNow } : {})}
+                launchBusy={sandboxLaunchBusy}
+                hasDraftContent={sandboxHasDraftContent}
+                disabled={envLocked || sandboxDisabled}
+                {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
+              />
+              {showGitControls ? (
+                <RunContextSelector
+                  displayMode="panel"
+                  workspaceRoot={activeProject.workspaceRoot}
+                  forceNewWorktree={forceNewWorktree}
+                  offersWorkspaceModes={showGitControls}
+                  autoEnvironmentLabel={undefined}
+                  onAutoEnvironment={undefined}
+                  envLocked={envLocked}
+                  envModeLocked={envModeLocked || sandboxActive}
+                  environmentId={environmentId}
+                  availableEnvironments={availableEnvironments}
+                  showEnvironmentPicker={false}
+                  showEnvironmentIndicator={false}
+                  onEnvironmentChange={undefined}
+                  effectiveEnvMode={effectiveEnvMode}
+                  activeWorktreePath={activeWorktreePath}
+                  onEnvModeChange={onEnvModeChange}
+                  previousWorktreeLabel={previousWorktreeLabel}
+                  previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
+                  onUsePreviousWorktree={onUsePreviousWorktree}
+                  addTargets={[]}
+                  onAddToMachine={onAddToMachine}
+                />
+              ) : null}
+            </>
+          ) : (
+            <RunContextSelector
+              displayMode="panel"
+              workspaceRoot={activeProject.workspaceRoot}
+              forceNewWorktree={forceNewWorktree}
+              offersWorkspaceModes={showGitControls}
+              autoEnvironmentLabel={autoEnvironmentLabel}
+              onAutoEnvironment={onAutoEnvironment}
+              envLocked={envLocked}
+              envModeLocked={envModeLocked || sandboxActive}
+              environmentId={environmentId}
+              availableEnvironments={availableEnvironments}
+              showEnvironmentPicker={showEnvironmentPicker}
+              showEnvironmentIndicator={activeEnvironmentOption !== null}
+              onEnvironmentChange={onEnvironmentChange}
+              effectiveEnvMode={effectiveEnvMode}
+              activeWorktreePath={activeWorktreePath}
+              onEnvModeChange={onEnvModeChange}
+              previousWorktreeLabel={previousWorktreeLabel}
+              previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
+              onUsePreviousWorktree={onUsePreviousWorktree}
+              addTargets={addTargets}
+              onAddToMachine={onAddToMachine}
+            />
+          )
         ) : null}
         {panelSection !== "workspace" ? (
           <BranchToolbarBranchSelector
@@ -801,73 +886,121 @@ export const BranchToolbar = memo(function BranchToolbar({
       data-compact={labelsOverflow ? "" : undefined}
       className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
     >
-      {showGitControls ? (
-        <div className="contents @xl/composer-surface:hidden">
-          <RunContextSelector
-            forceNewWorktree={forceNewWorktree}
-            offersWorkspaceModes={showGitControls}
+      {showSandboxSelector ? (
+        <div className="flex min-h-7 min-w-10 flex-1 items-center gap-1 sm:min-h-6">
+          <BranchToolbarRunTargetSelector
+            environmentId={environmentId}
+            sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}
+            availableEnvironments={availableEnvironments ?? []}
             autoEnvironmentLabel={autoEnvironmentLabel}
             onAutoEnvironment={onAutoEnvironment}
-            envLocked={envLocked}
-            envModeLocked={envModeLocked}
-            environmentId={environmentId}
-            availableEnvironments={availableEnvironments}
-            showEnvironmentPicker={showEnvironmentPicker}
-            showEnvironmentIndicator={showEnvironmentIndicator}
-            onEnvironmentChange={onEnvironmentChange}
-            effectiveEnvMode={effectiveEnvMode}
-            activeWorktreePath={activeWorktreePath}
-            onEnvModeChange={onEnvModeChange}
-            previousWorktreeLabel={previousWorktreeLabel}
-            previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
-            onUsePreviousWorktree={onUsePreviousWorktree}
+            {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
             addTargets={addTargets}
-            onAddToMachine={onAddToMachine}
+            {...(addTargets.length > 0 ? { onAddToMachine } : {})}
+            projectCwd={effectiveSandboxProjectCwd}
+            currentBranch={currentBranch}
+            repoUrl={repoUrl}
+            value={sandboxTarget}
+            onChange={onSandboxTargetChange}
+            {...(onLaunchSandboxNow ? { onLaunchNow: onLaunchSandboxNow } : {})}
+            launchBusy={sandboxLaunchBusy}
+            hasDraftContent={sandboxHasDraftContent}
+            disabled={envLocked || sandboxDisabled}
+            {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
           />
-        </div>
-      ) : null}
-      {showGitControls || showEnvironmentIndicator ? (
-        <div
-          className={cn(
-            "min-h-7 min-w-10 items-center gap-1 sm:min-h-6",
-            showGitControls ? "hidden @xl/composer-surface:flex" : "flex",
-            "flex-1",
-          )}
-        >
-          {showEnvironmentIndicator && availableEnvironments && (
+          {showGitControls ? (
             <>
-              <BranchToolbarEnvironmentSelector
+              <Separator
+                orientation="vertical"
+                className="mx-0.5 h-3.5!"
+                data-composer-context-control
+              />
+              <BranchToolbarEnvModeSelector
+                forceNewWorktree={forceNewWorktree}
+                envLocked={envModeLocked || sandboxActive}
+                effectiveEnvMode={effectiveEnvMode}
+                activeWorktreePath={activeWorktreePath}
+                onEnvModeChange={onEnvModeChange}
+                previousWorktreeLabel={previousWorktreeLabel}
+                previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
+                onUsePreviousWorktree={onUsePreviousWorktree}
+              />
+            </>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          {showGitControls ? (
+            <div className="contents @xl/composer-surface:hidden">
+              <RunContextSelector
+                forceNewWorktree={forceNewWorktree}
+                offersWorkspaceModes={showGitControls}
                 autoEnvironmentLabel={autoEnvironmentLabel}
                 onAutoEnvironment={onAutoEnvironment}
                 envLocked={envLocked}
+                envModeLocked={envModeLocked || sandboxActive}
                 environmentId={environmentId}
                 availableEnvironments={availableEnvironments}
-                {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
-                {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
+                showEnvironmentPicker={showEnvironmentPicker}
+                showEnvironmentIndicator={showEnvironmentIndicator}
+                onEnvironmentChange={onEnvironmentChange}
+                effectiveEnvMode={effectiveEnvMode}
+                activeWorktreePath={activeWorktreePath}
+                onEnvModeChange={onEnvModeChange}
+                previousWorktreeLabel={previousWorktreeLabel}
+                previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
+                onUsePreviousWorktree={onUsePreviousWorktree}
+                addTargets={addTargets}
+                onAddToMachine={onAddToMachine}
               />
+            </div>
+          ) : null}
+          {showGitControls || showEnvironmentIndicator ? (
+            <div
+              className={cn(
+                "min-h-7 min-w-10 items-center gap-1 sm:min-h-6",
+                showGitControls ? "hidden @xl/composer-surface:flex" : "flex",
+                "flex-1",
+              )}
+            >
+              {showEnvironmentIndicator && availableEnvironments && (
+                <>
+                  <BranchToolbarEnvironmentSelector
+                    autoEnvironmentLabel={autoEnvironmentLabel}
+                    onAutoEnvironment={onAutoEnvironment}
+                    envLocked={envLocked}
+                    environmentId={environmentId}
+                    availableEnvironments={availableEnvironments}
+                    {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
+                    {...(addTargets.length > 0
+                      ? { onAddToMachine: () => onAddToMachine(null) }
+                      : {})}
+                  />
+                  {showGitControls ? (
+                    <Separator
+                      orientation="vertical"
+                      className="mx-0.5 h-3.5!"
+                      data-composer-context-control
+                    />
+                  ) : null}
+                </>
+              )}
               {showGitControls ? (
-                <Separator
-                  orientation="vertical"
-                  className="mx-0.5 h-3.5!"
-                  data-composer-context-control
+                <BranchToolbarEnvModeSelector
+                  forceNewWorktree={forceNewWorktree}
+                  envLocked={envModeLocked || sandboxActive}
+                  effectiveEnvMode={effectiveEnvMode}
+                  activeWorktreePath={activeWorktreePath}
+                  onEnvModeChange={onEnvModeChange}
+                  previousWorktreeLabel={previousWorktreeLabel}
+                  previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
+                  onUsePreviousWorktree={onUsePreviousWorktree}
                 />
               ) : null}
-            </>
-          )}
-          {showGitControls ? (
-            <BranchToolbarEnvModeSelector
-              forceNewWorktree={forceNewWorktree}
-              envLocked={envModeLocked}
-              effectiveEnvMode={effectiveEnvMode}
-              activeWorktreePath={activeWorktreePath}
-              onEnvModeChange={onEnvModeChange}
-              previousWorktreeLabel={previousWorktreeLabel}
-              previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
-              onUsePreviousWorktree={onUsePreviousWorktree}
-            />
+            </div>
           ) : null}
-        </div>
-      ) : null}
+        </>
+      )}
 
       {offersRepositoryChoice ? (
         <WorktreeRepositoriesControl

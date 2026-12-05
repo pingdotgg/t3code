@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
   type AgentSessionSource,
   type ServerSettingsError,
   EventId,
@@ -1316,4 +1317,71 @@ it.effect("repeated imports reach linked-worktree sessions behind the scan budge
     );
     expect(oldest.worktreePath).toBe(worktree);
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(persistence, NodeServices.layer))),
+);
+
+it.effect(
+  "imports Antigravity sessions as portable v1_import threads and updates when continued",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+      const instanceId = ProviderInstanceId.make("antigravity");
+      const baseCandidate = candidate(
+        { instanceId, model: ANTIGRAVITY_DEFAULT_MODEL },
+        "33b1f8e2-b575-4bc0-a187-d530da24b652",
+        "antigravity",
+      );
+      const portableSource: AgentSessionScanner.AgentSessionRecentThread = {
+        ...baseCandidate,
+        thread: {
+          ...baseCandidate.thread,
+          title: "Antigravity Session",
+          model: null,
+        },
+      };
+      const threadId = ThreadId.make(`import:${instanceId}:33b1f8e2-b575-4bc0-a187-d530da24b652`);
+      const candidates: Array<AgentSessionScanner.AgentSessionRecentThread> = [portableSource];
+      const importer = yield* makeImporter(candidates);
+
+      expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
+      const firstRecords = yield* projections.getThreadRecords(threadId, [
+        "messages",
+        "providerThreads",
+      ]);
+      expect(firstRecords.thread.historyOrigin).toBe("v1_import");
+      expect(firstRecords.thread.activeProviderThreadId).toBeNull();
+      expect(firstRecords.thread.modelSelection).toEqual({
+        instanceId,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+      });
+      expect(firstRecords.providerThreads).toEqual([]);
+      expect(firstRecords.messages.map(({ role, text }) => ({ role, text }))).toEqual([
+        { role: "user", text: "Fix it" },
+        { role: "assistant", text: "Fixed" },
+      ]);
+      const runtime = Option.getOrThrow(yield* runtimes.getByThreadId({ threadId }));
+      expect(runtime.resumeCursor).toBeNull();
+
+      // Re-importing after new Antigravity turns appends messages without creating duplicate threads.
+      candidates[0] = {
+        ...portableSource,
+        source: { ...portableSource.source, size: 200 },
+        thread: {
+          ...portableSource.thread,
+          messages: [
+            ...portableSource.thread.messages,
+            { role: "user", text: "Follow-up", createdAt: timestamp },
+            { role: "assistant", text: "Done too", createdAt: timestamp },
+          ],
+        },
+      };
+      expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 0 });
+      const updatedRecords = yield* projections.getThreadRecords(threadId, ["messages"]);
+      expect(updatedRecords.messages.map(({ role, text }) => ({ role, text }))).toEqual([
+        { role: "user", text: "Fix it" },
+        { role: "assistant", text: "Fixed" },
+        { role: "user", text: "Follow-up" },
+        { role: "assistant", text: "Done too" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
 );

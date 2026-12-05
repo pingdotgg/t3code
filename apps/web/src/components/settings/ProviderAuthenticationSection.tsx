@@ -13,7 +13,7 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { CopyIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -37,12 +37,16 @@ export function ProviderAuthenticationSection({
   instanceId,
   provider,
   readOnly,
+  autoStart = false,
+  autoOpenBrowser = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
+  readonly autoStart?: boolean | undefined;
+  readonly autoOpenBrowser?: boolean | undefined;
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
@@ -58,6 +62,8 @@ export function ProviderAuthenticationSection({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const autoStartAttemptedRef = useRef(false);
+  const autoOpenedUrlRef = useRef<string | null>(null);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
   const auth = query.data;
@@ -173,6 +179,57 @@ export function ProviderAuthenticationSection({
   function updateDraft(name: string, value: string) {
     setDraft({ id: draftId, values: { ...values, [name]: value } });
   }
+
+  const canAutoStart =
+    autoStart &&
+    !readOnly &&
+    !pending &&
+    !active &&
+    !signedIn &&
+    !isDiscovering &&
+    !needsExternalSetup &&
+    provider.enabled &&
+    provider.installed &&
+    provider.setup?.canAuthenticate !== false &&
+    auth !== undefined;
+  const startAutomatically = useEffectEvent(() => {
+    if (autoStartAttemptedRef.current) return;
+    autoStartAttemptedRef.current = true;
+    void run(() =>
+      start({
+        environmentId,
+        input: {
+          instanceId,
+          ...(methodId && auth?.methods?.some((method) => method.id === methodId)
+            ? { methodId }
+            : {}),
+        },
+      }),
+    );
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-starts an in-app provider sign-in flow once per mount when requested by the sign-in dialog
+  useEffect(() => {
+    if (canAutoStart) {
+      startAutomatically();
+    }
+  }, [canAutoStart]);
+
+  const requiresBrowserConsent = interaction?.type === "browser" && interaction.requiresConsent;
+  const openUrlKey =
+    autoOpenBrowser && !readOnly && active && url && isWebUrl(url) && !requiresBrowserConsent
+      ? `${auth?.flowId ?? ""}:${url}`
+      : null;
+  const openUrlAutomatically = useEffectEvent((key: string) => {
+    if (autoOpenedUrlRef.current === key) return;
+    autoOpenedUrlRef.current = key;
+    void openBrowser();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-opens the OAuth URL once per flow when requested by the sign-in dialog
+  useEffect(() => {
+    if (openUrlKey !== null) {
+      openUrlAutomatically(openUrlKey);
+    }
+  }, [openUrlKey]);
 
   return (
     <SettingsRow
