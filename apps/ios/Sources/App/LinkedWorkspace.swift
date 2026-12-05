@@ -48,10 +48,7 @@ extension WorkspaceController {
         next.parentMachine = self
         next.skipRestoration()
         if canShowBesideChat, chat != nil {
-            let pane = MachinePane(machine: next)
-            let nav = WorkspaceColumn(rootViewController: pane)
-            nav.setNavigationBarHidden(true, animated: false)
-            presentInspector(nav)
+            presentInspector(machineColumn(next))
             next.followInPane(route)
         } else {
             next.modalPresentationStyle = .pageSheet
@@ -60,6 +57,13 @@ extension WorkspaceController {
             next.presentationController?.delegate = self
             present(next, animated: UIView.areAnimationsEnabled) { [weak next] in next?.follow(route) }
         }
+    }
+
+    func machineColumn(_ machine: WorkspaceController) -> WorkspaceColumn {
+        machine.closeInspector()
+        let nav = WorkspaceColumn(rootViewController: MachinePane(machine: machine))
+        nav.setNavigationBarHidden(true, animated: false)
+        return nav
     }
 
     private func followInPane(_ route: WorkspaceRoute) {
@@ -78,7 +82,10 @@ extension WorkspaceController {
         return item
     }
 
-    @objc func closeVisit() { parentMachine?.endVisit() }
+    @objc func closeVisit() {
+        if let parentMachine, parentMachine.besideMachine === self { parentMachine.returnFromSecondChat() }
+        else { parentMachine?.endVisit() }
+    }
 
     func finishVisit() {
         cancelOpening()
@@ -97,9 +104,13 @@ extension WorkspaceController {
         }
     }
 
+    func canOpenBeside(_ id: String, on machine: WorkspaceController) -> Bool {
+        canShowBesideChat && chat != nil && (machine !== self || id != chat?.threadID)
+    }
+
     func besideAction(for machine: WorkspaceController, thread: ThreadSummary,
                       search: (query: String, messageID: String?)? = nil) -> UIAction? {
-        guard canShowBesideChat, chat != nil, machine !== self || thread.id != chat?.threadID else { return nil }
+        guard canOpenBeside(thread.id, on: machine) else { return nil }
         return UIAction(title: String(localized: "Open beside"), image: UIImage(systemName: "rectangle.split.2x1")) { [weak self, weak machine] _ in
             guard let self, let machine, machine === self || sessions?.machine(machine.environment.id) === machine else { return }
             openBeside(.init(id: thread.id, search: search), on: machine)

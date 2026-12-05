@@ -23,6 +23,8 @@ final class GitViewController: UITableViewController {
     private var result: String?
     private var failedCommit: (branch: String?, draft: GitCommitDraft)?
     private var summary: [Row] = []
+    private var pendingWorkingTree = false
+    private var visible = false
 
     private struct Row {
         var title: String
@@ -91,6 +93,18 @@ final class GitViewController: UITableViewController {
         observe()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        visible = true
+        openPendingWorkingTree()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        visible = false
+        pendingWorkingTree = false
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         subscription?.cancel()
@@ -116,10 +130,12 @@ final class GitViewController: UITableViewController {
                     }
                     statusError = nil
                     render()
+                    openPendingWorkingTree()
                 }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 statusError = error.localizedDescription
+                pendingWorkingTree = false
                 render()
             }
         }
@@ -269,15 +285,42 @@ final class GitViewController: UITableViewController {
     private func review(_ page: GitReviewViewController.Page, _ title: String, _ symbol: String, _ detail: String? = nil)
         -> Row
     {
-        Row(
-            title: title, detail: detail, symbol: symbol,
-            action: { [weak self] in
-                guard let self else { return }
-                let list = GitReviewViewController(rpc: rpc, cwd: cwd, page: page, title: title, quote: onQuote)
-                list.workspace = WorkspaceFiles(
-                    rpc: rpc, environment: environment, cwd: local["workingTree"]["rootPath"].string ?? cwd)
-                navigationController?.pushViewController(list, animated: true)
-            })
+        Row(title: title, detail: detail, symbol: symbol, action: { [weak self] in self?.openReview(page, title) })
+    }
+
+    private func openReview(_ page: GitReviewViewController.Page, _ title: String) {
+        let list = GitReviewViewController(call: { [rpc] in try await rpc.call($0, $1) },
+                                           cwd: cwd, page: page, title: title, quote: onQuote)
+        list.workspace = WorkspaceFiles(
+            rpc: rpc, environment: environment, cwd: local["workingTree"]["rootPath"].string ?? cwd)
+        navigationController?.pushViewController(list, animated: UIView.areAnimationsEnabled)
+    }
+
+    func openWorkingTree() {
+        guard permissions.contains("filesystem:read") else { return }
+        if let nav = navigationController, nav.topViewController !== self {
+            // Keep the reader's place, but never reuse a tracked subrepository's patch.
+            let pages = nav.viewControllers.drop(while: { $0 !== self }).dropFirst().prefix { !($0 is GitViewController) }
+            for page in pages.reversed() {
+                if let diff = page as? GitDiffViewController, diff.isWorkingTree {
+                    if diff.viewIfLoaded?.window != nil, diff.task == nil { diff.fetch() }
+                } else if let list = page as? GitReviewViewController, list.isWorkingTree {
+                    if list.viewIfLoaded?.window != nil, list.task == nil { list.refresh() }
+                } else { continue }
+                if nav.topViewController !== page { nav.popToViewController(page, animated: false) }
+                return
+            }
+            nav.popToViewController(self, animated: false)
+        }
+        pendingWorkingTree = true
+        openPendingWorkingTree()
+    }
+
+    private func openPendingWorkingTree() {
+        guard pendingWorkingTree, visible, local != .null, navigationController?.topViewController === self else { return }
+        pendingWorkingTree = false
+        guard local["isRepo"].bool == true else { return }
+        openReview(.workingTree, String(localized: "Uncommitted"))
     }
 
     private func checkpoint(_ threadID: String, _ turn: Int, full: Bool) -> Row {

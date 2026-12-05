@@ -5,17 +5,14 @@ final class GitDiffViewController: UITableViewController {
     var onComment: ((GitPatch, Int) -> Void)?
     var initialRow: ((GitPatch) -> Int?)?
     var workspace: WorkspaceFiles?
+    var isWorkingTree = false
     private let load: @Sendable (Bool) async throws -> [GitPatch]
     private var canIgnoreWhitespace = true
     private var ignoreWhitespace = false
-    private var task: Task<Void, Never>?
+    private(set) var task: Task<Void, Never>?
     private var highlights: Task<Void, Never>?
     private var files: [GitPatch] = []
     private lazy var fonts = lineFonts()
-
-    convenience init(title: String, diff: String, path: String = "") {
-        self.init(title: title) { GitPatch.parse(diff, fallback: path) }
-    }
 
     convenience init(title: String, load: @escaping @Sendable () async throws -> [GitPatch]) {
         self.init(title: title, fetch: { _ in try await load() })
@@ -47,7 +44,15 @@ final class GitDiffViewController: UITableViewController {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(updateFonts),
                                                name: ReadingSizes.didChange, object: nil)
-        fetch()
+        if isWorkingTree {
+            refreshControl = UIRefreshControl()
+            refreshControl?.addTarget(self, action: #selector(fetch), for: .valueChanged)
+        } else { fetch() }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if isWorkingTree { fetch() }
     }
 
     private func lineFonts() -> (code: UIFont, gutter: UIFont) {
@@ -55,52 +60,62 @@ final class GitDiffViewController: UITableViewController {
         return (code, code.withSize(code.pointSize * 11 / 13))
     }
 
-    @objc private func updateFonts() {
-        let next = lineFonts()
-        guard next.code != fonts.code else { return }
+    private var readingPosition: (index: IndexPath, fraction: CGFloat)? {
         let top = tableView.contentOffset.y + tableView.adjustedContentInset.top
+        guard top > 0 else { return nil }
         // A pinned file header can cover several rows. Keep the first readable one in place.
-        var anchor: (index: IndexPath, fraction: CGFloat)?
         for index in tableView.indexPathsForVisibleRows ?? [] {
             let start = max(top, tableView.headerView(forSection: index.section)?.frame.maxY ?? top)
             let rect = tableView.rectForRow(at: index)
             if rect.maxY > start, rect.height > 0 {
-                anchor = (index, max(0, start - rect.minY) / rect.height)
-                break
+                return (index, max(0, start - rect.minY) / rect.height)
             }
         }
+        return nil
+    }
+
+    @objc private func updateFonts() {
+        let next = lineFonts()
+        guard next.code != fonts.code else { return }
+        let anchor = readingPosition
         highlights?.cancel()
         fonts = next
         tableView.estimatedRowHeight = ceil(fonts.code.lineHeight) + 4
         tableView.reloadData()
-        guard top > 0, let anchor else { return }
-        tableView.scrollToRow(at: anchor.index, at: .top, animated: false)
+        if let anchor { restore(anchor.index, fraction: anchor.fraction) }
+    }
+
+    private func restore(_ index: IndexPath, fraction: CGFloat) {
+        tableView.scrollToRow(at: index, at: .top, animated: false)
         tableView.layoutIfNeeded()
         let bottom = tableView.contentSize.height - tableView.bounds.height + tableView.adjustedContentInset.bottom
-        let offset = tableView.rectForRow(at: anchor.index).height * anchor.fraction
+        let offset = tableView.rectForRow(at: index).height * fraction
         tableView.contentOffset.y += min(offset, max(0, bottom - tableView.contentOffset.y))
     }
 
-    private func fetch() {
-        contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading()
+    @objc func fetch() {
+        if files.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
+        tableView.isUserInteractionEnabled = false
+        navigationItem.rightBarButtonItem?.isEnabled = false
         task?.cancel()
         task = Task { [weak self, load, ignoreWhitespace] in
             do {
                 // The nonisolated loader parses patches away from the main actor.
                 let files = try await load(ignoreWhitespace)
                 guard let self, !Task.isCancelled else { return }
-                let anchor = tableView.indexPathsForVisibleRows?.first.flatMap { index -> (String, Int?)? in
-                    guard self.files.indices.contains(index.section) else { return nil }
-                    let file = self.files[index.section]
-                    return (file.path, file.lines[index.row].number)
-                }
+                task = nil
+                refreshControl?.endRefreshing()
+                tableView.isUserInteractionEnabled = true
+                let anchor = readingPosition
+                let previous = self.files
                 highlights?.cancel()
                 self.files = files
                 tableView.reloadData()
-                if let (path, number) = anchor, let section = files.firstIndex(where: { $0.path == path }),
-                   !files[section].lines.isEmpty {
-                    let row = files[section].lines.firstIndex { $0.number == number } ?? 0
-                    tableView.scrollToRow(at: IndexPath(row: row, section: section), at: .top, animated: false)
+                if let anchor, previous.indices.contains(anchor.index.section),
+                   previous[anchor.index.section].lines.indices.contains(anchor.index.row),
+                   let section = files.firstIndex(where: { $0.path == previous[anchor.index.section].path }),
+                   let row = files[section].row(matching: previous[anchor.index.section].lines[anchor.index.row], near: anchor.index.row) {
+                    restore(IndexPath(row: row, section: section), fraction: anchor.fraction)
                 } else if let file = files.first, let row = initialRow?(file), file.lines.indices.contains(row) {
                     tableView.scrollToRow(at: IndexPath(row: row, section: 0), at: .middle, animated: false)
                 }
@@ -121,6 +136,13 @@ final class GitDiffViewController: UITableViewController {
                 navigationItem.rightBarButtonItem?.accessibilityLabel = String(localized: "Diff options")
             } catch {
                 guard let self, !Task.isCancelled else { return }
+                task = nil
+                refreshControl?.endRefreshing()
+                tableView.isUserInteractionEnabled = true
+                highlights?.cancel()
+                files = []
+                tableView.reloadData()
+                navigationItem.rightBarButtonItem = nil
                 var config = UIContentUnavailableConfiguration.empty()
                 config.text = String(localized: "Could not load changes")
                 config.secondaryText = error.localizedDescription
@@ -304,7 +326,7 @@ private final class GitLineCell: UITableViewCell {
         gutter.textAlignment = .right
         gutter.setContentCompressionResistancePriority(.required, for: .horizontal)
         code.numberOfLines = 0
-        code.lineBreakMode = .byCharWrapping
+        code.lineBreakMode = .byWordWrapping
         for label in [gutter, code] {
             label.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(label)
@@ -337,14 +359,16 @@ private final class GitLineCell: UITableViewCell {
         gutter.text = "\(number) \(sign)"
         gutter.textColor = color
         backgroundColor = line.kind == .context || line.kind == .note ? .black : color.withAlphaComponent(0.14)
-        code.textColor = line.number == nil ? .secondaryLabel : .label
-        code.attributedText = nil
+        let textColor: UIColor = line.number == nil ? .secondaryLabel : .label
         code.font = fonts.code
         needsHighlight = line.number != nil && !line.text.isEmpty
         let preview = line.text.prefix(2_048)
         let tail = preview.endIndex == line.text.endIndex ? "" : " …"
-        code.text = preview.isEmpty ? " " : preview.replacingOccurrences(of: "\t", with: "    ") + tail
-        accessibilityLabel = "\(spoken) \(number) \(code.text ?? "")"
+        let source = preview.isEmpty ? " " : preview.replacingOccurrences(of: "\t", with: "    ") + tail
+        code.attributedText = NSAttributedString(string: source, attributes: [
+            .font: fonts.code, .foregroundColor: textColor, .paragraphStyle: Self.paragraph(source, font: fonts.code),
+        ])
+        accessibilityLabel = "\(spoken) \(number) \(source)"
     }
 
     func highlight(_ language: String) async {
@@ -355,9 +379,16 @@ private final class GitLineCell: UITableViewCell {
         needsHighlight = false
     }
 
+    private nonisolated static func paragraph(_ source: String, font: UIFont) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        let spaces = source.prefix(8).prefix { $0 == " " }.count
+        style.headIndent = CGFloat(spaces + 2) * font.pointSize * 0.6
+        return style
+    }
+
     @concurrent private static func color(_ source: String, language: String, font: UIFont) async
         -> sending NSAttributedString
     {
-        ChatCode.highlight(source, language: language, font: font)
+        ChatCode.highlight(source, language: language, font: font, paragraph: paragraph(source, font: font))
     }
 }

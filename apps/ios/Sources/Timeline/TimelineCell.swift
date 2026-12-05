@@ -82,7 +82,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         showMatch(nil)
         body.selectedRange = NSRange(location: 0, length: 0)
         if text?.accessories.isEmpty == false {
-            body.updateAccessories([])
+            body.updateAccessories([:])
             body.isHidden = true
             text = nil
             item = nil
@@ -93,7 +93,8 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         }
     }
 
-    func configure(header: TimelineRow.Header?, item: TimelineItem?, text: TimelineText?, metrics: TimelineMetrics, userExpansion: Bool?) {
+    func configure(header: TimelineRow.Header?, item: TimelineItem?, text: TimelineText?, metrics: TimelineMetrics,
+                   followsEnd: Bool, userExpansion: Bool?) {
         guard self.item !== item || self.text !== text || self.metrics != metrics || self.header != header || self.userExpansion != userExpansion else { return }
         let fontChanged = self.metrics.category != metrics.category || self.metrics.sizes != metrics.sizes
         let previewsChanged = self.metrics.previews != metrics.previews
@@ -146,13 +147,16 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
                 body.textStorage.replaceCharacters(in: removed, with: text.string.attributedSubstring(from: added))
             } else if let text {
                 body.attributedText = text.string
+            } else if item?.kind == .assistant, followsEnd || item?.isStreaming == true {
+                // Wait for the first formatted chunk instead of flashing raw Markdown.
+                body.text = ""
             } else {
                 // During a fast fling, show a bounded preview until the worker catches up.
                 body.text = item.map { String($0.text.prefix(384)) } ?? ""
                 body.font = metrics.bodyFont
                 body.textColor = .label
             }
-            body.updateAccessories(text?.accessories ?? [], thumbnail: workspaceThumbnail, open: openURL)
+            body.updateAccessories(text?.accessories ?? [:], thumbnail: workspaceThumbnail, open: openURL)
             if selection.length > 0, NSMaxRange(selection) <= body.textStorage.length { body.selectedRange = selection }
         }
         self.item = item
@@ -289,6 +293,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         bubble.frame = CGRect(x: x - 13, y: headerHeight + 9, width: width + 26, height: max(0, contentView.bounds.height - headerHeight - 18))
         let start = min(previewTop ?? 0, height)
         body.frame = CGRect(x: x, y: y + start, width: width, height: height - start)
+        if let text { body.layoutAccessories(text.accessories, in: contentView) }
         more?.frame = CGRect(x: x, y: y + height, width: width, height: footer)
         var next = y + height + footer
         for (button, file) in zip(files, item.attachments) {

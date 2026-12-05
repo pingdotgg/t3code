@@ -243,6 +243,7 @@
 "Cloning" = "クローン中";
 "Cloning…" = "クローン中…";
 "Close" = "閉じる";
+"Close second chat" = "2つ目のチャットを閉じる";
 "Close tab on host" = "ホスト側のタブを閉じる";
 "Close Terminal" = "ターミナルを閉じる";
 "Close terminal?" = "ターミナルを閉じますか？";
@@ -690,6 +691,7 @@
 "Merge these stack layers into %@.\n%@" = "次のスタックの階層を %@ にマージします。\n%@";
 "Merged" = "マージ済み";
 "Message" = "メッセージ";
+"Message %@…" = "%@ にメッセージを送信…";
 "Message from %@" = "%@ からのメッセージ";
 "Message kept as a draft." = "メッセージを下書きに残しました。";
 "Message search failed. Tap to retry." = "メッセージを検索できませんでした。タップして再試行してください。";
@@ -1014,6 +1016,7 @@
 "Return on a hardware keyboard" = "物理キーボードの Return キー";
 "Return to %@" = "%@に戻る";
 "Return to draft" = "下書きに戻る";
+"Return to first chat" = "1つ目のチャットに戻る";
 "Return to project folder" = "プロジェクトフォルダに戻る";
 "Review" = "要レビュー";
 "Review approval" = "承認リクエストを確認";
@@ -1401,6 +1404,7 @@
 "Top level" = "最上位";
 "Totals" = "合計";
 "Touch and hold for other delivery options." = "長押しすると他の送信方法が表示されます。";
+"Touch and hold for workspace tools." = "長押しするとワークスペースのツールが表示されます。";
 "Touch and hold Send to choose how to deliver one message." = "「送信」を長押しすると、そのメッセージの送信方法を選べます。";
 "Touch and hold the page to mark a point." = "ページを長押しして点をマークします。";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "長押しで点をマークします。「ブラウザのタブ」からスクリーンショットを添付できます。";
@@ -1421,6 +1425,7 @@
 "Unarchive" = "アーカイブ解除";
 "Uncached input" = "キャッシュされていない入力";
 "Uncommitted" = "未コミット";
+"Uncommitted changes" = "未コミットの変更";
 "Undo archive" = "アーカイブを取り消す";
 "Undo mark read" = "既読への変更を取り消す";
 "Undo mark unread" = "未読への変更を取り消す";

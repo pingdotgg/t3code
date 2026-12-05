@@ -135,6 +135,7 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
         tableView.backgroundColor = .black
         tableView.separatorStyle = .none
         tableView.estimatedRowHeight = 60
+        tableView.prepareForFloatingToolbar()
         tableView.allowsMultipleSelectionDuringEditing = true
         tableView.keyboardDismissMode = .interactive
         tableView.register(SidebarCell.self, forCellReuseIdentifier: "row")

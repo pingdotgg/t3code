@@ -81,6 +81,7 @@
 "Marked point (%lld, %lld) in a %lld × %lld viewport." = "Marked point (%lld, %lld) in a %lld × %lld viewport.";
 "Merge %@ into %@." = "Merge %@ into %@.";
 "Merge these stack layers into %@.\n%@" = "Merge these stack layers into %@.\n%@";
+"Message %@…" = "Message %@…";
 "Message from %@" = "Message from %@";
 "Model options, %@" = "Model options, %@";
 "Model, %@" = "Model, %@";

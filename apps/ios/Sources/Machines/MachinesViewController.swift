@@ -11,6 +11,11 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         case notice(String)
     }
 
+    private struct BesideSource: Equatable {
+        let machine: String
+        let thread: String?
+    }
+
     private final class Source: UITableViewDiffableDataSource<MachineInbox.Section, Row> {
         var canEdit: ((MachineInbox.ID) -> Bool)?
 
@@ -33,6 +38,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     private var searchOnAppear = false
     private var restoreTop = true
     private var pendingJump: Int?
+    private var besideSource: BesideSource?
     private var toolbarActions: [WorkspaceAction]?
     private var shortcuts: [UIBarButtonItem] = []
     private lazy var undo = SidebarUndo(presenter: self) { [weak self] in self?.updateToolbar() }
@@ -112,6 +118,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         tableView.backgroundColor = .black
         tableView.separatorStyle = .none
         tableView.estimatedRowHeight = 60
+        tableView.prepareForFloatingToolbar()
         tableView.keyboardDismissMode = .interactive
         tableView.register(SidebarCell.self, forCellReuseIdentifier: "thread")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "machine")
@@ -140,6 +147,14 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         compose.accessibilityIdentifier = "sidebar.compose"
         compose.accessibilityLabel = String(localized: "New thread")
         navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [compose], representativeItem: nil)
+        #if canImport(UIKit, _version: 9127.0.85)
+        if #available(iOS 27.1, *) {
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (controller: MachinesViewController, _) in
+                controller.toolbarActions = nil
+                controller.updateButtons()
+            }
+        }
+        #endif
     }
 
     private func machineActions() -> [UIAction] {
@@ -163,8 +178,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         let settings = UIAction(title: String(localized: "Settings and environments"), image: UIImage(systemName: "gearshape")) { [weak self] _ in
             self?.onSettings?()
         }
-        shortcuts = [UIBarButtonItem(primaryAction: settings), .flexibleSpace()]
-            + active.menuActions(actions).map { UIBarButtonItem(primaryAction: $0) }
+        shortcuts = SidebarToolbar.items(leading: [settings], trailing: active.menuActions(actions), traits: traitCollection)
         updateToolbar()
     }
 
@@ -182,6 +196,11 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if searchOnAppear { focusSearch() }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateBesideButtons()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -341,6 +360,39 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         let path = selected.flatMap { source.indexPath(for: .thread($0)) }
         if tableView.indexPathForSelectedRow != path {
             tableView.selectRow(at: path, animated: false, scrollPosition: .none)
+        }
+        updateBesideButtons()
+    }
+
+    private func updateBesideButtons() {
+        let next = active.flatMap { workspace -> BesideSource? in
+            guard workspace.canShowBesideChat, let chat = workspace.chat else { return nil }
+            return BesideSource(machine: workspace.environment.id, thread: chat.threadID)
+        }
+        guard next != besideSource else { return }
+        besideSource = next
+        for case let cell as SidebarCell in tableView.visibleCells {
+            if let path = tableView.indexPath(for: cell) { updateBesideButton(cell, at: path) }
+        }
+    }
+
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt path: IndexPath) {
+        if let cell = cell as? SidebarCell { updateBesideButton(cell, at: path) }
+    }
+
+    private func updateBesideButton(_ cell: SidebarCell, at path: IndexPath) {
+        guard case .thread(let id) = source.itemIdentifier(for: path), let machine = feeds[id.machine]?.workspace,
+              active?.canOpenBeside(id.thread, on: machine) == true else {
+            cell.setOpenBeside(nil)
+            return
+        }
+        cell.setOpenBeside { [weak self] in
+            guard let self, let active, let feed = feeds[id.machine], let machine = feed.workspace,
+                  active.sessions?.machine(id.machine) === machine, active.canOpenBeside(id.thread, on: machine),
+                  feed.thread(id.thread) != nil, let entry = display.entries[id] else { return false }
+            search.resignFirstResponder()
+            active.openBeside(.init(id: id.thread, search: entry.search), on: machine)
+            return true
         }
     }
 

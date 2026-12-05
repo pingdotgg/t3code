@@ -243,6 +243,7 @@
 "Cloning" = "Klonar";
 "Cloning…" = "Klonar…";
 "Close" = "Stäng";
+"Close second chat" = "Stäng den andra chatten";
 "Close tab on host" = "Stäng fliken på värddatorn";
 "Close Terminal" = "Stäng terminal";
 "Close terminal?" = "Stänga terminalen?";
@@ -690,6 +691,7 @@
 "Merge these stack layers into %@.\n%@" = "Slå ihop dessa stacknivåer med målgrenen %@.\n%@";
 "Merged" = "Sammanslagna";
 "Message" = "Meddelande";
+"Message %@…" = "Meddelande till %@…";
 "Message from %@" = "Meddelande från %@";
 "Message kept as a draft." = "Meddelandet sparades som utkast.";
 "Message search failed. Tap to retry." = "Det gick inte att söka efter meddelanden. Tryck för att försöka igen.";
@@ -1014,6 +1016,7 @@
 "Return on a hardware keyboard" = "Returtangenten på ett fysiskt tangentbord";
 "Return to %@" = "Tillbaka till %@";
 "Return to draft" = "Tillbaka till utkastet";
+"Return to first chat" = "Tillbaka till den första chatten";
 "Return to project folder" = "Tillbaka till projektmappen";
 "Review" = "Granskning";
 "Review approval" = "Granska begäran";
@@ -1401,6 +1404,7 @@
 "Top level" = "Översta nivån";
 "Totals" = "Totalt";
 "Touch and hold for other delivery options." = "Tryck och håll för fler sätt att skicka.";
+"Touch and hold for workspace tools." = "Tryck och håll för att visa arbetsytans verktyg.";
 "Touch and hold Send to choose how to deliver one message." = "Håll ned Skicka för att välja hur ett enskilt meddelande ska skickas.";
 "Touch and hold the page to mark a point." = "Tryck och håll på sidan för att markera en punkt.";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "Tryck och håll för att markera en punkt. Bifoga en skärmbild via Webbläsarflikar.";
@@ -1421,6 +1425,7 @@
 "Unarchive" = "Avarkivera";
 "Uncached input" = "Ej cachade indata";
 "Uncommitted" = "Ej committat";
+"Uncommitted changes" = "Ändringar utan commit";
 "Undo archive" = "Ångra arkivering";
 "Undo mark read" = "Ångra markering som läst";
 "Undo mark unread" = "Ångra markering som oläst";

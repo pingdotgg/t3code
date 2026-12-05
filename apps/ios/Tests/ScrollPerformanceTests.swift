@@ -19,8 +19,7 @@ final class ScrollPerformanceTests: XCTestCase {
         let list = try XCTUnwrap(timeline.scrollView as? UICollectionView)
         timeline.scrollViewWillBeginDragging(list)
         let start = list.contentOffset.y
-        let finished = expectation(description: "Scroll through live history")
-        let sampler = FrameSampler { frame in
+        await sampleFrames("display link", scene: scene) { frame in
             list.contentOffset.y -= 36
             if frame.isMultiple(of: 24) {
                 items.append(TimelineItem(id: "step\(frame)", kind: .tool, title: "Read file", text: "Done"))
@@ -31,6 +30,66 @@ final class ScrollPerformanceTests: XCTestCase {
                                                        isStreaming: frame % 24 != 21)
                 timeline.display(items, order: order)
             }
+        }
+        await drain(timeline)
+        XCTAssertLessThan(list.contentOffset.y, start - 3000)
+        XCTAssertFalse(list.visibleCells.isEmpty)
+    }
+
+    @MainActor
+    func testScrollWhileBothPanesStreamCode() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let left = TimelineViewController(), right = TimelineViewController()
+        mount([left, right], in: window, size: CGSize(width: 866, height: 460))
+        let order = UUID()
+        let source = (0..<500).map { "    reports.append(Report(id: \($0), title: \"Report \($0)\"))" }.joined(separator: "\n")
+        let prefix = "Here are the reports.\n\n~~~swift\n" + source
+        var replies: [String: String] = [:]
+        func publish(_ step: Int) {
+            for (name, pane) in [("left", left), ("right", right)] {
+                let code = (replies[name] ?? prefix) + "\n    \(name).reportProgress(\(step))"
+                replies[name] = code
+                let reply = TimelineItem(id: name, kind: .assistant, text: code, isStreaming: true)
+                pane.display([reply], order: order)
+            }
+        }
+        publish(0)
+        await drain(left)
+        await drain(right)
+        let bodies = try [left, right].map { pane in
+            let list = try XCTUnwrap(pane.scrollView as? UICollectionView)
+            return try XCTUnwrap(list.visibleCells.first?.contentView.subviews.compactMap { $0 as? UITextView }.first)
+        }
+        let initial = bodies.map { $0.textStorage.length }
+        var expected = left.scrollView.contentOffset.y
+        left.scrollViewWillBeginDragging(left.scrollView)
+        await sampleFrames("two streaming code panes", scene: scene) { frame in
+            guard frame > 0 else { return }
+            expected -= 36
+            left.scrollView.contentOffset.y -= 36
+            if frame.isMultiple(of: 6) { publish(frame) }
+            if frame == 90 {
+                for (body, length) in zip(bodies, initial) { XCTAssertGreaterThan(body.textStorage.length, length) }
+            }
+        }
+        await drain(left)
+        await drain(right)
+        XCTAssertEqual(left.scrollView.contentOffset.y, expected, accuracy: 1)
+        let list = right.scrollView
+        XCTAssertEqual(list.contentOffset.y + list.bounds.height, list.contentSize.height + list.adjustedContentInset.bottom, accuracy: 1)
+        for (name, body) in zip(["left", "right"], bodies) {
+            XCTAssertNotNil(body.window)
+            XCTAssertTrue(body.text.hasSuffix("\(name).reportProgress(180)"))
+        }
+    }
+
+    @MainActor
+    private func sampleFrames(_ name: String, scene: UIWindowScene, update: @escaping (Int) -> Void) async {
+        let finished = expectation(description: name)
+        let sampler = FrameSampler { frame in
+            update(frame)
             if frame == 180 { finished.fulfill() }
         }
         let link = CADisplayLink(target: sampler, selector: #selector(FrameSampler.tick))
@@ -39,13 +98,11 @@ final class ScrollPerformanceTests: XCTestCase {
         link.add(to: .main, forMode: .common)
         await fulfillment(of: [finished], timeout: 20)
         link.invalidate()
-        await drain(timeline)
-        XCTAssertLessThan(list.contentOffset.y, start - 3000)
-        XCTAssertFalse(list.visibleCells.isEmpty)
         XCTAssertEqual(sampler.intervals.count, 180)
         guard sampler.intervals.count == 180 else { return }
         let values = sampler.intervals.sorted()
-        let summary = String(format: "Timeline display link (180 intervals) ms p50 %.3f p95 %.3f max %.3f",
+        let slow = values.filter { $0 > values[89] * 1.5 }.count
+        let summary = String(format: "Timeline \(name) (180 intervals) ms p50 %.3f p95 %.3f max %.3f, \(slow) above 1.5× median",
                              values[89], values[170], values[179])
         print(summary)
         let attachment = XCTAttachment(string: summary)
@@ -72,28 +129,37 @@ final class ScrollPerformanceTests: XCTestCase {
     }
 
     @MainActor
-    func testLongConversation() async throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
+    private func mount(_ panes: [TimelineViewController], in window: UIWindow, size: CGSize) {
         let host = UIViewController()
         window.rootViewController = host
         window.isHidden = false
-        defer { window.isHidden = true }
         window.layoutIfNeeded()
         host.view.layoutIfNeeded()
 
-        // Fit both sizes inside the test phone's safe area without changing the
-        // dimensions that UIKit uses for cell layout and text wrapping.
-        let canvas = UIView(frame: CGRect(x: 0, y: 0, width: 720, height: 720))
+        // Fit the layout inside the test phone without changing text wrapping.
+        let canvas = UIView(frame: CGRect(origin: .zero, size: size))
         let safe = host.view.safeAreaLayoutGuide.layoutFrame
         canvas.center = CGPoint(x: safe.midX, y: safe.midY)
-        let scale = min(1, min(safe.width, safe.height) / 720)
+        let scale = min(1, safe.width / size.width, safe.height / size.height)
         canvas.transform = CGAffineTransform(scaleX: scale, y: scale)
         host.view.addSubview(canvas)
+        let width = size.width / CGFloat(panes.count)
+        for (index, pane) in panes.enumerated() {
+            host.addChild(pane)
+            pane.view.frame = CGRect(x: CGFloat(index) * width, y: 0, width: width, height: size.height)
+            canvas.addSubview(pane.view)
+            pane.didMove(toParent: host)
+        }
+        canvas.layoutIfNeeded()
+    }
+
+    @MainActor
+    func testLongConversation() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
         let controller = TimelineViewController()
-        host.addChild(controller)
-        canvas.addSubview(controller.view)
-        controller.didMove(toParent: host)
+        mount([controller], in: window, size: CGSize(width: 720, height: 720))
         let compact = CGRect(x: 0, y: 0, width: 390, height: 700)
         let wide = CGRect(x: 0, y: 0, width: 700, height: 390)
         controller.view.frame = compact

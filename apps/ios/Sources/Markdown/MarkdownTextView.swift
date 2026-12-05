@@ -26,16 +26,15 @@ final class MarkdownTextView: UITextView {
     required init?(coder: NSCoder) { fatalError() }
 
     func updateAccessories(
-        _ accessories: [MarkdownAccessory], thumbnail: ((URL) async -> UIImage?)? = nil, open: ((URL) -> Void)? = nil
+        _ accessories: [MarkdownAccessory: CGRect], thumbnail: ((URL) async -> UIImage?)? = nil, open: ((URL) -> Void)? = nil
     ) {
         guard !controls.isEmpty || !accessories.isEmpty else { return }
-        let wanted = Set(accessories)
-        for (key, control) in controls where !wanted.contains(key) {
+        for (key, control) in controls where accessories[key] == nil {
             control.task?.cancel()
             control.button.removeFromSuperview()
             controls.removeValue(forKey: key)
         }
-        for accessory in accessories where controls[accessory] == nil {
+        for accessory in accessories.keys where controls[accessory] == nil {
             let button = UIButton(type: .system)
             if let url = accessory.image, let thumbnail {
                 button.accessibilityLabel = url.lastPathComponent
@@ -81,20 +80,25 @@ final class MarkdownTextView: UITextView {
                 button.menu = UIMenu(children: [copy, markdown])
                 controls[accessory] = (button, nil)
             }
-            addSubview(button)
         }
-        setNeedsLayout()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         if contentOffset != .zero { contentOffset = .zero }
-        for (accessory, control) in controls where accessory.index < storage.length {
-            let glyph = layoutManager.glyphIndexForCharacter(at: accessory.index)
-            let line = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            control.button.frame = accessory.image == nil
-                ? CGRect(x: bounds.width - 44, y: line.minY, width: 44, height: line.height)
+    }
+
+    // UITextView moves its subviews while resizing. Keep the buttons in the cell.
+    func layoutAccessories(_ lines: [MarkdownAccessory: CGRect], in cell: UIView) {
+        for (accessory, control) in controls {
+            guard let line = lines[accessory] else { continue }
+            if control.button.superview !== cell { cell.addSubview(control.button) }
+            let rect = accessory.image == nil
+                ? CGRect(x: bounds.width - 44, y: line.minY, width: 44, height: max(44, line.height))
                 : CGRect(x: 0, y: line.minY, width: bounds.width, height: max(1, line.height - 6))
+            let visible = rect.intersection(CGRect(origin: .zero, size: bounds.size))
+            control.button.isHidden = isHidden || visible.width < 44 || visible.height < 44
+            if !control.button.isHidden { control.button.frame = visible.offsetBy(dx: frame.minX, dy: frame.minY) }
         }
     }
 }

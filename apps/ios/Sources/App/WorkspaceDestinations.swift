@@ -24,7 +24,7 @@ enum WorkspaceRoute {
 extension WorkspaceController {
     var availableActions: [WorkspaceAction] { availableActions(for: chat) }
 
-    private func availableActions(for chat: ChatController?) -> [WorkspaceAction] {
+    func availableActions(for chat: ChatController?) -> [WorkspaceAction] {
         let scopes = environment.permissions
         let live = connected && !showingCache
         let liveChat = live && chat != nil && chat?.showingCache != true
@@ -62,6 +62,7 @@ extension WorkspaceController {
                 switch action {
                 case .copyLink: copyLink(source)
                 case .agents: source.agents.present()
+                case .files, .changes, .terminal, .browser, .devices: runTool(action, from: source)
                 default: moveToMain(source) { self.run(action) }
                 }
             }
@@ -82,39 +83,8 @@ extension WorkspaceController {
 
     func updateWorkspaceButtons() {
         inbox?.updateButtons()
-        let actions = menuActions(WorkspaceToolbar().visible)
-        #if canImport(UIKit, _version: 9127.0.85)
-        if #available(iOS 27.1, *) {
-            switch sidebar.traitCollection.verticalBarEdge {
-            case .leading, .trailing:
-                // A horizontal stack cannot rotate or send individual items to overflow.
-                sidebar.workspaceButtons = actions.map { UIBarButtonItem(primaryAction: $0) }
-                    + [.flexibleSpace(), UIBarButtonItem(primaryAction: paletteAction())]
-                return
-            default: break
-            }
-        }
-        #endif
-        func button(_ action: UIAction) -> UIButton {
-            let button = UIButton(type: .system)
-            button.setImage(action.image, for: .normal)
-            button.setPreferredSymbolConfiguration(.init(pointSize: 20), forImageIn: .normal)
-            button.tintColor = .label
-            button.accessibilityLabel = action.title
-            button.largeContentTitle = action.title
-            button.showsLargeContentViewer = true
-            button.addAction(action, for: .touchUpInside)
-            button.widthAnchor.constraint(equalToConstant: 44).isActive = true
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            return button
-        }
-        // Separate bar items add system spacing that crowds the narrow split column.
-        let shortcuts = actions.map(button)
-        var items: [UIBarButtonItem] = []
-        if !shortcuts.isEmpty {
-            items.append(UIBarButtonItem(customView: UIStackView(arrangedSubviews: shortcuts)))
-        }
-        sidebar.workspaceButtons = items + [.flexibleSpace(), UIBarButtonItem(customView: button(paletteAction()))]
+        sidebar.workspaceButtons = SidebarToolbar.items(leading: menuActions(WorkspaceToolbar().visible),
+                                                       trailing: [paletteAction()], traits: sidebar.traitCollection)
     }
 
     func destinations() -> UIMenu {
@@ -175,6 +145,26 @@ extension WorkspaceController {
         present(nav, animated: true)
     }
 
+    func runTool(_ action: WorkspaceAction, from source: ChatController) {
+        guard source === chat || source === sideChat, availableActions(for: source).contains(action) else { return }
+        switch action {
+        case .files: source.files()
+        case .changes: source.changes()
+        case .terminal: source.terminal()
+        case .browser: source.browser()
+        case .devices:
+            guard let id = source.threadID else { return }
+            showTool(.devices, from: source) {
+                let viewer = DevicePreviewViewController(rpc: rpc, environment: environment, threadID: id)
+                viewer.onEmpty = { [weak self, weak viewer, weak source] in
+                    if let source, viewer?.viewIfLoaded?.window != nil { self?.closeTool(from: source) }
+                }
+                return viewer
+            }
+        default: break
+        }
+    }
+
     func run(_ action: WorkspaceAction) {
         guard availableActions.contains(action) else { return }
         switch action {
@@ -188,19 +178,8 @@ extension WorkspaceController {
         case .find: chat?.timeline.findInThread()
         case .messages: chat?.timeline.showMessageIndex()
         case .beside: presentPalette(beside: true)
-        case .files: chat?.files()
-        case .changes: chat?.changes()
-        case .terminal: chat?.terminal()
-        case .browser: chat?.browser()
-        case .devices:
-            guard let id = chat?.threadID else { return }
-            showTool(.devices) {
-                let viewer = DevicePreviewViewController(rpc: rpc, environment: environment, threadID: id)
-                viewer.onEmpty = { [weak self, weak viewer] in
-                    if viewer?.viewIfLoaded?.window != nil { self?.closeInspector() }
-                }
-                return viewer
-            }
+        case .files, .changes, .terminal, .browser, .devices:
+            if let chat { runTool(action, from: chat) }
         case .agents: chat?.agents.present()
         case .copyLink: copyLink(chat)
         case .pulls, .issues:

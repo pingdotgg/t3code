@@ -243,6 +243,7 @@
 "Cloning" = "복제하는 중";
 "Cloning…" = "복제하는 중…";
 "Close" = "닫기";
+"Close second chat" = "두 번째 채팅 닫기";
 "Close tab on host" = "호스트에서 탭 닫기";
 "Close Terminal" = "터미널 닫기";
 "Close terminal?" = "터미널을 닫을까요?";
@@ -690,6 +691,7 @@
 "Merge these stack layers into %@.\n%@" = "다음 스택 계층을 %@에 병합합니다.\n%@";
 "Merged" = "병합됨";
 "Message" = "메시지";
+"Message %@…" = "%@에 메시지 보내기…";
 "Message from %@" = "%@의 메시지";
 "Message kept as a draft." = "메시지를 초안으로 보관했습니다.";
 "Message search failed. Tap to retry." = "메시지를 검색하지 못했습니다. 탭하여 다시 시도하세요.";
@@ -1014,6 +1016,7 @@
 "Return on a hardware keyboard" = "하드웨어 키보드의 Return 키";
 "Return to %@" = "%@ 화면으로 돌아가기";
 "Return to draft" = "초안으로 돌아가기";
+"Return to first chat" = "첫 번째 채팅으로 돌아가기";
 "Return to project folder" = "프로젝트 폴더로 돌아가기";
 "Review" = "검토 필요";
 "Review approval" = "승인 요청 검토";
@@ -1401,6 +1404,7 @@
 "Top level" = "최상위";
 "Totals" = "합계";
 "Touch and hold for other delivery options." = "길게 눌러 다른 전송 옵션을 확인하세요.";
+"Touch and hold for workspace tools." = "길게 눌러 작업 영역 도구를 확인하세요.";
 "Touch and hold Send to choose how to deliver one message." = "보내기를 길게 누르면 해당 메시지의 전송 방식을 선택할 수 있습니다.";
 "Touch and hold the page to mark a point." = "페이지를 길게 눌러 지점을 표시하세요.";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "길게 눌러 지점을 표시하세요. 브라우저 탭에서 스크린샷을 첨부할 수 있습니다.";
@@ -1421,6 +1425,7 @@
 "Unarchive" = "보관 해제";
 "Uncached input" = "캐시되지 않은 입력";
 "Uncommitted" = "커밋되지 않음";
+"Uncommitted changes" = "커밋하지 않은 변경 사항";
 "Undo archive" = "보관 실행 취소";
 "Undo mark read" = "읽음 표시 취소";
 "Undo mark unread" = "읽지 않음 표시 취소";

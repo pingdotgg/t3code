@@ -4,6 +4,26 @@ import XCTest
 
 final class MachinesTests: XCTestCase {
     @MainActor
+    func testReusedBesideButtonAndVoiceOverActionFollowTheCurrentRow() throws {
+        let cell = SidebarCell(style: .default, reuseIdentifier: "thread")
+        var opened: [String] = []
+        cell.setOpenBeside { opened.append("Studio"); return true }
+        let button = try XCTUnwrap(cell.accessoryView as? UIButton)
+        let action = try XCTUnwrap(cell.accessibilityCustomActions?.first)
+        cell.setOpenBeside { opened.append("Laptop"); return true }
+        button.sendActions(for: .touchUpInside)
+        XCTAssertTrue(action.actionHandler?(action) == true)
+        XCTAssertEqual(opened, ["Laptop", "Laptop"])
+
+        cell.setOpenBeside(nil)
+        XCTAssertNil(cell.accessoryView)
+        XCTAssertNil(cell.accessibilityCustomActions)
+        XCTAssertFalse(action.actionHandler?(action) == true)
+        button.sendActions(for: .touchUpInside)
+        XCTAssertEqual(opened, ["Laptop", "Laptop"])
+    }
+
+    @MainActor
     func testSearchFitsTheHeaderWhenTheColumnGetsItsWidthAfterLoading() throws {
         let list = MachinesViewController()
         let header = try XCTUnwrap(list.tableView.tableHeaderView)

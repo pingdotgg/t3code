@@ -243,6 +243,7 @@
 "Cloning" = "Клонирование";
 "Cloning…" = "Клонирование…";
 "Close" = "Закрыть";
+"Close second chat" = "Закрыть второй чат";
 "Close tab on host" = "Закрыть вкладку на хосте";
 "Close Terminal" = "Закрыть терминал";
 "Close terminal?" = "Закрыть терминал?";
@@ -690,6 +691,7 @@
 "Merge these stack layers into %@.\n%@" = "Влить эти уровни стека в %@.\n%@";
 "Merged" = "Слитые";
 "Message" = "Сообщение";
+"Message %@…" = "Сообщение для %@…";
 "Message from %@" = "Сообщение от %@";
 "Message kept as a draft." = "Сообщение сохранено как черновик.";
 "Message search failed. Tap to retry." = "Не удалось найти сообщения. Нажмите, чтобы повторить.";
@@ -1014,6 +1016,7 @@
 "Return on a hardware keyboard" = "Клавиша Return на физической клавиатуре";
 "Return to %@" = "Вернуться к %@";
 "Return to draft" = "Вернуться к черновику";
+"Return to first chat" = "Вернуться к первому чату";
 "Return to project folder" = "Вернуться в папку проекта";
 "Review" = "Нужно ревью";
 "Review approval" = "Проверить запрос";
@@ -1401,6 +1404,7 @@
 "Top level" = "Верхний уровень";
 "Totals" = "Итоги";
 "Touch and hold for other delivery options." = "Нажмите и удерживайте, чтобы выбрать способ отправки.";
+"Touch and hold for workspace tools." = "Нажмите и удерживайте, чтобы открыть инструменты рабочей области.";
 "Touch and hold Send to choose how to deliver one message." = "Нажмите и удерживайте «Отправить», чтобы выбрать способ отправки одного сообщения.";
 "Touch and hold the page to mark a point." = "Нажмите и удерживайте страницу, чтобы отметить точку.";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "Нажмите и удерживайте, чтобы отметить точку. Приложите снимок в разделе «Вкладки браузера».";
@@ -1421,6 +1425,7 @@
 "Unarchive" = "Разархивировать";
 "Uncached input" = "Ввод без кеша";
 "Uncommitted" = "Без коммита";
+"Uncommitted changes" = "Изменения без коммита";
 "Undo archive" = "Отменить архивацию";
 "Undo mark read" = "Отменить отметку о прочтении";
 "Undo mark unread" = "Отменить отметку о непрочитанном";

@@ -32,6 +32,7 @@ private extension SidebarList.State {
 
 final class SidebarCell: UITableViewCell {
     private let timestamp = UILabel()
+    private var openBeside: (() -> Bool)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -46,6 +47,30 @@ final class SidebarCell: UITableViewCell {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    func setOpenBeside(_ action: (() -> Bool)?) {
+        openBeside = action
+        guard action != nil else {
+            accessoryView = nil
+            accessibilityCustomActions = nil
+            return
+        }
+        guard !(accessoryView is UIButton) else { return }
+        let title = String(localized: "Open beside")
+        let image = UIImage(systemName: "rectangle.split.2x1")
+        let button = UIButton(type: .system)
+        button.frame.size = CGSize(width: 44, height: 44)
+        button.setImage(image, for: .normal)
+        button.tintColor = .secondaryLabel
+        button.accessibilityLabel = title
+        button.accessibilityIdentifier = "machines.openBeside"
+        button.addAction(UIAction { [weak self] _ in _ = self?.openBeside?() }, for: .touchUpInside)
+        accessoryView = button
+        // The row is one VoiceOver element so the thread and machine are read together.
+        accessibilityCustomActions = [UIAccessibilityCustomAction(name: title, image: image) { [weak self] _ in
+            self?.openBeside?() == true
+        }]
+    }
 
     func show(_ label: SidebarList.Label, inlineTime: Bool = false) {
         let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
@@ -73,7 +98,7 @@ final class SidebarCell: UITableViewCell {
         if inlineTime || largeText {
             let detail = [date, content.secondaryText].compactMap { $0 }.joined(separator: " · ")
             content.secondaryText = detail.isEmpty ? nil : detail
-            accessoryView = nil
+            if !inlineTime { accessoryView = nil }
         } else {
             timestamp.text = date
             timestamp.sizeToFit()

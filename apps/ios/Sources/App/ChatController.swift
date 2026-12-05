@@ -36,6 +36,7 @@ final class ChatController: UIViewController {
     private let empty = UILabel()
     private lazy var heading = UIButton(type: .system)
     weak var git: GitViewController?
+    var threadTools: ThreadTools?
     weak var settings: ThreadSettingsViewController?
     private var pendingSearch: (query: String, messageID: String?)?
     var selectedWorkspace: JSON? {
@@ -65,6 +66,17 @@ final class ChatController: UIViewController {
     private var controlsWidth: NSLayoutConstraint!
     private var preferredWidth: NSLayoutConstraint!
     var sideClose: UIBarButtonItem? { didSet { viewIfLoaded?.setNeedsLayout() } }
+    private lazy var actionButton = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+        UIDeferredMenuElement.uncached { [weak self] done in
+            guard let self else { done([]); return }
+            var items = actions()
+            if workspace?.isPaired == true, let menu = toolsMenu() { items.insert(menu, at: 0) }
+            done(items)
+        }
+    ]))
+    private lazy var toolsButton = UIBarButtonItem(image: UIImage(systemName: "sidebar.right"), menu: UIMenu(children: [
+        UIDeferredMenuElement.uncached { [weak self] done in done(self?.tools() ?? []) }
+    ]))
     private lazy var composeButton = UIBarButtonItem(systemItem: .compose, primaryAction: UIAction { [weak self] _ in
         if let self { workspace?.startFreshDraft(project) }
     })
@@ -101,19 +113,13 @@ final class ChatController: UIViewController {
             registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateHeading() }
             navigationItem.titleView = heading
         }
-        let actions = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
-            UIDeferredMenuElement.uncached { [weak self] done in done(self?.actions() ?? []) }
-        ]))
-        actions.title = String(localized: "Thread actions")
-        actions.accessibilityLabel = actions.title
-        actions.accessibilityIdentifier = "thread.actions"
-        let tools = UIBarButtonItem(image: UIImage(systemName: "sidebar.right"), menu: UIMenu(children: [
-            UIDeferredMenuElement.uncached { [weak self] done in done(self?.tools() ?? []) }
-        ]))
-        tools.title = String(localized: "Workspace tools")
-        tools.accessibilityLabel = tools.title
-        tools.accessibilityIdentifier = "thread.tools"
-        navigationItem.rightBarButtonItems = [actions, tools]
+        actionButton.title = String(localized: "Thread actions")
+        actionButton.accessibilityLabel = actionButton.title
+        actionButton.accessibilityIdentifier = "thread.actions"
+        toolsButton.title = String(localized: "Workspace tools")
+        toolsButton.accessibilityLabel = toolsButton.title
+        toolsButton.accessibilityIdentifier = "thread.tools"
+        updateBarButtons()
 
         addChild(timeline)
         addChild(composer)
@@ -191,24 +197,41 @@ final class ChatController: UIViewController {
         // Both chats need to stay editable when either composer has focus.
         var owner: UIResponder? = input
         while let current = owner, !(current is ChatController) { owner = current.next }
+        if owner === self { workspace?.used(self) }
         otherPaneInput = owner == nil ? input : nil
         updateKeyboardAnchor()
     }
 
     private func updateKeyboardAnchor() {
-        // A search in the adjacent pane shares the window's keyboard guide.
-        let follow = finding || splitViewController?.isCollapsed != false || otherPaneInput?.window == nil
+        // Sidebar search can leave the chat in place. A paired terminal needs both panes above the keyboard.
+        let follow = finding || workspace?.isPaired == true || splitViewController?.isCollapsed != false || otherPaneInput?.window == nil
         if keyboardBottom.isActive != follow { keyboardBottom.isActive = follow }
     }
 
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         updateKeyboardAnchor()
+        updateBarButtons()
+    }
+
+    private func toolsMenu() -> UIMenu? {
+        guard !showingCache else { return nil }
+        let items = tools()
+        guard !items.isEmpty else { return nil }
+        return UIMenu(title: String(localized: "Workspace tools"), image: UIImage(systemName: "sidebar.right"), children: items)
+    }
+
+    private func updateBarButtons() {
+        let paired = workspace?.isPaired == true
+        if navigationItem.rightBarButtonItems?.count != (paired ? 1 : 2) {
+            navigationItem.rightBarButtonItems = paired ? [actionButton] : [actionButton, toolsButton]
+        }
         let showCompose = canWrite && thread != nil && splitViewController?.isCollapsed == false
             && (view.bounds.width >= 500 || workspace?.hasHinge == true)
         let mainRoot = workspace?.isMainRoot(self) == true
         let closeVisit = mainRoot ? workspace?.detailReturnButton : nil
-        let leading = workspace?.sideChat === self ? sideClose : closeVisit ?? workspace?.foldedChatButton ?? (showCompose ? composeButton : nil)
+        let leading = workspace?.switchButton(for: self)
+            ?? (workspace?.sideChat === self ? sideClose : closeVisit ?? (showCompose ? composeButton : nil))
         if navigationItem.leftBarButtonItem !== leading {
             navigationItem.leftItemsSupplementBackButton = closeVisit == nil
             navigationItem.leftBarButtonItem = leading
@@ -224,6 +247,7 @@ final class ChatController: UIViewController {
         var safe = view.safeAreaInsets
         safe.bottom = max(safe.bottom, view.edgeInsets(for: .bar(onEdge: UIRectEdge.bottom, extent: 48)).bottom)
         let keyboard = view.keyboardLayoutGuide.layoutFrame
+        composer.shortViewport = keyboard.height > safe.bottom && keyboard.minY < 520
         let divisions = view.reservedRegions(kind: .division).map { $0.frame }
         let occlusions = view.reservedRegions(kind: .occlusion).map { $0.frame }
         let height: CGFloat = finding ? 0 : controls.bounds.height
@@ -296,6 +320,12 @@ final class ChatController: UIViewController {
     }
 
     private func wireActions() {
+        composer.onChanges = { [weak self] in
+            guard let self, canReviewChanges else { return }
+            changes(workingTree: true)
+        }
+        composer.toolMenu = { [weak self] in self?.tools() ?? [] }
+        timeline.scrollView.panGestureRecognizer.addTarget(self, action: #selector(reading(_:)))
         timeline.onReadingStopped = { [weak self] in
             guard let self else { return }
             workspace?.saveReadingPosition(of: self)
@@ -557,8 +587,10 @@ final class ChatController: UIViewController {
         let title = thread?.title ?? String(localized: "New thread")
         let branch = thread?.branch.map { " · " + $0 } ?? ""
         let machines = workspace?.sessions?.machines.map(\.environment) ?? []
-        let host = machines.count > 1 ? MachineInbox.name(environment, among: machines) + " · " : ""
-        let subtitle = host + project.title + branch + (thread?.isRunning == true ? " · " + String(localized: "Working") : "")
+        let host = machines.count > 1 ? MachineInbox.name(environment, among: machines) : nil
+        composer.destination = host
+        let status = thread?.isRunning == true ? String(localized: "Working") : nil
+        let subtitle = [host, status, project.title].compactMap { $0 }.joined(separator: " · ") + branch
         if detail == nil {
             empty.text = String(localized: "Loading thread…")
             empty.isHidden = thread == nil
@@ -581,11 +613,9 @@ final class ChatController: UIViewController {
                     ]
                     // On Duo the system can move the main chat's buttons off
                     // the bar when a second stack takes the trailing column.
+                    if let close = workspace?.closePairAction() { items.append(close) }
                     if thread == nil || workspace?.canShowBesideChat == true || workspace?.parent is MachinePane {
-                        let tools = tools()
-                        if !tools.isEmpty {
-                            items.append(UIMenu(title: String(localized: "Workspace tools"), image: UIImage(systemName: "sidebar.right"), children: tools))
-                        }
+                        if let menu = toolsMenu() { items.append(menu) }
                         items.append(UIMenu(title: String(localized: "Thread actions"), image: UIImage(systemName: "ellipsis"), children: actions()))
                     }
                     return UIMenu(children: items)
@@ -614,6 +644,15 @@ final class ChatController: UIViewController {
 
     var showingCache: Bool { detail?.isCached == true || workspace?.showingCache == true }
 
+    @objc private func reading(_ gesture: UIPanGestureRecognizer) {
+        if gesture.state == .began { workspace?.used(self) }
+    }
+
+    private var canReviewChanges: Bool {
+        threadID != nil && environment.permissions.contains("filesystem:read")
+            && workspace?.availableActions(for: self).contains(.changes) == true
+    }
+
     func updateProject(_ value: Project) {
         guard project != value else { return }
         project = value
@@ -630,7 +669,7 @@ final class ChatController: UIViewController {
 
     private func updateBanner() {
         goal.update()
-        navigationItem.rightBarButtonItems?.last?.isEnabled = !showingCache
+        toolsButton.isEnabled = !showingCache
         let message = streamError ?? connectionMessage ?? (showingCache ? String(localized: "Showing saved messages") : nil)
         banner.isHidden = message == nil
         guard let message else { return }
@@ -646,6 +685,7 @@ final class ChatController: UIViewController {
 
     func refreshComposer() {
         guard isViewLoaded else { return }
+        composer.canReviewChanges = canReviewChanges
         agents.update(detail: detail, canOperate: canOperate, catalog: workspace?.catalog)
         prompts.canOperate = canOperate
         composer.view.isHidden = !canCompose

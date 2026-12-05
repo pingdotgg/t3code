@@ -11,6 +11,11 @@ final class WorkspaceSessions {
     private(set) weak var active: WorkspaceController?
     private var inbox: MachinesViewController?
     private var singleMachine: Bool
+    private var pair: WorkspacePair? {
+        didSet { if pair != oldValue { WorkspacePair.save(pair, in: defaults) } }
+    }
+    private var awaitingPair: Bool
+    private(set) var restoringPair: Task<Void, Never>?
     var configure: ((WorkspaceController) -> Void)?
     var onActivate: ((WorkspaceController, @escaping () -> Void) -> Void)?
     var onStatus: (() -> Void)?
@@ -19,6 +24,8 @@ final class WorkspaceSessions {
         self.defaults = defaults
         disabled = Set(defaults.stringArray(forKey: "disabledEnvironments") ?? [])
         singleMachine = defaults.bool(forKey: "showOneMachine")
+        pair = WorkspacePair.load(from: defaults)
+        awaitingPair = pair != nil
     }
 
     private func makeInbox() -> MachinesViewController {
@@ -81,6 +88,10 @@ final class WorkspaceSessions {
             configure?(controller)
             return controller
         }
+        if let pair, machine(pair.mainMachine) == nil || machine(pair.sideMachine) == nil {
+            awaitingPair = false
+            self.pair = nil
+        }
         for machine in machines {
             machine.start()
             for chat in machine.openChats where chat.isViewLoaded { chat.updateHeading() }
@@ -90,6 +101,7 @@ final class WorkspaceSessions {
     }
 
     func stop() {
+        restoringPair?.cancel()
         active?.setInbox(nil)
         inbox = nil
         active = nil
@@ -102,6 +114,7 @@ final class WorkspaceSessions {
         active = controller
         defaults.set(controller?.environment.id, forKey: "activeEnvironment")
         updateInbox()
+        if let controller, controller.environment.id != pair?.mainMachine { pairChanged() }
     }
 
     private func updateInbox() {
@@ -124,7 +137,72 @@ final class WorkspaceSessions {
     func changed(_ machine: WorkspaceController, status: Bool = false) {
         active?.inbox?.machineChanged(machine)
         updatePicker()
+        if awaitingPair, active?.chat == nil || active?.chat?.threadID == pair?.mainThread {
+            restorePairIfNeeded()
+        } else if machine === active || machine === active?.besideMachine {
+            pairChanged()
+        }
         if status { onStatus?() }
+    }
+
+    func pairChanged() {
+        guard let active, machine(active.environment.id) === active else { return }
+        awaitingPair = false
+        guard let main = active.chat?.threadID,
+              let side = active.sideChat ?? active.besideMachine?.chat, let thread = side.threadID else {
+            pair = nil
+            return
+        }
+        pair = WorkspacePair(mainMachine: active.environment.id, mainThread: main,
+                             sideMachine: side.environment.id, sideThread: thread)
+    }
+
+    func cancelPairRestore() {
+        guard awaitingPair else { return }
+        awaitingPair = false
+        restoringPair?.cancel()
+        pair = nil
+    }
+
+    // The main selection, the second shell and the initial layout can arrive in any order.
+    // Recheck after the layout pass and after any lookup so explicit navigation wins.
+    func restorePairIfNeeded() {
+        guard awaitingPair, restoringPair == nil, let pair, let active, let other = machine(pair.sideMachine),
+              canRestore(pair, in: active, beside: other), other.receivedShell,
+              other.sidebar.hasTagSettings || other.sidebar.tagSettingsUnavailable,
+              !other.snapshot.isCached || other.snapshot.cachedThreadIDs.contains(pair.sideThread) else { return }
+        restoringPair = Task { [weak self] in
+            guard let self else { return }
+            defer { restoringPair = nil }
+            guard canRestore(pair, in: active, beside: other) else { return }
+            let row: ThreadSummary
+            if let local = other.snapshot.threads.first(where: { $0.id == pair.sideThread }) {
+                row = local
+            } else {
+                // Older settled threads and idle children can be absent from a live shell.
+                guard other.connected, !other.snapshot.isCached else { return }
+                do { row = try await other.data.lookupThread(pair.sideThread) }
+                catch WorkspaceReadError.deletedThread { cancelPairRestore(); return }
+                catch { return }
+            }
+            guard canRestore(pair, in: active, beside: other) else { return }
+            guard row.archivedAt == nil, other.project(row.projectId) != nil,
+                  !other.sidebar.visibleThreads([row]).isEmpty else {
+                if !other.snapshot.isCached { cancelPairRestore() }
+                return
+            }
+            awaitingPair = false
+            active.restorePair(row, on: other)
+        }
+    }
+
+    private func canRestore(_ pair: WorkspacePair, in root: WorkspaceController, beside other: WorkspaceController) -> Bool {
+        awaitingPair && self.pair == pair && active === root && machine(pair.mainMachine) === root &&
+            machine(pair.sideMachine) === other && root.chat?.threadID == pair.mainThread &&
+            (root !== other || pair.mainThread != pair.sideThread) && root.viewIfLoaded?.window != nil &&
+            root.presentedViewController == nil && !root.hasInspector &&
+            (root === other || (other.parent == nil && other.parentMachine == nil)) &&
+            other.environment.permissions.contains("orchestration:read")
     }
 
     func select(_ id: String, combined: Bool? = nil, then: @escaping (WorkspaceController) -> Void = { _ in }) {

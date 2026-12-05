@@ -21,9 +21,13 @@ The app keeps enabled machines connected together. You can mix direct connection
 
 With two or more machines enabled, **All machines** combines their threads and search results. Compose groups projects and drafts by machine. Tap the list title to see one machine. Choose **All machines** to return. You can pin, snooze, settle or archive threads from the combined list. Changing the list leaves other connections open.
 
-On an unfolded Duo or a wide iPad, open a chat. Hold another thread and choose **Open beside**, even if it lives on another machine. You can also choose **Open beside** from the workspace tools menu or press Shift-Command-O to search. Each title shows its machine. Tap a title for that chat’s tools and actions.
+On an unfolded Duo or a wide iPad, open a chat. In **All machines**, tap the split icon beside another thread. You can also hold a thread and choose **Open beside**, or press Shift-Command-O to search. The two chats can use different machines. Check the machine name under each title before you send.
 
-Bend the Duo and the two chats line up with the fold. If you close it while typing in the main chat, keep typing on the outside display. Tap **Show second chat** to see the other conversation. Otherwise the second chat moves to a sheet. Unfold to see both again. Choose **Open in main column** from the second chat’s actions to work there on its own.
+Bend the Duo like a book to put a chat on each side of the hinge. Turn it upright to type below the fold. The composer uses one row when space is tight. On the outside display, use the two arrows to switch chats. You can also swipe the second chat down to return to the first.
+
+Unfold in landscape to see both chats again. The app remembers the pair across launches when both threads are available. To end the pairing, tap a chat title and choose **Close second chat**. To keep the second conversation on its own, choose **Open in main column** from its actions.
+
+Tap **+/−** beside the message field to review uncommitted changes. A single changed file opens directly. Reopening a working copy checks for edits. Hold **+/−** for all workspace tools. With two chats side by side, a tool opens opposite its chat. Tap the chat bubbles to return to both conversations.
 
 ## Try the app
 
@@ -40,8 +44,8 @@ Bend the Duo and the two chats line up with the fold. If you close it while typi
 - Use the command button or Command-K to search threads, messages, projects and actions. Start with `>` to show only commands. A message result opens Find at the match.
 - Tap the title above the thread list for **Open T3 Code link** and **Customize toolbar**. Review a linked prompt before adding it to a draft.
 - In a single machine’s thread list, use the filter button to arrange threads, change grouping or select several threads. Undo appears at the bottom after a change.
-- Open the right sidebar button in a conversation for files, Git changes, the terminal, the browser, agents and devices already open in the thread. Switch tools along the bottom to keep your place in each one. Tap the active tool again to return to its first screen.
-- Use the ellipsis for thread settings, sharing and related threads. On a narrow screen, Back returns to the parent. On a wide screen, open a linked thread or side chat beside the parent. Each chat keeps its draft and reading position. Tools move into a sheet when the window gets narrow. Widen it to put them back beside the conversation.
+- Open **Workspace tools** from the chat title or the sidebar button for files, Git changes, the terminal, the browser, agents and devices already open in the thread. Switch tools along the bottom to keep your place in each one. Tap the active tool again to return to its first screen.
+- Use the ellipsis for thread settings, sharing and related threads. On a narrow screen, Back returns to the parent. On a wide screen, open a linked thread or side chat beside the parent. Each chat keeps its draft and reading position. With one chat open, tools move into a sheet when the window gets narrow.
 - Follow a link to another saved machine from a chat. Close the sheet or press Command-W to return.
 - Open **Usage** to compare cost or tokens by provider. Drag across the chart to inspect a day or hour. Tap the selected bar or the close button beside the total to see the full range.
 - Tap an attached image to zoom or swipe through the other images in that message. HTML results can run offline in a separate viewer. MCP apps ask before opening external links, calling tools or sending messages.
@@ -69,9 +73,9 @@ xcodebuild -project T3Code.xcodeproj -scheme T3Code \
   -parallel-testing-enabled NO -only-testing:T3CodeTests/ScrollPerformanceTests test
 ```
 
-The tests exercise scrolling during streaming, loading older pages, a growing Swift code block, tool updates and gap filling in a 20,000-item conversation, and width changes. They record main-thread CPU time, elapsed time and display-link intervals separately. Use Instruments on a phone to measure presented frames.
+The tests exercise scrolling during streaming, loading older pages, two simultaneous Swift replies, tool updates and gap filling in a 20,000-item conversation, and width changes. They record main-thread CPU time, elapsed time and display-link intervals separately. Use Instruments on a phone to measure presented frames.
 
-On the iPhone Duo simulator, open a conversation on the outer display and type a draft. Unfold, open a side chat, then bend the hinge partway. Check that both composers clear the fold. Close and reopen the phone. Both drafts should survive, and the title menu should still open. Resizing a test window alone misses the navigation bar transition between displays.
+On the iPhone Duo simulator, open a conversation on the outer display and type a draft. Unfold, open a side chat, then bend the hinge partway. Check that both composers clear the fold. Close the phone, switch chats and reopen it. Both drafts should survive. Check a diff from each chat, return to both, then relaunch the app. Resizing a test window alone misses the navigation bar transition between displays.
 
 The integration tests need isolated loopback servers and a simulator with no saved servers. Run each separately with a fresh one-use `T3_IOS_TEST_PAIRING_URL` in the test environment. Keep pairing links out of shared schemes.
 

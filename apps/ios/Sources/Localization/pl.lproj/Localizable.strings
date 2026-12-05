@@ -243,6 +243,7 @@
 "Cloning" = "Klonowanie";
 "Cloning…" = "Klonowanie…";
 "Close" = "Zamknij";
+"Close second chat" = "Zamknij drugi czat";
 "Close tab on host" = "Zamknij kartę na hoście";
 "Close Terminal" = "Zamknij terminal";
 "Close terminal?" = "Zamknąć terminal?";
@@ -690,6 +691,7 @@
 "Merge these stack layers into %@.\n%@" = "Scal te warstwy stosu z gałęzią docelową %@.\n%@";
 "Merged" = "Scalone";
 "Message" = "Wiadomość";
+"Message %@…" = "Wiadomość do %@…";
 "Message from %@" = "Wiadomość od %@";
 "Message kept as a draft." = "Wiadomość zachowano jako wersję roboczą.";
 "Message search failed. Tap to retry." = "Nie udało się wyszukać wiadomości. Stuknij, aby spróbować ponownie.";
@@ -1014,6 +1016,7 @@
 "Return on a hardware keyboard" = "Klawisz Return na klawiaturze fizycznej";
 "Return to %@" = "Wróć do %@";
 "Return to draft" = "Wróć do szkicu";
+"Return to first chat" = "Wróć do pierwszego czatu";
 "Return to project folder" = "Wróć do folderu projektu";
 "Review" = "Przegląd";
 "Review approval" = "Sprawdź prośbę o zatwierdzenie";
@@ -1401,6 +1404,7 @@
 "Top level" = "Najwyższy poziom";
 "Totals" = "Podsumowanie";
 "Touch and hold for other delivery options." = "Dotknij i przytrzymaj, aby wyświetlić inne opcje wysyłania.";
+"Touch and hold for workspace tools." = "Dotknij i przytrzymaj, aby zobaczyć narzędzia obszaru roboczego.";
 "Touch and hold Send to choose how to deliver one message." = "Dotknij przycisku Wyślij i przytrzymaj go, aby wybrać sposób wysłania jednej wiadomości.";
 "Touch and hold the page to mark a point." = "Przytrzymaj palec na stronie, aby zaznaczyć punkt.";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "Przytrzymaj, aby zaznaczyć punkt. Dodaj zrzut w sekcji „Karty przeglądarki”.";
@@ -1421,6 +1425,7 @@
 "Unarchive" = "Przywróć z archiwum";
 "Uncached input" = "Wejście spoza pamięci podręcznej";
 "Uncommitted" = "Niezacommitowane";
+"Uncommitted changes" = "Niezacommitowane zmiany";
 "Undo archive" = "Cofnij archiwizację";
 "Undo mark read" = "Cofnij oznaczenie jako przeczytane";
 "Undo mark unread" = "Cofnij oznaczenie jako nieprzeczytane";

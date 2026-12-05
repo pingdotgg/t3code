@@ -84,6 +84,15 @@ final class GitPatchTests: XCTestCase {
             ])
     }
 
+    func testRefreshFindsTheSameSideOfAReplacementAfterAnEarlierInsertion() throws {
+        let old = try XCTUnwrap(GitPatch.parse("@@ -12 +12 @@\n-before\n+after").first)
+        let next = try XCTUnwrap(GitPatch.parse("@@ -12 +12,2 @@\n-before\n+inserted\n+after").first)
+        XCTAssertEqual(next.row(matching: old.lines[2], near: 2), 3)
+        XCTAssertEqual(next.row(matching: old.lines[1], near: 1), 1)
+        let edited = try XCTUnwrap(GitPatch.parse("@@ -12 +12 @@\n-before\n+revised").first)
+        XCTAssertEqual(edited.row(matching: old.lines[2], near: 2), 2)
+    }
+
     func testSparseTrackedRepositoryUsesItsRunTurnAndFullCounts() {
         let turns = GitTurn.summaries([
             ["runId": "a", "appRunOrdinal": 8, "status": "missing", "files": []],

@@ -4,9 +4,176 @@ import XCTest
 
 @MainActor
 final class WorkspaceSessionsTests: XCTestCase {
+    // UIKit can finish appearance callbacks after layout, even with animations disabled.
+    private func display(_ window: UIWindow) async {
+        window.layoutIfNeeded()
+        await withCheckedContinuation { done in
+            DispatchQueue.main.async { done.resume() }
+        }
+        window.layoutIfNeeded()
+    }
+
     private func host(_ name: String) -> SavedEnvironment {
         SavedEnvironment(id: UUID().uuidString, name: name, baseURL: URL(string: "https://example.invalid")!,
                          isCloud: false, permissions: ["orchestration:read", "orchestration:operate"])
+    }
+
+    func testPairRestoresOnTheOuterDisplayAndUnfoldsWithTheSameDraft() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let shortcuts = UIApplication.shared.shortcutItems
+        let window = UIWindow(windowScene: scene)
+        let container = UIViewController()
+        window.rootViewController = container
+        let animations = UIView.areAnimationsEnabled
+        UIView.setAnimationsEnabled(false)
+        window.makeKeyAndVisible()
+        let key = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
+        let a = host("Studio"), b = host("Laptop")
+        let project = Project(id: "project", title: "Orbit")
+        let thread = ThreadSummary(id: "same", projectId: project.id, title: "Changes")
+        let pair = WorkspacePair(mainMachine: a.id, mainThread: thread.id, sideMachine: b.id, sideThread: thread.id)
+        for id in [a.id, b.id] {
+            let owner = WorkspaceCache.Owner(id)
+            await WorkspaceCache.shared.save(.shell(ShellSnapshot(projects: [project], threads: [thread])), owner: owner)
+            await WorkspaceCache.shared.save(.thread(ThreadDetail(thread: thread)), owner: owner)
+            SidebarTags(environmentID: id, hidden: []).save()
+            addTeardownBlock { try await WorkspaceCache.shared.purge(id) }
+        }
+        defer {
+            window.isHidden = true
+            previous?.makeKey()
+            UIApplication.shared.shortcutItems = shortcuts
+            UIView.setAnimationsEnabled(animations)
+            defaults.removePersistentDomain(forName: key)
+            for id in [a.id, b.id] {
+                SidebarTags.remove(for: id)
+                ComposerViewController.removeDrafts(environmentID: id)
+                UserDefaults.standard.removeObject(forKey: "openThread/" + id)
+            }
+        }
+
+        func mount(_ sessions: WorkspaceSessions, compact: Bool) async throws -> WorkspaceController {
+            let loaded = expectation(description: "Both machines received their saved conversations")
+            sessions.onStatus = { [weak sessions] in
+                guard let sessions, sessions.machines.allSatisfy(\.receivedShell) else { return }
+                sessions.onStatus = nil
+                loaded.fulfill()
+            }
+            sessions.restore([a, b])
+            let root = try XCTUnwrap(sessions.machine(a.id))
+            sessions.display(root)
+            container.addChild(root)
+            root.traitOverrides.horizontalSizeClass = compact ? .compact : .regular
+            root.view.frame = CGRect(x: 0, y: 0, width: compact ? 390 : 960, height: 690)
+            container.view.addSubview(root.view)
+            root.didMove(toParent: container)
+            await display(window)
+            await fulfillment(of: [loaded], timeout: 3)
+            await sessions.restoringPair?.value
+            await display(window)
+            return root
+        }
+
+        let first = WorkspaceSessions(defaults: defaults)
+        let root = try await mount(first, compact: false)
+        root.showChat(ChatController(workspace: root, project: project, thread: thread), linked: false)
+        let other = try XCTUnwrap(first.machine(b.id))
+        other.showChat(ChatController(workspace: other, project: project, thread: thread), linked: false)
+        other.chat?.insert("Keep the Laptop draft")
+        root.visit(b, route: .thread(ThreadDestination(id: thread.id))) { _ in other }
+        await display(window)
+        XCTAssertEqual(WorkspacePair.load(from: defaults), pair)
+        root.willMove(toParent: nil)
+        root.view.removeFromSuperview()
+        root.removeFromParent()
+        first.stop()
+        XCTAssertEqual(WorkspacePair.load(from: defaults), pair)
+
+        let second = WorkspaceSessions(defaults: defaults)
+        defer {
+            window.isHidden = true
+            second.stop()
+        }
+        let restored = try await mount(second, compact: true)
+        XCTAssertTrue(restored.isCollapsed)
+        let main = try XCTUnwrap(restored.chat)
+        XCTAssertEqual(main.threadID, thread.id)
+        let button = try XCTUnwrap(restored.switchButton(for: main))
+        XCTAssertTrue(main.navigationItem.leftBarButtonItem === button)
+        XCTAssertNil(restored.presentedViewController)
+        XCTAssertTrue(restored.besideMachine === second.machine(b.id))
+        let chat = try XCTUnwrap(restored.besideMachine?.chat)
+        XCTAssertEqual(chat.threadID, thread.id)
+        XCTAssertEqual(ComposerDrafts.read(chat.draftID).text, "Keep the Laptop draft")
+        XCTAssertEqual(WorkspacePair.load(from: defaults), pair)
+
+        let observer = AppearanceObserver()
+        observer.attach(to: chat)
+        let sheet = expectation(description: "Show the restored second chat")
+        observer.onAppear = { sheet.fulfill() }
+        restored.showFoldedChat()
+        await fulfillment(of: [sheet], timeout: 3)
+        observer.onAppear = nil
+        XCTAssertNotNil(chat.viewIfLoaded?.window)
+
+        // Unfold before UIKit finishes dismissing the sheet. The same stack
+        // must leave its presenter before it joins the split view.
+        let column = expectation(description: "Show the same chat after unfolding")
+        observer.onAppear = { [weak restored] in
+            if restored?.isShowing(.inspector) == true { column.fulfill() }
+        }
+        UIView.setAnimationsEnabled(true)
+        restored.returnFromSecondChat()
+        restored.view.frame.size.width = 960
+        restored.traitOverrides.horizontalSizeClass = .regular
+        restored.view.setNeedsLayout()
+        restored.view.layoutIfNeeded()
+        await fulfillment(of: [column], timeout: 3)
+        UIView.setAnimationsEnabled(false)
+        observer.onAppear = nil
+        XCTAssertNil(restored.presentedViewController)
+        XCTAssertTrue(restored.isShowing(.inspector))
+        XCTAssertTrue(restored.chat === main)
+        XCTAssertTrue(restored.besideMachine?.chat === chat)
+        XCTAssertNil(restored.switchButton(for: main))
+        restored.closeInspector()
+        await display(window)
+        XCTAssertNil(WorkspacePair.load(from: defaults))
+
+        let local = ThreadSummary(id: "another", projectId: project.id, title: "Local")
+        restored.showChat(ChatController(workspace: restored, project: project, thread: local), linked: true)
+        await display(window)
+        XCTAssertEqual(WorkspacePair.load(from: defaults),
+                       WorkspacePair(mainMachine: a.id, mainThread: thread.id, sideMachine: a.id, sideThread: local.id))
+        restored.closeInspector()
+        XCTAssertNil(WorkspacePair.load(from: defaults))
+    }
+
+    func testExplicitNavigationAndDisablingEitherMachineCancelPendingPair() throws {
+        let key = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
+        defer { defaults.removePersistentDomain(forName: key) }
+        let a = host("Studio"), b = host("Laptop")
+        let pair = WorkspacePair(mainMachine: a.id, mainThread: "one", sideMachine: b.id, sideThread: "two")
+        for id in [a.id, b.id] {
+            WorkspacePair.save(pair, in: defaults)
+            let sessions = WorkspaceSessions(defaults: defaults)
+            sessions.restore([a, b])
+            sessions.setEnabled(id, false)
+            XCTAssertNil(WorkspacePair.load(from: defaults))
+            XCTAssertNil(sessions.machine(id))
+            sessions.setEnabled(id, true)
+            sessions.stop()
+        }
+        WorkspacePair.save(pair, in: defaults)
+        let sessions = WorkspaceSessions(defaults: defaults)
+        sessions.restore([a, b])
+        sessions.machine(a.id)?.skipRestoration()
+        XCTAssertNil(WorkspacePair.load(from: defaults))
+        sessions.stop()
     }
 
     func testOnlyDisablingOrRemovingAMachineClosesItsSession() async throws {
@@ -74,8 +241,8 @@ final class WorkspaceSessionsTests: XCTestCase {
         let sessions = WorkspaceSessions(defaults: defaults)
         let a = host("Studio"), b = host("Laptop")
         defer {
-            sessions.stop()
             window.isHidden = true
+            sessions.stop()
             previous?.makeKey()
             UIView.setAnimationsEnabled(animated)
             defaults.removePersistentDomain(forName: key)
@@ -84,28 +251,27 @@ final class WorkspaceSessionsTests: XCTestCase {
         sessions.restore([a, b])
         sessions.onActivate = { [weak sessions] target, done in
             sessions?.display(target)
-            window.rootViewController = target
+            if window.rootViewController !== target { window.rootViewController = target }
             done()
         }
         sessions.select(a.id)
         window.makeKeyAndVisible()
+        await display(window)
         let first = try XCTUnwrap(sessions.active)
         let inbox = try XCTUnwrap(first.inbox)
         let project = Project(id: "same", title: "Orbit")
         first.newThread(project, text: "Draft on Studio")
         let draft = try XCTUnwrap(first.chat)
-        window.layoutIfNeeded()
-        await Task.yield()
+        await display(window)
         sessions.select(b.id)
+        await display(window)
         let second = try XCTUnwrap(sessions.active)
         XCTAssertTrue(second.inbox === inbox)
         XCTAssertNil(first.inbox)
         second.newThread(project, text: "Draft on Laptop")
-        window.layoutIfNeeded()
-        await Task.yield()
+        await display(window)
         sessions.select(a.id)
-        window.layoutIfNeeded()
-        await Task.yield()
+        await display(window)
         XCTAssertTrue(first.inbox === inbox)
         XCTAssertTrue(first.chat === draft)
         XCTAssertEqual(ComposerDrafts.read(a.id + "/new/same").text, "Draft on Studio")
@@ -120,9 +286,11 @@ final class WorkspaceSessionsTests: XCTestCase {
         evidence.lifetime = .keepAlways
         add(evidence)
         sessions.select(a.id, combined: false)
+        await display(window)
         XCTAssertNil(first.inbox)
         XCTAssertTrue(first.chat === draft)
         sessions.showAll()
+        await display(window)
         XCTAssertTrue(first.inbox === inbox)
     }
 }

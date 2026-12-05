@@ -243,6 +243,7 @@
 "Cloning" = "Clonando";
 "Cloning…" = "Clonando…";
 "Close" = "Cerrar";
+"Close second chat" = "Cerrar el segundo chat";
 "Close tab on host" = "Cerrar pestaña en el host";
 "Close Terminal" = "Cerrar terminal";
 "Close terminal?" = "¿Cerrar el terminal?";
@@ -690,6 +691,7 @@
 "Merge these stack layers into %@.\n%@" = "Fusionar estas capas de la pila en %@.\n%@";
 "Merged" = "Fusionadas";
 "Message" = "Mensaje";
+"Message %@…" = "Mensaje para %@…";
 "Message from %@" = "Mensaje de %@";
 "Message kept as a draft." = "El mensaje se guardó como borrador.";
 "Message search failed. Tap to retry." = "No se pudieron buscar mensajes. Toca para reintentar.";
@@ -1014,6 +1016,7 @@
 "Return on a hardware keyboard" = "Tecla Intro en un teclado físico";
 "Return to %@" = "Volver a %@";
 "Return to draft" = "Volver al borrador";
+"Return to first chat" = "Volver al primer chat";
 "Return to project folder" = "Volver a la carpeta del proyecto";
 "Review" = "Revisión";
 "Review approval" = "Revisar aprobación";
@@ -1401,6 +1404,7 @@
 "Top level" = "Nivel superior";
 "Totals" = "Totales";
 "Touch and hold for other delivery options." = "Mantén pulsado para ver más opciones de envío.";
+"Touch and hold for workspace tools." = "Mantén pulsado para ver las herramientas del espacio de trabajo.";
 "Touch and hold Send to choose how to deliver one message." = "Mantén pulsado Enviar para elegir cómo enviar un solo mensaje.";
 "Touch and hold the page to mark a point." = "Mantén pulsada la página para marcar un punto.";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "Mantén pulsado para marcar un punto. Adjunta una captura desde «Pestañas del navegador».";
@@ -1421,6 +1425,7 @@
 "Unarchive" = "Desarchivar";
 "Uncached input" = "Entrada sin caché";
 "Uncommitted" = "Sin commit";
+"Uncommitted changes" = "Cambios sin commit";
 "Undo archive" = "Deshacer archivado";
 "Undo mark read" = "Deshacer marca de leído";
 "Undo mark unread" = "Deshacer marca de no leído";

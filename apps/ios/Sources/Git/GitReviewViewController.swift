@@ -2,7 +2,7 @@ import UIKit
 
 /// Request paths and counts first. Fetch the patch only for the file the user opens.
 final class GitReviewViewController: UITableViewController, UISearchResultsUpdating {
-    enum Page: Sendable {
+    enum Page: Sendable, Equatable {
         case workingTree, branch, commits
         case commit(String)
     }
@@ -23,17 +23,21 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         }
     }
 
-    private let rpc: RPCClient
+    typealias Call = @Sendable (String, JSON) async throws -> JSON
+    private let call: Call
     private let cwd: String
     private let page: Page
     private let quote: ((String) -> Void)?
     var workspace: WorkspaceFiles?
     private var allRows: [Row] = []
     private var rows: [Row] = []
-    private var task: Task<Void, Never>?
+    private(set) var task: Task<Void, Never>?
+    private var visible = false
+    private var firstOpen = true
+    var isWorkingTree: Bool { page == .workingTree }
 
-    init(rpc: RPCClient, cwd: String, page: Page, title: String, quote: ((String) -> Void)?) {
-        self.rpc = rpc
+    init(call: @escaping Call, cwd: String, page: Page, title: String, quote: ((String) -> Void)?) {
+        self.call = call
         self.cwd = cwd
         self.page = page
         self.quote = quote
@@ -52,18 +56,36 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         tableView.keyboardDismissMode = .interactive
         refreshControl = UIRefreshControl()
         refreshControl?.addTarget(self, action: #selector(refresh), for: .valueChanged)
-        refresh()
+        if !isWorkingTree { refresh() }
     }
 
-    @objc private func refresh() {
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if isWorkingTree { refresh() }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        visible = true
+        openOnlyFile()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        visible = false
+    }
+
+    @objc func refresh() {
         task?.cancel()
         if rows.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
-        task = Task { [weak self, rpc, cwd, page] in
+        task = Task { [weak self, call, cwd, page] in
             do {
-                let entries = try await Self.entries(rpc: rpc, cwd: cwd, page: page)
+                let entries = try await Self.entries(call: call, cwd: cwd, page: page)
                 guard let self, !Task.isCancelled else { return }
+                task = nil
                 refreshControl?.endRefreshing()
                 allRows = entries
+                if entries.count != 1 { firstOpen = false }
                 if entries.count > 1, navigationItem.searchController == nil {
                     let search = UISearchController()
                     search.obscuresBackgroundDuringPresentation = false
@@ -71,8 +93,10 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
                     navigationItem.searchController = search
                 }
                 filter()
+                openOnlyFile()
             } catch {
                 guard let self, !Task.isCancelled else { return }
+                task = nil
                 refreshControl?.endRefreshing()
                 allRows = []
                 rows = []
@@ -88,6 +112,16 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         }
     }
 
+    // Wait for the push to finish even if the metadata arrived immediately.
+    // Replace the picker so Back goes directly to Changes.
+    private func openOnlyFile() {
+        guard isWorkingTree, visible, firstOpen, task == nil, !allRows.isEmpty,
+              let nav = navigationController, nav.topViewController === self else { return }
+        firstOpen = false
+        guard allRows.count == 1, case .file(let file) = allRows[0] else { return }
+        nav.setViewControllers(nav.viewControllers.dropLast() + [diff(for: file)], animated: false)
+    }
+
     func updateSearchResults(for searchController: UISearchController) { filter() }
 
     private func filter() {
@@ -99,12 +133,12 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         contentUnavailableConfiguration = rows.isEmpty ? empty : nil
     }
 
-    private nonisolated static func entries(rpc: RPCClient, cwd: String, page: Page) async throws -> [Row] {
+    private nonisolated static func entries(call: (String, JSON) async throws -> JSON, cwd: String, page: Page) async throws -> [Row] {
         var input: JSON = ["cwd": .string(cwd)]
         let kind: String
         switch page {
         case .commits:
-            let result = try await rpc.call("review.getBranchCommits", input)
+            let result = try await call("review.getBranchCommits", input)
             return (result["commits"].array ?? []).compactMap {
                 guard let sha = $0["sha"].string else { return nil }
                 return .commit(sha, $0["subject"].string ?? sha)
@@ -117,7 +151,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         }
         if kind != "commit" { input["sourceKind"] = .string(kind) }
         input["metadataOnly"] = true
-        let result = try await rpc.call("review.getDiffPreview", input)
+        let result = try await call("review.getDiffPreview", input)
         guard let source = result["sources"].array?.first(where: { $0["kind"].string == kind }) else { return [] }
         guard let files = source["files"].array else {
             return source["diff"].string.map { [.partial($0)] } ?? []
@@ -153,29 +187,45 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let diff: GitDiffViewController
         switch rows[indexPath.row] {
         case .commit(let sha, let subject):
-            let page = GitReviewViewController(rpc: rpc, cwd: cwd, page: .commit(sha), title: subject, quote: quote)
+            let page = GitReviewViewController(call: call, cwd: cwd, page: .commit(sha), title: subject, quote: quote)
             page.workspace = workspace
             navigationController?.pushViewController(page, animated: true)
-            return
         case .partial(let text):
-            diff = GitDiffViewController(title: title ?? "", diff: text)
+            let diff = GitDiffViewController(title: title ?? "") { [call, cwd, page] in
+                guard page == .workingTree else { return GitPatch.parse(text) }
+                let entries = try await Self.entries(call: call, cwd: cwd, page: page)
+                guard case .partial(let current) = entries.first else { return [] }
+                return GitPatch.parse(current)
+            }
+            configure(diff)
+            navigationController?.pushViewController(diff, animated: true)
         case .file(let file):
-            diff = GitDiffViewController(title: (file.path as NSString).lastPathComponent) { [rpc] ignoreWhitespace in
-                var request = file.request
-                request["ignoreWhitespace"] = .bool(ignoreWhitespace)
-                let result = try await rpc.call("review.getDiffPreview", request)
-                return (result["sources"].array ?? []).flatMap { source in
-                    var text = source["diff"].string ?? ""
-                    if source["truncated"].bool == true { text += "\n[truncated]" }
-                    return GitPatch.parse(text, fallback: file.path)
+            navigationController?.pushViewController(diff(for: file), animated: true)
+        }
+    }
+
+    private func diff(for file: GitReviewFile) -> GitDiffViewController {
+        let diff = GitDiffViewController(title: (file.path as NSString).lastPathComponent) { [call] ignoreWhitespace in
+            var request = file.request
+            request["ignoreWhitespace"] = .bool(ignoreWhitespace)
+            let result = try await call("review.getDiffPreview", request)
+            return (result["sources"].array ?? []).flatMap { source in
+                var text = source["diff"].string ?? ""
+                if source["truncated"].bool == true {
+                    text += "\n[" + String(localized: "The server returned a partial diff.") + "]"
                 }
+                return GitPatch.parse(text, fallback: file.path)
             }
         }
+        configure(diff)
+        return diff
+    }
+
+    private func configure(_ diff: GitDiffViewController) {
+        diff.isWorkingTree = isWorkingTree
         diff.onQuote = quote
         diff.workspace = workspace
-        navigationController?.pushViewController(diff, animated: true)
     }
 }

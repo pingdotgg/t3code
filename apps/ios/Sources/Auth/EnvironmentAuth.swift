@@ -171,6 +171,7 @@ actor EnvironmentAuth {
         ReviewSavedViews.remove(environmentID: id)
         SidebarTags.remove(for: id)
         ReadingPositions.remove(environmentID: id)
+        WorkspacePair.remove(environmentID: id)
         await HomeShortcuts.update(removing: id)
         UserDefaults.standard.removeObject(forKey: "openThread/" + id)
         try await purge

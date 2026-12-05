@@ -6,6 +6,13 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     var onOpenAttachment: ((JSON, [JSON]) -> Void)?
     var draftPreview: ComposerPreview?
     var onUsage: (() -> Void)?
+    var onChanges: (() -> Void)?
+    var toolMenu: (() -> [UIMenuElement])?
+    var canReviewChanges = false { didSet { changes.isHidden = !canReviewChanges } }
+    var destination: String? { didSet { if oldValue != destination, isViewLoaded { renderControls() } } }
+    var shortViewport = false {
+        didSet { if shortViewport != oldValue { viewIfLoaded?.setNeedsLayout() } }
+    }
     var isRewinding = false {
         didSet {
             guard isViewLoaded else { return }
@@ -75,6 +82,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private let add = UIButton(type: .system)
     private let models = UIButton(type: .system)
     private let options = UIButton(type: .system)
+    private let changes = UIButton(type: .system)
     private let mode = UIButton(type: .system)
     private let stop = UIButton(type: .system)
     private let send = UIButton(type: .system)
@@ -378,7 +386,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         notice.isUserInteractionEnabled = true
         notice.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(clearError)))
 
-        for button in [add, models, options, mode, stop, send] {
+        for button in [add, models, options, changes, mode, stop, send] {
             button.tintColor = .label
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             if button !== models && button !== options {
@@ -411,7 +419,16 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         send.accessibilityIdentifier = "composer.send"
         send.addAction(UIAction { [weak self] _ in self?.submit() }, for: .touchUpInside)
 
-        let tools = UIStackView(arrangedSubviews: [add, models, options, mode, stop, send])
+        changes.isHidden = !canReviewChanges
+        changes.setImage(UIImage(systemName: "plus.forwardslash.minus"), for: .normal)
+        changes.accessibilityLabel = String(localized: "Uncommitted changes")
+        changes.accessibilityIdentifier = "chat.changes"
+        changes.accessibilityHint = String(localized: "Touch and hold for workspace tools.")
+        changes.addAction(UIAction { [weak self] _ in self?.onChanges?() }, for: .touchUpInside)
+        changes.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.toolMenu?() ?? [])
+        }])
+        let tools = UIStackView(arrangedSubviews: [add, models, options, changes, mode, stop, send])
         tools.isLayoutMarginsRelativeArrangement = true
         tools.directionalLayoutMargins = .init(top: 0, leading: 2, bottom: 3, trailing: 3)
         row.axis = .vertical
@@ -470,7 +487,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         super.viewWillLayoutSubviews()
         guard let height = view.window?.bounds.height else { return }
         editor.maximumHeight = min(164, height * 0.19)
-        let short = height < 520
+        let short = height < 520 || shortViewport
         guard short != compact else { return }
         // Keep the text view in the same hierarchy so folding does not dismiss the keyboard.
         row.axis = short ? .horizontal : .vertical
@@ -631,11 +648,15 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         stop.isHidden = !running || draft.edit != nil
         stop.isEnabled = enabled && !stopping
         editor.placeholder.text = running ? String(localized: "Follow up…") : plan ? String(localized: "What should we plan?") : String(localized: "Message…")
+        if let destination, !running && !plan {
+            editor.placeholder.text = String(localized: "Message \(destination)…")
+        }
         let followUp = self.followUp
         let offersChoice = followUp != nil && supportsSteer
         editor.submitTitle = draft.edit != nil ? String(localized: "Update queued message") : followUp?.title ?? String(localized: "Send")
         editor.alternateTitle = offersChoice ? followUp?.alternate.title : nil
         send.accessibilityLabel = editor.submitTitle
+        send.accessibilityValue = destination
         send.accessibilityHint = offersChoice ? String(localized: "Touch and hold for other delivery options.") : nil
         send.menu = offersChoice ? UIMenu(children: ComposerFollowUp.allCases.map { action in
             UIAction(title: action.title, image: UIImage(systemName: action.symbol),

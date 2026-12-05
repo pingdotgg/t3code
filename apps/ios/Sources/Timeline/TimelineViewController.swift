@@ -747,8 +747,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             header?.enabled = onOpenSender != nil
             cell.openSender = { [weak self] in self?.onOpenSender?(source) }
         }
-        cell.configure(header: header, item: item,
-                       text: text, metrics: metrics, userExpansion: row.userExpansion(in: items, metrics: metrics, text: text))
+        cell.configure(header: header, item: item, text: text, metrics: metrics, followsEnd: followsEnd,
+                       userExpansion: row.userExpansion(in: items, metrics: metrics, text: text))
         if text == nil { updatePreview(cell, at: index) }
         cell.showMatch(item?.id == match?.id ? match?.range : nil)
     }

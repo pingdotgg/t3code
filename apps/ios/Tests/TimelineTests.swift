@@ -282,12 +282,29 @@ final class TimelineTests: XCTestCase {
     }
 
     @MainActor
+    func testIncomingRepliesDoNotFlashRawMarkdown() async throws {
+        for streaming in [true, false] {
+            let timeline = makeTimeline()
+            let list = try XCTUnwrap(timeline.scrollView as? UICollectionView)
+            let reply = TimelineItem(id: "reply", kind: .assistant, text: "All **four checks** passed.", isStreaming: streaming)
+            timeline.display([reply])
+            list.layoutIfNeeded()
+            let cell = try XCTUnwrap(list.cellForItem(at: IndexPath(item: 0, section: 0)))
+            let body = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
+            XCTAssertFalse(body.text.contains("**"))
+            while let work = timeline.rendering { await work.value }
+            XCTAssertEqual(body.text, "All four checks passed.")
+        }
+    }
+
+    @MainActor
     func testCodeMenuFindsTheTouchedBlockInAScrolledReply() async throws {
         let timeline = makeTimeline()
         let list = try XCTUnwrap(timeline.scrollView as? UICollectionView)
         let previous = (0..<60).map { TimelineItem(id: String($0), kind: .assistant, text: "Reply \($0)") }
         let code = "let value = 42"
-        let reply = TimelineItem(id: "answer", kind: .assistant, text: "Example\n\n~~~swift\n\(code)\n~~~")
+        let intro = String(repeating: "The example wraps on a narrow screen. ", count: 4)
+        let reply = TimelineItem(id: "answer", kind: .assistant, text: intro + "\n\n~~~swift\n\(code)\n~~~")
         timeline.display(previous + [reply])
         while let work = timeline.rendering { await work.value }
         let path = IndexPath(item: previous.count, section: 0)
@@ -299,6 +316,28 @@ final class TimelineTests: XCTestCase {
         let rect = body.layoutManager.boundingRect(forGlyphRange: glyphs, in: body.textContainer)
         let point = body.convert(CGPoint(x: rect.midX, y: rect.midY), to: list)
         XCTAssertEqual(cell.code(at: point, in: list), code)
+
+        for width: CGFloat in [538, 433, 374, 669, 390] {
+            timeline.view.frame.size.width = width
+            timeline.view.layoutIfNeeded()
+            while let work = timeline.rendering { await work.value }
+            list.layoutIfNeeded()
+            let current = try XCTUnwrap(list.cellForItem(at: path))
+            current.layoutIfNeeded()
+            let view = try XCTUnwrap(current.contentView.subviews.compactMap { $0 as? UITextView }.first)
+            view.layoutIfNeeded()
+            let index = NSRange(try XCTUnwrap(view.text.range(of: "swift")), in: view.text).location
+            let header = view.layoutManager.glyphIndexForCharacter(at: index)
+            let line = view.layoutManager.lineFragmentRect(forGlyphAt: header, effectiveRange: nil)
+            let target = view.convert(CGPoint(x: view.bounds.maxX - 22, y: line.midY), to: current)
+            let copy = try XCTUnwrap(current.hitTest(target, with: nil) as? UIButton)
+            XCTAssertEqual(copy.accessibilityLabel, String(localized: "Copy code"))
+            let center = copy.convert(CGPoint(x: copy.bounds.midX, y: copy.bounds.midY), to: current)
+            XCTAssertEqual(center.x, target.x, accuracy: 1)
+            XCTAssertEqual(center.y, target.y, accuracy: 1)
+            XCTAssertEqual(copy.frame.width, 44, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(copy.frame.height, 44)
+        }
     }
 
     @MainActor

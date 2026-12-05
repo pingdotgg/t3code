@@ -42,7 +42,7 @@ final class TimelineText {
     let revision: UInt64
     let metrics: TimelineMetrics
     let string: NSAttributedString
-    let accessories: [MarkdownAccessory]
+    let accessories: [MarkdownAccessory: CGRect]
     let size: CGSize
     let unchangedPrefix: (revision: UInt64, length: Int)?
     private let liveLayout: TextMeasurement?
@@ -70,12 +70,12 @@ final class TimelineText {
                 .paragraphStyle: paragraph
             ])
         }
-        accessories = MarkdownAccessory.collect(in: rendered)
         let reusable = previous?.metrics == metrics ? previous?.liveLayout : nil
         if let previous, previous.string.length == rendered.length, previous.string.isEqual(to: rendered) {
             string = previous.string
             if previous.metrics == metrics {
                 size = previous.size
+                accessories = previous.accessories
                 unchangedPrefix = nil
                 liveLayout = item.isStreaming ? reusable : nil
                 return
@@ -89,7 +89,7 @@ final class TimelineText {
             unchangedPrefix = nil
         }
         let layout = reusable ?? TextMeasurement(width: width)
-        size = layout.measure(string, previous: previous?.string, prefix: unchangedPrefix?.length)
+        (size, accessories) = layout.measure(string, previous: previous?.string, prefix: unchangedPrefix?.length)
         liveLayout = item.isStreaming ? layout : nil
     }
 
@@ -121,7 +121,7 @@ private final class TextMeasurement {
         storage.addLayoutManager(manager)
     }
 
-    func measure(_ next: NSAttributedString, previous: NSAttributedString?, prefix: Int?) -> CGSize {
+    func measure(_ next: NSAttributedString, previous: NSAttributedString?, prefix: Int?) -> (CGSize, [MarkdownAccessory: CGRect]) {
         lock.lock()
         defer { lock.unlock() }
         if let prefix, previous === measured {
@@ -134,6 +134,14 @@ private final class TextMeasurement {
         measured = next
         manager.ensureLayout(for: container)
         let bounds = manager.usedRect(for: container)
-        return CGSize(width: min(container.size.width, ceil(bounds.maxX) + 1), height: ceil(bounds.maxY) + 1)
+        let size = CGSize(width: min(container.size.width, ceil(bounds.maxX) + 1), height: ceil(bounds.maxY) + 1)
+        // The visible text view can still report the previous line breaks during
+        // a fold. Position its buttons from the same layout that sized the row.
+        var lines: [MarkdownAccessory: CGRect] = [:]
+        for accessory in MarkdownAccessory.collect(in: next) {
+            let glyph = manager.glyphIndexForCharacter(at: accessory.index)
+            lines[accessory] = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        }
+        return (size, lines)
     }
 }

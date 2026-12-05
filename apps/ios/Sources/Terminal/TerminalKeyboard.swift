@@ -119,6 +119,7 @@ final class TerminalKeyboard: UITextField, UITextFieldDelegate {
 
     private func makeAccessory() -> UIView {
         let bar = UIInputView(frame: CGRect(x: 0, y: 0, width: 320, height: 44), inputViewStyle: .keyboard)
+        bar.backgroundColor = .black
         bar.autoresizingMask = [.flexibleWidth]
         let row = UIStackView()
         row.distribution = .fillEqually

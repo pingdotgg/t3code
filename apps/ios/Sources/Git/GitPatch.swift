@@ -25,6 +25,22 @@ struct GitPatch: Sendable {
         "\(location(for: line))\n> \(line.text)\n\n"
     }
 
+    // Additions and deletions can share a line number. Follow the text if
+    // another edit moved it, then fall back to the same side and line number.
+    func row(matching line: Line, near row: Int) -> Int? {
+        if lines.indices.contains(row), lines[row].kind == line.kind, lines[row].text == line.text { return row }
+        var nearest: Int?
+        var sameNumber: Int?
+        for (index, candidate) in lines.enumerated() where candidate.kind == line.kind {
+            if let number = line.number, candidate.number == number { sameNumber = index }
+            guard candidate.text == line.text else { continue }
+            if candidate.number != nil, candidate.number == line.number { return index }
+            if let nearest, abs(nearest - row) <= abs(index - row) { continue }
+            nearest = index
+        }
+        return nearest ?? sameNumber ?? lines.indices.last.map { min(row, $0) }
+    }
+
     static func parse(_ diff: String, folder: String = "", fallback: String = "") -> [GitPatch] {
         var files: [GitPatch] = []
         var file = GitPatch(path: fallback)

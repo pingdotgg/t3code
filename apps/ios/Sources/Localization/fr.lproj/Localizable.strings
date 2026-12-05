@@ -243,6 +243,7 @@
 "Cloning" = "Clonage";
 "Cloning…" = "Clonage…";
 "Close" = "Fermer";
+"Close second chat" = "Fermer la seconde discussion";
 "Close tab on host" = "Fermer l’onglet sur l’hôte";
 "Close Terminal" = "Fermer le terminal";
 "Close terminal?" = "Fermer le terminal ?";
@@ -690,6 +691,7 @@
 "Merge these stack layers into %@.\n%@" = "Fusionner ces niveaux de la pile dans %@.\n%@";
 "Merged" = "Fusionnées";
 "Message" = "Message";
+"Message %@…" = "Écrire à %@…";
 "Message from %@" = "Message de %@";
 "Message kept as a draft." = "Message conservé comme brouillon.";
 "Message search failed. Tap to retry." = "La recherche de messages a échoué. Touchez pour réessayer.";
@@ -1014,6 +1016,7 @@
 "Return on a hardware keyboard" = "Touche Retour du clavier physique";
 "Return to %@" = "Revenir à %@";
 "Return to draft" = "Revenir au brouillon";
+"Return to first chat" = "Revenir à la première discussion";
 "Return to project folder" = "Revenir au dossier du projet";
 "Review" = "Revue";
 "Review approval" = "Examiner la demande";
@@ -1401,6 +1404,7 @@
 "Top level" = "Premier niveau";
 "Totals" = "Totaux";
 "Touch and hold for other delivery options." = "Maintenez le doigt pour afficher les autres options d’envoi.";
+"Touch and hold for workspace tools." = "Maintenez le doigt pour afficher les outils de l’espace de travail.";
 "Touch and hold Send to choose how to deliver one message." = "Maintenez le doigt sur Envoyer pour choisir le mode d’envoi d’un seul message.";
 "Touch and hold the page to mark a point." = "Appuyez longuement sur la page pour marquer un point.";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "Appuyez longuement pour marquer un point. Joignez une capture depuis « Onglets du navigateur ».";
@@ -1421,6 +1425,7 @@
 "Unarchive" = "Désarchiver";
 "Uncached input" = "Entrée hors cache";
 "Uncommitted" = "Locales";
+"Uncommitted changes" = "Modifications non commitées";
 "Undo archive" = "Annuler l’archivage";
 "Undo mark read" = "Annuler le marquage comme lu";
 "Undo mark unread" = "Annuler le marquage comme non lu";

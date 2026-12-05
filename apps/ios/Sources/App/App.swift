@@ -40,6 +40,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 let saved = try await EnvironmentAuth.shared.saved()
                 guard !Task.isCancelled else { return }
                 sessions.restore(saved)
+                if incomingURL != nil || pendingRoute != nil { sessions.cancelPairRestore() }
                 activate(sessions.preferred)
             } catch {
                 activate(nil)
@@ -108,6 +109,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     private func handle(_ url: URL) {
         if url.scheme == "t3code-native", url.host == "pair" {
+            sessions.cancelPairRestore()
             presentPairing(url)
             return
         }

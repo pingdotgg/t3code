@@ -213,6 +213,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
                                             isCloud: false, permissions: ["orchestration:operate"])
         let workspace = WorkspaceController(environment: environment)
         defer {
+            window.endEditing(true)
             workspace.stop()
             ComposerViewController.removeDrafts(environmentID: environment.id)
             UserDefaults.standard.removeObject(forKey: "openThread/" + environment.id)
@@ -240,11 +241,74 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
 
     @MainActor
     private func resize(_ workspace: WorkspaceController, _ size: UIUserInterfaceSizeClass, viewport: CGSize? = nil) async {
-        workspace.traitOverrides.horizontalSizeClass = size
         workspace.view.frame = CGRect(origin: .zero, size: viewport ?? CGSize(width: size == .compact ? 390 : 960, height: 700))
+        workspace.traitOverrides.horizontalSizeClass = size
         workspace.view.setNeedsLayout()
         await layout(workspace)
         XCTAssertEqual(workspace.isCollapsed, size == .compact)
+    }
+
+    @MainActor
+    func testToolsFromEitherMachineKeepTheirSourceVisibleAndReturnToThePair() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
+        try await withDraft { root, _, original in
+            let remote = SavedEnvironment(id: UUID().uuidString, name: "Laptop",
+                baseURL: URL(string: "https://example.invalid")!, isCloud: false,
+                permissions: ["orchestration:read", "orchestration:operate"])
+            let other = WorkspaceController(environment: remote)
+            defer {
+                root.closeInspector()
+                other.stop()
+                ComposerViewController.removeDrafts(environmentID: remote.id)
+            }
+            other.newThread(original.project, text: "Laptop draft")
+            let second = try XCTUnwrap(other.chat)
+            root.visit(remote, route: .thread(.init(id: "pending", linked: true))) { _ in other }
+            await layout(root)
+            for (owner, source, covered) in [(root, original, second), (other, second, original)] {
+                let file = UIViewController()
+                owner.showTool(.files, from: source) { file }
+                await layout(root)
+                XCTAssertNotNil(file.viewIfLoaded?.window)
+                XCTAssertNotNil(source.viewIfLoaded?.window)
+                XCTAssertNil(covered.viewIfLoaded?.window)
+                XCTAssertEqual(source.navigationItem.rightBarButtonItems?.count, 1)
+                let input = UITextField()
+                file.view.addSubview(input)
+                XCTAssertTrue(input.becomeFirstResponder())
+                await layout(root)
+                XCTAssertTrue(source.view.constraints.contains { $0.identifier == "chat.followKeyboard" && $0.isActive })
+                input.resignFirstResponder()
+                XCTAssertTrue(root.chat === original)
+                XCTAssertTrue(root.besideMachine?.chat === second)
+                XCTAssertTrue(file.navigationItem.subtitle?.contains(owner.environment.name) == true)
+                owner.closeTool(from: source)
+                await layout(root)
+                XCTAssertNotNil(covered.viewIfLoaded?.window)
+                XCTAssertNil(file.viewIfLoaded?.window)
+            }
+            original.composer.focus()
+            await resize(root, .compact)
+            root.showFoldedChat()
+            await layout(root)
+            other.closeVisit()
+            await layout(root)
+            XCTAssertTrue(root.besideMachine === other)
+            XCTAssertNotNil(root.foldedChatButton)
+            let terminal = UIViewController()
+            root.showTool(.terminal, from: original) { terminal }
+            await layout(root)
+            XCTAssertNotNil(terminal.viewIfLoaded?.window)
+            await resize(root, .regular)
+            XCTAssertTrue(root.besideMachine?.chat === second)
+            XCTAssertNotNil(original.viewIfLoaded?.window)
+            XCTAssertNotNil(terminal.viewIfLoaded?.window)
+            XCTAssertNil(second.viewIfLoaded?.window)
+            root.closeTool(from: original)
+            await layout(root)
+            XCTAssertNotNil(second.viewIfLoaded?.window)
+            XCTAssertEqual(ComposerDrafts.read(second.draftID).text, "Laptop draft")
+        }
     }
 
     @MainActor
@@ -261,7 +325,15 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             }
             other.newThread(original.project, text: "Laptop draft")
             let second = try XCTUnwrap(other.chat)
+            // The new draft takes focus in viewDidAppear. Finish opening it before
+            // simulating a tap back into the original composer.
+            let observer = AppearanceObserver()
+            observer.attach(to: second)
+            let opened = expectation(description: "The second draft appears")
+            observer.onAppear = { opened.fulfill() }
             root.visit(remote, route: .thread(ThreadDestination(id: "pending", linked: true))) { _ in other }
+            await fulfillment(of: [opened], timeout: 3)
+            observer.onAppear = nil
             await layout(root)
             XCTAssertTrue(root.isShowing(.inspector))
             XCTAssertNotNil(original.viewIfLoaded?.window)
@@ -282,8 +354,6 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertTrue(root.isShowing(.inspector))
             original.composer.focus()
             await resize(root, .compact)
-            let observer = AppearanceObserver()
-            observer.attach(to: second)
             let sheet = expectation(description: "Show second chat presents the borrowed conversation")
             observer.onAppear = { [weak root] in
                 if root?.presentedViewController != nil { sheet.fulfill() }

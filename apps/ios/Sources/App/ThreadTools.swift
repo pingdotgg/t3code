@@ -5,6 +5,7 @@ import UIKit
 final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     private static let tools: [WorkspaceAction] = [.files, .changes, .terminal, .browser, .devices]
     private weak var workspace: WorkspaceController?
+    weak var source: ChatController?
     private var saved: [WorkspaceAction: [UIViewController]] = [:]
     private var selected: WorkspaceAction?
     private var context: Context?
@@ -23,35 +24,34 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func select(_ action: WorkspaceAction, context: Context, replacing: Bool, make: () -> UIViewController) {
+    func select(_ action: WorkspaceAction, context: Context, replacing: Bool, preserveStack: Bool = false,
+                make: () -> UIViewController) {
         if self.context != context {
             saved.removeAll()
             selected = nil
             self.context = context
         }
         if selected == action && !replacing {
-            if viewIfLoaded?.window != nil { popToRootViewController(animated: true) }
+            if !preserveStack, viewIfLoaded?.window != nil { popToRootViewController(animated: true) }
             return
         }
         if let selected, selected != action { saved[selected] = viewControllers }
         let previous = saved.removeValue(forKey: action)
         let next = replacing ? [make()] : previous ?? [make()]
         selected = action
-        next.first?.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
-            self?.workspace?.closeInspector()
-        })
+        if let root = next.first { configureNavigation(root) }
         updateButtons()
         setViewControllers(next, animated: false)
         updateToolbar(next.last)
     }
 
     func updateButtons() {
-        let available = workspace?.availableActions ?? []
+        let available = workspace?.availableActions(for: source ?? workspace?.chat) ?? []
         buttons = []
         for action in Self.tools where available.contains(action) || action == selected {
             let label = action.label
             let button = UIBarButtonItem(primaryAction: UIAction(title: label.title, image: UIImage(systemName: label.symbol)) { [weak self] _ in
-                self?.workspace?.run(action)
+                self?.run(action)
             })
             button.accessibilityLabel = label.title
             button.accessibilityIdentifier = "tools." + action.rawValue
@@ -66,9 +66,33 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     private func updateToolbar(_ page: UIViewController?) {
         page?.toolbarItems = buttons
         setToolbarHidden(buttons.count < 2, animated: false)
+        if !isToolbarHidden, let table = page as? UITableViewController {
+            table.tableView.prepareForFloatingToolbar()
+        }
+    }
+
+    private func configureNavigation(_ page: UIViewController) {
+        let item = page.navigationItem
+        if #available(iOS 26, *), let workspace {
+            let machines = workspace.sessions?.machines.map(\.environment) ?? []
+            item.subtitle = MachineInbox.name(workspace.environment, among: machines)
+        }
+        #if canImport(UIKit, _version: 9127.0.85)
+        if #available(iOS 27.1, *) {
+            item.navigationBarMinimization.minimizationBehavior = .never
+        }
+        #endif
+        item.backButtonDisplayMode = .minimal
+        guard item.leftBarButtonItem?.accessibilityIdentifier != "tools.close" else { return }
+        let close = UIBarButtonItem(image: UIImage(systemName: "bubble.left.and.bubble.right"), style: .plain, target: self, action: #selector(close))
+        close.accessibilityLabel = String(localized: "Close")
+        close.accessibilityIdentifier = "tools.close"
+        item.leftItemsSupplementBackButton = true
+        item.leftBarButtonItems = [close] + (item.leftBarButtonItems ?? [])
     }
 
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
+        configureNavigation(viewController)
         updateToolbar(viewController)
     }
 
@@ -80,7 +104,8 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     override var keyCommands: [UIKeyCommand]? {
         guard presentedViewController == nil else { return nil }
         var keys = [UIKeyCommand(title: String(localized: "Close"), action: #selector(close), input: "w", modifierFlags: .command)]
-        for action in Self.tools where workspace?.availableActions.contains(action) == true {
+        let available = workspace?.availableActions(for: source ?? workspace?.chat) ?? []
+        for action in Self.tools where available.contains(action) {
             guard let (input, modifiers) = action.shortcut else { continue }
             keys.append(UIKeyCommand(title: action.label.title, action: #selector(switchTool(_:)),
                                      input: input, modifierFlags: modifiers, propertyList: action.rawValue))
@@ -88,10 +113,18 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         return keys
     }
 
-    @objc private func close() { workspace?.closeInspector() }
+    @objc private func close() {
+        if let source { workspace?.closeTool(from: source) }
+        else { workspace?.closeInspector() }
+    }
+
+    private func run(_ action: WorkspaceAction) {
+        if let source { workspace?.runTool(action, from: source) }
+        else { workspace?.run(action) }
+    }
 
     @objc private func switchTool(_ command: UIKeyCommand) {
         guard let name = command.propertyList as? String, let action = WorkspaceAction(rawValue: name) else { return }
-        workspace?.run(action)
+        run(action)
     }
 }

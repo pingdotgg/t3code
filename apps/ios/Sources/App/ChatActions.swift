@@ -9,7 +9,7 @@ extension ChatController {
 
     func terminal() {
         guard let threadID else { return }
-        workspace?.showTool(.terminal) {
+        workspace?.showTool(.terminal, from: self) {
             TerminalViewController(rpc: rpc, environment: environment, cwd: cwd,
                                    threadID: threadID, worktreePath: thread?.worktreePath)
         }
@@ -96,13 +96,13 @@ extension ChatController {
 
     func browser(_ url: URL? = nil) {
         guard let threadID else { return }
-        workspace?.showTool(.browser, replacing: url != nil) {
+        workspace?.showTool(.browser, from: self, replacing: url != nil) {
             let browser = BrowserViewController(rpc: rpc, environment: environment, threadID: threadID, initialURL: url)
             if canCompose {
                 browser.onAttach = { [weak self] text, file in
                     guard let self, canCompose else { throw WorkspaceError.unavailable }
                     try composer.appendContext(text, attachments: [file])
-                    workspace?.closeInspector { [weak self] in self?.composer.focus() }
+                    workspace?.closeTool(from: self) { [weak self] in self?.composer.focus() }
                 }
             }
             return browser
@@ -123,7 +123,7 @@ extension ChatController {
         case "https", "http":
             if BrowserAddress.isLoopback(url) {
                 if environment.permissions.contains("preview:operate") {
-                    workspace?.moveToMain(self) { self.browser(url) }
+                    browser(url)
                 }
             } else if url.host != nil {
                 present(SFSafariViewController(url: url), animated: true)
@@ -131,33 +131,35 @@ extension ChatController {
         case "t3-file", "file":
             guard environment.permissions.contains("filesystem:read") else { return }
             let target = WorkspaceLink(url)
-            workspace?.moveToMain(self) { self.files(path: target.path, line: target.line) }
+            files(path: target.path, line: target.line)
         case "mailto": UIApplication.shared.open(url)
         default: break
         }
     }
 
     func files(path: String? = nil, line: Int? = nil) {
-        workspace?.showTool(.files, replacing: path != nil) {
+        workspace?.showTool(.files, from: self, replacing: path != nil) {
             let files = FilesViewController(rpc: rpc, environment: environment, cwd: cwd)
             if let path { files.open(path: path, line: line) }
             return files
         }
     }
 
-    func changes() {
-        workspace?.showTool(.changes) {
+    func changes(workingTree: Bool = false) {
+        workspace?.showTool(.changes, from: self, preserveStack: workingTree) {
             let controller = GitViewController(rpc: rpc, environment: environment, cwd: cwd,
                                                threadID: threadID, checkpoints: detail?.checkpoints ?? [], project: project)
             controller.isRunning = thread?.isRunning == true
             if canCompose {
                 controller.onQuote = { [weak self] text in
-                    self?.workspace?.closeInspector { self?.insert(text) }
+                    guard let self else { return }
+                    workspace?.closeTool(from: self) { self.insert(text) }
                 }
             }
             git = controller
             return controller
         }
+        if workingTree { git?.openWorkingTree() }
     }
 
     private func rename(_ thread: ThreadSummary) {

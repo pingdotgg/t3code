@@ -243,6 +243,7 @@
 "Cloning" = "正在克隆";
 "Cloning…" = "正在克隆…";
 "Close" = "关闭";
+"Close second chat" = "关闭第二个会话";
 "Close tab on host" = "关闭主机上的标签页";
 "Close Terminal" = "关闭终端";
 "Close terminal?" = "关闭终端？";
@@ -690,6 +691,7 @@
 "Merge these stack layers into %@.\n%@" = "将以下堆栈层合并到 %@。\n%@";
 "Merged" = "已合并";
 "Message" = "消息";
+"Message %@…" = "向 %@ 发送消息…";
 "Message from %@" = "来自 %@ 的消息";
 "Message kept as a draft." = "消息已保留为草稿。";
 "Message search failed. Tap to retry." = "消息搜索失败。轻点重试。";
@@ -1014,6 +1016,7 @@
 "Return on a hardware keyboard" = "实体键盘上的回车键";
 "Return to %@" = "返回 %@";
 "Return to draft" = "返回草稿";
+"Return to first chat" = "返回第一个会话";
 "Return to project folder" = "返回项目文件夹";
 "Review" = "待审查";
 "Review approval" = "审核批准请求";
@@ -1401,6 +1404,7 @@
 "Top level" = "顶层";
 "Totals" = "总计";
 "Touch and hold for other delivery options." = "长按查看其他发送选项。";
+"Touch and hold for workspace tools." = "长按查看工作区工具。";
 "Touch and hold Send to choose how to deliver one message." = "长按“发送”可为单条消息选择发送方式。";
 "Touch and hold the page to mark a point." = "长按页面标记位置。";
 "Touch and hold to mark a point. Use Browser tabs to attach a screenshot." = "长按可标记位置。在“浏览器标签页”中附加截图。";
@@ -1421,6 +1425,7 @@
 "Unarchive" = "取消归档";
 "Uncached input" = "未缓存的输入";
 "Uncommitted" = "未提交的更改";
+"Uncommitted changes" = "未提交的更改";
 "Undo archive" = "撤销归档";
 "Undo mark read" = "撤销标为已读";
 "Undo mark unread" = "撤销标为未读";
