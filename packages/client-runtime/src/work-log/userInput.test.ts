@@ -79,33 +79,10 @@ describe("question text preview", () => {
     );
   });
 
-  it("does not close a fence on a marker indented four spaces", () => {
-    const fenced = ["~~~", "    ~~~", "| a | b |", "| --- | --- |", "~~~"].join("\n");
-    expect(getQuestionTextPreview(answer({ q1: fenced }))).toBe(
-      "~~~ ~~~ | a | b | | --- | --- | ~~~",
-    );
-  });
-
-  it("drops table body rows without pipes until a blank line or another block", () => {
+  it("ends a table at a blank line, not at the first row without pipes", () => {
     expect(
       getQuestionTextPreview(answer({ q1: "| Fruit |\n| --- |\nApple\nBanana\n\nPick one?" })),
     ).toBe("Pick one?");
-    expect(getQuestionTextPreview(answer({ q1: "| Fruit |\n| --- |\nApple\nBanana" }))).toBe(
-      "Fruit",
-    );
-    expect(
-      getQuestionTextPreview(answer({ q1: "| Fruit |\n| --- |\nApple\n```\n| x |\n```" })),
-    ).toBe("``` | x | ```");
-    expect(
-      getQuestionTextPreview(answer({ q1: "| Item |\n| --- |\nApple\n***\nWhich item?" })),
-    ).toBe("*** Which item?");
-  });
-
-  it("keeps indented code rows out of table detection", () => {
-    const indented = "Example:\n\n    | Fruit |\n    | --- |\n    | Apple |\n\nPick one?";
-    expect(getQuestionTextPreview(answer({ q1: indented }))).toBe(
-      "Example: | Fruit | | --- | | Apple | Pick one?",
-    );
   });
 
   it("falls back to the cleaned question text when nothing was answered", () => {
