@@ -112,15 +112,24 @@ const required = NodeModule.createRequire(import.meta.url);
 // A load's `?n` reaches only the file itself, so a file it imports would keep its first version.
 // Packages keep theirs: they do not change while the server runs.
 let reloadingImports: NodeModule.ModuleHooks | undefined;
-/** The local files each watched load imported, by its `?n`, so a rescan sees a helper change. */
+/** The local files each load imported or failed to find, by its `?n`, so a rescan sees a helper change. */
 const importsOf = new Map<string, Set<string>>();
 const reloadImports = () => {
   reloadingImports ??= NodeModule.registerHooks({
     resolve(specifier, context, next) {
-      const resolved = next(specifier, context);
       const load = context.parentURL?.startsWith("file:")
         ? /\?\d+$/.exec(context.parentURL)?.[0]
         : undefined;
+      let resolved: ReturnType<typeof next>;
+      try {
+        resolved = next(specifier, context);
+      } catch (error) {
+        // A local file not created yet: kept with the rest, so creating it reaches the rescan.
+        if (load !== undefined && /^\.{0,2}\//.test(specifier)) {
+          importsOf.get(load)?.add(NodeURL.fileURLToPath(new URL(specifier, context.parentURL)));
+        }
+        throw error;
+      }
       if (
         load === undefined ||
         !resolved.url.startsWith("file:") ||
@@ -211,11 +220,13 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
 /**
  * The workflows a file defines: every `T3.workflow(…)` it calls, and any list it exports.
  * `load` tells one loading of a file from the next: Node keeps a module by its address, so the
- * same address would give back the file as it was the first time.
+ * same address would give back the file as it was the first time. `imports` collects the local
+ * files it imported, including ones it could not find.
  */
 export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(function* (
   module: string,
   load = 0,
+  imports = new Set<string>(),
   deadlineMs = LOAD_DEADLINE_MS,
 ) {
   const path = yield* Path.Path;
@@ -226,8 +237,10 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
       const evaluation: Evaluation = { registered: [], open: true };
       forget(file);
       reloadImports();
+      importsOf.set(`?${load}`, imports);
       return within(evaluate(url, evaluation), deadlineMs).finally(() => {
         evaluation.open = false;
+        importsOf.delete(`?${load}`);
         forget(file);
       });
     },
@@ -459,11 +472,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const load = Effect.fn("WorkflowRuntime.load")(function* (from: string, name: string) {
     const load = ++loads;
     const imports = new Set<string>();
-    importsOf.set(`?${load}`, imports);
-    const definitions = yield* loadDefinitions(from, load).pipe(
+    const definitions = yield* loadDefinitions(from, load, imports).pipe(
       Effect.provideContext(services),
       Effect.result,
-      Effect.ensuring(Effect.sync(() => importsOf.delete(`?${load}`))),
     );
     const helpers = [...imports].toSorted();
     if (definitions._tag === "Failure") {
