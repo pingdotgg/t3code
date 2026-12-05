@@ -282,15 +282,27 @@ describe("GitHubIssueTracker", () => {
             response = NO_STATUSES;
           } else if (operation === "IssueNodeId" || operation === "IssueCommentScope") {
             expect(variables).toMatchObject({ owner: "acme", name: "web" });
+            const missing = variables["number"] !== 42;
             response = {
               data: {
                 repository: {
-                  issue: variables["number"] === 42 ? { id: "I_42", ...issueState } : null,
+                  issue: missing ? null : { id: "I_42", ...issueState },
                 },
                 ...(operation === "IssueCommentScope"
                   ? { node: { __typename: "IssueComment", issue: { id: "I_other" } } }
                   : {}),
               },
+              ...(missing
+                ? {
+                    errors: [
+                      {
+                        type: "NOT_FOUND",
+                        path: ["repository", "issue"],
+                        message: `Could not resolve to an Issue with the number of ${String(variables["number"])}.`,
+                      },
+                    ],
+                  }
+                : {}),
             };
           } else {
             expect(["AddReaction", "RemoveReaction"]).toContain(operation);
