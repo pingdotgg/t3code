@@ -447,7 +447,7 @@ const pageString = (source: unknown, key: string): string | null => {
 // Script URLs, computed `url(...)` values and markup can hold an opened file's asset address.
 const pageText = (source: unknown, key: string): string | null => {
   const value = pageString(source, key);
-  return value === null ? null : withoutPreviewAssetToken(value);
+  return value === null ? null : withoutPreviewAssetToken(value, location.origin);
 };
 const pageNumber = (source: unknown, key: string): number | null => {
   const value = pageField(source, key);
@@ -477,7 +477,7 @@ const HTML_PREVIEW_MAX_CHARS = 500;
 /** Preserve the tag, HTML, and crop rect when React context lookup fails or stalls. */
 async function captureElement(element: Element): Promise<PickedElementPayload> {
   const base = {
-    pageUrl: withoutPreviewAssetToken(location.href),
+    pageUrl: withoutPreviewAssetToken(location.href, location.origin),
     pageTitle: document.title?.trim() || null,
     tagName: element.tagName.toLowerCase(),
     pickedAt: new Date().toISOString(),
@@ -501,7 +501,7 @@ async function captureElement(element: Element): Promise<PickedElementPayload> {
       };
     }
   } catch {}
-  const html = withoutPreviewAssetToken(element.outerHTML);
+  const html = withoutPreviewAssetToken(element.outerHTML, location.origin);
   const before = html.charCodeAt(HTML_PREVIEW_MAX_CHARS - 1);
   const after = html.charCodeAt(HTML_PREVIEW_MAX_CHARS);
   const splitPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
@@ -1902,7 +1902,7 @@ function startAnnotation(
         if (finished) return;
         const annotation: PreviewAnnotationPayload = {
           id: nextId("annotation"),
-          pageUrl: withoutPreviewAssetToken(location.href),
+          pageUrl: withoutPreviewAssetToken(location.href, location.origin),
           pageTitle: document.title?.trim() || null,
           comment: submittedComment,
           elements,

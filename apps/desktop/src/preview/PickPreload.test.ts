@@ -281,3 +281,19 @@ it("records an opened file's page without its signed asset token", async () => {
     stack: [cleanFrame],
   });
 });
+
+it("records a picked selector without the asset token CSS.escape wrote into it", async () => {
+  const token = `eyJ2IjoxfQ.${"c2ln-_".repeat(7)}0`;
+  const id = (path: string) => `${location.origin}/api/assets/${path}`;
+  pageElementContext.mockResolvedValueOnce({
+    selector: `#${CSS.escape(id(`${token}/logo.png`))} > [alt="${CSS.escape(`/api/assets/${token}/a`)}"]`,
+    htmlPreview: "",
+    componentName: null,
+    styles: "",
+    stack: [],
+  });
+  const card = document.body.appendChild(document.createElement("div"));
+  expect((await pickAndAttach(card))?.selector).toBe(
+    `#${CSS.escape(id("logo.png"))} > [alt="${CSS.escape("/api/assets/a")}"]`,
+  );
+});
