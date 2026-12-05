@@ -14,7 +14,7 @@ import {
   type A2uiComponent,
   type A2uiDataModel,
 } from "@t3tools/shared/a2ui/protocol";
-import { resolveA2uiChildren } from "@t3tools/shared/a2ui/tree";
+import { a2uiSurfaceFitsBudget, resolveA2uiChildren } from "@t3tools/shared/a2ui/tree";
 
 const MAX_LINES = 40;
 
@@ -66,6 +66,15 @@ export function summarizeA2uiSurface(
   const lines: A2uiSummaryLine[] = [];
   const actions: A2uiSummaryAction[] = [];
   let hasInputs = false;
+  // Repeated references can name far more instances than components; show nothing then.
+  if (
+    !a2uiSurfaceFitsBudget(
+      Object.fromEntries(components),
+      rootA2uiScope(surface.dataModel as A2uiDataModel),
+    )
+  ) {
+    return { lines, actions, hasInputs: true };
+  }
   // Only the shown lines are capped; inputs and buttons further down still count.
   const pushLine = (line: A2uiSummaryLine) => {
     if (lines.length < MAX_LINES) lines.push(line);
@@ -178,13 +187,16 @@ function buttonLabel(
   components: ReadonlyMap<string, A2uiComponent>,
   scope: A2uiScope,
   locale?: string,
+  depth = 0,
 ): string {
+  // A label nests a Row or two at most; a deeper chain is a cycle or not a label.
+  if (depth > 4) return "";
   const child = typeof id === "string" ? components.get(id) : undefined;
   if (child?.component === "Text")
     return a2uiDisplayString(resolve(child.text, scope, locale)).trim();
   if (child?.component === "Row" && Array.isArray(child.children)) {
     return child.children
-      .map((nested) => buttonLabel(nested, components, scope, locale))
+      .map((nested) => buttonLabel(nested, components, scope, locale, depth + 1))
       .filter(Boolean)
       .join(" ");
   }

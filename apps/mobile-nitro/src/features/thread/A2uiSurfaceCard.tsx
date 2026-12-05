@@ -110,6 +110,7 @@ export function A2uiSurfaceCard(props: {
               onPress={async () => {
                 const input = a2uiSummaryActionInput(surface, action, new Date().toISOString());
                 if (input === undefined) return;
+                setNotice(null);
                 setSending(action.key);
                 const result = await runAtomCommand(
                   appAtomRegistry,

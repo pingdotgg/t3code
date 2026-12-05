@@ -298,7 +298,19 @@ class Parser {
           if (digits === "" || code > MAX_CODE_POINT) this.fail("Invalid \\u{} escape");
           return single(code);
         }
-        return single(this.hex(4));
+        const unit = this.hex(4);
+        // In `u` mode an escaped surrogate pair is one code point, as the input is.
+        if (unit >= 0xd800 && unit <= 0xdbff && this.peek() === "\\" && this.peek(1) === "u") {
+          const low = Number.parseInt(
+            this.chars.slice(this.index + 2, this.index + 6).join(""),
+            16,
+          );
+          if (low >= 0xdc00 && low <= 0xdfff) {
+            this.index += 6;
+            return single(0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00));
+          }
+        }
+        return single(unit);
       }
       case "-":
         if (inClass) return single(0x2d);
@@ -323,9 +335,10 @@ class Parser {
       if (char === undefined) this.fail("Unterminated character class");
       if (char === "\\") {
         this.index++;
+        // The letter after the backslash names a class escape; `\x4d` ends in `d` but is one char.
+        const isClassEscape = "dDwWsS".includes(this.peek() ?? "");
         const set = this.escape(true);
         const only = set.length === 1 && set[0]![0] === set[0]![1] ? set[0]![0] : undefined;
-        const isClassEscape = "dDwWsS".includes(this.chars[this.index - 1] ?? "");
         return { set, single: isClassEscape ? undefined : only };
       }
       this.index++;
@@ -376,7 +389,7 @@ function firstSet(node: Node): Ranges {
     case "group":
       return normalize(node.alt.flatMap((branch) => sequenceFirstSet(branch)));
     case "repeat":
-      return firstSet(node.node);
+      return node.max === 0 ? [] : firstSet(node.node);
   }
 }
 
@@ -400,7 +413,7 @@ function consumedSet(node: Node): Ranges {
     case "group":
       return normalize(node.alt.flatMap((branch) => branch.flatMap(consumedSet)));
     case "repeat":
-      return consumedSet(node.node);
+      return node.max === 0 ? [] : consumedSet(node.node);
   }
 }
 

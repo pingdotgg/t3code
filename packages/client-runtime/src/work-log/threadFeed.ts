@@ -73,7 +73,7 @@ import {
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { truncate } from "@t3tools/shared/String";
-import type { A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
+import { a2uiCardFilter, type A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
@@ -2851,8 +2851,6 @@ export function buildThreadFeed(
     }
     const surfaces = item.type === "dynamic_tool" ? a2uiSurfacesFromToolItem(item) : undefined;
     for (const surface of surfaces ?? []) {
-      // A later call only updates the surface its creating call shows.
-      if (!surface.created) continue;
       rowEntries.push({
         type: "a2ui-surface",
         id: `a2ui-surface:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}:${surface.surfaceKey}`,
@@ -2869,6 +2867,20 @@ export function buildThreadFeed(
       entryRows.push(index);
     }
   }
+  // Rows cache every reference; which one gets the card depends on the rows before it.
+  const showSurfaceCard = a2uiCardFilter(
+    prefix.flatMap((entry) => (entry.type === "a2ui-surface" ? [entry.surface] : [])),
+  );
+  let kept = 0;
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    if (entry.type === "a2ui-surface" && !showSurfaceCard(entry.surface)) continue;
+    entries[kept] = entry;
+    entryRows[kept] = entryRows[index]!;
+    kept += 1;
+  }
+  entries.length = kept;
+  entryRows.length = kept;
   const retainedMessageIds = new Set([
     ...foldedAnswerRunIdByMessageId.keys(),
     ...entries.flatMap((entry) => (entry.type === "message" ? [entry.id] : [])),

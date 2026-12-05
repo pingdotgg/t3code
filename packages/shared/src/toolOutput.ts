@@ -482,6 +482,10 @@ export function readToolOutputImage(block: unknown): ToolOutputImage | null {
 
 function outputBlocks(value: unknown): ReadonlyArray<unknown> {
   if (Array.isArray(value)) return value;
+  // A result that also sent A2UI surfaces is wrapped beside their references; its images stay.
+  if (Predicate.isObject(value) && A2UI_OUTPUT_KEY in value && "result" in value) {
+    return outputBlocks(value.result);
+  }
   if (Predicate.isObject(value) && Array.isArray(value.content)) return value.content;
   return [value];
 }

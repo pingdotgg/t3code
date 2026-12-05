@@ -1,12 +1,18 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, ThreadId, type A2uiSubmitActionInput } from "@t3tools/contracts";
+import {
+  ProjectId,
+  ThreadId,
+  type A2uiSubmitActionInput,
+  type A2uiSurfaceSnapshot,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -158,6 +164,8 @@ layer("A2uiSurfaces", (it) => {
       const surfaces = yield* A2uiSurfaces.A2uiSurfaces;
       yield* surfaces.apply({ threadId, messages: form("message"), origin: { type: "t3" } });
       yield* surfaces.apply({ threadId, messages: form("failing"), origin: { type: "t3" } });
+      yield* surfaces.apply({ threadId, messages: form("queued"), origin: { type: "t3" } });
+      const sql = yield* SqlClient.SqlClient;
       const sent = yield* Ref.make<
         ReadonlyArray<ThreadManagementService.ThreadManagementSendInput>
       >([]);
@@ -165,9 +173,16 @@ layer("A2uiSurfaces", (it) => {
         getThreadRecords: (() =>
           Effect.succeed({ thread: { projectId: ProjectId.make("project") } })) as never,
         sendToThread: (input) =>
-          input.threadId === threadId && input.text.includes('"failing"')
+          input.text.includes('"failing"')
             ? Effect.die("provider unavailable")
-            : Ref.update(sent, (all) => [...all, input]).pipe(Effect.as({} as never)),
+            : input.text.includes('"queued"')
+              ? // The message commits, then reading back its result fails.
+                sql`
+                  INSERT INTO orchestration_v2_command_receipts
+                    (command_id, thread_id, command_type, accepted_at, result_sequence, status)
+                  VALUES (${input.commandId}, ${threadId}, 'message.dispatch', '', 1, 'accepted')
+                `.pipe(Effect.orDie, Effect.andThen(Effect.die("projection read failed")))
+              : Ref.update(sent, (all) => [...all, input]).pipe(Effect.as({} as never)),
       });
 
       const result = yield* submitA2uiAction(submit("message", 0, "Ada")).pipe(
@@ -176,6 +191,8 @@ layer("A2uiSurfaces", (it) => {
       assert.deepEqual(result, { outcome: "submitted", delivery: "message" });
       const [message] = yield* Ref.get(sent);
       assert.strictEqual(message?.mode, "queue");
+      // A retried send reuses the id, so the queue cannot hold the answer twice.
+      assert.strictEqual(message?.commandId, "a2ui-action:thread-a2ui:message:0:0");
       assert.strictEqual(message?.createdBy, "user");
       assert.include(message?.text, '"sourceComponentId": "go"');
       assert.include(message?.text, '"a2uiRendererDataModel"');
@@ -185,6 +202,91 @@ layer("A2uiSurfaces", (it) => {
       );
       assert.isTrue(failed._tag === "Failure");
       assert.strictEqual((yield* surfaces.get(threadId, "failing"))?.status, "open");
+
+      // Its message is queued, so the form stays answered instead of inviting a second answer.
+      const queued = yield* submitA2uiAction(submit("queued", 0, "Ada")).pipe(
+        Effect.provide(threadManagement),
+      );
+      assert.deepEqual(queued, { outcome: "submitted", delivery: "message" });
+      const locked = yield* surfaces.get(threadId, "queued");
+      assert.strictEqual(locked?.status, "submitted");
+      assert.isUndefined(locked?.submission?.pending);
+    }),
+  );
+  it.effect("on restart, keeps delivered answers and reopens ones that never left", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const surfaces = yield* A2uiSurfaces.A2uiSurfaces;
+      const sql = yield* SqlClient.SqlClient;
+      for (const surfaceId of ["lost", "landed"]) {
+        yield* surfaces.apply({ threadId, messages: form(surfaceId), origin: { type: "t3" } });
+        // Claimed, then the server stopped before it confirmed the send.
+        yield* surfaces.claim(submit(surfaceId, 0, "Ada"));
+      }
+      yield* sql`
+        INSERT INTO orchestration_v2_command_receipts
+          (command_id, thread_id, command_type, accepted_at, result_sequence, status)
+        VALUES ('a2ui-action:thread-a2ui:landed:0:0', ${threadId}, 'message.dispatch', '', 1, 'accepted')
+      `;
+      const restarted = yield* A2uiSurfaces.A2uiSurfaces.pipe(
+        Effect.provide(Layer.fresh(A2uiSurfaces.layer).pipe(Layer.provide(labOn))),
+      );
+      assert.strictEqual((yield* restarted.get(threadId, "lost"))?.status, "open");
+      const landed = yield* restarted.get(threadId, "landed");
+      assert.strictEqual(landed?.status, "submitted");
+      assert.isUndefined(landed?.submission?.pending);
+    }),
+  );
+  it.effect("keeps each waiting call to its own surfaces and generation", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const surfaces = yield* A2uiSurfaces.A2uiSurfaces;
+      const until = (surfaceKey: string, ready: (surface: A2uiSurfaceSnapshot | null) => boolean) =>
+        surfaces.stream(threadId, surfaceKey).pipe(Stream.filter(ready), Stream.runHead);
+      const wait = (messages: ReadonlyArray<unknown>) =>
+        Effect.forkChild(
+          surfaces.applyAndWait({
+            threadId,
+            messages,
+            origin: { type: "t3" },
+            timeout: "1 minute",
+          }),
+        );
+
+      // A second call takes over one of the first call's surfaces.
+      const first = yield* wait([...form("left"), ...form("right")]);
+      yield* until("left", (surface) => surface?.waiting === true);
+      const second = yield* wait([
+        { version: "1.0", updateDataModel: { surfaceId: "right", path: "/name", value: "x" } },
+      ]);
+      yield* until("right", (surface) => surface?.revision === 1 && surface.waiting);
+      // Answering the first call's other surface must leave the second call waiting.
+      yield* surfaces.claim(submit("left", 0, "Ada"));
+      assert.strictEqual(
+        Option.getOrUndefined((yield* Fiber.join(first)).delivered)?.action.surfaceId,
+        "left",
+      );
+      assert.deepEqual(yield* surfaces.claim(submit("right", 1, "Grace")), {
+        outcome: "submitted",
+        delivery: "tool_result",
+      });
+      assert.strictEqual(
+        Option.getOrUndefined((yield* Fiber.join(second)).delivered)?.action.surfaceId,
+        "right",
+      );
+
+      // A surface deleted and created again is new: its answer is not the old call's.
+      const stale = yield* wait(form("again"));
+      yield* until("again", (surface) => surface?.waiting === true);
+      yield* surfaces.apply({
+        threadId,
+        messages: [{ version: "1.0", deleteSurface: { surfaceId: "again" } }, ...form("again")],
+        origin: { type: "t3" },
+      });
+      const claim = yield* surfaces.claim({ ...submit("again", 1, "Ada"), generation: 1 });
+      assert.strictEqual(claim.outcome === "submitted" ? claim.delivery : claim.outcome, "message");
+      yield* TestClock.adjust("2 minutes");
+      assert.isTrue(Option.isNone((yield* Fiber.join(stale)).delivered));
     }),
   );
 });

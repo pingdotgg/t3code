@@ -1581,9 +1581,7 @@ export const layerWsRpc = (
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const a2uiSurfaces = yield* A2uiSurfaces.A2uiSurfaces;
       const a2uiActionContext = yield* Effect.context<
-        | A2uiSurfaces.A2uiSurfaces
-        | ThreadManagementService.ThreadManagementService
-        | SecureRandom.SecureRandom
+        A2uiSurfaces.A2uiSurfaces | ThreadManagementService.ThreadManagementService
       >();
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;

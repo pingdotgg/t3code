@@ -8,7 +8,7 @@ import {
   type A2uiJson,
 } from "./protocol.ts";
 import { isA2uiRegexError, testA2uiRegex } from "./regex.ts";
-import { getAtPointer, joinJsonPointer, parseJsonPointer } from "./surface.ts";
+import { getAtPointer, joinJsonPointer, parseJsonPointer, setOwn } from "./surface.ts";
 
 /** Where a binding resolves: the data model, the template item it sits in, and template indices. */
 export interface A2uiScope {
@@ -64,7 +64,11 @@ const isA2uiValidationResult = (value: unknown): value is A2uiValidationResult =
 export function resolveA2uiPath(path: string, scope: A2uiScope): string {
   if (path.startsWith("/")) return path;
   if (path === "" || path === ".") return scope.basePath;
-  return joinJsonPointer(scope.basePath, path.split("/"));
+  // Relative tokens are already escaped; decode them so joining does not escape them twice.
+  return joinJsonPointer(
+    scope.basePath,
+    path.split("/").map((token) => token.replaceAll("~1", "/").replaceAll("~0", "~")),
+  );
 }
 
 export function readA2uiPath(path: string, scope: A2uiScope): unknown {
@@ -108,12 +112,18 @@ export function parseA2uiNumber(value: unknown): number {
 function unescapeLiteral(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(unescapeLiteral);
   if (!isA2uiRecord(value)) return value;
-  const result: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    result[key.startsWith("@@") ? key.slice(1) : key] = unescapeLiteral(entry);
-  }
-  return result;
+  // fromEntries keeps a `__proto__` key as data rather than setting the prototype.
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key.startsWith("@@") ? key.slice(1) : key,
+      unescapeLiteral(entry),
+    ]),
+  );
 }
+
+const MAX_EVALUATION_STEPS = 10_000;
+const MAX_FORMATTED_LENGTH = 10_000;
+let evaluationSteps = 0;
 
 /** Resolves a `Dynamic*` value: a literal, a `{"@path"}` binding, or a `{"@call"}` function call. */
 export function evaluateA2ui(
@@ -124,6 +134,12 @@ export function evaluateA2ui(
 ): unknown {
   if (depth > A2UI_MAX_EXPRESSION_DEPTH) {
     throw expressionError("Expression nesting is too deep.");
+  }
+  // One budget per top-level evaluation: nested calls and interpolations can branch, so depth
+  // alone does not bound the work. Evaluation is synchronous, so a module counter is safe.
+  if (depth === 0) evaluationSteps = 0;
+  if (++evaluationSteps > MAX_EVALUATION_STEPS) {
+    throw expressionError("Expression is too costly to evaluate.");
   }
   if (isBinding(value)) return readA2uiPath(value["@path"], scope);
   if (isCall(value)) return callA2uiFunction(value, scope, options, depth + 1);
@@ -423,12 +439,15 @@ export function formatA2uiString(
   options: A2uiEvalOptions = {},
   depth = 0,
 ): string {
+  if (depth === 0) evaluationSteps = 0;
   const parser = new TemplateParser(template, scope, options, depth);
   return parser.template();
 }
 
 class TemplateParser {
   private index = 0;
+  /** `${...}` open around the cursor; argument interpolations nest inside one parser. */
+  private nesting = 0;
   private readonly text: string;
   private readonly scope: A2uiScope;
   private readonly options: A2uiEvalOptions;
@@ -448,6 +467,7 @@ class TemplateParser {
         this.index += 3;
       } else if (this.text.startsWith("${", this.index)) {
         output += a2uiDisplayString(this.interpolation());
+        if (output.length > MAX_FORMATTED_LENGTH) this.fail("output is too long");
       } else {
         output += this.text[this.index++];
       }
@@ -465,13 +485,17 @@ class TemplateParser {
 
   /** At `${`. */
   private interpolation(): unknown {
-    if (this.depth > A2UI_MAX_EXPRESSION_DEPTH) this.fail("expression nesting is too deep");
+    if (this.depth + this.nesting > A2UI_MAX_EXPRESSION_DEPTH) {
+      this.fail("expression nesting is too deep");
+    }
+    this.nesting++;
     this.index += 2;
     this.skipSpaces();
     const value = this.expression();
     this.skipSpaces();
     if (this.text[this.index] !== "}") this.fail('expected "}"');
     this.index++;
+    this.nesting--;
     return value;
   }
 
@@ -507,6 +531,8 @@ class TemplateParser {
         this.depth + 1,
       );
     }
+    const literal = /^(?:'|"|(?:true|false|null|-?\d+(?:\.\d+)?)\s*\})/.exec(rest);
+    if (literal !== null) return this.argument();
     let path = "";
     while (this.index < this.text.length && this.text[this.index] !== "}") {
       path += this.text[this.index++];
@@ -578,9 +604,12 @@ export function evaluateA2uiChecks(
     }
     if (isA2uiValidationResult(result)) {
       if (!result.valid) {
+        // The result may come from the data model, so its fields are untrusted.
         failures.push({
-          message: result.message ?? fallback ?? "Invalid value.",
-          severity: result.severity ?? "error",
+          message:
+            typeof result.message === "string" ? result.message : (fallback ?? "Invalid value."),
+          severity:
+            result.severity === "warning" || result.severity === "info" ? result.severity : "error",
         });
       }
     } else if (!coerceA2uiBoolean(result)) {
@@ -606,7 +635,7 @@ export function resolveA2uiActionEvent(
   const context: Record<string, A2uiJson> = {};
   if (isA2uiRecord(event.context)) {
     for (const [key, value] of Object.entries(event.context)) {
-      context[key] = toJson(evaluateA2ui(value, scope, { ...options, userActivated: true }));
+      setOwn(context, key, toJson(evaluateA2ui(value, scope, { ...options, userActivated: true })));
     }
   }
   const userMessage =

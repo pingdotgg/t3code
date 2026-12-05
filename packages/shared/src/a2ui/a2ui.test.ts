@@ -11,7 +11,8 @@ import {
 import type { A2uiSurfaceState } from "./protocol.ts";
 import { compileA2uiRegex, testA2uiRegex } from "./regex.ts";
 import { applyA2uiMessages } from "./surface.ts";
-import { resolveA2uiChildren } from "./tree.ts";
+import { a2uiCardFilter } from "./reference.ts";
+import { a2uiSurfaceFitsBudget, checkA2uiSurfaceTree, resolveA2uiChildren } from "./tree.ts";
 import { a2uiSurfacesFromToolItem } from "../toolOutput.ts";
 import { validateA2uiMessages } from "./validate.ts";
 
@@ -296,6 +297,84 @@ describe("a2uiSurfacesFromToolItem", () => {
       }),
     ).toEqual([
       { surfaceKey: "signup", surfaceId: "signup", generation: 0, created: true, pending: true },
+    ]);
+  });
+});
+
+describe("bounds on agent input", () => {
+  it("rejects a data path that would allocate a huge array", () => {
+    const surface = {
+      surfaceId: "s",
+      catalogId: "",
+      sendDataModel: false,
+      components: {},
+      dataModel: {},
+    };
+    const result = applyA2uiMessages(
+      () => surface,
+      [
+        {
+          version: "1.0",
+          updateDataModel: { surfaceId: "s", path: "/items/1000000000", value: 1 },
+        },
+      ],
+    );
+    expect(result.errors.map((error) => error.code)).toEqual(["VALIDATION_FAILED"]);
+
+    // `01` is no array index; writing it must not turn the list into an object.
+    const listed = applyA2uiMessages(
+      () => ({ ...surface, dataModel: { items: ["first", "second"] } }),
+      [{ version: "1.0", updateDataModel: { surfaceId: "s", path: "/items/01", value: "x" } }],
+    );
+    expect(listed.errors.map((error) => error.code)).toEqual(["VALIDATION_FAILED"]);
+  });
+
+  it("refuses surfaces that contain themselves or expand past the render budget", () => {
+    const surface = (components: Record<string, unknown>): A2uiSurfaceState => ({
+      surfaceId: "s",
+      catalogId: "",
+      sendDataModel: false,
+      dataModel: {},
+      components: components as A2uiSurfaceState["components"],
+    });
+    // 30 Columns each naming the next one twice: 30 components, 2^30 rendered instances.
+    const components: Record<string, { readonly [key: string]: unknown }> = {};
+    for (let i = 0; i < 30; i++) {
+      const next = i === 29 ? [] : [`c${i + 1}`, `c${i + 1}`];
+      const id = i === 0 ? "root" : `c${i}`;
+      components[id] = { id, component: "Column", children: next };
+    }
+    expect(a2uiSurfaceFitsBudget(components, rootA2uiScope({}))).toBe(false);
+    expect(checkA2uiSurfaceTree(surface(components))?.code).toBe("VALIDATION_FAILED");
+    // A button labelled by the row that holds it.
+    const cyclic = surface({
+      root: { id: "root", component: "Row", children: ["go"] },
+      go: { id: "go", component: "Button", child: "root", action: { event: { name: "go" } } },
+    });
+    expect(checkA2uiSurfaceTree(cyclic)?.code).toBe("INTEGRITY_ERROR");
+    expect(checkA2uiSurfaceTree(surface({ root: { id: "root", component: "Text" } }))).toBe(
+      undefined,
+    );
+  });
+
+  it("stops nested interpolations at the expression depth limit", () => {
+    expect(() => formatA2uiString("${f(a:".repeat(20_000), rootA2uiScope({}))).toThrow(/too deep/);
+  });
+
+  it("shows an updated surface once, at its creating call when that call is loaded", () => {
+    const ref = (created: boolean, generation = 0) => ({
+      surfaceKey: "form",
+      surfaceId: "form",
+      generation,
+      created,
+    });
+    const loaded = a2uiCardFilter();
+    expect([ref(true), ref(false), ref(false)].map(loaded)).toEqual([true, false, false]);
+    const creatorNotLoaded = a2uiCardFilter();
+    expect([ref(false), ref(false), ref(true, 1)].map(creatorNotLoaded)).toEqual([
+      true,
+      false,
+      true,
     ]);
   });
 });

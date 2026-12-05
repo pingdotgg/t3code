@@ -46,6 +46,8 @@ export const A2uiSubmission = Schema.Struct({
   dataModel: Schema.optional(A2uiJsonRecord),
   delivery: A2uiActionDelivery,
   submittedAt: IsoDateTime,
+  /** Claimed but not yet confirmed as reaching the agent; a restart opens it again. */
+  pending: Schema.optional(Schema.Boolean),
 });
 export type A2uiSubmission = typeof A2uiSubmission.Type;
 

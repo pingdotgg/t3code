@@ -114,6 +114,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -154,7 +155,7 @@ import {
   MCP_APP_OUTPUT_KEY,
   MCP_APP_RESOURCE_SCHEME,
 } from "@t3tools/shared/mcpApp";
-import type { A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
+import { A2UI_OUTPUT_KEY, type A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
 import * as A2uiSurfaces from "../../a2ui/A2uiSurfaces.ts";
 import { ingestMcpA2uiSurfaces, withA2uiSurfaceReferences } from "../../a2ui/McpA2uiResources.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
@@ -5095,6 +5096,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       ...artifacts.turnItem,
                       output: {
                         [MCP_APP_OUTPUT_KEY]: reference,
+                        // An app call can also send A2UI surfaces; keep their references.
+                        ...(Predicate.isObject(artifacts.turnItem.output) &&
+                        A2UI_OUTPUT_KEY in artifacts.turnItem.output
+                          ? { [A2UI_OUTPUT_KEY]: artifacts.turnItem.output[A2UI_OUTPUT_KEY] }
+                          : {}),
                         result:
                           item.status === "failed"
                             ? { ...item.result, isError: true }

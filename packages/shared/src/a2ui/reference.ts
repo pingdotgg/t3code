@@ -10,7 +10,7 @@ export interface A2uiSurfaceReference {
   readonly surfaceKey: string;
   readonly surfaceId: string;
   readonly generation: number;
-  /** Only the call that created a surface shows it; later calls only update it in place. */
+  /** The creating call shows the surface; later calls update it in place (see `a2uiCardFilter`). */
   readonly created: boolean;
   /** Set for a surface another MCP server's tool sent. */
   readonly mcp?: { readonly server: string; readonly tool: string };
@@ -22,7 +22,25 @@ export interface A2uiSurfaceReference {
 export const mcpSurfaceKey = (server: string, surfaceId: string) =>
   `${MCP_SURFACE_KEY_PREFIX}${server}/${surfaceId}`;
 
-const isMcpSurfaceKey = (surfaceKey: string) => surfaceKey.startsWith(MCP_SURFACE_KEY_PREFIX);
+export const isMcpSurfaceKey = (surfaceKey: string) =>
+  surfaceKey.startsWith(MCP_SURFACE_KEY_PREFIX);
+
+/**
+ * Which references in timeline order get a card: one per surface generation, at the creating call,
+ * or at the first loaded update when the creating call is outside the loaded history.
+ */
+export function a2uiCardFilter(shownBefore: Iterable<A2uiSurfaceReference> = []) {
+  const shown = new Set<string>();
+  const show = (surface: A2uiSurfaceReference): boolean => {
+    if (surface.pending === true) return true;
+    const key = `${surface.surfaceKey}\u0000${surface.generation}`;
+    if (!surface.created && shown.has(key)) return false;
+    shown.add(key);
+    return true;
+  };
+  for (const surface of shownBefore) show(surface);
+  return show;
+}
 
 const boundedString = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= max;

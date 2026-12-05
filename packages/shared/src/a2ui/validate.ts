@@ -419,7 +419,10 @@ class Validator {
         '"Surface" is created by createSurface and cannot be sent.',
       );
     }
-    const spec = typeof value.component === "string" ? COMPONENTS[value.component] : undefined;
+    const spec =
+      typeof value.component === "string" && Object.hasOwn(COMPONENTS, value.component)
+        ? COMPONENTS[value.component]
+        : undefined;
     if (spec === undefined) {
       return this.fail(
         `${path}/component`,
@@ -517,7 +520,7 @@ class Validator {
     });
   }
 
-  private value(value: unknown, kind: Kind, path: string, userActivated = false) {
+  private value(value: unknown, kind: Kind, path: string, userActivated = false, depth = 0) {
     if (typeof kind === "object") {
       if (typeof value !== "string" || !kind.enum.includes(value)) {
         this.fail(path, `Expected one of ${kind.enum.map((entry) => `"${entry}"`).join(", ")}.`);
@@ -526,7 +529,7 @@ class Validator {
     }
     const literal = (predicate: (entry: unknown) => boolean, expected: string) => {
       if (isA2uiRecord(value) && ("@path" in value || "@call" in value)) {
-        return this.dynamicObject(value, path, userActivated);
+        return this.dynamicObject(value, path, userActivated, depth);
       }
       if (!predicate(value)) {
         this.fail(
@@ -551,7 +554,7 @@ class Validator {
       case "any":
         if (isA2uiRecord(value)) {
           if ("@path" in value || "@call" in value)
-            return this.dynamicObject(value, path, userActivated);
+            return this.dynamicObject(value, path, userActivated, depth);
           const reserved = Object.keys(value).find((key) => RESERVED_KEY.test(key));
           if (reserved !== undefined) {
             this.fail(
@@ -567,7 +570,9 @@ class Validator {
         if (!Array.isArray(value) || value.length < 2) {
           return this.fail(path, "Expected an array of at least two booleans or bindings.");
         }
-        value.forEach((entry, index) => this.value(entry, "DynamicBoolean", `${path}/${index}`));
+        value.forEach((entry, index) =>
+          this.value(entry, "DynamicBoolean", `${path}/${index}`, userActivated, depth),
+        );
         return;
       case "ComponentId":
         if (typeof value !== "string" || !isA2uiIdentifier(value)) {
@@ -716,7 +721,8 @@ class Validator {
     }
     this.allowedKeys(value, path, ["@call", "args", "catalogId"]);
     const name = value["@call"];
-    const spec = typeof name === "string" ? FUNCTIONS[name] : undefined;
+    const spec =
+      typeof name === "string" && Object.hasOwn(FUNCTIONS, name) ? FUNCTIONS[name] : undefined;
     if (spec === undefined) {
       return this.fail(
         `${path}/@call`,
@@ -779,7 +785,7 @@ class Validator {
         }
         continue;
       }
-      this.value(entry, kind, entryPath, userActivated);
+      this.value(entry, kind, entryPath, userActivated, depth + 1);
     }
     if (name === "regex" && typeof args?.pattern === "string") {
       try {

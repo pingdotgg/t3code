@@ -465,12 +465,28 @@ interface ContainerProps extends LeafProps {
 
 function A2uiText({ component, scope }: LeafProps) {
   const resolve = useResolve(scope);
+  const resolveMedia = useResolveMedia(scope);
   const inButton = use(InButtonCtx);
-  const text = a2uiDisplayString(resolve(component.text));
-  if (inButton) return <span>{text}</span>;
+  const live = a2uiDisplayString(resolve(component.text));
+  // Markdown loads images and link favicons, which would send what the user types to the agent's
+  // chosen host before they submit. Text that shows unsent input is therefore drawn as plain text.
+  const sent = a2uiDisplayString(resolveMedia(component.text));
+  if (inButton) return <span>{live}</span>;
+  if (live !== sent) {
+    return (
+      <p
+        className={cn(
+          "min-w-0 whitespace-pre-wrap",
+          component.variant === "caption" && "text-muted-foreground text-xs",
+        )}
+      >
+        {live}
+      </p>
+    );
+  }
   return (
     <ChatMarkdown
-      text={text}
+      text={sent}
       cwd={undefined}
       className={cn("min-w-0", component.variant === "caption" && "text-muted-foreground text-xs")}
     />
@@ -501,9 +517,10 @@ function A2uiIcon({ component, scope }: LeafProps) {
   const resolve = useResolve(scope);
   const name = resolve(component.name);
   if (isA2uiRecord(name) || (isA2uiRecord(component.name) && "svgPath" in component.name)) {
-    const path = safeA2uiSvgPath(
-      resolve(isA2uiRecord(component.name) ? component.name.svgPath : undefined),
-    );
+    // A literal {svgPath} may bind the path; a bound name resolves to the {svgPath} object itself.
+    const source =
+      isA2uiRecord(component.name) && "svgPath" in component.name ? component.name : name;
+    const path = safeA2uiSvgPath(resolve(isA2uiRecord(source) ? source.svgPath : undefined));
     if (path === undefined) return null;
     return (
       <svg viewBox="0 0 24 24" className="size-5 fill-current" aria-hidden="true">
@@ -511,7 +528,7 @@ function A2uiIcon({ component, scope }: LeafProps) {
       </svg>
     );
   }
-  const Icon = typeof name === "string" ? ICONS[name] : undefined;
+  const Icon = typeof name === "string" && Object.hasOwn(ICONS, name) ? ICONS[name] : undefined;
   return Icon === undefined ? null : <Icon className="size-5" aria-hidden="true" />;
 }
 
@@ -569,8 +586,11 @@ function A2uiTabs({ component, scope, depth, ancestors }: ContainerProps) {
             onClick={() => setSelected(tabIndex)}
             onKeyDown={(event) => {
               if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+              event.preventDefault();
               const step = event.key === "ArrowRight" ? 1 : -1;
-              setSelected((tabIndex + step + tabs.length) % tabs.length);
+              const next = (index + step + tabs.length) % tabs.length;
+              setSelected(next);
+              document.getElementById(`${base}-tab-${next}`)?.focus();
             }}
             className={cn(
               "-mb-px border-b-2 px-2.5 py-1.5 text-sm",
@@ -799,8 +819,8 @@ function A2uiChoicePicker({ component, scope }: LeafProps) {
         aria-labelledby={field.label ? groupLabelId : undefined}
         className="flex flex-col gap-1.5"
       >
-        {options.map((option) => {
-          const optionId = `${field.id}-${option.value.replace(/[^\w-]/g, "_")}`;
+        {options.map((option, optionIndex) => {
+          const optionId = `${field.id}-option-${optionIndex}`;
           return (
             <div key={option.value} className="flex items-center gap-2">
               <Checkbox
@@ -829,8 +849,8 @@ function A2uiChoicePicker({ component, scope }: LeafProps) {
         aria-labelledby={field.label ? groupLabelId : undefined}
         onValueChange={(next) => field.write(typeof next === "string" ? [next] : [])}
       >
-        {options.map((option) => {
-          const optionId = `${field.id}-${option.value.replace(/[^\w-]/g, "_")}`;
+        {options.map((option, optionIndex) => {
+          const optionId = `${field.id}-option-${optionIndex}`;
           return (
             <div key={option.value} className="flex items-center gap-2">
               <Radio id={optionId} value={option.value} />

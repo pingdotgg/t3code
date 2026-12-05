@@ -23,7 +23,7 @@ import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/tool
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
-import type { A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
+import { a2uiCardFilter, type A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
 import {
   a2uiSurfacesFromToolItem,
   htmlRenderFromToolItem,
@@ -602,9 +602,11 @@ export interface TimelineEntriesProjection {
 
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
+  shownSurfaces: Iterable<A2uiSurfaceReference> = [],
 ): TimelineEntry[] {
   const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
+  const showSurfaceCard = a2uiCardFilter(shownSurfaces);
   const attemptByRootNodeId = new Map(
     (input.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),
   );
@@ -809,8 +811,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
     const surfaces = item.type === "dynamic_tool" ? a2uiSurfacesFromToolItem(item) : undefined;
     for (const surface of surfaces ?? []) {
-      // A later call only updates the surface its creating call shows.
-      if (!surface.created) continue;
+      if (!showSurfaceCard(surface)) continue;
       entries.push({
         id: `a2ui-surface:${item.id}:${surface.surfaceKey}`,
         kind: "a2ui-surface",
@@ -1130,10 +1131,13 @@ function reuseTimelineEntries(
   if (rederivedCount !== rederivedEntries.size) return null;
   if (appended) {
     entries.push(
-      ...deriveTimelineEntriesFromVisibleTurnItems({
-        ...input,
-        visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
-      }),
+      ...deriveTimelineEntriesFromVisibleTurnItems(
+        {
+          ...input,
+          visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
+        },
+        entries.flatMap((entry) => (entry.kind === "a2ui-surface" ? [entry.surface] : [])),
+      ),
     );
   }
   return entries;

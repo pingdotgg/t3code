@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+
 import {
   A2UI_BASIC_CATALOG_ID,
   A2UI_MAX_COMPONENTS,
@@ -45,9 +47,31 @@ export function getAtPointer(root: unknown, tokens: ReadonlyArray<string>): unkn
   return current;
 }
 
+// A pointer this deep, or an index this far out, is a mistake or an attack: `/items/1000000000`
+// would otherwise allocate a billion slots before any size check runs.
+const MAX_POINTER_DEPTH = 64;
+const MAX_ARRAY_INDEX = 10_000;
+
+export class A2uiPointerError extends Schema.TaggedError<A2uiPointerError>()("A2uiPointerError", {
+  message: Schema.String,
+}) {}
+
+const isA2uiPointerError = Schema.is(A2uiPointerError);
+
+/** Sets an own data property, so a key such as `__proto__` stays data instead of a prototype. */
+export function setOwn<T>(record: Record<string, T>, key: string, value: T) {
+  Object.defineProperty(record, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
 /**
  * Upsert semantics from the spec: missing containers are created, and `null` (or `undefined`)
- * removes the key. Returns a new root and leaves the input untouched.
+ * removes the key. Returns a new root and leaves the input untouched. Throws `A2uiPointerError`
+ * for a pointer deeper than 64 tokens or an array index past 10,000.
  */
 export function setAtPointer(
   root: A2uiDataModel,
@@ -57,14 +81,27 @@ export function setAtPointer(
   if (tokens.length === 0) {
     return isA2uiRecord(value) ? (value as A2uiDataModel) : {};
   }
+  if (tokens.length > MAX_POINTER_DEPTH) {
+    throw new A2uiPointerError({
+      message: `A data path may have at most ${MAX_POINTER_DEPTH} parts.`,
+    });
+  }
   const write = (container: unknown, index: number): A2uiJson | undefined => {
     const token = tokens[index]!;
     const last = index === tokens.length - 1;
     const indexToken = /^(0|[1-9][0-9]*|-)$/.test(token);
+    if (!indexToken && Array.isArray(container)) {
+      throw new A2uiPointerError({ message: `"${token}" is not an array index.` });
+    }
     // A missing container addressed by an index becomes an array, as list templates expect.
     if (indexToken && (Array.isArray(container) || container === undefined || container === null)) {
       const copy = [...((container ?? []) as A2uiJson[])];
       const position = token === "-" ? copy.length : Number(token);
+      if (position > MAX_ARRAY_INDEX) {
+        throw new A2uiPointerError({
+          message: `An array index may be at most ${MAX_ARRAY_INDEX}.`,
+        });
+      }
       if (last) {
         if (value === null || value === undefined) {
           if (position < copy.length) copy.splice(position, 1);
@@ -80,14 +117,10 @@ export function setAtPointer(
     const record: Record<string, A2uiJson> = isA2uiRecord(container)
       ? { ...(container as Record<string, A2uiJson>) }
       : {};
-    if (last) {
-      if (value === null || value === undefined) delete record[token];
-      else record[token] = value;
-      return record;
-    }
-    const next = write(record[token], index + 1);
-    if (next === undefined) delete record[token];
-    else record[token] = next;
+    const current = Object.hasOwn(record, token) ? record[token] : undefined;
+    const next = last ? value : write(current, index + 1);
+    if (next === null || next === undefined) delete record[token];
+    else setOwn(record, token, next);
     return record;
   };
   const updated = write(root, 0);
@@ -171,10 +204,19 @@ export function applyA2uiMessages(
       });
     } else if ("updateDataModel" in message) {
       const tokens = parseJsonPointer(message.updateDataModel.path ?? "/") ?? [];
-      surfaces.set(surfaceId, {
-        ...surface,
-        dataModel: setAtPointer(surface.dataModel, tokens, message.updateDataModel.value),
-      });
+      let dataModel: A2uiDataModel;
+      try {
+        dataModel = setAtPointer(surface.dataModel, tokens, message.updateDataModel.value);
+      } catch (error) {
+        errors.push({
+          code: "VALIDATION_FAILED",
+          surfaceId,
+          path: `/${index}/updateDataModel/path`,
+          message: isA2uiPointerError(error) ? error.message : "Invalid data path.",
+        });
+        return;
+      }
+      surfaces.set(surfaceId, { ...surface, dataModel });
     } else {
       surfaces.set(surfaceId, null);
     }
@@ -210,6 +252,6 @@ function indexComponents(
 ): Readonly<Record<string, A2uiComponent>> {
   const next: Record<string, A2uiComponent> = { ...base };
   // An update replaces a component definition in full.
-  for (const component of components) next[component.id] = component;
+  for (const component of components) setOwn(next, component.id, component);
   return next;
 }

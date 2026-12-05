@@ -12,7 +12,8 @@ import {
   type A2uiDataModel,
 } from "@t3tools/shared/a2ui/protocol";
 import type { A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
-import { parseJsonPointer, setAtPointer } from "@t3tools/shared/a2ui/surface";
+import { parseJsonPointer, setAtPointer, setOwn } from "@t3tools/shared/a2ui/surface";
+import { a2uiSurfaceFitsBudget } from "@t3tools/shared/a2ui/tree";
 import { T, useGT, useLocale } from "gt-react";
 import { CheckIcon, HourglassIcon, LayoutPanelTopIcon } from "lucide-react";
 import { useId, useState } from "react";
@@ -102,8 +103,11 @@ export function A2uiSurfaceView(props: {
   const components: Record<string, A2uiComponent> = {};
   for (const component of surface.components) {
     if (typeof component.id === "string" && typeof component.component === "string") {
-      components[component.id] = component as A2uiComponent;
+      setOwn(components, component.id, component as A2uiComponent);
     }
+  }
+  if (!a2uiSurfaceFitsBudget(components, rootA2uiScope(dataModel))) {
+    return <Notice>{gt`This form is too large to show.`}</Notice>;
   }
   const readOnly = !props.interactive || surface.status !== "open" || sending;
 
@@ -199,11 +203,16 @@ export function A2uiSurfaceView(props: {
           readOnly,
           locale,
           idPrefix,
-          setValue: (pointer, value) =>
-            setHeld({
-              revision: surface.revision,
-              dataModel: setAtPointer(dataModel, parseJsonPointer(pointer) ?? ROOT_PATH, value),
-            }),
+          setValue: (pointer, value) => {
+            let next: A2uiDataModel;
+            try {
+              next = setAtPointer(dataModel, parseJsonPointer(pointer) ?? ROOT_PATH, value);
+            } catch {
+              // A binding past the data path limits cannot hold input.
+              return;
+            }
+            setHeld({ revision: surface.revision, dataModel: next });
+          },
           onAction: (component, scope) => void runAction(component, scope),
         }}
       >

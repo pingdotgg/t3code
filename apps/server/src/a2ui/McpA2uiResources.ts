@@ -23,8 +23,10 @@ function a2uiMessagesFromMcpResult(result: unknown): ReadonlyArray<unknown> {
     if (typeof text !== "string" || text.length > MAX_RESOURCE_TEXT) continue;
     const parsed = parseA2uiPayload(text);
     if (parsed === undefined) continue;
-    messages.push(...(Array.isArray(parsed) ? parsed : [parsed]));
-    if (messages.length > A2UI_MAX_MESSAGES) return [];
+    const parsedMessages = Array.isArray(parsed) ? parsed : [parsed];
+    // Check the count before spreading: a huge array would overflow the call stack.
+    if (messages.length + parsedMessages.length > A2UI_MAX_MESSAGES) return [];
+    messages.push(...parsedMessages);
   }
   return messages;
 }

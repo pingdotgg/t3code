@@ -14,8 +14,13 @@ import {
   type A2uiDataModel,
   type A2uiSurfaceState,
 } from "@t3tools/shared/a2ui/protocol";
-import { mcpSurfaceKey, type A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
+import {
+  isMcpSurfaceKey,
+  mcpSurfaceKey,
+  type A2uiSurfaceReference,
+} from "@t3tools/shared/a2ui/reference";
 import { a2uiJsonBytes, applyA2uiMessages } from "@t3tools/shared/a2ui/surface";
+import { checkA2uiSurfaceTree } from "@t3tools/shared/a2ui/tree";
 import { validateA2uiMessages } from "@t3tools/shared/a2ui/validate";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -79,11 +84,18 @@ export interface A2uiApplyInput {
   readonly origin: A2uiSurfaceOrigin;
 }
 
-/** A tool call blocked on the first action over its surfaces. */
+/** What a claim hands a waiting call: the action and exactly which submission it was. */
+interface A2uiWaiterOutcome {
+  readonly delivered: A2uiDeliveredAction;
+  readonly surfaceKey: string;
+  readonly revision: number;
+}
+
+/** A tool call blocked on the first action over the surfaces it left open, per generation. */
 interface A2uiWaiter {
   readonly threadId: ThreadId;
-  readonly keys: ReadonlyArray<string>;
-  readonly deferred: Deferred.Deferred<A2uiDeliveredAction>;
+  readonly generations: ReadonlyMap<string, number>;
+  readonly deferred: Deferred.Deferred<A2uiWaiterOutcome>;
 }
 
 export type A2uiClaim =
@@ -93,8 +105,15 @@ export type A2uiClaim =
       readonly outcome: "submitted";
       readonly delivery: "message";
       readonly delivered: A2uiDeliveredAction;
-      /** Reopens the surface when the message could not be sent. */
-      readonly release: Effect.Effect<void>;
+      /** Stable per submission, so a retried send cannot queue the message twice. */
+      readonly deliveryId: string;
+      /** Marks the message sent; until then a restart reopens the surface. */
+      readonly confirm: Effect.Effect<void>;
+      /**
+       * After a send failed: whether the orchestrator accepted the message anyway, as when only
+       * reading back its result failed. Confirms it if so; otherwise opens the surface again.
+       */
+      readonly settleFailedSend: Effect.Effect<boolean>;
     };
 
 export class A2uiSurfaces extends Context.Service<
@@ -183,6 +202,14 @@ function decodeRow(row: SurfaceRow): StoredSurface | undefined {
     updatedAt: row.updated_at,
   };
 }
+
+/** The command and message id of one submission's message; startup recovery builds it in SQL. */
+const a2uiDeliveryId = (
+  threadId: ThreadId,
+  surfaceKey: string,
+  generation: number,
+  revision: number,
+) => `a2ui-action:${threadId}:${surfaceKey}:${generation}:${revision}`;
 
 export function a2uiDeliveredActionText(delivered: A2uiDeliveredAction): string {
   const { action } = delivered;
@@ -274,16 +301,78 @@ const make = Effect.gen(function* () {
       discard: true,
     });
 
-  const releaseWaiter = (waiter: A2uiWaiter) =>
-    lock.withPermits(1)(
-      Effect.gen(function* () {
-        const released = waiter.keys.filter(
-          (key) => waiters.get(waiterKey(waiter.threadId, key)) === waiter,
-        );
-        for (const key of released) waiters.delete(waiterKey(waiter.threadId, key));
-        yield* publish(waiter.threadId, released);
-      }),
+  /** Removes only the entries this waiter still owns; call with the lock held. */
+  const unregister = (waiter: A2uiWaiter) => {
+    const released = [...waiter.generations.keys()].filter(
+      (key) => waiters.get(waiterKey(waiter.threadId, key)) === waiter,
     );
+    for (const key of released) waiters.delete(waiterKey(waiter.threadId, key));
+    return released;
+  };
+
+  const releaseWaiter = (waiter: A2uiWaiter) =>
+    lock.withPermits(1)(Effect.suspend(() => publish(waiter.threadId, unregister(waiter))));
+
+  /** Clears `pending` once the answer reached the agent; a restart before that reopens it. */
+  const confirm = (threadId: ThreadId, surfaceKey: string, revision: number) =>
+    lock
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* load(threadId, surfaceKey);
+          if (
+            current?.status !== "submitted" ||
+            current.revision !== revision ||
+            current.submission?.pending !== true
+          ) {
+            return;
+          }
+          const { pending: _pending, ...submission } = current.submission;
+          yield* write(threadId, { ...current, submission });
+        }),
+      )
+      .pipe(Effect.ignore);
+
+  /** Opens a submission again, if it is still the one given. */
+  const reopen = (threadId: ThreadId, surfaceKey: string, revision: number) =>
+    lock
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* load(threadId, surfaceKey);
+          if (current?.status !== "submitted" || current.revision !== revision) return;
+          yield* write(threadId, { ...current, status: "open", submission: undefined });
+          yield* publish(threadId, [surfaceKey]);
+        }),
+      )
+      .pipe(Effect.ignore);
+
+  const messageAccepted = (deliveryId: string) =>
+    sql<{ readonly accepted: number }>`
+      SELECT 1 AS accepted FROM orchestration_v2_command_receipts
+      WHERE command_id = ${deliveryId} AND status = 'accepted'
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.orElseSucceed(() => false),
+    );
+
+  // A restart settles answers claimed before it: one whose message the orchestrator accepted was
+  // delivered (the id matches `a2uiDeliveryId`), and any other never reached the agent, so it
+  // opens again.
+  yield* sql`
+    UPDATE a2ui_surfaces SET submission_json = json_remove(submission_json, '$.pending')
+    WHERE status = 'submitted'
+      AND json_extract(submission_json, '$.pending') = 1
+      AND json_extract(submission_json, '$.delivery') = 'message'
+      AND EXISTS (
+        SELECT 1 FROM orchestration_v2_command_receipts receipt
+        WHERE receipt.status = 'accepted'
+          AND receipt.command_id = 'a2ui-action:' || thread_id || ':' || surface_key || ':'
+            || generation || ':' || revision
+      )
+  `.pipe(Effect.ignore);
+  yield* sql`
+    UPDATE a2ui_surfaces SET status = 'open', submission_json = NULL
+    WHERE status = 'submitted' AND json_extract(submission_json, '$.pending') = 1
+  `.pipe(Effect.ignore);
 
   const applyLocked = Effect.fn("A2uiSurfaces.apply")(function* (
     input: A2uiApplyInput,
@@ -298,6 +387,22 @@ const make = Effect.gen(function* () {
     }
     const validated = validateA2uiMessages(input.messages);
     if (!validated.ok) return yield* new A2uiRenderError({ errors: validated.errors });
+    if (input.origin.type === "t3") {
+      const reserved = validated.messages.findIndex((message) =>
+        isMcpSurfaceKey(a2uiMessageSurfaceId(message)),
+      );
+      if (reserved !== -1) {
+        return yield* new A2uiRenderError({
+          errors: [
+            {
+              code: "VALIDATION_FAILED",
+              path: `/${reserved}`,
+              message: 'Surface ids starting with "mcp:" are reserved; choose another surfaceId.',
+            },
+          ],
+        });
+      }
+    }
     const keyFor = (surfaceId: string) =>
       input.origin.type === "mcp" ? mcpSurfaceKey(input.origin.server, surfaceId) : surfaceId;
 
@@ -317,6 +422,11 @@ const make = Effect.gen(function* () {
           validated.messages,
         );
         if (result.errors.length > 0) return yield* new A2uiRenderError({ errors: result.errors });
+        const treeErrors = [...result.surfaces.values()].flatMap((state) => {
+          const error = state === null ? undefined : checkA2uiSurfaceTree(state);
+          return error === undefined ? [] : [error];
+        });
+        if (treeErrors.length > 0) return yield* new A2uiRenderError({ errors: treeErrors });
 
         const updatedAt = DateTime.formatIso(yield* DateTime.now);
         const entries: Array<{ readonly surfaceId: string; readonly surface: StoredSurface }> = [];
@@ -364,15 +474,28 @@ const make = Effect.gen(function* () {
           )
           .pipe(Effect.mapError(storeError));
 
+        // A waiter belongs to the generation it waited on; a delete or a recreate ends it there.
+        for (const surface of written) {
+          const entry = waiters.get(waiterKey(input.threadId, surface.surfaceKey));
+          if (
+            entry !== undefined &&
+            (surface.status === "deleted" ||
+              entry.generations.get(surface.surfaceKey) !== surface.generation)
+          ) {
+            waiters.delete(waiterKey(input.threadId, surface.surfaceKey));
+          }
+        }
         const open = written.filter((surface) => surface.status === "open");
         let waiter: A2uiWaiter | undefined;
         if (wait && open.length > 0) {
           waiter = {
             threadId: input.threadId,
-            keys: open.map((surface) => surface.surfaceKey),
-            deferred: yield* Deferred.make<A2uiDeliveredAction>(),
+            generations: new Map(open.map((surface) => [surface.surfaceKey, surface.generation])),
+            deferred: yield* Deferred.make<A2uiWaiterOutcome>(),
           };
-          for (const key of waiter.keys) waiters.set(waiterKey(input.threadId, key), waiter);
+          for (const key of waiter.generations.keys()) {
+            waiters.set(waiterKey(input.threadId, key), waiter);
+          }
         }
         yield* publish(
           input.threadId,
@@ -395,22 +518,6 @@ const make = Effect.gen(function* () {
   const apply: A2uiSurfaces["Service"]["apply"] = (input) =>
     applyLocked(input, false).pipe(Effect.map(({ references }) => ({ references })));
 
-  /** Opens again surfaces whose action went to a tool call that never returned it. */
-  const reopenUndelivered = (waiter: A2uiWaiter) =>
-    lock
-      .withPermits(1)(
-        Effect.forEach(waiter.keys, (key) =>
-          Effect.gen(function* () {
-            const current = yield* load(waiter.threadId, key);
-            if (current?.status !== "submitted" || current.submission?.delivery !== "tool_result")
-              return;
-            yield* write(waiter.threadId, { ...current, status: "open", submission: undefined });
-            yield* publish(waiter.threadId, [key]);
-          }),
-        ),
-      )
-      .pipe(Effect.ignore);
-
   const applyAndWait: A2uiSurfaces["Service"]["applyAndWait"] = Effect.fn(
     "A2uiSurfaces.applyAndWait",
   )(function* (input) {
@@ -420,31 +527,35 @@ const make = Effect.gen(function* () {
         waiter === undefined
           ? Effect.succeed({ references, delivered: Option.none<A2uiDeliveredAction>() })
           : Effect.gen(function* () {
-              const result = yield* Deferred.await(waiter.deferred).pipe(
+              let outcome = yield* Deferred.await(waiter.deferred).pipe(
                 Effect.timeoutOption(input.timeout),
               );
-              if (Option.isSome(result)) return { references, delivered: result };
-              // An action that landed as the deadline passed still belongs to this call.
-              const polled = yield* Deferred.poll(waiter.deferred);
-              const delivered = Option.isSome(polled)
-                ? Option.some(yield* polled.value)
-                : Option.none<A2uiDeliveredAction>();
-              return { references, delivered };
+              if (Option.isNone(outcome)) {
+                // Claims complete the deferred under the lock while the waiter is registered, so
+                // once it is released under the lock, this poll is the final answer.
+                yield* releaseWaiter(waiter);
+                const polled = yield* Deferred.poll(waiter.deferred);
+                outcome = Option.isSome(polled) ? Option.some(yield* polled.value) : Option.none();
+              }
+              if (Option.isNone(outcome)) {
+                return { references, delivered: Option.none<A2uiDeliveredAction>() };
+              }
+              yield* confirm(waiter.threadId, outcome.value.surfaceKey, outcome.value.revision);
+              return { references, delivered: Option.some(outcome.value.delivered) };
             }),
       ({ waiter }, exit) =>
         waiter === undefined
           ? Effect.void
-          : releaseWaiter(waiter).pipe(
-              Effect.andThen(
-                Effect.gen(function* () {
-                  // Only an answer this call took and could not return opens the surface again.
-                  if (exit._tag !== "Failure") return;
-                  if (Option.isSome(yield* Deferred.poll(waiter.deferred))) {
-                    yield* reopenUndelivered(waiter);
-                  }
-                }),
-              ),
-            ),
+          : Effect.gen(function* () {
+              yield* releaseWaiter(waiter);
+              if (exit._tag !== "Failure") return;
+              // The call ended without returning the answer it took: open that one submission again.
+              const polled = yield* Deferred.poll(waiter.deferred);
+              if (Option.isSome(polled)) {
+                const { surfaceKey, revision } = yield* polled.value;
+                yield* reopen(waiter.threadId, surfaceKey, revision);
+              }
+            }),
     );
   });
 
@@ -483,79 +594,98 @@ const make = Effect.gen(function* () {
       ) {
         return yield* fail("too-large");
       }
+      // A claim that stops after writing must still hand the answer on, so the section runs whole.
       return yield* lock.withPermits(1)(
-        Effect.gen(function* () {
-          const surface = yield* load(input.threadId, input.surfaceKey).pipe(
-            Effect.mapError((error) => fail("request-failed", error)),
-          );
-          if (surface?.state == null || surface.generation !== input.generation) {
-            return yield* fail("not-found");
-          }
-          if (surface.status === "submitted") return { outcome: "already_submitted" } as const;
-          if (surface.revision !== input.revision) return { outcome: "stale" } as const;
-          const state = surface.state;
-          if (!Object.hasOwn(state.components, input.action.sourceComponentId)) {
-            return yield* fail("not-found");
-          }
-          const action: A2uiActionPayload = {
-            name: input.action.name,
-            surfaceId: state.surfaceId,
-            sourceComponentId: input.action.sourceComponentId,
-            timestamp: input.action.timestamp,
-            ...(input.action.userMessage === undefined
-              ? {}
-              : { userMessage: input.action.userMessage }),
-            context: input.action.context,
-          };
-          const dataModel = (input.dataModel ?? state.dataModel) as A2uiDataModel;
-          const delivered: A2uiDeliveredAction = {
-            action,
-            origin: surface.origin,
-            ...(state.sendDataModel
-              ? {
-                  a2uiRendererDataModel: {
-                    version: "1.0" as const,
-                    surfaces: { [state.surfaceId]: dataModel },
-                  },
-                }
-              : {}),
-          };
-          const waiter = waiters.get(waiterKey(input.threadId, input.surfaceKey));
-          const delivery = waiter === undefined ? ("message" as const) : ("tool_result" as const);
-          const submitted: StoredSurface = {
-            ...surface,
-            status: "submitted",
-            submission: {
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            const surface = yield* load(input.threadId, input.surfaceKey).pipe(
+              Effect.mapError((error) => fail("request-failed", error)),
+            );
+            if (surface?.state == null || surface.generation !== input.generation) {
+              return yield* fail("not-found");
+            }
+            if (surface.status === "submitted") return { outcome: "already_submitted" } as const;
+            if (surface.revision !== input.revision) return { outcome: "stale" } as const;
+            const state = surface.state;
+            if (!Object.hasOwn(state.components, input.action.sourceComponentId)) {
+              return yield* fail("not-found");
+            }
+            const action: A2uiActionPayload = {
+              name: input.action.name,
+              surfaceId: state.surfaceId,
+              sourceComponentId: input.action.sourceComponentId,
+              timestamp: input.action.timestamp,
+              ...(input.action.userMessage === undefined
+                ? {}
+                : { userMessage: input.action.userMessage }),
+              context: input.action.context,
+            };
+            const dataModel = (input.dataModel ?? state.dataModel) as A2uiDataModel;
+            const delivered: A2uiDeliveredAction = {
               action,
-              // Every client shows these on the locked surface; the agent's own data stays as sent.
-              dataModel,
-              delivery,
-              submittedAt: DateTime.formatIso(yield* DateTime.now),
-            },
-          };
-          yield* write(input.threadId, submitted).pipe(
-            Effect.mapError((cause) => fail("request-failed", cause)),
-          );
-          if (waiter !== undefined) {
-            for (const key of waiter.keys) waiters.delete(waiterKey(input.threadId, key));
-            yield* Deferred.succeed(waiter.deferred, delivered);
-            yield* publish(input.threadId, waiter.keys);
-            return { outcome: "submitted", delivery: "tool_result" } as const;
-          }
-          yield* publish(input.threadId, [input.surfaceKey]);
-          const release = lock
-            .withPermits(1)(
-              Effect.gen(function* () {
-                const current = yield* load(input.threadId, input.surfaceKey);
-                if (current?.status !== "submitted" || current.revision !== surface.revision)
-                  return;
-                yield* write(input.threadId, { ...current, status: "open", submission: undefined });
-                yield* publish(input.threadId, [input.surfaceKey]);
-              }),
-            )
-            .pipe(Effect.ignore);
-          return { outcome: "submitted", delivery: "message", delivered, release } as const;
-        }),
+              origin: surface.origin,
+              ...(state.sendDataModel
+                ? {
+                    a2uiRendererDataModel: {
+                      version: "1.0" as const,
+                      surfaces: { [state.surfaceId]: dataModel },
+                    },
+                  }
+                : {}),
+            };
+            const registered = waiters.get(waiterKey(input.threadId, input.surfaceKey));
+            const waiter =
+              registered?.generations.get(input.surfaceKey) === surface.generation
+                ? registered
+                : undefined;
+            const delivery = waiter === undefined ? ("message" as const) : ("tool_result" as const);
+            const submitted: StoredSurface = {
+              ...surface,
+              status: "submitted",
+              submission: {
+                action,
+                // Every client shows these on the locked surface; the agent's own data stays as sent.
+                dataModel,
+                delivery,
+                submittedAt: DateTime.formatIso(yield* DateTime.now),
+                pending: true,
+              },
+            };
+            yield* write(input.threadId, submitted).pipe(
+              Effect.mapError((cause) => fail("request-failed", cause)),
+            );
+            if (waiter !== undefined) {
+              const released = unregister(waiter);
+              yield* Deferred.succeed(waiter.deferred, {
+                delivered,
+                surfaceKey: input.surfaceKey,
+                revision: surface.revision,
+              });
+              yield* publish(input.threadId, [...new Set([...released, input.surfaceKey])]);
+              return { outcome: "submitted", delivery: "tool_result" } as const;
+            }
+            yield* publish(input.threadId, [input.surfaceKey]);
+            const deliveryId = a2uiDeliveryId(
+              input.threadId,
+              input.surfaceKey,
+              surface.generation,
+              surface.revision,
+            );
+            const confirmed = confirm(input.threadId, input.surfaceKey, surface.revision);
+            return {
+              outcome: "submitted",
+              delivery: "message",
+              delivered,
+              deliveryId,
+              confirm: confirmed,
+              settleFailedSend: messageAccepted(deliveryId).pipe(
+                Effect.tap((accepted) =>
+                  accepted ? confirmed : reopen(input.threadId, input.surfaceKey, surface.revision),
+                ),
+              ),
+            } as const;
+          }),
+        ),
       );
     },
   );
