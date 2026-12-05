@@ -1172,6 +1172,8 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     readonly requestCompletionMarker?: boolean;
     readonly omitIdleSubagents?: boolean;
     readonly omitOlderSettled?: boolean;
+    readonly keepRecentSettledByProject?: boolean;
+    readonly projectRecentHiddenTags?: ReadonlyArray<string>;
   }) {
     const sql = yield* SqlClient.SqlClient;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -1202,7 +1204,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const loadSnapshot = Effect.fn("ws.orchestrationV2.loadShellSnapshot")(function* () {
       const forSubscriber = yield* loadSubscriberShellSnapshot({
         sql,
-        listShellIndex: threadManagement.listActiveShellIndex(),
+        listShellIndex: threadManagement.listActiveShellIndex(
+          input.keepRecentSettledByProject ? (input.projectRecentHiddenTags ?? []) : undefined,
+        ),
         readThreads: (threadIds) =>
           threadManagement.readShellSnapshot({
             location: "active",
@@ -1213,6 +1217,10 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         options: {
           omitIdleSubagents: input.omitIdleSubagents === true,
           omitOlderSettled: input.omitOlderSettled === true,
+          keepRecentSettledByProject: input.keepRecentSettledByProject === true,
+          ...(input.projectRecentHiddenTags === undefined
+            ? {}
+            : { projectRecentHiddenTags: input.projectRecentHiddenTags }),
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
@@ -1970,6 +1978,8 @@ export const layerWsRpc = (
           shellThreadFamilies: true,
           threadLinkMetadata: true,
           shellOlderSettled: true,
+          shellRecentSettledByProject: true,
+          projectRecentDelegatedThreads: true,
           threadResumeCompletionMarker: true,
           threadSnapshotPagination: true,
           threadFind: true,
@@ -2215,6 +2225,35 @@ export const layerWsRpc = (
               (cause) =>
                 new OrchestrationV2GetShellSnapshotError({
                   message: "Failed to load thread titles",
+                  cause,
+                }),
+            ),
+          ),
+        [ORCHESTRATION_V2_WS_METHODS.getRecentDelegatedParents]: (input) =>
+          threadManagement.listRecentDelegatedParents(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2GetShellSnapshotError({
+                  message: "Failed to load delegated task parents",
+                  cause,
+                }),
+            ),
+          ),
+        [ORCHESTRATION_V2_WS_METHODS.getRecentDelegatedThreads]: (input) =>
+          loadOlderSettledThreadsPage({
+            sql,
+            listThreads: threadManagement
+              .listRecentDelegatedThreadIds(input)
+              .pipe(Effect.map((threadIds) => ({ threadIds, counts: [] }))),
+            readThreads: (threadIds) =>
+              threadManagement.readShellSnapshot({ location: "active", threadIds }),
+            latestSequence: applicationEvents.latestApplicationSequence,
+          }).pipe(
+            Effect.map(({ snapshotSequence, threads }) => ({ snapshotSequence, threads })),
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2GetShellSnapshotError({
+                  message: "Failed to load recent delegated tasks",
                   cause,
                 }),
             ),

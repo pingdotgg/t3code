@@ -2328,6 +2328,24 @@ const WsOrchestrationV2GetOlderSettledThreadsRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2GetRecentDelegatedParentsRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getRecentDelegatedParents,
+  {
+    payload: OrchestrationV2RpcSchemas.getRecentDelegatedParents.input,
+    success: OrchestrationV2RpcSchemas.getRecentDelegatedParents.output,
+    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsOrchestrationV2GetRecentDelegatedThreadsRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getRecentDelegatedThreads,
+  {
+    payload: OrchestrationV2RpcSchemas.getRecentDelegatedThreads.input,
+    success: OrchestrationV2RpcSchemas.getRecentDelegatedThreads.output,
+    error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2GetThreadProjectionRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
   {
@@ -3407,6 +3425,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetThreadLinkMetadataRpc,
   WsOrchestrationV2GetWorktreeThreadIdsRpc,
   WsOrchestrationV2GetOlderSettledThreadsRpc,
+  WsOrchestrationV2GetRecentDelegatedThreadsRpc,
+  WsOrchestrationV2GetRecentDelegatedParentsRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
   WsOrchestrationV2LaunchThreadRpc,
   WsOrchestrationV2SubscribeShellRpc,

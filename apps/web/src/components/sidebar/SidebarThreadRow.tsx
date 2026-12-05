@@ -1084,9 +1084,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       </span>
     ) : null;
 
+  const settledFolderLabel =
+    (variant === "folder" || variant === "folder-multiline") && variantAction === "unsettle"
+      ? gt("Settled", { $context: "thread status" })
+      : null;
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: topStatus?.label ?? null,
+    statusLabel: settledFolderLabel ?? topStatus?.label ?? null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1509,6 +1513,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           <T>Dismiss Woke notification</T>
                         </TooltipPopup>
                       </Tooltip>
+                    ) : settledFolderLabel !== null ? (
+                      <CircleCheckIcon aria-hidden className="size-3.5" />
                     ) : inFolder && topStatus ? (
                       // Folder rows have no status line, so the status takes the time slot.
                       <span

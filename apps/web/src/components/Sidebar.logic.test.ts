@@ -29,12 +29,13 @@ import {
   sortPinnedThreadsForSidebar,
   sortScopedProjectsForSidebar,
   sortSidebarV2ProjectGroups,
-  shouldNavigateAfterThreadPark,
+  shouldNavigateAfterThreadSnooze,
   type SidebarListItem,
   type SidebarListMarker,
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  projectRecentHistoryScopes,
   resolveSidebarFolderDot,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
@@ -62,6 +63,56 @@ import {
 } from "./sidebar/routeReveal";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
+
+describe("project recents with linked parents", () => {
+  const before = "2026-06-20T00:10:00.000Z";
+  const now = "2026-06-21T00:00:00.000Z";
+  const settled = (projectId: ProjectId, name: string, settledAt: string) =>
+    makeThreadFixture({
+      id: ThreadId.make(name),
+      environmentId: localEnvironmentId,
+      projectId,
+      settledOverride: "settled",
+      settledAt,
+    });
+  const environment = (projectIds: readonly ProjectId[], frontier: { settledAt: string } | null) =>
+    new Map([
+      [
+        localEnvironmentId,
+        {
+          older: {
+            before,
+            beforeMs: Date.parse(before),
+            counts: new Map(projectIds.map((id) => [id, 4])),
+          },
+          pages: { status: "ready" as const, frontier, reads: [] },
+        },
+      ],
+    ]);
+
+  it("batches all affected projects in an environment and skips folders without a nested recent", () => {
+    const projects = Array.from({ length: 100 }, (_, i) => ProjectId.make(`project-${i}`));
+    const ordinary = ProjectId.make("ordinary");
+    const nested = projects.map((id) => settled(id, id, "2026-06-20T00:09:00.000Z"));
+    const environments = environment([...projects, ordinary], { settledAt: before });
+    const scopes = projectRecentHistoryScopes({
+      threads: [...nested, settled(ordinary, "ordinary-recent", before)],
+      delegatedUnderParent: new Set(
+        nested.map((thread) =>
+          threadKey({
+            environmentId: thread.environmentId,
+            threadId: thread.id,
+          }),
+        ),
+      ),
+      scopedProjectKeys: null,
+      environments,
+      supportsRefill: (id) => id === localEnvironmentId,
+      now,
+    });
+    expect(scopes).toEqual(new Map([[localEnvironmentId, new Set(projects)]]));
+  });
+});
 
 describe("deleteSelectedThreadEntries", () => {
   const entries = [{ threadKey: "one" }, { threadKey: "two" }, { threadKey: "three" }] as const;
@@ -978,34 +1029,22 @@ describe("resolveSidebarSweepKeys", () => {
   });
 });
 
-describe("navigation after parking a thread", () => {
+describe("navigation after snoozing a thread", () => {
   it.each([
-    ["settle", "settled", null, "thread", true],
-    ["settle", "active", null, "thread", false],
-    ["settle", "settled", null, "other-thread", false],
-    ["snooze", null, "2099-01-01T00:00:00.000Z", "thread", true],
-    ["snooze", null, null, "thread", false],
-    ["snooze", null, "2026-09-12T09:00:00.000Z", "thread", false],
-    ["snooze", null, "2099-01-01T00:00:00.000Z", "thread", false, true],
-    ["snooze", null, "2099-01-01T00:00:00.000Z", "other-thread", false],
+    ["2099-01-01T00:00:00.000Z", "thread", true],
+    [null, "thread", false],
+    ["2026-09-12T09:00:00.000Z", "thread", false],
+    ["2099-01-01T00:00:00.000Z", "thread", false, true],
+    ["2099-01-01T00:00:00.000Z", "other-thread", false],
   ] as const)(
-    "%s with state %s / %s on %s navigates: %s",
-    (
-      action,
-      settledOverride,
-      snoozedUntil,
-      currentThreadKey,
-      expected,
-      hasPendingApprovals: boolean = false,
-    ) => {
+    "snoozed until %s on %s navigates: %s",
+    (snoozedUntil, currentThreadKey, expected, hasPendingApprovals: boolean = false) => {
       expect(
-        shouldNavigateAfterThreadPark({
+        shouldNavigateAfterThreadSnooze({
           threadKey: "thread",
           currentThreadKey,
-          action,
           now: "2026-09-12T10:00:00.000Z",
           thread: {
-            settledOverride,
             snoozedUntil,
             snoozedAt: null,
             session: null,

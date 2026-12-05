@@ -5,6 +5,8 @@ import {
   ProjectId,
   ThreadId,
   type OrchestrationV2OlderSettledThreadsPage,
+  type OrchestrationV2ThreadFamily,
+  type ScopedThreadRef,
   type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
@@ -32,9 +34,11 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { environmentSessionGenerationAtom } from "./runtime.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import {
   createOlderSettledThreadAtoms,
+  createProjectRecentDelegatedAtoms,
   isListedSettledThread,
   olderSettledCountKey,
   projectThreadCount,
@@ -300,7 +304,10 @@ const makeAtoms = Effect.fn(function* () {
   const replies =
     yield* Queue.unbounded<
       Effect.Effect<
-        OrchestrationV2OlderSettledThreadsPage | OrchestrationV2SearchThreadsResult,
+        | OrchestrationV2OlderSettledThreadsPage
+        | OrchestrationV2SearchThreadsResult
+        | OrchestrationV2ThreadFamily
+        | ReadonlyArray<ScopedThreadRef>,
         OrchestrationV2GetShellSnapshotError
       >
     >();
@@ -319,9 +326,15 @@ const makeAtoms = Effect.fn(function* () {
         Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
       );
     });
+  const recentRequests: Array<{ readonly method: "parents" | "threads"; readonly input: unknown }> =
+    [];
+  const recentReply = (method: "parents" | "threads") => (input: unknown) =>
+    Effect.sync(() => recentRequests.push({ method, input })).pipe(Effect.andThen(reply(input)));
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: reply,
     [ORCHESTRATION_V2_WS_METHODS.searchThreads]: reply,
+    [ORCHESTRATION_V2_WS_METHODS.getRecentDelegatedParents]: recentReply("parents"),
+    [ORCHESTRATION_V2_WS_METHODS.getRecentDelegatedThreads]: recentReply("threads"),
   } as unknown as WsRpcProtocolClient;
   const session = {
     client,
@@ -374,6 +387,11 @@ const makeAtoms = Effect.fn(function* () {
   return {
     replies,
     requests,
+    recentRequests,
+    sessionAtom: environmentSessionGenerationAtom(runtime, environmentId),
+    reconnect: () => SubscriptionRef.set(supervisor.session, Option.some({ ...session })),
+    setupRecents: (listedParentAtom: (parent: ScopedThreadRef) => Atom.Atom<boolean>) =>
+      createProjectRecentDelegatedAtoms(runtime, () => shellState, listedParentAtom),
     requestLog,
     atoms: createOlderSettledThreadAtoms(runtime, () => shellState),
     registry,
@@ -406,6 +424,78 @@ const shellSnapshot = (input: {
       counts: [{ projectId: project, count: input.count }],
     },
   } as unknown as OrchestrationV2ShellSnapshot);
+
+describe("createProjectRecentDelegatedAtoms", () => {
+  it.effect("reads an entire fleet together through initial connection and reconnect", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeAtoms();
+      const projects = Array.from({ length: 100 }, (_, index) =>
+        ProjectId.make(`history-project-${index}`),
+      ).sort();
+      const listed = { environmentId, threadId: ThreadId.make("listed-parent") };
+      const archived = { environmentId, threadId: ThreadId.make("archived-parent") };
+      const atoms = harness.setupRecents((parent) =>
+        Atom.make(parent.threadId === listed.threadId),
+      );
+      const atom = atoms.resultAtom(atoms.scopeKey(environmentId, projects));
+      const orphan = { ...row("standalone", { settledDay: 10 }), projectId: projects[0]! };
+      const snapshot = {
+        ...Option.getOrThrow(shellSnapshot({ sequence: 4, asOfSequence: 4, count: 200 })),
+        olderSettled: {
+          before,
+          asOfSequence: 4,
+          counts: projects.map((projectId) => ({ projectId, count: 2 })),
+        },
+      };
+      harness.registry.mount(atom);
+      harness.setShell({ snapshot: Option.some(snapshot), status: "cached" });
+      expect(harness.registry.get(atom)).toBe("pending");
+      expect(harness.requests).toEqual([]);
+
+      let session = 1;
+      for (const standalone of [false, true]) {
+        for (const reconnect of [false, true]) {
+          if (standalone || reconnect) {
+            harness.setShell({
+              snapshot: Option.some(snapshot),
+              status: "synchronizing",
+              generation: 1,
+            });
+            expect(harness.registry.get(atom)).toBe("pending");
+            yield* harness.reconnect();
+            session += 1;
+            yield* harness.until(harness.sessionAtom, (generation) => generation === session);
+          }
+          const requestStart = harness.requests.length;
+          const recentStart = harness.recentRequests.length;
+          yield* Queue.offer(
+            harness.replies,
+            Effect.succeed(standalone ? [listed, archived] : [listed]),
+          );
+          if (standalone) {
+            yield* Queue.offer(
+              harness.replies,
+              Effect.succeed({ snapshotSequence: 4, threads: [orphan] }),
+            );
+          }
+          harness.setShell({ snapshot: Option.some(snapshot), status: "live", generation: 1 });
+          const result = yield* harness.until(atom, (value) => value !== "pending");
+          const query = { projectIds: projects, before };
+          expect(harness.recentRequests.slice(recentStart)).toEqual(
+            standalone
+              ? [
+                  { method: "parents", input: query },
+                  { method: "threads", input: { ...query, standaloneParents: [archived] } },
+                ]
+              : [{ method: "parents", input: query }],
+          );
+          expect(harness.requests.slice(requestStart)).toHaveLength(standalone ? 2 : 1);
+          expect(result).toEqual(standalone ? { snapshotSequence: 4, threads: [orphan] } : "ready");
+        }
+      }
+    }),
+  );
+});
 
 describe("createOlderSettledThreadAtoms", () => {
   it.effect("keeps counts current: the snapshot's own, then one read after changes settle", () =>
