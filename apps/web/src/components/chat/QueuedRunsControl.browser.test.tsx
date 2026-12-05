@@ -234,9 +234,9 @@ it.each([false, true])(
   },
 );
 
-it("caps a long queue so it scrolls instead of filling the chat", async () => {
+it("keeps three long queued messages compact without a nested scroll", async () => {
   setup();
-  const text = Array.from({ length: 60 }, (_, index) => `Review item ${index + 1}`).join("\n");
+  const text = Array.from({ length: 12 }, (_, index) => `Review item ${index + 1}`).join("\n");
   state.workflow = {
     activeRun: null,
     queuedRuns: Array.from({ length: 3 }, (_, index) => ({
@@ -252,8 +252,14 @@ it("caps a long queue so it scrolls instead of filling the chat", async () => {
 
   const queue = document.querySelector<HTMLElement>("[data-thread-queue-list]")!;
   const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  expect(queue.clientHeight).toBeLessThanOrEqual(24 * remPx);
-  expect(queue.scrollHeight).toBeGreaterThan(queue.clientHeight);
+  const bodies = [...queue.querySelectorAll<HTMLElement>("[data-user-message-body]")];
+  expect(bodies).toHaveLength(3);
+  for (const body of bodies) {
+    expect(body.clientHeight).toBeGreaterThan(0);
+    expect(body.clientHeight).toBeLessThanOrEqual(1.5 * remPx);
+  }
+  expect(queue.clientHeight).toBeLessThan(22 * remPx);
+  expect(queue.scrollHeight).toBe(queue.clientHeight);
   expect(
     [...queue.querySelectorAll("button")].filter(
       (button) => button.textContent?.trim() === "Show full message",

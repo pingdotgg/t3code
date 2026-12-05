@@ -1,4 +1,4 @@
-import { memo, useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { T } from "gt-react";
 
 import { cn } from "~/lib/utils";
@@ -8,20 +8,28 @@ import { useTallEnoughToFold } from "./useTallEnoughToFold";
 
 const COLLAPSED_USER_MESSAGE_FADE_HEIGHT_REM = 1.75;
 
-const COLLAPSED_USER_MESSAGE_FADE_MASK = `linear-gradient(to bottom, black calc(100% - ${COLLAPSED_USER_MESSAGE_FADE_HEIGHT_REM}rem), transparent)`;
-
-export const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(props: {
+export function CollapsibleUserMessageBody(props: {
   readonly collapsible: boolean;
   readonly preserveComposerFocus?: boolean;
   readonly timelineFind?: boolean;
+  readonly foldedHeightRem?: number;
+  readonly foldThresholdRem?: number;
   readonly children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const bodyId = useId();
   const timelineFind = props.timelineFind !== false;
+  const foldedHeightRem = props.foldedHeightRem ?? 11;
+  const foldThresholdRem = props.foldThresholdRem ?? foldedHeightRem * 2;
+  const fadeHeightRem = Math.min(COLLAPSED_USER_MESSAGE_FADE_HEIGHT_REM, foldedHeightRem / 3);
+  const fadeMask = `linear-gradient(to bottom, black calc(100% - ${fadeHeightRem}rem), transparent)`;
   const revealForFind = () => setExpanded(true);
   const revealRef = timelineFind ? findRevealRef(revealForFind) : undefined;
-  const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(props.collapsible);
+  const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(
+    props.collapsible,
+    foldedHeightRem,
+    foldThresholdRem,
+  );
   const isCollapsed = canCollapse && !expanded;
 
   return (
@@ -29,7 +37,7 @@ export const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBo
       <div
         id={bodyId}
         ref={revealRef}
-        className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
+        className={cn("relative", isCollapsed && "overflow-hidden")}
         data-user-message-body="true"
         data-thread-find-text={timelineFind ? "true" : undefined}
         data-thread-find-fold={timelineFind && isCollapsed ? "" : undefined}
@@ -42,8 +50,9 @@ export const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBo
         style={
           isCollapsed
             ? {
-                WebkitMaskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
-                maskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
+                maxHeight: `${foldedHeightRem}rem`,
+                WebkitMaskImage: fadeMask,
+                maskImage: fadeMask,
               }
             : undefined
         }
@@ -71,4 +80,4 @@ export const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBo
       ) : null}
     </div>
   );
-});
+}

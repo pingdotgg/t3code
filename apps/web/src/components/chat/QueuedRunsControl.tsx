@@ -68,6 +68,10 @@ export interface EditQueuedRunRequest {
 // A longer queue shows its first messages and a button that shows the rest.
 const QUEUE_VISIBLE_ROWS = 3;
 
+// The queue is a preview above the composer, so a shorter fold keeps several long messages from crowding the reply.
+const QUEUED_MESSAGE_FOLDED_HEIGHT_REM = 1.5;
+const QUEUED_MESSAGE_FOLD_THRESHOLD_REM = 3;
+
 export interface QueuedRunsControlHandle {
   steerNext: (repeat: boolean) => boolean;
   editLatest: (repeat: boolean) => boolean;
@@ -293,11 +297,7 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
-      <ol
-        className="flex max-h-[min(40dvh,24rem)] flex-col items-end gap-3 overflow-y-auto"
-        id={queueListId}
-        data-thread-queue-list="true"
-      >
+      <ol className="flex flex-col items-end gap-3" id={queueListId} data-thread-queue-list="true">
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
@@ -315,7 +315,7 @@ export function QueuedRunsControl({
               aria-posinset={position + 1}
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
-              className="group/queued flex w-full shrink-0 flex-col items-end gap-1"
+              className="group/queued flex w-full flex-col items-end gap-1"
             >
               <QueuedMessage
                 environmentId={props.environmentId}
@@ -627,6 +627,8 @@ function QueuedMessage(props: {
                 collapsible={fold === null}
                 preserveComposerFocus
                 timelineFind={false}
+                foldedHeightRem={QUEUED_MESSAGE_FOLDED_HEIGHT_REM}
+                foldThresholdRem={QUEUED_MESSAGE_FOLD_THRESHOLD_REM}
               >
                 <QueuedMessageText text={props.previewText} />
               </CollapsibleUserMessageBody>
