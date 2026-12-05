@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { describe, vi } from "vite-plus/test";
+import * as NodeUtil from "node:util";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -11,11 +12,19 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from "effect/http";
+import {
+  HttpClient,
+  HttpClientRequest,
+  HttpClientResponse,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import { openMediaFile } from "./assets/MediaFile.ts";
 
 import {
@@ -25,14 +34,21 @@ import {
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSessionId,
+  ORCHESTRATION_PROTOCOL_HEADER,
+} from "@t3tools/contracts";
+import { layerOtlpSerialization } from "@t3tools/shared/observability";
 import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
 import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
 
+import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
+import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -266,6 +282,70 @@ describe("browser API CORS", () => {
       await dispose();
     }
   });
+});
+
+describe("browser trace export", () => {
+  it.effect("keeps the collector URL's credentials out of the failed-export log", () =>
+    Effect.gen(function* () {
+      const otlpTracesUrl =
+        "https://user:url-password@collector.example/v1/traces?auth=query-secret";
+      const logs: Array<string> = [];
+      const requestedUrls: Array<string> = [];
+      const config = yield* ServerConfig.ServerConfig;
+      const route = yield* HttpRouter.toHttpEffect(ServerHttp.layerOtlpTracesProxyRoute);
+      const response = yield* route.pipe(
+        Effect.provideService(
+          HttpServerRequest.HttpServerRequest,
+          HttpServerRequest.fromWeb(
+            new Request("https://backend.example/api/observability/v1/traces", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ resourceSpans: [] }),
+            }),
+          ),
+        ),
+        Effect.provide([
+          ServerConfig.layer({ ...config, otlpTracesUrl }),
+          Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+            authenticateHttpRequest: () =>
+              Effect.succeed({
+                sessionId: AuthSessionId.make("otlp-test"),
+                subject: "otlp-test",
+                method: "bearer-access-token",
+                scopes: [AuthOrchestrationOperateScope],
+              }),
+          }),
+          Layer.mock(BrowserTraceCollector.BrowserTraceCollector, { record: () => Effect.void }),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => {
+              requestedUrls.push(request.url);
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(null, { status: 401 })),
+              );
+            }),
+          ),
+          layerOtlpSerialization("http/json"),
+          Logger.layer([
+            Logger.make(({ message }) => logs.push(NodeUtil.inspect(message, { depth: null }))),
+          ]),
+        ]),
+      );
+
+      expect(response.status).toBe(502);
+      expect(requestedUrls).toEqual([otlpTracesUrl]);
+      const logged = logs.join("\n");
+      expect(logged).toContain("Failed to export browser OTLP traces");
+      expect(logged).not.toContain("url-password");
+      expect(logged).not.toContain("query-secret");
+    }).pipe(
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "http-otlp-test-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
 });
 
 describe("desktop readiness proof", () => {
