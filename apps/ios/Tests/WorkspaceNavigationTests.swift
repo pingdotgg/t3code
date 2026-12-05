@@ -303,6 +303,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertTrue(root.besideMachine?.chat === second)
             XCTAssertNotNil(original.viewIfLoaded?.window)
             XCTAssertNotNil(terminal.viewIfLoaded?.window)
+            XCTAssertEqual(terminal.view.bounds.width, second.view.bounds.width, accuracy: 1)
             XCTAssertNil(second.viewIfLoaded?.window)
             root.closeTool(from: original)
             await layout(root)

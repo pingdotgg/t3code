@@ -26,9 +26,15 @@ final class PairedToolPage: UIViewController {
         }
         guard tools.parent == nil else { return }
         addChild(tools)
-        tools.view.frame = view.bounds
-        tools.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // The split can finish resizing after this stack moves between columns.
+        tools.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tools.view)
+        NSLayoutConstraint.activate([
+            tools.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tools.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tools.view.topAnchor.constraint(equalTo: view.topAnchor),
+            tools.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
         tools.didMove(toParent: self)
     }
 
@@ -36,6 +42,7 @@ final class PairedToolPage: UIViewController {
         guard tools.parent === self else { return }
         tools.willMove(toParent: nil)
         tools.view.removeFromSuperview()
+        tools.view.translatesAutoresizingMaskIntoConstraints = true
         tools.removeFromParent()
     }
 

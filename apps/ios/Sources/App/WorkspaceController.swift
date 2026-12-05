@@ -309,9 +309,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                 cover.view.addSubview(pending)
                 return
             }
-            if self.canShowBesideChat, let page = self.pairedTool, page.parent != nil {
-                self.placeTool(page.tools)
-            }
             if !self.canShowBesideChat {
                 guard self.foldedChat == nil else { return }
                 if self.keepMainOnFold {
@@ -715,10 +712,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                 return
             }
             foldedChat = nil
-            if viewController(for: .inspector) === nav, isShowing(.inspector) { return }
-            updateSidebar()
-            if viewController(for: .inspector) !== nav { setViewController(nav, for: .inspector) }
-            show(.inspector)
+            if viewController(for: .inspector) !== nav || !isShowing(.inspector) {
+                updateSidebar()
+                if viewController(for: .inspector) !== nav { setViewController(nav, for: .inspector) }
+                show(.inspector)
+            }
+            if let page = pairedTool, page.parent != nil { placeTool(page.tools) }
         } else if presentedViewController == nil {
             foldedChat = nil
             nav.sheetPresentationController?.prefersGrabberVisible = true
