@@ -159,6 +159,7 @@ it.each([false, true])(
     }));
     state.workflow = {
       activeRun: null,
+      canPromoteToSteer: true,
       queuedRuns: pending
         ? []
         : [
@@ -206,6 +207,13 @@ it.each([false, true])(
     const foldedHeight = body.clientHeight;
     expect(foldedHeight).toBeGreaterThan(0);
     expect(body.scrollHeight).toBeGreaterThanOrEqual(foldedHeight * 2);
+    await expect.element(page.getByRole("button", { name: "Send now", exact: true })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Edit queued message", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Remove queued message", exact: true }))
+      .toBeVisible();
 
     await page.getByRole("button", { name: "Preview second.png", exact: true }).click();
     await expect.element(page.getByRole("dialog")).toBeVisible();
@@ -225,6 +233,64 @@ it.each([false, true])(
     expect(body.clientHeight).toBe(foldedHeight);
   },
 );
+
+it("caps a long queue so it scrolls instead of filling the chat", async () => {
+  setup();
+  const text = Array.from({ length: 60 }, (_, index) => `Review item ${index + 1}`).join("\n");
+  state.workflow = {
+    activeRun: null,
+    queuedRuns: Array.from({ length: 3 }, (_, index) => ({
+      run: {
+        id: RunId.make(`run:${index}`),
+        userMessageId: MessageId.make(`message:${index}`),
+      },
+      text,
+      attachments: [],
+    })),
+  };
+  await using _screen = await renderQueue();
+
+  const queue = document.querySelector<HTMLElement>("[data-thread-queue-list]")!;
+  const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  expect(queue.clientHeight).toBeLessThanOrEqual(24 * remPx);
+  expect(queue.scrollHeight).toBeGreaterThan(queue.clientHeight);
+  expect(
+    [...queue.querySelectorAll("button")].filter(
+      (button) => button.textContent?.trim() === "Show full message",
+    ),
+  ).toHaveLength(3);
+});
+
+it("keeps a pending message expanded after the server acknowledges it", async () => {
+  setup();
+  const text = Array.from({ length: 60 }, (_, index) => `Review item ${index + 1}`).join("\n");
+  const messageId = MessageId.make("message:pending");
+  state.workflow = { activeRun: null, queuedRuns: [] };
+  await using screen = await renderQueue({
+    optimisticMessages: [{ id: messageId, inputIntent: "queued_turn", text, attachments: [] }],
+  });
+
+  await screen.getByRole("button", { name: "Show full message", exact: true }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Show less", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
+
+  state.workflow = {
+    activeRun: null,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:queued"), userMessageId: messageId },
+        text,
+        attachments: [],
+      },
+    ],
+  };
+  await screen.rerender(<QueuedRunsControl {...baseProps} optimisticMessages={[]} />);
+
+  await expect
+    .element(screen.getByRole("button", { name: "Show less", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
+});
 
 it("links queued assistant quotes to their source and preserves the citation when editing", async () => {
   setup();

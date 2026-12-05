@@ -22,7 +22,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { memo, use, useId, useState, type ReactNode } from "react";
+import { memo, use, useState, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
   selectMessageImageResources,
@@ -88,7 +88,7 @@ import { markdownProseDirection } from "~/textDirection";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
-import { useTallEnoughToFold } from "./useTallEnoughToFold";
+import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import {
   MESSAGE_HEADING_LEVEL,
@@ -1261,71 +1261,6 @@ function RevertUserMessageButton({
     >
       <PencilIcon className="size-3" />
     </SharedTooltipTrigger>
-  );
-}
-
-const COLLAPSED_USER_MESSAGE_FADE_HEIGHT_REM = 1.75;
-
-const COLLAPSED_USER_MESSAGE_FADE_MASK = `linear-gradient(to bottom, black calc(100% - ${COLLAPSED_USER_MESSAGE_FADE_HEIGHT_REM}rem), transparent)`;
-
-export function CollapsibleUserMessageBody(props: {
-  readonly collapsible: boolean;
-  readonly preserveComposerFocus?: boolean;
-  readonly children: ReactNode;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const bodyId = useId();
-  const revealForFind = () => setExpanded(true);
-  const revealRef = findRevealRef(revealForFind);
-  const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(props.collapsible);
-  const isCollapsed = canCollapse && !expanded;
-
-  return (
-    <div>
-      <div
-        id={bodyId}
-        ref={revealRef}
-        className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
-        data-user-message-body="true"
-        data-thread-find-text="true"
-        data-thread-find-fold={isCollapsed ? "" : undefined}
-        data-user-message-collapsed={isCollapsed ? "true" : "false"}
-        data-user-message-collapsible={canCollapse ? "true" : "false"}
-        data-user-message-fade={isCollapsed ? "true" : "false"}
-        onFocusCapture={() => {
-          if (isCollapsed) setExpanded(true);
-        }}
-        style={
-          isCollapsed
-            ? {
-                WebkitMaskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
-                maskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
-              }
-            : undefined
-        }
-      >
-        <div ref={contentRef}>{props.children}</div>
-      </div>
-      {canCollapse ? (
-        <div className="mt-1.5 flex items-center justify-end gap-2" data-user-message-footer="true">
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost-muted"
-            aria-expanded={expanded}
-            aria-controls={bodyId}
-            data-scroll-anchor-ignore
-            onPointerDown={
-              props.preserveComposerFocus ? (event) => event.preventDefault() : undefined
-            }
-            onClick={() => setExpanded((value) => !value)}
-            className="-ml-1"
-          >
-            {expanded ? <T>Show less</T> : <T>Show full message</T>}
-          </Button>
-        </div>
-      ) : null}
-    </div>
   );
 }
 

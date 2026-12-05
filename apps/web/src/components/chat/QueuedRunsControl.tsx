@@ -54,11 +54,8 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
-import {
-  CollapsibleUserMessageBody,
-  FoldedMessageHeader,
-  useScheduledTaskTitle,
-} from "./TimelineUserMessageRow";
+import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
+import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 
 export interface EditQueuedRunRequest {
@@ -151,7 +148,7 @@ export function QueuedRunsControl({
   );
   const items = [
     ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
-      key: run.id,
+      key: run.userMessageId,
       message,
       runId: run.id,
       messageId: run.userMessageId,
@@ -296,7 +293,11 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
-      <ol className="flex flex-col items-end gap-3" id={queueListId}>
+      <ol
+        className="flex max-h-[min(40dvh,24rem)] flex-col items-end gap-3 overflow-y-auto"
+        id={queueListId}
+        data-thread-queue-list="true"
+      >
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
@@ -314,7 +315,7 @@ export function QueuedRunsControl({
               aria-posinset={position + 1}
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
-              className="group/queued flex w-full flex-col items-end gap-1"
+              className="group/queued flex w-full shrink-0 flex-col items-end gap-1"
             >
               <QueuedMessage
                 environmentId={props.environmentId}
@@ -622,7 +623,11 @@ function QueuedMessage(props: {
               </span>
             ) : null}
             {props.previewText ? (
-              <CollapsibleUserMessageBody collapsible={fold === null} preserveComposerFocus>
+              <CollapsibleUserMessageBody
+                collapsible={fold === null}
+                preserveComposerFocus
+                timelineFind={false}
+              >
                 <QueuedMessageText text={props.previewText} />
               </CollapsibleUserMessageBody>
             ) : null}
