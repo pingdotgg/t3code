@@ -492,7 +492,7 @@ async function captureElement(element: Element): Promise<PickedElementPayload> {
       const stack = Array.isArray(frames) ? frames.map(toStackFrame) : [];
       return {
         ...base,
-        selector: pageString(context, "selector"),
+        selector: pageText(context, "selector"),
         htmlPreview: pageText(context, "htmlPreview") ?? "",
         componentName: pageString(context, "componentName"),
         source: stack[0] ?? null,

@@ -2576,7 +2576,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   );
 
   it.effect(
-    "reads MCP servers pasted into settings.json as written, without touching the file",
+    "reads MCP servers pasted into settings.json as written, showing their secrets redacted",
     () =>
       Effect.gen(function* () {
         const serverConfig = yield* ServerConfig.ServerConfig;
