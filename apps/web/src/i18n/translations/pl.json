@@ -19199,6 +19199,14 @@
     ["organization"],
     ". Niektóre ustawienia i funkcje podlegają jej zasadom."
   ],
+  "cb0d652b9dbe7e33": "Nieoficjalny fork",
+  "8ebb730d3ab77dc9": [
+    "L3 Code to nieoficjalny fork oparty na kodzie źródłowym ",
+    ["upstream"],
+    ". Nie jest powiązany z firmą ",
+    ["company"],
+    " ani przez nią zatwierdzony lub sponsorowany."
+  ],
   "f21837892a7c1322": "Zobacz swoje agenty, zaimportuj projekty i skonfiguruj telefon.",
   "4caaafb5bd6e5556": "Informacje prawne",
   "2c286d8a36e10daf": "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez L3 Code.",

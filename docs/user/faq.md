@@ -4,7 +4,7 @@
 
 No. A harness turns an LLM into an agent (tools, execution loop, and results)—like Claude Code's Agent SDK or Codex App Server. L3 Code drives those harnesses through one fast interface; it does not work without at least one installed agent.
 
-Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Kiro, Pi, Muse Code, fx, or any [ACP agent](./providers-acp.md). See [Provider setup](./install.md#providers). (Longer read: [What is a harness?](https://t3.gg/blog/post/what-is-a-harness))
+Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Kiro, Pi, Muse Code, fx, or any [ACP agent](./providers-acp.md). See [Provider setup](./install.md#providers).
 
 ## Why use L3 Code instead of Claude Code or the Codex app?
 
@@ -19,15 +19,11 @@ Yes.
 
 ## How much does L3 Code cost?
 
-Nothing. You pay your own model/agent providers. L3 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
+L3 Code is free. You pay your chosen model providers for usage or subscriptions.
 
 ## Can I fork or redistribute L3 Code?
 
-Yes, for the source code. The [MIT License](https://github.com/luinbytes/l3code/blob/main/LICENSE) covers source code only—not L3 Code's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial and not affiliated with T3 Tools, Inc. See [TRADEMARK.md](https://github.com/luinbytes/l3code/blob/main/TRADEMARK.md).
-
-## Can I connect more than 3 machines with L3 Connect?
-
-Yes. Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat**: T3 Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with T3 Chat](./remote-access.md#more-machines-with-t3-chat).
+The source code is available under the [MIT License](https://github.com/luinbytes/l3code/blob/main/LICENSE). See [NOTICE](https://github.com/luinbytes/l3code/blob/main/NOTICE) for attribution.
 
 ## Why is my Claude 5-hour limit draining so fast?
 
@@ -35,15 +31,11 @@ Since v0.1.7, Claude in L3 Code drains your 5-hour limit at the same rate as Cla
 
 ## How do I use L3 Code remotely?
 
-Your agents run wherever the L3 Code server runs (desktop, server, or VPS). Run `l3 up` on that machine and connect via L3 Connect, LAN, Tailscale, or [app.t3.codes](https://app.t3.codes). See [Remote access](./remote-access.md).
+Your agents run on the L3 Code host. Connect over a LAN or Tailscale, or add an SSH environment in the desktop app. See [Remote access](./remote-access.md).
 
 ## How do I use L3 Code on my phone?
 
-Install the [iOS](https://apps.apple.com/us/app/l3-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=com.l3tools.l3code) app and connect it to your computer with L3 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
-
-## Why does L3 Connect keep disconnecting?
-
-Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [L3 Connect troubleshooting](./l3-connect-troubleshooting.md). Tailscale also works great as a direct fallback.
+Build the [mobile app](./install.md#mobile-app) and scan the host’s one-time [pairing QR code](./remote-access.md#pair-a-phone). Keep the host awake while you work.
 
 ## Will I get banned for using my subscription?
 
@@ -63,9 +55,7 @@ No. L3 Code focuses on frontier coding agents.
 
 ## Does my code go to L3 servers?
 
-No. Code and prompts go directly from your machine to your chosen provider. With L3 Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); L3's relay coordinates the link without proxying your HTTP/WebSocket sessions.
-
-L3 Code sends basic product usage events (provider, model, token totals—no prompts or file contents). Disable with `L3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1`. See [Product usage data](./telemetry.md).
+Your host sends code and prompts directly to your chosen provider. L3 Code runs without a central server or L3 account.
 
 ## Worktrees are eating my disk. How do I clean them up?
 
@@ -77,7 +67,7 @@ Yes—on-device speech on iOS, Android, and macOS 26+ desktop, or via a paired e
 
 ## Does it work on Windows, Mac, and Linux?
 
-Yes, all three (desktop app and CLI). Note: there is no standalone `l3` binary for Intel Macs (use the desktop app there), and Windows users can also run agents inside WSL. See [Install](./install.md).
+See [Install](./install.md) for release downloads or [Desktop artifacts](https://github.com/luinbytes/l3code/blob/main/docs/operations/00_development.md#desktop-artifacts) for local builds.
 
 ## Why is my provider not showing up?
 

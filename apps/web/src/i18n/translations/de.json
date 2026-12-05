@@ -17810,6 +17810,14 @@
     ["organization"],
     " verwaltet. Einige Einstellungen und Funktionen folgen deren Richtlinie."
   ],
+  "cb0d652b9dbe7e33": "Inoffizieller Fork",
+  "8ebb730d3ab77dc9": [
+    "L3 Code ist ein inoffizieller Fork auf Basis des Quellcodes von ",
+    ["upstream"],
+    ". Es besteht keine Verbindung zu ",
+    ["company"],
+    " und weder eine Unterstützung noch ein Sponsoring durch dieses Unternehmen."
+  ],
   "f21837892a7c1322": "Sieh deine Agenten, importiere Projekte und richte dein Smartphone ein.",
   "4caaafb5bd6e5556": "Rechtliches",
   "2c286d8a36e10daf": "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die L3 Code verwendet.",

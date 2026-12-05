@@ -2372,6 +2372,10 @@ export function AboutSettingsPanel() {
             />
           </>
         )}
+        <SettingsRow
+          title={gt`Unofficial fork`}
+          description={gt`L3 Code is an unofficial fork based on the ${{ upstream: "T3 Code" }} source code. It is not affiliated with, endorsed by, or sponsored by ${{ company: "T3 Tools, Inc." }}`}
+        />
         {primaryEnvironmentId === null ? null : (
           <SettingsRow
             {...setting("welcome-page")}

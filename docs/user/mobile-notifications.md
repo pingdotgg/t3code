@@ -4,8 +4,7 @@ Get push alerts, Live Activities, and home-screen widgets on iOS and Android whe
 
 ## Prerequisites
 
-- Sign in to **L3 Connect** on both your phone and host machine (direct/Tailscale connections alone do not deliver background push notifications).
-- Enable **Publish agent activity** in **Settings → Sharing & access** on the host.
+- Pair the phone with the host over LAN or Tailscale. For background push, configure your own Expo Application Services project ID and push credentials. The host sends notifications through the Expo Push API.
 - Enable **Device Notifications** in **Settings → Notifications** on mobile (Android requires Android 7.0+ and Google Play services).
 
 ## Live updates and widgets

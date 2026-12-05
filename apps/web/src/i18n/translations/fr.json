@@ -17862,6 +17862,13 @@
     ["organization"],
     ". Certains paramètres et fonctionnalités suivent sa politique."
   ],
+  "cb0d652b9dbe7e33": "Fork non officiel",
+  "8ebb730d3ab77dc9": [
+    "L3 Code est un fork non officiel basé sur le code source de ",
+    ["upstream"],
+    ". Il n’est ni affilié à, ni approuvé, ni parrainé par ",
+    ["company"]
+  ],
   "f21837892a7c1322": "Voyez vos agents, importez des projets et configurez votre téléphone.",
   "4caaafb5bd6e5556": "Mentions légales",
   "2c286d8a36e10daf": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par L3 Code.",

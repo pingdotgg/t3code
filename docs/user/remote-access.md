@@ -1,33 +1,24 @@
 # Remote access
 
-Drive L3 Code from your phone, browser (`app.t3.codes`), or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
+Drive L3 Code from your phone, browser, or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
 
-## L3 Connect (recommended)
+## Pair over LAN or Tailscale
 
-L3 Connect links your host to your other devices without router port-forwarding.
+1. On a desktop host, enable **Settings → Sharing & access → Network access**. For a CLI host, run `l3 serve --lan` in the foreground or `l3 up --lan` as a [background service](./background-service.md).
+2. On the host, create a one-time pairing link in **Settings → Sharing & access** or run `l3 pair`.
+3. Open the direct pairing URL in the browser on the other device, or enter it under **Settings → Environments → Add environment** in the desktop app. The other device must be able to reach the host over the LAN or tailnet.
 
-- **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **L3 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
-- **CLI / headless host**: Run `l3 up` (or `l3 connect` / `l3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `l3 status [--json]`.
-- **Other devices**: Sign in to the same L3 Connect account and pick the environment.
+Paired sessions unused for 30 days must pair again.
 
-### Approve new devices
+### Pair a phone
 
-By default, any device signed into your L3 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `l3 auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `l3 auth connect-device revoke <code>`.
-
-### More machines with T3 Chat
-
-Free L3 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
-
-## Pair over a LAN or private network
-
-- **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
-- **CLI host**: Run `l3 up --lan` (background service) or `l3 serve --lan` (foreground), then run `l3 pair` to generate a QR code / pairing URL (`l3code://pair` opens directly in the desktop app).
-- **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (L3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
-- **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
+1. Connect the phone to the same LAN or tailnet as the host.
+2. On the host, display a pairing QR code in **Settings → Sharing & access** or run `l3 pair`. For a Tailscale HTTPS endpoint, run `l3 pair --tailscale`.
+3. In the mobile app, choose **Scan QR code** and scan the host's code. You can also enter the address and code manually.
 
 ### Reach one machine several ways
 
-A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, L3 Connect). L3 Code automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above L3 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
+L3 Code learns LAN and Tailscale routes when network access is enabled. Reorder routes or add another address in **Settings → Environments → Add route**.
 
 ### Tailscale HTTPS
 
@@ -42,7 +33,7 @@ On web and desktop with 2+ connected machines, enable **Settings → Environment
 
 ## Desktop-managed SSH
 
-In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). L3 Code downloads its runtime to `~/.l3/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
+In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). L3 Code bootstraps a supported remote runtime from [the fork’s GitHub releases](https://github.com/luinbytes/l3code/releases), starts or reuses a server, and manages port forwarding automatically.
 
 - Provider CLIs must be on a non-interactive login shell's `PATH` (check with `ssh user@example.com 'sh -lc "command -v claude codex"'`).
 - For 2FA/Duo hosts on macOS/Linux, enable SSH `ControlMaster` in `~/.ssh/config` and open a terminal SSH session first.
@@ -102,8 +93,7 @@ Over a link with less than full access, the thread arrives limited the way that 
 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `l3 auth --help`.
 
-- **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `l3 pair`, `l3 auth pairing create`, or `l3 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
-- **Deregister from L3 Connect**: Open your account menu → **L3 Connect → Deregister** (or `l3 connect unlink` / `l3 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
+- **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `l3 pair`, `l3 auth pairing create`, or `l3 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`). Re-pair with a fresh link to change an existing client's scopes.
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
 
 ## Desktop app as a remote only
@@ -112,4 +102,4 @@ Switch off **Settings → Environments → Local environment** in the desktop ap
 
 ## Troubleshooting
 
-See [L3 Connect troubleshooting](./l3-connect-troubleshooting.md) for step-by-step connection diagnostics, and [Outside agents](./outside-agents.md) for MCP connections.
+If pairing fails, check that the host is awake, network access is enabled, and both devices are on the same LAN or tailnet. Run `l3 status` on the host to check its address. Generate a new QR code if the previous one expired. See [Outside agents](./outside-agents.md) for MCP connections.

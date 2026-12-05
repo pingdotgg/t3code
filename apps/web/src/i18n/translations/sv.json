@@ -17701,6 +17701,13 @@
     ["organization"],
     ". Vissa inställningar och funktioner följer dess policy."
   ],
+  "cb0d652b9dbe7e33": "Inofficiell fork",
+  "8ebb730d3ab77dc9": [
+    "L3 Code är en inofficiell fork baserad på källkoden till ",
+    ["upstream"],
+    ". Den är varken knuten till, godkänd av eller sponsrad av ",
+    ["company"]
+  ],
   "f21837892a7c1322": "Se dina agenter, importera projekt och konfigurera din telefon.",
   "4caaafb5bd6e5556": "Juridiskt",
   "2c286d8a36e10daf": "Meddelanden för beroenden, resurser och valfria verktyg som L3 Code använder.",

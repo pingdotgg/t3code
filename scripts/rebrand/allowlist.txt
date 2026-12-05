@@ -23,12 +23,16 @@ com\.t3tools\.
 ^apps/mobile/src/features/settings/lib/legal-document-url\.ts:
 # Desktop package maintainer and homepage metadata: U1 owns the release build.
 ^scripts/build-desktop-artifact\.ts:
-# Repo docs and policies keep upstream text until X1 rewrites them.
-^docs/
-^(README|SECURITY|TRADEMARK|AGENTS|CONTRIBUTING)\.md:
+# Unreferenced documentation diagram is an image asset owned outside X1.
+^docs/user/images/how-it-works\.svg:30:.*app\.t3\.codes or local
+# GitHub's repository security policy still requires the release/infrastructure follow-up.
 ^\.github/SECURITY\.md:
-# Marketing and docs sites: unassigned in DECISIONS #6, not built by the fork.
-^apps/(marketing|docs)/
+# Required upstream attribution in the root notice, README, and translated About row.
+^(NOTICE|README\.md):[0-9]+:L3 Code is an unofficial fork based on the T3 Code source code\.
+^apps/web/src/components/settings/SettingsPanels\.tsx:[0-9]+:.*upstream: "T3 Code"
+# First-launch detection and the literal data migration commands.
+^docs/user/install\.md:[0-9]+:If L3 Code detects an existing T3 Code data directory
+^docs/user/install\.md:[0-9]+:.*`l3 data use-t3`, `l3 data copy-t3`
 # Upstream maintainer skills, kept as reference.
 ^\.agents/skills/
 # The rebrand plan, decisions and codemod name the T3 spellings they replace.
