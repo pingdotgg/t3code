@@ -31,9 +31,15 @@ if (!NodeFS.existsSync(checkout)) {
   const git = (...args: string[]) =>
     run("git", ["-c", "advice.detachedHead=false", "-C", checkout, ...args]);
   NodeFS.mkdirSync(checkout, { recursive: true });
-  git("init", "--quiet");
-  git("fetch", "--quiet", "--depth", "1", podspec.source.git, podspec.source.commit);
-  git("checkout", "--quiet", "FETCH_HEAD");
+  try {
+    git("init", "--quiet");
+    git("fetch", "--quiet", "--depth", "1", podspec.source.git, podspec.source.commit);
+    git("checkout", "--quiet", "FETCH_HEAD");
+  } catch (error) {
+    // A half-made checkout would be taken for a complete one on the next run.
+    NodeFS.rmSync(checkout, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 const sources = podspec.source_files.flatMap((pattern) =>
