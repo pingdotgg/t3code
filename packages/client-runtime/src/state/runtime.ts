@@ -4,7 +4,7 @@ import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
-import { reportRpcFailure } from "../problemAnalytics/rpcFailure.ts";
+import { BackgroundRpc, reportRpcFailure } from "../problemAnalytics/rpcFailure.ts";
 export { runStreamInEnvironment, followStreamInEnvironment } from "./environmentStreams.ts";
 import {
   type ClientGuardedRpcTag,
@@ -148,6 +148,8 @@ export interface AtomCommandOptions {
   readonly label?: string;
   readonly reportFailure?: boolean;
   readonly reportDefect?: boolean;
+  /** The app started it, not the person: a failure is no problem report (`rpc_failed`). */
+  readonly background?: boolean;
   /** Aborting interrupts the run. */
   readonly signal?: AbortSignal | undefined;
 }
@@ -383,7 +385,9 @@ export function runAtomCommand<W, A, E>(
   reporter: AtomCommandReporter = console,
 ): Promise<AtomCommandResult<A, E>> {
   return settleAtEdge(
-    Effect.suspend(() => command.run(registry, input)),
+    Effect.suspend(() => command.run(registry, input)).pipe(
+      Effect.provideService(BackgroundRpc, options.background === true),
+    ),
     { ...options, label: options.label ?? command.label },
     reporter,
   );
@@ -1184,7 +1188,7 @@ export function createEnvironmentRpcCommand<
         Effect.tap(
           (result) => options.onSuccess?.(target, registry, result, started) ?? Effect.void,
         ),
-        Effect.tapCause((cause) => Effect.sync(() => reportRpcFailure(options.tag, cause))),
+        Effect.tapCause((cause) => reportRpcFailure(options.tag, cause)),
         Effect.onExit((exit) => options.onSettled?.(target, registry, exit) ?? Effect.void),
       );
     },

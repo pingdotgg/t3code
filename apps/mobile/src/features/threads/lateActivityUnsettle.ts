@@ -64,7 +64,12 @@ export function installLateActivityUnsettle(): () => void {
         threadEnvironment.unsettle,
         // The only reason the server takes; the next real activity clears its active pin.
         { environmentId: thread.environmentId, input: { threadId: thread.id, reason: "user" } },
-        { label: "late-activity-unsettle", reportFailure: false, reportDefect: true },
+        {
+          label: "late-activity-unsettle",
+          reportFailure: false,
+          reportDefect: true,
+          background: true,
+        },
       );
       return result._tag === "Success";
     },

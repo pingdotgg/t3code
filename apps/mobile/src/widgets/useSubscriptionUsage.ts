@@ -43,7 +43,11 @@ export function installSubscriptionUsageRefresh(): () => void {
       appAtomRegistry,
       serverEnvironment.refreshProviders,
       { environmentId, input: {} },
-      { label: serverEnvironment.refreshProviders.label, reportFailure: false },
+      {
+        label: serverEnvironment.refreshProviders.label,
+        reportFailure: false,
+        background: true,
+      },
     ),
   );
   const update = () => {

@@ -1,4 +1,6 @@
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 
 import type { RPC_FAILURE_REASONS } from "./plan.ts";
 
@@ -30,9 +32,21 @@ export function rpcFailureReason(cause: Cause.Cause<unknown>): RpcFailureReason 
   return Cause.hasDies(cause) || tag === "" ? "server_error" : "rejected";
 }
 
+/**
+ * True while a command runs that the app started by itself (a refresh, a lookup on reconnect).
+ * `rpc_failed` is about requests the person started, so these stay out of it.
+ */
+export class BackgroundRpc extends Context.Reference<boolean>(
+  "@t3tools/client-runtime/problemAnalytics/BackgroundRpc",
+  { defaultValue: () => false },
+) {}
+
 /** Reports a failed command; interruptions (the person left, the app closed) are not failures. */
-export function reportRpcFailure(method: string, cause: Cause.Cause<unknown>) {
-  if (onRpcFailure === null) return;
+export const reportRpcFailure = Effect.fn("ProblemAnalytics.reportRpcFailure")(function* (
+  method: string,
+  cause: Cause.Cause<unknown>,
+) {
+  if (onRpcFailure === null || (yield* BackgroundRpc)) return;
   const reason = rpcFailureReason(cause);
   if (reason !== null) onRpcFailure(methodId(method), reason);
-}
+});
