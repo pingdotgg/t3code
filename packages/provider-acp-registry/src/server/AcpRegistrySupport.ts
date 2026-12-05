@@ -351,6 +351,23 @@ const supportsStableNpmTerminalPath = (platform: NodeJS.Platform) =>
 const npmTerminalBinDirectory = (path: Path.Path, toolsDir: string, agentId: string) =>
   path.join(toolsDir, agentId, ".npm-terminal-bin");
 
+// The terminal link targets `<version>/npm/bin` relative to the agent directory.
+const parseNpmTerminalBinVersion = (linkTarget: string, separator: string) => {
+  const [version, npm, bin, ...rest] = linkTarget.split(separator);
+  if (
+    rest.length > 0 ||
+    version === undefined ||
+    version === "" ||
+    version === "." ||
+    version === ".." ||
+    npm !== "npm" ||
+    bin !== "bin"
+  ) {
+    return undefined;
+  }
+  return version;
+};
+
 export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManagedBinaryDirectories")(
   function* (input: {
     readonly cacheDir: string;
@@ -399,14 +416,9 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
             .symlink(path.relative(agentRoot, receipt.value.binDirectory), stableBin)
             .pipe(Effect.ignore);
           const link = yield* fileSystem.readLink(stableBin).pipe(Effect.option);
-          const segments = Option.getOrElse(link, () => "").split(path.sep);
           if (
-            segments.length === 3 &&
-            segments[0] !== "" &&
-            segments[0] !== "." &&
-            segments[0] !== ".." &&
-            segments[1] === "npm" &&
-            segments[2] === "bin" &&
+            Option.isSome(link) &&
+            parseNpmTerminalBinVersion(link.value, path.sep) !== undefined &&
             (yield* fileSystem
               .exists(path.join(stableBin, path.basename(receipt.value.executablePath)))
               .pipe(Effect.orElseSucceed(() => false)))
@@ -1820,21 +1832,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         );
     }
   });
-
-  const parseNpmTerminalBinVersion = (linkTarget: string, separator: string) => {
-    const segments = linkTarget.split(separator);
-    if (
-      segments.length !== 3 ||
-      segments[0] === "" ||
-      segments[0] === "." ||
-      segments[0] === ".." ||
-      segments[1] !== "npm" ||
-      segments[2] !== "bin"
-    ) {
-      return undefined;
-    }
-    return segments[0]!;
-  };
 
   const activateNpmTerminalBin = Effect.fn("AcpRegistryCatalog.activateNpmTerminalBin")(function* (
     agent: AcpRegistryAgent,
