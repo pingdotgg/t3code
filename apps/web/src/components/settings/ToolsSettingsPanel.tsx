@@ -10,7 +10,7 @@ import {
 import { AuthSettingsWriteScope, isManagedSettingPath } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
-import { EllipsisIcon, GlobeIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { useManagedPolicy } from "../../state/managedPolicy";
@@ -35,6 +35,7 @@ import { Spinner } from "../ui/spinner";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
+import { McpServerIcon } from "../McpServerIcon";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -665,13 +666,7 @@ function McpServerTitle({
 }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
-      {icon !== undefined ? (
-        <img src={icon} alt="" className="size-4 shrink-0 rounded-sm" />
-      ) : command ? (
-        <TerminalIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      ) : (
-        <GlobeIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      )}
+      <McpServerIcon icon={icon} command={command} />
       <span className="min-w-0 truncate">{name}</span>
     </span>
   );

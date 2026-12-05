@@ -22526,5 +22526,7 @@
   "86e96d05466345ab": "T3 Code registra un cliente por sí mismo cuando el servidor inicia sesión con OAuth y lo permite.",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
   "a50daba49bf3deeb": "Servidores que tus agentes cargan desde su propia configuración. Añade uno a T3 Code y todos los agentes lo reciben, con un único inicio de sesión que guarda T3 Code. La configuración propia del agente no cambia.",
-  "3a47c1420ef44a91": "Todos los agentes"
+  "3a47c1420ef44a91": "Todos los agentes",
+  "40444c5493b45927": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
+  "f52e87345a345e4a": [["server"], " necesita un inicio de sesión en T3 Code"]
 }

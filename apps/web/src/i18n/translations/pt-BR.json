@@ -22542,5 +22542,7 @@
   "86e96d05466345ab": "O T3 Code registra um cliente sozinho quando o servidor faz login com OAuth e permite isso.",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
   "a50daba49bf3deeb": "Servidores que seus agentes carregam da própria configuração. Adicione um ao T3 Code e todo agente o recebe, com um único login mantido pelo T3 Code. A configuração do próprio agente continua como está.",
-  "3a47c1420ef44a91": "Todos os agentes"
+  "3a47c1420ef44a91": "Todos os agentes",
+  "40444c5493b45927": "O agente precisa deste login para usar o servidor. Você vai concluí-lo no seu navegador.",
+  "f52e87345a345e4a": [["server"], " precisa de login no T3 Code"]
 }

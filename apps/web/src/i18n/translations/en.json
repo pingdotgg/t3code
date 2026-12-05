@@ -22234,5 +22234,7 @@
   "86e96d05466345ab": "T3 Code registers a client itself when the server signs in with OAuth and allows it.",
   "ac0e43322ffe0fa7": "Show servers from",
   "a50daba49bf3deeb": "Servers your agents load from their own configs. Add one to T3 Code and every agent gets it, with one sign-in kept by T3 Code. The agent's own config stays as it is.",
-  "3a47c1420ef44a91": "All agents"
+  "3a47c1420ef44a91": "All agents",
+  "40444c5493b45927": "The agent needs this sign-in to use the server. You'll finish it in your browser.",
+  "f52e87345a345e4a": [["server"], " needs a sign-in in T3 Code"]
 }

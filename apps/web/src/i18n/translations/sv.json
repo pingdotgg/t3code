@@ -22379,5 +22379,7 @@
   "86e96d05466345ab": "T3 Code registrerar själv en klient när servern loggar in med OAuth och tillåter det.",
   "ac0e43322ffe0fa7": "Visa servrar från",
   "a50daba49bf3deeb": "Servrar som dina agenter läser in från sina egna konfigurationer. Lägg till en i T3 Code så får alla agenter den, med en enda inloggning som T3 Code håller. Agentens egen konfiguration förblir som den är.",
-  "3a47c1420ef44a91": "Alla agenter"
+  "3a47c1420ef44a91": "Alla agenter",
+  "40444c5493b45927": "Agenten behöver den här inloggningen för att använda servern. Du slutför den i webbläsaren.",
+  "f52e87345a345e4a": [["server"], " behöver en inloggning i T3 Code"]
 }

@@ -24143,5 +24143,7 @@
   "86e96d05466345ab": "T3 Code sam rejestruje klienta, gdy serwer loguje przez OAuth i na to pozwala.",
   "ac0e43322ffe0fa7": "Pokaż serwery z",
   "a50daba49bf3deeb": "Serwery, które Twoi agenci wczytują z własnej konfiguracji. Dodaj jeden do T3 Code, a dostanie go każdy agent, z jednym logowaniem przechowywanym przez T3 Code. Własna konfiguracja agenta pozostaje bez zmian.",
-  "3a47c1420ef44a91": "Wszyscy agenci"
+  "3a47c1420ef44a91": "Wszyscy agenci",
+  "40444c5493b45927": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
+  "f52e87345a345e4a": [["server"], " wymaga zalogowania w T3 Code"]
 }

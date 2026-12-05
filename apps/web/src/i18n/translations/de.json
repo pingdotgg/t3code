@@ -22593,5 +22593,7 @@
   "86e96d05466345ab": "T3 Code registriert selbst einen Client, wenn sich der Server per OAuth anmeldet und das erlaubt.",
   "ac0e43322ffe0fa7": "Server anzeigen von",
   "a50daba49bf3deeb": "Server, die deine Agenten aus ihren eigenen Konfigurationen laden. Füge einen zu T3 Code hinzu, dann erhält ihn jeder Agent, mit einer Anmeldung, die T3 Code verwaltet. Die eigene Konfiguration des Agenten bleibt unverändert.",
-  "3a47c1420ef44a91": "Alle Agenten"
+  "3a47c1420ef44a91": "Alle Agenten",
+  "40444c5493b45927": "Der Agent braucht diese Anmeldung, um den Server zu nutzen. Du schließt sie in deinem Browser ab.",
+  "f52e87345a345e4a": [["server"], " braucht eine Anmeldung in T3 Code"]
 }
