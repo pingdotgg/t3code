@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeStreamConsumers from "node:stream/consumers";
 import * as NodeUtil from "node:util";
 import { characterEntities } from "character-entities";
-import { SaxesParser } from "saxes";
+import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
 
@@ -119,6 +119,8 @@ interface XmlNode {
   name: string;
   attrs: Record<string, string>;
   children: Array<XmlNode | string>;
+  /** Set on the root of a partial part that passed the node limit; the rest was not read. */
+  truncated?: boolean;
   imageDescription?: string;
   pptxHidden?: boolean;
   docxHidden?: boolean;
@@ -294,18 +296,40 @@ function hasImportantDisplayNone(style: string): boolean {
     return false;
   let badString = false;
   const declarations = style.replaceAll(
-    /\/\*[\s\S]*?(?:\*\/|$)|"[^"]*(?:"|$)|'[^']*(?:'|$)/g,
+    /(?<![#@\w\u{80}-\u{10FFFF}-])url\((?![\t\n\f\r ]*["'])[^)]*(?:\)|$)|\/\*[\s\S]*?(?:\*\/|$)|"[^"]*(?:"|$)|'[^']*(?:'|$)/giu,
     (token) => {
       if (token.startsWith("/")) return " ";
+      // Unquoted URLs keep comment and bracket characters as content.
+      if (/^url/i.test(token)) {
+        if (!/^url\([\t\n\f\r ]*(?:[^\s"'()]+[\t\n\f\r ]*)?\)$/i.test(token)) badString = true;
+        return "url()";
+      }
       // CSS ends a string at a newline, so later declarations can still apply.
       if (/[\n\r\f]/.test(token)) badString = true;
       return '""';
     },
   );
-  // Semicolons in blocks can be part of a declaration's value.
-  if (badString || /[()[\]{}]/.test(declarations)) return false;
+  if (badString) return false;
+  // Semicolons in blocks are part of a declaration's value, so split only at depth zero.
+  const closers: string[] = [];
+  const parts: string[] = [];
+  let start = 0;
+  for (let index = 0; index < declarations.length; index++) {
+    const char = declarations[index];
+    if (char === "(") closers.push(")");
+    else if (char === "[") closers.push("]");
+    else if (char === "{") closers.push("}");
+    else if (char === ")" || char === "]" || char === "}") {
+      if (closers.pop() !== char) return false;
+    } else if (char === ";" && closers.length === 0) {
+      parts.push(declarations.slice(start, index));
+      start = index + 1;
+    }
+  }
+  if (closers.length > 0) return false;
+  parts.push(declarations.slice(start));
   let hidden = false;
-  for (const [declaration] of declarations.matchAll(/[^;]+/g)) {
+  for (const declaration of parts) {
     const match =
       /^[\t\n\f\r ]*(display|all)[\t\n\f\r ]*:([^!]+)![\t\n\f\r ]*important[\t\n\f\r ]*$/i.exec(
         declaration,
@@ -320,12 +344,30 @@ function hasImportantDisplayNone(style: string): boolean {
 
 type WordStyleRunHidden = (id: string | undefined, ancestors: readonly XmlNode[]) => boolean;
 
+const PARTIAL_DROPPED = new Set([
+  "p",
+  "h",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "si",
+  "row",
+  "tr",
+  "table-row",
+  "footnote",
+  "endnote",
+]);
+
 function xml(
   source: string,
   extension: string,
   wordStyles?: WordStyleRunHidden | "definitions",
   odfTextStyles?: OdfTextStyles,
   odfHiddenLayers?: Set<string>,
+  partial = false,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const xlsx = extension === ".xlsx";
@@ -334,10 +376,14 @@ function xml(
   const wordMergeTables = new WeakSet<XmlNode>();
   let rootTagName: string | undefined;
   let nodes = 0;
+  const openTags: SaxesTagPlain[] = [];
+  const nodeLimit = new Truncation("XML node limit");
   const parser = new SaxesParser();
   if (extension === ".epub") Object.assign(parser.ENTITIES, characterEntities);
   parser.on("opentag", (tag) => {
-    if (++nodes > 200_000 || stack.length > 128) throw new Truncation("XML structure limit");
+    if (stack.length > 128) throw new Truncation("XML structure limit");
+    if (++nodes > 200_000) throw nodeLimit;
+    openTags.push(tag);
     rootTagName ??= tag.name;
     const name = tag.name.split(":").at(-1)!;
     const node: XmlNode = {
@@ -470,9 +516,14 @@ function xml(
     )
       node.markupCompatibility = true;
   });
-  parser.on("closetag", (tag) => {
+  const closeTag = (tag: SaxesTagPlain) => {
+    openTags.pop();
     const node = stack.pop()!;
     const parent = stack.at(-1)!;
+    // SpreadsheetML cell values are simple text, even when CDATA splits the parser callbacks.
+    if (xlsx && node.name === "v" && node.children.length > 1) {
+      node.children = [node.children.filter((child) => typeof child === "string").join("")];
+    }
     const columnAlternateContent = parent.xlsxColumnAlternateContent;
     if (
       columnAlternateContent &&
@@ -600,6 +651,7 @@ function xml(
     if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
     // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
     if (node.docxHidden) parent.docxHiddenContent = true;
+    const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
     // Hidden spans may contain a nested style that explicitly makes its text visible.
     if (
       node.pptxHidden ||
@@ -613,11 +665,11 @@ function xml(
       (extension === ".epub" &&
         node.name === "metadata" &&
         namespaceOf(tag.name, [...stack, node]) === SVG_NS) ||
-      (extension === ".epub" &&
-        (stack[1] ?? node).name === "html" &&
-        ((Object.hasOwn(tag.attributes, "hidden") &&
-          !/^until-found$/i.test(String(tag.attributes.hidden))) ||
-          hasImportantDisplayNone(tag.attributes.style ?? ""))) ||
+      (epubRoot === "html" &&
+        Object.hasOwn(tag.attributes, "hidden") &&
+        !/^until-found$/i.test(String(tag.attributes.hidden))) ||
+      ((epubRoot === "html" || epubRoot === "svg") &&
+        hasImportantDisplayNone(tag.attributes.style ?? "")) ||
       (extension === ".docx" && node.name === "del") ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
@@ -744,7 +796,7 @@ function xml(
           !(child.name === "Choice" && child.markupCompatibility),
       );
     }
-  });
+  };
   const text = (value: string) => {
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
@@ -753,9 +805,25 @@ function xml(
     node.children.push(value);
     if (value.trim() !== "") node.hasText = true;
   };
+  parser.on("closetag", closeTag);
   parser.on("text", text);
   parser.on("cdata", text);
-  parser.write(source).close();
+  try {
+    parser.write(source).close();
+  } catch (error) {
+    if (error !== nodeLimit || !partial) throw error;
+    // Keep the text read before the limit. An open paragraph, table row or shared string is
+    // dropped, not closed: it is incomplete, and a later child (such as an ODF hidden-paragraph
+    // field) could still have hidden it.
+    const cut = stack.findIndex((node) => PARTIAL_DROPPED.has(node.name));
+    if (cut > 0) {
+      stack[cut - 1]!.children.pop();
+      stack.length = cut;
+      openTags.length = cut - 1;
+    }
+    while (openTags.length) closeTag(openTags.at(-1)!);
+    root.truncated = true;
+  }
   return root;
 }
 
@@ -1452,12 +1520,25 @@ const RTF_CODE_PAGES = new Map([
   [949, "euc-kr"],
   [950, "big5"],
   [10000, "macintosh"],
+  [10007, "x-mac-cyrillic"],
   [54936, "gb18030"],
   [65001, "utf-8"],
 ]);
 
-const rtfCodePage = (value: number) =>
-  RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
+type RtfDecoder = Pick<InstanceType<typeof TextDecoder>, "decode">;
+
+function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
+  const label =
+    RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
+  if (!label) return undefined;
+  const decoder = new TextDecoder(label);
+  if (value !== 10007) return decoder;
+  // Microsoft CP10007 uses these three characters where the WHATWG decoder uses Mac OS 9 mappings.
+  return {
+    decode: (bytes) =>
+      decoder.decode(bytes).replaceAll("Ґ", "¢").replaceAll("ґ", "∂").replaceAll("€", "¤"),
+  };
+}
 
 const MAX_RTF_DEPTH = 128;
 
@@ -1532,6 +1613,7 @@ function* rtfParts(
   void
 > {
   if (!source.startsWith("{\\rtf")) throw new Error("Invalid RTF document");
+  const ansiDecoder: RtfDecoder = new TextDecoder("windows-1252");
   let state = {
     skip: false,
     deleted: false,
@@ -1541,7 +1623,7 @@ function* rtfParts(
     font: 0,
     fontTable: false,
     fontFile: false,
-    decoder: new TextDecoder("windows-1252"),
+    decoder: ansiDecoder,
   };
   const stack: Array<typeof state> = [];
   const openGroup = () => {
@@ -1686,8 +1768,8 @@ function* rtfParts(
           if (value === 1) fonts.delete(state.font);
           else if (codePage) fonts.set(state.font, new TextDecoder(codePage));
         } else if (control === "cpg" && state.fontTable && !state.fontFile) {
-          const codePage = rtfCodePage(value);
-          if (codePage) fonts.set(state.font, new TextDecoder(codePage));
+          const fontDecoder = rtfCodePageDecoder(value);
+          if (fontDecoder) fonts.set(state.font, fontDecoder);
         }
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
         if (control === "intbl") state.inTable = true;
@@ -1701,9 +1783,9 @@ function* rtfParts(
         }
         if (control === "mac") state.decoder = new TextDecoder("macintosh");
         else if (control === "ansicpg") {
-          const label = rtfCodePage(value);
-          if (!label) throw new Error("Unsupported RTF code page");
-          state.decoder = new TextDecoder(label);
+          const documentDecoder = rtfCodePageDecoder(value);
+          if (!documentDecoder) throw new Error("Unsupported RTF code page");
+          state.decoder = documentDecoder;
         } else if (control === "uc") {
           if (!Number.isSafeInteger(value) || value < 0)
             throw new Error("Invalid RTF fallback count");
@@ -1776,16 +1858,28 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       wordStyles?: WordStyleRunHidden | "definitions",
       odfTextStyles?: OdfTextStyles,
       odfHiddenLayers?: Set<string>,
+      partial?: boolean,
     ): XmlNode => {
       try {
         const data = files.get(part(name));
         if (!data) throw new Error("Missing document part");
-        return xml(data, extension, wordStyles, odfTextStyles, odfHiddenLayers);
+        return xml(data, extension, wordStyles, odfTextStyles, odfHiddenLayers, partial);
       } catch (error) {
         if (error instanceof Truncation) throw error;
         skip(name);
         return { name: "root", attrs: {}, children: [] };
       }
+    };
+    // Text parts past the node limit keep what was read before it, and the text ends after them.
+    // Parts that decide structure or visibility (relationships, styles) still fail whole.
+    const readText = (
+      name: string,
+      wordStyles?: WordStyleRunHidden,
+      odfTextStyles?: OdfTextStyles,
+      odfHiddenLayers?: Set<string>,
+    ) => read(name, wordStyles, odfTextStyles, odfHiddenLayers, true);
+    const endIfCut = (tree: XmlNode) => {
+      if (tree.truncated) throw new Truncation("XML node limit");
     };
     const partRels = (name: string) =>
       NodePath.posix.join(
@@ -1824,14 +1918,17 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         .slice(1);
       const styles = has(stylesPath) ? read(stylesPath, "definitions") : undefined;
       const styleRunHidden = styles && wordStyleVisibility(styles);
-      const doc = read(main, styleRunHidden);
+      const doc = readText(main, styleRunHidden);
+      let notesCut = false;
       // Footnotes and endnotes live in their own parts; put each inline where it is referenced.
       for (const kind of ["footnote", "endnote"]) {
         const noteTarget = relationTarget(`${kind}s`);
         const notePath = noteTarget && NodePath.posix.resolve(dir, noteTarget).slice(1);
         if (!notePath || !has(notePath)) continue;
         const bodies = new Map<string, string>();
-        for (const note of all(read(notePath, styleRunHidden), kind)) {
+        const notes = readText(notePath, styleRunHidden);
+        notesCut ||= notes.truncated === true;
+        for (const note of all(notes, kind)) {
           const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
             [...text(paragraph)].filter((part) => typeof part === "string").join(""),
           )
@@ -1872,6 +1969,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           }
       }
       yield* paragraphs(doc);
+      endIfCut(doc);
+      if (notesCut) throw new Truncation("XML node limit");
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
       const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
       const odfTextStyles: OdfTextStyles | undefined =
@@ -1898,7 +1997,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfHiddenLayers.clear();
         }
       }
-      const content = read("content.xml", undefined, odfTextStyles, odfHiddenLayers);
+      const content = readText("content.xml", undefined, odfTextStyles, odfHiddenLayers);
       if (extension === ".odt")
         yield* paragraphs(
           children(children(content)[0]).find((child) => child.name === "body") ?? content,
@@ -1924,6 +2023,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           }
         }
       }
+      endIfCut(content);
     } else if (extension === ".xlsx") {
       const workbookPath = mainPart("xl/workbook.xml");
       const workbookDir = NodePath.posix.dirname(workbookPath);
@@ -1955,7 +2055,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         ? children(cellFormats).map((node) => normalizeNumberFormatId(node.attrs.numFmtId))
         : [];
       const sharedPath = workbookPartPath("sharedStrings");
-      const strings = has(sharedPath) ? [...all(read(sharedPath), "si")] : [];
+      const sharedStrings = has(sharedPath) ? readText(sharedPath) : undefined;
+      const strings = sharedStrings ? [...all(sharedStrings, "si")] : [];
       const populatedStrings = strings.map(hasXstringText);
       for (const sheet of all(workbook, "sheet")) {
         const sheetName = sheet.attrs.name && decodeXstring(sheet.attrs.name);
@@ -1965,7 +2066,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           skip(`sheet relationship ${sheetName}`);
           continue;
         }
-        const worksheet = read(resolveWorkbookPart(target));
+        const worksheet = readText(resolveWorkbookPart(target));
         const columnLimit = 512;
         const columnStyles: Array<string | undefined> = [];
         for (const group of worksheetColumnChildren(childNamed(worksheet, "worksheet"), "cols")) {
@@ -1983,6 +2084,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           const value = all(cell, "v").next().value;
           if (cell.attrs.t === "s") {
             const raw = value?.children.find((child) => typeof child === "string")?.trim();
+            // A string past the node limit of the shared string table was never read.
+            if (raw && sharedStrings?.truncated && Number(raw) >= strings.length)
+              throw new Truncation("XML node limit");
             return !!raw && !!populatedStrings[Number(raw)];
           }
           if (cell.attrs.t === "inlineStr") return hasXstringText(cell);
@@ -2042,6 +2146,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           yield "\n";
           if (columnsTruncated) throw new Truncation("Column limit");
         }
+        endIfCut(worksheet);
       }
     } else if (extension === ".pptx") {
       const presentationPath = mainPart("ppt/presentation.xml");
@@ -2059,7 +2164,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           continue;
         }
         const name = NodePath.posix.resolve(`/${presentationDir}`, target).slice(1);
-        yield* paragraphs(read(name));
+        const slidePart = readText(name);
+        yield* paragraphs(slidePart);
+        endIfCut(slidePart);
         const slideRels = partRels(name);
         if (!has(slideRels)) continue;
         for (const rel of all(read(slideRels), "Relationship")) {
@@ -2132,7 +2239,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           NodePath.posix.join(NodePath.posix.dirname(rootfile), decoded),
         );
         if (isTextDocument) await loadEpubTextPart(name);
-        yield* paragraphs(read(name));
+        const chapter = readText(name);
+        yield* paragraphs(chapter);
+        endIfCut(chapter);
       }
     } else throw new Error("Unsupported document");
     yield* notes;

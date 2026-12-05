@@ -257,8 +257,9 @@ function nonBlank(value: string | null | undefined): string | undefined {
 function fallbackName(uri: string, index: number, mimeType: string): string {
   try {
     const pathName = new URL(uri).pathname.split("/").findLast((segment) => segment.length > 0);
-    if (pathName) {
-      return decodeURIComponent(pathName);
+    const name = pathName && nonBlank(decodeURIComponent(pathName));
+    if (name) {
+      return name;
     }
   } catch {}
   const family = mimeType.split("/")[0]?.toLowerCase();
@@ -447,7 +448,11 @@ export async function buildIncomingShareDraft(input: {
       });
       const base64 = fitted?.base64 ?? sharedBase64;
       const decodedSize = estimateBase64ByteSize(base64);
-      if (decodedSize <= 0 || decodedSize > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+      if (decodedSize <= 0) {
+        warnings.push(m(msg`'${{ name }}' is empty or could not be read.`));
+        continue;
+      }
+      if (decodedSize > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
         warnings.push(m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`));
         continue;
       }
