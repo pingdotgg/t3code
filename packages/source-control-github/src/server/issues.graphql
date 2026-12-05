@@ -16,8 +16,9 @@ fragment IssueRow on Issue {
   }
 }
 
-query IssueSearch($q: String!, $cursor: String, $rows: Int!) {
-  search(query: $q, type: ISSUE, first: $rows, after: $cursor) {
+query IssueSearch($q: String!, $type: SearchType!, $cursor: String, $rows: Int!) {
+  search(query: $q, type: $type, first: $rows, after: $cursor) {
+    issueCount
     pageInfo {
       hasNextPage
       endCursor
@@ -25,6 +26,9 @@ query IssueSearch($q: String!, $cursor: String, $rows: Int!) {
     nodes {
       ... on Issue {
         ...IssueRow
+        repository {
+          nameWithOwner
+        }
         assignees(first: 20) {
           nodes {
             login
@@ -446,8 +450,9 @@ fragment PlanningStatusFields on PlanningStatus {
   }
 }
 
-query IssueSearchWithStatus($q: String!, $cursor: String, $rows: Int!) {
-  search(query: $q, type: ISSUE, first: $rows, after: $cursor) {
+query IssueSearchWithStatus($q: String!, $type: SearchType!, $cursor: String, $rows: Int!) {
+  search(query: $q, type: $type, first: $rows, after: $cursor) {
+    issueCount
     pageInfo {
       hasNextPage
       endCursor
@@ -455,6 +460,9 @@ query IssueSearchWithStatus($q: String!, $cursor: String, $rows: Int!) {
     nodes {
       ... on Issue {
         ...IssueRow
+        repository {
+          nameWithOwner
+        }
         status {
           ...PlanningStatusFields
         }

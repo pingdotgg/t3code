@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   EnvironmentId,
   ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
+  ISSUE_LIST_RAW_QUERY_MAX_LENGTH,
   IssueInvolvement,
   IssueListState,
   ProjectId,
@@ -22,6 +23,8 @@ export interface IssueListPreferences {
   readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
   readonly q?: string | undefined;
+  /** Raw tracker search query run across the host (e.g. GitHub `user:@me archived:false`). */
+  readonly rawQuery?: string | undefined;
   /** `label`, `assignee` and `order` for the same reason: the pull-request page has `labels` and `sort`. */
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
@@ -38,8 +41,9 @@ const STORAGE_KEY = "t3.issues.preferences";
 const TEXT_MAX = 200;
 const LABELS_MAX = 20;
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
-const bounded = (value: string) =>
-  value.slice(0, splitsSurrogatePair(value, TEXT_MAX) ? TEXT_MAX - 1 : TEXT_MAX);
+const BoundedRawQuery = Schema.String.check(Schema.isMaxLength(ISSUE_LIST_RAW_QUERY_MAX_LENGTH));
+const bounded = (value: string, max = TEXT_MAX) =>
+  value.slice(0, splitsSurrogatePair(value, max) ? max - 1 : max);
 export const IssueListPreferencesSchema = Schema.Struct({
   who: IssueInvolvement,
   status: IssueListState,
@@ -50,6 +54,7 @@ export const IssueListPreferencesSchema = Schema.Struct({
   ),
   host: Schema.optional(BoundedPreference),
   q: Schema.optional(BoundedPreference),
+  rawQuery: Schema.optional(BoundedRawQuery),
   label: Schema.optional(Schema.Array(BoundedPreference).check(Schema.isMaxLength(LABELS_MAX))),
   assignee: Schema.optional(BoundedPreference),
   order: Schema.optional(Schema.Literal("created")),
@@ -69,10 +74,12 @@ export function issueListPreferences(search: {
   readonly hideProjects?: ReadonlyArray<readonly [EnvironmentId, ProjectId]> | undefined;
   readonly host?: string | undefined;
   readonly q?: string | undefined;
+  readonly rawQuery?: string | undefined;
   readonly label?: ReadonlyArray<string> | undefined;
   readonly assignee?: string | undefined;
   readonly order?: "created" | undefined;
 }): IssueListPreferences {
+  const rawQuery = search.rawQuery?.trim();
   return {
     who: search.who,
     status: search.status,
@@ -81,7 +88,10 @@ export function issueListPreferences(search: {
       : {}),
     ...(search.host ? { host: bounded(search.host) } : {}),
     ...(search.q ? { q: bounded(search.q) } : {}),
-    ...(search.label?.length ? { label: search.label.slice(0, LABELS_MAX).map(bounded) } : {}),
+    ...(rawQuery ? { rawQuery: bounded(rawQuery, ISSUE_LIST_RAW_QUERY_MAX_LENGTH) } : {}),
+    ...(search.label?.length
+      ? { label: search.label.slice(0, LABELS_MAX).map((value) => bounded(value)) }
+      : {}),
     ...(search.assignee ? { assignee: bounded(search.assignee) } : {}),
     ...(search.order ? { order: search.order } : {}),
   };
