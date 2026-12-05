@@ -572,6 +572,7 @@ describe("scoped settings writes", () => {
   });
 });
 
+describe("project overrides at environment scope", () => {
   it("ignores undefined and empty provider overrides while counting defined values", () => {
     const empty = environment(server.environmentId, {
       [projectId]: { worktreeSubmodules: undefined, providerInstances: {} },
@@ -588,6 +589,7 @@ describe("scoped settings writes", () => {
       entries: [{ environmentId: server.environmentId, projectId }],
     });
   });
+});
 
 describe("partial object patches at project scope", () => {
   it("completes a writing style field patch from the target's effective value", () => {

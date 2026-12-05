@@ -41,6 +41,7 @@ function setup() {
   onDelete.mockReset();
 }
 
+describe("project action editor save lifecycle", () => {
   it("records the submit shortcut without submitting the action", async () => {
     setup();
     await using screen = await render(null);
@@ -62,6 +63,7 @@ function setup() {
     expect(onSubmit).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
   });
+});
 
 describe("project action editor keybinding capture", () => {
   it("captures modified shortcuts, clears on bare Backspace/Delete, ignores IME composition, and lets bare Escape close", async () => {

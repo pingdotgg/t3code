@@ -278,8 +278,6 @@ describe("ScheduledTasksSettings", () => {
     );
   });
 
-  it.each([false])(
-
   it("opens templates on a permitted secondary environment", async () => {
     setup();
     state.secondary = true;
@@ -320,6 +318,8 @@ describe("ScheduledTasksSettings", () => {
         .not.toBeInTheDocument();
     },
   );
+
+  it.each([false])(
     "keeps model options when the same model is reselected (existing task: %s)",
     async (editing) => {
       const selection = setupEffortTask();
