@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/shell";
 import { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -12,6 +12,12 @@ import {
   latestProviderTurnTokenUsage,
   shouldOfferResumeCompaction,
 } from "@t3tools/client-runtime/state/context-window";
+
+const runtime = vi.hoisted(() => ({ formattingLocale: "en" as string | undefined }));
+vi.mock("../i18n/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../i18n/runtime")>()),
+  getFormattingLocale: () => runtime.formattingLocale,
+}));
 
 const decodeTokenUsage = Schema.decodeSync(OrchestrationV2ProviderTurnTokenUsage);
 
@@ -181,9 +187,30 @@ describe("latestProviderTurnTokenUsage", () => {
 });
 
 describe("formatContextWindowTokens", () => {
+  afterEach(() => {
+    runtime.formattingLocale = "en";
+  });
+
   it("rounds exact half-step token counts up in both units", () => {
     expect(
       [1_149, 1_150, 1_151, 9_950, 999_499, 999_500, 9_950_000].map(formatContextWindowTokens),
     ).toEqual(["1.1k", "1.2k", "1.2k", "10k", "999k", "1m", "10m"]);
+  });
+
+  it("keeps integer and fractional output in English", () => {
+    expect([1_500, 12_000, 1_200_000].map(formatContextWindowTokens)).toEqual([
+      "1.5k",
+      "12k",
+      "1.2m",
+    ]);
+  });
+
+  it("uses the formatting locale's decimal separator for fractional values", () => {
+    runtime.formattingLocale = "de";
+    expect([1_500, 12_000, 1_500_000].map(formatContextWindowTokens)).toEqual([
+      "1,5k",
+      "12k",
+      "1,5m",
+    ]);
   });
 });
