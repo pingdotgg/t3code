@@ -625,6 +625,124 @@ function decideByIgnoreFiles(
   return undefined;
 }
 
+const GLOB_WORD = /[*?]|\{[^}]*,/;
+const EXTENSION_GLOB = /^\*\.([^*?{}/]+)$/;
+// Bounds the brace and `**/` expansion of a typed glob; real queries stay far below it.
+const GLOB_ALTERNATIVES_MAX = 64;
+
+/**
+ * Reads filter words out of a query the way fff does: bare `*.ext` words are case-insensitive
+ * extensions ORed together, other globs must each match the whole path, and a leading `!`
+ * excludes paths matching the rest of the word.
+ */
+function parseGlobQuery(query: string) {
+  const extensions: string[] = [];
+  const filters: Array<(path: string) => boolean> = [];
+  const fuzzy: string[] = [];
+  for (const word of query.split(/\s+/).filter(Boolean)) {
+    if (word.startsWith("!") && word.length > 1) {
+      const excluded = exclusionMatcher(word.slice(1));
+      filters.push((path) => !excluded(path));
+      continue;
+    }
+    const extension = EXTENSION_GLOB.exec(word)?.[1];
+    if (extension) extensions.push(`.${extension.toLowerCase()}`);
+    else if (GLOB_WORD.test(word)) filters.push(globMatcher(word));
+    else fuzzy.push(word);
+  }
+  return {
+    fuzzy: fuzzy.join(" "),
+    matches: (path: string) =>
+      (extensions.length === 0 ||
+        extensions.some((extension) => path.toLowerCase().endsWith(extension))) &&
+      filters.every((filter) => filter(path)),
+  };
+}
+
+function exclusionMatcher(word: string): (path: string) => boolean {
+  const extension = EXTENSION_GLOB.exec(word)?.[1]?.toLowerCase();
+  if (extension) return (path) => path.toLowerCase().endsWith(`.${extension}`);
+  if (GLOB_WORD.test(word)) return globMatcher(word);
+  const needle = word.toLowerCase();
+  // fff reads a word with a slash as whole folder names, wherever they sit in the path.
+  if (needle.includes("/")) {
+    const folders = `/${needle.replace(/^\/+|\/+$/g, "")}/`;
+    return (path) => `/${path.toLowerCase()}`.includes(folders);
+  }
+  return (path) => path.toLowerCase().includes(needle);
+}
+
+// fff's `*` and `?` cross folders. Matching expanded wildcards stays linear per alternative,
+// where a regex with several `.*` backtracks without bound on a long path.
+function globMatcher(glob: string): (path: string) => boolean {
+  const alternatives: string[] = [];
+  const pending = [glob];
+  while (pending.length > 0 && alternatives.length < GLOB_ALTERNATIVES_MAX) {
+    const next = pending.pop()!;
+    const expanded = expandGlobOnce(next);
+    if (expanded) pending.push(...expanded);
+    else alternatives.push(next);
+  }
+  return (path) => alternatives.some((alternative) => matchesWildcards(alternative, path));
+}
+
+// Expands the first `**/` (zero or more folders) or `{a,b}` group, if the glob has one.
+function expandGlobOnce(glob: string): string[] | undefined {
+  const globstar = glob.search(/(?:^|\/)\*\*\//);
+  if (globstar !== -1) {
+    const start = glob[globstar] === "/" ? globstar + 1 : globstar;
+    return [
+      glob.slice(0, start) + glob.slice(start + 3),
+      `${glob.slice(0, start)}*/${glob.slice(start + 3)}`,
+    ];
+  }
+  for (let open = glob.indexOf("{"); open !== -1; open = glob.indexOf("{", open + 1)) {
+    const options: string[] = [];
+    let depth = 0;
+    let optionStart = open + 1;
+    for (let index = open + 1; index < glob.length; index += 1) {
+      const char = glob[index];
+      if (char === "{") depth += 1;
+      else if (char === "}" && depth > 0) depth -= 1;
+      else if (char === "," && depth === 0) {
+        options.push(glob.slice(optionStart, index));
+        optionStart = index + 1;
+      } else if (char === "}") {
+        if (options.length === 0) break;
+        options.push(glob.slice(optionStart, index));
+        const prefix = glob.slice(0, open);
+        const suffix = glob.slice(index + 1);
+        return options.map((option) => prefix + option + suffix);
+      }
+    }
+  }
+  return undefined;
+}
+
+function matchesWildcards(pattern: string, path: string): boolean {
+  let patternIndex = 0;
+  let pathIndex = 0;
+  let starIndex = -1;
+  let starPathIndex = 0;
+  while (pathIndex < path.length) {
+    const char = pattern[patternIndex];
+    if (char === "*") {
+      starIndex = patternIndex;
+      starPathIndex = pathIndex;
+      patternIndex += 1;
+    } else if (char !== undefined && (char === "?" || char === path[pathIndex])) {
+      patternIndex += 1;
+      pathIndex += 1;
+    } else if (starIndex !== -1) {
+      patternIndex = starIndex + 1;
+      starPathIndex += 1;
+      pathIndex = starPathIndex;
+    } else return false;
+  }
+  while (pattern[patternIndex] === "*") patternIndex += 1;
+  return patternIndex === pattern.length;
+}
+
 /** Places each symlink before the first index result that matches the query less closely. */
 function mergeSymlinkMatches(
   indexed: ProjectSearchEntriesResult,
@@ -637,8 +755,10 @@ function mergeSymlinkMatches(
   // fff's watcher indexes links created after its scan, under a kind of its own choosing, so a
   // path it already returned takes the link's kind (or drops out of a kind-filtered search).
   const symlinkByPath = new Map(symlinks.map((entry) => [entry.path, entry]));
+  const { fuzzy, matches } = parseGlobQuery(query);
   const score = (entry: ProjectEntry) =>
-    scoreSubsequenceMatch(entry.path.toLowerCase(), query) ?? Number.POSITIVE_INFINITY;
+    (matches(entry.path) ? scoreSubsequenceMatch(entry.path.toLowerCase(), fuzzy) : null) ??
+    Number.POSITIVE_INFINITY;
   const indexedPaths = new Set(indexed.entries.map((entry) => entry.path));
   const pending = symlinks
     .flatMap((entry) => {
