@@ -1,4 +1,3 @@
-import type { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { T, useMessages, Var } from "gt-react";
 import { parsePullRequestAnchor, pullRequestLinkCommit } from "@t3tools/shared/pullRequestAnchor";
@@ -18,7 +17,12 @@ import { pullRequestEnvironment, useSharedPullRequestSummary } from "~/state/pul
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useEnvironmentQuery } from "~/state/query";
 
-import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
+import {
+  PreviewCard,
+  PreviewCardPopup,
+  PreviewCardTrigger,
+  type PreviewCardActions,
+} from "../ui/preview-card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { pullRequestLinkSubject, pullRequestReviewOutcome } from "./pullRequestDetail.logic";
 import {
@@ -58,7 +62,7 @@ export function PullRequestLinkPreview({
 }) {
   const messages = useMessages();
   const [open, setOpen] = useState(false);
-  const previewActionsRef = useRef<PreviewCardPrimitive.Root.Actions | null>(null);
+  const previewActionsRef = useRef<PreviewCardActions | null>(null);
   const [resolvingClick, setResolvingClick] = useState(false);
   const previewQuery = useEnvironmentQuery(
     open
@@ -131,18 +135,20 @@ export function PullRequestLinkPreview({
   const createdAt = preview === null ? null : <RelativeTime timestamp={preview.createdAt} />;
 
   return (
-    <PreviewCard open={open} onOpenChange={setOpen} actionsRef={previewActionsRef}>
+    <PreviewCard
+      open={open}
+      onOpenChange={setOpen}
+      actionsRef={previewActionsRef}
+      delay={350}
+      closeDelay={120}
+    >
       <Tooltip
         open={showUrlTooltip}
         onOpenChange={(nextOpen) => {
           if (!nextOpen && !showCard) previewActionsRef.current?.close();
         }}
       >
-        <PreviewCardTrigger
-          render={<TooltipTrigger render={trigger} />}
-          delay={350}
-          closeDelay={120}
-        />
+        <PreviewCardTrigger render={<TooltipTrigger render={trigger} />} />
         <TooltipPopup side="top">{originalUrl}</TooltipPopup>
       </Tooltip>
       {showCard ? (

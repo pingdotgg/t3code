@@ -1,10 +1,10 @@
-import type { Toggle as TogglePrimitive } from "@base-ui/react/toggle";
-import { ToggleGroup as ToggleGroupPrimitive } from "@base-ui/react/toggle-group";
+import { ToggleGroup as ToggleGroupPrimitive } from "@ui-sdk/react/toggle";
 import type { VariantProps } from "class-variance-authority";
 import * as React from "react";
 
-import { cn } from "~/lib/utils";
+import { definedProps, type UiSdkProps } from "~/components/ui/primitive";
 import { Toggle as ToggleComponent, type toggleVariants } from "~/components/ui/toggle";
+import { cn } from "~/lib/utils";
 
 const ToggleGroupContext = React.createContext<VariantProps<typeof toggleVariants>>({
   size: "default",
@@ -18,7 +18,7 @@ function ToggleGroup({
   orientation = "horizontal",
   children,
   ...props
-}: ToggleGroupPrimitive.Props & VariantProps<typeof toggleVariants>) {
+}: UiSdkProps<typeof ToggleGroupPrimitive> & VariantProps<typeof toggleVariants>) {
   const size =
     sizeProp === undefined ? (variant === "segmented" ? "segmented" : "default") : sizeProp;
   const value = { size, variant };
@@ -42,7 +42,7 @@ function ToggleGroup({
       data-slot="toggle-group"
       data-variant={variant}
       orientation={orientation}
-      {...props}
+      {...definedProps(props)}
     >
       <ToggleGroupContext value={value}>{children}</ToggleGroupContext>
     </ToggleGroupPrimitive>
@@ -55,7 +55,7 @@ function Toggle({
   variant,
   size,
   ...props
-}: TogglePrimitive.Props & VariantProps<typeof toggleVariants>) {
+}: React.ComponentProps<typeof ToggleComponent>) {
   const context = React.use(ToggleGroupContext);
 
   const resolvedVariant = variant ?? context.variant;

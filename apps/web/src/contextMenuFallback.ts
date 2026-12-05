@@ -261,6 +261,9 @@ export function showContextMenuFallback<T extends string>(
       focusedElement = focusedElement.shadowRoot.activeElement;
     }
     const previouslyFocusedElement = focusedElement instanceof HTMLElement ? focusedElement : null;
+    const menuContainer =
+      previouslyFocusedElement?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]') ??
+      document.body;
     const menuStack: HTMLDivElement[] = [];
     const submenuTriggerStack: Array<HTMLButtonElement | undefined> = [];
     let isDisposed = false;
@@ -276,7 +279,7 @@ export function showContextMenuFallback<T extends string>(
       if (activeContextMenuDismiss === dismiss) {
         activeContextMenuDismiss = null;
       }
-      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("contextmenu", onContextMenu, true);
       document.removeEventListener("focusin", onFocusIn);
@@ -404,10 +407,11 @@ export function showContextMenuFallback<T extends string>(
       closeMenusFromLevel(level);
 
       const menu = document.createElement("div");
+      menu.popover = "manual";
       menu.className =
         "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none";
       menu.style.cssText =
-        "position:fixed;z-index:10000;min-width:8rem;max-width:24rem;overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;";
+        "position:fixed;inset:auto;margin:0;padding:0;z-index:10000;min-width:8rem;max-width:24rem;overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;";
       menu.style.left = `${preferredLeft}px`;
       menu.style.top = `${preferredTop}px`;
       menu.dataset.level = String(level);
@@ -614,7 +618,12 @@ export function showContextMenuFallback<T extends string>(
       menu.addEventListener("mousedown", swallowThumbButton);
       menu.addEventListener("mouseup", swallowThumbButton);
 
-      document.body.appendChild(menu);
+      menuContainer.appendChild(menu);
+      try {
+        menu.showPopover();
+      } catch {
+        // Ignore if the host environment does not support the Popover API.
+      }
       menuStack[level] = menu;
       submenuTriggerStack[level] = parentTrigger;
 
@@ -634,7 +643,7 @@ export function showContextMenuFallback<T extends string>(
       });
     };
 
-    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("contextmenu", onContextMenu, true);
     openMenu(items, position?.x ?? 0, position?.y ?? 0, 0);

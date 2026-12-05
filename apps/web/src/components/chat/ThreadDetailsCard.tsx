@@ -139,7 +139,7 @@ export function ThreadDetailsCard({
         if (
           !open &&
           details.reason === "escape-key" &&
-          details.event.target instanceof Element &&
+          details.event?.target instanceof Element &&
           details.event.target.closest("[aria-roledescription='sortable'][aria-pressed='true']")
         ) {
           details.cancel();
@@ -150,7 +150,7 @@ export function ThreadDetailsCard({
           details.reason === "focus-out"
             ? (details.event as FocusEvent).relatedTarget
             : details.reason === "outside-press"
-              ? details.event.target
+              ? details.event?.target
               : null;
         if (!open && target instanceof Element && target.closest("[data-thread-find-bar]")) {
           details.cancel();

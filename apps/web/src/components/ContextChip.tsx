@@ -1,5 +1,4 @@
-import { mergeProps } from "@base-ui/react/merge-props";
-import { useRender } from "@base-ui/react/use-render";
+import { mergeProps, renderElement, type PartProps } from "~/components/ui/primitive";
 import { cva, type VariantProps } from "class-variance-authority";
 import type * as React from "react";
 
@@ -53,7 +52,7 @@ const contextChipVariants = cva(
 
 type ContextChipKind = NonNullable<VariantProps<typeof contextChipVariants>["kind"]>;
 
-interface ContextChipProps extends useRender.ComponentProps<"span"> {
+interface ContextChipProps extends PartProps<"span"> {
   kind?: ContextChipKind;
   state?: "unresolved" | "invalid";
   shape?: "inline" | "bubble";
@@ -65,11 +64,7 @@ function ContextChip({ className, kind, state, shape, render, ...props }: Contex
     "data-slot": "context-chip",
     "data-state": state,
   };
-  return useRender({
-    defaultTagName: "span",
-    props: mergeProps<"span">(defaultProps, props),
-    render,
-  });
+  return renderElement("span", mergeProps(defaultProps, props), render);
 }
 
 function ContextChipLabel({ className, ...props }: React.ComponentProps<"span">) {
@@ -85,7 +80,7 @@ function ContextChipLabel({ className, ...props }: React.ComponentProps<"span">)
   );
 }
 
-function ContextChipAction({ className, render, ...props }: useRender.ComponentProps<"button">) {
+function ContextChipAction({ className, render, ...props }: PartProps<"button">) {
   const defaultProps = {
     className: cn(
       "ml-[0.17em] inline-flex size-[1em] shrink-0 cursor-pointer items-center justify-center rounded-sm text-current transition-colors hover:bg-(--context-chip-accent,var(--color-foreground))/17 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [&_svg]:size-[0.85em]",
@@ -94,11 +89,7 @@ function ContextChipAction({ className, render, ...props }: useRender.ComponentP
     "data-slot": "context-chip-action",
     type: render ? undefined : ("button" as const),
   };
-  return useRender({
-    defaultTagName: "button",
-    props: mergeProps<"button">(defaultProps, props),
-    render,
-  });
+  return renderElement("button", mergeProps(defaultProps, props), render);
 }
 
 export { ContextChip, ContextChipAction, ContextChipLabel, type ContextChipKind };

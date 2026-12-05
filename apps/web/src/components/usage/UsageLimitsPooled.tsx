@@ -13,7 +13,6 @@ import {
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
-import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
 import {
@@ -37,7 +36,13 @@ import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
-import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import {
+  Popover,
+  PopoverCreateHandle,
+  PopoverPopup,
+  PopoverTrigger,
+  type PopoverActions,
+} from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
   collectExternalUsageLinks,
@@ -257,7 +262,7 @@ function ActiveSegmentPopover({
   now,
 }: {
   readonly handle: ReturnType<typeof PopoverCreateHandle<SegmentPayload>>;
-  readonly actions: RefObject<PopoverPrimitive.Root.Actions | null>;
+  readonly actions: RefObject<PopoverActions | null>;
   readonly payload: SegmentPayload;
   readonly pools: readonly LimitPool[];
   readonly now: number;
@@ -397,7 +402,6 @@ function SegmentTriggers({
       <PopoverTrigger
         handle={popover}
         payload={payload}
-        openOnHover
         render={
           <button
             ref={segmentRef}
@@ -691,7 +695,7 @@ export function UsageLimitsPooled({
   const gt = useGT();
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
-  const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
+  const segmentPopoverActions = useRef<PopoverActions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
@@ -713,7 +717,7 @@ export function UsageLimitsPooled({
           </Fragment>
         ))}
       </SegmentPopoverContext>
-      <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
+      <Popover handle={segmentPopover} actionsRef={segmentPopoverActions} openOnHover>
         {({ payload }) =>
           payload ? (
             <ActiveSegmentPopover

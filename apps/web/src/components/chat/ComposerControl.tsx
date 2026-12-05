@@ -1,8 +1,14 @@
-import { mergeProps } from "@base-ui/react/merge-props";
-import { Select as SelectPrimitive } from "@base-ui/react/select";
-import { useRender } from "@base-ui/react/use-render";
+import { SelectTrigger as SelectTriggerPrimitive } from "@ui-sdk/react/select";
 import type { ComponentType, SVGProps } from "react";
 
+import {
+  definedProps,
+  mergeProps,
+  renderElement,
+  withPopupTriggerAttrs,
+  type PartProps,
+  type UiSdkProps,
+} from "~/components/ui/primitive";
 import { cn } from "~/lib/utils";
 
 export type ComposerControlSize = "sm" | "xs";
@@ -19,7 +25,7 @@ function composerControlClassName(size: ComposerControlSize, className?: string)
   );
 }
 
-type ComposerControlProps = useRender.ComponentProps<"button"> & {
+type ComposerControlProps = PartProps<"button"> & {
   size?: ComposerControlSize;
 };
 
@@ -31,13 +37,9 @@ export function ComposerControl({
 }: ComposerControlProps) {
   const defaultProps = {
     className: composerControlClassName(size, className),
-    type: render ? undefined : ("button" as const),
+    ...(render ? {} : { type: "button" as const }),
   };
-  return useRender({
-    defaultTagName: "button",
-    props: mergeProps<"button">(defaultProps, props),
-    render,
-  });
+  return renderElement("button", mergeProps(defaultProps, props), render, {});
 }
 
 export function ComposerControlIcon({
@@ -68,14 +70,19 @@ export function ComposerSelectControl({
   className,
   children,
   size = "sm",
+  render,
   ...props
-}: Omit<SelectPrimitive.Trigger.Props, "className"> & {
+}: Omit<UiSdkProps<typeof SelectTriggerPrimitive>, "className"> & {
   className?: string | undefined;
   size?: ComposerControlSize;
 }) {
   return (
-    <SelectPrimitive.Trigger className={composerControlClassName(size, className)} {...props}>
+    <SelectTriggerPrimitive
+      className={composerControlClassName(size, className)}
+      render={withPopupTriggerAttrs("select-trigger", render)}
+      {...definedProps(props)}
+    >
       {children}
-    </SelectPrimitive.Trigger>
+    </SelectTriggerPrimitive>
   );
 }

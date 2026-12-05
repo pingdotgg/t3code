@@ -1,20 +1,185 @@
-import { mergeProps } from "@base-ui/react/merge-props";
-import { Select as SelectPrimitive } from "@base-ui/react/select";
-import { useRender } from "@base-ui/react/use-render";
+import {
+  createSelectController,
+  Select as SelectPrimitive,
+  SelectContent as SelectContentPrimitive,
+  SelectGroup as SelectGroupPrimitive,
+  SelectGroupLabel as SelectGroupLabelPrimitive,
+  SelectItem as SelectItemPrimitive,
+  SelectList as SelectListPrimitive,
+  SelectTrigger as SelectTriggerPrimitive,
+  SelectValue as SelectValuePrimitive,
+  type ListData,
+  type SelectController,
+  type SelectOpenChangeReason,
+  type SelectOptions,
+  type SelectValueChangeReason,
+} from "@ui-sdk/react/select";
 import { cva, type VariantProps } from "class-variance-authority";
-import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
+import { useImperativeHandle, useRef, useState } from "react";
 import type * as React from "react";
 
+import {
+  defaultPortalContainer,
+  definedProps,
+  mergeProps,
+  renderElement,
+  toUiSdkAnchor,
+  withCompatChangeDetails,
+  withDataSlot,
+  withPopupTriggerAttrs,
+  type AllowUndefinedOptional,
+  type CompatAnchor,
+  type CompatChangeDetails,
+  type PartProps,
+  type UiSdkProps,
+} from "~/components/ui/primitive";
 import { cn } from "~/lib/utils";
-import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+import { OpenPopupRegistration, PopupActionsProvider } from "./open-popups";
 
-function Select<Value, Multiple extends boolean | undefined = false>(
-  props: SelectPrimitive.Root.Props<Value, Multiple>,
-) {
-  const actionsRef = usePopupActionsRef(props.actionsRef);
+interface SelectActions {
+  close: () => void;
+  unmount: () => void;
+}
+
+type CompatSelectItems<Value> =
+  | ListData<Value>
+  | ReadonlyArray<{ readonly value: Value; readonly label: React.ReactNode }>
+  | Record<string, React.ReactNode>;
+
+function normalizeSelectItems<Value>(
+  items: CompatSelectItems<Value> | undefined,
+): ListData<Value> | undefined {
+  if (items === undefined) return undefined;
+  if (Array.isArray(items)) {
+    return items.map((entry) => {
+      if (entry !== null && typeof entry === "object" && "value" in entry && "label" in entry) {
+        return {
+          ...entry,
+          label: typeof entry.label === "string" ? entry.label : String(entry.label ?? entry.value),
+        };
+      }
+      return entry;
+    }) as ListData<Value>;
+  }
+  return Object.entries(items).map(([value, label]) => ({
+    value: value as Value,
+    label: typeof label === "string" ? label : String(label ?? value),
+  }));
+}
+
+type SelectSharedProps<Value, Multiple extends boolean | undefined> = AllowUndefinedOptional<
+  Omit<
+    SelectOptions<Value, false>,
+    | "items"
+    | "multiple"
+    | "value"
+    | "defaultValue"
+    | "onOpenChange"
+    | "onValueChange"
+    | "controller"
+  >
+> & {
+  children?: React.ReactNode;
+  items?: CompatSelectItems<Value> | undefined;
+  controller?: SelectController<Value, Multiple> | undefined;
+  actionsRef?: React.RefObject<SelectActions | null> | undefined;
+  onOpenChange?:
+    | ((open: boolean, details: CompatChangeDetails<SelectOpenChangeReason>) => void)
+    | undefined;
+};
+
+type SelectValueFor<Value, Multiple extends boolean | undefined> = boolean extends Multiple
+  ? Value | Value[] | null
+  : Multiple extends true
+    ? Value[]
+    : Value | null;
+
+type SelectProps<Value = string, Multiple extends boolean | undefined = false> = SelectSharedProps<
+  Value,
+  Multiple
+> & {
+  multiple?: Multiple | undefined;
+  value?: SelectValueFor<Value, Multiple> | undefined;
+  defaultValue?: SelectValueFor<Value, Multiple> | undefined;
+  onValueChange?:
+    | ((
+        value: SelectValueFor<Value, Multiple>,
+        details: CompatChangeDetails<SelectValueChangeReason>,
+      ) => void)
+    | undefined;
+};
+
+function Select<Value = string, Multiple extends boolean | undefined = false>({
+  items,
+  controller: controllerProp,
+  actionsRef,
+  onOpenChange,
+  onValueChange,
+  ...props
+}: SelectProps<Value, Multiple>) {
+  const [ownController] = useState(() => createSelectController<Value, Multiple>());
+  const controller = controllerProp ?? ownController;
+  const popupActionsRef = useRef<SelectActions | null>(null);
+  useImperativeHandle(
+    popupActionsRef,
+    () => ({
+      close: () => {
+        controller.close();
+      },
+      unmount: () => {
+        controller.close();
+      },
+    }),
+    [controller],
+  );
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      close: () => {
+        controller.close();
+      },
+      unmount: () => {
+        controller.close();
+      },
+    }),
+    [controller],
+  );
+  const primitiveProps = definedProps({
+    ...props,
+    controller,
+    items: normalizeSelectItems(items),
+  });
+
   return (
-    <PopupActionsProvider value={actionsRef}>
-      <SelectPrimitive.Root {...props} actionsRef={actionsRef} />
+    <PopupActionsProvider value={popupActionsRef}>
+      <SelectPrimitive<Value, Multiple>
+        {...(primitiveProps as unknown as React.ComponentProps<
+          typeof SelectPrimitive<Value, Multiple>
+        >)}
+        {...(onOpenChange
+          ? {
+              onOpenChange: (open, details) => {
+                onOpenChange(open, withCompatChangeDetails(details));
+              },
+            }
+          : {})}
+        {...(onValueChange
+          ? {
+              onValueChange: (
+                nextValue: unknown,
+                details: Parameters<NonNullable<SelectOptions<Value, false>["onValueChange"]>>[1],
+              ) => {
+                (
+                  onValueChange as (
+                    value: unknown,
+                    details: CompatChangeDetails<SelectValueChangeReason>,
+                  ) => void
+                )(nextValue, withCompatChangeDetails(details));
+              },
+            }
+          : {})}
+      />
     </PopupActionsProvider>
   );
 }
@@ -51,20 +216,21 @@ function SelectTrigger({
   variant = "default",
   children,
   icon,
+  render,
   ...props
-}: SelectPrimitive.Trigger.Props &
+}: UiSdkProps<typeof SelectTriggerPrimitive> &
   VariantProps<typeof selectTriggerVariants> & { icon?: React.ReactNode }) {
   return (
-    <SelectPrimitive.Trigger
+    <SelectTriggerPrimitive
       className={cn(selectTriggerVariants({ size, variant }), className)}
-      data-slot="select-trigger"
-      {...props}
+      render={withPopupTriggerAttrs("select-trigger", render)}
+      {...definedProps(props)}
     >
       {children}
-      <SelectPrimitive.Icon data-slot="select-icon">
+      <span aria-hidden data-slot="select-icon">
         {icon ?? <ChevronDownIcon className="-me-1 size-3.5 opacity-70" />}
-      </SelectPrimitive.Icon>
-    </SelectPrimitive.Trigger>
+      </span>
+    </SelectTriggerPrimitive>
   );
 }
 
@@ -74,16 +240,16 @@ function SelectButton({
   children,
   render,
   ...props
-}: useRender.ComponentProps<"button"> & Pick<VariantProps<typeof selectTriggerVariants>, "size">) {
+}: PartProps<"button"> & Pick<VariantProps<typeof selectTriggerVariants>, "size">) {
   const defaultProps = {
     className: cn(selectTriggerVariants({ size }), className),
     "data-slot": "select-trigger",
-    type: render ? undefined : ("button" as const),
+    ...(render ? {} : { type: "button" as const }),
   };
-  return useRender({
-    defaultTagName: "button",
-    props: {
-      ...mergeProps<"button">(defaultProps, props),
+  return renderElement(
+    "button",
+    {
+      ...mergeProps(defaultProps, props),
       children: (
         <>
           <span className="min-w-0 flex-1 truncate text-left">{children}</span>
@@ -92,18 +258,35 @@ function SelectButton({
       ),
     },
     render,
-  });
-}
-
-function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {
-  return (
-    <SelectPrimitive.Value
-      className={cn("flex-1 truncate data-placeholder:text-placeholder", className)}
-      data-slot="select-value"
-      {...props}
-    />
+    {},
   );
 }
+
+type SelectValueProps<Value = any> = Omit<UiSdkProps<typeof SelectValuePrimitive>, "children"> & {
+  children?: React.ReactNode | ((value: Value) => React.ReactNode);
+};
+
+function SelectValue<Value = any>({
+  className,
+  children,
+  render,
+  ...props
+}: SelectValueProps<Value>) {
+  return (
+    <SelectValuePrimitive
+      className={cn("flex-1 truncate data-placeholder:text-placeholder", className)}
+      render={withDataSlot("select-value", render, "span")}
+      {...definedProps(props)}
+    >
+      {typeof children === "function" ? (state) => children(state.value as Value) : children}
+    </SelectValuePrimitive>
+  );
+}
+
+type SelectPopupProps = Omit<UiSdkProps<typeof SelectContentPrimitive>, "anchor"> & {
+  matchTriggerWidth?: boolean | undefined;
+  anchor?: CompatAnchor;
+};
 
 function SelectPopup({
   className,
@@ -115,103 +298,90 @@ function SelectPopup({
   alignItemWithTrigger = true,
   matchTriggerWidth = true,
   anchor,
+  render,
   ...props
-}: SelectPrimitive.Popup.Props & {
-  side?: SelectPrimitive.Positioner.Props["side"];
-  sideOffset?: SelectPrimitive.Positioner.Props["sideOffset"];
-  align?: SelectPrimitive.Positioner.Props["align"];
-  alignOffset?: SelectPrimitive.Positioner.Props["alignOffset"];
-  alignItemWithTrigger?: SelectPrimitive.Positioner.Props["alignItemWithTrigger"];
-  matchTriggerWidth?: boolean;
-  anchor?: SelectPrimitive.Positioner.Props["anchor"];
-}) {
+}: SelectPopupProps) {
+  const primitiveProps = definedProps({
+    ...props,
+    align,
+    alignItemWithTrigger,
+    alignOffset,
+    anchor: toUiSdkAnchor(anchor),
+    container: props.container ?? defaultPortalContainer(),
+    side,
+    sideOffset,
+  });
+
   return (
-    <SelectPrimitive.Portal>
+    <SelectContentPrimitive
+      // Electron drag hit-testing ignores z-index; items over a drag region would swallow clicks.
+      className="z-[130] select-none origin-(--transform-origin) rounded-lg text-foreground outline-none [-webkit-app-region:no-drag]"
+      render={withDataSlot("select-popup", render)}
+      {...primitiveProps}
+    >
       <OpenPopupRegistration />
-      <SelectPrimitive.Positioner
-        align={align}
-        alignItemWithTrigger={alignItemWithTrigger}
-        alignOffset={alignOffset}
-        anchor={anchor}
-        className="z-[130] select-none"
-        data-slot="select-positioner"
-        side={side}
-        sideOffset={sideOffset}
+      <div
+        className={cn(
+          "dropdown-glass relative h-full rounded-lg shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]",
+          matchTriggerWidth && "min-w-(--anchor-width)",
+        )}
       >
-        <SelectPrimitive.Popup
-          // Electron drag hit-testing ignores z-index; items over a drag region would swallow clicks.
-          className="origin-(--transform-origin) rounded-lg text-foreground outline-none [-webkit-app-region:no-drag]"
-          data-slot="select-popup"
-          {...props}
+        <SelectListPrimitive
+          className={cn("max-h-(--available-height) overflow-y-auto p-1", className)}
+          render={withDataSlot("select-list")}
         >
-          <SelectPrimitive.ScrollUpArrow
-            className="top-0 z-50 flex h-6 w-full cursor-default items-center justify-center before:pointer-events-none before:absolute before:inset-x-px before:top-px before:h-[200%] before:rounded-t-[calc(var(--radius-lg)-1px)] before:bg-linear-to-b before:from-50% before:from-popover"
-            data-slot="select-scroll-up-arrow"
-          >
-            <ChevronUpIcon className="relative size-4.5 sm:size-4" />
-          </SelectPrimitive.ScrollUpArrow>
-          <div
-            className={cn(
-              "dropdown-glass relative h-full rounded-lg shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]",
-              matchTriggerWidth && "min-w-(--anchor-width)",
-            )}
-          >
-            <SelectPrimitive.List
-              className={cn("max-h-(--available-height) overflow-y-auto p-1", className)}
-              data-slot="select-list"
-            >
-              {children}
-            </SelectPrimitive.List>
-          </div>
-          <SelectPrimitive.ScrollDownArrow
-            className="bottom-0 z-50 flex h-6 w-full cursor-default items-center justify-center before:pointer-events-none before:absolute before:inset-x-px before:bottom-px before:h-[200%] before:rounded-b-[calc(var(--radius-lg)-1px)] before:bg-linear-to-t before:from-50% before:from-popover"
-            data-slot="select-scroll-down-arrow"
-          >
-            <ChevronDownIcon className="relative size-4.5 sm:size-4" />
-          </SelectPrimitive.ScrollDownArrow>
-        </SelectPrimitive.Popup>
-      </SelectPrimitive.Positioner>
-    </SelectPrimitive.Portal>
+          {children}
+        </SelectListPrimitive>
+      </div>
+    </SelectContentPrimitive>
   );
 }
 
-function SelectItem({
+function SelectItem<T = string>({
   className,
   children,
   hideIndicator: _hideIndicator = false,
+  render,
   ...props
-}: SelectPrimitive.Item.Props & {
-  hideIndicator?: boolean;
+}: Omit<UiSdkProps<typeof SelectItemPrimitive<T>>, "value"> & {
+  value: T;
+  hideIndicator?: boolean | undefined;
 }) {
   return (
-    <SelectPrimitive.Item
+    <SelectItemPrimitive<T>
       className={cn(
         "flex min-h-8 in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)] cursor-pointer items-center rounded-sm px-2 py-1 text-base outline-none data-selected:bg-foreground/[0.08] data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         className,
       )}
-      data-slot="select-item"
-      {...props}
+      render={withDataSlot("select-item", render)}
+      {...(definedProps(props) as unknown as React.ComponentProps<typeof SelectItemPrimitive<T>>)}
     >
-      <SelectPrimitive.ItemText
+      <span
         className="min-w-0 flex-1 [&_svg:not([class*='text-'])]:text-muted-foreground"
         data-slot="select-item-text"
       >
         {children}
-      </SelectPrimitive.ItemText>
-    </SelectPrimitive.Item>
+      </span>
+    </SelectItemPrimitive>
   );
 }
 
-function SelectGroup(props: SelectPrimitive.Group.Props) {
-  return <SelectPrimitive.Group data-slot="select-group" {...props} />;
+function SelectGroup({ render, ...props }: UiSdkProps<typeof SelectGroupPrimitive>) {
+  return (
+    <SelectGroupPrimitive render={withDataSlot("select-group", render)} {...definedProps(props)} />
+  );
 }
 
-function SelectGroupLabel(props: SelectPrimitive.GroupLabel.Props) {
+function SelectGroupLabel({
+  className,
+  render,
+  ...props
+}: UiSdkProps<typeof SelectGroupLabelPrimitive>) {
   return (
-    <SelectPrimitive.GroupLabel
-      className="px-2 py-1.5 font-medium text-muted-foreground text-xs"
-      data-slot="select-group-label"
-      {...props}
+    <SelectGroupLabelPrimitive
+      className={cn("px-2 py-1.5 font-medium text-muted-foreground text-xs", className)}
+      render={withDataSlot("select-group-label", render)}
+      {...definedProps(props)}
     />
   );
 }

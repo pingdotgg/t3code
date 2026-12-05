@@ -1,4 +1,3 @@
-import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -1086,65 +1085,60 @@ function SpeechModelBrowser(props: {
             }}
           />
         </InputGroup>
-        <MenuPrimitive.FilterProvider filter={null}>
-          <Menu onOpenChange={(open) => (open ? undefined : setLanguageSearch(""))}>
-            <MenuTrigger
-              render={<Button variant="outline" className="max-w-56" />}
-              aria-label={gt`Filter by language: ${{ languagesLabel }}`}
+        <Menu onOpenChange={(open) => (open ? undefined : setLanguageSearch(""))}>
+          <MenuTrigger
+            render={<Button variant="outline" className="max-w-56" />}
+            aria-label={gt`Filter by language: ${{ languagesLabel }}`}
+          >
+            <LanguagesIcon />
+            <span className="hidden truncate @min-[34rem]/voice-models:inline">
+              {languagesLabel}
+            </span>
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuSearchInput
+              autoFocus
+              aria-label={gt({ context: "spoken languages" })`Search languages`}
+              placeholder={gt({ context: "spoken languages" })`Search languages`}
+              value={languageSearch}
+              onChange={(e) => setLanguageSearch(e.target.value)}
+            />
+            <div
+              role="group"
+              aria-label={gt`Browse models by language`}
+              className="max-h-72 overflow-y-auto"
             >
-              <LanguagesIcon />
-              <span className="hidden truncate @min-[34rem]/voice-models:inline">
-                {languagesLabel}
-              </span>
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuSearchInput
-                autoFocus
-                render={<MenuPrimitive.Input />}
-                aria-label={gt({ context: "spoken languages" })`Search languages`}
-                placeholder={gt({ context: "spoken languages" })`Search languages`}
-                value={languageSearch}
-                onChange={(e) => setLanguageSearch(e.target.value)}
-              />
-              <MenuPrimitive.List>
-                <div
-                  role="group"
-                  aria-label={gt`Browse models by language`}
-                  className="max-h-72 overflow-y-auto"
+              {needle ? null : (
+                <MenuCheckboxItem
+                  checked={selectedLanguages.length === 0}
+                  onCheckedChange={() => setSelection([])}
                 >
-                  {needle ? null : (
-                    <MenuCheckboxItem
-                      checked={selectedLanguages.length === 0}
-                      onCheckedChange={() => setSelection([])}
-                    >
-                      <T>All languages</T>
-                    </MenuCheckboxItem>
-                  )}
-                  {visibleLanguages.map((code) => (
-                    <MenuCheckboxItem
-                      key={code}
-                      checked={selectedLanguages.includes(code)}
-                      onCheckedChange={() =>
-                        setSelection(
-                          selectedLanguages.includes(code)
-                            ? selectedLanguages.filter((language) => language !== code)
-                            : [...selectedLanguages, code],
-                        )
-                      }
-                    >
-                      {languageLabel(code, locale)}
-                    </MenuCheckboxItem>
-                  ))}
-                  {visibleLanguages.length === 0 && (
-                    <p className="px-2 py-1.5 text-sm text-muted-foreground">
-                      <T>No languages match.</T>
-                    </p>
-                  )}
-                </div>
-              </MenuPrimitive.List>
-            </MenuPopup>
-          </Menu>
-        </MenuPrimitive.FilterProvider>
+                  <T>All languages</T>
+                </MenuCheckboxItem>
+              )}
+              {visibleLanguages.map((code) => (
+                <MenuCheckboxItem
+                  key={code}
+                  checked={selectedLanguages.includes(code)}
+                  onCheckedChange={() =>
+                    setSelection(
+                      selectedLanguages.includes(code)
+                        ? selectedLanguages.filter((language) => language !== code)
+                        : [...selectedLanguages, code],
+                    )
+                  }
+                >
+                  {languageLabel(code, locale)}
+                </MenuCheckboxItem>
+              ))}
+              {visibleLanguages.length === 0 && (
+                <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                  <T>No languages match.</T>
+                </p>
+              )}
+            </div>
+          </MenuPopup>
+        </Menu>
         <Menu>
           <MenuTrigger
             render={<Button variant="outline" />}

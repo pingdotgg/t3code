@@ -32,7 +32,7 @@ import {
   resolveThreadPullRequestChains,
   type ThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { useRender } from "@base-ui/react/use-render";
+import { renderElement, type RenderProp } from "~/components/ui/primitive";
 import {
   type ComponentType,
   type ReactNode,
@@ -526,7 +526,7 @@ export function ThreadPullRequestBadgeControl({
   onOpenPullRequest,
   side,
 }: {
-  render: ReactElement<{ render?: useRender.RenderProp }>;
+  render: ReactElement<{ render?: RenderProp }>;
   badge: ThreadPullRequestBadge | null;
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
@@ -573,7 +573,7 @@ function PullRequestBadge({
   onOpenPullRequest,
   side,
 }: {
-  render: ReactElement<{ render?: useRender.RenderProp }>;
+  render: ReactElement<{ render?: RenderProp }>;
   presentation: NonNullable<ReturnType<typeof resolveThreadPullRequestBadgePresentation>>;
   opensList: boolean;
   url: string | undefined;
@@ -598,15 +598,16 @@ function PullRequestBadge({
   ) : (
     <a href={url} target="_blank" rel="noopener noreferrer" />
   );
-  const control = useRender({
-    render,
-    props: {
+  const control = renderElement(
+    "span",
+    {
       render: element,
       "aria-label": presentation.label,
       onPointerDown: (event: MouseEvent<HTMLElement>) => event.stopPropagation(),
       onClick,
     },
-  });
+    render,
+  );
   return (
     <ThreadLinkBadge
       key={opensList ? "list" : "link"}

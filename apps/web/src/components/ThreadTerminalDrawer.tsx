@@ -1362,9 +1362,8 @@ function TerminalActionButton({
   disabled,
 }: TerminalActionButtonProps) {
   return (
-    <Popover>
+    <Popover openOnHover>
       <PopoverTrigger
-        openOnHover
         render={
           <button
             type="button"

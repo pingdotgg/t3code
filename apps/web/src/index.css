@@ -1,5 +1,26 @@
 /* Clerk injects its component styles into the clerk layer (clerkAppearance.cssLayerName). */
-@layer theme, base, clerk, components, utilities;
+@layer ui-sdk, theme, base, clerk, components, utilities;
+@layer ui-sdk {
+  :where(
+    [data-slot$="-popup"][popover],
+    [data-slot$="-content"][popover],
+    [data-slot="command-dialog-popup"][popover],
+    [data-slot$="-backdrop"][popover],
+    [data-slot="toast-viewport"][popover]
+  ) {
+    inset: auto;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    color: inherit;
+    background: none;
+  }
+}
 @import "tailwindcss";
 
 /* Resizing changes this value every frame. Only width consumers opt into inheriting it. */
@@ -754,10 +775,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   ::before,
   ::after {
     outline-offset: -2px;
-  }
-  /* Base UI's modal backdrop takes no className; below popups (z-130) but above sticky headers. */
-  [data-base-ui-inert]:has(+ [data-slot$="-positioner"]) {
-    z-index: 129;
   }
   :where([data-slot="menu-popup"], [data-slot="select-popup"], [data-slot="popover-popup"]):focus,
   :where(

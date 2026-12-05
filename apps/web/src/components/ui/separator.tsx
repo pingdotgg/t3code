@@ -1,8 +1,13 @@
-import { Separator as SeparatorPrimitive } from "@base-ui/react/separator";
+import { Separator as SeparatorPrimitive } from "@ui-sdk/react/separator";
 
+import { definedProps, type UiSdkProps } from "~/components/ui/primitive";
 import { cn } from "~/lib/utils";
 
-function Separator({ className, orientation = "horizontal", ...props }: SeparatorPrimitive.Props) {
+function Separator({
+  className,
+  orientation = "horizontal",
+  ...props
+}: UiSdkProps<typeof SeparatorPrimitive>) {
   return (
     <SeparatorPrimitive
       className={cn(
@@ -11,7 +16,7 @@ function Separator({ className, orientation = "horizontal", ...props }: Separato
       )}
       data-slot="separator"
       orientation={orientation}
-      {...props}
+      {...definedProps(props)}
     />
   );
 }

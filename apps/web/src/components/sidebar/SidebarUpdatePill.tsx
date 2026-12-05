@@ -539,6 +539,8 @@ function SidebarUpdateControl() {
           <Popover
             handle={releaseNotesPopoverHandle}
             open={releaseNotesOpen && showReleaseNotesPopover}
+            openOnHover={showReleaseNotesPopover}
+            closeDelay={150}
             triggerId={releaseNotesTriggerId}
             onOpenChange={(open, details) => {
               if (open && !showReleaseNotesPopover) {
@@ -561,10 +563,8 @@ function SidebarUpdateControl() {
                           "aria-haspopup": undefined,
                         }
                       : {})}
-                    closeDelay={150}
                     handle={releaseNotesPopoverHandle}
                     id={releaseNotesTriggerId}
-                    openOnHover={showReleaseNotesPopover}
                     render={updateButton}
                   />
                 }

@@ -1,4 +1,4 @@
-import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import type { DialogActions } from "./ui/dialog";
 import { redirect, useLocation } from "@tanstack/react-router";
 import { createRef } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -60,12 +60,12 @@ describe("AppRouteModal", () => {
     expect(onCommit).toHaveBeenCalledWith("Keep titles short");
   });
 
-  it.each<[string, (actions: DialogPrimitive.Root.Actions | null) => Promise<void>]>([
+  it.each<[string, (actions: DialogActions | null) => Promise<void>]>([
     ["Esc", () => userEvent.keyboard("{Escape}")],
     ["actionsRef.close()", (actions) => act(() => actions?.close())],
   ])("returns focus to the opener when %s closes it", async (_trigger, close) => {
     const opener = <button type="button">Open usage</button>;
-    const actionsRef = createRef<DialogPrimitive.Root.Actions | null>();
+    const actionsRef = createRef<DialogActions | null>();
     await using screen = await render(opener, { router: "/" });
     const openerButton = screen.getByRole("button", { name: "Open usage" });
     (openerButton.element() as HTMLElement).focus();

@@ -209,7 +209,7 @@ describe("CommandPaletteContent", () => {
   it("closes a popup whose search field had focus when the palette opened from the keyboard", async () => {
     await using _screen = await render(<PaletteOverOpenCombobox />);
     await userEvent.click(page.getByText("Branch"));
-    await expect.element(page.getByLabelText("Search refs")).toHaveFocus();
+    await expect.element(page.getByRole("combobox", { name: "Search refs" })).toHaveFocus();
     await expect.element(page.getByRole("option", { name: "main" })).toBeVisible();
 
     await userEvent.keyboard("{Control>}k{/Control}");

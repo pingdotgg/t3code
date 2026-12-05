@@ -20,7 +20,7 @@ it("presents a webview in the right panel sheet above the sheet, and its overlay
       </BrowserSurfaceSlot>
     </RightPanelSheet>,
   );
-  const sheet = document.querySelector('[data-slot="sheet-viewport"]');
+  const sheet = document.querySelector('[data-slot="sheet-viewport"], [data-slot="sheet-popup"]');
   const sheetZIndex = Number(getComputedStyle(sheet!).zIndex);
   const webviewZIndex = useBrowserSurfaceStore.getState().byTabId["sheet-tab"]?.zIndex ?? 0;
 

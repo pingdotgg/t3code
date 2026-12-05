@@ -1,5 +1,4 @@
-import { mergeProps } from "@base-ui/react/merge-props";
-import { useRender } from "@base-ui/react/use-render";
+import { mergeProps, renderElement, type PartProps } from "../ui/primitive";
 import { ChevronDownIcon, XIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 
@@ -156,7 +155,7 @@ function Row({
   render,
   layout = "inline",
   ...props
-}: useRender.ComponentProps<"div"> & {
+}: PartProps<"div"> & {
   layout?: "inline" | "wrap-actions" | "approval";
 }) {
   const rowProps = {
@@ -172,11 +171,7 @@ function Row({
     "data-composer-banner-row": "true",
     "data-composer-banner-layout": layout,
   };
-  return useRender({
-    defaultTagName: "div",
-    render,
-    props: mergeProps<"div">(rowProps, props),
-  });
+  return renderElement("div", mergeProps(rowProps, props), render);
 }
 
 function Icon({ className, ...props }: ComponentProps<"span">) {
@@ -237,15 +232,15 @@ function Actions({ className, ...props }: ComponentProps<"span">) {
   );
 }
 
-function Children({ className, render, ...props }: useRender.ComponentProps<"div">) {
-  return useRender({
-    defaultTagName: "div",
-    render,
-    props: mergeProps<"div">(
+function Children({ className, render, ...props }: PartProps<"div">) {
+  return renderElement(
+    "div",
+    mergeProps(
       { className: cn("grid gap-px [&_[data-composer-banner-row]]:min-h-5", className) },
       props,
     ),
-  });
+    render,
+  );
 }
 
 function Scroll({ className, children, ...props }: ComponentProps<typeof ScrollArea>) {
@@ -257,7 +252,7 @@ function Scroll({ className, children, ...props }: ComponentProps<typeof ScrollA
       {...props}
     >
       {}
-      <div className="[[data-has-overflow-y]>&]:pe-2">{children}</div>
+      <div className="[[data-overflow-y]>&]:pe-2">{children}</div>
     </ScrollArea>
   );
 }

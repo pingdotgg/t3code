@@ -1,5 +1,11 @@
-import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
+import {
+  Checkbox as CheckboxPrimitive,
+  CheckboxIndicator as CheckboxIndicatorPrimitive,
+  type CheckboxCheckedChangeReason,
+} from "@ui-sdk/react/checkbox";
+import type { ChangeDetails } from "@ui-sdk/core";
 
+import { definedProps, type UiSdkProps } from "~/components/ui/primitive";
 import { cn } from "~/lib/utils";
 
 const rootClassName =
@@ -15,23 +21,54 @@ const variantClassNames = {
 
 type CheckboxVariant = keyof typeof variantClassNames;
 
+type CheckboxProps = Omit<
+  UiSdkProps<typeof CheckboxPrimitive>,
+  "checked" | "defaultChecked" | "onCheckedChange"
+> & {
+  variant?: CheckboxVariant | undefined;
+  checked?: boolean | undefined;
+  defaultChecked?: boolean | undefined;
+  indeterminate?: boolean | undefined;
+  onCheckedChange?:
+    | ((checked: boolean, details: ChangeDetails<CheckboxCheckedChangeReason>) => void)
+    | undefined;
+};
+
 function Checkbox({
   className,
   variant = "default",
+  checked,
+  defaultChecked,
+  indeterminate,
+  onCheckedChange,
   ...props
-}: CheckboxPrimitive.Root.Props & { variant?: CheckboxVariant }) {
+}: CheckboxProps) {
+  const resolvedChecked = indeterminate ? ("indeterminate" as const) : checked;
+  const primitiveProps = definedProps({
+    ...props,
+    checked: resolvedChecked,
+    defaultChecked,
+    onCheckedChange: onCheckedChange
+      ? (next: boolean | "indeterminate", details: ChangeDetails<CheckboxCheckedChangeReason>) =>
+          onCheckedChange(
+            indeterminate && checked !== undefined ? !checked : next === true,
+            details,
+          )
+      : undefined,
+  });
+
   return (
-    <CheckboxPrimitive.Root
+    <CheckboxPrimitive
       className={cn(rootClassName, variantClassNames[variant], className)}
       data-slot="checkbox"
-      {...props}
+      {...primitiveProps}
     >
       {/* Keep an inner gap in the focus outline. Explicit glyph colors resist row icon-muting rules. */}
-      <CheckboxPrimitive.Indicator
+      <CheckboxIndicatorPrimitive
         className={indicatorClassName}
         data-slot="checkbox-indicator"
-        render={(props, state) => (
-          <span {...props}>
+        render={(indicatorProps, state) => (
+          <span {...indicatorProps}>
             {state.indeterminate ? (
               <svg
                 className="size-3.5 text-current sm:size-3"
@@ -66,7 +103,7 @@ function Checkbox({
           </span>
         )}
       />
-    </CheckboxPrimitive.Root>
+    </CheckboxPrimitive>
   );
 }
 

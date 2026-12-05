@@ -1,30 +1,253 @@
-import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import {
+  createMenuController,
+  Menu as MenuPrimitive,
+  MenuCheckboxItem as MenuCheckboxItemPrimitive,
+  MenuContent as MenuContentPrimitive,
+  MenuGroup as MenuGroupPrimitive,
+  MenuGroupLabel as MenuGroupLabelPrimitive,
+  MenuItem as MenuItemPrimitive,
+  MenuItemIndicator as MenuItemIndicatorPrimitive,
+  MenuRadioGroup as MenuRadioGroupPrimitive,
+  MenuRadioItem as MenuRadioItemPrimitive,
+  MenuSeparator as MenuSeparatorPrimitive,
+  MenuSub as MenuSubPrimitive,
+  MenuSubContent as MenuSubContentPrimitive,
+  MenuSubTrigger as MenuSubTriggerPrimitive,
+  MenuTrigger as MenuTriggerPrimitive,
+  type MenuController,
+  type MenuOpenChangeReason,
+} from "@ui-sdk/react/menu";
 import { CheckIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
+import {
+  createContext,
+  use,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type * as React from "react";
 
+import {
+  CaptureActiveBeforeOpen,
+  composeRefs,
+  createFinalFocusTracker,
+  defaultPortalContainer,
+  definedProps,
+  FinalFocusTrackerContext,
+  renderElement,
+  toUiSdkAnchor,
+  toUiSdkFinalFocus,
+  useCompatFinalFocus,
+  withCompatChangeDetails,
+  withDataSlot,
+  withPopupTriggerAttrs,
+  type CompatAnchor,
+  type CompatChangeDetails,
+  type CompatFinalFocus,
+  type UiSdkProps,
+} from "~/components/ui/primitive";
 import { cn } from "~/lib/utils";
 import { buttonVariants } from "./button";
-import { renderClosingPositioner } from "./closing-positioner";
 import { Input, type InputProps } from "./input";
+import { OpenPopupRegistration, PopupActionsProvider } from "./open-popups";
 import { Spinner } from "./spinner";
-import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 
-function Menu<Payload>(props: MenuPrimitive.Root.Props<Payload>) {
-  const actionsRef = usePopupActionsRef(props.actionsRef);
+interface MenuActions {
+  close: () => void;
+  unmount: () => void;
+}
+
+type MenuProps<Payload = unknown> = Omit<
+  UiSdkProps<typeof MenuPrimitive>,
+  "onOpenChange" | "controller"
+> & {
+  controller?: MenuController<Payload> | undefined;
+  actionsRef?: React.RefObject<MenuActions | null> | undefined;
+  highlightItemOnHover?: boolean | undefined;
+  onOpenChange?:
+    | ((open: boolean, details: CompatChangeDetails<MenuOpenChangeReason>) => void)
+    | undefined;
+};
+
+function MenuControlledInitialFocus({
+  open,
+  popupRef,
+}: {
+  open: boolean;
+  popupRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const wasOpenRef = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses a controlled Menu when opened programmatically so keyboard navigation and surface shortcuts work
+  useEffect(() => {
+    const prevOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!open || prevOpen) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const popup = popupRef.current;
+      if (!popup || !popup.isConnected) return;
+      const active = document.activeElement;
+      if (active && popup.contains(active)) return;
+      popup.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, popupRef]);
+  return null;
+}
+
+const MenuPortalHostContext = createContext<DocumentFragment | Element | null | undefined>(
+  undefined,
+);
+
+function Menu<Payload = unknown>({
+  controller: controllerProp,
+  actionsRef,
+  highlightItemOnHover: _highlightItemOnHover,
+  onOpenChange,
+  container,
+  ...props
+}: MenuProps<Payload>) {
+  const [ownController] = useState(() => createMenuController<Payload>());
+  const [finalFocusTracker] = useState(createFinalFocusTracker);
+  const [portalHost] = useState<HTMLElement | null>(() => {
+    if (typeof document === "undefined") return null;
+    const host = document.createElement("div");
+    host.setAttribute("data-slot", "menu-portal");
+    return host;
+  });
+  const controller = controllerProp ?? ownController;
+  const popupActionsRef = useRef<MenuActions | null>(null);
+  const isOpenProp = props.open;
+  const defaultOpenProp = props.defaultOpen;
+
+  const ensurePortalHost = () => {
+    if (container !== undefined || typeof document === "undefined" || !portalHost) return null;
+    if (!portalHost.isConnected) {
+      document.body.append(portalHost);
+    }
+    return portalHost;
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the transient portal wrapper div to document.body when controlled-open or defaultOpen
+  useLayoutEffect(() => {
+    if (
+      container === undefined &&
+      (isOpenProp === true || defaultOpenProp === true) &&
+      portalHost &&
+      !portalHost.isConnected
+    ) {
+      document.body.append(portalHost);
+    }
+  }, [container, defaultOpenProp, isOpenProp, portalHost]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- removes transient menu portal host from document.body when unmounted
+  useEffect(() => {
+    return () => {
+      portalHost?.remove();
+    };
+  }, [portalHost]);
+
+  useImperativeHandle(
+    popupActionsRef,
+    () => ({
+      close: () => {
+        controller.close();
+      },
+      unmount: () => {
+        controller.close();
+      },
+    }),
+    [controller],
+  );
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      close: () => {
+        controller.close();
+      },
+      unmount: () => {
+        controller.close();
+      },
+    }),
+    [controller],
+  );
+  const primitiveProps = definedProps({
+    ...props,
+    container,
+    controller,
+  });
+
   return (
-    <PopupActionsProvider value={actionsRef}>
-      <MenuPrimitive.Root {...props} actionsRef={actionsRef} />
+    <PopupActionsProvider value={popupActionsRef}>
+      <FinalFocusTrackerContext value={finalFocusTracker}>
+        <MenuPortalHostContext value={container === undefined ? portalHost : container}>
+          <CaptureActiveBeforeOpen
+            open={props.open ?? props.defaultOpen}
+            tracker={finalFocusTracker}
+          />
+          <MenuPrimitive
+            {...primitiveProps}
+            onOpenChange={(open, details) => {
+              if (open) {
+                ensurePortalHost();
+                finalFocusTracker.capture(
+                  document.activeElement instanceof HTMLElement ? document.activeElement : null,
+                );
+              }
+              onOpenChange?.(open, withCompatChangeDetails(details));
+              if (!open && !details.canceled) {
+                if (props.open !== undefined) {
+                  finalFocusTracker.recordCloseRequest(details);
+                } else {
+                  finalFocusTracker.runOnClose(details);
+                }
+              }
+            }}
+          />
+        </MenuPortalHostContext>
+      </FinalFocusTrackerContext>
     </PopupActionsProvider>
   );
 }
 
-function MenuTrigger({ className, children, ...props }: MenuPrimitive.Trigger.Props) {
+type MenuTriggerProps = UiSdkProps<typeof MenuTriggerPrimitive> & {
+  nativeButton?: boolean | undefined;
+};
+
+function MenuTrigger({
+  className,
+  children,
+  nativeButton: _nativeButton,
+  render,
+  ...props
+}: MenuTriggerProps) {
+  const primitiveProps = definedProps({
+    ...props,
+    className,
+  });
+
   return (
-    <MenuPrimitive.Trigger className={className} data-slot="menu-trigger" {...props}>
+    <MenuTriggerPrimitive
+      render={withPopupTriggerAttrs("menu-trigger", render)}
+      {...primitiveProps}
+    >
       {children}
-    </MenuPrimitive.Trigger>
+    </MenuTriggerPrimitive>
   );
 }
+
+type MenuPopupProps = Omit<UiSdkProps<typeof MenuContentPrimitive>, "anchor" | "finalFocus"> & {
+  anchor?: CompatAnchor;
+  finalFocus?: CompatFinalFocus;
+  collisionAvoidance?: unknown;
+  width?: "default" | "content" | undefined;
+};
 
 function MenuPopup({
   children,
@@ -33,60 +256,86 @@ function MenuPopup({
   align = "center",
   alignOffset,
   side = "bottom",
-  collisionAvoidance,
+  collisionAvoidance: _collisionAvoidance,
   anchor,
+  finalFocus,
   keepMounted = false,
   width = "default",
+  ref,
+  render,
   ...props
-}: MenuPrimitive.Popup.Props & {
-  align?: MenuPrimitive.Positioner.Props["align"];
-  sideOffset?: MenuPrimitive.Positioner.Props["sideOffset"];
-  alignOffset?: MenuPrimitive.Positioner.Props["alignOffset"];
-  side?: MenuPrimitive.Positioner.Props["side"];
-  collisionAvoidance?: MenuPrimitive.Positioner.Props["collisionAvoidance"];
-  anchor?: MenuPrimitive.Positioner.Props["anchor"];
-  keepMounted?: boolean;
-  width?: "default" | "content";
-}) {
+}: MenuPopupProps) {
+  const popupRef = useRef<HTMLDivElement | null>(null);
+  const finalFocusTracker = use(FinalFocusTrackerContext);
+  const portalHost = use(MenuPortalHostContext);
+  const resolvedFinalFocus = useCompatFinalFocus(finalFocus, finalFocusTracker);
+  const primitiveProps = definedProps({
+    ...props,
+    align,
+    alignOffset,
+    anchor: toUiSdkAnchor(anchor),
+    container:
+      props.container !== undefined
+        ? props.container
+        : portalHost !== undefined
+          ? portalHost
+          : defaultPortalContainer(),
+    finalFocus: resolvedFinalFocus,
+    keepMounted,
+    side,
+    sideOffset,
+  });
+
   return (
-    <MenuPrimitive.Portal keepMounted={keepMounted}>
-      {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
+    <MenuContentPrimitive
+      ref={composeRefs(
+        popupRef,
+        (node) => {
+          finalFocusTracker?.setPopup(node);
+        },
+        ref,
+      )}
+      className={cn(
+        "z-[130] dropdown-glass relative flex origin-(--transform-origin) rounded-lg shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none focus:outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]",
+        // Electron drag hit-testing ignores z-index; opt portaled menus out to keep overlapping rows
+        // hoverable.
+        "[-webkit-app-region:no-drag]",
+        "max-w-[calc(100vw-2rem)] data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0",
+        width === "content" ? "w-max min-w-0" : "min-w-[min(10rem,calc(100vw-2rem))]",
+        className,
+      )}
+      render={(contentProps, state) =>
+        renderElement(
+          "div",
+          {
+            ...contentProps,
+            "data-slot": "menu-popup",
+            children: (
+              <>
+                <MenuControlledInitialFocus open={state.open} popupRef={popupRef} />
+                {contentProps.children as React.ReactNode}
+              </>
+            ),
+          },
+          render,
+          state,
+        )
+      }
+      {...primitiveProps}
+    >
+      {/* A kept-mounted popup stays mounted while closed, so it cannot tell when it is open. */}
       {keepMounted ? null : <OpenPopupRegistration />}
-      <MenuPrimitive.Positioner
-        align={align}
-        alignOffset={alignOffset}
-        anchor={anchor}
-        collisionAvoidance={collisionAvoidance}
-        className="z-[130] data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
-        data-slot="menu-positioner"
-        render={renderClosingPositioner}
-        side={side}
-        sideOffset={sideOffset}
-      >
-        <MenuPrimitive.Popup
-          className={cn(
-            "dropdown-glass relative flex origin-(--transform-origin) rounded-lg shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none focus:outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]",
-            // Electron drag hit-testing ignores z-index; opt portaled menus out to keep overlapping rows
-            // hoverable.
-            "[-webkit-app-region:no-drag]",
-            "max-w-[calc(100vw-2rem)]",
-            width === "content" ? "w-max min-w-0" : "min-w-[min(10rem,calc(100vw-2rem))]",
-            className,
-          )}
-          data-slot="menu-popup"
-          {...props}
-        >
-          <div className="max-h-(--available-height) w-full overflow-y-auto p-1">{children}</div>
-        </MenuPrimitive.Popup>
-      </MenuPrimitive.Positioner>
-    </MenuPrimitive.Portal>
+      <div className="max-h-(--available-height) w-full overflow-y-auto p-1">{children}</div>
+    </MenuContentPrimitive>
   );
 }
 
 /** A menu's filter field, drawn like `ComboboxSearchInput` so every searchable popup matches. */
 function MenuSearchInput({
   busy = false,
+  autoFocus,
   onKeyDown,
+  ref,
   ...props
 }: Omit<InputProps, "className" | "size" | "unstyled" | "nativeInput"> & { busy?: boolean }) {
   return (
@@ -107,12 +356,64 @@ function MenuSearchInput({
         )}
         <Input
           {...props}
+          autoFocus={autoFocus}
+          ref={composeRefs(ref, (node) => {
+            if (!node || !autoFocus) return;
+            let cancelled = false;
+            const focusInput = () => {
+              if (cancelled || !node.isConnected) return;
+              const active = document.activeElement;
+              const menu = node.closest('[role="menu"]');
+              if (
+                active instanceof HTMLElement &&
+                active !== node &&
+                active !== document.body &&
+                menu &&
+                !menu.contains(active) &&
+                active.getAttribute("data-slot") !== "menu-trigger"
+              ) {
+                return;
+              }
+              node.focus({ preventScroll: true });
+            };
+            queueMicrotask(focusInput);
+            const rafId = requestAnimationFrame(focusInput);
+            return () => {
+              cancelled = true;
+              cancelAnimationFrame(rafId);
+            };
+          })}
           className="rounded-none bg-transparent text-sm [&_input]:h-6.5 [&_input]:ps-5 [&_input]:font-sans [&_input]:leading-6.5"
           size="sm"
           unstyled
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) {
+              onKeyDown?.(event);
+              return;
+            }
             // Menu typeahead would otherwise take the letters; arrows still reach the items.
             const { key, shiftKey, ctrlKey, altKey, metaKey } = event;
+            if (
+              (key === "ArrowDown" || key === "ArrowUp") &&
+              !(shiftKey || ctrlKey || altKey || metaKey)
+            ) {
+              const menu = event.currentTarget.closest<HTMLElement>('[role="menu"]');
+              const items = menu
+                ? [
+                    ...menu.querySelectorAll<HTMLElement>(
+                      '[role="menuitem"]:not([aria-disabled="true"]), [role="menuitemcheckbox"]:not([aria-disabled="true"]), [role="menuitemradio"]:not([aria-disabled="true"])',
+                    ),
+                  ]
+                : [];
+              const target = key === "ArrowDown" ? items[0] : items.at(-1);
+              if (target) {
+                event.preventDefault();
+                event.stopPropagation();
+                target.focus({ preventScroll: true });
+                onKeyDown?.(event);
+                return;
+              }
+            }
             const emptyHorizontal =
               (key === "ArrowLeft" || key === "ArrowRight") &&
               !(shiftKey || ctrlKey || altKey || metaKey) &&
@@ -128,23 +429,42 @@ function MenuSearchInput({
   );
 }
 
-function MenuGroup(props: MenuPrimitive.Group.Props) {
-  return <MenuPrimitive.Group data-slot="menu-group" {...props} />;
+function MenuGroup({ render, ...props }: UiSdkProps<typeof MenuGroupPrimitive>) {
+  return (
+    <MenuGroupPrimitive render={withDataSlot("menu-group", render)} {...definedProps(props)} />
+  );
 }
+
+type MenuItemProps = UiSdkProps<typeof MenuItemPrimitive> & {
+  inset?: boolean | undefined;
+  density?: "default" | "touch" | undefined;
+  variant?: "default" | "destructive" | "ghost" | undefined;
+  closeOnClick?: boolean | undefined;
+};
 
 function MenuItem({
   className,
   inset,
   density = "default",
   variant = "default",
+  closeOnClick,
+  closeOnSelect,
+  destructive,
+  disabled,
+  onClick,
+  onSelect,
+  render,
   ...props
-}: MenuPrimitive.Item.Props & {
-  inset?: boolean;
-  density?: "default" | "touch";
-  variant?: "default" | "destructive" | "ghost";
-}) {
+}: MenuItemProps) {
+  const primitiveProps = definedProps({
+    ...props,
+    closeOnSelect: closeOnSelect ?? closeOnClick,
+    destructive: destructive ?? (variant === "destructive" ? true : undefined),
+    disabled,
+  });
+
   return (
-    <MenuPrimitive.Item
+    <MenuItemPrimitive
       className={cn(
         "[&>svg]:-mx-0.5 flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1 text-base text-foreground outline-none data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:bg-accent data-inset:ps-8 data-[variant=destructive]:text-destructive-foreground data-highlighted:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&>svg:not([class*='opacity-'])]:opacity-80 [&>svg:not([class*='size-'])]:size-4.5 sm:[&>svg:not([class*='size-'])]:size-4 [&>svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:[&>svg:not([class*='text-'])]:text-current [&>svg]:pointer-events-none [&>svg]:shrink-0",
         variant === "ghost" &&
@@ -157,10 +477,17 @@ function MenuItem({
         className,
       )}
       data-density={density}
-      data-inset={inset}
-      data-slot="menu-item"
+      data-inset={inset ? "" : undefined}
       data-variant={variant}
-      {...props}
+      onClick={disabled ? undefined : onClick}
+      onSelect={(event) => {
+        onSelect?.(event);
+        if (onClick && event.type !== "click" && !disabled) {
+          onClick(event as unknown as React.MouseEvent<HTMLDivElement>);
+        }
+      }}
+      render={withDataSlot("menu-item", render)}
+      {...primitiveProps}
     />
   );
 }
@@ -178,18 +505,33 @@ function MenuItemLabel({ className, ...props }: React.ComponentProps<"span">) {
   );
 }
 
+type MenuCheckboxItemProps = Omit<UiSdkProps<typeof MenuCheckboxItemPrimitive>, "value"> & {
+  value?: string | undefined;
+  variant?: "default" | "icon" | "switch" | undefined;
+  closeOnClick?: boolean | undefined;
+};
+
 function MenuCheckboxItem({
   className,
   children,
+  value,
   checked,
   variant = "default",
+  closeOnClick,
+  closeOnSelect,
+  render,
   ...props
-}: MenuPrimitive.CheckboxItem.Props & {
-  variant?: "default" | "icon" | "switch";
-}) {
+}: MenuCheckboxItemProps) {
+  const fallbackValue = useId();
+  const primitiveProps = definedProps({
+    ...props,
+    checked,
+    closeOnSelect: closeOnSelect ?? closeOnClick,
+    value: value ?? fallbackValue,
+  });
+
   return (
-    <MenuPrimitive.CheckboxItem
-      checked={checked}
+    <MenuCheckboxItemPrimitive
       className={cn(
         "grid min-h-8 in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)] cursor-pointer items-center gap-2 rounded-sm py-1 ps-2 text-base text-foreground outline-none data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         variant === "switch"
@@ -198,22 +540,22 @@ function MenuCheckboxItem({
         variant === "icon" && "grid-cols-[0.625rem_minmax(0,1fr)]",
         className,
       )}
-      data-slot="menu-checkbox-item"
-      {...props}
+      render={withDataSlot("menu-checkbox-item", render)}
+      {...primitiveProps}
     >
       {variant === "switch" ? (
         <>
           <span className="col-start-1">{children}</span>
-          <MenuPrimitive.CheckboxItemIndicator
+          <MenuItemIndicatorPrimitive
             className="inset-shadow-[0_1px_--theme(--color-black/4%)] inline-flex h-[calc(var(--thumb-size)+2px)] w-[calc(var(--thumb-size)*2-2px)] shrink-0 items-center rounded-full p-px outline-none transition-[background-color,box-shadow] duration-200 [--thumb-size:--spacing(4)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-checked:bg-primary data-unchecked:bg-input data-disabled:opacity-64 sm:[--thumb-size:--spacing(3)]"
             keepMounted
           >
             <span className="pointer-events-none block aspect-square h-full in-[[data-slot=menu-checkbox-item][data-checked]]:origin-[var(--thumb-size)_50%] origin-left in-[[data-slot=menu-checkbox-item][data-checked]]:translate-x-[calc(var(--thumb-size)-4px)] in-[[data-slot=menu-checkbox-item]:active]:not-data-disabled:scale-x-110 in-[[data-slot=menu-checkbox-item]:active]:rounded-[var(--thumb-size)/calc(var(--thumb-size)*1.10)] rounded-(--thumb-size) bg-background shadow-sm/5 [transition:translate_.15s,border-radius_.15s,scale_.1s_.1s,transform-origin_.15s]" />
-          </MenuPrimitive.CheckboxItemIndicator>
+          </MenuItemIndicatorPrimitive>
         </>
       ) : (
         <>
-          <MenuPrimitive.CheckboxItemIndicator
+          <MenuItemIndicatorPrimitive
             className={cn("col-start-1", variant === "icon" && "-mx-0.5")}
           >
             <svg
@@ -230,83 +572,152 @@ function MenuCheckboxItem({
             >
               <path d="M5.252 12.7 10.2 18.63 18.748 5.37" />
             </svg>
-          </MenuPrimitive.CheckboxItemIndicator>
+          </MenuItemIndicatorPrimitive>
           <span className="col-start-2">{children}</span>
         </>
       )}
-    </MenuPrimitive.CheckboxItem>
+    </MenuCheckboxItemPrimitive>
   );
 }
 
-function MenuRadioGroup(props: MenuPrimitive.RadioGroup.Props) {
-  return <MenuPrimitive.RadioGroup data-slot="menu-radio-group" {...props} />;
+const MenuRadioGroupValuesContext = createContext<Map<string, unknown> | null>(null);
+
+type MenuRadioGroupProps = Omit<
+  UiSdkProps<typeof MenuRadioGroupPrimitive>,
+  "value" | "defaultValue" | "onValueChange"
+> & {
+  value?: any;
+  defaultValue?: any;
+  onValueChange?:
+    | ((value: any, details: CompatChangeDetails<"item-press" | "imperative">) => void)
+    | undefined;
+};
+
+function MenuRadioGroup({
+  value,
+  defaultValue,
+  onValueChange,
+  render,
+  ...props
+}: MenuRadioGroupProps) {
+  const [valuesByKey] = useState(() => new Map<string, unknown>());
+  const stringValue = value === undefined || value === null ? value : String(value);
+  const stringDefaultValue =
+    defaultValue === undefined || defaultValue === null ? defaultValue : String(defaultValue);
+  const primitiveProps = definedProps({
+    ...props,
+    defaultValue: stringDefaultValue,
+    value: stringValue,
+  });
+  return (
+    <MenuRadioGroupValuesContext value={valuesByKey}>
+      <MenuRadioGroupPrimitive
+        render={withDataSlot("menu-radio-group", render)}
+        {...primitiveProps}
+        {...(onValueChange
+          ? {
+              onValueChange: (nextValue, details) => {
+                const resolved = valuesByKey.has(nextValue)
+                  ? valuesByKey.get(nextValue)
+                  : typeof value === "number"
+                    ? Number(nextValue)
+                    : nextValue;
+                onValueChange(resolved, withCompatChangeDetails(details));
+              },
+            }
+          : {})}
+      />
+    </MenuRadioGroupValuesContext>
+  );
 }
+
+type MenuRadioItemProps = Omit<UiSdkProps<typeof MenuRadioItemPrimitive>, "value"> & {
+  value: any;
+  hideIndicator?: boolean | undefined;
+  closeOnClick?: boolean | undefined;
+};
 
 function MenuRadioItem({
   className,
   children,
+  value,
   hideIndicator: _hideIndicator = false,
+  closeOnClick,
+  closeOnSelect,
+  render,
   ...props
-}: MenuPrimitive.RadioItem.Props & {
-  hideIndicator?: boolean;
-}) {
+}: MenuRadioItemProps) {
+  const valuesByKey = use(MenuRadioGroupValuesContext);
+  const stringValue = String(value);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers non-string radio item values for MenuRadioGroup onValueChange lookup
+  useEffect(() => {
+    valuesByKey?.set(stringValue, value);
+  }, [stringValue, value, valuesByKey]);
+  const primitiveProps = definedProps({
+    ...props,
+    closeOnSelect: closeOnSelect ?? closeOnClick,
+    value: stringValue,
+  });
+
   return (
-    <MenuPrimitive.RadioItem
+    <MenuRadioItemPrimitive
       className={cn(
         "[&_svg]:-mx-0.5 flex min-h-8 in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)] cursor-pointer items-center rounded-sm px-2 py-1 text-base text-foreground outline-none data-checked:bg-foreground/[0.08] data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         className,
       )}
-      data-slot="menu-radio-item"
-      {...props}
+      render={withDataSlot("menu-radio-item", render)}
+      {...primitiveProps}
     >
       <span className="min-w-0 flex-1">{children}</span>
-    </MenuPrimitive.RadioItem>
+    </MenuRadioItemPrimitive>
   );
 }
 
 function MenuRadioItemIndicator({
   className,
   children,
+  render,
   ...props
-}: MenuPrimitive.RadioItemIndicator.Props) {
+}: UiSdkProps<typeof MenuItemIndicatorPrimitive>) {
   return (
-    <MenuPrimitive.RadioItemIndicator
+    <MenuItemIndicatorPrimitive
       aria-hidden
       className={cn("flex shrink-0", className)}
-      data-slot="menu-radio-item-indicator"
-      {...props}
+      render={withDataSlot("menu-radio-item-indicator", render, "span")}
+      {...definedProps(props)}
     >
       {children ?? <CheckIcon className="size-3.5" />}
-    </MenuPrimitive.RadioItemIndicator>
+    </MenuItemIndicatorPrimitive>
   );
 }
 
 function MenuGroupLabel({
   className,
   inset,
+  render,
   ...props
-}: MenuPrimitive.GroupLabel.Props & {
-  inset?: boolean;
+}: UiSdkProps<typeof MenuGroupLabelPrimitive> & {
+  inset?: boolean | undefined;
 }) {
   return (
-    <MenuPrimitive.GroupLabel
+    <MenuGroupLabelPrimitive
       className={cn(
         "px-2 py-1.5 font-medium text-muted-foreground text-xs data-inset:ps-9 sm:data-inset:ps-8",
         className,
       )}
-      data-inset={inset}
-      data-slot="menu-label"
-      {...props}
+      data-inset={inset ? "" : undefined}
+      render={withDataSlot("menu-label", render)}
+      {...definedProps(props)}
     />
   );
 }
 
-function MenuSeparator({ className, ...props }: MenuPrimitive.Separator.Props) {
+function MenuSeparator({ className, render, ...props }: UiSdkProps<typeof MenuSeparatorPrimitive>) {
   return (
-    <MenuPrimitive.Separator
+    <MenuSeparatorPrimitive
       className={cn("mx-2 my-1 h-px bg-border", className)}
-      data-slot="menu-separator"
-      {...props}
+      render={withDataSlot("menu-separator", render)}
+      {...definedProps(props)}
     />
   );
 }
@@ -336,8 +747,8 @@ function MenuItemDetail({ className, ...props }: React.ComponentProps<"span">) {
   );
 }
 
-function MenuSub(props: MenuPrimitive.SubmenuRoot.Props) {
-  return <MenuPrimitive.SubmenuRoot data-slot="menu-sub" {...props} />;
+function MenuSub(props: UiSdkProps<typeof MenuSubPrimitive>) {
+  return <MenuSubPrimitive {...definedProps(props)} />;
 }
 
 function MenuSubTrigger({
@@ -345,53 +756,84 @@ function MenuSubTrigger({
   inset,
   density = "default",
   children,
+  render,
   ...props
-}: MenuPrimitive.SubmenuTrigger.Props & {
-  inset?: boolean;
-  density?: "default" | "touch";
+}: UiSdkProps<typeof MenuSubTriggerPrimitive> & {
+  inset?: boolean | undefined;
+  density?: "default" | "touch" | undefined;
 }) {
   return (
-    <MenuPrimitive.SubmenuTrigger
+    <MenuSubTriggerPrimitive
       className={cn(
         // Exclude the last SVG so leading-icon margin rules cannot remove the chevron's ms-auto alignment.
-        "[&>svg:not(:last-child)]:-mx-0.5 flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-base text-foreground outline-none data-disabled:cursor-not-allowed data-disabled:pointer-events-none data-highlighted:bg-accent data-popup-open:bg-accent data-inset:ps-8 data-highlighted:text-accent-foreground data-popup-open:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground [&>svg:not(:last-child):not([class*='opacity-'])]:opacity-80 [&_svg]:pointer-events-none [&>svg]:shrink-0",
+        "[&>svg:not(:last-child)]:-mx-0.5 flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-base text-foreground outline-none data-disabled:cursor-not-allowed data-disabled:pointer-events-none data-highlighted:bg-accent data-open:bg-accent data-popup-open:bg-accent data-inset:ps-8 data-highlighted:text-accent-foreground data-open:text-accent-foreground data-popup-open:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground [&>svg:not(:last-child):not([class*='opacity-'])]:opacity-80 [&_svg]:pointer-events-none [&>svg]:shrink-0",
         density === "touch" && "min-h-10 sm:min-h-10",
         className,
       )}
       data-density={density}
-      data-inset={inset}
-      data-slot="menu-sub-trigger"
-      {...props}
+      data-inset={inset ? "" : undefined}
+      render={withPopupTriggerAttrs("menu-sub-trigger", render, "div")}
+      {...definedProps(props)}
     >
       {children}
       <ChevronRightIcon className="-me-0.5 ms-auto opacity-80" />
-    </MenuPrimitive.SubmenuTrigger>
+    </MenuSubTriggerPrimitive>
   );
 }
 
+type MenuSubPopupProps = Omit<
+  UiSdkProps<typeof MenuSubContentPrimitive>,
+  "anchor" | "finalFocus"
+> & {
+  anchor?: CompatAnchor;
+  finalFocus?: CompatFinalFocus;
+  collisionAvoidance?: unknown;
+  width?: "default" | "content" | undefined;
+};
+
 function MenuSubPopup({
+  children,
   className,
   sideOffset = 0,
   alignOffset,
   align = "start",
+  side,
+  collisionAvoidance: _collisionAvoidance,
+  anchor,
+  finalFocus,
+  keepMounted = false,
+  width = "default",
+  render,
   ...props
-}: MenuPrimitive.Popup.Props & {
-  align?: MenuPrimitive.Positioner.Props["align"];
-  sideOffset?: MenuPrimitive.Positioner.Props["sideOffset"];
-  alignOffset?: MenuPrimitive.Positioner.Props["alignOffset"];
-}) {
+}: MenuSubPopupProps) {
   const defaultAlignOffset = align !== "center" ? -5 : undefined;
+  const primitiveProps = definedProps({
+    ...props,
+    align,
+    alignOffset: alignOffset ?? defaultAlignOffset,
+    anchor: toUiSdkAnchor(anchor),
+    container: props.container ?? defaultPortalContainer(),
+    finalFocus: toUiSdkFinalFocus(finalFocus),
+    keepMounted,
+    side,
+    sideOffset,
+  });
 
   return (
-    <MenuPopup
-      align={align}
-      alignOffset={alignOffset ?? defaultAlignOffset}
-      className={className}
-      data-slot="menu-sub-content"
-      side="inline-end"
-      sideOffset={sideOffset}
-      {...props}
-    />
+    <MenuSubContentPrimitive
+      className={cn(
+        "z-[130] dropdown-glass relative flex origin-(--transform-origin) rounded-lg shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none focus:outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]",
+        "[-webkit-app-region:no-drag]",
+        "max-w-[calc(100vw-2rem)] data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0",
+        width === "content" ? "w-max min-w-0" : "min-w-[min(10rem,calc(100vw-2rem))]",
+        className,
+      )}
+      render={withDataSlot("menu-sub-content", render)}
+      {...primitiveProps}
+    >
+      {keepMounted ? null : <OpenPopupRegistration />}
+      <div className="max-h-(--available-height) w-full overflow-y-auto p-1">{children}</div>
+    </MenuSubContentPrimitive>
   );
 }
 

@@ -1,23 +1,68 @@
-import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
+import {
+  createTooltipController,
+  Tooltip as TooltipPrimitive,
+  TooltipContent as TooltipContentPrimitive,
+  TooltipTrigger as TooltipTriggerPrimitive,
+  type TooltipController,
+} from "@ui-sdk/react/tooltip";
 import {
   createContext,
   use,
   useEffect,
-  useRef,
+  useImperativeHandle,
+  useLayoutEffect,
   useState,
   type ComponentProps,
+  type ReactNode,
   type RefObject,
 } from "react";
 
+import {
+  defaultPortalContainer,
+  definedProps,
+  renderElement,
+  withPopupTriggerAttrs,
+  type UiSdkProps,
+} from "~/components/ui/primitive";
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 
-// Base UI's default, restated because a padding object zeroes the sides it omits.
+const forwardedTooltipEscapes = new WeakSet<Event>();
+const tooltipPeerOpenListeners = new Set<(openedController: object) => void>();
+const TooltipSupersededContext = createContext<boolean>(false);
+
 const COLLISION_PADDING = 5;
 
-const TooltipProvider = TooltipPrimitive.Provider;
+const TooltipProviderContext = createContext<{
+  delay?: number | undefined;
+  closeDelay?: number | undefined;
+} | null>(null);
 
-type TooltipActionsRef = RefObject<TooltipPrimitive.Root.Actions | null>;
+type TooltipTiming = { delay?: number | undefined; closeDelay?: number | undefined } | null;
+
+const TooltipTriggerTimingContext = createContext<React.Dispatch<
+  React.SetStateAction<TooltipTiming>
+> | null>(null);
+
+function TooltipProvider({
+  children,
+  delay,
+  closeDelay,
+}: {
+  children?: ReactNode;
+  delay?: number | undefined;
+  closeDelay?: number | undefined;
+  timeout?: number | undefined;
+}) {
+  return <TooltipProviderContext value={{ delay, closeDelay }}>{children}</TooltipProviderContext>;
+}
+
+interface TooltipActions {
+  close: () => void;
+  unmount: () => void;
+}
+
+type TooltipActionsRef = RefObject<TooltipActions | null>;
 
 // The compiler freezes context values; update hovered tooltips through calls instead of shared ref writes.
 function createTooltipHoverTracker() {
@@ -43,7 +88,7 @@ function createTooltipHoverTracker() {
 }
 
 type TooltipHoverTracker = ReturnType<typeof createTooltipHoverTracker>;
-const TooltipHoverContext = createContext<TooltipActionsRef | null>(null);
+const TooltipControllerContext = createContext<TooltipController<unknown> | null>(null);
 const TooltipScrollContext = createContext<{
   tracker: TooltipHoverTracker;
   holdPositionOnExit: boolean;
@@ -68,69 +113,156 @@ function TooltipScrollDismissArea({
   );
 }
 
-function Tooltip<Payload>(props: TooltipPrimitive.Root.Props<Payload>) {
-  const tracker = useTooltipScrollTracker();
-  const localActionsRef = useRef<TooltipPrimitive.Root.Actions | null>(null);
-  const actionsRef = props.actionsRef ?? localActionsRef;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases this tooltip from the scroll tracker on unmount
-  useEffect(() => () => tracker?.release(actionsRef), [actionsRef, tracker]);
+type TooltipProps = UiSdkProps<typeof TooltipPrimitive> & {
+  actionsRef?: TooltipActionsRef | undefined;
+};
 
-  if (!tracker) return <TooltipPrimitive.Root {...props} />;
-  return (
-    <TooltipHoverContext value={actionsRef}>
-      <TooltipPrimitive.Root
-        {...props}
-        actionsRef={actionsRef}
-        onOpenChange={(open, details) => {
-          props.onOpenChange?.(open, details);
-          if (!open && !details.isCanceled) tracker.release(actionsRef);
-        }}
-      />
-    </TooltipHoverContext>
-  );
-}
-
-function TooltipTrigger(props: TooltipPrimitive.Trigger.Props) {
-  const tracker = useTooltipScrollTracker();
-  const actionsRef = use(TooltipHoverContext);
-  if (!tracker || !actionsRef) {
-    return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
-  }
-  return (
-    <TooltipPrimitive.Trigger
-      data-slot="tooltip-trigger"
-      {...props}
-      onMouseEnter={(event) => {
-        props.onMouseEnter?.(event);
-        // Base UI also cancels delayed hover opens through this action.
-        tracker.hover(event.currentTarget, actionsRef, () => actionsRef.current?.close());
-      }}
-    />
-  );
-}
-
-function TooltipPositioner({
-  instantPosition = false,
+function Tooltip({
+  actionsRef,
+  controller: controllerProp,
+  delay,
+  closeDelay,
+  onOpenChange,
   ...props
-}: TooltipPrimitive.Positioner.Props & { instantPosition?: boolean }) {
-  const titlebarHeight = useNativeTitlebarHeight();
-  const holdPositionOnExit = use(TooltipScrollContext)?.holdPositionOnExit;
+}: TooltipProps) {
+  const providerTiming = use(TooltipProviderContext);
+  const [triggerTiming, setTriggerTiming] = useState<{
+    delay?: number | undefined;
+    closeDelay?: number | undefined;
+  } | null>(null);
+  const tracker = useTooltipScrollTracker();
+  const [localController] = useState(() => createTooltipController());
+  const controller = controllerProp ?? localController;
+  const [superseded, setSuperseded] = useState(false);
+
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      close: () => {
+        controller.close();
+      },
+      unmount: () => {
+        controller.close();
+      },
+    }),
+    [controller],
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases this tooltip from the scroll tracker and peer-open listeners on unmount
+  useEffect(() => {
+    const onPeerOpen = (openedController: object) => {
+      if (openedController !== controller) {
+        setSuperseded(true);
+      }
+    };
+    tooltipPeerOpenListeners.add(onPeerOpen);
+    return () => {
+      tooltipPeerOpenListeners.delete(onPeerOpen);
+      tracker?.release(controller);
+    };
+  }, [controller, tracker]);
+
+  const primitiveProps = definedProps({
+    ...props,
+    closeDelay: closeDelay ?? triggerTiming?.closeDelay ?? providerTiming?.closeDelay,
+    controller,
+    delay: delay ?? triggerTiming?.delay ?? providerTiming?.delay,
+    onOpenChange: (
+      open: boolean,
+      details: Parameters<NonNullable<UiSdkProps<typeof TooltipPrimitive>["onOpenChange"]>>[1],
+    ) => {
+      if (open) {
+        setSuperseded(false);
+        for (const notify of tooltipPeerOpenListeners) {
+          notify(controller);
+        }
+      }
+      onOpenChange?.(open, details);
+      if (!open && !details.canceled && tracker) tracker.release(controller);
+      if (
+        !open &&
+        !details.canceled &&
+        details.reason === "escape-key" &&
+        details.event instanceof KeyboardEvent &&
+        !forwardedTooltipEscapes.has(details.event)
+      ) {
+        const target = details.event.target;
+        if (
+          target instanceof Element &&
+          target.closest('[role="dialog"][data-open], [role="alertdialog"][data-open]')
+        ) {
+          const forwarded = new KeyboardEvent("keydown", {
+            key: "Escape",
+            code: "Escape",
+            bubbles: true,
+            cancelable: true,
+            repeat: details.event.repeat,
+          });
+          forwardedTooltipEscapes.add(forwarded);
+          queueMicrotask(() => {
+            if (target.isConnected) target.dispatchEvent(forwarded);
+          });
+        }
+      }
+    },
+  });
+
+  const content = (
+    <TooltipSupersededContext value={superseded}>
+      <TooltipTriggerTimingContext value={setTriggerTiming}>
+        <TooltipPrimitive {...primitiveProps} />
+      </TooltipTriggerTimingContext>
+    </TooltipSupersededContext>
+  );
+
+  if (!tracker) return content;
+  return <TooltipControllerContext value={controller}>{content}</TooltipControllerContext>;
+}
+
+type TooltipTriggerProps = UiSdkProps<typeof TooltipTriggerPrimitive> & {
+  delay?: number | undefined;
+  closeDelay?: number | undefined;
+};
+
+function TooltipTrigger({
+  delay,
+  closeDelay,
+  onMouseEnter,
+  render,
+  ...props
+}: TooltipTriggerProps) {
+  const setTriggerTiming = use(TooltipTriggerTimingContext);
+  const tracker = useTooltipScrollTracker();
+  const controller = use(TooltipControllerContext);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forwards legacy per-trigger delay/closeDelay props up to the enclosing Tooltip root
+  useLayoutEffect(() => {
+    if (!setTriggerTiming) return;
+    if (delay === undefined && closeDelay === undefined) {
+      setTriggerTiming((prev) => (prev === null ? prev : null));
+      return;
+    }
+    setTriggerTiming((prev) =>
+      prev?.delay === delay && prev?.closeDelay === closeDelay ? prev : { delay, closeDelay },
+    );
+  }, [closeDelay, delay, setTriggerTiming]);
+  const primitiveProps = definedProps({
+    ...props,
+    onMouseEnter:
+      tracker && controller
+        ? (event: React.MouseEvent<HTMLButtonElement>) => {
+            onMouseEnter?.(event);
+            tracker.hover(event.currentTarget, controller, () => {
+              controller.close();
+            });
+          }
+        : onMouseEnter,
+  });
+
   return (
-    <TooltipPrimitive.Positioner
-      className={cn(
-        "pointer-events-none z-[140] max-w-(--available-width) transition-[top,left,right,bottom,transform] data-instant:transition-none",
-        // Defer repositioning until the popup's fade finishes when its trigger scrolls away.
-        holdPositionOnExit && "data-closed:delay-(--default-transition-duration)",
-        instantPosition && "transition-none",
-      )}
-      collisionPadding={{
-        top: COLLISION_PADDING + titlebarHeight,
-        right: COLLISION_PADDING,
-        bottom: COLLISION_PADDING,
-        left: COLLISION_PADDING,
-      }}
-      data-slot="tooltip-positioner"
-      {...props}
+    <TooltipTriggerPrimitive
+      render={withPopupTriggerAttrs("tooltip-trigger", render)}
+      {...primitiveProps}
     />
   );
 }
@@ -143,46 +275,62 @@ function TooltipPopup({
   variant = "default",
   anchor,
   instantPosition = false,
+  ref,
+  render,
   children,
   ...props
-}: TooltipPrimitive.Popup.Props & {
-  align?: TooltipPrimitive.Positioner.Props["align"];
-  side?: TooltipPrimitive.Positioner.Props["side"];
-  sideOffset?: TooltipPrimitive.Positioner.Props["sideOffset"];
-  variant?: "default" | "glass" | "code";
-  anchor?: TooltipPrimitive.Positioner.Props["anchor"];
+}: UiSdkProps<typeof TooltipContentPrimitive> & {
+  variant?: "default" | "glass" | "code" | undefined;
   /** Move to a new anchor at once rather than sliding from the previous one. */
-  instantPosition?: boolean;
+  instantPosition?: boolean | undefined;
 }) {
+  const titlebarHeight = useNativeTitlebarHeight();
+  const superseded = use(TooltipSupersededContext);
+
+  const primitiveProps = definedProps({
+    ...props,
+    align,
+    anchor,
+    collisionPadding: COLLISION_PADDING + titlebarHeight,
+    container: props.container ?? defaultPortalContainer(),
+    side,
+    sideOffset,
+  });
+
   return (
-    <TooltipPrimitive.Portal>
-      <TooltipPositioner
-        align={align}
-        anchor={anchor}
-        side={side}
-        sideOffset={sideOffset}
-        instantPosition={instantPosition}
-      >
-        <TooltipPrimitive.Popup
-          className={cn(
-            "relative flex origin-(--transform-origin) rounded-md text-popover-foreground text-xs transition-[scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0 data-instant:duration-0 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
-            variant === "glass"
-              ? "dropdown-glass shadow-xl shadow-black/25 before:hidden"
-              : "border bg-popover not-dark:bg-clip-padding shadow-md/5",
-            variant === "code"
-              ? "max-w-120 wrap-anywhere text-left font-mono text-[11px] leading-relaxed"
-              : "max-w-80 wrap-anywhere whitespace-normal leading-snug",
-            className,
-          )}
-          data-slot="tooltip-popup"
-          {...props}
-        >
-          <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">
-            {children}
-          </div>
-        </TooltipPrimitive.Popup>
-      </TooltipPositioner>
-    </TooltipPrimitive.Portal>
+    <TooltipContentPrimitive
+      ref={ref}
+      className={cn(
+        "pointer-events-none relative flex max-w-(--available-width) origin-(--transform-origin) rounded-md text-popover-foreground text-xs transition-[scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0 data-instant:duration-0 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+        instantPosition && "transition-none",
+        variant === "glass"
+          ? "dropdown-glass shadow-xl shadow-black/25 before:hidden"
+          : "border bg-popover not-dark:bg-clip-padding shadow-md/5",
+        variant === "code"
+          ? "max-w-120 wrap-anywhere whitespace-normal text-left font-mono text-[11px] leading-relaxed"
+          : "max-w-80 wrap-anywhere whitespace-normal leading-snug",
+        className,
+      )}
+      render={(contentProps, state) => {
+        if (contentProps.hidden || (!state.open && superseded)) return <></>;
+        return renderElement(
+          "div",
+          {
+            ...contentProps,
+            "data-slot": "tooltip-popup",
+          },
+          render,
+          state,
+        );
+      }}
+      {...primitiveProps}
+    >
+      <div className="contents" data-slot="tooltip-positioner">
+        <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">
+          {children}
+        </div>
+      </div>
+    </TooltipContentPrimitive>
   );
 }
 
@@ -199,4 +347,5 @@ export {
   TooltipScrollDismissArea,
   useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,
+  type TooltipActions,
 };

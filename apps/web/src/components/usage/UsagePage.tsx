@@ -2,7 +2,7 @@ import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
-import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import type { DialogActions } from "../ui/dialog";
 import { Atom } from "effect/reactivity";
 import {
   USAGE_CONTRACT_VERSION,
@@ -204,7 +204,7 @@ export function UsagePage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
-  const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
+  const modalActionsRef = useRef<DialogActions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
@@ -714,9 +714,8 @@ function UsageOverview({
                 {metric === "cost" && ` · ${gt`API estimate`}`}
               </span>
               {metric === "cost" && merged.costQuality.unpricedShare > 0 && (
-                <Popover>
+                <Popover openOnHover>
                   <PopoverTrigger
-                    openOnHover
                     render={<InlineButton tone="muted" />}
                     aria-label={gt`Unpriced usage details`}
                   >

@@ -121,8 +121,8 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
             </span>
           )}
           {approval.fullAccessOverride ? (
-            <Popover>
-              <PopoverTrigger openOnHover render={<InlineButton tone="muted" />}>
+            <Popover openOnHover>
+              <PopoverTrigger render={<InlineButton tone="muted" />}>
                 {m(FULL_ACCESS_OVERRIDE_QUESTION)}
               </PopoverTrigger>
               <PopoverPopup

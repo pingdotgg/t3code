@@ -1,5 +1,4 @@
-import { mergeProps } from "@base-ui/react/merge-props";
-import { useRender } from "@base-ui/react/use-render";
+import { mergeProps, renderElement } from "../ui/primitive";
 import { T, Var } from "gt-react";
 import type { ComponentProps } from "react";
 
@@ -48,10 +47,9 @@ export function ThreadDetailsControl({
   multiline?: boolean;
   tone?: "default" | "muted" | "primary" | "destructive";
 }) {
-  const control = useRender({
-    defaultTagName: "button",
-    render,
-    props: mergeProps<"button">(
+  const control = renderElement(
+    "button",
+    mergeProps(
       {
         type: render ? undefined : "button",
         // The touch target stays centered within the panel's 32px rows; spilling past them makes scrolling lists overflow.
@@ -92,7 +90,8 @@ export function ThreadDetailsControl({
           ),
       },
     ),
-  });
+    render,
+  );
   if (!panel) {
     return (
       <Button

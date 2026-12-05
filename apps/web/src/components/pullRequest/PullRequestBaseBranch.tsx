@@ -50,11 +50,8 @@ function PullRequestBaseFreshnessWarning({
           },
         )}`;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={setOpen} openOnHover delay={0} closeDelay={120}>
       <PopoverTrigger
-        openOnHover
-        delay={0}
-        closeDelay={120}
         render={
           <button
             type="button"

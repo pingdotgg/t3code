@@ -256,8 +256,11 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       {state ? (
         <Tooltip
           open={state.open}
-          onOpenChange={(open) => {
-            if (!open) api.hide(state.anchor);
+          onOpenChange={(open, details) => {
+            if (!open) {
+              if (details.reason === "escape-key") api.dismiss(state.anchor);
+              else api.hide(state.anchor);
+            }
           }}
         >
           <TooltipPopup

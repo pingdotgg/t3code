@@ -1,12 +1,13 @@
-import { Field as FieldPrimitive } from "@base-ui/react/field";
-import { mergeProps } from "@base-ui/react/merge-props";
+import { Textarea as TextareaPrimitive } from "@ui-sdk/react/textarea";
 import type * as React from "react";
 
+import { definedProps, type UiSdkProps } from "~/components/ui/primitive";
 import { cn } from "~/lib/utils";
 
-type TextareaProps = React.ComponentProps<"textarea"> & {
-  size?: "sm" | "default" | "lg" | number;
-  unstyled?: boolean;
+type TextareaProps = UiSdkProps<typeof TextareaPrimitive> & {
+  size?: "sm" | "default" | "lg" | number | undefined;
+  unstyled?: boolean | undefined;
+  onSelect?: React.ReactEventHandler<HTMLTextAreaElement> | undefined;
 };
 
 function Textarea({
@@ -14,8 +15,22 @@ function Textarea({
   size = "default",
   unstyled = false,
   rows,
+  style,
   ...props
 }: TextareaProps) {
+  const rowStyle =
+    rows === undefined
+      ? undefined
+      : {
+          minHeight: `calc(${rows}lh + 2 * (var(--spacing) * ${size === "sm" ? 1 : size === "lg" ? 2 : 1.5} - 1px))`,
+        };
+  const resolvedStyle = rowStyle ? { ...rowStyle, ...style } : style;
+  const primitiveProps = definedProps({
+    ...props,
+    rows,
+    style: resolvedStyle,
+  });
+
   return (
     <span
       className={
@@ -28,30 +43,17 @@ function Textarea({
       data-size={size}
       data-slot="textarea-control"
     >
-      <FieldPrimitive.Control
-        render={(defaultProps) => (
-          <textarea
-            className={cn(
-              "field-sizing-content max-h-64 w-full rounded-[inherit] px-[calc(--spacing(3)-1px)] py-[calc(--spacing(1.5)-1px)] outline-none wrap-anywhere",
-              rows === undefined && "min-h-17.5 max-sm:min-h-20.5",
-              size === "sm" && "px-[calc(--spacing(2.5)-1px)] py-[calc(--spacing(1)-1px)]",
-              size === "sm" && rows === undefined && "min-h-16.5 max-sm:min-h-19.5",
-              size === "lg" && "py-[calc(--spacing(2)-1px)]",
-              size === "lg" && rows === undefined && "min-h-18.5 max-sm:min-h-21.5",
-            )}
-            // field-sizing: content ignores `rows`, so an explicit row count sets the minimum height.
-            style={
-              rows === undefined
-                ? undefined
-                : {
-                    minHeight: `calc(${rows}lh + 2 * (var(--spacing) * ${size === "sm" ? 1 : size === "lg" ? 2 : 1.5} - 1px))`,
-                  }
-            }
-            data-slot="textarea"
-            rows={rows}
-            {...mergeProps(defaultProps, props)}
-          />
+      <TextareaPrimitive
+        className={cn(
+          "field-sizing-content max-h-64 w-full rounded-[inherit] px-[calc(--spacing(3)-1px)] py-[calc(--spacing(1.5)-1px)] outline-none wrap-anywhere",
+          rows === undefined && "min-h-17.5 max-sm:min-h-20.5",
+          size === "sm" && "px-[calc(--spacing(2.5)-1px)] py-[calc(--spacing(1)-1px)]",
+          size === "sm" && rows === undefined && "min-h-16.5 max-sm:min-h-19.5",
+          size === "lg" && "py-[calc(--spacing(2)-1px)]",
+          size === "lg" && rows === undefined && "min-h-18.5 max-sm:min-h-21.5",
         )}
+        data-slot="textarea"
+        {...primitiveProps}
       />
     </span>
   );

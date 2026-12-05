@@ -8,7 +8,7 @@ import {
   parseMcpApprovalCode,
 } from "@t3tools/contracts";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/client-runtime/contract-labels";
-import { Radio as RadioPrimitive } from "@base-ui/react/radio";
+import { Radio as RadioPrimitive } from "@ui-sdk/react/radio";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { EyeIcon, type LucideIcon } from "lucide-react";
 import type * as Context from "effect/Context";
@@ -467,7 +467,7 @@ export function AccessOption({
     disabledReason ??
     (description === undefined ? messages(accessConfig[access].description) : description);
   return (
-    <RadioPrimitive.Root
+    <RadioPrimitive
       value={access}
       disabled={disabledReason !== undefined}
       className={cn(
@@ -491,6 +491,6 @@ export function AccessOption({
           <span className="block text-xs text-muted-foreground">{detail}</span>
         )}
       </span>
-    </RadioPrimitive.Root>
+    </RadioPrimitive>
   );
 }

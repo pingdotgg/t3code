@@ -1,14 +1,24 @@
-import { Input as InputPrimitive } from "@base-ui/react/input";
+import { Input as InputPrimitive } from "@ui-sdk/react/input";
 import type * as React from "react";
 
+import { definedProps, type UiSdkProps } from "~/components/ui/primitive";
 import { cn } from "~/lib/utils";
 
-type InputProps = Omit<InputPrimitive.Props & React.RefAttributes<HTMLInputElement>, "size"> & {
-  size?: "sm" | "compact" | "default" | "lg" | number;
-  font?: "default" | "mono";
-  unstyled?: boolean;
-  nativeInput?: boolean;
+type InputProps = Omit<UiSdkProps<typeof InputPrimitive>, "size" | "value" | "defaultValue"> & {
+  size?: "sm" | "compact" | "default" | "lg" | number | undefined;
+  font?: "default" | "mono" | undefined;
+  unstyled?: boolean | undefined;
+  nativeInput?: boolean | undefined;
+  value?: string | number | readonly string[] | undefined;
+  defaultValue?: string | number | readonly string[] | undefined;
 };
+
+function toInputValue(value: string | number | readonly string[] | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return String(value);
+  return value.join(",");
+}
 
 function Input({
   className,
@@ -16,6 +26,8 @@ function Input({
   font = "default",
   unstyled = false,
   nativeInput = false,
+  value,
+  defaultValue,
   ...props
 }: InputProps) {
   const inputClassName = cn(
@@ -33,26 +45,33 @@ function Input({
   let inputElement: React.ReactElement;
 
   if (nativeInput) {
-    const { style, onValueChange: _onValueChange, ...nativeInputProps } = props;
-    const nativeStyle = typeof style === "function" ? undefined : style;
+    const {
+      onValueChange: _onValueChange,
+      render: _render,
+      controller: _controller,
+      debug: _debug,
+      ...nativeInputProps
+    } = props;
 
     inputElement = (
       <input
         className={inputClassName}
         data-slot="input"
         size={typeof size === "number" ? size : undefined}
-        style={nativeStyle}
+        value={value}
+        defaultValue={defaultValue}
         {...(nativeInputProps as React.ComponentProps<"input">)}
       />
     );
   } else {
+    const primitiveProps = definedProps({
+      ...props,
+      value: toInputValue(value),
+      defaultValue: toInputValue(defaultValue),
+      size: typeof size === "number" ? size : undefined,
+    });
     inputElement = (
-      <InputPrimitive
-        className={inputClassName}
-        data-slot="input"
-        size={typeof size === "number" ? size : undefined}
-        {...props}
-      />
+      <InputPrimitive className={inputClassName} data-slot="input" {...primitiveProps} />
     );
   }
 

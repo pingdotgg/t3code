@@ -108,8 +108,8 @@ export function goalNowItem(
     id: `goal:${input.threadId}`,
     icon: <TargetIcon />,
     title: (
-      <Popover>
-        <PopoverTrigger openOnHover render={<InlineButton />}>
+      <Popover openOnHover>
+        <PopoverTrigger render={<InlineButton />}>
           {presentation.title}
           {presentation.usage === null ? null : ` · ${presentation.usage}`}
         </PopoverTrigger>

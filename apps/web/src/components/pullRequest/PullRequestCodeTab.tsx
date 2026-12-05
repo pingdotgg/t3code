@@ -348,7 +348,9 @@ function FileViewedToggle({
             viewedFiles.setFileViewed(
               fileKey,
               next === true,
-              "shiftKey" in details.event && details.event.shiftKey === true,
+              details.event !== undefined &&
+                "shiftKey" in details.event &&
+                details.event.shiftKey === true,
             )
           }
         />

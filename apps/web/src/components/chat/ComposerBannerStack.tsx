@@ -136,9 +136,8 @@ export function NoticeText({
         {children}
       </span>
       {showDetails ? (
-        <Popover>
+        <Popover openOnHover>
           <PopoverTrigger
-            openOnHover
             render={
               <Button
                 ref={detailsRef}

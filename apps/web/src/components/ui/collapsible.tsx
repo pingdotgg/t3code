@@ -1,17 +1,25 @@
-import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible";
+import {
+  Collapsible as CollapsiblePrimitive,
+  CollapsiblePanel as CollapsiblePanelPrimitive,
+  CollapsibleTrigger as CollapsibleTriggerPrimitive,
+} from "@ui-sdk/react/collapsible";
 
+import { definedProps, type UiSdkProps } from "~/components/ui/primitive";
 import { cn } from "~/lib/utils";
 
-function Collapsible({ ...props }: CollapsiblePrimitive.Root.Props) {
-  return <CollapsiblePrimitive.Root data-slot="collapsible" {...props} />;
+function Collapsible(props: UiSdkProps<typeof CollapsiblePrimitive>) {
+  return <CollapsiblePrimitive data-slot="collapsible" {...definedProps(props)} />;
 }
 
-function CollapsibleTrigger({ className, ...props }: CollapsiblePrimitive.Trigger.Props) {
+function CollapsibleTrigger({
+  className,
+  ...props
+}: UiSdkProps<typeof CollapsibleTriggerPrimitive>) {
   return (
-    <CollapsiblePrimitive.Trigger
+    <CollapsibleTriggerPrimitive
       className={cn("cursor-pointer", className)}
       data-slot="collapsible-trigger"
-      {...props}
+      {...definedProps(props)}
     />
   );
 }
@@ -20,9 +28,9 @@ function CollapsiblePanel({
   className,
   animate = true,
   ...props
-}: CollapsiblePrimitive.Panel.Props & { animate?: boolean }) {
+}: UiSdkProps<typeof CollapsiblePanelPrimitive> & { animate?: boolean | undefined }) {
   return (
-    <CollapsiblePrimitive.Panel
+    <CollapsiblePanelPrimitive
       className={cn(
         "overflow-hidden",
         animate &&
@@ -30,7 +38,7 @@ function CollapsiblePanel({
         className,
       )}
       data-slot="collapsible-panel"
-      {...props}
+      {...definedProps(props)}
     />
   );
 }

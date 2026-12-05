@@ -1,4 +1,4 @@
-import { Toolbar } from "@base-ui/react/toolbar";
+import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import { type ProviderInstanceId } from "@t3tools/contracts";
 import { memo, type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
 import { msg, T, useMessages } from "gt-react";
@@ -72,7 +72,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
       : props.entry.displayName;
 
   const button = (
-    <Toolbar.Button
+    <ToolbarButton
       className={cn(
         "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none",
         isDisabled && "opacity-50 cursor-not-allowed hover:bg-transparent",
@@ -115,7 +115,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
         }
         {...(props.entry.accentColor ? { badgeClassName: "h-3 min-w-3 px-0.5 text-5xs" } : {})}
       />
-    </Toolbar.Button>
+    </ToolbarButton>
   );
 
   const trigger = isDisabled ? <span className="relative block w-full">{button}</span> : button;
@@ -173,7 +173,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   ]);
 
   return (
-    <Toolbar.Root
+    <Toolbar
       className="w-11 shrink-0 overflow-hidden bg-muted/30"
       data-model-picker-sidebar="true"
       aria-label={m(msg("Providers"))}
@@ -202,7 +202,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                 <Tooltip>
                   <TooltipTrigger
                     render={
-                      <Toolbar.Button
+                      <ToolbarButton
                         className={cn(
                           "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none",
                         )}
@@ -212,7 +212,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                         aria-pressed={props.selectedInstanceId === "favorites"}
                       >
                         <StarIcon className="size-5 fill-current shrink-0" aria-hidden />
-                      </Toolbar.Button>
+                      </ToolbarButton>
                     }
                   />
                   <TooltipPopup
@@ -245,6 +245,6 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
           ))}
         </div>
       </div>
-    </Toolbar.Root>
+    </Toolbar>
   );
 });

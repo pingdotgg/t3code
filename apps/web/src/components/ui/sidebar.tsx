@@ -1,5 +1,4 @@
-import { mergeProps } from "@base-ui/react/merge-props";
-import { useRender } from "@base-ui/react/use-render";
+import { mergeProps, renderElement, type PartProps } from "~/components/ui/primitive";
 import { cva, type VariantProps } from "class-variance-authority";
 import { T, useGT } from "gt-react";
 import { PanelLeftCloseIcon, PanelLeftIcon } from "lucide-react";
@@ -919,7 +918,7 @@ function SidebarMenuButton({
   className,
   render,
   ...props
-}: useRender.ComponentProps<"button"> & {
+}: PartProps<"button"> & {
   isActive?: boolean;
   tooltip?: string | React.ComponentProps<typeof TooltipPopup>;
 } & VariantProps<typeof sidebarMenuButtonVariants>) {
@@ -933,13 +932,9 @@ function SidebarMenuButton({
     "data-slot": "sidebar-menu-button",
   };
 
-  const buttonProps = mergeProps<"button">(defaultProps, props);
+  const buttonProps = mergeProps(defaultProps, props);
 
-  const buttonElement = useRender({
-    defaultTagName: "button",
-    props: buttonProps,
-    render,
-  });
+  const buttonElement = renderElement("button", buttonProps, render);
 
   if (!tooltip) {
     return buttonElement;
@@ -996,7 +991,7 @@ function SidebarMenuSubButton({
   className,
   render,
   ...props
-}: useRender.ComponentProps<"a"> & {
+}: PartProps<"a"> & {
   size?: "sm" | "md";
   isActive?: boolean;
 }) {
@@ -1015,11 +1010,7 @@ function SidebarMenuSubButton({
     "data-slot": "sidebar-menu-sub-button",
   };
 
-  return useRender({
-    defaultTagName: "a",
-    props: mergeProps<"a">(defaultProps, props),
-    render,
-  });
+  return renderElement("a", mergeProps(defaultProps, props), render);
 }
 
 export {

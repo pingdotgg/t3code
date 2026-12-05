@@ -1,4 +1,3 @@
-import type { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
 import type { EnvironmentId, IssueDetail, IssueRef } from "@t3tools/contracts";
 import { T, Var } from "gt-react";
 import { useRef, useState, type ComponentPropsWithoutRef, type ReactElement } from "react";
@@ -8,7 +7,12 @@ import { issueEnvironment } from "~/state/issues";
 import { useEnvironmentQuery } from "~/state/query";
 
 import { PullRequestActorAvatar } from "../pullRequest/pullRequestPresentation";
-import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
+import {
+  PreviewCard,
+  PreviewCardPopup,
+  PreviewCardTrigger,
+  type PreviewCardActions,
+} from "../ui/preview-card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { issueStatePresentation } from "./issuePresentation";
 
@@ -27,24 +31,26 @@ export function IssueLinkPreview({
   target: IssueLinkPreviewTarget;
 }) {
   const [open, setOpen] = useState(false);
-  const previewActionsRef = useRef<PreviewCardPrimitive.Root.Actions | null>(null);
+  const previewActionsRef = useRef<PreviewCardActions | null>(null);
   const detailQuery = useEnvironmentQuery(open ? issueEnvironment.detail(target) : null);
   const detail = detailQuery.data;
   const showUrlTooltip = open && detailQuery.error !== null && detail === null;
 
   return (
-    <PreviewCard open={open} onOpenChange={setOpen} actionsRef={previewActionsRef}>
+    <PreviewCard
+      open={open}
+      onOpenChange={setOpen}
+      actionsRef={previewActionsRef}
+      delay={350}
+      closeDelay={120}
+    >
       <Tooltip
         open={showUrlTooltip}
         onOpenChange={(nextOpen) => {
           if (!nextOpen && detail === null) previewActionsRef.current?.close();
         }}
       >
-        <PreviewCardTrigger
-          render={<TooltipTrigger render={link} />}
-          delay={350}
-          closeDelay={120}
-        />
+        <PreviewCardTrigger render={<TooltipTrigger render={link} />} />
         <TooltipPopup side="top">{originalUrl}</TooltipPopup>
       </Tooltip>
       {detail === null ? null : (

@@ -95,11 +95,8 @@ function AccessScopeSummary({
   )}`;
 
   return (
-    <Popover>
+    <Popover openOnHover delay={250} closeDelay={100}>
       <PopoverTrigger
-        openOnHover
-        delay={250}
-        closeDelay={100}
         render={
           <button
             type="button"

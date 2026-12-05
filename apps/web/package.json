@@ -14,7 +14,6 @@
     "i18n:translate": "gt translate"
   },
   "dependencies": {
-    "@base-ui/react": "^1.9.0",
     "@betteroffice/docx": "0.6.1",
     "@betteroffice/fonts": "0.5.0",
     "@betteroffice/fonts-cjk": "0.5.0",
@@ -57,6 +56,8 @@
     "@tiptap/pm": "^3.31.3",
     "@tiptap/react": "^3.31.3",
     "@tiptap/starter-kit": "^3.31.3",
+    "@ui-sdk/core": "0.1.0-beta.23",
+    "@ui-sdk/react": "0.1.0-beta.23",
     "@workos-inc/authkit-react": "0.16.3",
     "@workos-inc/node": "^10.14.0",
     "@workos/authkit-electron": "0.1.2",

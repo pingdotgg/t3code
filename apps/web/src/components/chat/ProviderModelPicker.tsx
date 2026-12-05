@@ -375,9 +375,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               const target = takeOpenTarget(triggerRef.current);
               if (!target) return;
               // A shortcut aimed at the open picker moves within it instead of closing it.
-              (
-                event as typeof event & { preventBaseUIHandler?: () => void }
-              ).preventBaseUIHandler?.();
+              event.preventDefault();
               openTarget(target);
             }}
             className={cn(

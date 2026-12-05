@@ -1,4 +1,3 @@
-import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Spinner } from "~/components/ui/spinner";
 import type {
   EnvironmentId,
@@ -335,49 +334,44 @@ function PullRequestAuthorChoices({
     <>
       <MenuSearchInput
         autoFocus
-        render={<MenuPrimitive.Input />}
         busy={hosted.isPending}
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
         placeholder={gt`Search authors`}
         aria-label={gt`Search authors`}
       />
-      <MenuPrimitive.List>
-        <MenuRadioGroup value={selected?.actor.login ?? value ?? ""} onValueChange={select}>
-          <MenuRadioItem value="">
+      <MenuRadioGroup value={selected?.actor.login ?? value ?? ""} onValueChange={select}>
+        <MenuRadioItem value="">
+          <span className="flex min-w-0 items-center gap-2">
+            <LayersIcon aria-hidden className="size-3.5" />
+            <T>Anyone</T>
+          </span>
+        </MenuRadioItem>
+        {visible.map((option) => (
+          <MenuRadioItem key={option.actor.login.toLowerCase()} value={option.actor.login}>
             <span className="flex min-w-0 items-center gap-2">
-              <LayersIcon aria-hidden className="size-3.5" />
-              <T>Anyone</T>
+              <PullRequestActorAvatar actor={option.actor} />
+              <span className="min-w-0 flex-1 truncate">{option.actor.login}</span>
+              {option.mergedCount > 0 ? (
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {gt`${plural(
+                    { count: option.mergedCount },
+                    {
+                      one: part`${{ count: option.mergedCount }} merge loaded`,
+                      other: part`${{ count: option.mergedCount }} merges loaded`,
+                    },
+                  )}`}
+                </span>
+              ) : null}
             </span>
           </MenuRadioItem>
-          {visible.map((option) => (
-            <MenuRadioItem key={option.actor.login.toLowerCase()} value={option.actor.login}>
-              <span className="flex min-w-0 items-center gap-2">
-                <PullRequestActorAvatar actor={option.actor} />
-                <span className="min-w-0 flex-1 truncate">{option.actor.login}</span>
-                {option.mergedCount > 0 ? (
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                    {gt`${plural(
-                      { count: option.mergedCount },
-                      {
-                        one: part`${{ count: option.mergedCount }} merge loaded`,
-                        other: part`${{ count: option.mergedCount }} merges loaded`,
-                      },
-                    )}`}
-                  </span>
-                ) : null}
-              </span>
-            </MenuRadioItem>
-          ))}
-          {visible.length === 0 && !hosted.isPending ? (
-            <MenuItem disabled>
-              {hosted.error === null
-                ? gt`No authors found`
-                : gt`Couldn't search authors on the host`}
-            </MenuItem>
-          ) : null}
-        </MenuRadioGroup>
-      </MenuPrimitive.List>
+        ))}
+        {visible.length === 0 && !hosted.isPending ? (
+          <MenuItem disabled>
+            {hosted.error === null ? gt`No authors found` : gt`Couldn't search authors on the host`}
+          </MenuItem>
+        ) : null}
+      </MenuRadioGroup>
     </>
   );
 }
@@ -395,27 +389,25 @@ function PullRequestAuthorFilter({
 }) {
   const gt = useGT();
   return (
-    <MenuPrimitive.FilterProvider filter={null}>
-      <MenuSub>
-        <MenuSubTrigger>
-          <UserRoundIcon aria-hidden className="size-3.5" />
-          <span className="flex-1">
-            <T>Author</T>
-          </span>
-          <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
-            {value ?? gt`Anyone`}
-          </span>
-        </MenuSubTrigger>
-        <MenuSubPopup>
-          <PullRequestAuthorChoices
-            value={value}
-            options={options}
-            scope={scope}
-            onChange={onChange}
-          />
-        </MenuSubPopup>
-      </MenuSub>
-    </MenuPrimitive.FilterProvider>
+    <MenuSub>
+      <MenuSubTrigger>
+        <UserRoundIcon aria-hidden className="size-3.5" />
+        <span className="flex-1">
+          <T>Author</T>
+        </span>
+        <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
+          {value ?? gt`Anyone`}
+        </span>
+      </MenuSubTrigger>
+      <MenuSubPopup>
+        <PullRequestAuthorChoices
+          value={value}
+          options={options}
+          scope={scope}
+          onChange={onChange}
+        />
+      </MenuSubPopup>
+    </MenuSub>
   );
 }
 
@@ -448,51 +440,48 @@ function PullRequestLabelChoices({
     <>
       <MenuSearchInput
         autoFocus
-        render={<MenuPrimitive.Input />}
         busy={hosted.isPending}
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
         placeholder={gt`Search labels`}
         aria-label={gt`Search labels`}
       />
-      <MenuPrimitive.List>
-        {visible.length === 0 && !hosted.isPending ? (
-          <MenuItem disabled>
-            {hosted.error === null ? gt`No labels found` : gt`Couldn't search labels on the host`}
-          </MenuItem>
-        ) : null}
-        {visible.map((option) => {
-          const key = option.name.toLowerCase();
-          const dot = pullRequestLabelColor(option.color);
-          return (
-            <MenuCheckboxItem
-              key={key}
-              checked={selected.has(key)}
-              onCheckedChange={(next) =>
-                onChange(
-                  next
-                    ? [...value, option.name]
-                    : value.filter((name) => name.toLowerCase() !== option.name.toLowerCase()),
-                )
-              }
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <span
-                  aria-hidden
-                  className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
-                  {...(dot ? { style: { backgroundColor: dot } } : {})}
-                />
-                <span className="min-w-0 flex-1 truncate">{option.name}</span>
-                {option.count > 0 ? (
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                    {option.count}
-                  </span>
-                ) : null}
-              </span>
-            </MenuCheckboxItem>
-          );
-        })}
-      </MenuPrimitive.List>
+      {visible.length === 0 && !hosted.isPending ? (
+        <MenuItem disabled>
+          {hosted.error === null ? gt`No labels found` : gt`Couldn't search labels on the host`}
+        </MenuItem>
+      ) : null}
+      {visible.map((option) => {
+        const key = option.name.toLowerCase();
+        const dot = pullRequestLabelColor(option.color);
+        return (
+          <MenuCheckboxItem
+            key={key}
+            checked={selected.has(key)}
+            onCheckedChange={(next) =>
+              onChange(
+                next
+                  ? [...value, option.name]
+                  : value.filter((name) => name.toLowerCase() !== option.name.toLowerCase()),
+              )
+            }
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <span
+                aria-hidden
+                className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
+                {...(dot ? { style: { backgroundColor: dot } } : {})}
+              />
+              <span className="min-w-0 flex-1 truncate">{option.name}</span>
+              {option.count > 0 ? (
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {option.count}
+                </span>
+              ) : null}
+            </span>
+          </MenuCheckboxItem>
+        );
+      })}
     </>
   );
 }
@@ -510,35 +499,33 @@ function PullRequestLabelFilter({
 }) {
   const gt = useGT();
   return (
-    <MenuPrimitive.FilterProvider filter={null}>
-      <MenuSub>
-        <MenuSubTrigger>
-          <TagIcon aria-hidden className="size-3.5" />
-          <span className="flex-1">
-            <T>Labels</T>
-          </span>
-          <span className="text-xs text-muted-foreground">
-            {value.length === 0
-              ? gt({ context: "no label filter" })`Any`
-              : gt`${plural(
-                  { count: value.length },
-                  {
-                    one: part`${{ count: value.length }} selected`,
-                    other: part`${{ count: value.length }} selected`,
-                  },
-                )}`}
-          </span>
-        </MenuSubTrigger>
-        <MenuSubPopup>
-          <PullRequestLabelChoices
-            value={value}
-            options={options}
-            scope={scope}
-            onChange={onChange}
-          />
-        </MenuSubPopup>
-      </MenuSub>
-    </MenuPrimitive.FilterProvider>
+    <MenuSub>
+      <MenuSubTrigger>
+        <TagIcon aria-hidden className="size-3.5" />
+        <span className="flex-1">
+          <T>Labels</T>
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {value.length === 0
+            ? gt({ context: "no label filter" })`Any`
+            : gt`${plural(
+                { count: value.length },
+                {
+                  one: part`${{ count: value.length }} selected`,
+                  other: part`${{ count: value.length }} selected`,
+                },
+              )}`}
+        </span>
+      </MenuSubTrigger>
+      <MenuSubPopup>
+        <PullRequestLabelChoices
+          value={value}
+          options={options}
+          scope={scope}
+          onChange={onChange}
+        />
+      </MenuSubPopup>
+    </MenuSub>
   );
 }
 

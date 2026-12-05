@@ -43,7 +43,7 @@ import {
   LockIcon,
   GlobeIcon,
 } from "lucide-react";
-import { Radio as RadioPrimitive } from "@base-ui/react/radio";
+import { Radio as RadioPrimitive } from "@ui-sdk/react/radio";
 import { RadioGroup } from "~/components/ui/radio-group";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
@@ -698,7 +698,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 }
 
                 return (
-                  <RadioPrimitive.Root
+                  <RadioPrimitive
                     key={option.value}
                     value={option.value}
                     className={cn(
@@ -713,7 +713,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                     <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                       {option.label}
                     </span>
-                  </RadioPrimitive.Root>
+                  </RadioPrimitive>
                 );
               })}
             </RadioGroup>
@@ -789,7 +789,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 ].map((option) => {
                   const isSelected = publishVisibility === option.value;
                   return (
-                    <RadioPrimitive.Root
+                    <RadioPrimitive
                       key={option.value}
                       value={option.value}
                       className={cn(
@@ -809,7 +809,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                           {option.description}
                         </span>
                       </span>
-                    </RadioPrimitive.Root>
+                    </RadioPrimitive>
                   );
                 })}
               </RadioGroup>
@@ -1508,12 +1508,8 @@ function CheckoutGitActionsControl({
         );
         if (item.disabled && disabledReason) {
           return (
-            <Popover key={`${item.id}-${item.label}`}>
-              <PopoverTrigger
-                openOnHover
-                nativeButton={false}
-                render={<span className="block w-full cursor-not-allowed" />}
-              >
+            <Popover key={`${item.id}-${item.label}`} openOnHover>
+              <PopoverTrigger render={<span className="block w-full cursor-not-allowed" />}>
                 <MenuItem className="w-full" disabled>
                   <GitActionItemIcon icon={item.icon} SourceControlIcon={SourceControlIcon} />
                   <MenuItemLabel>{item.label}</MenuItemLabel>
@@ -1621,9 +1617,8 @@ function CheckoutGitActionsControl({
               <GitActionSuccessButtonContent success={visibleInlineSuccess} />
             </ThreadDetailsControl>
           ) : quickActionDisabledReason ? (
-            <Popover>
+            <Popover openOnHover>
               <PopoverTrigger
-                openOnHover
                 render={
                   <ThreadDetailsControl
                     aria-disabled="true"

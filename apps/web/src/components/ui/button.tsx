@@ -1,5 +1,4 @@
-import { mergeProps } from "@base-ui/react/merge-props";
-import { useRender } from "@base-ui/react/use-render";
+import { mergeProps, renderElement, type PartProps } from "~/components/ui/primitive";
 import { cva, type VariantProps } from "class-variance-authority";
 import type * as React from "react";
 
@@ -82,7 +81,7 @@ const buttonVariants = cva(
 type ButtonVariant = NonNullable<VariantProps<typeof buttonVariants>["variant"]>;
 type ButtonSize = NonNullable<VariantProps<typeof buttonVariants>["size"]>;
 
-interface ButtonProps extends useRender.ComponentProps<"button"> {
+interface ButtonProps extends PartProps<"button"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
 }
@@ -98,11 +97,7 @@ function Button({ className, variant, size, render, ...props }: ButtonProps) {
     type: typeValue,
   };
 
-  return useRender({
-    defaultTagName: "button",
-    props: mergeProps<"button">(defaultProps, props),
-    render,
-  });
+  return renderElement("button", mergeProps(defaultProps, props), render);
 }
 
 export { Button, buttonVariants, type ButtonSize, type ButtonVariant };
@@ -132,15 +127,11 @@ export function InlineButton({
   touchTarget,
   render,
   ...props
-}: useRender.ComponentProps<"button"> & VariantProps<typeof inlineButtonVariants>) {
+}: PartProps<"button"> & VariantProps<typeof inlineButtonVariants>) {
   const defaultProps = {
     className: cn(inlineButtonVariants({ tone, touchTarget }), className),
     "data-slot": "inline-button",
     type: render ? undefined : ("button" as const),
   };
-  return useRender({
-    defaultTagName: "button",
-    props: mergeProps<"button">(defaultProps, props),
-    render,
-  });
+  return renderElement("button", mergeProps(defaultProps, props), render);
 }

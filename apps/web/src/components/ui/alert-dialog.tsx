@@ -1,43 +1,173 @@
-import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
-import { useRender } from "@base-ui/react/use-render";
+import {
+  AlertDialog as AlertDialogPrimitive,
+  AlertDialogBackdrop as AlertDialogBackdropPrimitive,
+  AlertDialogClose as AlertDialogClosePrimitive,
+  AlertDialogContent as AlertDialogContentPrimitive,
+  AlertDialogDescription as AlertDialogDescriptionPrimitive,
+  AlertDialogTitle as AlertDialogTitlePrimitive,
+  createAlertDialogController,
+  type AlertDialogController,
+  type AlertDialogOpenChangeReason,
+} from "@ui-sdk/react/alert-dialog";
+import type { DialogOpenChangeDetails } from "@ui-sdk/react/dialog";
+import {
+  createContext,
+  use,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
-import { cn } from "~/lib/utils";
+import {
+  ControlledOpenContext,
+  DialogAction,
+  DialogOpenSourceContext,
+  renderRetainedPopup,
+  useDialogActionInitialFocus,
+  type DialogActions,
+} from "~/components/ui/dialog";
 import {
   DIALOG_BACKDROP_CLASS,
   DIALOG_MOBILE_SHEET_CLASS,
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import {
-  ControlledOpenContext,
-  DialogAction,
-  renderRetainedPopup,
-  useDialogActionInitialFocus,
-} from "~/components/ui/dialog";
+  CaptureActiveBeforeOpen,
+  composeRefs,
+  createFinalFocusTracker,
+  definedProps,
+  FinalFocusTrackerContext,
+  toUiSdkInitialFocus,
+  useCompatFinalFocus,
+  withCompatChangeDetails,
+  withDataSlot,
+  type CompatChangeDetails,
+  type CompatFinalFocus,
+  type CompatInitialFocus,
+  type UiSdkProps,
+} from "~/components/ui/primitive";
+import { cn } from "~/lib/utils";
 
-function AlertDialog<Payload>(props: AlertDialogPrimitive.Root.Props<Payload>) {
+const AlertDialogPortalContainerSetterContext = createContext<
+  ((container: DocumentFragment | Element | null | undefined) => void) | null
+>(null);
+
+type AlertDialogProps = Omit<UiSdkProps<typeof AlertDialogPrimitive>, "onOpenChange"> & {
+  actionsRef?: RefObject<DialogActions | null> | undefined;
+  onOpenChange?:
+    | ((open: boolean, details: CompatChangeDetails<AlertDialogOpenChangeReason>) => void)
+    | undefined;
+};
+
+function AlertDialog({
+  actionsRef,
+  controller: controllerProp,
+  container: containerProp,
+  onOpenChange,
+  ...props
+}: AlertDialogProps) {
+  const [localController] = useState(() => createAlertDialogController());
+  const [finalFocusTracker] = useState(createFinalFocusTracker);
+  const [popupContainer, setPopupContainer] = useState<
+    DocumentFragment | Element | null | undefined
+  >(undefined);
+  const controller: AlertDialogController = controllerProp ?? localController;
+  const openSourceRef = useRef<string>("keyboard");
+
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      close: () => {
+        controller.close();
+      },
+      unmount: () => {
+        controller.close();
+      },
+    }),
+    [controller],
+  );
+
+  const primitiveProps = definedProps({
+    ...props,
+    container: popupContainer ?? containerProp,
+    controller,
+  });
+
   return (
     <ControlledOpenContext value={props.open}>
-      <AlertDialogPrimitive.Root {...props} />
+      <DialogOpenSourceContext value={() => openSourceRef.current}>
+        <AlertDialogPortalContainerSetterContext value={setPopupContainer}>
+          <FinalFocusTrackerContext value={finalFocusTracker}>
+            <CaptureActiveBeforeOpen
+              open={props.open ?? props.defaultOpen}
+              tracker={finalFocusTracker}
+            />
+            <AlertDialogPrimitive
+              {...primitiveProps}
+              onOpenChange={(open: boolean, details: DialogOpenChangeDetails) => {
+                if (open) {
+                  finalFocusTracker.capture(
+                    document.activeElement instanceof HTMLElement ? document.activeElement : null,
+                  );
+                  const isTouchEvent =
+                    details.event !== undefined &&
+                    "pointerType" in details.event &&
+                    details.event.pointerType === "touch";
+                  openSourceRef.current = isTouchEvent ? "touch" : details.source;
+                }
+                onOpenChange?.(
+                  open,
+                  withCompatChangeDetails(
+                    details,
+                  ) as CompatChangeDetails<AlertDialogOpenChangeReason>,
+                );
+                if (!open && !details.canceled) {
+                  if (props.open !== undefined) {
+                    finalFocusTracker.recordCloseRequest(details);
+                  } else {
+                    finalFocusTracker.runOnClose(details);
+                  }
+                }
+              }}
+            />
+          </FinalFocusTrackerContext>
+        </AlertDialogPortalContainerSetterContext>
+      </DialogOpenSourceContext>
     </ControlledOpenContext>
   );
 }
 
-const AlertDialogPortal = AlertDialogPrimitive.Portal;
+function AlertDialogPortal({
+  children,
+}: {
+  children?: ReactNode;
+  container?: DocumentFragment | Element | null | undefined;
+}) {
+  return <>{children}</>;
+}
 
-function AlertDialogBackdrop({ className, ...props }: AlertDialogPrimitive.Backdrop.Props) {
+function AlertDialogBackdrop({
+  className,
+  render,
+  ...props
+}: UiSdkProps<typeof AlertDialogBackdropPrimitive> & { forceRender?: boolean | undefined }) {
+  const { forceRender: _forceRender, ...rest } = props;
   return (
-    <AlertDialogPrimitive.Backdrop
-      forceRender
+    <AlertDialogBackdropPrimitive
       className={cn(DIALOG_BACKDROP_CLASS, className)}
-      data-slot="alert-dialog-backdrop"
-      {...props}
+      render={withDataSlot("alert-dialog-backdrop", render)}
+      {...definedProps(rest)}
     />
   );
 }
 
-function AlertDialogViewport({ className, ...props }: AlertDialogPrimitive.Viewport.Props) {
+function AlertDialogViewport({ className, ...props }: ComponentProps<"div">) {
   return (
-    <AlertDialogPrimitive.Viewport
+    <div
       className={cn(
         "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4",
         className,
@@ -48,42 +178,69 @@ function AlertDialogViewport({ className, ...props }: AlertDialogPrimitive.Viewp
   );
 }
 
+type AlertDialogPopupProps = Omit<
+  UiSdkProps<typeof AlertDialogContentPrimitive>,
+  "initialFocus" | "finalFocus"
+> & {
+  bottomStickOnMobile?: boolean | undefined;
+  portalContainer?: DocumentFragment | Element | null | undefined;
+  initialFocus?: CompatInitialFocus;
+  finalFocus?: CompatFinalFocus;
+};
+
 function AlertDialogPopup({
   className,
   bottomStickOnMobile = true,
   portalContainer,
+  initialFocus: initialFocusProp,
+  finalFocus: finalFocusProp,
+  ref,
+  render,
   ...props
-}: AlertDialogPrimitive.Popup.Props & {
-  bottomStickOnMobile?: boolean;
-  portalContainer?: AlertDialogPrimitive.Portal.Props["container"];
-}) {
-  const { popupRef, initialFocus } = useDialogActionInitialFocus();
-  const popup = useRender({
-    ref: popupRef,
-    render: (
-      <AlertDialogPrimitive.Popup
+}: AlertDialogPopupProps) {
+  const finalFocusTracker = use(FinalFocusTrackerContext);
+  const setPortalContainer = use(AlertDialogPortalContainerSetterContext);
+  const { popupRef, initialFocus: defaultInitialFocus } = useDialogActionInitialFocus();
+  const resolvedInitialFocus =
+    initialFocusProp !== undefined ? toUiSdkInitialFocus(initialFocusProp) : defaultInitialFocus;
+  const resolvedFinalFocus = useCompatFinalFocus(finalFocusProp, finalFocusTracker);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs legacy popup portalContainer to AlertDialog root so backdrop and content share the same portal container
+  useLayoutEffect(() => {
+    setPortalContainer?.(portalContainer);
+    return () => {
+      setPortalContainer?.(undefined);
+    };
+  }, [portalContainer, setPortalContainer]);
+
+  const primitiveProps = definedProps({
+    ...props,
+    container: portalContainer,
+    finalFocus: resolvedFinalFocus,
+    initialFocus: resolvedInitialFocus,
+  });
+
+  return (
+    <>
+      <AlertDialogBackdrop />
+      <AlertDialogContentPrimitive
+        ref={composeRefs(
+          popupRef,
+          (node) => {
+            finalFocusTracker?.setPopup(node);
+          },
+          ref,
+        )}
         className={cn(
           DIALOG_POPUP_CLASS,
-          "row-start-2 max-h-full max-w-lg text-popover-foreground",
+          "max-h-[calc(100dvh-2rem)] max-w-lg text-popover-foreground",
           bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
           className,
         )}
-        data-slot="alert-dialog-popup"
-        initialFocus={initialFocus}
-        render={renderRetainedPopup}
-        {...props}
+        render={renderRetainedPopup("alert-dialog-popup", render)}
+        {...primitiveProps}
       />
-    ),
-  });
-  return (
-    <AlertDialogPortal container={portalContainer}>
-      <AlertDialogBackdrop />
-      <AlertDialogViewport
-        className={cn(bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12")}
-      >
-        {popup}
-      </AlertDialogViewport>
-    </AlertDialogPortal>
+    </>
   );
 }
 
@@ -121,31 +278,34 @@ function AlertDialogFooter({
   );
 }
 
-function AlertDialogTitle({ className, ...props }: AlertDialogPrimitive.Title.Props) {
+function AlertDialogTitle({ className, ...props }: UiSdkProps<typeof AlertDialogTitlePrimitive>) {
   return (
-    <AlertDialogPrimitive.Title
+    <AlertDialogTitlePrimitive
       className={cn("wrap-anywhere shrink-0 font-semibold text-xl leading-snug", className)}
       data-slot="alert-dialog-title"
-      {...props}
+      {...definedProps(props)}
     />
   );
 }
 
-function AlertDialogDescription({ className, ...props }: AlertDialogPrimitive.Description.Props) {
+function AlertDialogDescription({
+  className,
+  ...props
+}: UiSdkProps<typeof AlertDialogDescriptionPrimitive>) {
   return (
-    <AlertDialogPrimitive.Description
+    <AlertDialogDescriptionPrimitive
       className={cn(
         "wrap-anywhere max-h-[min(24rem,60dvh)] min-h-0 overflow-y-auto overscroll-contain text-muted-foreground text-sm select-text",
         className,
       )}
       data-slot="alert-dialog-description"
-      {...props}
+      {...definedProps(props)}
     />
   );
 }
 
-function AlertDialogClose(props: AlertDialogPrimitive.Close.Props) {
-  return <AlertDialogPrimitive.Close data-slot="alert-dialog-close" {...props} />;
+function AlertDialogClose(props: UiSdkProps<typeof AlertDialogClosePrimitive>) {
+  return <AlertDialogClosePrimitive data-slot="alert-dialog-close" {...definedProps(props)} />;
 }
 
 export {

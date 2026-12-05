@@ -24,7 +24,7 @@ it("hides an open popover while its trigger is scrolled out of its container, ke
   const search = page.getByRole("textbox", { name: "Search" });
   await userEvent.click(search);
 
-  const positioner = popup.element().closest('[data-slot="popover-positioner"]')!;
+  const positioner = popup.element().closest('[data-slot="popover-popup"]')!;
   const opacity = () => getComputedStyle(positioner).opacity;
 
   const pane = screen.getByTestId("pane").element();

@@ -701,11 +701,8 @@ function PlatformIcon(props: {
   const connected = props.row.environments.filter((environment) => environment.added);
   const notAdded = props.row.environments.filter((environment) => !environment.added);
   return (
-    <Popover>
+    <Popover openOnHover delay={150} closeDelay={100}>
       <PopoverTrigger
-        openOnHover
-        delay={150}
-        closeDelay={100}
         render={
           <button
             type="button"
