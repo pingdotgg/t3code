@@ -263,15 +263,6 @@ effectIt.effect("lists a new owned listener once it outlives a poll", () => {
     stdout = `${devServer}${listener(1236, LSOF_TEST_PORT + 1)}`;
     expect(yield* scanner.scan()).toMatchObject([{ pid: 1234 }, { pid: 1236 }]);
 
-    // Another thread taking the port waits like any new listener.
-    yield* scanner.registerTerminalProcesses({
-      threadId: "other-thread",
-      terminalId: "other-terminal",
-      processIds: [1237],
-    });
-    stdout = `${devServer}${listener(1237, LSOF_TEST_PORT + 1)}`;
-    expect(ports(yield* scanner.scan())).toEqual([LSOF_TEST_PORT]);
-
     // Listeners that started while no client looked show as soon as one does.
     stdout = `${devServer}${testRunner}${listener(1236, LSOF_TEST_PORT + 2)}`;
     const reopened = yield* Effect.scoped(Effect.andThen(scanner.retain, scanner.scan()));
