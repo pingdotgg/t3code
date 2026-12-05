@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqlite from "node:sqlite";
 import { expect, it } from "@effect/vitest";
 import {
   type AgentSessionSource,
@@ -1042,12 +1043,17 @@ it.effect("repeated imports reach linked-worktree sessions behind the scan budge
     });
 
     expect(yield* importer.run).toEqual({ importedCount: 100, skippedCount: 1 });
+    const desktopTitle = "Codex で付けた作業名";
+    {
+      using db = new NodeSqlite.DatabaseSync(path.join(codexHome, "state_5.sqlite"));
+      db.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT)");
+      db.prepare("INSERT INTO threads VALUES (?, ?)").run("session-0", desktopTitle);
+    }
     expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
-    const oldest = yield* ProjectionStore.ProjectionStoreV2.pipe(
-      Effect.flatMap((projections) =>
-        projections.getThread(ThreadId.make("import:codex:session-100")),
-      ),
-    );
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const renamed = yield* projections.getThread(ThreadId.make("import:codex:session-0"));
+    expect(renamed.title).toBe(desktopTitle);
+    const oldest = yield* projections.getThread(ThreadId.make("import:codex:session-100"));
     expect(oldest.worktreePath).toBe(worktree);
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(persistence, NodeServices.layer))),
 );

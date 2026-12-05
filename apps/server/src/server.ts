@@ -197,6 +197,7 @@ import * as GithiveKanbanService from "./kanban/GithiveKanbanService.ts";
 import * as PmStore from "./pm/PmStore.ts";
 import * as PmRuntimeWiring from "./pm/PmRuntimeWiring.ts";
 import * as ThreadHandoffService from "./orchestration-v2/ThreadHandoffService.ts";
+import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as ArtifactStore from "./artifact/ArtifactStore.ts";
 import * as ArtifactRuntimeWiring from "./artifact/ArtifactRuntimeWiring.ts";
 import * as RepoMonitorStore from "./repoMonitor/RepoMonitorStore.ts";
@@ -938,6 +939,7 @@ const layerUnifiedImport = UnifiedImportService.layer.pipe(
   Layer.provide(ExtendedAgentSessionScanner.layer()),
   Layer.provide(
     UnifiedImportThreadPersister.layer.pipe(
+      Layer.provide(ThreadCommandExecutor.layer),
       Layer.provide(ProjectionStoreV2.layer),
       Layer.provide(EventStore.layer),
       Layer.provide(EventSink.layer),
