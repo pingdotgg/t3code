@@ -1,6 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import { msg, plural, part } from "gt-react";
 import {
+  isThinReply,
   selectRetainedTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
@@ -4060,8 +4061,9 @@ function firstTextLine(text: string) {
 }
 
 /**
- * Fold persisted notification deliveries and settled scheduled runs; typed prompts and
- * actionable runs stay visible.
+ * Fold two or more consecutive settled wake-ups (notification deliveries and scheduled runs)
+ * whose replies are short sign-offs. Typed prompts, actionable runs, the running run and
+ * replies with something to read stay visible, as on main.
  */
 export function applyBackgroundActivityGroups(
   rows: MessagesTimelineRow[],
@@ -4080,7 +4082,6 @@ export function applyBackgroundActivityGroups(
     RunId,
     Map<string, OrchestrationV2Notification | ScheduledTaskId>
   >();
-  const scheduledRunIds = new Set<RunId>();
   for (const entry of input.timelineEntries) {
     const item = entryTurnItem(entry);
     const scheduledTaskId =
@@ -4092,10 +4093,8 @@ export function applyBackgroundActivityGroups(
     if (runId == null) continue;
     const ids =
       notifications.get(runId) ?? new Map<string, OrchestrationV2Notification | ScheduledTaskId>();
-    if (scheduledTaskId !== undefined) {
-      ids.set(entry.id, scheduledTaskId);
-      scheduledRunIds.add(runId);
-    } else if (item?.type === "notification") ids.set(item.id, item);
+    if (scheduledTaskId !== undefined) ids.set(entry.id, scheduledTaskId);
+    else if (item?.type === "notification") ids.set(item.id, item);
     notifications.set(runId, ids);
   }
   // Most threads have no deliveries to fold; only they need the per-entry runs and exclusions.
@@ -4103,32 +4102,33 @@ export function applyBackgroundActivityGroups(
   const excluded = new Set<RunId>();
   const entryRuns = new Map<string, RunId>();
   const activeRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
-  let activeRunHasEntries = false;
+  // A running wake-up stays in view, live work row included, until it settles.
+  if (activeRunId !== null) excluded.add(activeRunId);
   for (const entry of input.timelineEntries) {
     const item = entryTurnItem(entry);
     const runId = entryRunId(entry, item);
     if (runId == null) continue;
     entryRuns.set(entry.id, runId);
-    if (runId === activeRunId) activeRunHasEntries = true;
     // Failed tool calls the agent carried on from fold; the turn's own failure or stop does not.
     if (
       (entry.kind === "message" &&
         entry.message.role === "user" &&
         entry.message.scheduledTaskId === undefined) ||
+      // A reply with something to read is shown in full, as main shows every wake's reply.
+      (entry.kind === "message" &&
+        entry.message.role === "assistant" &&
+        notifications.has(runId) &&
+        !isThinReply(entry.message.text.trim())) ||
       entry.kind === "proposed-plan" ||
       (item?.type === "error" && item.status === "failed" && item.parentItemId === null) ||
       item?.type === "run_interrupt_result" ||
       // Info notices and MCP sign-in prompts repeat on every run; warnings and errors need a look.
       (item?.type === "system_notice" && item.level !== "info" && item.mcpSignIn === undefined) ||
-      // A failed check is the wake's subject, not a failure of the agent's response.
-      (item?.type === "notification" && item.outcome === "failed" && runId === activeRunId) ||
       ((item?.type === "approval_request" || item?.type === "user_input_request") &&
         (item.status === "pending" || item.status === "running" || item.status === "waiting"))
     ) {
       excluded.add(runId);
     }
-    // A scheduled run folds once it settles.
-    if (scheduledRunIds.has(runId) && runId === activeRunId) excluded.add(runId);
   }
   const latestRunId = input.latestRun?.runId ?? activeRunId;
   if (
@@ -4139,7 +4139,6 @@ export function applyBackgroundActivityGroups(
   }
   for (const runId of excluded) notifications.delete(runId);
   if (notifications.size === 0) return rows;
-  const pendingRunId = activeRunId !== null && !activeRunHasEntries ? activeRunId : null;
   const previousGroupIds = new Map<RunId, string>();
   const previousGroups = new Map<string, MessagesTimelineRow>();
   for (const row of previousRows) {
@@ -4147,14 +4146,6 @@ export function applyBackgroundActivityGroups(
     previousGroups.set(row.id, row);
     for (const runId of row.runIds) previousGroupIds.set(runId, row.id);
   }
-  // Only a group with nothing settled after it keeps its answer under the closed fold.
-  let settledEnd = rows.length;
-  while (settledEnd > 0) {
-    const kind = rows[settledEnd - 1]!.kind;
-    if (kind !== "working" && kind !== "thinking" && kind !== "work-live") break;
-    settledEnd -= 1;
-  }
-
   const rowRunId = (row: MessagesTimelineRow): RunId | null => {
     switch (row.kind) {
       case "message":
@@ -4180,6 +4171,22 @@ export function applyBackgroundActivityGroups(
         return entryRuns.get(row.id) ?? null;
     }
   };
+  // Only a group with no settled reply after it keeps its answer under the closed fold:
+  // a sent message and the run it starts fold nothing until that run settles.
+  let settledEnd = rows.length;
+  while (settledEnd > 0) {
+    const row = rows[settledEnd - 1]!;
+    if (
+      row.kind !== "working" &&
+      row.kind !== "thinking" &&
+      row.kind !== "work-live" &&
+      !(row.kind === "message" && row.message.role === "user") &&
+      (activeRunId === null || rowRunId(row) !== activeRunId)
+    ) {
+      break;
+    }
+    settledEnd -= 1;
+  }
   const result: MessagesTimelineRow[] = [];
   for (let index = 0; index < rows.length;) {
     const first = rows[index]!;
@@ -4198,9 +4205,7 @@ export function applyBackgroundActivityGroups(
     while (index < rows.length) {
       const nextRow = rows[index]!;
       const nextRunId = rowRunId(nextRow);
-      if (nextRunId === null || (!notifications.has(nextRunId) && nextRunId !== pendingRunId)) {
-        break;
-      }
+      if (nextRunId === null || !notifications.has(nextRunId)) break;
       runIds.add(nextRunId);
       const update = notifications.get(nextRunId)?.get(nextRow.id);
       if (update) {
@@ -4209,6 +4214,11 @@ export function applyBackgroundActivityGroups(
         else updates.push(update);
       }
       index += 1;
+    }
+    // One wake-up is drawn as the reply it is; a group is for two or more.
+    if (runIds.size < 2) {
+      for (let row = start; row < index; row += 1) result.push(rows[row]!);
+      continue;
     }
     // Keep a mounted anchor across history prepends; restored open groups keep their key too.
     const expandedId = [...updateIds]

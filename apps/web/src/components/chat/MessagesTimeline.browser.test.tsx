@@ -5237,36 +5237,49 @@ describe("MessagesTimeline work rows", () => {
   it("expands every background group for a cited run and allows collapsing them again", async () => {
     using _turnWorkFold = withTurnWorkFold();
     const fixture = makeStreamingTimelineFixture("Cited response after the second update.");
+    const template = fixture.visibleTurnItems[0]!;
+    const row = (item: OrchestrationV2ProjectedTurnItem["item"]) => ({
+      ...template,
+      sourceItemId: item.id,
+      item,
+    });
+    // Two folds of two wake-ups each; the cited run woke in both, split by a typed message.
+    const wake = (id: string, runId: RunId, second: number) =>
+      row({
+        ...template.item,
+        ...fixture.base(id, runId, second),
+        type: "notification",
+        source: { kind: "background_task" },
+        outcome: "updated",
+        summary: "Background task updated",
+      });
+    const reply = (id: string, runId: RunId, second: number, text: string) =>
+      row({
+        ...fixture.base(id, runId, second),
+        type: "assistant_message",
+        messageId: MessageId.make(id),
+        text,
+        streaming: false,
+      });
+    const earlier = RunId.make("earlier-wake-run");
+    const between = RunId.make("between-wake-run");
     const entries = deriveTimelineEntriesFromVisibleTurnItems({
-      visibleTurnItems: fixture.visibleTurnItems
-        .filter(
-          (row) =>
-            row.item.type === "user_message" ||
-            (row.item.type === "assistant_message" && row.item.runId === fixture.runId),
-        )
-        .map((row): OrchestrationV2ProjectedTurnItem => ({
-          ...row,
-          item:
-            row.item.type === "user_message"
-              ? {
-                  ...row.item,
-                  runId: fixture.runId,
-                  type: "notification",
-                  source: { kind: "background_task" },
-                  outcome: "updated",
-                  summary: "Background task updated",
-                }
-              : row.item.type === "assistant_message"
-                ? { ...row.item, status: "completed", streaming: false }
-                : row.item,
-        })),
+      visibleTurnItems: [
+        wake("earlier-wake", earlier, 0),
+        reply("earlier-reply", earlier, 1, "Checked."),
+        wake("cited-wake-1", fixture.runId, 2),
+        wake("between-wake", between, 4),
+        reply("between-reply", between, 5, "No change."),
+        wake("cited-wake-2", fixture.runId, 6),
+        reply("live-assistant", fixture.runId, 7, "Cited response after the second update."),
+      ].map((item, position) => ({ ...item, position })),
       optimisticMessages: [],
     });
     const feedback = message("Feedback sent between updates.") as Extract<
       Entry,
       { kind: "message" }
     >;
-    const timelineEntries = [entries[0]!, feedback, ...entries.slice(1)];
+    const timelineEntries = [...entries.slice(0, 3), feedback, ...entries.slice(3)];
     const props = { ...baseProps(), timelineEntries };
     const citationRequest = {
       key: "second-background-group",
@@ -5283,7 +5296,7 @@ describe("MessagesTimeline work rows", () => {
       },
     };
     await using screen = await renderElement(<MessagesTimeline {...props} />);
-    const groups = () => screen.buttons("1 wake-up: Background task updated");
+    const groups = () => screen.buttons(/^2 wake-ups:/);
     await vi.waitFor(() =>
       expect(groups().map((node) => node.getAttribute("aria-expanded"))).toEqual([
         "false",
@@ -5339,6 +5352,40 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(groups()[0]!.getBoundingClientRect().top).toBe(headerTop));
   });
 
+  it("shows a running wake-up's work row instead of folding it", async () => {
+    using _turnWorkFold = withTurnWorkFold();
+    const fixture = makeStreamingTimelineFixture("Checking the nightly build");
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: fixture.visibleTurnItems.map((row): OrchestrationV2ProjectedTurnItem =>
+        row.item.type === "user_message" && row.item.runId === fixture.runId
+          ? {
+              ...row,
+              item: {
+                ...row.item,
+                type: "notification",
+                source: { kind: "background_task" },
+                outcome: "updated",
+                summary: "Background activity updated",
+              },
+            }
+          : row,
+      ),
+      optimisticMessages: [],
+    });
+    await using screen = await renderTimeline(timelineEntries, {
+      isWorking: true,
+      activeTurnStartedAt: fixture.time(5),
+      latestRun: {
+        runId: fixture.runId,
+        status: "running",
+        startedAt: fixture.time(5),
+        completedAt: null,
+      },
+    });
+    await vi.waitFor(() => expect(screen.text()).toContain("Working for"));
+    expect(screen.buttons(/wake-up/)).toHaveLength(0);
+  });
+
   it("reveals the wake-up header when its rail collapses below the viewport", async () => {
     using _turnWorkFold = withTurnWorkFold();
     const fixture = makeStreamingTimelineFixture("Latest result stays outside the fold.");
@@ -5360,9 +5407,7 @@ describe("MessagesTimeline work rows", () => {
                   status: "completed",
                   streaming: false,
                   text:
-                    row.item.runId === fixture.historyRunId
-                      ? "Review details.\n\n".repeat(45)
-                      : row.item.text,
+                    row.item.runId === fixture.historyRunId ? "Ok.\n\n".repeat(50) : row.item.text,
                 }
               : row.item.type === "command_execution"
                 ? { ...row.item, status: "completed", exitCode: 0, output: "Passed" }
