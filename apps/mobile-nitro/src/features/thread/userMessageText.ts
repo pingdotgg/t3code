@@ -9,7 +9,8 @@ const MARKDOWN_HINT =
 const MARKDOWN_SYNTAX = /[\\`*_~[\]<>#|&$.)+-]/g;
 // Also a fence inside a blockquote or a list item.
 const FENCE = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[ \t>]*(`{3,}|~{3,})/;
-const INDENTED_CODE = /^(?: {4}|\t)/;
+// Also inside a blockquote, where the indent follows the `>` markers.
+const INDENTED_CODE = /^(?:[ \t]{0,3}>[ \t]?)*(?: {4}|\t)/;
 const MAX_CACHED = 256;
 
 const cache = new Map<string, string>();

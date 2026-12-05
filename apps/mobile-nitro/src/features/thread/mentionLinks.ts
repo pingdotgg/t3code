@@ -90,7 +90,8 @@ const modelMentionsAtom = Atom.family((key: string) => {
         return (
           model.source === next.source &&
           model.label === next.label &&
-          model.providerLabel === next.providerLabel
+          model.providerLabel === next.providerLabel &&
+          model.driver === next.driver
         );
       })
       ? previous
