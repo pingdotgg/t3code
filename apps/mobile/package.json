@@ -30,6 +30,7 @@
     "ios:preview": "APP_VARIANT=preview EXPO_NO_GIT_STATUS=1 expo prebuild --clean --platform ios && expo run:ios",
     "ios:prod": "APP_VARIANT=production EXPO_NO_GIT_STATUS=1 expo prebuild --clean --platform ios && expo run:ios",
     "ios:release": "APP_VARIANT=production EXPO_NO_GIT_STATUS=1 expo prebuild --clean --platform ios && expo run:ios --configuration Release --no-bundler",
+    "testflight:release": "node ../../scripts/halo-testflight-release.ts",
     "testflight:upload": "node ../../scripts/halo-testflight.ts",
     "push:watch": "node push/watcher.mjs",
     "eas:ios:dev": "eas build --profile development -p ios",

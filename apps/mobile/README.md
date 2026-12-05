@@ -130,24 +130,42 @@ The native lint task runs SwiftLint for Swift plus ktlint and detekt for Kotlin.
 
 ## Halo Internal TestFlight
 
-From `apps/mobile`, set `APP_VARIANT=production`, `T3CODE_MOBILE_VERSION`, and
-`HALO_IOS_BUILD_NUMBER` before running Expo prebuild for iOS. Expo uses that build
-number for Halo, its widgets, and its sharing extension. Use the same version and
-build number if you pass Xcode build-setting overrides.
-
-After archiving with the Columbus Labs signing profiles, use the CLI to upload
-to internal TestFlight. Set `HALO_ASC_KEY_PATH`, `HALO_ASC_KEY_ID`, and
-`HALO_ASC_ISSUER_ID` from the authorized App Store Connect key.
+Run the Halo release CLI from `apps/mobile` on the Mac that has the Columbus Labs
+distribution certificate and the Halo app, widget, and sharing provisioning profiles.
+Set `HALO_ASC_KEY_PATH`, `HALO_ASC_KEY_ID`, and `HALO_ASC_ISSUER_ID` for App Store
+Connect. The CLI checks the Halo app and internal group before selecting a build number.
 
 ```bash
-vp run testflight:upload --archive "$archive" --app-version "$T3CODE_MOBILE_VERSION" \
-  --build "$HALO_IOS_BUILD_NUMBER" --export-options "$export_options" --export-path "$export_path"
+vp run testflight:release --app-version 3.0.0 --compare-only
 ```
 
-The command checks the signed app and extensions, and requires internal-only
-export options that preserve the archive's build number. Add `--verify-only` to
-run those checks without uploading. After upload, verify processing and
-availability in Halo Internal, and publish the build's What to Test notes.
+The command records the committed source, reserved local build number, and exact
+previous TestFlight build in the release directory it prints. The release CLI
+generates en-US testing steps when it recognizes the changed code. When a
+change needs specific steps, write them from that run’s
+`previous-testflight.diff` and pass them with `--notes-file`. If the prior
+source is unavailable, use testing steps from the verified candidate.
+
+```bash
+vp run testflight:release --app-version 3.0.0 --resume "$build" --upload
+```
+
+Use `--check` for native preflight without compiling, or omit `--upload` to
+produce and verify the signed archive locally. A local `--build "$build"`
+can be used without Apple credentials. Use `--source "$commit"` to select a
+specific commit instead of HEAD. Release receipts and archives are under
+`apps/mobile/build`. The native cache is in
+`~/Library/Caches/com.columbuslabs.halo-testflight`. Set
+`HALO_TESTFLIGHT_CACHE_DIR` to use another physical cache directory.
+
+After an interruption, rerun with the same `--app-version`, `--resume`, and
+`--upload`. The CLI reuses the signed archive and checks Apple for the existing
+upload by the ID in Xcode’s delivery log before finishing the notes and
+availability checks. The outcome is
+recorded in `testflight-receipt.json`. If an upload remains unconfirmed, check
+Apple's Build Uploads before using `--retry-upload` with the same release.
+The standalone `testflight:upload` command can still verify an existing archive
+with `--verify-only`.
 
 ## EAS Builds
 

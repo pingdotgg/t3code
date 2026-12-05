@@ -5,37 +5,103 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+
+import { verifyHaloExportOptions, verifyHaloSignedBundles } from "./halo-testflight-archive.ts";
 
 class TestFlightPreflightError extends Schema.TaggedError<
   TestFlightPreflightError,
   { readonly brand: unique symbol }
 >()("TestFlightPreflightError", { message: Schema.String }) {}
 
-const bundles = {
-  "Halo.app": "com.columbuslabs.halo",
-  "Halo.app/PlugIns/ExpoWidgetsTarget.appex": "com.columbuslabs.halo.widgets",
-  "Halo.app/PlugIns/expo-sharing-extension.appex": "com.columbuslabs.halo.sharing",
-} as const;
+interface ArchiveOptions {
+  readonly archive: string;
+  readonly version: string;
+  readonly build: string;
+  readonly exportOptions: string;
+}
 
-const requirePlistValue = Effect.fn("requirePlistValue")(function* (
-  plist: string,
-  key: string,
-  expected: string,
+export const verifyHaloArchive = Effect.fn("haloTestFlight.verifyArchive")(function* (
+  options: ArchiveOptions,
+) {
+  yield* verifyHaloExportOptions(options.exportOptions);
+  const signed = yield* verifyHaloSignedBundles(options.archive, options);
+  yield* Console.log(`Verified signed Halo archive ${options.version} (${options.build}).`);
+  return signed;
+});
+
+export const readHaloUploadId = Effect.fn("haloTestFlight.readUploadId")(function* (log: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const output = yield* fs.readFileString(log).pipe(Effect.orElseSucceed(() => ""));
+  const bundle = /Created bundle at path "([^"\r\n]+\.xcdistributionlogs)"/.exec(output)?.[1];
+  if (!bundle) return;
+  const delivery = yield* fs
+    .readFileString(path.join(bundle, "ContentDelivery.log"))
+    .pipe(Effect.orElseSucceed(() => ""));
+  const ids = new Set(
+    Array.from(delivery.matchAll(/Received buildUploads ID: ([a-f0-9-]{36})\b/gi), (match) =>
+      match[1]!.toLowerCase(),
+    ),
+  );
+  if (ids.size === 1) return ids.values().next().value;
+});
+
+export const uploadHaloArchive = Effect.fn("haloTestFlight.uploadArchive")(function* (
+  options: ArchiveOptions & { readonly exportPath: string; readonly log?: string },
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const actual = yield* spawner.string(
-    ChildProcess.make("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plist]),
+  const keyPath = yield* Config.String("HALO_ASC_KEY_PATH");
+  const keyId = yield* Config.String("HALO_ASC_KEY_ID");
+  const issuerId = yield* Config.String("HALO_ASC_ISSUER_ID");
+  const child = yield* spawner.spawn(
+    ChildProcess.make(
+      "/usr/bin/xcodebuild",
+      [
+        "-exportArchive",
+        "-archivePath",
+        options.archive,
+        "-exportPath",
+        options.exportPath,
+        "-exportOptionsPlist",
+        options.exportOptions,
+        "-authenticationKeyPath",
+        keyPath,
+        "-authenticationKeyID",
+        keyId,
+        "-authenticationKeyIssuerID",
+        issuerId,
+      ],
+      {
+        env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+        stdout: options.log ? "pipe" : "inherit",
+        stderr: options.log ? "pipe" : "inherit",
+      },
+    ),
   );
-  if (actual.trim() !== expected) {
+  if (options.log) {
+    const fs = yield* FileSystem.FileSystem;
+    yield* Stream.run(child.all, fs.sink(options.log));
+    const output = yield* fs.readFileString(options.log);
+    const warnings = output.split("\n").filter((line) => line.includes("Upload Symbols Failed"));
+    if (warnings.length > 0) {
+      yield* Console.warn(
+        `Apple reported ${warnings.length} debug symbol warnings. See ${options.log}.`,
+      );
+    }
+  }
+  const status = yield* child.exitCode;
+  if (status !== 0) {
     return yield* new TestFlightPreflightError({
-      message: `${plist} has ${key}=${actual.trim()}, expected ${expected}.`,
+      message: `Xcode TestFlight upload exited with status ${status}.${options.log ? ` See ${options.log}.` : ""}`,
     });
   }
-});
+}, Effect.scoped);
 
 const command = Command.make(
   "halo-testflight",
@@ -52,78 +118,8 @@ const command = Command.make(
     verifyOnly: Flag.Boolean("verify-only").pipe(Flag.withDefault(false)),
   },
   Effect.fn("haloTestFlight")(function* (options) {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const path = yield* Path.Path;
-    const archiveInfo = path.join(options.archive, "Info.plist");
-    const appDir = path.join(options.archive, "Products", "Applications");
-    yield* requirePlistValue(archiveInfo, "ApplicationProperties.CFBundleVersion", options.build);
-    yield* requirePlistValue(
-      archiveInfo,
-      "ApplicationProperties.CFBundleShortVersionString",
-      options.version,
-    );
-    for (const [relativePath, bundleId] of Object.entries(bundles)) {
-      const plist = path.join(appDir, relativePath, "Info.plist");
-      yield* requirePlistValue(plist, "CFBundleIdentifier", bundleId);
-      yield* requirePlistValue(plist, "CFBundleShortVersionString", options.version);
-      yield* requirePlistValue(plist, "CFBundleVersion", options.build);
-    }
-    yield* requirePlistValue(options.exportOptions, "method", "app-store-connect");
-    yield* requirePlistValue(options.exportOptions, "destination", "upload");
-    yield* requirePlistValue(options.exportOptions, "teamID", "78PXX669LQ");
-    yield* requirePlistValue(options.exportOptions, "testFlightInternalTestingOnly", "true");
-    yield* requirePlistValue(options.exportOptions, "manageAppVersionAndBuildNumber", "false");
-    const signatureStatus = yield* spawner.exitCode(
-      ChildProcess.make(
-        "/usr/bin/codesign",
-        ["--verify", "--deep", "--strict", path.join(appDir, "Halo.app")],
-        { stderr: "inherit" },
-      ),
-    );
-    if (signatureStatus !== 0) {
-      return yield* new TestFlightPreflightError({
-        message: "The Halo archive's signature failed verification.",
-      });
-    }
-    yield* Console.log(`Verified signed Halo archive ${options.version} (${options.build}).`);
-    if (options.verifyOnly) {
-      return;
-    }
-
-    const keyPath = yield* Config.String("HALO_ASC_KEY_PATH");
-    const keyId = yield* Config.String("HALO_ASC_KEY_ID");
-    const issuerId = yield* Config.String("HALO_ASC_ISSUER_ID");
-    const child = yield* spawner.spawn(
-      ChildProcess.make(
-        "/usr/bin/xcodebuild",
-        [
-          "-exportArchive",
-          "-archivePath",
-          options.archive,
-          "-exportPath",
-          options.exportPath,
-          "-exportOptionsPlist",
-          options.exportOptions,
-          "-authenticationKeyPath",
-          keyPath,
-          "-authenticationKeyID",
-          keyId,
-          "-authenticationKeyIssuerID",
-          issuerId,
-        ],
-        {
-          env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
-          stdout: "inherit",
-          stderr: "inherit",
-        },
-      ),
-    );
-    const status = yield* child.exitCode;
-    if (status !== 0) {
-      return yield* new TestFlightPreflightError({
-        message: `Xcode TestFlight upload exited with status ${status}.`,
-      });
-    }
+    yield* verifyHaloArchive(options);
+    if (!options.verifyOnly) yield* uploadHaloArchive(options);
   }, Effect.scoped),
 );
 
