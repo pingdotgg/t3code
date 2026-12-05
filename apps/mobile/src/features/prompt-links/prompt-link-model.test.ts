@@ -1,8 +1,10 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { parseNewThreadLink } from "@t3tools/shared/promptLinks";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   promptLinkSearchFromParams,
+  promptLinkScratchEnvironmentIds,
   stepPendingPromptLink,
   withoutPromptLinkParams,
 } from "./prompt-link-model";
@@ -63,5 +65,30 @@ describe("withoutPromptLinkParams", () => {
     expect(withoutPromptLinkParams({ prompt: "hi", repo: "a/b", incomingShareId: "1" })).toEqual({
       incomingShareId: "1",
     });
+  });
+});
+
+describe("promptLinkScratchEnvironmentIds", () => {
+  const first = EnvironmentId.make("first");
+  const second = EnvironmentId.make("second");
+  const offline = EnvironmentId.make("offline");
+  const environments = [
+    { environmentId: first, connectionState: "connected" as const },
+    { environmentId: second, connectionState: "connected" as const },
+    { environmentId: offline, connectionState: "reconnecting" as const },
+  ];
+  it("prefers connected machines that report a root", () => {
+    expect(
+      promptLinkScratchEnvironmentIds(
+        environments,
+        new Map([
+          [second, { scratchWorkspaceRoot: "/scratch" }],
+          [offline, { scratchWorkspaceRoot: "/scratch" }],
+        ]),
+      ),
+    ).toEqual([second]);
+  });
+  it("offers every connected machine when none reports a root", () => {
+    expect(promptLinkScratchEnvironmentIds(environments, new Map())).toEqual([first, second]);
   });
 });

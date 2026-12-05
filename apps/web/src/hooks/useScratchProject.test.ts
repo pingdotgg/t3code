@@ -46,4 +46,22 @@ describe("scratchEnvironmentId", () => {
     expect(actions(null, null, null).scratchEnvironmentId(remote)).toBe(other);
     expect(actions(local, null).scratchEnvironmentId(null)).toBeNull();
   });
+
+  it("offers a connected machine that has not reported a root when none has", () => {
+    const scratch = (primary: EnvironmentId | null, phase = "reconnecting") =>
+      createScratchProjectActions({
+        environments: () => [
+          scratchEnvironment(local, null),
+          scratchEnvironment(other, null),
+          { environmentId: remote, connection: { phase }, serverConfig: null } as never,
+        ],
+        primaryEnvironmentId: () => primary,
+        registry: AtomRegistry.make(),
+        handleNewThread: async () => null,
+      });
+    expect(scratch(local).scratchEnvironmentId(other)).toBe(local);
+    expect(scratch(null).scratchEnvironmentId(other)).toBe(other);
+    expect(scratch(remote).scratchEnvironmentId(remote)).toBeNull();
+    expect(scratch(null).scratchEnvironmentId(null)).toBeNull();
+  });
 });

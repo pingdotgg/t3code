@@ -1,4 +1,7 @@
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import {
+  availableScratchWorkspaceRoot,
+  canCreateProjectInEnvironment,
+} from "@t3tools/client-runtime/operations/projects";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -15,6 +18,20 @@ import {
 import { useProjects } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { useClientSettings } from "./useSettings";
+
+/** A No project draft can move to any connected machine; the server says why if it can't host one. */
+export function offersScratchDraftEnvironment(
+  environment: {
+    readonly environmentId: EnvironmentId;
+    readonly connection: { readonly phase: Parameters<typeof canCreateProjectInEnvironment>[0] };
+  },
+  activeEnvironmentId: EnvironmentId,
+): boolean {
+  return (
+    canCreateProjectInEnvironment(environment.connection.phase) ||
+    environment.environmentId === activeEnvironmentId
+  );
+}
 
 export function useLogicalProjectEnvironments(
   activeProject: EnvironmentProject | null,
@@ -46,8 +63,7 @@ export function useLogicalProjectEnvironments(
         environment.connection.phase,
         environment.serverConfig,
       );
-      if (scratchRoot === null && environment.environmentId !== activeProject.environmentId)
-        continue;
+      if (!offersScratchDraftEnvironment(environment, activeProject.environmentId)) continue;
       const scratchProject =
         environment.environmentId === activeProject.environmentId
           ? activeProject

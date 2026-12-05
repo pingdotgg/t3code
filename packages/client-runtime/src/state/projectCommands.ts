@@ -204,9 +204,9 @@ export function createProjectEnvironmentAtoms<R, E>(
           Effect.flatMap(({ projectId }) =>
             AtomRegistry.toStream(registry, options.projectAtom({ environmentId, projectId })).pipe(
               Stream.filter(Predicate.isNotNull),
-              Stream.runHead,
-              Effect.timeoutOption("10 seconds"),
-              Effect.map(Option.flatten),
+              Stream.takeUntil((project) => project.isScratch === true),
+              Stream.interruptWhen(Effect.sleep("10 seconds")),
+              Stream.runLast,
               Effect.flatMap(
                 Option.match({
                   onSome: Effect.succeed,

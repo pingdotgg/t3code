@@ -22,6 +22,7 @@ import type { ComposerDraft } from "../../state/use-composer-drafts";
 const mocks = vi.hoisted(() => ({
   restoreModelOptions: vi.fn((value: unknown) => value),
   projects: vi.fn(),
+  connectedEnvironments: vi.fn(() => []),
   status: vi.fn(),
   refs: vi.fn(),
   readFile: vi.fn(),
@@ -51,7 +52,8 @@ vi.mock("../../state/atom-registry", () => ({
 vi.mock("../../state/entities", () => ({
   useProjects: mocks.projects,
   useThreadShells: () => [],
-  useEnvironmentServerConfig: () => mocks.serverConfig() ?? null,
+  useEnvironmentServerConfig: (environmentId: EnvironmentId) =>
+    mocks.serverConfig(environmentId) ?? null,
   useServerConfigs: () => new Map(),
 }));
 vi.mock("../../state/vcs", () => ({
@@ -79,7 +81,7 @@ vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.ope
 vi.mock("../triage/usePrepareTriage", () => ({ usePrepareTriage: () => mocks.prepareTriage }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   useSavedRemoteConnections: () => ({ savedConnectionsById: {} }),
-  useRemoteConnectionStatus: () => ({ connectedEnvironments: [] }),
+  useRemoteConnectionStatus: () => ({ connectedEnvironments: mocks.connectedEnvironments() }),
   setPendingConnectionError: vi.fn(),
 }));
 vi.mock("../../state/use-model-option-memory", () => ({
@@ -147,6 +149,8 @@ function setup() {
   vi.useFakeTimers();
   vi.clearAllMocks();
   mocks.appActive.clear();
+  mocks.connectedEnvironments.mockReturnValue([]);
+  mocks.serverConfig.mockReturnValue(null);
   mocks.repositoryChoices.mockReturnValue({
     choices: [],
     tracksGitRepositories: false,
@@ -439,6 +443,41 @@ async function renderTriageDraft(screen: ReturnType<typeof setup>) {
   await screen.render(true);
   act(() => screen.current.setPrompt(`${playbookPrompt("one")}It is slow.`));
 }
+
+it("offers a connected machine without a root and keeps the switched draft scratch before config arrives", async () => {
+  using screen = setup();
+  const one = EnvironmentId.make("one");
+  const two = EnvironmentId.make("two");
+  mocks.serverConfig.mockImplementation((environmentId: EnvironmentId) => ({
+    scratchWorkspaceRoot: environmentId === one ? "/a" : undefined,
+    providers: [],
+    settings: DEFAULT_SERVER_SETTINGS,
+  }));
+  mocks.connectedEnvironments.mockReturnValue([
+    { environmentId: one, environmentLabel: "One", connectionState: "connected" },
+    { environmentId: two, environmentLabel: "Two", connectionState: "connected" },
+  ] as never);
+  await screen.render(true);
+  expect(screen.current.isScratchDraft).toBe(true);
+  expect(screen.current.environments.map((environment) => environment.environmentId)).toEqual([
+    one,
+    two,
+  ]);
+  mocks.openScratch.mockImplementation(async () => {
+    screen.projects[2] = { ...screen.projects[2]!, isScratch: true };
+    return { _tag: "Success", value: screen.projects[2] };
+  });
+  await act(async () => {
+    await screen.current.switchEnvironment(two);
+  });
+  expect(mocks.openScratch).toHaveBeenCalledWith({ environmentId: two, input: {} });
+  expect(screen.current.selectedProject).toEqual(screen.projects[2]);
+  expect(screen.current.isScratchDraft).toBe(true);
+  expect(screen.current.environments.map((environment) => environment.environmentId)).toEqual([
+    one,
+    two,
+  ]);
+});
 
 it("takes a triage draft's session along when its machine changes", async () => {
   using screen = setup();

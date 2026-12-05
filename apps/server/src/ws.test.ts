@@ -215,6 +215,37 @@ const settingsUpdated = (settings: object): ServerConfigStreamEvent => ({
   payload: { settings: settings as ServerConfig["settings"] },
 });
 
+it.effect("resends a late scratch root without rolling back live config updates", () =>
+  Effect.gen(function* () {
+    const settingsSent = yield* Deferred.make<void>();
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({}),
+      Stream.make(settingsUpdated({ enableProviderUpdateChecks: false })),
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+      Stream.fromEffect(Deferred.await(settingsSent)).pipe(
+        Stream.flatMap(() => Stream.make("/relocated/scratch", "/relocated/scratch")),
+      ),
+    ).pipe(
+      Stream.tap((event) =>
+        event.type === "settingsUpdated" ? Deferred.succeed(settingsSent, undefined) : Effect.void,
+      ),
+      Stream.runCollect,
+    );
+    assert.equal(events.length, 2);
+    const snapshot = events[1];
+    assert.equal(snapshot?.type, "snapshot");
+    if (snapshot?.type === "snapshot") {
+      assert.equal(snapshot.config.scratchWorkspaceRoot, "/relocated/scratch");
+      assert.deepEqual(snapshot.config.settings, { enableProviderUpdateChecks: false } as never);
+    }
+  }),
+);
+
 it.effect("resends late editors without rolling back updates already sent", () =>
   Effect.gen(function* () {
     const settingsSent = yield* Deferred.make<void>();
@@ -1275,6 +1306,7 @@ it.effect.each([
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           scratchRoot: Effect.succeedNone,
+          subscribeScratchRootChanges: Effect.succeed(Stream.empty),
           namedProjectsRoot: process.cwd(),
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -1622,6 +1654,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     };
     let scansCwd = true;
     let registryProviders: ReadonlyArray<ServerProvider> = [provider];
+    const scratchRoots = yield* Queue.unbounded<string>();
     const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
     const pulled = yield* Queue.unbounded<void>();
     const responses = yield* Queue.unbounded<unknown>();
@@ -1672,6 +1705,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
       }),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         scratchRoot: Effect.succeedNone,
+        subscribeScratchRootChanges: Effect.succeed(Stream.fromQueue(scratchRoots)),
         namedProjectsRoot: process.cwd(),
       }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -1739,6 +1773,13 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     assert.deepEqual(snapshot.config.providers[0]?.skills, [
       { name: "machine-skill", path: "/skills/machine-skill", enabled: true },
     ]);
+    yield* server.write(0, { _tag: "Ack", requestId: configRequest });
+
+    yield* Queue.offer(scratchRoots, "/relocated/scratch");
+    const relocated = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
+    assert.equal(relocated.type, "snapshot");
+    if (relocated.type === "snapshot")
+      assert.equal(relocated.config.scratchWorkspaceRoot, "/relocated/scratch");
     yield* server.write(0, { _tag: "Ack", requestId: configRequest });
 
     // A rescan that only touches a snapshot sends nothing; the next real change does.
@@ -2063,6 +2104,7 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         scratchRoot: Effect.succeedNone,
+        subscribeScratchRootChanges: Effect.succeed(Stream.empty),
         namedProjectsRoot: process.cwd(),
       }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),

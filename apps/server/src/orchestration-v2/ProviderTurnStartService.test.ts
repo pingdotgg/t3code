@@ -1,3 +1,4 @@
+import { scratchRootName } from "../project/ManagedProjectFolders.ts";
 import {
   serializeAssistantCitation,
   expandAssistantCitationsForProvider,
@@ -642,58 +643,73 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
   );
 });
 
-it.each([
-  { label: "directly in the scratch root", folder: "/tmp/t3-home/scratch/notes", recreated: true },
-  { label: "below another folder", folder: "/tmp/t3-home/scratch/notes/deep", recreated: false },
+effectIt.effect.each([
+  {
+    label: "directly in a relocated scratch root",
+    relocated: true,
+    suffix: "notes",
+    recreated: true,
+  },
+  { label: "directly in the scratch root", suffix: "notes", recreated: true },
+  { label: "below another folder", suffix: "notes/deep", recreated: false },
   {
     label: "in another project",
-    folder: "/tmp/elsewhere/notes",
     workspaceRoot: "/tmp/elsewhere",
+    suffix: "notes",
     recreated: false,
   },
-])("recreates a pruned No project folder only $label", async (input) => {
-  const makeDirectory = vi.fn(() => Effect.void);
-  await Effect.gen(function* () {
-    const { restore } = yield* ThreadWorktreeRestore;
-    yield* restore({
-      id: ThreadId.make("thread_scratch_restore"),
-      projectId: ProjectId.make("project_scratch_restore"),
-      worktreePath: input.folder,
-      branch: null,
-    });
-  }).pipe(
-    Effect.provide(
-      layerThreadWorktreeRestore.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            layerNoTaskFolders,
-            Layer.succeed(FileSystem.FileSystem, {
-              exists: () => Effect.succeed(false),
-              realPath: (target: string) => Effect.succeed(target),
-              makeDirectory,
-            } as never),
-            Path.layer,
-            NodeCrypto.layer,
-            Layer.mock(ServerConfig.ServerConfig)({
-              baseDir: "/tmp/t3-home",
-              worktreesDir: managedWorktreesDir,
-            } as ServerConfig.ServerConfig["Service"]),
-            ServerSettings.layerTest(),
-            Layer.mock(GitWorkflow.GitWorkflowService)({}),
-            Layer.mock(ProjectService.ProjectService)({
-              getById: () =>
-                Effect.succeedSome({
-                  workspaceRoot: input.workspaceRoot ?? "/tmp/t3-home/scratch",
-                } as never),
-            }),
+])("recreates a pruned No project folder only $label", (input) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const relocatedScratchRoot = path.join(
+      "/tmp/arbitrary-location",
+      scratchRootName("/tmp/t3-home", path),
+    );
+    const workspaceRoot = input.relocated
+      ? relocatedScratchRoot
+      : (input.workspaceRoot ?? "/tmp/t3-home/scratch");
+    const folder = path.join(workspaceRoot, input.suffix);
+    const makeDirectory = vi.fn(() => Effect.void);
+    yield* Effect.gen(function* () {
+      const { restore } = yield* ThreadWorktreeRestore;
+      yield* restore({
+        id: ThreadId.make("thread_scratch_restore"),
+        projectId: ProjectId.make("project_scratch_restore"),
+        worktreePath: folder,
+        branch: null,
+      });
+    }).pipe(
+      Effect.provide(
+        layerThreadWorktreeRestore.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerNoTaskFolders,
+              Layer.succeed(FileSystem.FileSystem, {
+                exists: () => Effect.succeed(false),
+                realPath: (target: string) => Effect.succeed(target),
+                makeDirectory,
+              } as never),
+              Path.layer,
+              NodeCrypto.layer,
+              Layer.mock(ServerConfig.ServerConfig)({
+                baseDir: "/tmp/t3-home",
+                worktreesDir: managedWorktreesDir,
+              } as ServerConfig.ServerConfig["Service"]),
+              ServerSettings.layerTest(),
+              Layer.mock(GitWorkflow.GitWorkflowService)({}),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: () => Effect.succeedSome({ workspaceRoot } as never),
+              }),
+            ),
           ),
         ),
       ),
-    ),
-    Effect.runPromise,
-  );
-  expect(makeDirectory).toHaveBeenCalledTimes(input.recreated ? 1 : 0);
-});
+    );
+    expect(makeDirectory).toHaveBeenCalledTimes(input.recreated ? 1 : 0);
+    if (input.recreated)
+      expect(makeDirectory).toHaveBeenCalledWith(folder, { recursive: true, mode: 0o700 });
+  }).pipe(Effect.provide(Path.layer)),
+);
 
 function makeLocalCommandHarness(input: {
   readonly text: string;

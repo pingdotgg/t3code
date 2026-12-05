@@ -1,5 +1,5 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { canCreateProjectInEnvironment } from "@t3tools/client-runtime/operations/projects";
 import {
   isPickableProjectMember,
   isRepositoryRootProject,
@@ -79,7 +79,7 @@ export function filterProjectScopes(
   );
 }
 
-// Cached configuration reserves the row; connection readiness only gates activation.
+// Keep the row visible while connecting; the server explains any scratch failure.
 export function resolveNewTaskScratchOption(input: {
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -88,22 +88,23 @@ export function resolveNewTaskScratchOption(input: {
   readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
   readonly selectedEnvironmentId: EnvironmentId | null;
 }) {
-  const offering = input.environments.filter(
-    (environment) =>
-      (input.serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot ?? null) !== null,
+  const ready = input.environments.filter((environment) =>
+    canCreateProjectInEnvironment(environment.connectionState),
   );
-  const ready = offering.filter(
-    (environment) =>
-      availableScratchWorkspaceRoot(
-        environment.connectionState,
-        input.serverConfigs.get(environment.environmentId),
-      ) !== null,
-  );
-  const candidates = ready.length > 0 ? ready : offering;
-  const environment =
-    candidates.find((candidate) => candidate.environmentId === input.selectedEnvironmentId) ??
-    candidates[0];
-  return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
+  const candidates = ready.length > 0 ? ready : input.environments;
+  const rank = (candidate: (typeof candidates)[number]) =>
+    (input.serverConfigs.get(candidate.environmentId)?.scratchWorkspaceRoot != null ? 0 : 2) +
+    (candidate.environmentId === input.selectedEnvironmentId ? 0 : 1);
+  const ordered = [...candidates].sort((left, right) => rank(left) - rank(right));
+  const environment = ordered[0];
+  return environment
+    ? {
+        environmentId: environment.environmentId,
+        ready: ready.length > 0,
+        readyEnvironmentIds:
+          ready.length > 0 ? ordered.map((candidate) => candidate.environmentId) : [],
+      }
+    : null;
 }
 
 /** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */

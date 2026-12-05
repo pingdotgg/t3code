@@ -8,11 +8,12 @@ For overall fork goals, invariants, and commands, see the root [README.md](../..
 
 Each initiative gets its own folder (`docs/mtalk/<workstream>/`) capturing the problem, paths considered, the decision we landed on, and what was built.
 
-| Workstream                                           | Status      | Summary                                                                                                                                                                                                                     |
-| ---------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [remote-environments](remote-environments/README.md) | Shipped     | Zero-server mixed-network remote access via per-Mac Cloudflare Tunnels (`cloudflared`), local-first + Private GitHub Config Repo (`<user>/mtalk-config`) sync, and multi-route LAN/Tailscale/HTTPS failover.                |
-| [ios-multi-window](ios-multi-window/README.md)       | In progress | Multiple windows on iPad and the unfolded iPhone Duo: adopt upstream t3code#35363 as the base, plus "Open in New Window" for a thread and per-window restore in v1.                                                         |
-| [fleet-usage](fleet-usage/README.md)                 | In progress | One Limits view of every Claude, Codex and Gemini account on every device: full hub account rows, hub detection, sources on mobile, then a usage host chosen from a fleet panel. First step of the graphical fleet manager. |
+| Workstream                                               | Status      | Summary                                                                                                                                                                                                                     |
+| -------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [remote-environments](remote-environments/README.md)     | Shipped     | Zero-server mixed-network remote access via per-Mac Cloudflare Tunnels (`cloudflared`), local-first + Private GitHub Config Repo (`<user>/mtalk-config`) sync, and multi-route LAN/Tailscale/HTTPS failover.                |
+| [ios-multi-window](ios-multi-window/README.md)           | In progress | Multiple windows on iPad and the unfolded iPhone Duo: adopt upstream t3code#35363 as the base, plus "Open in New Window" for a thread and per-window restore in v1.                                                         |
+| [fleet-usage](fleet-usage/README.md)                     | In progress | One Limits view of every Claude, Codex and Gemini account on every device: full hub account rows, hub detection, sources on mobile, then a usage host chosen from a fleet panel. First step of the graphical fleet manager. |
+| [no-project-everywhere](no-project-everywhere/README.md) | In review   | No project threads on every connected machine: the server searches for a scratch folder outside any Git work tree instead of turning No project off, and mobile and web list every connected machine.                       |
 
 ### Recommended Workstream Layout
 
