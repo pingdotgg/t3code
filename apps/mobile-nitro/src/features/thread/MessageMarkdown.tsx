@@ -6,13 +6,16 @@ import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-action
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
+  fileBasename,
   isAbsolutePath,
   resolveWorkspaceFilePath,
   workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
 import {
   hostedThreadLink,
+  parseThreadLinkHref,
   type ThreadLink,
   threadLinkCandidates,
 } from "@t3tools/shared/threadLinks";
@@ -24,7 +27,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrlState } from "../../state/assets.ts";
+import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -40,20 +43,23 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
+import type { MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import {
   extractInlineMarkdownImageUrls,
+  joinLinksJson,
   markdownLinkUrls,
   markdownParts,
   rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
+import { hasMentionCandidates, type MentionLinkTarget, useMentionLinks } from "./mentionLinks.ts";
 import {
   type MessageLinkMenuItemId,
   type MessageLinkTarget,
@@ -72,6 +78,7 @@ import {
   type ThreadInspectorPreviewTarget,
   useThreadInspectorPreviewOpener,
 } from "./threadInspectorContext.ts";
+import { hasThreadLinks, useThreadLinkChips } from "./threadLinkChips.ts";
 import { cachedImageDimensions, displaySize, rememberImageDimensions } from "./ViewedImages.tsx";
 
 type Navigation = StackNavigationProp<DetailRoutes>;
@@ -99,7 +106,12 @@ function threadFilePaths(path: string, workspaceRoot: string | null) {
     : workspaceRoot !== null
       ? resolveWorkspaceFilePath(resolved, workspaceRoot)
       : null;
-  return { open: relativePath ?? resolved, fullPath, relativePath };
+  const name = fileBasename(fullPath ?? resolved);
+  const dot = name.lastIndexOf(".");
+  // apps/mobile offers "Save or share" only for a file it knows how to hand over.
+  const shareable =
+    fullPath !== null && dot >= 0 && hostPreviewMimeTypeFromExtension(name.slice(dot)) !== null;
+  return { open: relativePath ?? resolved, fullPath, relativePath, shareable };
 }
 
 function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
@@ -149,7 +161,7 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
     viaEnvironmentId: via.environmentId,
     own: own && { connected: own.connection.phase === "connected" },
   };
-  if (resolveLinkedThreadOpen({ ...reach, linked: true }) === "direct") {
+  const openDirect = () => {
     if (shell !== null) {
       pushThread();
       return;
@@ -192,6 +204,9 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
       // An environment that does not answer still opens the thread, which says it is offline.
       navigation.push("Thread", { ...target, title: found?.title ?? "", subtitle: "" });
     });
+  };
+  if (resolveLinkedThreadOpen({ ...reach, linked: true }) === "direct") {
+    openDirect();
     return;
   }
   const open = (label: string | undefined) => {
@@ -212,7 +227,7 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
         ...(title === "" ? {} : { title }),
       });
     } else if (how === "direct") {
-      pushThread();
+      openDirect();
     } else {
       // apps/mobile's thread screen says this for an environment this app has not added.
       void showAlert(m(msg("Environment not added")), m(msg("Add it to open this thread.")));
@@ -313,6 +328,7 @@ export function useThreadLinkPress(threadRef: ScopedThreadRef, directory: string
   );
 }
 
+const MAX_SHARED_FILE_BYTES = 25 * 1024 * 1024;
 const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+/g;
 
 const MENU_ICONS: Record<MessageLinkMenuItemId, string> = {
@@ -323,6 +339,7 @@ const MENU_ICONS: Record<MessageLinkMenuItemId, string> = {
   "copy-full-path": "doc.on.doc",
   "copy-relative-path": "doc.on.doc",
   "open-file": "doc.text",
+  save: "square.and.arrow.up",
 };
 
 function menuItemLabel(id: MessageLinkMenuItemId, resolve: MessageResolver): string {
@@ -340,6 +357,8 @@ function menuItemLabel(id: MessageLinkMenuItemId, resolve: MessageResolver): str
       return resolve(msg("Copy relative path"));
     case "open-file":
       return resolve(msg("Open in file viewer"));
+    case "save":
+      return resolve(msg("Save or share"));
   }
 }
 
@@ -369,19 +388,23 @@ function threadLinkMenusJson(
   resolve: MessageResolver,
 ): string {
   // Bare URLs are links too: the renderer autolinks them, minus the sentence's punctuation.
-  const urls = new Set(markdownLinkUrls(markdown));
+  // Each link's URL as the renderer reports it, and the URL that says what kind of link it is.
+  const urls = new Map<string, string>();
+  for (const url of markdownLinkUrls(markdown)) urls.set(url, url);
   if (markdown.includes("://")) {
-    // Both spellings: the renderers differ on which trailing punctuation they leave out.
+    // Both spellings get the menu, since the renderers differ on which trailing punctuation they
+    // leave out; the kind is read without it either way.
     for (const [bare] of markdown.matchAll(BARE_URL)) {
-      urls.add(bare);
-      urls.add(bare.replace(/[.,;:!?]+$/, ""));
+      const trimmed = bare.replace(/[.,;:!?]+$/, "");
+      if (!urls.has(bare)) urls.set(bare, trimmed);
+      if (!urls.has(trimmed)) urls.set(trimmed, trimmed);
     }
   }
   if (urls.size === 0) return "";
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
   const menus = [];
-  for (const url of urls) {
-    const target = messageLinkTarget(url, tunnelOff);
+  for (const [url, kindUrl] of urls) {
+    const target = messageLinkTarget(kindUrl, tunnelOff);
     const ids = messageLinkMenuItems(target, fileLinkPaths(target, directory, workspaceRoot));
     if (ids.length === 0) continue;
     menus.push({
@@ -399,9 +422,18 @@ function runLinkMenuAction(
   directory: string | null,
   open: (url: string) => void,
 ) {
-  const target = messageLinkTarget(url, readEnvironmentPreviewTunnelOff(threadRef.environmentId));
+  const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
+  // A bare thread URL can arrive with the sentence's punctuation still on it (see the menus).
+  const trimmed = url.replace(/[.,;:!?]+$/, "");
+  const written = messageLinkTarget(url, tunnelOff);
+  const target =
+    written.kind !== "thread" && trimmed !== url && parseThreadLinkHref(trimmed) !== null
+      ? messageLinkTarget(trimmed, tunnelOff)
+      : written;
   switch (id as MessageLinkMenuItemId) {
     case "open-thread":
+      open(target === written ? url : trimmed);
+      return;
     case "open-on-device":
     case "open-file":
       open(url);
@@ -419,6 +451,36 @@ function runLinkMenuAction(
       const paths = fileLinkPaths(target, directory, threadWorkspaceRoot(threadRef));
       const path = id === "copy-full-path" ? paths?.fullPath : paths?.relativePath;
       if (path != null) copyText(formatFilePathForClipboard(path, paths?.fullPath ?? path));
+      return;
+    }
+    case "save": {
+      const fullPath = fileLinkPaths(target, directory, threadWorkspaceRoot(threadRef))?.fullPath;
+      if (fullPath == null) return;
+      void refreshAssetUrl(threadRef.environmentId, {
+        _tag: "media-file",
+        threadId: threadRef.threadId,
+        path: fullPath,
+      })
+        .then(async (url) => {
+          if (url === null) return;
+          // The file itself, not its link: a share target wants the document.
+          const download = new AbortController();
+          const response = await fetch(url, { signal: download.signal });
+          if (!response.ok) {
+            download.abort();
+            return;
+          }
+          // The share sheet takes the file through memory, so a large one, or one whose size the
+          // server does not say, goes as its link, and its download stops here.
+          const size = Number(response.headers.get("content-length") ?? Number.NaN);
+          if (!(size <= MAX_SHARED_FILE_BYTES)) {
+            download.abort();
+            shareUrl(url);
+            return;
+          }
+          await shareFile(new Uint8Array(await response.arrayBuffer()), fileBasename(fullPath));
+        })
+        .catch(() => undefined);
       return;
     }
   }
@@ -506,6 +568,8 @@ function InlineResolvedMarkdown(props: {
   readonly onLinkPress: (url: string) => void;
   readonly linkMenusJson: string;
   readonly onLinkMenuAction: (url: string, id: string) => void;
+  readonly linksJson?: string | undefined;
+  readonly variant?: MarkdownStyleVariant | undefined;
   readonly onImagePress: (url: string) => void;
   readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
 }) {
@@ -548,6 +612,8 @@ function InlineResolvedMarkdown(props: {
         onLinkPress={props.onLinkPress}
         linkMenusJson={props.linkMenusJson}
         onLinkMenuAction={props.onLinkMenuAction}
+        linksJson={props.linksJson}
+        variant={props.variant}
         onImagePress={props.onImagePress}
         renderImage={props.renderImage}
       />
@@ -555,18 +621,67 @@ function InlineResolvedMarkdown(props: {
   );
 }
 
-/** An assistant message's markdown, with its links and images opening in the app. */
-export const MessageMarkdown = memo(function MessageMarkdown(props: {
+interface MessageMarkdownProps {
   readonly threadRef: ScopedThreadRef;
   readonly text: string;
   readonly streaming?: boolean;
   readonly directory?: string | null;
-}) {
-  const { threadRef, directory = null } = props;
+  /** Where the message is drawn, when not on the thread's canvas (a user bubble). */
+  readonly variant?: MarkdownStyleVariant;
+}
+
+/**
+ * A message's markdown, with its links and images opening in the app. Only a message that names
+ * a thread or may name a skill or model mounts the component that subscribes to their titles, so
+ * every other row costs no subscription.
+ */
+export const MessageMarkdown = memo(function MessageMarkdown(props: MessageMarkdownProps) {
+  return hasThreadLinks(props.text) || hasMentionCandidates(props.text) ? (
+    <LiveLinkMarkdown {...props} />
+  ) : (
+    <MessageMarkdownContent {...props} />
+  );
+});
+
+function LiveLinkMarkdown(props: MessageMarkdownProps) {
+  const chips = useThreadLinkChips(props.text, props.threadRef.environmentId);
+  const mentions = useMentionLinks(props.threadRef, props.text);
+  return (
+    <MessageMarkdownContent
+      {...props}
+      text={chips.text}
+      linksJson={joinLinksJson(mentions.linksJson, chips.linksJson)}
+      mentionTarget={mentions.target}
+    />
+  );
+}
+
+const MessageMarkdownContent = memo(function MessageMarkdownContent(
+  props: MessageMarkdownProps & {
+    readonly linksJson?: string;
+    readonly mentionTarget?: (url: string) => MentionLinkTarget | null;
+  },
+) {
+  const { threadRef, directory = null, mentionTarget } = props;
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const workspaceRoot = useThreadWorkspaceRoot(threadRef);
-  const onLinkPress = useThreadLinkPress(threadRef, directory);
+  const openLink = useThreadLinkPress(threadRef, directory);
+  // apps/mobile: a model mention says what it is, a skill mention opens its instructions.
+  const onLinkPress = useCallback(
+    (url: string) => {
+      const mention = mentionTarget?.(url) ?? null;
+      if (mention === null) {
+        openLink(url);
+      } else if (mention.kind === "model") {
+        void showAlert(mention.title, mention.details);
+      } else if (mention.instructionsPath !== undefined) {
+        const paths = threadFilePaths(mention.instructionsPath, threadWorkspaceRoot(threadRef));
+        if (paths !== null) navigation.push("ThreadFile", { ...threadRef, path: paths.open });
+      }
+    },
+    [mentionTarget, openLink, navigation, threadRef],
+  );
   const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
   // A streaming message keeps the default menus until it settles, so a tick does not rescan it.
   const linkMenusJson = useMemo(
@@ -686,6 +801,8 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: {
         onLinkPress={onLinkPress}
         linkMenusJson={linkMenusJson}
         onLinkMenuAction={onLinkMenuAction}
+        linksJson={props.linksJson}
+        variant={props.variant}
         onImagePress={onImagePress}
         renderImage={renderImage}
       />
@@ -699,6 +816,8 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: {
       onLinkPress={onLinkPress}
       linkMenusJson={linkMenusJson}
       onLinkMenuAction={onLinkMenuAction}
+      linksJson={props.linksJson}
+      variant={props.variant}
       onImagePress={onImagePress}
       renderImage={renderImage}
     />

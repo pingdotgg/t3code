@@ -17,7 +17,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.Layout
-import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
@@ -98,6 +97,9 @@ private constructor(
     }
 
   override var linkMenusJson: String = ""
+
+  // The text view already measures to its content when offered more width than it needs.
+  override var hugsContent: Boolean = false
 
   override var blockSlotsJson: String = ""
 
@@ -408,8 +410,59 @@ private constructor(
       val key = cacheKey(styleJson, linksJson, density, markdown)
       renderedCache.get(key)?.let { return it }
       val built = renderMarkdown(markdown, style, links, density, onImageLoaded)
+      textLinkPattern(linksJson)?.let { linkPlainText(built, it, links, style) }
       renderedCache.put(key, built)
       return built
+    }
+
+    private val textLinkPatternCache = LruCache<String, java.util.regex.Pattern>(16)
+
+    /** The document's `textLinkPattern` entry: plain text to link, such as a `$skill` mention. */
+    private fun textLinkPattern(linksJson: String): java.util.regex.Pattern? {
+      // Checked on the string first: nearly every document has none.
+      if (!linksJson.contains("textLinkPattern")) return null
+      textLinkPatternCache.get(linksJson)?.let { return it }
+      return try {
+        val entries = JSONArray(linksJson)
+        var source = ""
+        for (i in 0 until entries.length()) {
+          source = entries.optJSONObject(i)?.optString("textLinkPattern").orEmpty()
+          if (source.isNotEmpty()) break
+        }
+        if (source.isEmpty()) null
+        else java.util.regex.Pattern.compile(source).also { textLinkPatternCache.put(linksJson, it) }
+      } catch (_: Throwable) {
+        null
+      }
+    }
+
+    /** Links each match that is not already a link, a pill or code; its URL is the matched text. */
+    private fun linkPlainText(
+      text: SpannableStringBuilder,
+      pattern: java.util.regex.Pattern,
+      links: Map<String, LinkVariant>,
+      style: MarkdownStyle,
+    ) {
+      val matcher = pattern.matcher(text)
+      while (matcher.find()) {
+        val start = matcher.start()
+        val end = matcher.end()
+        if (start == end) continue
+        if (
+          text.getSpans(start, end, ClickableSpan::class.java).isNotEmpty() ||
+            text.getSpans(start, end, ReplacementSpan::class.java).isNotEmpty() ||
+            text.getSpans(start, end, TypefaceSpan::class.java).isNotEmpty()
+        ) {
+          continue
+        }
+        val url = matcher.group()
+        text.setSpan(
+          MarkdownLinkSpan(url, links[url]?.color ?: style.linkColor, style.linkUnderline),
+          start,
+          end,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+      }
     }
 
     private fun requestImage(url: String, onLoaded: (() -> Unit)?): Bitmap? {
@@ -1477,7 +1530,9 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
-    val spanned = text as? Spannable ?: return false
+    // `Spanned`, not `Spannable`: a TextView keeps the text it is given as a read-only SpannedString,
+    // so asking for the mutable kind found nothing and no link or image was ever pressed.
+    val spanned = text as? Spanned ?: return false
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         downX = event.x
@@ -1528,7 +1583,7 @@ private class MarkdownTextView(context: android.content.Context) : TextView(cont
     return false
   }
 
-  private fun findTargetAt(spanned: Spannable, x: Float, y: Float): Pair<String?, String?> {
+  private fun findTargetAt(spanned: Spanned, x: Float, y: Float): Pair<String?, String?> {
     val layout = layout ?: return null to null
     val tx = (x - totalPaddingLeft + scrollX).toInt()
     val ty = (y - totalPaddingTop + scrollY).toInt()

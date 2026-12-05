@@ -39,6 +39,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)applyBlockSlotsJSON:(NSString *)json NS_SWIFT_NAME(applyBlockSlotsJSON(_:));
 
 - (CGSize)measuredSizeForWidth:(CGFloat)width NS_SWIFT_NAME(measuredSize(forWidth:));
+/** The width the text needs when laid out in `width`; `width` itself for anything but plain text. */
+- (CGFloat)contentWidthForWidth:(CGFloat)width NS_SWIFT_NAME(contentWidth(forWidth:));
 
 /**
  * Pre-parses and renders a non-streaming document on a background queue, then builds its warm
