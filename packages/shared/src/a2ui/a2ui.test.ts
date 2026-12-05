@@ -133,12 +133,17 @@ describe("compileA2uiRegex", () => {
     expect(() => compileA2uiRegex(pattern)).not.toThrow();
   });
 
-  it.each(["(a+)+$", "(a|ab)*c", "\\d+\\s*\\d+", "(\\w)\\1", "a".repeat(257)])(
-    "rejects the unsafe or out-of-dialect pattern %s",
-    (pattern) => {
-      expect(() => compileA2uiRegex(pattern)).toThrow();
-    },
-  );
+  it.each([
+    "(a+)+$",
+    "(a|ab)*c",
+    "\\d+\\s*\\d+",
+    "(\\w)\\1",
+    "a".repeat(257),
+    // Unrolling an empty group adds no states, but must still stop.
+    "(?:){99999999999}",
+  ])("rejects the unsafe or out-of-dialect pattern %s", (pattern) => {
+    expect(() => compileA2uiRegex(pattern)).toThrow();
+  });
 
   // A backtracking engine takes minutes on each of these; the NFA answers at once.
   it.each([

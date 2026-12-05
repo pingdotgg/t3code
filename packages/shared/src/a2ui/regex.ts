@@ -493,7 +493,7 @@ function checkNode(node: Node) {
 // exponentially, so no accepted pattern can hang a client. Counted quantifiers are unrolled, and
 // a program or a run past these bounds fails closed.
 const MAX_PROGRAM_STATES = 4_000;
-const MAX_MATCH_STEPS = 2_000_000;
+const MAX_MATCH_STEPS = 250_000;
 
 type State =
   | { readonly type: "chars"; readonly set: Ranges; readonly out: number }
@@ -514,6 +514,12 @@ interface Program {
 
 function compileProgram(alt: Alternation): Program {
   const states: State[] = [];
+  // An empty body adds no states, so count unrolled copies too, or `(?:){1e9}` never ends.
+  let copies = 0;
+  const copy = () => {
+    if (++copies > MAX_PROGRAM_STATES)
+      unsafe("The pattern is too large once its counts are expanded.");
+  };
   const push = (state: State) => {
     if (states.length >= MAX_PROGRAM_STATES)
       unsafe("The pattern is too large once its counts are expanded.");
@@ -552,10 +558,14 @@ function compileProgram(alt: Alternation): Program {
           start = loop;
         } else {
           for (let i = node.min; i < node.max; i++) {
+            copy();
             start = push({ type: "split", out: compileNode(node.node, start), out2: next });
           }
         }
-        for (let i = 0; i < node.min; i++) start = compileNode(node.node, start);
+        for (let i = 0; i < node.min; i++) {
+          copy();
+          start = compileNode(node.node, start);
+        }
         return start;
       }
     }
@@ -659,23 +669,45 @@ export function compileA2uiRegex(pattern: string): A2uiRegex {
   };
 }
 
-const compiled = new Map<string, A2uiRegex | A2uiRegexError>();
+interface CachedRegex {
+  readonly regex: A2uiRegex | A2uiRegexError;
+  // Checks re-run on every render, usually against an unchanged value.
+  last?: { readonly value: string; readonly result: boolean | A2uiRegexError };
+}
+
+const compiled = new Map<string, CachedRegex>();
 const MAX_CACHED_PATTERNS = 256;
 
 /** Search semantics: valid when the pattern matches anywhere. Long values never match. */
 export function testA2uiRegex(pattern: string, value: string): boolean {
-  let regex = compiled.get(pattern);
-  if (regex === undefined) {
+  let entry = compiled.get(pattern);
+  if (entry === undefined) {
+    let regex: A2uiRegex | A2uiRegexError;
     try {
       regex = compileA2uiRegex(pattern);
     } catch (error) {
       regex = isA2uiRegexError(error) ? error : new A2uiRegexError({ message: "Invalid pattern." });
     }
     if (compiled.size >= MAX_CACHED_PATTERNS) compiled.clear();
-    compiled.set(pattern, regex);
+    entry = { regex };
+    compiled.set(pattern, entry);
   }
+  const { regex } = entry;
   if (isA2uiRegexError(regex)) throw regex;
   if (value.length > A2UI_REGEX_MAX_VALUE_LENGTH * 2) return false;
   if (Array.from(value).length > A2UI_REGEX_MAX_VALUE_LENGTH) return false;
-  return regex.test(value);
+  if (entry.last?.value !== value) {
+    let result: boolean | A2uiRegexError;
+    try {
+      result = regex.test(value);
+    } catch (error) {
+      result = isA2uiRegexError(error)
+        ? error
+        : new A2uiRegexError({ message: "Invalid pattern." });
+    }
+    entry.last = { value, result };
+  }
+  const { result } = entry.last;
+  if (isA2uiRegexError(result)) throw result;
+  return result;
 }
