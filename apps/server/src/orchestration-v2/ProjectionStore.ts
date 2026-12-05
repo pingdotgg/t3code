@@ -10526,6 +10526,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SELECT r.thread_id FROM orchestration_v2_projection_runs r
         WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
       )
+      -- Matches migration 079's partial index: an open delegated completion delivery can hold a
+      -- completed parent in running until its wake run starts.
+      OR t.thread_id IN (
+        SELECT r.thread_id FROM orchestration_v2_projection_runs r
+        WHERE CASE WHEN json_valid(r.payload_json)
+          THEN json_type(r.payload_json, '$.delegatedCompletion.delivery') = 'object'
+          ELSE 0 END
+      )
       OR t.thread_id IN (
         SELECT request.thread_id FROM orchestration_v2_projection_runtime_requests request
         WHERE request.status = 'pending'
