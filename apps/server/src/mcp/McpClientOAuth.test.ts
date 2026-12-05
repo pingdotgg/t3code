@@ -368,19 +368,13 @@ it.effect("keeps a rotated grant when the requesting call is cancelled during sa
     };
     const store = yield* ServerSecretStore.ServerSecretStore;
     const saving = yield* Deferred.make<void>();
-    const resumeSave = yield* Deferred.make<void>();
-    let pauseSave = false;
-    const delayedStore = ServerSecretStore.ServerSecretStore.of({
+    let hangSave = false;
+    const hangingStore = ServerSecretStore.ServerSecretStore.of({
       ...store,
       set: (name, value) =>
-        Effect.gen(function* () {
-          if (pauseSave) {
-            pauseSave = false;
-            yield* Deferred.succeed(saving, undefined);
-            yield* Deferred.await(resumeSave);
-          }
-          yield* store.set(name, value);
-        }),
+        hangSave
+          ? Deferred.succeed(saving, undefined).pipe(Effect.andThen(Effect.never))
+          : store.set(name, value),
     });
     yield* Effect.gen(function* () {
       const oauth = yield* signedIn(server);
@@ -388,20 +382,17 @@ it.effect("keeps a rotated grant when the requesting call is cancelled during sa
         status: 200,
         body: { access_token: "rotated", refresh_token: "replacement", expires_in: 3600 },
       };
-      pauseSave = true;
+      hangSave = true;
       const request = yield* Effect.forkChild(oauth.accessToken(server));
       yield* Deferred.await(saving);
-      const cancellation = yield* Effect.forkChild(Fiber.interrupt(request), {
-        startImmediately: true,
-      });
-      yield* Deferred.succeed(resumeSave, undefined);
-      yield* Fiber.join(cancellation);
+      yield* Fiber.interrupt(request);
+      hangSave = false;
       mock.refresh = { status: 400, body: { error: "invalid_grant" } };
       assert.strictEqual(yield* oauth.accessToken(server, "first"), "rotated");
     }).pipe(
       Effect.provide(
         Layer.fresh(McpClientOAuth.layer).pipe(
-          Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, delayedStore)),
+          Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, hangingStore)),
         ),
       ),
     );
