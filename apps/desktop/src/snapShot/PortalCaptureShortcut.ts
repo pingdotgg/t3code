@@ -119,7 +119,7 @@ export class PortalCaptureShortcut {
 
   private connect(first = false) {
     const connection = ++this.connection;
-    return this.initialize(first).catch((error: unknown) => {
+    return this.initialize(connection, first).catch((error: unknown) => {
       if (connection === this.connection) this.failed(error);
     });
   }
@@ -244,7 +244,8 @@ export class PortalCaptureShortcut {
       message.member === "NameOwnerChanged" &&
       message.body[0] === PORTAL
     ) {
-      if (this.owner && message.body[1] === this.owner) this.portalGone();
+      // An unknown owner means a lookup is in flight, which this change may have made stale.
+      if (!this.owner || message.body[1] === this.owner) this.portalGone();
       return;
     }
     if (!this.owner || message.sender !== this.owner) return;
@@ -373,7 +374,18 @@ export class PortalCaptureShortcut {
     });
   }
 
-  private async initialize(first: boolean) {
+  private addMatch(rule: string) {
+    return this.call({
+      destination: DBUS,
+      path: "/org/freedesktop/DBus",
+      interface: DBUS,
+      member: "AddMatch",
+      signature: "s",
+      body: [rule],
+    });
+  }
+
+  private async initialize(connection: number, first: boolean) {
     const trigger = this.trigger;
     if (!process.env.FLATPAK_ID && !process.env.SNAP) {
       await this.call({
@@ -395,6 +407,11 @@ export class PortalCaptureShortcut {
           throw error;
       });
     }
+    // Watch for restarts before resolving the owner so one during startup still reconnects.
+    if (first)
+      await this.addMatch(
+        `type='signal',sender='org.freedesktop.DBus',interface='${DBUS}',member='NameOwnerChanged',arg0='${PORTAL}'`,
+      );
     const owner = await this.call({
       destination: DBUS,
       path: "/org/freedesktop/DBus",
@@ -403,6 +420,7 @@ export class PortalCaptureShortcut {
       signature: "s",
       body: [PORTAL],
     });
+    if (connection !== this.connection) return;
     this.owner = string(owner.body[0]);
     this.namespace = `${PATH}/request/${owner.destination.slice(1).replaceAll(".", "_")}/`;
     const version = await this.call({
@@ -414,22 +432,7 @@ export class PortalCaptureShortcut {
       body: [SHORTCUTS, "version"],
     });
     this.version = decodeVersion(version.body[0]).value;
-    for (const rule of [
-      `type='signal',sender='${this.owner}',path_namespace='${PATH}'`,
-      ...(first
-        ? [
-            `type='signal',sender='org.freedesktop.DBus',interface='${DBUS}',member='NameOwnerChanged',arg0='${PORTAL}'`,
-          ]
-        : []),
-    ])
-      await this.call({
-        destination: DBUS,
-        path: "/org/freedesktop/DBus",
-        interface: DBUS,
-        member: "AddMatch",
-        signature: "s",
-        body: [rule],
-      });
+    await this.addMatch(`type='signal',sender='${this.owner}',path_namespace='${PATH}'`);
     const created = await this.request("CreateSession", "", [], {
       session_handle_token: new Variant(
         "s",
