@@ -416,11 +416,12 @@ export function hubPoolCooldownResetAt(
             cooldown.model_key != null &&
             (cooldown.model_key === full || cooldown.model_key === base)),
       );
-      // A refused credential stays refused after its cooldown, so it is not the one that recovers.
+      // An account with a live 401/402/403 cooldown stays refused after it, so it is not the one
+      // that recovers.
       const refused = blocking.some(
         (cooldown) =>
           REFUSED_STATUSES.has(cooldown.http_status ?? 0) &&
-          Date.parse(cooldown.retry_at ?? "") > now,
+          !(Date.parse(cooldown.retry_at ?? "") <= now),
       );
       if (refused) continue;
       const retries = blocking.map((cooldown) => Date.parse(cooldown.retry_at ?? ""));

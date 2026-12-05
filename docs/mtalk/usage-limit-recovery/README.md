@@ -22,7 +22,7 @@ Goal: a limited thread always gets a reset time, so Auto-resume picks it back up
 A recovery ladder in the provider-event ingestor, for any `usage_limit` failure that reached it without a reset:
 
 1. Reset reported by the provider, or a spent usage window on every routed hub account (existing).
-2. The hub's own cooldowns (`/v0/management/auth-files` → `cooldowns[].retry_at`). The pool refills when the first routed account clears all of its credential cooldowns and its cooldowns for this model. If a routed account has no live cooldown, nothing is inferred. An account refused with 401, 402 or 403 is skipped: it stays refused after its cooldown, so it is not the one that recovers.
+2. The hub's own cooldowns (`/v0/management/auth-files` → `cooldowns[].retry_at`). The pool refills when the first routed account clears all of its credential cooldowns and its cooldowns for this model. If a routed account has no live cooldown, nothing is inferred. An account with a live 401, 402 or 403 cooldown is skipped: it stays refused after that cooldown, so it is not the one that recovers.
 3. Backoff, only while Auto-resume is on: 5, 15, 30, then 60 minutes, stepping up with each auto-resumed run that hits a limit again (`usageLimitContinuationOfRunId` chain). A user's own send starts over at 5 minutes. With Auto-resume off nothing retries, so no time is guessed and the thread keeps "retry manually". ChatGPT sharing caps never get a backoff: only a person can raise them.
 
 The time is decided when the turn fails: turning Auto-resume on later does not reach a thread that already failed without a reset, and a guess stored while it was on stays after it is turned off.

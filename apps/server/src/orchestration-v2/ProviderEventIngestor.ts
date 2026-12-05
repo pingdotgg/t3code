@@ -764,7 +764,7 @@ export const layer: Layer.Layer<
               const resetAt =
                 hubResetAt ??
                 (unreset &&
-                classifyCodexManagedError(reported.code ?? "")?.usageLimit !== true &&
+                !classifyCodexManagedError(reported.code)?.usageLimit &&
                 (yield* usageLimitResets.autoResume)
                   ? yield* usageLimitBackoffResetAt(input.threadId, input.runId, occurredAt)
                   : null);

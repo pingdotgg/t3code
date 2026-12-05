@@ -599,6 +599,11 @@ it.each([
     expected: null,
   },
   {
+    name: "a refusal with no readable retry time still marks the account refused",
+    cooldowns: [[{ scope: "credential", retry_at: null, http_status: 401 }], [cooling(at(2))]],
+    expected: at(2),
+  },
+  {
     name: "a thinking-suffix selection matches the hub's base model key",
     model: "gpt-5.2(high)",
     drivers: ["codex", "codex"],
