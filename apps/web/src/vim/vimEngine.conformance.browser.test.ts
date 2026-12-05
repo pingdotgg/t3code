@@ -101,27 +101,11 @@ const KNOWN_DIFFERENCES = new Set<string>([
   // Tab indentation and smart indent.
   "vim_]p_with_tab_indents",
   "vim_]p_with_spaces_translated_to_tabs",
-  // Confirmed substitution prompts.
-  "vim_ex_global_confirm",
-  "vim_ex_substitute_confirm_accept",
-  "vim_ex_substitute_confirm_random_keys",
-  "vim_ex_substitute_confirm_some",
-  "vim_ex_substitute_confirm_all",
-  "vim_ex_substitute_confirm_accept_then_all",
-  "vim_ex_substitute_confirm_quit",
-  "vim_ex_substitute_confirm_last",
-  "vim_ex_substitute_confirm_oneline",
-  "vim_ex_substitute_confirm_range_accept",
-  "vim_ex_substitute_confirm_range_some",
-  "vim_ex_substitute_confirm_range_all",
-  "vim_ex_substitute_confirm_range_last",
   // macOS keyboard input.
   "vim_option_key_on_mac",
   // Mapped keys the composer keeps for itself (Escape in normal mode, Ctrl+Enter).
   "vim_ex_api_test",
   "vim_map <Esc> in normal mode",
-  // Context-limited mapclear.
-  "vim_mapclear",
 ]);
 
 // Cases whose own assertions run unawaited and would fail after the suite returns.

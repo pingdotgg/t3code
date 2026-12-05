@@ -53,7 +53,7 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
-import { isVimKeysActive, VIM_MENU_KEYS } from "./vimKeys.ts";
+import { isVimKeysActive, setVimKeysActive, VIM_MENU_KEYS } from "./vimKeys.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
@@ -1237,6 +1237,10 @@ export const make = Effect.gen(function* () {
       window.webContents.openDevTools({ mode: "detach" });
     }
 
+    const mainWebContentsId = window.webContents.id;
+    window.webContents.once("destroyed", () => {
+      setVimKeysActive(mainWebContentsId, false);
+    });
     window.on("closed", () => {
       closeThreadPopouts();
       if (!backendHasStarted) mainClosedDuringStartup = true;

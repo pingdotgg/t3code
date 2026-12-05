@@ -159,6 +159,9 @@ it.each([
     keys: "0wcwnew{Escape}u{Control>}r{/Control}uu",
     expected: "a **bold** c",
   },
+  { value: "hi 🚀 there", keys: "0yyp", expected: "hi 🚀 there\nhi 🚀 there" },
+  { value: "# Title", keys: "ggOintro{Escape}", expected: "intro\n# Title" },
+  { value: "**bold**\n```\ncode\n```", keys: "ggyyGp", expected: "**bold**\n```\ncode\nbold\n```" },
 ])(
   "edits $value with $keys as shown, keeping its Markdown whole",
   async ({ value, keys, expected }) => {
@@ -191,7 +194,10 @@ it("applies a vimrc: a leader mapping, an insert mode escape, and problems by li
 });
 
 it("runs : commands and / searches from the prompt line, then returns to the draft", async () => {
-  await using screen = await mountVimComposer({ value: "one two one" });
+  const onCommandKeyDown = vi.fn<NonNullable<ComposerPromptEditorProps["onCommandKeyDown"]>>(
+    () => false,
+  );
+  await using screen = await mountVimComposer({ value: "one two one", onCommandKeyDown });
   await userEvent.keyboard("{Escape}:s/one/three/g{Enter}");
   expect(screen.value()).toBe("three two three");
   expect(document.activeElement).toBe(screen.editor.view.dom);
@@ -202,6 +208,51 @@ it("runs : commands and / searches from the prompt line, then returns to the dra
     const matches = screen.editor.view.dom.querySelectorAll(".composer-vim-search");
     expect(Array.from(matches, (match) => match.textContent).join("")).toBe("two");
   });
+  await userEvent.keyboard("{Escape}");
+  expect(screen.editor.view.dom.querySelectorAll(".composer-vim-search")).toHaveLength(0);
   await userEvent.keyboard("x");
   expect(screen.value()).toBe("three wo three");
+  await userEvent.keyboard(":registers{Enter}{Enter}");
+  expect(onCommandKeyDown).not.toHaveBeenCalledWith("Enter", expect.anything(), expect.anything());
+});
+
+it("restores the full change on redo after undo collapses Markdown", async () => {
+  await using screen = await mountVimComposer({ value: "a **bold** c" });
+  await userEvent.keyboard("{Escape}0wcwnew{Escape}u");
+  expect(screen.value()).toBe("a **bold** c");
+  await userEvent.keyboard("{Control>}r{/Control}");
+  expect(screen.value()).toBe("a new c");
+  await userEvent.keyboard("u");
+  expect(screen.value()).toBe("a **bold** c");
+});
+
+it("keeps lifecycle transitions safe with mappings, prefix replay, and bad vimrc lines", async () => {
+  const vimrc = [
+    'let g:mapleader = ","',
+    "nnoremap i x",
+    "nnoremap dx yy",
+    "set langmap",
+    "nnoremap :foo bar",
+    "unmap nonexistent",
+  ].join("\n");
+  await using screen = await mountVimComposer({ value: "one two", vimrc });
+  expect(screen.mode()).toBe("insert");
+  expect(screen.value()).toBe("one two");
+  await userEvent.keyboard("{Escape}0r");
+  await act(async () => {
+    screen.editor.view.dom.blur();
+  });
+  expect(screen.mode()).toBe("insert");
+  expect(screen.value()).toBe("one two");
+  await act(async () => {
+    screen.editor.view.focus();
+  });
+  await userEvent.keyboard("{Escape}0dw");
+  expect(screen.value()).toBe("two");
+  const { applyVimrc } = await import("./vim/vimrc");
+  expect(applyVimrc(vimrc).problems).toEqual([
+    { line: 4, kind: "invalid-option-value", subject: "langmap" },
+    { line: 5, kind: "unsupported", subject: ":foo" },
+    { line: 6, kind: "no-such-mapping", subject: "nonexistent" },
+  ]);
 });

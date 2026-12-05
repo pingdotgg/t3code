@@ -15,19 +15,31 @@ export interface ComposerVimProjection {
 // surrogates never occur in well-formed text, so typed or pasted text cannot be mistaken for one.
 const FIRST_ATOM_CODE = 0xdc00;
 const LAST_ATOM_CODE = 0xdfff;
-/** Stands for an atom once every code is taken; it pastes as nothing. */
-const SPARE_ATOM = "\ufffc";
-const ATOM_PATTERN = /[\udc00-\udfff\ufffc]/;
+const MAX_ATOM_SLOTS = LAST_ATOM_CODE - FIRST_ATOM_CODE + 1;
+const ATOM_PATTERN = /[\udc00-\udfff]/;
 const atomByCharacter = new Map<string, ProseMirrorNode>();
 const characterByAtom = new Map<string, string>();
+
+function isAtomCharacter(character: string): boolean {
+  return character.length === 1 && ATOM_PATTERN.test(character);
+}
 
 function atomCharacter(node: ProseMirrorNode): string {
   const key = JSON.stringify(node.toJSON());
   const existing = characterByAtom.get(key);
-  if (existing) return existing;
-  const code = FIRST_ATOM_CODE + characterByAtom.size;
-  if (code > LAST_ATOM_CODE) return SPARE_ATOM;
-  const character = String.fromCharCode(code);
+  if (existing) {
+    characterByAtom.delete(key);
+    characterByAtom.set(key, existing);
+    return existing;
+  }
+  let character: string;
+  if (characterByAtom.size < MAX_ATOM_SLOTS) {
+    character = String.fromCharCode(FIRST_ATOM_CODE + characterByAtom.size);
+  } else {
+    const oldestKey = characterByAtom.keys().next().value!;
+    character = characterByAtom.get(oldestKey)!;
+    characterByAtom.delete(oldestKey);
+  }
   characterByAtom.set(key, character);
   atomByCharacter.set(character, node);
   return character;
@@ -58,8 +70,12 @@ export function replaceComposerVimAtoms(
   if (!containsComposerVimAtom(text)) return text;
   let result = "";
   for (const character of text) {
+    if (!isAtomCharacter(character)) {
+      result += character;
+      continue;
+    }
     const node = atomByCharacter.get(character);
-    result += node ? describe(node) : character === SPARE_ATOM ? "" : character;
+    result += node ? describe(node) : "";
   }
   return result;
 }
@@ -77,7 +93,7 @@ export function composerVimInlineContent(
     run = "";
   };
   for (const character of text) {
-    if (!ATOM_PATTERN.test(character)) {
+    if (!isAtomCharacter(character)) {
       run += character;
       continue;
     }

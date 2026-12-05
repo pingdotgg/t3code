@@ -28,9 +28,10 @@ export interface AppliedVimrc {
 const MAP_COMMAND = /^([nvxoi]?)(nore)?map(!?)(?:\s+(.*))?$/;
 const UNMAP_COMMAND = /^([nvxoi]?)unmap(!?)\s+(\S+)\s*$/;
 const MAPCLEAR_COMMAND = /^([nvxoi]?)mapclear(!?)\s*$/;
-const LET_LEADER = /^let\s+(mapleader|maplocalleader)\s*=\s*(["'])(.*)\2\s*$/;
+const LET_LEADER = /^let\s+(?:g:)?(mapleader|maplocalleader)\s*=\s*(["'])(.*)\2\s*$/;
 const SET_COMMAND = /^se(?:t)?\s+(.+)$/;
 const MAP_ARGUMENTS = /^(?:<(?:silent|buffer|nowait|unique|special)>\s*)+/i;
+const LEADING_MAP_FLAGS = /^(?:<(?:silent|buffer|nowait|unique|special|expr)>\s*)+/i;
 const KEY_NAMES: Record<string, string> = {
   cr: "CR",
   enter: "CR",
@@ -97,10 +98,23 @@ function setOptions(
     let value: unknown = assignment ? assignment[2] : !turnsOff;
     const original = Vim.getOption(name);
     if (original instanceof Error) return { kind: "unknown-option", subject: setting };
-    if (typeof original === "number") value = Number(value);
+    if (typeof original === "number") {
+      if (!assignment || assignment[2] === "") {
+        return { kind: "invalid-option-value", subject: setting };
+      }
+      const parsed = Number(assignment[2]);
+      if (!Number.isFinite(parsed)) return { kind: "invalid-option-value", subject: setting };
+      value = parsed;
+    } else if (typeof original === "string" && !assignment) {
+      return { kind: "invalid-option-value", subject: setting };
+    }
     if (!changed.has(name)) changed.set(name, original);
-    const result = Vim.setOption(name, value);
-    if (result instanceof Error) return { kind: "invalid-option-value", subject: setting };
+    try {
+      const result = Vim.setOption(name, value);
+      if (result instanceof Error) return { kind: "invalid-option-value", subject: setting };
+    } catch {
+      return { kind: "invalid-option-value", subject: setting };
+    }
   }
   return null;
 }
@@ -116,11 +130,17 @@ const changedOptions = new Map<string, unknown>();
 export function applyVimrc(source: string): AppliedVimrc {
   if (applied?.source === source) return applied.result;
   Vim.mapclear();
-  for (const [name, value] of changedOptions) Vim.setOption(name, value);
+  for (const [name, value] of changedOptions) {
+    try {
+      Vim.setOption(name, value);
+    } catch {
+      // Ignore options whose engine setter rejects restoration.
+    }
+  }
   changedOptions.clear();
 
   const problems: VimrcProblem[] = [];
-  const mappedKeys: Record<MapMode, Set<string>> = {
+  const mappedLhs: Record<MapMode, Set<string>> = {
     normal: new Set(),
     visual: new Set(),
     insert: new Set(),
@@ -139,11 +159,13 @@ export function applyVimrc(source: string): AppliedVimrc {
     const map = MAP_COMMAND.exec(line);
     if (map) {
       const [, prefix = "", nore, bang, rest = ""] = map;
-      if (/^<expr>/i.test(rest.trim())) {
+      const trimmed = rest.trim();
+      const leadingFlags = LEADING_MAP_FLAGS.exec(trimmed)?.[0] ?? "";
+      if (/<expr>/i.test(leadingFlags)) {
         report("expression-mapping", line);
         return;
       }
-      const body = rest.trim().replace(MAP_ARGUMENTS, "");
+      const body = trimmed.replace(MAP_ARGUMENTS, "");
       const split = /^(\S+)\s+(.+)$/.exec(body);
       if (!split) {
         report("incomplete-mapping", line);
@@ -152,22 +174,31 @@ export function applyVimrc(source: string): AppliedVimrc {
       const lhs = withLeader(split[1]!, leader);
       const rhs = withLeader(split[2]!.trim(), leader);
       for (const context of contextsFor(prefix, bang === "!")) {
-        if (nore) Vim.noremap(lhs, rhs, context);
-        else Vim.map(lhs, rhs, context);
-        if (context !== "operatorPending") mappedKeys[context].add(firstKey(lhs));
+        try {
+          if (nore) Vim.noremap(lhs, rhs, context);
+          else Vim.map(lhs, rhs, context);
+        } catch {
+          report("unsupported", lhs);
+          return;
+        }
+        if (context !== "operatorPending") mappedLhs[context].add(lhs);
       }
       return;
     }
     const unmap = UNMAP_COMMAND.exec(line);
     if (unmap) {
       const lhs = withLeader(unmap[3]!, leader);
-      const removed = contextsFor(unmap[1] ?? "", unmap[2] === "!").some((context) => {
+      let removed = false;
+      for (const context of contextsFor(unmap[1] ?? "", unmap[2] === "!")) {
         try {
-          return Vim.unmap(lhs, context) !== false;
+          if (Vim.unmap(lhs, context) === true) {
+            removed = true;
+            if (context !== "operatorPending") mappedLhs[context].delete(lhs);
+          }
         } catch {
-          return false;
+          // Engine rejects unsupported ex unmap forms.
         }
-      });
+      }
       if (!removed) report("no-such-mapping", lhs);
       return;
     }
@@ -179,7 +210,7 @@ export function applyVimrc(source: string): AppliedVimrc {
       if (contexts) for (const context of contexts) Vim.mapclear(context);
       else Vim.mapclear();
       for (const mode of ["normal", "visual", "insert"] as const) {
-        if (!contexts || contexts.includes(mode)) mappedKeys[mode].clear();
+        if (!contexts || contexts.includes(mode)) mappedLhs[mode].clear();
       }
       return;
     }
@@ -192,6 +223,11 @@ export function applyVimrc(source: string): AppliedVimrc {
     report("unsupported", line.split(/\s/)[0] ?? line);
   });
 
+  const mappedKeys: Record<MapMode, Set<string>> = {
+    normal: new Set([...mappedLhs.normal].map(firstKey)),
+    visual: new Set([...mappedLhs.visual].map(firstKey)),
+    insert: new Set([...mappedLhs.insert].map(firstKey)),
+  };
   const result: AppliedVimrc = { problems, mappedKeys };
   applied = { source, result };
   return result;
