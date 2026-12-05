@@ -35,6 +35,7 @@ import {
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
+import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
@@ -84,6 +85,12 @@ const CLONE_ENV = {
   GIT_TERMINAL_PROMPT: "0",
   // English progress without overriding LC_CTYPE, which a global post-checkout hook inherits.
   LANGUAGE: "C",
+} satisfies NodeJS.ProcessEnv;
+const SSH_FALLBACK_ENV = {
+  ...CLONE_ENV,
+  // Refuse GUI askpass prompts during an automatic SSH fallback; ssh-agent still answers.
+  SSH_ASKPASS: "",
+  SSH_ASKPASS_REQUIRE: "never",
 } satisfies NodeJS.ProcessEnv;
 // Well inside the tracker's stall window, at about the pace git itself reports.
 const LFS_DOWNLOAD_POLL_INTERVAL = Duration.seconds(2);
@@ -169,22 +176,71 @@ function publishPushFailureDetail(input: {
   }
 }
 
+type CloneFallback =
+  | { readonly protocol: "https"; readonly url: string }
+  | { readonly protocol: "ssh"; readonly url: string };
+
 /**
- * SSH rejection can be retried over HTTPS when the host's credential helper is available.
- * Explicit SSH requests must not fall back; unknown URL shapes must not be guessed.
+ * SSH rejection can be retried over HTTPS when the host's credential helper is available,
+ * and a GitHub HTTPS authentication failure can be retried over SSH. Explicit protocol
+ * requests and embedded URL credentials must not fall back; unknown URL shapes must not be guessed.
  */
-function httpsFallbackUrl(
+function fallbackClone(
   input: SourceControlCloneRepositoryInput,
   prepared: SourceControlPreparedClone,
-): string | null {
-  if (input.protocol === "ssh" || cloneUrlProtocol(prepared.cloneUrl) !== "ssh") return null;
-  if (prepared.repository?.sshUrl === prepared.cloneUrl) return prepared.repository.url;
-  return cloneUrlForProtocol(prepared.cloneUrl, "https");
+): CloneFallback | null {
+  const protocol = cloneUrlProtocol(prepared.cloneUrl);
+  if (protocol === "ssh") {
+    if (input.protocol === "ssh") return null;
+    const url =
+      prepared.repository?.sshUrl === prepared.cloneUrl
+        ? prepared.repository.url
+        : cloneUrlForProtocol(prepared.cloneUrl, "https");
+    return url === null || url === prepared.cloneUrl ? null : { protocol: "https", url };
+  }
+  if (
+    protocol === "https" &&
+    input.protocol !== "https" &&
+    /^https:\/\//i.test(prepared.cloneUrl) &&
+    prepared.remoteUrl === prepared.cloneUrl &&
+    sourceControlDefinitions.recognizeRemote(prepared.cloneUrl)?.kind === "github"
+  ) {
+    const url = cloneUrlForProtocol(prepared.cloneUrl, "ssh");
+    return url === null || url === prepared.cloneUrl ? null : { protocol: "ssh", url };
+  }
+  return null;
 }
 
 const isSshRejection = (error: SourceControlRepositoryError) =>
   isGitCommandError(error.cause) &&
   (error.cause.reason === "authentication_failed" || error.cause.reason === "host_key_unverified");
+
+const isHttpsAuthRejection = (error: SourceControlRepositoryError) =>
+  isGitCommandError(error.cause) && error.cause.reason === "authentication_failed";
+
+function isRetryableFallbackError(
+  fallback: CloneFallback,
+  error: SourceControlRepositoryError,
+): boolean {
+  return fallback.protocol === "https" ? isSshRejection(error) : isHttpsAuthRejection(error);
+}
+
+function fallbackFailureDetail(
+  fallback: CloneFallback,
+  primaryError: SourceControlRepositoryError,
+  fallbackError: SourceControlRepositoryError,
+): string {
+  if (fallback.protocol === "https") {
+    return `${primaryError.detail} Cloning over HTTPS instead also failed: ${fallbackError.detail}`;
+  }
+  const primaryDetail = /[.!?]$/.test(primaryError.detail)
+    ? primaryError.detail
+    : `${primaryError.detail}.`;
+  const sshDetail = /[.!?]$/.test(fallbackError.detail)
+    ? fallbackError.detail
+    : `${fallbackError.detail}.`;
+  return `${primaryDetail} Cloning over SSH instead also failed: ${sshDetail} Run \`gh auth setup-git\` on the server or add an SSH key to your GitHub account, then retry.`;
+}
 
 function selectRemoteUrl(
   urls: SourceControlRepositoryCloneUrls,
@@ -367,6 +423,7 @@ export const make = Effect.gen(function* () {
     destinationPath: string,
     cloneUrl: string,
     options?: SourceControlCloneOptions,
+    env: NodeJS.ProcessEnv = CLONE_ENV,
   ) {
     const onProgress = options?.onProgress;
     // Git mixes progress and diagnostics on stderr; retain non-progress tail lines for failure details.
@@ -399,7 +456,7 @@ export const make = Effect.gen(function* () {
         maxOutputBytes: 256 * 1024,
         appendTruncationMarker: true,
         keepLineCallbacksAfterTruncation: true,
-        env: CLONE_ENV,
+        env,
         progress: { onStderrLine },
       })
       .pipe(
@@ -447,32 +504,36 @@ export const make = Effect.gen(function* () {
     options?: SourceControlCloneOptions,
   ) {
     const prepared = yield* prepareClone(input);
-    const httpsUrl = httpsFallbackUrl(input, prepared);
-    const remoteUrl = yield* runClone(
-      input,
-      prepared.destinationPath,
-      prepared.cloneUrl,
-      options,
-    ).pipe(
+    const fallback = fallbackClone(input, prepared);
+    const primary = runClone(input, prepared.destinationPath, prepared.cloneUrl, options).pipe(
       Effect.as(prepared.remoteUrl),
-      // @effect-diagnostics-next-line catchConditionalRefailToCatchIf:off - The condition also narrows httpsUrl for the fallback closure.
-      Effect.catch((sshError) =>
-        httpsUrl === null || !isSshRejection(sshError)
-          ? Effect.fail(sshError)
-          : runClone(input, prepared.destinationPath, httpsUrl, options).pipe(
-              Effect.as(redactRemoteUrl(httpsUrl)),
-              Effect.mapError(
-                (httpsError) =>
-                  new SourceControlRepositoryError({
-                    operation: "cloneRepository",
-                    provider: sshError.provider,
-                    detail: `${sshError.detail} Cloning over HTTPS instead also failed: ${httpsError.detail}`,
-                    cause: httpsError.cause,
-                  }),
-              ),
-            ),
-      ),
     );
+    const remoteUrl = yield* fallback === null
+      ? primary
+      : primary.pipe(
+          Effect.catchIf(
+            (error) => isRetryableFallbackError(fallback, error),
+            (primaryError) =>
+              runClone(
+                input,
+                prepared.destinationPath,
+                fallback.url,
+                options,
+                fallback.protocol === "ssh" ? SSH_FALLBACK_ENV : CLONE_ENV,
+              ).pipe(
+                Effect.as(redactRemoteUrl(fallback.url)),
+                Effect.mapError(
+                  (fallbackError) =>
+                    new SourceControlRepositoryError({
+                      operation: "cloneRepository",
+                      provider: primaryError.provider,
+                      detail: fallbackFailureDetail(fallback, primaryError, fallbackError),
+                      cause: fallbackError.cause,
+                    }),
+                ),
+              ),
+          ),
+        );
 
     // A ref list read while the clone ran saw an unborn HEAD and no refs.
     yield* git.invalidateRefs(prepared.destinationPath);

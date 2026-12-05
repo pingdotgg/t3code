@@ -33,7 +33,7 @@ export function PullRequestOverviewLoading({
   return (
     <View
       className="gap-5"
-      accessibilityLabel={gt("Loading pull request details")}
+      accessibilityLabel={gt`Loading pull request details`}
       accessibilityState={{ busy: true }}
     >
       <PullRequestStackCard params={params} state={stack} />
@@ -42,12 +42,12 @@ export function PullRequestOverviewLoading({
           compact
           title={
             summary.checksState === "passing"
-              ? gt("Checks completed")
+              ? gt`Checks completed`
               : summary.checksState === "failing"
-                ? gt("Checks failing")
+                ? gt`Checks failing`
                 : summary.checksState === "pending"
-                  ? gt("Checks running")
-                  : gt("Checks", { $context: "CI checks row" })
+                  ? gt`Checks running`
+                  : gt({ context: "CI checks row" })`Checks`
           }
           icon={
             summary.checksState === "passing"
@@ -68,7 +68,7 @@ export function PullRequestOverviewLoading({
         </PullRequestCardRow>
         <PullRequestCardRow
           compact
-          title={review?.accessibleLabel ?? gt("Reviews")}
+          title={review?.accessibleLabel ?? gt`Reviews`}
           icon={review?.icon ?? "bubble.left"}
           tint={review?.tint}
         >
@@ -78,10 +78,10 @@ export function PullRequestOverviewLoading({
           compact
           title={
             conflicting
-              ? gt("Conflicts with {branch}", { branch: summary.baseBranch })
+              ? gt`Conflicts with ${{ branch: summary.baseBranch }}`
               : clean
-                ? gt("No conflicts with {branch}", { branch: summary.baseBranch })
-                : gt("Branch", { $context: "git branch" })
+                ? gt`No conflicts with ${{ branch: summary.baseBranch }}`
+                : gt({ context: "git branch" })`Branch`
           }
           icon={
             conflicting ? PullRequestGlyph.conflicting : clean ? "checkmark.circle" : "arrow.branch"

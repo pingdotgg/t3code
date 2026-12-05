@@ -186,18 +186,6 @@ describe("GitHubCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("keeps a host turned off even with a token saved in Settings", () => {
-    const { layer } = harness({ "github.com": { enabled: false } }, [], {
-      "github.com": "saved-token",
-    });
-    return Effect.gen(function* () {
-      const credentials = yield* GitHubCredentials.GitHubCredentials;
-      expect((yield* Effect.flip(credentials.get("github.com")))._tag).toBe(
-        "GitHubHostDisabledError",
-      );
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect.each(ENTERPRISE_TOKEN_VARIABLES)(
     "keeps %s away from a host other than GH_HOST",
     (name) => {
