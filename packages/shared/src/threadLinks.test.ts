@@ -484,6 +484,9 @@ describe("thread links", () => {
     expect(relabelThreadLinks("Intro\n    <t3-thread://v2/local/prose>", local, () => "New")).toBe(
       "Intro\n    [New](t3-thread://v2/local/prose)",
     );
+    const htmlBlock = "2. Intro\n\n<pre>\nExample `<t3-thread://v2/local/t1>`\n</pre>";
+    expect(threadLinkRefs(htmlBlock, local)).toEqual([]);
+    expect(relabelThreadLinks(htmlBlock, local, () => "New")).toBe(htmlBlock);
   });
 
   it("ends code where CommonMark does, so a link after it stays live", () => {
@@ -551,6 +554,7 @@ describe("thread links", () => {
       ["1. Stray ` tick", `    > ${after} and \`code\``],
       ["1. Intro", "", "    Stray ` tick", `    > ${after} and \`code\``],
       ["- Intro", "", "Use `example", `    > ${hidden} end\``, after],
+      ["1. Use `example", `2. ${after} and \`code\``],
       ...["- - -", "* \t* *", "___", "===", "-"].flatMap((boundary) => [
         ["Stray ` tick", boundary, `${after} and \`code\``],
         ["> Stray ` tick", `> ${boundary}`, `> ${after} and \`code\``],
@@ -575,6 +579,10 @@ describe("thread links", () => {
       ...["--- text", "== =", "-_*", "    ==="].map((line) => ["Use `example", line]),
       ["> Use `example", ">     ---"],
       ["> Use `example", "==="],
+      ["Use `example", "2. item"],
+      ["> Use `example", "> 10) item"],
+      ["Use `example", "+ "],
+      ["Use `example", "* \t"],
     ]) {
       const source = [...markdown, "<t3-thread://v2/local/t1> end`"].join("\n");
       expect(threadLinkRefs(source, local)).toEqual([]);
