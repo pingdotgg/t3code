@@ -1,5 +1,5 @@
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
-import { useRef, useState, type MouseEvent } from "react";
+import { useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../ui/button";
@@ -33,26 +33,70 @@ function onMouseButtonsReleased(onRelease: () => void): () => void {
   return stop;
 }
 
+export interface TimelineMinimapViewport {
+  readonly hasPersistentGutter: boolean;
+  readonly hitStrip: { readonly left: number; readonly width: number };
+  readonly currentIndex: number | null;
+  readonly atEnd: boolean;
+}
+
+export type TimelineMinimapStore = ReturnType<typeof createTimelineMinimapStore>;
+
+// Scroll position and gutter measurements change on scroll and while a turn streams; keeping
+// them out of the timeline's state re-renders only the minimap, not the timeline and its list.
+export function createTimelineMinimapStore() {
+  let snapshot: TimelineMinimapViewport = {
+    hasPersistentGutter: false,
+    hitStrip: { left: 0, width: 0 },
+    currentIndex: null,
+    atEnd: false,
+  };
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    update: (patch: Partial<TimelineMinimapViewport>) => {
+      const next = { ...snapshot, ...patch };
+      if (
+        next.hasPersistentGutter === snapshot.hasPersistentGutter &&
+        next.hitStrip.left === snapshot.hitStrip.left &&
+        next.hitStrip.width === snapshot.hitStrip.width &&
+        next.currentIndex === snapshot.currentIndex &&
+        next.atEnd === snapshot.atEnd
+      ) {
+        return;
+      }
+      snapshot = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
 export function TimelineMinimap({
-  hasPersistentGutter,
-  hitStrip: { left: hitStripLeft, width: hitStripWidth },
-  currentIndex,
-  atEnd,
+  viewport,
   items,
   stripMap,
   onWheel,
   onSelect,
 }: {
-  hasPersistentGutter: boolean;
-  hitStrip: { left: number; width: number };
-  currentIndex: number | null;
-  atEnd: boolean;
+  viewport: TimelineMinimapStore;
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
   onWheel: (event: WheelEvent) => void;
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
   const gt = useGT();
+  const {
+    hasPersistentGutter,
+    hitStrip: { left: hitStripLeft, width: hitStripWidth },
+    currentIndex,
+    atEnd,
+  } = useSyncExternalStore(viewport.subscribe, viewport.getSnapshot);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const wheelTargetRef = (node: HTMLDivElement | null) => {
     if (!node) return;

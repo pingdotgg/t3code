@@ -92,6 +92,7 @@ import {
   isTimelineMinimapTurnVisible,
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStrip,
+  TIMELINE_MINIMAP_MIN_ITEMS,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
@@ -111,7 +112,7 @@ import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
-import { TimelineMinimap } from "./TimelineMinimap";
+import { createTimelineMinimapStore, TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
   type TimelineRowActivityState,
@@ -227,6 +228,52 @@ const TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH = {
 } as const satisfies MaintainScrollAtEndOptions;
 
 const CITED_HISTORY_LOADING: CitedHistory = { _tag: "loading" };
+
+const NO_GAP_SEAMS_BY_ROW: ReadonlyMap<string | null, ReadonlyArray<string>> = new Map();
+
+const NO_PENDING_APPROVALS_BY_REQUEST_ID: ReadonlyMap<
+  PendingApproval["requestId"],
+  PendingApproval
+> = new Map();
+
+// Module functions rather than inline filters: the compiler cannot memoize what a hook
+// separates from its use, and the request map feeds the row context every row reads.
+function visiblePendingApprovals(
+  pendingApprovals: ReadonlyArray<PendingApproval>,
+  heldApprovalRequestIds: ReadonlySet<string> | undefined,
+) {
+  return pendingApprovals.filter((approval) => !heldApprovalRequestIds?.has(approval.requestId));
+}
+
+function visiblePendingApprovalsByRequestId(
+  pendingApprovals: ReadonlyArray<PendingApproval>,
+  heldApprovalRequestIds: ReadonlySet<string> | undefined,
+) {
+  const visible = visiblePendingApprovals(pendingApprovals, heldApprovalRequestIds);
+  return visible.length === 0
+    ? NO_PENDING_APPROVALS_BY_REQUEST_ID
+    : new Map(visible.map((approval) => [approval.requestId, approval]));
+}
+
+// Approvals no work row shows render in the list footer instead.
+function unmatchedPendingApprovals(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  pendingApprovals: ReadonlyArray<PendingApproval>,
+  heldApprovalRequestIds: ReadonlySet<string> | undefined,
+) {
+  const visible = visiblePendingApprovals(pendingApprovals, heldApprovalRequestIds);
+  if (visible.length === 0) return visible;
+  const matchedApprovalRequestIds = new Set<string>();
+  for (const row of rows) {
+    const entries =
+      row.kind === "work" ? row.groupedEntries : row.kind === "work-live" ? [row.entry] : [];
+    for (const entry of entries) {
+      const item = entry.projectedItem?.item;
+      if (item?.type === "approval_request") matchedApprovalRequestIds.add(item.requestId);
+    }
+  }
+  return visible.filter((approval) => !matchedApprovalRequestIds.has(approval.requestId));
+}
 
 export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
@@ -519,12 +566,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
 
-  const preserveDisclosurePosition = (anchorKey: string, pauseLiveFollow = false) => {
-    const list = listRef.current;
-    if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
-    list.cancelScroll();
-    list.anchorVisibleContent({ key: anchorKey });
-  };
+  // Stable so the toggles and the row context it feeds keep their identity as isWorking flips.
+  const preserveDisclosurePosition = useStableCallback(
+    (anchorKey: string, pauseLiveFollow = false) => {
+      const list = listRef.current;
+      if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
+      list.cancelScroll();
+      list.anchorVisibleContent({ key: anchorKey });
+    },
+  );
 
   // Turn and attempt folds reveal later rows rather than growing their own row.
   const onToggleTurnFold = (runId: RunId) => {
@@ -700,10 +750,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? new Set(paintedExpandedAttemptIds).add(activeFindAttemptId)
       : paintedExpandedAttemptIds;
 
-  const isVisiblePendingApproval = (approval: PendingApproval) =>
-    !heldApprovalRequestIds?.has(approval.requestId);
   const pendingApprovalRequestIds = new Set(
-    pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
+    visiblePendingApprovals(pendingApprovals, heldApprovalRequestIds).map(
+      (approval) => approval.requestId,
+    ),
   );
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
@@ -727,19 +777,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
-  const matchedApprovalRequestIds = new Set<string>();
-  for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
-    const entries =
-      row.kind === "work" ? row.groupedEntries : row.kind === "work-live" ? [row.entry] : [];
-    for (const entry of entries) {
-      const item = entry.projectedItem?.item;
-      if (item?.type === "approval_request") matchedApprovalRequestIds.add(item.requestId);
-    }
-  }
-  const unmatchedPendingApprovals = pendingApprovals.filter(
-    (approval) =>
-      isVisiblePendingApproval(approval) && !matchedApprovalRequestIds.has(approval.requestId),
-  );
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
   const minimapItems = deriveTimelineMinimapItems(rows);
@@ -752,7 +789,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     restoringThreadPosition && restoreRowIndex >= 0 ? { indices: [restoreRowIndex] } : undefined;
   const showsEmptyState =
     rows.length === 0 &&
-    unmatchedPendingApprovals.length === 0 &&
+    pendingApprovalRequestIds.size === 0 &&
     !isWorking &&
     parentThreadLink === null &&
     historyControls === undefined &&
@@ -823,7 +860,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onCitationListLoad();
     setFindListReady(true);
   };
-  const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
+  const [minimapViewport] = useState(createTimelineMinimapStore);
   // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
   // while full screen releases its pin too.
   const onAppFullscreenChange = (rowId: string, fullscreen: boolean) => {
@@ -854,9 +891,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
           ...(alwaysRenderIndices.length === 0 ? {} : { indices: alwaysRenderIndices }),
           ...(alwaysRenderKeys.length === 0 ? {} : { keys: alwaysRenderKeys }),
         };
-  const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
-  const [minimapCurrentIndex, setMinimapCurrentIndex] = useState<number | null>(null);
-  const [minimapAtEnd, setMinimapAtEnd] = useState(false);
   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
       onAnchorReady(anchorMessageId, info.anchorIndex);
@@ -888,7 +922,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
-    if (!state || minimapItems.length === 0) {
+    // Below the minimum the minimap renders nothing, so skip measuring for it.
+    if (!state || minimapItems.length < TIMELINE_MINIMAP_MIN_ITEMS) {
       return;
     }
 
@@ -939,14 +974,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
       visibleEnd: currentRange.end,
       rowIndices: minimapRowIndices,
     });
-    setMinimapCurrentIndex((current) =>
-      current === nextCurrentIndex ? current : nextCurrentIndex,
-    );
-    // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
-    setMinimapAtEnd(
-      viewport !== undefined &&
+    minimapViewport.update({
+      currentIndex: nextCurrentIndex,
+      // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
+      atEnd:
+        viewport !== undefined &&
         viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1,
-    );
+    });
   });
 
   const minimapRefreshFrameRef = useRef<number | null>(null);
@@ -1035,16 +1069,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const sideGutter = lane
       ? lane.getBoundingClientRect().left - viewportElement.getBoundingClientRect().left
       : 0;
-    const nextHasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(sideGutter);
-    setMinimapHasPersistentGutter((current) =>
-      current === nextHasPersistentGutter ? current : nextHasPersistentGutter,
-    );
-    const nextHitStrip = resolveTimelineMinimapHitStrip(sideGutter);
-    setMinimapHitStrip((current) =>
-      current.left === nextHitStrip.left && current.width === nextHitStrip.width
-        ? current
-        : nextHitStrip,
-    );
+    minimapViewport.update({
+      hasPersistentGutter: resolveTimelineMinimapHasPersistentGutter(sideGutter),
+      hitStrip: resolveTimelineMinimapHitStrip(sideGutter),
+    });
   };
   // Rows added, removed or rewrapped (chat width) change the content size,
   // which moves the scroll position, the overflow, and the content lane width.
@@ -1084,57 +1112,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     };
   };
 
-  // Built from props after the last hook so the compiler can memoize the row context; a map
-  // made before a hook would rebuild it, and re-render every row, on each streamed update.
-  const pendingApprovalsByRequestId = new Map(
-    pendingApprovals
-      .filter(isVisiblePendingApproval)
-      .map((approval) => [approval.requestId, approval]),
-  );
-  const sharedState: TimelineRowSharedState = {
-    pendingApprovals: pendingApprovalsByRequestId,
-    respondingRequestIds,
-    canOperateThread,
-    onRespondToApproval,
-    citationRequest: readyCitationRequest,
-    onReplyToResponse,
-    listRef,
-    timestampFormat,
-    routeThreadKey,
-    threadRef: citationThreadRef,
-    markdownCwd,
-    resolvedTheme,
-    workspaceRoot,
-    skills,
-    runs,
-    activeThreadEnvironmentId,
-    onRevertToTurnCount,
-    onRunShellCommand,
-    findActive,
-    onImageExpand,
-    onFileOpen,
-    onUseArtifactTemplate,
-    onSendAppMessage,
-    onAppFullscreenChange,
-    onFileDownload,
-    openPullRequest,
-    onOpenToolDiff,
-    onOpenThread,
-    renderHtmlRender,
-    turnItemSource,
-    workflowOpening,
-    onForkFromRun,
-    onToggleTurnFold,
-    onToggleAttemptFold,
-    onToggleWorkGroup,
-    onToggleWorkEntry: (anchorKey) => preserveDisclosurePosition(anchorKey, true),
-    onCancelWorktreeSetup: onCancelWorktreeSetup ?? null,
-    retryableWorkspacePreparationRunIds,
-    onRetryWorkspacePreparation: onRetryWorkspacePreparation ?? null,
-    onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
-    onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
-    workGroupViewState,
-  };
   const compactionAwaitingRow =
     isCompacting &&
     !rows.some(
@@ -1331,6 +1308,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return next;
     });
   };
+  // Stable so loaded rows need not re-render when the history controls are rebuilt.
+  const loadGap = useStableCallback(
+    (seam: string) => historyControls?.onLoadGap?.(seam) ?? Promise.resolve(),
+  );
   const onAudioUnmount = useStableCallback((audio: HTMLAudioElement) => {
     setPlayingAudioRows((current) => {
       if (!current.has(audio)) return current;
@@ -1339,22 +1320,67 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return next;
     });
   });
-  const gapSeamsByRow = historyGapSeamsByRow(
-    historyControls?.gaps,
-    rows,
-    timelineRowHistoryEndOrdinal,
-  );
+  const gapSeamsByRow =
+    historyControls?.onLoadGap && historyControls.gaps?.length
+      ? historyGapSeamsByRow(historyControls.gaps, rows, timelineRowHistoryEndOrdinal)
+      : NO_GAP_SEAMS_BY_ROW;
   const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
-  const onLoadGap = historyControls?.onLoadGap;
-  const gapControls = (rowId: string | null) =>
-    onLoadGap
-      ? gapSeamsByRow
-          .get(rowId)
-          ?.map((seam) => <TimelineHistoryGap key={seam} onLoad={() => onLoadGap(seam)} />)
-      : null;
+  const footerPendingApprovals = unmatchedPendingApprovals(
+    rows,
+    pendingApprovals,
+    heldApprovalRequestIds,
+  );
+  // Built after the last hook so the compiler memoizes the row context: anything a hook
+  // separates from its use is rebuilt every render, re-rendering every row per streamed update.
+  const sharedState: TimelineRowSharedState = {
+    pendingApprovals: visiblePendingApprovalsByRequestId(pendingApprovals, heldApprovalRequestIds),
+    respondingRequestIds,
+    canOperateThread,
+    onRespondToApproval,
+    citationRequest: readyCitationRequest,
+    onReplyToResponse,
+    listRef,
+    timestampFormat,
+    routeThreadKey,
+    threadRef: citationThreadRef,
+    markdownCwd,
+    resolvedTheme,
+    workspaceRoot,
+    skills,
+    runs,
+    activeThreadEnvironmentId,
+    onRevertToTurnCount,
+    onRunShellCommand,
+    findActive,
+    onImageExpand,
+    onFileOpen,
+    onUseArtifactTemplate,
+    onSendAppMessage,
+    onAppFullscreenChange,
+    onFileDownload,
+    openPullRequest,
+    onOpenToolDiff,
+    onOpenThread,
+    renderHtmlRender,
+    turnItemSource,
+    workflowOpening,
+    onForkFromRun,
+    onToggleTurnFold,
+    onToggleAttemptFold,
+    onToggleWorkGroup,
+    onToggleWorkEntry: (anchorKey) => preserveDisclosurePosition(anchorKey, true),
+    onCancelWorktreeSetup: onCancelWorktreeSetup ?? null,
+    retryableWorkspacePreparationRunIds,
+    onRetryWorkspacePreparation: onRetryWorkspacePreparation ?? null,
+    onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
+    onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
+    workGroupViewState,
+  };
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
-      {gapControls(item.id)}
+      {gapSeamsByRow.size === 0 ? null : (
+        <TimelineHistoryGaps seamsByRow={gapSeamsByRow} rowId={item.id} onLoadGap={loadGap} />
+      )}
       <div
         className="messages-timeline-row-frame"
         onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
@@ -1374,26 +1400,24 @@ const ConversationTimeline = memo(function ConversationTimeline({
       </div>
     </TimelineRowCtx>
   );
-  const listExtraData = {
-    identity: listIdentityKey,
-    rowCount: rows.length,
-    sharedState,
-    gapRowsKey,
-  };
+  // Rows re-render from their own data; anything here re-renders every mounted row.
+  const listExtraData = { identity: listIdentityKey, sharedState, gapRowsKey };
   const timelineListFooter = (
     <TimelineListFooter
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
       onGrow={onFooterGrow}
       status={footerStatus}
     >
-      {gapControls(null)}
+      {gapSeamsByRow.size === 0 ? null : (
+        <TimelineHistoryGaps seamsByRow={gapSeamsByRow} rowId={null} onLoadGap={loadGap} />
+      )}
       {footer}
-      {unmatchedPendingApprovals.length > 0 ? (
+      {footerPendingApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>
           <div className="messages-timeline-row-frame">
             <div className="chat-content-lane overflow-x-clip" data-timeline-root="true">
               <WorkLogBlock>
-                {unmatchedPendingApprovals.map((approval) => (
+                {footerPendingApprovals.map((approval) => (
                   <TimelinePendingApprovalRow key={approval.requestId} approval={approval} />
                 ))}
               </WorkLogBlock>
@@ -1504,10 +1528,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             />
             <TimelineMinimap
               items={minimapItems}
-              hasPersistentGutter={minimapHasPersistentGutter}
-              hitStrip={minimapHitStrip}
-              currentIndex={minimapCurrentIndex}
-              atEnd={minimapAtEnd}
+              viewport={minimapViewport}
               stripMap={minimapStripMap}
               onWheel={forwardMinimapWheel}
               onSelect={(item) => {
@@ -1552,6 +1573,20 @@ function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
       </div>
     </div>
   );
+}
+
+function TimelineHistoryGaps({
+  seamsByRow,
+  rowId,
+  onLoadGap,
+}: {
+  seamsByRow: ReadonlyMap<string | null, ReadonlyArray<string>>;
+  rowId: string | null;
+  onLoadGap: (seam: string) => Promise<unknown>;
+}) {
+  return seamsByRow
+    .get(rowId)
+    ?.map((seam) => <TimelineHistoryGap key={seam} onLoad={() => onLoadGap(seam)} />);
 }
 
 function TimelineHistoryGap({ onLoad }: { onLoad: () => Promise<unknown> }) {
