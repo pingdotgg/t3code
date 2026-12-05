@@ -15,7 +15,32 @@ it.each([
     "aaaaaaaaaa…zzzzzzzzzzz",
   ],
   ["skin tone at the tail cut", "a".repeat(20) + "👍🏽" + "z".repeat(9), "aaaaaaaaaaaa…zzzzzzzzz"],
-])("omits a split emoji: %s", (_description, branch, expected) => {
+  [
+    "Devanagari conjunct at the head cut",
+    "a".repeat(10) + "क्ष" + "z".repeat(20),
+    "aaaaaaaaaa…zzzzzzzzzzz",
+  ],
+  [
+    "Bengali conjunct at the tail cut",
+    "a".repeat(20) + "ক্ষ" + "z".repeat(10),
+    "aaaaaaaaaaaa…zzzzzzzzzz",
+  ],
+  [
+    "Malayalam chillu conjunct at the head cut",
+    "a".repeat(10) + "ൻ്റ" + "z".repeat(20),
+    "aaaaaaaaaa…zzzzzzzzzzz",
+  ],
+  [
+    "Malayalam dot reph before a conjunct",
+    "a".repeat(11) + "ൎക്ത" + "z".repeat(10),
+    "aaaaaaaaaaa…zzzzzzzzzz",
+  ],
+  [
+    "ZWNJ breaking a conjunct at the head cut",
+    "a".repeat(9) + "क्\u200cष" + "z".repeat(20),
+    "aaaaaaaaaक्\u200c…zzzzzzzzzzz",
+  ],
+])("omits a split character sequence: %s", (_description, branch, expected) => {
   expect(compactMenuBranchLabel(branch)).toBe(expected);
 });
 
