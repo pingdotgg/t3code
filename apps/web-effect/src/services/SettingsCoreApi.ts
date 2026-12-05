@@ -49,6 +49,7 @@ import {
 import { storedJson, storedString, type StoredValue } from "../lib/storage.ts";
 import {
   errorMessage,
+  HiddenNavigationEntries,
   type CoreDevicePreferences,
   type CoreDevicePreferencesPatch,
   type CoreLicenseEntry,
@@ -420,6 +421,11 @@ const VOICE_CLEANUP_GRANT_KEY = "t3code:voice-cleanup-grant:v1";
 // only apps/web writes survive a round trip.
 const storedClientSettings = storedJson(CLIENT_SETTINGS_STORAGE_KEY, ClientSettingsSchema);
 const storedTypographyAdvanced = storedJson(TYPOGRAPHY_ADVANCED_STORAGE_KEY, Schema.Boolean);
+// apps/web's useHiddenNavigationEntries key, so both apps hide the same links.
+const storedHiddenNavigationEntries = storedJson(
+  "t3code.hiddenNavigationEntries",
+  HiddenNavigationEntries,
+);
 const storedVoiceAudioGrant = storedJson(VOICE_AUDIO_GRANT_KEY, Schema.Unknown);
 const storedVoiceCleanupGrant = storedJson(VOICE_CLEANUP_GRANT_KEY, Schema.Unknown);
 const storedThemePreference = storedString(THEME_STORAGE_KEY, Schema.String);
@@ -482,6 +488,7 @@ function readVoicePreferences(): Pick<
 
 function readDevicePreferences(): CoreDevicePreferences {
   return {
+    hiddenNavigationEntries: storedHiddenNavigationEntries.readOr([]),
     typographyAdvanced: storedTypographyAdvanced.readOr(false),
     ...readVoicePreferences(),
   };
@@ -525,6 +532,9 @@ function replaceAudioChoice(choice: unknown) {
 }
 
 function writeDevicePreferences(previous: CoreDevicePreferences, next: CoreDevicePreferences) {
+  if (previous.hiddenNavigationEntries !== next.hiddenNavigationEntries) {
+    storedHiddenNavigationEntries.write(next.hiddenNavigationEntries);
+  }
   if (previous.typographyAdvanced !== next.typographyAdvanced) {
     storedTypographyAdvanced.write(next.typographyAdvanced);
   }

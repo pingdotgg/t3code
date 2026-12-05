@@ -229,6 +229,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
   },
   { id: "composer-context", title: msg("Composer context"), to: "appearance" },
   {
+    id: "navigation-entries",
+    title: msg("Navigation entries"),
+    to: "general",
+    searchTerms: [msg("hide show sidebar tabs pull requests issues usage")],
+  },
+  {
     id: "project-grouping",
     title: msg("Project grouping"),
     to: "general",

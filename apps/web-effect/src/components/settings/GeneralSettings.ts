@@ -9,11 +9,16 @@ import {
   TimestampFormat,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import {
+  NAVIGATION_ENTRY_LABELS,
+  OPTIONAL_NAVIGATION_ENTRIES,
+} from "@t3tools/client-runtime/navigation-entries";
 
 import {
   CoreFormMessage,
   makeCoreSettingsForm,
   setClient,
+  setDevice,
   type CoreFormContext,
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
@@ -99,7 +104,52 @@ function confirmationRow(
   });
 }
 
-function GeneralSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
+/** apps/web's SidebarNavigationSettings: the sidebar links this device shows. */
+function navigationEntriesRow(
+  h: CoreFormH,
+  m: M,
+  hidden: CoreFormContext["device"]["hiddenNavigationEntries"],
+) {
+  return Settings.Row(h, {
+    id: "navigation-entries",
+    title: settingTitle("navigation-entries", m),
+    description: m(
+      msg(
+        "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.",
+      ),
+    ),
+    reset:
+      hidden.length > 0
+        ? Settings.ResetButton(h, {
+            label: m(msg("Show all navigation entries")),
+            onPress: setDevice({ hiddenNavigationEntries: [] }),
+          })
+        : null,
+    control: h.div.class("flex w-44 flex-col gap-3").children(
+      OPTIONAL_NAVIGATION_ENTRIES.map((entry) => {
+        const label = m(NAVIGATION_ENTRY_LABELS[entry]);
+        const shown = !hidden.includes(entry);
+        return h.div
+          .key(entry)
+          .class("flex items-center justify-between gap-4 text-sm")
+          .children(
+            label,
+            Switch(h, {
+              checked: shown,
+              label: m(msg`Show ${{ entry: label }} in navigation`),
+              onToggle: setDevice({
+                hiddenNavigationEntries: shown
+                  ? [...hidden, entry]
+                  : hidden.filter((value) => value !== entry),
+              }),
+            }),
+          );
+      }),
+    ),
+  });
+}
+
+function GeneralSettingsView(h: CoreFormH, { m, client, device }: CoreFormContext) {
   const languageValue = SUPPORTED_LOCALES.includes(client.language)
     ? client.language
     : SYSTEM_LANGUAGE;
@@ -153,6 +203,7 @@ function GeneralSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
       id: "sidebar",
       title: m(msg("Sidebar")),
       children: [
+        navigationEntriesRow(h, m, device.hiddenNavigationEntries),
         Settings.Row(h, {
           id: "project-grouping",
           title: settingTitle("project-grouping", m),

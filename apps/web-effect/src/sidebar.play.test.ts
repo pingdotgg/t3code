@@ -377,3 +377,25 @@ it.effect("remembers recent thread searches and fills the field from them", () =
     yield* play.expect(recent).toBeAbsent();
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("General hides a navigation entry from the sidebar until it is shown again", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const usage = HtmlLocator.role("button", { name: "Usage" });
+    yield* play.expect(usage).toExist();
+
+    yield* play.click(HtmlLocator.role("switch", { name: "Show Usage in navigation" }));
+    yield* play.expect(usage).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Pull requests" })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Show all navigation entries" }));
+    yield* play.expect(usage).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { server: { shell }, url: "/settings/general" },
+        ServerConfigFixtures.makeMemory(ServerConfigFixtures.serverConfig()),
+      ),
+    ),
+  ),
+);

@@ -6,6 +6,7 @@ import {
   EnvironmentId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { OPTIONAL_NAVIGATION_ENTRIES } from "@t3tools/client-runtime/navigation-entries";
 
 /** What the core settings sections read from the connected server's config. */
 export const CoreServerState = Schema.Struct({
@@ -43,8 +44,13 @@ export const CoreVoiceDestination = Schema.Literals([
 ]);
 export type CoreVoiceDestination = typeof CoreVoiceDestination.Type;
 
+/** The sidebar links a device may hide; Settings always shows. */
+export const HiddenNavigationEntries = Schema.Array(Schema.Literals(OPTIONAL_NAVIGATION_ENTRIES));
+export type HiddenNavigationEntries = typeof HiddenNavigationEntries.Type;
+
 /** Device-local preferences that apps/web keeps outside client settings. */
 export const CoreDevicePreferences = Schema.Struct({
+  hiddenNavigationEntries: HiddenNavigationEntries,
   typographyAdvanced: Schema.Boolean,
   voiceDestination: CoreVoiceDestination,
   voiceEnvironmentId: Schema.NullOr(EnvironmentId),
@@ -56,6 +62,7 @@ export const CoreDevicePreferences = Schema.Struct({
 export type CoreDevicePreferences = typeof CoreDevicePreferences.Type;
 
 export const CoreDevicePreferencesPatch = Schema.Struct({
+  hiddenNavigationEntries: Schema.optionalKey(HiddenNavigationEntries),
   typographyAdvanced: Schema.optionalKey(Schema.Boolean),
   voiceDestination: Schema.optionalKey(CoreVoiceDestination),
   voiceEnvironmentId: Schema.optionalKey(Schema.NullOr(EnvironmentId)),
@@ -66,6 +73,7 @@ export const CoreDevicePreferencesPatch = Schema.Struct({
 export type CoreDevicePreferencesPatch = typeof CoreDevicePreferencesPatch.Type;
 
 export const DEFAULT_CORE_DEVICE_PREFERENCES: CoreDevicePreferences = {
+  hiddenNavigationEntries: [],
   typographyAdvanced: false,
   voiceDestination: "unset",
   voiceEnvironmentId: null,

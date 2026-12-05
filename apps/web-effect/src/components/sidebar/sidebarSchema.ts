@@ -11,6 +11,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { StoredDraft } from "../../domain/composer/composerSchemas.ts";
+import { HiddenNavigationEntries } from "../../domain/settings/CoreSettingsDomain.ts";
 import { OlderSettledCut } from "../../model.ts";
 import { HostPressureEntry } from "./hostPressure.ts";
 import { SidebarProject, SidebarThread } from "./sidebarLogic.ts";
@@ -170,6 +171,8 @@ export const SidebarModel = Schema.Struct({
   search: Schema.String,
   searchHighlight: Schema.Number,
   searchHistoryOpen: Schema.Boolean,
+  /** The links this device hides from the footer, from its device preferences. */
+  hiddenNavigationEntries: HiddenNavigationEntries,
   settledVisibleCount: Schema.Number,
   projectFilterOpen: Schema.Boolean,
   projectQuery: Schema.String,
@@ -416,6 +419,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedBack: {},
   VisitedMainAppPage: { url: Schema.String },
   ChangedClientSettings: { settings: SidebarSettings },
+  ChangedHiddenNavigationEntries: { entries: HiddenNavigationEntries },
   ChangedEnvironment: { environment: SidebarEnvironment },
   ChangedGuestSharingEnvironments: { environmentIds: Schema.Array(Schema.String) },
   ChangedReadOnlyEnvironments: { environmentIds: Schema.Array(Schema.String) },

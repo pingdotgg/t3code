@@ -15,6 +15,10 @@ import {
 import * as Equal from "effect/Equal";
 
 import type { CoreThemeState, CoreThemeStatePatch } from "../../domain/settings/CoreThemes.ts";
+import type {
+  CoreDevicePreferences,
+  CoreDevicePreferencesPatch,
+} from "../../domain/settings/CoreSettingsDomain.ts";
 import {
   isDefaultThreadDetailsOrder,
   isDefaultThreadDetailsVisibility,
@@ -132,6 +136,7 @@ export interface RestoreSources {
   readonly client: ClientSettings | null;
   readonly server: ServerSettings | null;
   readonly theme: CoreThemeState | null;
+  readonly device: CoreDevicePreferences | null;
 }
 
 const current = (sources: RestoreSources, key: Key): unknown => {
@@ -153,6 +158,9 @@ const differs = (sources: RestoreSources, key: Key) => {
 export function changedDeviceSettingLabels(sources: RestoreSources): ReadonlyArray<string> {
   const theme = sources.theme;
   return [
+    ...((sources.device?.hiddenNavigationEntries.length ?? 0) > 0
+      ? [msg("Navigation entries")]
+      : []),
     ...(theme !== null && theme.preference !== "system" ? [msg("Theme")] : []),
     ...(theme !== null && theme.appearanceMode !== "system" ? [msg("Follow system")] : []),
     ...(theme !== null && (theme.halves.light !== null || theme.halves.dark !== null)
@@ -174,11 +182,13 @@ const ALL_KEYS = RESTORABLE.flatMap(([, keys]) => keys);
 /** What a restore writes: the theme, the device's client settings and the server's. */
 export function deviceDefaultsPatches(): {
   readonly theme: CoreThemeStatePatch;
+  readonly device: CoreDevicePreferencesPatch;
   readonly client: ClientSettingsPatch;
   readonly server: typeof ClientServerSettingsPatch.Type;
 } {
   return {
     theme: { preference: "system", appearanceMode: "system", halves: { light: null, dark: null } },
+    device: { hiddenNavigationEntries: [] },
     client: defaultsFor(ALL_KEYS.filter(isClientKey)),
     server: defaultsFor(ALL_KEYS.filter((key) => !isClientKey(key))),
   };

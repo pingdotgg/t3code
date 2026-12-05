@@ -9,6 +9,7 @@ const labels = (sources: Partial<Parameters<typeof changedDeviceSettingLabels>[0
     client: DEFAULT_CLIENT_SETTINGS,
     server: DEFAULT_SERVER_SETTINGS,
     theme: null,
+    device: null,
     ...sources,
   });
 

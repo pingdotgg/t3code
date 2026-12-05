@@ -35,6 +35,7 @@ import {
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveTheme } from "../queries/LiveTheme.ts";
+import { LiveDevicePreferences } from "../queries/LiveDevicePreferences.ts";
 import { GetManagedTunnel } from "../queries/settings/GetManagedTunnel.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import { Icons } from "./Icons.ts";
@@ -341,6 +342,7 @@ class RestoreDeviceDefaults extends Command.Service<RestoreDeviceDefaults>()(
         return Effect.all(
           [
             api.updateThemeState(patches.theme),
+            api.updateDevicePreferences(patches.device),
             api.updateClientSettings(patches.client),
             api.updateServerSettings(patches.server).pipe(Effect.ignore),
           ],
@@ -628,6 +630,7 @@ const SettingsDef = Html.component({
   queries: {
     client: { query: LiveClientSettings, args: () => ({}) },
     theme: { query: LiveTheme, args: () => ({}) },
+    device: { query: LiveDevicePreferences, args: () => ({}) },
     config: {
       query: LiveServerConfig,
       args: ({ props }) => {
@@ -1002,6 +1005,7 @@ const SettingsViewBase = SettingsDef.make({
       client: loaded(h.queries.client),
       server: model.serverSettings,
       theme: loaded(h.queries.theme),
+      device: loaded(h.queries.device),
     });
     const config = loaded(h.queries.config);
     const machine = config === null ? null : resolveEnvironmentMachineKind(config);
@@ -1543,6 +1547,7 @@ export const SettingsView = SettingsViewDialog.pipe(
     Layer.mergeAll(
       LiveClientSettings.layer,
       LiveTheme.layer,
+      LiveDevicePreferences.layer,
       LiveServerConfig.layer,
       GetManagedTunnel.layer,
     ),

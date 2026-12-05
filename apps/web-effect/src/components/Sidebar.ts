@@ -751,6 +751,7 @@ export const SidebarNoDeps = SidebarDef.make({
       search: "",
       searchHighlight: 0,
       searchHistoryOpen: false,
+      hiddenNavigationEntries: [],
       settledVisibleCount: SETTLED_INITIAL_COUNT,
       projectFilterOpen: false,
       projectQuery: "",
@@ -1012,6 +1013,8 @@ export const SidebarNoDeps = SidebarDef.make({
     PressedHome: ($) => $.emit(SidebarEvents.RequestedGoHome()),
     PressedHistory: ($, { direction }) => $.emit(SidebarEvents.RequestedHistory({ direction })),
     ChangedClientSettings: ($, { settings }) => $.evolve({ settings }),
+    ChangedHiddenNavigationEntries: ($, { entries }) =>
+      $.evolve({ hiddenNavigationEntries: entries }),
     ChangedEnvironment: ($, { environment }) => $.evolve({ environment }),
     ChangedGuestSharingEnvironments: ($, { environmentIds }) =>
       $.evolve({ guestSharingEnvironments: environmentIds }),
@@ -1247,6 +1250,18 @@ export const SidebarNoDeps = SidebarDef.make({
               ),
             );
           }),
+        ),
+      ),
+      Subscription.make(
+        "hiddenNavigationEntries",
+        Stream.unwrap(
+          Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
+            api.devicePreferences.pipe(
+              Stream.map((device) => device.hiddenNavigationEntries),
+              Stream.changes,
+              Stream.map((entries) => SidebarMessage.ChangedHiddenNavigationEntries({ entries })),
+            ),
+          ),
         ),
       ),
       Subscription.make("environment", [props.homeEnvironmentId ?? null], () => {
@@ -1953,6 +1968,7 @@ export const SidebarNoDeps = SidebarDef.make({
                           }).children(LucideIcon(h, Settings, { size: 16 })),
                         }),
                         pullRequestsSupported &&
+                          !model.hiddenNavigationEntries.includes("pullRequests") &&
                           sidebarTip(h, {
                             id: "pull-requests",
                             label: m(msg("Pull requests")),
@@ -1962,6 +1978,7 @@ export const SidebarNoDeps = SidebarDef.make({
                             }).children(LucideIcon(h, GitPullRequestArrow, { size: 16 })),
                           }),
                         issuesSupported &&
+                          !model.hiddenNavigationEntries.includes("issues") &&
                           sidebarTip(h, {
                             id: "issues",
                             label: m(
@@ -1974,15 +1991,16 @@ export const SidebarNoDeps = SidebarDef.make({
                               onPress: SidebarMessage.PressedNavigate({ target: "issues" }),
                             }).children(LucideIcon(h, CircleDot, { size: 16 })),
                           }),
-                        sidebarTip(h, {
-                          id: "usage",
-                          label: m(msg("Usage")),
-                          element: SidebarIconButton(h, {
+                        !model.hiddenNavigationEntries.includes("usage") &&
+                          sidebarTip(h, {
+                            id: "usage",
                             label: m(msg("Usage")),
-                            onPress: SidebarMessage.PressedNavigate({ target: "usage" }),
-                            active: h.props.activeRouteTag === "Usage",
-                          }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
-                        }),
+                            element: SidebarIconButton(h, {
+                              label: m(msg("Usage")),
+                              onPress: SidebarMessage.PressedNavigate({ target: "usage" }),
+                              active: h.props.activeRouteTag === "Usage",
+                            }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
+                          }),
                       ],
                   shownUndoNotice !== null ? UndoNotice(h, m, shownUndoNotice, undoShortcut) : null,
                   // In a browser it shows only while connected machines or providers can update.
