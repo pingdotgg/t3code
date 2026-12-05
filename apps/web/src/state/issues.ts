@@ -51,29 +51,23 @@ export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
-  const issuesSupported = useAtomValue(
-    environmentPresentations.serverConfigsAtom,
-    (configs) =>
-      Boolean(links?.length) &&
-      configs.get(environmentId)?.environment.capabilities.issues === true,
-  );
+  const issueReadMode = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) => {
+    const capabilities = configs.get(environmentId)?.environment.capabilities;
+    if (!links?.length || capabilities?.issues !== true) return null;
+    return capabilities.issueStates === true ? "batch" : "detail";
+  });
   const aggregate =
-    links?.length && issuesSupported
+    links?.length && issueReadMode !== null
       ? Atom.make((get): IssueState | null => {
-          const states = links.map(
-            (link) =>
-              selectEnvironmentQueryData(
-                get(
-                  issueEnvironment.detail(
-                    { environmentId, input: linkedIssueRef(link) },
-                    "sidebar",
-                  ),
-                ),
-              )?.state,
-          );
+          const states = links.map((link) => {
+            const target = { environmentId, input: linkedIssueRef(link) };
+            return link.tracker === "gitlab" && issueReadMode === "batch"
+              ? get(issueEnvironment.sidebarState(target))
+              : selectEnvironmentQueryData(get(issueEnvironment.detail(target, "sidebar")))?.state;
+          });
           const open = states.find((state) => state?.category === "open");
           if (open !== undefined) return open;
-          if (states.includes(undefined)) return null;
+          if (states.some((state) => state == null)) return null;
           return (
             states.find((state) => state?.closeReason && state.closeReason !== "completed") ??
             states[0] ??

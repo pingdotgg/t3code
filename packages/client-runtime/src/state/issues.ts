@@ -1,4 +1,5 @@
 import {
+  ISSUE_STATE_BATCH_LIMIT,
   WS_METHODS,
   type EnvironmentId,
   type IssueAssigneeCandidate,
@@ -13,11 +14,16 @@ import {
   type IssueListResult,
   type IssueRef,
   type IssueScopeRef,
+  type IssueStateSnapshot,
 } from "@t3tools/contracts";
+import * as Arr from "effect/Array";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Request from "effect/Request";
+import * as RequestResolver from "effect/RequestResolver";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
@@ -30,7 +36,26 @@ import {
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { request } from "../rpc/client.ts";
+import { request, requestInSession } from "../rpc/client.ts";
+import type { RpcSession } from "../rpc/session.ts";
+
+type IssueStatesRequest = ReturnType<typeof requestInSession<typeof WS_METHODS.issuesStates>>;
+
+interface GitLabStateRead {
+  readonly snapshot: IssueStateSnapshot | null;
+  readonly order: number;
+  readonly mayBeCached: boolean;
+}
+
+class IssueStateRequest extends Request.Class<
+  {
+    ref: IssueRef;
+    session: RpcSession;
+    supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+  },
+  GitLabStateRead,
+  Effect.Error<IssueStatesRequest>
+> {}
 
 type IssueCommentDraft = {
   readonly body: string;
@@ -233,6 +258,19 @@ export function createIssueCommentPager<E>(
 
 type IssueListRefreshMode = "manual" | "background";
 
+type IssueTarget = { readonly environmentId: EnvironmentId; readonly input: IssueRef };
+
+const detailRef = ({ projectId, tracker, host, scope, key }: IssueRef): IssueRef => ({
+  projectId,
+  tracker,
+  ...(host === undefined ? {} : { host: tracker === "gitlab" ? host.toLowerCase() : host }),
+  scope,
+  key,
+});
+
+const issueKey = ({ environmentId, input }: IssueTarget) =>
+  JSON.stringify([environmentId, detailRef(input)]);
+
 /**
  * Every read goes to a tracker API over the environment, so results are reused for a short while
  * and refreshed explicitly. Mutations run serially per environment: changes to one issue are
@@ -242,6 +280,32 @@ type IssueListRefreshMode = "manual" | "background";
 export function createIssueEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  let stateReadOrder = 0;
+  const gitLabState = Atom.family((_key: string) =>
+    Atom.make<GitLabStateRead | null>(null).pipe(Atom.setIdleTTL("5 minutes")),
+  );
+  const rememberGitLabState = (
+    target: IssueTarget,
+    { snapshot, order, mayBeCached }: GitLabStateRead,
+    registry: AtomRegistry.AtomRegistry,
+  ) => {
+    const atom = gitLabState(issueKey(target));
+    const previous = registry.get(atom);
+    if (previous) {
+      if (snapshot === null || previous.snapshot === null) {
+        // A missing issue has no timestamp. Only a later, fresh read can supersede it.
+        if (mayBeCached || order < previous.order) return;
+      } else {
+        // GraphQL has second precision. For ties, prefer a fresh read, then the one that started last.
+        const second = Math.floor(Date.parse(snapshot.updatedAt) / 1_000);
+        const previousSecond = Math.floor(Date.parse(previous.snapshot.updatedAt) / 1_000);
+        const olderRead =
+          mayBeCached === previous.mayBeCached ? order < previous.order : mayBeCached;
+        if (second < previousSecond || (second === previousSecond && olderRead)) return;
+      }
+    }
+    registry.set(atom, { snapshot, order, mayBeCached });
+  };
   const commandScheduler = createAtomCommandScheduler();
   const serialPerEnvironment = {
     mode: "serial",
@@ -277,7 +341,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     );
   });
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
-  const detail = createEnvironmentQueryAtomFamily(runtime, {
+  const detailQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (
@@ -290,22 +354,130 @@ export function createIssueEnvironmentAtoms<R, E>(
       const {
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      return yield* readOwing(detail({ environmentId, input }), (refresh) =>
-        request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
+      const target = { environmentId, input };
+      return yield* readOwing(detail(target), (refresh) => {
+        const read = request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input);
+        if (input.tracker !== "gitlab") return read;
+        const order = ++stateReadOrder;
+        return read.pipe(
+          Effect.tap(({ state, updatedAt, closedAt }) =>
+            Effect.map(AtomRegistry.AtomRegistry, (registry) => {
+              rememberGitLabState(
+                target,
+                { snapshot: { state, updatedAt, closedAt }, order, mayBeCached: !refresh },
+                registry,
+              );
+            }),
+          ),
+        );
+      });
+    }),
+  });
+  const gitLabDetail = Atom.family((key: string) => {
+    const [environmentId, input, scope] = JSON.parse(key) as [
+      EnvironmentId,
+      IssueRef,
+      string | null,
+    ];
+    const target = { environmentId, input };
+    const atom = gitLabState(issueKey(target));
+    return Atom.transform(detailQuery(target, scope ?? undefined), (get, query) => {
+      const detail = get(query);
+      const shared = get(atom)?.snapshot;
+      return shared == null
+        ? detail
+        : AsyncResult.map(detail, (issue) =>
+            issue.state.category === shared.state.category && issue.closedAt === shared.closedAt
+              ? issue
+              : { ...issue, state: shared.state, closedAt: shared.closedAt },
+          );
+    });
+  });
+  const detail = (target: IssueTarget, mountScope?: string) =>
+    target.input.tracker === "gitlab"
+      ? gitLabDetail(
+          JSON.stringify([target.environmentId, detailRef(target.input), mountScope ?? null]),
+        )
+      : detailQuery(target, mountScope);
+  const stateResolver = RequestResolver.makeWith<IssueStateRequest>({
+    batchKey: ({ request }) => request.session,
+    // Nearby sidebar rows can acquire their leases in separate renders.
+    delay: Effect.sleep("10 millis"),
+    collectWhile: () => true,
+    runAll: Effect.fnUntraced(function* (entries) {
+      const { session, supervisor } = entries[0].request;
+      const byScope = Arr.groupBy(entries, ({ request: { ref } }) =>
+        JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
+      );
+      yield* Effect.forEach(
+        Object.values(byScope).flatMap((group) => Arr.chunksOf(group, ISSUE_STATE_BATCH_LIMIT)),
+        Effect.fnUntraced(function* (batch) {
+          const order = ++stateReadOrder;
+          const { key: _key, ...scope } = batch[0].request.ref;
+          const result = yield* requestInSession(session, WS_METHODS.issuesStates, {
+            ...scope,
+            keys: [...new Set(batch.map(({ request }) => request.ref.key))],
+          }).pipe(
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Effect.map(
+              ({ states }) =>
+                new Map(
+                  states.map(({ key, state, updatedAt, closedAt }) => [
+                    key,
+                    { state, updatedAt, closedAt },
+                  ]),
+                ),
+            ),
+            Effect.exit,
+          );
+          for (const entry of batch) {
+            entry.completeUnsafe(
+              Exit.map(result, (states) => ({
+                snapshot: states.get(entry.request.ref.key) ?? null,
+                order,
+                mayBeCached: false,
+              })),
+            );
+          }
+        }),
+        { concurrency: 2, discard: true },
       );
     }),
   });
-  const detailRef = ({ projectId, tracker, host, scope, key }: IssueRef): IssueRef => ({
-    projectId,
-    tracker,
-    ...(host === undefined ? {} : { host }),
-    scope,
-    key,
+  const batchState = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:issues:sidebar-state",
+    staleTimeMs: 30_000,
+    onAnswer: (target: IssueTarget, read: GitLabStateRead | null, registry) =>
+      Effect.sync(() => {
+        if (read !== null) rememberGitLabState(target, read, registry);
+      }),
+    execute: Effect.fnUntraced(function* (ref: IssueRef) {
+      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const session = yield* SubscriptionRef.get(supervisor.session);
+      if (session._tag === "None") return null;
+      return yield* Effect.request(
+        new IssueStateRequest({ ref, session: session.value, supervisor }),
+        stateResolver,
+      );
+    }),
   });
-  const refreshDetail = (
-    { environmentId, input }: { readonly environmentId: EnvironmentId; readonly input: IssueRef },
-    registry: AtomRegistry.AtomRegistry,
-  ) => Effect.sync(() => registry.refresh(detail({ environmentId, input: detailRef(input) })));
+  const sidebarState = Atom.family((key: string) => {
+    const [environmentId, input] = JSON.parse(key) as [EnvironmentId, IssueRef];
+    const query = batchState({ environmentId, input });
+    const status = gitLabState(key);
+    return Atom.transform(query, (get, source) => {
+      get(source);
+      return get(status)?.snapshot?.state ?? null;
+    });
+  });
+  const refreshDetail =
+    (confirmGitLabState = false) =>
+    ({ environmentId, input }: IssueTarget, registry: AtomRegistry.AtomRegistry) =>
+      Effect.sync(() => {
+        const atom = detail({ environmentId, input: detailRef(input) });
+        if (confirmGitLabState && input.tracker === "gitlab") owe(registry, atom);
+        registry.refresh(atom);
+      });
   const linkedThreadSignals = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:issues:linked-thread-refreshes",
     tag: WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes,
@@ -367,6 +539,7 @@ export function createIssueEnvironmentAtoms<R, E>(
       },
     }),
     detail,
+    sidebarState: (target: IssueTarget) => sidebarState(issueKey(target)),
     /** Marks a detail atom so its next read skips the server's shared copy of the issue. */
     oweDetailRefresh: owe,
     /** Older comments past the cursor the detail handed over; the panel prepends what arrives. */
@@ -403,28 +576,28 @@ export function createIssueEnvironmentAtoms<R, E>(
       tag: WS_METHODS.issuesComment,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
-      onSuccess: refreshDetail,
+      onSuccess: refreshDetail(),
     }),
     update: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:update",
       tag: WS_METHODS.issuesUpdate,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
-      onSuccess: refreshDetail,
+      onSuccess: refreshDetail(),
     }),
     setState: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:set-state",
       tag: WS_METHODS.issuesSetState,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
-      onSuccess: refreshDetail,
+      onSuccess: refreshDetail(true),
     }),
     react: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:react",
       tag: WS_METHODS.issuesReact,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
-      onSuccess: refreshDetail,
+      onSuccess: refreshDetail(),
     }),
   };
 }

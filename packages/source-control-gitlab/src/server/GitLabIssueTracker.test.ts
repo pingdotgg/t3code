@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import type { SourceControlProcessOutput } from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as GitLabCli from "./GitLabCli.ts";
@@ -143,20 +145,168 @@ function answer(path: string): string {
 function tracker(
   onExecute: (
     args: ReadonlyArray<string>,
-    input: { readonly host?: string | undefined; readonly stdin?: string },
-  ) => string,
+    input: Parameters<GitLabCli.GitLabCli["Service"]["execute"]>[0],
+  ) => string | SourceControlProcessOutput,
 ) {
   return GitLabIssueTracker.make.pipe(
     Effect.provide(
       Layer.mock(GitLabCli.GitLabCli)({
-        execute: (input) =>
-          Effect.succeed(TestSourceControlHost.processOutput(onExecute(input.args, input))),
+        execute: (input) => {
+          const answer = onExecute(input.args, input);
+          return Effect.succeed(
+            typeof answer === "string" ? TestSourceControlHost.processOutput(answer) : answer,
+          );
+        },
       }),
     ),
   );
 }
 
 describe("GitLabIssueTracker", () => {
+  it.effect("reads linked issue states in one GraphQL operation", () =>
+    Effect.gen(function* () {
+      const requests: unknown[] = [];
+      const updatedAt = "2026-04-06T10:25:27Z";
+      const api = yield* tracker((args, input) => {
+        expect(args[1]).toBe("graphql");
+        expect(input.host).toBe("gitlab.example.com");
+        const request = JSON.parse(input.stdin!);
+        expect(request.query).toContain("nodes { iid state updatedAt closedAt }");
+        requests.push(request.variables);
+        return encode({
+          data: {
+            project: {
+              issues: {
+                nodes: [
+                  { iid: "43", state: "opened", updatedAt, closedAt: null },
+                  { iid: "42", state: "closed", updatedAt, closedAt: updatedAt },
+                ],
+              },
+            },
+          },
+        });
+      });
+      const result = yield* api.getIssueStates!({
+        cwd: "/w",
+        host: "gitlab.example.com",
+        scope: "acme/web",
+        keys: ["42", "43", "44", "42"],
+      });
+      expect(requests).toEqual([{ fullPath: "acme/web", iids: ["42", "43", "44"], first: 3 }]);
+      expect(result.states).toEqual([
+        { key: "43", state: { category: "open", name: "Open" }, updatedAt, closedAt: null },
+        {
+          key: "42",
+          state: { category: "closed", name: "Closed" },
+          updatedAt,
+          closedAt: updatedAt,
+        },
+      ]);
+    }),
+  );
+
+  it.effect("reads the same batch over REST when GitLab rejects a GraphQL field", () =>
+    Effect.gen(function* () {
+      const paths: string[] = [];
+      const api = yield* tracker((args, input) => {
+        const path = args[1]!;
+        paths.push(path);
+        expect(input.host).toBe("gitlab.example.com");
+        if (path !== "graphql") return encode([ISSUE]);
+        const message = "Field 'closedAt' doesn't exist on type 'Issue'";
+        const stdout = encode({ errors: [{ message, extensions: { code: "undefinedField" } }] });
+        const stderr = `glab: ${message}`;
+        expect(input.acceptNonZeroOutput?.(stdout, stderr)).toBe(true);
+        for (const status of [404, 405, 501]) {
+          expect(
+            input.acceptNonZeroOutput?.("<html>Gateway error</html>", `glab: HTTP ${status}\n`),
+          ).toBe(true);
+          expect(input.acceptNonZeroOutput?.("", `glab: Request failed (HTTP ${status})\n`)).toBe(
+            true,
+          );
+        }
+        expect(input.acceptNonZeroOutput?.("", "glab: HTTP 401")).toBe(false);
+        expect(input.acceptNonZeroOutput?.("", "glab: HTTP 429")).toBe(false);
+        expect(input.acceptNonZeroOutput?.("", "glab: Too Many Requests (HTTP 429)")).toBe(false);
+        return TestSourceControlHost.processOutput(stdout, {
+          stderr,
+          exitCode: ChildProcessSpawner.ExitCode(1),
+        });
+      });
+      const result = yield* api.getIssueStates!({
+        cwd: "/w",
+        host: "gitlab.example.com",
+        scope: "acme/web",
+        keys: ["42", "43", "42"],
+      });
+      expect(paths).toEqual([
+        "graphql",
+        "projects/acme%2Fweb/issues?scope=all&per_page=2&iids[]=42&iids[]=43",
+      ]);
+      expect(result.states).toEqual([
+        {
+          key: "42",
+          state: { category: "closed", name: "Closed" },
+          updatedAt: ISSUE.updated_at,
+          closedAt: ISSUE.closed_at,
+        },
+      ]);
+    }),
+  );
+
+  it.effect("reads the same batch over REST when GraphQL cannot resolve a moved project", () =>
+    Effect.gen(function* () {
+      const paths: string[] = [];
+      const api = yield* tracker((args, input) => {
+        const path = args[1]!;
+        paths.push(path);
+        expect(input.host).toBe("gitlab.example.com");
+        if (path === "graphql") {
+          expect(JSON.parse(input.stdin!).variables.fullPath).toBe("acme/old-web");
+          return encode({ data: { project: null } });
+        }
+        return encode([ISSUE]);
+      });
+      const result = yield* api.getIssueStates!({
+        cwd: "/w",
+        host: "gitlab.example.com",
+        scope: "acme/old-web",
+        keys: ["42", "43"],
+      });
+      expect(paths).toEqual([
+        "graphql",
+        "projects/acme%2Fold-web/issues?scope=all&per_page=2&iids[]=42&iids[]=43",
+      ]);
+      expect(result.states).toEqual([
+        {
+          key: "42",
+          state: { category: "closed", name: "Closed" },
+          updatedAt: ISSUE.updated_at,
+          closedAt: ISSUE.closed_at,
+        },
+      ]);
+    }),
+  );
+
+  it.effect("fails a partial GraphQL response without treating missing statuses as absent", () =>
+    Effect.gen(function* () {
+      const api = yield* tracker((args) => {
+        expect(args[1]).toBe("graphql");
+        return encode({
+          data: { project: { issues: { nodes: [] } } },
+          errors: [{ message: "Temporary error resolving an issue" }],
+        });
+      });
+      const failure = yield* api.getIssueStates!({
+        cwd: "/w",
+        host: "gitlab.example.com",
+        scope: "acme/web",
+        keys: ["42", "43"],
+      }).pipe(Effect.flip);
+      expect(failure).toMatchObject({ operation: "getIssueStates", reason: "failed" });
+    }),
+  );
+
   it.effect("joins the detail's endpoints into the neutral issue shape", () =>
     Effect.gen(function* () {
       const hosts = new Set<string | undefined>();
