@@ -352,6 +352,7 @@ import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
+  isThreadFeedNearEndForButton,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
@@ -3912,8 +3913,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       setLandedListKey(feedThreadKey);
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
-    // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    // user leaving the end; only a meaningful scroll away shows the jump-to-end button.
+    onIsAtEndChange?.(
+      isThreadFeedNearEndForButton({
+        settling,
+        isAtEnd: state.isAtEnd,
+        isFollowingEnd: state.isFollowingEnd,
+        distanceFromEnd: state.distanceFromEnd,
+      }),
+    );
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {

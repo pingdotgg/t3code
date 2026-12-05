@@ -204,7 +204,7 @@ import {
   ESTIMATED_KEYBOARD_HEIGHT,
   USER_INPUT_TOGGLE_DURATION_MS,
 } from "./pendingUserInputLayout";
-import { useComposerBottomInset } from "../../components/ComposerSurface";
+import { ComposerBottomScrim, useComposerBottomInset } from "../../components/ComposerSurface";
 import {
   COMPOSER_COLLAPSED_CHROME,
   ThreadComposer,
@@ -353,7 +353,7 @@ function ColumnWidth(props: { readonly width: number | null; readonly children: 
   );
 }
 const USAGE_LIMITS_PANEL_GAP = 12;
-const FEED_END_GAP = 12;
+const FEED_END_GAP = 16;
 const USAGE_LIMITS_PANEL_MIN_HEIGHT = 44;
 
 const USER_INPUT_TOGGLE_TIMING = {
@@ -1724,6 +1724,9 @@ function ThreadDetailBody(
                 className="w-full"
                 pointerEvents={showModelSwitcher ? "box-none" : "auto"}
               >
+                {!questionInFlow && !showModelSwitcher ? (
+                  <ComposerBottomScrim bottomBleed={controlInsets.bottom} />
+                ) : null}
                 <View
                   className="w-full self-center"
                   style={{ maxWidth: contentMaxWidth, opacity: showModelSwitcher ? 0 : undefined }}

@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
-import { I18nManager, Platform, type ViewStyle } from "react-native";
+import { useId, useState, type ReactNode } from "react";
+import { I18nManager, Platform, View, type ViewStyle } from "react-native";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
@@ -290,4 +291,39 @@ export function useComposerBottomInset() {
 /** The editor's text style: the composer's scaled role in the theme's foreground color. */
 export function useComposerTextStyle(text: ScaledTextRole) {
   return { ...text, color: useUniwindTheme()["--color-foreground"] };
+}
+
+const COMPOSER_SCRIM_FEATHER_HEIGHT = 36;
+const COMPOSER_SCRIM_TOP_BLEED = 24;
+
+/** Soft canvas fade behind the floating composer so scrolled rows dissolve instead of bleeding through glass. */
+export function ComposerBottomScrim(props: { readonly bottomBleed: number }) {
+  const screenColor = String(useUniwindTheme()["--color-screen"]);
+  const gradientId = `composer-bottom-scrim-${useId().replaceAll(":", "")}`;
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        top: -COMPOSER_SCRIM_TOP_BLEED,
+        bottom: -props.bottomBleed,
+      }}
+    >
+      <Svg width="100%" height={COMPOSER_SCRIM_FEATHER_HEIGHT}>
+        <Defs>
+          <LinearGradient id={gradientId} x1="0%" x2="0%" y1="0%" y2="100%">
+            <Stop offset="0%" stopColor={screenColor} stopOpacity={0} />
+            <Stop offset="60%" stopColor={screenColor} stopOpacity={0.78} />
+            <Stop offset="100%" stopColor={screenColor} stopOpacity={0.98} />
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill={`url(#${gradientId})`} />
+      </Svg>
+      <View style={{ flex: 1, backgroundColor: screenColor, opacity: 0.98 }} />
+    </View>
+  );
 }

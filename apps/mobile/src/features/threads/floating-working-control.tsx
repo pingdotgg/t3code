@@ -57,7 +57,8 @@ function settleWidth(next: number) {
 }
 
 const CONTROL_OVERLAY_OFFSET = CONTROL_HEIGHT + CONTROL_GAP - COMPOSER_CAPSULE_INSET;
-export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_GAP;
+const CONTROL_CLEARANCE_GAP = 14;
+export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_CLEARANCE_GAP;
 
 export function FloatingWorkingControl(props: {
   readonly colorScheme: "light" | "dark";
