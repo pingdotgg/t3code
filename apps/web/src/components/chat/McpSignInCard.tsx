@@ -89,19 +89,21 @@ export function McpSignInCard({
   return (
     <div
       data-v2-item-type="system_notice"
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
+      className="my-1.5 flex min-w-0 flex-col gap-2.5 rounded-card surface-panel p-3 text-meta"
     >
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background">
-          <McpServerIcon icon={listed?.icon} className="size-5" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <p className="truncate text-label text-foreground">{gt`Sign in to ${{ server }}`}</p>
+      <div className="flex min-w-0 items-start gap-2">
+        <McpServerIcon icon={listed?.icon} className="mt-0.5 size-4" />
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="min-w-0 text-label text-foreground wrap-anywhere">
+            {gt`Sign in to ${{ server }}`}
+          </span>
           {listed?.summary ? (
-            <p className="truncate text-meta text-muted-foreground">{listed.summary}</p>
+            <span className="min-w-0 truncate text-meta text-muted-foreground">
+              {listed.summary}
+            </span>
           ) : null}
         </div>
-        <Button type="button" size="xs" className="shrink-0" onClick={() => void begin()}>
+        <Button type="button" size="xs" className="ms-auto shrink-0" onClick={() => void begin()}>
           <T>Sign in</T>
         </Button>
       </div>

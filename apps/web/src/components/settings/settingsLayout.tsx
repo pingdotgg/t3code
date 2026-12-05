@@ -354,7 +354,7 @@ export function SettingsSection({
             </div>
           ) : null}
           {description ? (
-            <p className="w-full text-xs text-muted-foreground">{description}</p>
+            <p className="w-full text-meta text-muted-foreground">{description}</p>
           ) : null}
         </div>
       )}
