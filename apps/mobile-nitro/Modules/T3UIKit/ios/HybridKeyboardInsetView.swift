@@ -13,6 +13,10 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
   var anchorsToEnd: Bool = false {
     didSet { view.anchorsToEnd = anchorsToEnd }
   }
+
+  var contentRise: Double = 0 {
+    didSet { view.contentRise = CGFloat(contentRise) }
+  }
 }
 
 /// Follows `keyboardLayoutGuide` through a hidden tracker view. UIKit lays the tracker out inside the
@@ -34,6 +38,10 @@ final class KeyboardInsetHostView: UIView {
 
   var anchorsToEnd = false {
     didSet { applyAnchoring() }
+  }
+
+  var contentRise: CGFloat = 0 {
+    didSet { if contentRise != oldValue { setNeedsLayout() } }
   }
 
   override init(frame: CGRect) {
@@ -100,6 +108,12 @@ final class KeyboardInsetHostView: UIView {
       translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
     if let composer, composer.transform != targetTransform {
       composer.transform = targetTransform
+    }
+    // The composer's frame includes its transform, so this follows the keyboard and a growing draft.
+    let rise = max(0, bounds.height - (composer?.frame.minY ?? bounds.height)) * contentRise
+    let contentTransform = CGAffineTransform(translationX: 0, y: -rise)
+    for child in children.dropLast() where child.transform != contentTransform {
+      child.transform = contentTransform
     }
     let composerChanged = composer !== observedComposer
     observeComposer(composer)
