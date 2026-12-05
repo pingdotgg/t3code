@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
+  groupProjectIdsByEnvironment,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
@@ -418,7 +419,9 @@ function ChatsContent() {
   const threadSearch = useThreadSearch(
     searchEnvironmentIds,
     query,
-    projectRefs === null ? {} : { projectIds: projectRefs.map((ref) => ref.projectId) },
+    projectRefs === null
+      ? {}
+      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) },
   );
   const searchMatches = useThreadListSearchMatches(threads, threadSearch);
 
