@@ -89,6 +89,12 @@ function parseProviderHeaders(
   return { ok: true, headers: parsed as Record<string, string> };
 }
 
+interface ProviderDraft {
+  readonly apiType: string;
+  readonly baseUrl: string;
+  readonly headers: string;
+}
+
 interface AcpSessionManagementProps {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
@@ -127,12 +133,14 @@ function InstanceSessionManagement(
   const { projectId } = props;
   const projectGeneration = useRef(0);
   const deletionsDuringList = useRef<Set<string> | null>(null);
+  const providerEditsDuringList = useRef<Map<string, Partial<ProviderDraft>> | null>(null);
   const ownershipDuringList = useRef<Map<string, SessionOwnership> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Late continuations must not act on a replaced project scope.
   useLayoutEffect(() => {
     return () => {
       projectGeneration.current += 1;
       deletionsDuringList.current = null;
+      providerEditsDuringList.current = null;
       ownershipDuringList.current = null;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retiring a project invalidates its pending operations even when the instance stays mounted.
@@ -146,9 +154,7 @@ function InstanceSessionManagement(
   const [providers, setProviders] = useState<ReadonlyArray<AcpRegistryConfigurableProvider>>([]);
   const [loadingProviders, setLoadingProviders] = useState(false);
   const [savingProviderId, setSavingProviderId] = useState<string | null>(null);
-  const [providerDrafts, setProviderDrafts] = useState<
-    Readonly<Record<string, { apiType: string; baseUrl: string; headers: string }>>
-  >({});
+  const [providerDrafts, setProviderDrafts] = useState<Readonly<Record<string, ProviderDraft>>>({});
   const [previousProjectId, setPreviousProjectId] = useState(projectId);
   if (previousProjectId !== projectId) {
     setPreviousProjectId(projectId);
@@ -322,12 +328,15 @@ function InstanceSessionManagement(
   const loadProviders = async (resetProviderId?: string) => {
     const generation = projectGeneration.current;
     if (projectId === null || loadingProviders) return;
+    const editsDuringList = new Map<string, Partial<ProviderDraft>>();
+    providerEditsDuringList.current = editsDuringList;
     setLoadingProviders(true);
     const result = await listProviders({
       environmentId: props.environmentId,
       input: { instanceId: props.instanceId, projectId },
     });
     if (generation !== projectGeneration.current) return;
+    providerEditsDuringList.current = null;
     setLoadingProviders(false);
     if (result._tag === "Success") {
       setProviders(result.value.providers);
@@ -341,6 +350,8 @@ function InstanceSessionManagement(
               apiType: provider.current?.apiType ?? provider.supported[0] ?? "",
               baseUrl: provider.current?.baseUrl ?? "",
               headers: "",
+              // Fields typed while the list was pending are newer than its snapshot.
+              ...editsDuringList.get(provider.providerId),
             },
           ]),
         ),
@@ -639,11 +650,17 @@ function InstanceSessionManagement(
                   baseUrl: provider.current?.baseUrl ?? "",
                   headers: "",
                 };
-                const updateDraft = (update: Partial<typeof draft>) =>
+                const updateDraft = (update: Partial<typeof draft>) => {
+                  const edits = providerEditsDuringList.current;
+                  edits?.set(provider.providerId, {
+                    ...edits.get(provider.providerId),
+                    ...update,
+                  });
                   setProviderDrafts((current) => ({
                     ...current,
                     [provider.providerId]: { ...draft, ...update },
                   }));
+                };
                 return (
                   <div key={provider.providerId} className="grid gap-2 py-3">
                     <div className="flex items-center justify-between gap-2">
