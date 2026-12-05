@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import type {
   DesktopPreviewAnnotationTheme,
+  DesktopPreviewAuthChallenge,
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewAnnotationVoiceState,
   DesktopPreviewColorScheme,
@@ -124,9 +125,26 @@ export interface PreviewTabState {
   capturing: boolean;
   viewerSize: { readonly width: number; readonly height: number } | null;
   favicon?: DesktopPreviewFavicon;
+  authChallenge?: DesktopPreviewAuthChallenge;
   serverTab?: { readonly threadId: string; readonly tabId: string };
   updatedAt: string;
 }
+
+type LoginCredentials = { readonly username: string; readonly password: string };
+
+/** Mirrors the server browser's sign-in prompt for the same challenge. */
+const authChallengeMessage = (
+  details: Electron.AuthenticationResponseDetails,
+  authInfo: Electron.AuthInfo,
+) => {
+  let origin = `${authInfo.host}:${authInfo.port}`;
+  if (!authInfo.isProxy) {
+    try {
+      origin = new URL(details.url).origin;
+    } catch {}
+  }
+  return `${authInfo.isProxy ? "The proxy " : ""}${origin} asks you to sign in.${authInfo.realm ? ` It says: ${authInfo.realm}` : ""}`;
+};
 
 const ZOOM_LEVELS: ReadonlyArray<number> = [
   0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
@@ -667,6 +685,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const tabLifecycleGenerations = new Map<string, number>();
   // A guest can fail its first load before registerWebview installs its tab listeners.
   const guestLoadFailures = new Map<number, PreviewAutomationLoadError>();
+  // Electron cancels an HTTP sign-in nobody claims, so a tab holds its challenge until answered.
+  const pendingLogins = new Map<
+    string,
+    {
+      readonly id: string;
+      readonly webContentsId: number;
+      readonly answer: (credentials: LoginCredentials | null) => void;
+    }
+  >();
+  let nextAuthChallengeId = 0;
 
   const attempt = <A>(errorContext: PreviewOperationContext, evaluate: () => A) =>
     Effect.try({
@@ -976,6 +1004,58 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     tab.audioMuted || (tab.serverTab !== undefined && !browserHost.isShown(tab.serverTab));
 
   /** Read committed mute and current guest at call time so stale snapshots cannot roll back newer actions. */
+  const setAuthChallenge = Effect.fn("PreviewManager.setAuthChallenge")(function* (
+    tabId: string,
+    challenge: DesktopPreviewAuthChallenge | undefined,
+  ) {
+    const updatedAt = yield* currentIso;
+    const next = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
+      const current = tabs.get(tabId);
+      if (!current || current.authChallenge === challenge) {
+        return [Option.none<PreviewTabState>(), tabs] as const;
+      }
+      const { authChallenge: _authChallenge, ...rest } = current;
+      const state: PreviewTabState = {
+        ...rest,
+        ...(challenge === undefined ? {} : { authChallenge: challenge }),
+        updatedAt,
+      };
+      return [
+        Option.some(state),
+        replaceMap(tabs, (copy) => {
+          copy.set(tabId, state);
+        }),
+      ] as const;
+    });
+    if (Option.isSome(next)) yield* emitIfCurrent(tabId, next.value);
+  });
+
+  /** Answers the tab's pending sign-in; a stale `challengeId` is ignored. */
+  const settleLogin = (
+    tabId: string,
+    credentials: LoginCredentials | null,
+    match: { readonly challengeId?: string; readonly webContentsId?: number } = {},
+  ) =>
+    Effect.suspend(() => {
+      const login = pendingLogins.get(tabId);
+      if (
+        !login ||
+        (match.challengeId !== undefined && login.id !== match.challengeId) ||
+        (match.webContentsId !== undefined && login.webContentsId !== match.webContentsId)
+      ) {
+        return Effect.void;
+      }
+      pendingLogins.delete(tabId);
+      login.answer(credentials);
+      return setAuthChallenge(tabId, undefined);
+    });
+
+  const respondToAuth = (
+    tabId: string,
+    challengeId: string,
+    credentials: LoginCredentials | null,
+  ) => settleLogin(tabId, credentials, { challengeId });
+
   const assertTabAudioMuted = Effect.fn("PreviewManager.assertTabAudioMuted")(function* (
     tabId: string,
   ) {
@@ -1332,7 +1412,31 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const navigationStarted = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
-      if (event.isMainFrame && !event.isSameDocument) cancelFaviconCapture();
+      if (!event.isMainFrame || event.isSameDocument) return;
+      cancelFaviconCapture();
+      // A new navigation abandons the sign-in, as the server browser does.
+      runFork(settleLogin(tabId, null, { webContentsId: wc.id }));
+    };
+    const login = (
+      event: Electron.Event,
+      details: Electron.AuthenticationResponseDetails,
+      authInfo: Electron.AuthInfo,
+      callback: (username?: string, password?: string) => void,
+    ) => {
+      event.preventDefault();
+      const answer = (credentials: LoginCredentials | null) =>
+        credentials ? callback(credentials.username, credentials.password) : callback();
+      // Only one sign-in can be answered at a time.
+      if (pendingLogins.has(tabId)) {
+        answer(null);
+        return;
+      }
+      const challenge = {
+        id: String(++nextAuthChallengeId),
+        message: authChallengeMessage(details, authInfo),
+      };
+      pendingLogins.set(tabId, { id: challenge.id, webContentsId: wc.id, answer });
+      runFork(setAuthChallenge(tabId, challenge));
     };
     const audioStateChanged = (
       event: Electron.Event<Electron.WebContentsAudioStateChangedEventParams>,
@@ -1701,6 +1805,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       attempt({ operation: "detachListeners", tabId, webContentsId: wc.id }, () => {
         cancelFaviconCapture();
         wc.off("did-start-navigation", navigationStarted);
+        wc.off("login", login);
         wc.off("did-navigate", syncNavigation);
         wc.off("did-navigate-in-page", syncInPageNavigation);
         wc.off("page-title-updated", sync);
@@ -1720,10 +1825,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         detachPasskeys();
       }).pipe(Effect.ignore),
     );
+    yield* Scope.addFinalizer(scope, settleLogin(tabId, null, { webContentsId: wc.id }));
     const install = Effect.fn("PreviewManager.installWebContentsListeners")(function* () {
       yield* attempt({ operation: "attachListeners", tabId, webContentsId: wc.id }, () => {
         wc.setIgnoreMenuShortcuts(true);
         wc.on("did-start-navigation", navigationStarted);
+        wc.on("login", login);
         wc.on("did-navigate", syncNavigation);
         wc.on("did-navigate-in-page", syncInPageNavigation);
         wc.on("page-title-updated", sync);
@@ -3909,6 +4016,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     resetZoom: (tabId: string) => applyZoom(tabId, () => DEFAULT_ZOOM_FACTOR),
     setZoomFactor: (tabId: string, zoomFactor: number) =>
       applyZoom(tabId, () => normalizeZoomFactor(zoomFactor)),
+    respondToAuth,
     revealArtifact,
     saveRecording,
     setAnnotationTheme,
@@ -4133,6 +4241,11 @@ export class PreviewManager extends Context.Service<
     readonly resetZoom: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly reapplyZoom: () => Effect.Effect<void>;
     readonly hardReload: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly respondToAuth: (
+      tabId: string,
+      challengeId: string,
+      credentials: LoginCredentials | null,
+    ) => Effect.Effect<void>;
     readonly findInPage: (
       tabId: string,
       text: string,
@@ -4311,6 +4424,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     resetZoom: operations.resetZoom,
     reapplyZoom: operations.reapplyZoom,
     hardReload: operations.hardReload,
+    respondToAuth: operations.respondToAuth,
     findInPage: operations.findInPage,
     stopFindInPage: operations.stopFindInPage,
     setColorScheme: operations.setColorScheme,

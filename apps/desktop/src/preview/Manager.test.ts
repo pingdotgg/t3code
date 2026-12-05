@@ -1020,6 +1020,74 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("holds an HTTP sign-in for the tab until it is answered", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        let challenge: PreviewManager.PreviewTabState["authChallenge"];
+        yield* manager.subscribeStateChanges((_tabId, state) =>
+          Effect.sync(() => {
+            challenge = state.authChallenge;
+          }),
+        );
+        yield* manager.createTab("tab_auth");
+        yield* manager.registerWebview("tab_auth", 42);
+        const login = preview.listeners.get("login") as unknown as (
+          event: { preventDefault: () => void },
+          details: { url: string },
+          authInfo: Electron.AuthInfo,
+          callback: (username?: string, password?: string) => void,
+        ) => void;
+        const challengeFor = (callback: (username?: string, password?: string) => void) => {
+          const preventDefault = vi.fn();
+          login(
+            { preventDefault },
+            { url: "http://127.0.0.1:18714/" },
+            { isProxy: false, scheme: "basic", host: "127.0.0.1", port: 18714, realm: "test" },
+            callback,
+          );
+          expect(preventDefault).toHaveBeenCalledOnce();
+        };
+
+        const first = vi.fn();
+        challengeFor(first);
+        yield* Effect.yieldNow;
+        expect(challenge?.message).toBe(
+          "http://127.0.0.1:18714 asks you to sign in. It says: test",
+        );
+        const firstId = challenge!.id;
+
+        // Only one sign-in is answered at a time.
+        const second = vi.fn();
+        challengeFor(second);
+        expect(second.mock.calls).toEqual([[]]);
+
+        yield* manager.respondToAuth("tab_auth", "stale", null);
+        expect(first).not.toHaveBeenCalled();
+        yield* manager.respondToAuth("tab_auth", firstId, {
+          username: "tester",
+          password: "secret",
+        });
+        expect(first.mock.calls).toEqual([["tester", "secret"]]);
+        expect(challenge).toBeUndefined();
+
+        // A new navigation abandons a pending sign-in.
+        const third = vi.fn();
+        challengeFor(third);
+        yield* Effect.yieldNow;
+        expect(challenge).toBeDefined();
+        const navigationStarted = preview.listeners.get(
+          "did-start-navigation",
+        ) as unknown as (event: { isMainFrame: boolean; isSameDocument: boolean }) => void;
+        navigationStarted({ isMainFrame: true, isSameDocument: false });
+        yield* Effect.yieldNow;
+        expect(third.mock.calls).toEqual([[]]);
+        expect(challenge).toBeUndefined();
+      }),
+    ),
+  );
+
   effectIt.effect("preserves postBody on in-place window-open navigations", () =>
     withManager((manager) =>
       Effect.gen(function* () {
