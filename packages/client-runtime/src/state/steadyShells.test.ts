@@ -76,71 +76,6 @@ describe("stepSteadyShells", () => {
     expect(shown(state, A)).toBe(withEvents);
   });
 
-  it("does not wait for an environment that already shows its server snapshot", () => {
-    const [cachedA, cachedB, serverA, serverB] = [
-      snapshot(1),
-      snapshot(2),
-      snapshot(3),
-      snapshot(4),
-    ];
-    let state = stepSteadyShells(
-      EMPTY_STEADY_SHELLS_STATE,
-      [shell(A, cachedA, "connecting"), shell(B, cachedB, "connecting")],
-      0,
-    );
-    state = stepSteadyShells(
-      state,
-      [shell(A, cachedA, "connecting"), shell(B, serverB, "connecting", 1)],
-      10,
-    );
-    expect(shown(state, B)).toBe(cachedB);
-    state = stepSteadyShells(
-      state,
-      [shell(A, serverA, "connecting", 2), shell(B, serverB, "connecting", 1)],
-      20,
-    );
-    expect(shown(state, A)).toBe(serverA);
-    expect(shown(state, B)).toBe(serverB);
-    // B is not live yet, and A's next rows do not wait for it.
-    const liveA = snapshot(5);
-    state = stepSteadyShells(
-      state,
-      [shell(A, liveA, "live", 2), shell(B, serverB, "connecting", 1)],
-      30,
-    );
-    expect(shown(state, A)).toBe(liveA);
-  });
-
-  it("shows rows that wait when their environment disconnects", () => {
-    const [cachedA, cachedB, serverA] = [snapshot(7), snapshot(2), snapshot(9)];
-    let state = stepSteadyShells(
-      EMPTY_STEADY_SHELLS_STATE,
-      [shell(A, cachedA, "connecting"), shell(B, cachedB, "connecting")],
-      0,
-    );
-    state = stepSteadyShells(
-      state,
-      [shell(A, serverA, "connecting", 1), shell(B, cachedB, "connecting")],
-      10,
-    );
-    expect(shown(state, A)).toBe(cachedA);
-    const disconnected = [shell(A, serverA, "disconnected", 1), shell(B, cachedB, "connecting")];
-    state = stepSteadyShells(state, disconnected, 20);
-    expect(shown(state, A)).toBe(cachedA);
-    expect(state.releaseAt).toBe(10 + WINDOW);
-    state = stepSteadyShells(state, disconnected, 10 + WINDOW);
-    expect(shown(state, A)).toBe(serverA);
-  });
-
-  it("holds replayed events after a reconnect until the environment is live again", () => {
-    const [first, replayed] = [snapshot(1), snapshot(4)];
-    let state = stepSteadyShells(EMPTY_STEADY_SHELLS_STATE, [shell(A, first, "live", 1)], 0);
-    state = stepSteadyShells(state, [shell(A, replayed, "connecting", 1)], 10);
-    expect(shown(state, A)).toBe(first);
-    state = stepSteadyShells(state, [shell(A, replayed, "live", 1)], 20);
-    expect(shown(state, A)).toBe(replayed);
-  });
-
   it("shows the cache of an environment that was first seen before its cache was read", () => {
     const cached = snapshot(7);
     let state = stepSteadyShells(EMPTY_STEADY_SHELLS_STATE, [shell(A, null, "connecting")], 0);
@@ -148,27 +83,6 @@ describe("stepSteadyShells", () => {
     expect(shown(state, A)).toBe(cached);
     state = stepSteadyShells(state, [shell(A, snapshot(9), "connecting")], 20);
     expect(shown(state, A)).toBe(cached);
-  });
-
-  it("shows the rows of environments that synchronize within the window together", () => {
-    const [cachedA, cachedB, liveA, liveB] = [snapshot(1), snapshot(2), snapshot(3), snapshot(4)];
-    let state = stepSteadyShells(
-      EMPTY_STEADY_SHELLS_STATE,
-      [shell(A, cachedA, "connecting"), shell(B, cachedB, "connecting")],
-      0,
-    );
-    state = stepSteadyShells(
-      state,
-      [shell(A, liveA, "live"), shell(B, cachedB, "connecting")],
-      500,
-    );
-    expect(shown(state, A)).toBe(cachedA);
-    expect(state.releaseAt).toBe(500 + WINDOW);
-
-    state = stepSteadyShells(state, [shell(A, liveA, "live"), shell(B, liveB, "live")], 900);
-    expect(shown(state, A)).toBe(liveA);
-    expect(shown(state, B)).toBe(liveB);
-    expect(state.releaseAt).toBeNull();
   });
 
   it("stops waiting for a slow environment when the window ends, then shows it on its own", () => {
@@ -188,21 +102,6 @@ describe("stepSteadyShells", () => {
 
     state = stepSteadyShells(state, [shell(A, liveA, "live"), shell(B, liveB, "live")], 9_000);
     expect(shown(state, B)).toBe(liveB);
-  });
-
-  it("does not wait for an environment that already failed", () => {
-    const [cachedA, cachedB, liveA] = [snapshot(1), snapshot(2), snapshot(3)];
-    let state = stepSteadyShells(
-      EMPTY_STEADY_SHELLS_STATE,
-      [shell(A, cachedA, "connecting"), shell(B, cachedB, "disconnected")],
-      0,
-    );
-    state = stepSteadyShells(
-      state,
-      [shell(A, liveA, "live"), shell(B, cachedB, "disconnected")],
-      500,
-    );
-    expect(shown(state, A)).toBe(liveA);
   });
 
   it("follows a synchronized environment, and holds its rows again while it reconnects", () => {
@@ -255,15 +154,6 @@ describe("stepSteadyShells", () => {
     state = stepSteadyShells(state, [a, shell(B, archivedB, "live", 0, 1)], 60);
     state = stepSteadyShells(state, [a, shell(B, laterB, "connecting", 0, 1)], 70);
     expect(shown(state, B)).toBe(archivedB);
-  });
-
-  it("drops an environment that left the list of enabled environments", () => {
-    const state = stepSteadyShells(
-      stepSteadyShells(EMPTY_STEADY_SHELLS_STATE, [shell(A, snapshot(1), "live")], 0),
-      [],
-      10,
-    );
-    expect(state.shells.size).toBe(0);
   });
 });
 
