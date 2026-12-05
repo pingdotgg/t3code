@@ -192,14 +192,13 @@ export function setQuestionAttachmentsAside(
     return null;
   }
   const preparingIds = getPreparingComposerImages(key).map(({ id }) => id);
-  if (preparingIds.length > 0) {
-    movePreparingComposerImagesToThread(key, thread);
-    useQuestionAttachmentPreparation.setState(({ counts }) => {
-      const next = { ...counts };
-      delete next[key];
-      return { counts: next };
-    });
-  }
+  if (preparingIds.length > 0) movePreparingComposerImagesToThread(key, thread);
+  // Downloads in flight hold this slot too; without it they no longer land on the question.
+  useQuestionAttachmentPreparation.setState(({ counts }) => {
+    const next = { ...counts };
+    delete next[key];
+    return { counts: next };
+  });
   return [...moveDraftAttachments(key, target), ...preparingIds];
 }
 
