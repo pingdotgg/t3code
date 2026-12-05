@@ -238,6 +238,9 @@ export interface EffectOutboxV2Shape {
   readonly listUnsettledSteerEffectIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
+  readonly hasPendingRestartContinuation: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
@@ -527,6 +530,28 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
+      hasPendingRestartContinuation: (threadId) =>
+        sql`
+          SELECT 1
+          FROM orchestration_v2_effect_outbox AS effect
+          WHERE effect.thread_id = ${threadId}
+            AND effect.status IN ('pending', 'running')
+            AND effect.effect_type = 'provider-runtime.continue'
+            AND effect.effect_id GLOB 'effect:restart-continuation:*'
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs AS run
+              WHERE run.run_id = substr(effect.effect_id, length('effect:restart-continuation:') + 1)
+                AND run.thread_id = effect.thread_id
+            )
+          LIMIT 1
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(
+            (cause) =>
+              new EffectOutboxError({ operation: "has-pending-restart-continuation", cause }),
+          ),
+        ),
       awaitAvailable: Queue.take(available),
       notifyAvailable,
       listByCommandId: (commandId) =>
