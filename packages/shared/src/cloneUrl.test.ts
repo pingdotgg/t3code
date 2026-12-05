@@ -16,6 +16,9 @@ describe("withoutRemoteUrlCredentials", () => {
     ["ftp://user:secret@git.example.com/repo.git", "ftp://git.example.com/repo.git"],
     ["ftps://user:secret@git.example.com/repo.git", "ftps://git.example.com/repo.git"],
     ["git://git.example.com/repo.git", "git://git.example.com/repo.git"],
+    ["ftp://git.example.com/repo.git?token=1", "ftp://git.example.com/repo.git"],
+    ["ssh://git:secret@git.example.com/repo.git?token=1", "ssh://git@git.example.com/repo.git"],
+    ["  https://user:secret@git.example.com/repo.git", "https://git.example.com/repo.git"],
     ["git@git.example.com:team/repo.git", "git@git.example.com:team/repo.git"],
     [
       "helper::https://user:secret@git.example.com/repo.git",
