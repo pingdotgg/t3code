@@ -479,11 +479,12 @@ const ship = Effect.fn("andrewCode.ship")(function* (options: {
   }
 }, Effect.scoped);
 
-const command = Command.make(
+export const command = Command.make(
   "andrew-code-testflight",
   {
     upload: Flag.Boolean("no-upload").pipe(
       Flag.withDescription("Build, sign and verify, but stop before uploading to TestFlight."),
+      Flag.withDefault(false),
       Flag.map((skip) => !skip),
     ),
     marketingVersion: Flag.String("marketing-version").pipe(

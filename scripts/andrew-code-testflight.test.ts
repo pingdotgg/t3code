@@ -1,9 +1,14 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { CliError, Command } from "effect/cli";
 
 import {
   ANDREW_CODE,
   buildNumberAt,
+  command,
   parseDotenv,
   pickMarketingVersion,
   readForkAppVersion,
@@ -128,3 +133,25 @@ it("refuses an archive without the keychain group or with another bundle ID", ()
   assert.lengthOf(problems, 2);
   assert.include(problems[1], "RZY3NS8FM2.com.t3tools.t3code");
 });
+
+it.effect("accepts the runner's invocation and reaches the build", () =>
+  Effect.gen(function* () {
+    // The exact flags megpt-mono's andrew-code-testflight.yml passes; no --no-upload.
+    const error = yield* Command.runWith(command, { version: "0.0.0" })([
+      "--bundle-id",
+      ANDREW_CODE.bundleId,
+      "--marketing-version",
+      "2.4.2",
+    ]).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+        ),
+      ),
+      Effect.flip,
+    );
+    assert.isFalse(CliError.isCliError(error), `The flags did not parse: ${String(error)}`);
+    assert.include(String(error), "ASC_KEY_ID");
+  }),
+);
