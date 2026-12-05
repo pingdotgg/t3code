@@ -186,6 +186,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
           const stoppable = canStop && supportsStop && server.pid !== null;
           const forward = findPortForward(forwards, props.environmentId, server.port);
           const actionCount = Number(stoppable) + Number(canForward);
+          const name = server.agent?.name ?? null;
           return (
             <li
               key={key}
@@ -217,7 +218,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                     )}
                   >
                     <span className="truncate text-sm font-medium leading-4 text-foreground/85">
-                      localhost:{server.port}
+                      {name ?? `localhost:${server.port}`}
                     </span>
                     <span className="truncate text-2xs font-normal leading-4 text-muted-foreground">
                       {[
@@ -227,6 +228,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                               context: "a remote dev server reachable on this machine's port",
                             })`Forwarded to :${{ port: forward.localPort }}`
                           : null,
+                        name === null ? null : `localhost:${server.port}`,
                         server.terminal === null
                           ? gt({ context: "who started a dev server" })`Agent`
                           : gt({ context: "who started a dev server" })`Terminal`,
