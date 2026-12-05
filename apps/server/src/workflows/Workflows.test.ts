@@ -2,7 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId, type WorkflowCounts } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -13,6 +13,7 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -1135,6 +1136,57 @@ const status =
   (run: WorkflowRun) =>
     statuses.includes(run.status);
 
+it.effect("a paused run counts as waiting on a person only when nothing will resume it", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const failing = (name: string, resumeAfter: ReadonlyArray<Duration.Input>) =>
+      workflow(name, { version: 1, payload: Schema.Struct({}), resumeAfter }, () =>
+        step("fail", { returns: Schema.Void, ...once }, Effect.fail("synthetic failure")),
+      );
+    const asking = workflow("asking", { version: 1, payload: Schema.Struct({}) }, () =>
+      Effect.asVoid(ask("go", { title: "Go?", choices: ["Yes", "No"] })),
+    );
+    // A file is not type-checked, and can export a changed definition `workflow()` never read.
+    const unread: string = "soon";
+    const malformed = { ...failing("malformed", []), resumeAfter: [unread as Duration.Input] };
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        // One subscription stays open throughout, as a badge's does.
+        const seen = yield* Queue.unbounded<WorkflowCounts>();
+        yield* Effect.forkScoped(
+          Stream.runForEach(workflows.counts, (counts) => Queue.offer(seen, counts)),
+        );
+        const reaches = (expected: WorkflowCounts) =>
+          Effect.gen(function* () {
+            let counts = yield* Queue.take(seen);
+            while (JSON.stringify(counts) !== JSON.stringify(expected)) {
+              counts = yield* Queue.take(seen);
+            }
+          });
+
+        const retrying = yield* workflows.start("retrying", {}, { idempotencyKey: "r" });
+        assert.isNotNull((yield* workflows.waitFor(retrying.runId, status("paused"))).resumesAt);
+        // The sweep tries it again by itself, so nobody has to act on it.
+        yield* reaches({ needsYou: 0, active: 1, total: 1 });
+
+        const manual = yield* workflows.start("manual", {}, { idempotencyKey: "m" });
+        assert.isNull((yield* workflows.waitFor(manual.runId, status("paused"))).resumesAt);
+        const broken = yield* workflows.start("malformed", {}, { idempotencyKey: "b" });
+        // A slot that is no duration resumes nothing, and the stream keeps serving.
+        assert.isNull((yield* workflows.waitFor(broken.runId, status("paused"))).resumesAt);
+        yield* reaches({ needsYou: 2, active: 3, total: 3 });
+
+        const asked = yield* workflows.start("asking", {}, { idempotencyKey: "a" });
+        yield* reaches({ needsYou: 3, active: 4, total: 4 });
+        yield* workflows.answer(asked.runId, "go", { choice: "Yes" });
+        yield* workflows.waitFor(asked.runId, status("completed"));
+        yield* reaches({ needsYou: 2, active: 3, total: 4 });
+      }).pipe(Effect.scoped),
+      [failing("retrying", ["100 days"]), failing("manual", []), malformed, asking],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 it.effect(
   "a failing step pauses its run, and resuming runs that step again and nothing before it",
   () =>

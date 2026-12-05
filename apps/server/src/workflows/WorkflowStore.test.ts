@@ -183,7 +183,12 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
           idempotencyKey: runId,
           input: {},
         });
-      assert.deepStrictEqual(yield* store.counts, { needsYou: 0, active: 0, total: 0 });
+      assert.deepStrictEqual(yield* store.counts, {
+        questions: 0,
+        active: 0,
+        total: 0,
+        paused: [],
+      });
       yield* Effect.forEach(["r1", "r2", "r3"], start);
       yield* store.runPaused("r1", "the build failed");
       assert.isTrue(yield* store.runEnded("r3", "completed", null, null));
@@ -203,7 +208,7 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
         watchJson: null,
         deadline: null,
       });
-      // A paused run and an open question each wait on someone; a plain wait does not.
+      // An open question waits on someone; a plain wait does not.
       yield* store.waitOpened({
         runId: "r2",
         name: "ci",
@@ -215,7 +220,11 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
         watchJson: null,
         deadline: null,
       });
-      assert.deepStrictEqual(yield* store.counts, { needsYou: 2, active: 2, total: 3 });
+      const counted = yield* store.counts;
+      assert.deepStrictEqual(
+        { ...counted, paused: counted.paused.map((row) => row.pauses) },
+        { questions: 1, active: 2, total: 3, paused: [1] },
+      );
 
       assert.deepStrictEqual(yield* store.latestThreads(["r1", "r2"]), new Map());
       yield* store.stepStarted("r2", "write", "agent");

@@ -36,6 +36,10 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
+import {
+  useWorkflowCounts,
+  useWorkflowEnvironmentIds,
+} from "../workflows/useWorkflowEnvironmentIds";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
@@ -44,11 +48,18 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
+  trailing,
+  ownTrigger = true,
 }: {
   isElectron: boolean;
+  /** Actions at the row's end, over the backdrop. */
+  trailing?: ReactNode;
+  /** False where the layout's floating trigger already toggles the sidebar on narrow screens. */
+  ownTrigger?: boolean;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -70,13 +81,15 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       )}
     >
       {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
-      <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
-        <SidebarTrigger
-          variant={backdropVariant ? "media-navigation" : "ghost"}
-          className="relative top-auto translate-y-0"
-          aria-label={gt`Toggle main sidebar`}
-        />
-      </div>
+      {ownTrigger ? (
+        <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
+          <SidebarTrigger
+            variant={backdropVariant ? "media-navigation" : "ghost"}
+            className="relative top-auto translate-y-0"
+            aria-label={gt`Toggle main sidebar`}
+          />
+        </div>
+      ) : null}
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
         <div className="flex shrink-0 items-center gap-1">
           <SidebarBrand onBackdrop={backdropVariant !== null} />
@@ -95,6 +108,11 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           </div>
         ) : null}
       </div>
+      {trailing === undefined ? null : (
+        <div className="relative z-10 flex shrink-0 items-center [-webkit-app-region:no-drag]">
+          {trailing}
+        </div>
+      )}
     </div>
   );
 });
@@ -226,6 +244,60 @@ function SidebarUtilityItem({
   );
 }
 
+/** Badged only while runs wait on a person so background runs stay quiet. */
+export function SidebarModeSwitch() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const navigateToMainApp = useNavigateToMainApp();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const enabled = useWorkflowEnvironmentIds().length > 0;
+  const { needsYou } = useWorkflowCounts();
+  const onWorkflows = useLocation({ select: (location) => location.pathname === "/workflows" });
+  if (!enabled) return null;
+  const choose = (mode: string | undefined) => {
+    if (mode === undefined || (mode === "workflows") === onWorkflows) return;
+    if (isMobile) setOpenMobile(false);
+    if (mode === "workflows") void navigate({ to: "/workflows" });
+    else void navigateToMainApp();
+  };
+  return (
+    // Tucked 4px under the topbar so the switch sits at y=48 like the picked design.
+    <div
+      className="relative -mt-1 shrink-0 px-3 pb-1 [-webkit-app-region:no-drag]"
+      data-sidebar-mode-switch=""
+    >
+      <ToggleGroup
+        aria-label={gt({ context: "switch between the threads and the workflows workspace" })`Mode`}
+        className="w-full"
+        value={[onWorkflows ? "workflows" : "threads"]}
+        onValueChange={(next) => choose(next[0])}
+      >
+        <Toggle value="threads" size="sm" className="flex-1">
+          <T>Threads</T>
+        </Toggle>
+        <Toggle
+          value="workflows"
+          size="sm"
+          className="flex-1"
+          aria-label={
+            needsYou > 0 ? gt`Workflows, ${{ count: needsYou }} waiting on you` : gt`Workflows`
+          }
+        >
+          <T>Workflows</T>
+          {needsYou > 0 ? (
+            <span
+              aria-hidden
+              className="flex h-4 min-w-4 items-center justify-center rounded-full bg-warning/16 px-1 text-3xs font-semibold tabular-nums text-warning-foreground"
+            >
+              {needsYou > 99 ? "99+" : needsYou}
+            </span>
+          ) : null}
+        </Toggle>
+      </ToggleGroup>
+    </div>
+  );
+}
+
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
@@ -271,7 +343,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   return (
-    <SidebarMenu className="flex-row items-center">
+    // Wraps only when the undo notice cannot keep room for its button beside the icons.
+    <SidebarMenu className="flex-row flex-wrap items-center">
       {isOnUtilityPage ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton onClick={handleBackClick}>

@@ -59,7 +59,7 @@ import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
-import { workflowRunRefreshKey } from "../workflows.ts";
+import { sumWorkflowCounts, workflowRunRefreshKey } from "../workflows.ts";
 import {
   currentSession,
   isRpcClientError,
@@ -1618,6 +1618,20 @@ export function createServerEnvironmentAtoms<R, E>(
       sources.map(({ environmentId, atom }) => ({ environmentId, result: get(atom) })),
     ).pipe(Atom.withLabel(`environment-data:server:workflows:live-across:${environmentIdsKey}`));
   });
+  // Three numbers per environment, so a badge never costs the run lists `workflowsLive` sends.
+  const workflowCounts = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:server:workflows:counts",
+    tag: WS_METHODS.workflowsCounts,
+  });
+  // Keyed by a JSON array of environment ids; one not counted yet adds nothing.
+  const workflowCountsAcross = Atom.family((environmentIdsKey: string) => {
+    const sources = (JSON.parse(environmentIdsKey) as EnvironmentId[]).map((environmentId) =>
+      workflowCounts({ environmentId, input: {} }),
+    );
+    return Atom.make((get) =>
+      sumWorkflowCounts(sources.flatMap((atom) => Option.toArray(AsyncResult.value(get(atom))))),
+    ).pipe(Atom.withLabel(`environment-data:server:workflows:counts-across:${environmentIdsKey}`));
+  });
   // One change of a run or file at a time per target, so a double click does not act twice.
   const workflowRunConcurrency = {
     mode: "singleFlight" as const,
@@ -1833,6 +1847,8 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     workflowsLive,
     workflowsLiveAcross,
+    workflowCounts,
+    workflowCountsAcross,
     workflowRun: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:workflows:run",
       tag: WS_METHODS.workflowsGet,

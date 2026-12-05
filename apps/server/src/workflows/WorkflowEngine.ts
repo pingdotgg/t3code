@@ -211,9 +211,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       .toSorted(([left], [right]) => right.version - left.version)[0];
 
   /** When the sweep resumes a paused run; undefined once it has used up its tries. */
-  const resumesAt = (row: WorkflowStore.RunSummaryRow) => {
+  const resumesAt = (row: WorkflowStore.PausedRunRow) => {
     if (row.status !== "paused" || Number(row.held) === 1) return undefined;
-    const rest = definitionByTag.get(row.engine_tag)?.resumeAfter[Number(row.pauses) - 1];
+    const slot = definitionByTag.get(row.engine_tag)?.resumeAfter[Number(row.pauses) - 1];
+    // Decoded here, not at load: a definition object can carry a slot its file never checked.
+    const rest = slot === undefined ? undefined : Option.getOrUndefined(Duration.fromInput(slot));
     if (rest === undefined) return undefined;
     const due = DateTime.addDuration(DateTime.makeUnsafe(row.updated_at), rest);
     return Number.isNaN(DateTime.toDateUtc(due).getTime()) ? undefined : due;
@@ -1112,14 +1114,20 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }),
   );
 
+  // A paused run the sweep will resume is not waiting on a person; one held or out of tries is.
+  const currentCounts = Effect.map(store.counts, ({ questions, active, total, paused }) => ({
+    needsYou: questions + paused.filter((row) => resumesAt(row) === undefined).length,
+    active,
+    total,
+  }));
   const counts: Workflows["Service"]["counts"] = Stream.unwrap(
     Effect.gen(function* () {
       const changes = yield* PubSub.subscribe(store.changes);
       return Stream.concat(
-        Stream.fromEffect(store.counts),
+        Stream.fromEffect(currentCounts),
         Stream.fromSubscription(changes).pipe(
           Stream.debounce(WATCH_SETTLE),
-          Stream.mapEffect(() => store.counts),
+          Stream.mapEffect(() => currentCounts),
         ),
         // Most changes move no count, and a badge has no use for hearing of those.
       ).pipe(Stream.changesWith((left, right) => JSON.stringify(left) === JSON.stringify(right)));

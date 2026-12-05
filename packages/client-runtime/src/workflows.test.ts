@@ -14,6 +14,7 @@ import {
   defaultWorkflowRunId,
   groupWorkflowRuns,
   readWorkflowQuestion,
+  sumWorkflowCounts,
   workflowAgentSummary,
   workflowFlowFocus,
   workflowPausedBeat,
@@ -155,6 +156,91 @@ describe("the list of runs", () => {
     );
   });
 
+  it("says of a run that waits on one it invoked what that one waits on", () => {
+    const groups = groupWorkflowRuns(
+      [],
+      [
+        run("child", { parentRunId: "parent", status: "waiting", title: "Check web" }),
+        run("parent", { status: "waiting", detail: "check" }),
+      ],
+      [question("child")],
+    );
+    const parent = allWorkflowRunNodes(groups)[0]!;
+    expect(workflowRunState(parent).word).toBe("Needs you");
+    expect(workflowRunNow(parent)).toBe("Check web: Asks: Ship?");
+  });
+
+  it("keeps a run that will try again by itself out of what waits on a person", () => {
+    const groups = groupWorkflowRuns(
+      [],
+      [
+        run("held", { status: "paused", detail: "fix failed", updatedAt: at(3) }),
+        run("retrying", { status: "paused", resumesAt: at(13), updatedAt: at(3) }),
+      ],
+      [],
+    );
+    const lists = workflowRunLists(groups);
+    const ids = (nodes: ReadonlyArray<{ readonly run: WorkflowRun }>) =>
+      nodes.map((node) => node.run.runId);
+    expect(ids(lists["needs-you"])).toEqual(["held"]);
+    expect(ids(lists.running)).toEqual(["retrying"]);
+    expect(defaultWorkflowRunId(groups)).toBe("held");
+    const [held, retrying] = allWorkflowRunNodes(groups);
+    expect(workflowRunState(held!)).toEqual({ word: "Paused", tone: "failed" });
+    expect(workflowRunState(retrying!)).toEqual({ word: "Retrying", tone: "quiet" });
+    const nowMs = Date.parse(at(10));
+    expect(workflowRunNow(retrying!, undefined, nowMs)).toBe("Retrying in 3m");
+    expect(workflowRunNow(retrying!, undefined, Date.parse(at(14)))).toBe("Retrying now");
+    // With no clock to count down on, it still says it will try again, not that it failed.
+    expect(workflowRunNow(retrying!)).toBe("Retrying");
+    // Nothing waits on a person, so the page opens on what is under way.
+    expect(defaultWorkflowListTab(groupWorkflowRuns([], [retrying!.run], []))).toBe("running");
+  });
+
+  it("says a run waits on one it invoked that will try again, without asking anyone", () => {
+    const groups = groupWorkflowRuns(
+      [],
+      [
+        run("child", {
+          parentRunId: "parent",
+          parentStep: "fix",
+          status: "paused",
+          resumesAt: at(13),
+          title: "Fix CI",
+        }),
+        run("parent", { status: "waiting", detail: "fix" }),
+      ],
+      [],
+    );
+    expect(groups.needsYou).toEqual([]);
+    const parent = allWorkflowRunNodes(groups)[0]!;
+    expect(parent.run.runId).toBe("parent");
+    expect(workflowRunState(parent)).toEqual({ word: "Retrying", tone: "quiet" });
+    expect(workflowRunNow(parent, undefined, Date.parse(at(10)))).toBe("Fix CI: Retrying in 3m");
+    expect(workflowRunNow(parent)).toBe("Fix CI: Retrying");
+  });
+
+  it("tells a child's retry over what another parallel branch of its parent last did", () => {
+    for (const detail of ["agent review", "sleep cool-off", "queue builders"]) {
+      const groups = groupWorkflowRuns(
+        [],
+        [
+          run("child", {
+            parentRunId: "parent",
+            parentStep: "fix",
+            status: "paused",
+            resumesAt: at(13),
+            title: "Fix CI",
+          }),
+          run("parent", { status: "waiting", detail }),
+        ],
+        [],
+      );
+      const parent = allWorkflowRunNodes(groups)[0]!;
+      expect(workflowRunState(parent)).toEqual({ word: "Retrying", tone: "quiet" });
+      expect(workflowRunNow(parent, undefined, Date.parse(at(10)))).toBe("Fix CI: Retrying in 3m");
+    }
+  });
   it("sorts runs into what waits on a person, what is under way, and everything", () => {
     const groups = groupWorkflowRuns(
       [],
@@ -187,6 +273,18 @@ describe("the list of runs", () => {
       ),
     ).all;
     expect(ids(invoked.filter((node) => workflowRunInvolves(node, "check")))).toEqual(["parent"]);
+  });
+});
+
+describe("sumWorkflowCounts", () => {
+  it("adds every environment's counts into one badge, and none into nothing", () => {
+    expect(
+      sumWorkflowCounts([
+        { needsYou: 2, active: 3, total: 9 },
+        { needsYou: 1, active: 0, total: 4 },
+      ]),
+    ).toEqual({ needsYou: 3, active: 3, total: 13 });
+    expect(sumWorkflowCounts([])).toEqual({ needsYou: 0, active: 0, total: 0 });
   });
 });
 

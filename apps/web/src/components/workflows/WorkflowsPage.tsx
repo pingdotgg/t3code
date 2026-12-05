@@ -1,14 +1,15 @@
-import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
-import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { EnvironmentId } from "@t3tools/contracts";
+import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { FileCode2Icon } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
+import { lazy, Suspense, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
+import { useRightPanelStore, WORKFLOWS_PANEL_REF } from "../../rightPanelStore";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import {
@@ -16,11 +17,15 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
-import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
+import {
+  useWorkflowEnvironmentIds,
+  useWorkflowSnapshots,
+  useWorkflowsMode,
+  useWorkflowsStarting,
+} from "./useWorkflowEnvironmentIds";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SidebarInset, useSidebar } from "../ui/sidebar";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { SidebarInset } from "../ui/sidebar";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -28,13 +33,11 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { SidebarChromeHeader, SidebarModeSwitch } from "../sidebar/SidebarChrome";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
-import { WorkflowInbox } from "./WorkflowInbox";
-import {
-  activeWorkflowPaneTab,
-  toggleWorkflowPaneTab,
-  type WorkflowPaneState,
-} from "./workflowPane.logic";
+import { WorkflowInbox, WorkflowsColumns } from "./WorkflowInbox";
+import { isWorkflowRunHeld } from "./workflowInbox.logic";
+import type { WorkflowPaneState } from "./workflowPane.logic";
 
 const COPY_PATH = "copy-path";
 
@@ -42,15 +45,14 @@ const COPY_PATH = "copy-path";
 const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
 
 export interface WorkflowsSearch extends WorkflowPaneState {
+  /** The environment the open run or definition file is on. */
   readonly env?: string | undefined;
   readonly run?: string | undefined;
   /** Show the definition files instead of the runs: all of them, or `file` in the editor. */
   readonly definitions?: boolean;
   readonly file?: string | undefined;
-  /** Only what needs you, worked through as a queue, instead of every run. */
-  readonly view?: "queue";
-  /** The picked question's run shows in place of the question. */
-  readonly detail?: "run";
+  /** Unset on landing so the page picks Needs you when something waits on you. */
+  readonly view?: "queue" | "all" | undefined;
 }
 
 export function WorkflowsPage() {
@@ -65,82 +67,75 @@ export function WorkflowsPage() {
   const connected = environments.filter((environment) =>
     workflowIds.includes(environment.environmentId),
   );
-  const asked = search.env === undefined ? null : EnvironmentId.make(search.env);
+  const editing = search.definitions === true || search.file !== undefined;
+  // An env param only pins a specific run or definition file.
+  const pins = editing || search.run !== undefined;
+  const asked = search.env === undefined || !pins ? null : EnvironmentId.make(search.env);
   const starting = useWorkflowsStarting(asked);
+  const workflowsMode = useWorkflowsMode();
   const turnedOff =
     !starting &&
     (asked === null
       ? workflowIds.length === 0 && connectedIds.length > 0
       : connectedIds.includes(asked) && !workflowIds.includes(asked));
-  // An environment the address names is kept while it is away: its run and file mean nothing on
-  // another server.
-  const environmentId =
+  const away =
+    asked !== null && !workflowIds.includes(asked) && !turnedOff && !starting
+      ? (environments.find((environment) => environment.environmentId === asked)?.label ?? asked)
+      : null;
+  const definitionsEnvironmentId =
     asked !== null
-      ? (connected.find((environment) => environment.environmentId === asked)?.environmentId ??
-        null)
-      : (connected.find((environment) => environment.environmentId === primaryEnvironmentId)
-          ?.environmentId ??
-        connected[0]?.environmentId ??
-        null);
+      ? workflowIds.includes(asked)
+        ? asked
+        : null
+      : primaryEnvironmentId !== null && workflowIds.includes(primaryEnvironmentId)
+        ? primaryEnvironmentId
+        : (workflowIds[0] ?? null);
+
+  const needsLandingScope = !editing && search.view === undefined && search.run === undefined;
+  const sources = useWorkflowSnapshots(needsLandingScope ? workflowIds : []);
+  const settled = sources.every((source) => source.snapshot !== null || source.error !== null);
+  const hasWaitingWork = sources.some(
+    ({ snapshot }) =>
+      snapshot !== null && (snapshot.questions.length > 0 || snapshot.runs.some(isWorkflowRunHeld)),
+  );
+  // Waiting work on any environment that has loaded settles it; only "nothing waits" needs them all.
+  const landing =
+    search.view ??
+    (search.run !== undefined
+      ? "all"
+      : hasWaitingWork
+        ? "queue"
+        : settled && workflowIds.length > 0
+          ? "all"
+          : undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the landing scope in the URL so Back and reload keep it
+  useEffect(() => {
+    if (editing || search.view !== undefined || landing === undefined) return;
+    void navigate({ to: "/workflows", search: { ...search, view: landing }, replace: true });
+  }, [editing, landing, navigate, search]);
+  // Re-show the right panel on every navigation to a run, even the one already selected.
+  const arrival = useLocation({ select: (location) => location.state.__TSR_key });
+  const namesRun = search.run !== undefined && !editing;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the right panel store's panel for the run an arriving address names
+  useEffect(() => {
+    if (namesRun && arrival !== undefined) useRightPanelStore.getState().show(WORKFLOWS_PANEL_REF);
+  }, [arrival, namesRun]);
+  const queue = landing === "queue" && !editing;
+  const viewParam = landing === undefined ? {} : { view: landing };
+
   const select = (next: WorkflowsSearch) =>
     void navigate({ to: "/workflows", search: next, replace: true });
   // A level of the page, which the browser's Back should step out of again.
   const go = (next: WorkflowsSearch) => void navigate({ to: "/workflows", search: next });
-  // Opening a run or file pins the environment it is on, so the same address never means another.
-  const pinned = environmentId ?? search.env;
-  const env = pinned === undefined ? {} : { env: pinned };
-  const away =
-    asked !== null && environmentId === null && !turnedOff && !starting
-      ? (environments.find((environment) => environment.environmentId === asked)?.label ?? asked)
-      : null;
+  const env = search.env === undefined ? {} : { env: search.env };
   const run = search.run === undefined ? {} : { run: search.run };
-  const editing = search.definitions === true || search.file !== undefined;
-  const queue = search.view === "queue" && !editing;
-  const scopeView = queue ? { view: "queue" as const } : {};
-  const runOpen = search.detail === "run";
-  // Opening or closing what is in place of a question keeps the list, with its place, under it.
-  const stay = { ...scopeView, ...(runOpen ? { detail: "run" as const } : {}) };
-  // The two views are one list in two scopes; the list keeps its own pick across the switch.
   const switchView = (next: "all" | "queue") => {
-    if ((next === "queue") === queue) return;
-    go({ ...env, ...(next === "queue" ? { view: "queue" as const } : {}) });
+    if (next === landing) return;
+    go({ view: next });
   };
-  // A run opened in place of its question is a step Browser Back undoes; closing it does the same.
-  const router = useRouter();
-  // The history entry the run was opened from: Back returns there only from the entry it pushed,
-  // not from an older one reached by Back or a saved link.
-  const runDetailFrom = useRef<number | null>(null);
-  const openRunDetail = (runId: string) => {
-    runDetailFrom.current = router.state.location.state.__TSR_index;
-    // The entry under it names this run first: a pick in the list does not reach the address,
-    // and Back would otherwise land on whatever run the address named before.
-    void navigate({
-      to: "/workflows",
-      search: { ...env, ...scopeView, run: runId },
-      replace: true,
-    }).then(() => go({ ...env, ...scopeView, run: runId, detail: "run" }));
-  };
-  const closeRunDetail = () => {
-    const from = runDetailFrom.current;
-    runDetailFrom.current = null;
-    if (from !== null && router.state.location.state.__TSR_index === from + 1) {
-      router.history.back();
-    } else select({ ...env, ...scopeView, ...run });
-  };
-  const sidebar = useSidebar();
-  // Workflows wants the width the threads sidebar takes, in either view; leaving gives it back.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- collapses the app sidebar while Workflows is open and restores it after
-  useEffect(() => {
-    const wasOpen = sidebar.open && !sidebar.isMobile;
-    if (wasOpen) sidebar.setOpen(false);
-    return () => {
-      if (wasOpen) sidebar.setOpen(true);
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per visit to Workflows
-  }, []);
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
-    environmentId ?? (search.file === undefined || turnedOff ? null : asked);
+    definitionsEnvironmentId ?? (search.file === undefined || turnedOff ? null : asked);
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
   const definitions = useEnvironmentQuery(
     fileEnvironmentId === null || search.file === undefined
@@ -167,235 +162,304 @@ export function WorkflowsPage() {
         return fileMenu.activate(picked as FileContextMenuAction, target);
       });
   };
-  // The run stays in the address, so the breadcrumb back to the runs reopens it.
-  const openDefinitions = (file: string | null) =>
-    go({ ...env, ...run, definitions: true, ...(file === null ? {} : { file }) });
-  // The linked item open in place of the detail, which belongs to the run: picking another closes it.
+  // Keep the open run in the URL so the breadcrumb back reopens it.
+  const openDefinitions = (file: string | null, environmentId: string | undefined) =>
+    go({
+      ...(environmentId === undefined ? {} : { env: environmentId }),
+      ...(environmentId === search.env ? run : {}),
+      ...viewParam,
+      definitions: true,
+      ...(file === null ? {} : { file }),
+    });
+  const backToRuns = () =>
+    go({ ...(search.run === undefined ? {} : { ...env, ...run }), ...viewParam });
   const pane: WorkflowPaneState =
-    environmentId === null || editing || search.pane === undefined
+    search.pane === undefined
       ? {}
       : search.tab === undefined
         ? { pane: search.pane }
         : { pane: search.pane, tab: search.tab };
-  const shownTab = activeWorkflowPaneTab(pane);
-  const togglePane = (runId: string, tab: Parameters<typeof toggleWorkflowPaneTab>[1]) =>
-    select({
-      ...env,
-      ...stay,
-      run: runId,
-      ...toggleWorkflowPaneTab(runId === search.run ? pane : {}, tab),
-    });
-  const openReference = (runId: string, reference: WorkflowRunSubject) => {
-    // A thread opens as an agent's does, as its transcript.
-    const threadId = workflowReferenceThreadId(reference);
-    togglePane(
-      runId,
-      threadId === null ? { kind: reference.kind, key: reference.key } : { thread: threadId },
+
+  const breadcrumb = (
+    <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
+      <WorkspaceBreadcrumbItem current={!editing}>
+        {editing ? (
+          <button
+            type="button"
+            onClick={backToRuns}
+            className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <WorkspaceBreadcrumbText>
+              <T>Workflows</T>
+            </WorkspaceBreadcrumbText>
+          </button>
+        ) : (
+          <h1 className="truncate">
+            <T>Workflows</T>
+          </h1>
+        )}
+      </WorkspaceBreadcrumbItem>
+      {editing ? (
+        <>
+          <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+          </WorkspaceBreadcrumbSeparator>
+          <WorkspaceBreadcrumbItem current={search.file === undefined}>
+            {search.file === undefined ? (
+              <h1 className="truncate">
+                <T context="workflow definition files">Definitions</T>
+              </h1>
+            ) : (
+              <button
+                type="button"
+                onClick={() => openDefinitions(null, search.env)}
+                className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <WorkspaceBreadcrumbText>
+                  <T context="workflow definition files">Definitions</T>
+                </WorkspaceBreadcrumbText>
+              </button>
+            )}
+          </WorkspaceBreadcrumbItem>
+        </>
+      ) : null}
+      {search.file === undefined ? null : (
+        <>
+          <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+          </WorkspaceBreadcrumbSeparator>
+          <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
+            <h1 className="min-w-0" onContextMenu={showFileMenu}>
+              <WorkspaceBreadcrumbText className="font-mono">{search.file}</WorkspaceBreadcrumbText>
+            </h1>
+          </WorkspaceBreadcrumbItem>
+        </>
+      )}
+    </WorkspaceBreadcrumb>
+  );
+  const environmentPicker =
+    editing &&
+    ((connected.length > 1 && definitionsEnvironmentId !== null) ||
+      ((away !== null || turnedOff) && connected.length > 0)) ? (
+      <Select
+        value={definitionsEnvironmentId ?? asked}
+        onValueChange={(value) => {
+          if (value !== null) select({ env: value, ...viewParam, definitions: true });
+        }}
+      >
+        <SelectTrigger
+          size="sm"
+          className="w-auto max-w-72"
+          aria-label={gt({ context: "a T3 Code server to pick" })`Environment`}
+        >
+          <SelectValue>
+            {away ??
+              (turnedOff
+                ? environments.find((environment) => environment.environmentId === asked)?.label
+                : undefined) ??
+              connected.find(
+                (environment) => environment.environmentId === definitionsEnvironmentId,
+              )?.label ??
+              definitionsEnvironmentId}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          {connected.map((environment) => (
+            <SelectItem key={environment.environmentId} value={environment.environmentId}>
+              {environment.label}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+    ) : null;
+  const fileActionsSlot =
+    search.file === undefined ? null : (
+      <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
     );
-  };
+  const definitionsButton =
+    workflowIds.length === 0 ? null : (
+      <Button
+        size="sm"
+        variant="outline"
+        aria-label={gt({ context: "workflow definition files" })`Definitions`}
+        onClick={() => openDefinitions(null, search.env)}
+      >
+        <FileCode2Icon />
+        <span className="hidden sm:inline">
+          <T context="workflow definition files">Definitions</T>
+        </span>
+      </Button>
+    );
+  // The brand row spans the list column; the switch keeps the threads sidebar's width so it never moves.
+  const columnHeader = (
+    <div className="relative flex shrink-0 flex-col">
+      <SidebarChromeHeader
+        isElectron={isElectron}
+        ownTrigger={false}
+        trailing={
+          definitionsButton === null ? undefined : (
+            <div className="[[data-workflows-panel=hidden]_&]:wco:pr-(--workspace-native-controls-inset)">
+              {definitionsButton}
+            </div>
+          )
+        }
+      />
+      <div className="w-full border-r border-transparent md:w-(--sidebar-width)">
+        <SidebarModeSwitch />
+      </div>
+    </div>
+  );
+  const turnedOffMessage = (
+    <WorkflowsEmpty
+      title={gt`Workflows are off`}
+      description={
+        <T>
+          Turn them on for this server in{" "}
+          <Link to="/settings/labs" className="underline underline-offset-2">
+            Settings → Labs
+          </Link>
+          .
+        </T>
+      }
+    />
+  );
+  const awayMessage =
+    away === null ? null : (
+      <WorkflowsEmpty
+        title={gt`${{ name: away }} is not connected`}
+        description={gt`Its workflows show again when it reconnects. Pick another environment to see its runs.`}
+      />
+    );
+  const loading = (
+    <p className="p-6 text-sm text-muted-foreground" role="status">
+      {editing ? <T>Loading the workflow files…</T> : <T>Loading workflow runs…</T>}
+    </p>
+  );
+  const offline = (
+    <WorkflowsEmpty
+      title={gt`No environment connected`}
+      description={gt`Connect an environment to see its workflow runs.`}
+    />
+  );
+  const [firstWorkflowId, ...otherWorkflowIds] = workflowIds;
+  const runsBody = starting
+    ? loading
+    : awayMessage !== null
+      ? awayMessage
+      : turnedOff
+        ? turnedOffMessage
+        : firstWorkflowId === undefined
+          ? offline
+          : null;
+  const editorBody =
+    fileEnvironmentId !== null ? (
+      <Suspense
+        fallback={
+          <p className="p-6 text-sm text-muted-foreground" role="status">
+            <T>Loading the editor…</T>
+          </p>
+        }
+      >
+        <WorkflowDefinitionEditor
+          key={fileEnvironmentId}
+          environmentId={fileEnvironmentId}
+          file={search.file ?? null}
+          away={away}
+          onOpen={(file) => openDefinitions(file, fileEnvironmentId)}
+          actions={fileActions}
+        />
+      </Suspense>
+    ) : (
+      (runsBody ?? offline)
+    );
+
+  if (editing || !workflowsMode) {
+    return (
+      <SidebarInset
+        {...workspaceAreaProps("workflows", 1)}
+        className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+      >
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+          {workflowsMode ? (
+            <WorkflowsChromeHeader
+              trailing={
+                <div className="flex min-w-0 flex-1 items-center gap-3 pr-(--workspace-gutter-end) pl-(--workspace-gutter-start) md:pl-0 wco:pr-(--workspace-native-controls-inset)">
+                  {breadcrumb}
+                  {environmentPicker}
+                  {fileActionsSlot}
+                </div>
+              }
+            />
+          ) : (
+            <WorkspacePageHeader electron={isElectron} className="border-b">
+              {breadcrumb}
+              {environmentPicker}
+              {fileActionsSlot}
+            </WorkspacePageHeader>
+          )}
+          {editing ? editorBody : (runsBody ?? offline)}
+        </div>
+      </SidebarInset>
+    );
+  }
 
   return (
     <SidebarInset
       {...workspaceAreaProps("workflows", 1)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div className="flex min-h-0 min-w-0 flex-1">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-          <WorkspacePageHeader electron={isElectron} className="border-b">
-            <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
-              <WorkspaceBreadcrumbItem current={!editing}>
-                {editing ? (
-                  <button
-                    type="button"
-                    onClick={() => go({ ...env, ...run })}
-                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  >
-                    <WorkspaceBreadcrumbText>
-                      <T>Workflows</T>
-                    </WorkspaceBreadcrumbText>
-                  </button>
-                ) : (
-                  <h1 className="truncate">
-                    <T>Workflows</T>
-                  </h1>
-                )}
-              </WorkspaceBreadcrumbItem>
-              {editing ? (
-                <>
-                  <WorkspaceBreadcrumbSeparator>
-                    <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-                  </WorkspaceBreadcrumbSeparator>
-                  <WorkspaceBreadcrumbItem current={search.file === undefined}>
-                    {search.file === undefined ? (
-                      <h1 className="truncate">
-                        <T context="workflow definition files">Definitions</T>
-                      </h1>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => openDefinitions(null)}
-                        className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      >
-                        <WorkspaceBreadcrumbText>
-                          <T context="workflow definition files">Definitions</T>
-                        </WorkspaceBreadcrumbText>
-                      </button>
-                    )}
-                  </WorkspaceBreadcrumbItem>
-                </>
-              ) : null}
-              {search.file === undefined ? null : (
-                <>
-                  <WorkspaceBreadcrumbSeparator>
-                    <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-                  </WorkspaceBreadcrumbSeparator>
-                  <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
-                    <h1 className="min-w-0" onContextMenu={showFileMenu}>
-                      <WorkspaceBreadcrumbText className="font-mono">
-                        {search.file}
-                      </WorkspaceBreadcrumbText>
-                    </h1>
-                  </WorkspaceBreadcrumbItem>
-                </>
-              )}
-            </WorkspaceBreadcrumb>
-            {(connected.length > 1 && environmentId !== null) ||
-            ((away !== null || turnedOff) && connected.length > 0) ? (
-              <Select
-                value={environmentId ?? asked}
-                onValueChange={(value) => {
-                  if (value !== null) select({ env: value });
-                }}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="w-auto max-w-72"
-                  aria-label={gt({ context: "a T3 Code server to pick" })`Environment`}
-                >
-                  <SelectValue>
-                    {away ??
-                      (turnedOff
-                        ? environments.find((environment) => environment.environmentId === asked)
-                            ?.label
-                        : undefined) ??
-                      connected.find((environment) => environment.environmentId === environmentId)
-                        ?.label ??
-                      environmentId}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {connected.map((environment) => (
-                    <SelectItem key={environment.environmentId} value={environment.environmentId}>
-                      {environment.label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            ) : null}
-            {search.file === undefined ? null : (
-              <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
-            )}
-            {environmentId === null || editing ? null : (
-              <ToggleGroup
-                aria-label={gt`How to show workflows`}
-                size="sm"
-                value={[queue ? "queue" : "all"]}
-                onValueChange={(next) => {
-                  if (next[0] === "queue" || next[0] === "all") switchView(next[0]);
-                }}
-              >
-                <Toggle value="queue">
-                  <T context="workflow runs that wait on the user, worked through one by one">
-                    Needs you
-                  </T>
-                </Toggle>
-                <Toggle value="all">
-                  <T context="every workflow run">All runs</T>
-                </Toggle>
-              </ToggleGroup>
-            )}
-            {environmentId === null || editing ? null : (
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={gt({ context: "workflow definition files" })`Definitions`}
-                onClick={() => openDefinitions(null)}
-              >
-                <FileCode2Icon />
-                <span className="hidden sm:inline">
-                  <T context="workflow definition files">Definitions</T>
-                </span>
-              </Button>
-            )}
-          </WorkspacePageHeader>
-          {editing && fileEnvironmentId !== null ? (
-            <Suspense
-              fallback={
-                <p className="p-6 text-sm text-muted-foreground" role="status">
-                  <T>Loading the editor…</T>
-                </p>
-              }
-            >
-              <WorkflowDefinitionEditor
-                key={fileEnvironmentId}
-                environmentId={fileEnvironmentId}
-                file={search.file ?? null}
-                away={away}
-                onOpen={openDefinitions}
-                actions={fileActions}
-              />
-            </Suspense>
-          ) : starting ? (
-            <p className="p-6 text-sm text-muted-foreground" role="status">
-              {editing ? <T>Loading the workflow files…</T> : <T>Loading workflow runs…</T>}
-            </p>
-          ) : away !== null ? (
-            <WorkflowsEmpty
-              title={gt`${{ name: away }} is not connected`}
-              description={gt`Its workflows show again when it reconnects. Pick another environment to see its runs.`}
-            />
-          ) : turnedOff ? (
-            <WorkflowsEmpty
-              title={gt`Workflows are off`}
-              description={
-                <T>
-                  Turn them on for this server in{" "}
-                  <Link to="/settings/labs" className="underline underline-offset-2">
-                    Settings → Labs
-                  </Link>
-                  .
-                </T>
-              }
-            />
-          ) : environmentId === null ? (
-            <WorkflowsEmpty
-              title={gt`No environment connected`}
-              description={gt`Connect an environment to see its workflow runs.`}
-            />
-          ) : (
-            <WorkflowInbox
-              key={environmentId}
-              environmentId={environmentId}
-              scope={queue ? "needs-you" : "all"}
-              selectedRunId={search.run ?? null}
-              runOpen={runOpen}
-              onOpenRunDetail={openRunDetail}
-              onCloseRunDetail={closeRunDetail}
-              onOpenRun={(runId) => go({ ...env, run: runId })}
-              shownTab={shownTab}
-              onOpenReference={openReference}
-              onCloseLinked={() => select({ ...env, ...stay, ...run })}
-              onOpenThread={(runId, thread) =>
-                togglePane(runId, {
-                  thread: thread.threadId,
-                  ...(thread.environmentId === null ? {} : { env: thread.environmentId }),
-                })
-              }
-              onOpenDefinitions={() => openDefinitions(null)}
-            />
-          )}
-        </div>
+      <div className="flex min-h-0 min-w-0 flex-1 bg-background">
+        {runsBody !== null || firstWorkflowId === undefined ? (
+          <WorkflowsColumns header={columnHeader}>{runsBody ?? offline}</WorkflowsColumns>
+        ) : (
+          <WorkflowInbox
+            environmentIds={[firstWorkflowId, ...otherWorkflowIds]}
+            header={columnHeader}
+            scope={queue ? "needs-you" : "all"}
+            onScopeChange={(next) => switchView(next === "needs-you" ? "queue" : "all")}
+            selectedRun={
+              search.run === undefined
+                ? null
+                : {
+                    environmentId: search.env === undefined ? null : EnvironmentId.make(search.env),
+                    runId: search.run,
+                  }
+            }
+            onOpenRun={(target) =>
+              go({ env: target.environmentId, run: target.runId, view: "all" })
+            }
+            pane={pane}
+            onPaneChange={(target, next) =>
+              select({ env: target.environmentId, ...viewParam, run: target.runId, ...next })
+            }
+            onOpenDefinitions={(environmentId) =>
+              openDefinitions(null, environmentId ?? search.env)
+            }
+          />
+        )}
       </div>
     </SidebarInset>
+  );
+}
+
+/** The Definitions page's top: the brand and mode switch at the threads sidebar's width, then its own. */
+function WorkflowsChromeHeader({ trailing }: { readonly trailing: ReactNode }) {
+  return (
+    <div className="flex shrink-0 flex-col border-b">
+      <div
+        className={cn(
+          "flex h-[var(--workspace-topbar-height)] shrink-0 items-center",
+          isElectron && "drag-region",
+        )}
+      >
+        <div className="hidden min-w-0 border-r border-transparent md:block md:w-(--sidebar-width)">
+          <SidebarChromeHeader isElectron={isElectron} />
+        </div>
+        {trailing}
+      </div>
+      <div className="w-full border-r border-transparent pb-1 md:w-(--sidebar-width)">
+        <SidebarModeSwitch />
+      </div>
+    </div>
   );
 }
