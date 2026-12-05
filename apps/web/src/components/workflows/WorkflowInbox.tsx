@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
@@ -13,6 +14,7 @@ import {
   workflowRunLists,
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
+  withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -20,6 +22,7 @@ import {
   ThreadId,
   type WorkflowRunReference,
   type WorkflowRunSubject,
+  WorkflowRequestError,
   type WorkflowStep,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT, Var } from "gt-react";
@@ -81,6 +84,8 @@ import {
   type WorkflowInboxLinks,
   type WorkflowInboxRow,
 } from "./workflowInbox.logic";
+
+const isWorkflowRequestError = Schema.is(WorkflowRequestError);
 
 const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
@@ -278,7 +283,28 @@ export function WorkflowInbox({
   const picks = useRef(0);
   const detailSection = useRef<HTMLElement | null>(null);
 
-  const snapshot = live.data ?? undefined;
+  // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
+  // a run another invoked, or one this scope does not list. Picking a row leaves it.
+  const [named, setNamed] = useState(selectedRunId);
+  const [seenRunId, setSeenRunId] = useState(selectedRunId);
+  if (selectedRunId !== seenRunId) {
+    setSeenRunId(selectedRunId);
+    setNamed(selectedRunId);
+    if (selectedRunId !== null) setReading(true);
+  }
+  // A run the list leaves out is read on its own: the list holds only the newest runs. Picking it
+  // after a link named it keeps it, though the pick lets go of the link.
+  const wanted = named ?? picked?.runId ?? null;
+  const lookUp =
+    wanted !== null && live.data !== null && !live.data.runs.some((run) => run.runId === wanted);
+  const unlisted = useEnvironmentQuery(
+    lookUp ? serverEnvironment.workflowRun({ environmentId, input: { runId: wanted } }) : null,
+  );
+  const snapshot =
+    live.data === null ||
+    (named !== null && lookUp && unlisted.data === null && unlisted.error === null)
+      ? undefined
+      : withWorkflowRun(live.data, unlisted.data);
   const allRuns = scope === "all";
   const open = snapshot === undefined ? [] : workflowInboxRows(snapshot);
   const openKeys = new Set(open.map((row) => row.key));
@@ -341,15 +367,6 @@ export function WorkflowInbox({
   const waiting = open.filter((row) => !answered.has(row.key)).length;
   const shownWaiting = allRuns ? 0 : queue.filter((row) => askOpen(row.ask)).length;
   const hiddenWaiting = waiting - shownWaiting;
-  // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
-  // a run another invoked, or one this scope does not list. Picking a row leaves it.
-  const [named, setNamed] = useState(selectedRunId);
-  const [seenRunId, setSeenRunId] = useState(selectedRunId);
-  if (selectedRunId !== seenRunId) {
-    setSeenRunId(selectedRunId);
-    setNamed(selectedRunId);
-    if (selectedRunId !== null) setReading(true);
-  }
   const namedNode = named === null ? undefined : nodeById.get(named);
   // Only once the runs have loaded can a link be said to name none of them.
   const namedMissing = named !== null && snapshot !== undefined && namedNode === undefined;
@@ -941,8 +958,12 @@ export function WorkflowInbox({
         </Button>
       </div>
     );
+  // Only the server's answer says there is no such run; a dropped connection says why.
+  const lookupFailed = unlisted.error !== null && !isWorkflowRequestError(unlisted.failure);
   const runProblem = namedMissing
-    ? gt`This run is not here`
+    ? lookupFailed
+      ? unlisted.error
+      : gt`This run is not here`
     : selectedRunId === null
       ? gt`This link does not say which run this is from.`
       : null;
@@ -971,23 +992,37 @@ export function WorkflowInbox({
         onBack={closeLinked}
       />
     );
+  const leaveNamed = () => {
+    setNamed(null);
+    setReading(false);
+  };
   const notHere = (
     <WorkflowsEmpty
       title={gt`This run is not here`}
       description={
-        <T>
-          This environment has no run with that link.{" "}
-          <button
-            type="button"
-            className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-            onClick={() => {
-              setNamed(null);
-              setReading(false);
-            }}
-          >
-            Back to the runs
-          </button>
-        </T>
+        !lookupFailed ? (
+          <T>
+            This environment has no run with that link.{" "}
+            <button
+              type="button"
+              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+              onClick={leaveNamed}
+            >
+              Back to the runs
+            </button>
+          </T>
+        ) : (
+          <>
+            {unlisted.error}{" "}
+            <button
+              type="button"
+              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+              onClick={leaveNamed}
+            >
+              <T>Back to the list</T>
+            </button>
+          </>
+        )
       }
     />
   );
