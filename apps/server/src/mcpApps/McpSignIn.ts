@@ -598,10 +598,20 @@ const make = Effect.gen(function* () {
                 records.providerThreads.filter((thread) => thread.providerSessionId != null),
                 // Each on its own: one session that can't reconnect doesn't hold the rest back.
                 (thread) =>
-                  connectSignedIn({
-                    threadId,
-                    providerThreadId: thread.id,
-                    server: input.server,
+                  Effect.gen(function* () {
+                    // Only a session whose server this grant serves: a project's same-named
+                    // server at another address or client is left alone.
+                    const candidate = yield* gateway.value.signInTarget(
+                      threadId,
+                      thread.providerInstanceId,
+                      input.server,
+                    );
+                    if (candidate === undefined || !(yield* client.holdsToken(candidate))) return;
+                    yield* connectSignedIn({
+                      threadId,
+                      providerThreadId: thread.id,
+                      server: input.server,
+                    });
                   }).pipe(Effect.ignoreCause),
                 { discard: true },
               ),
@@ -777,17 +787,21 @@ const make = Effect.gen(function* () {
       ? current.mcpServers[input.name]
       : undefined;
     yield* beforeServerSaved({ current, name: input.name, previous, next: input.config });
-    const saved = yield* settings.value.updateSettings({
-      mcpServers: { [input.name]: input.config },
-    });
-    yield* serverSaved({
-      current,
-      threadId: input.threadId,
-      name: input.name,
-      previous,
-      next: input.config,
-    });
-    return saved;
+    // Once the save commits, its cleanup must run: cancelled in between, an old address's grant
+    // would outlive the server it belonged to.
+    return yield* Effect.gen(function* () {
+      const saved = yield* settings.value.updateSettings({
+        mcpServers: { [input.name]: input.config },
+      });
+      yield* serverSaved({
+        current,
+        threadId: input.threadId,
+        name: input.name,
+        previous,
+        next: input.config,
+      });
+      return saved;
+    }).pipe(Effect.uninterruptible);
   });
 
   return McpSignIn.of({
