@@ -35,7 +35,6 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
-import * as PreviewPasskeys from "./Passkeys.ts";
 
 describe("fitPictureInPictureContentSize", () => {
   it("does not collapse toward the minimum size when orientation changes repeatedly", () => {
@@ -260,13 +259,6 @@ const managerLayer = (
     ),
     Layer.provideMerge(DesktopBrowserHost.layer),
     Layer.provideMerge(layerBrowserSession),
-    Layer.provideMerge(
-      Layer.mock(PreviewPasskeys.PreviewPasskeys)({
-        bridgeEnabled: false,
-        installSessionHandlers: () => {},
-        attachGuest: () => () => {},
-      }),
-    ),
     Layer.provideMerge(
       artifacts === undefined ? layerEnvironment : environmentLayer(artifacts.directory),
     ),
@@ -711,11 +703,6 @@ describe("PreviewManager", () => {
                   if (copy) copies.push(copy(item.getSavePath(), item.getFilename()));
                   return true;
                 },
-              }),
-              Layer.mock(PreviewPasskeys.PreviewPasskeys)({
-                bridgeEnabled: false,
-                installSessionHandlers: () => {},
-                attachGuest: () => () => {},
               }),
               Layer.mock(DesktopRendererHistory.DesktopRendererHistory)({}),
               Layer.succeed(HostProcess.Platform, "linux"),
