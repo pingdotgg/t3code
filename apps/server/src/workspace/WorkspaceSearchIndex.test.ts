@@ -1242,6 +1242,59 @@ it.live.each([
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("maps fff content match ranges on non-UTF-8 lines", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-non-utf8-" });
+    yield* fileSystem.makeDirectory(path.join(cwd, "src"));
+    for (const [name, data] of [
+      [
+        "latin1.ts",
+        [
+          Buffer.from("caf"),
+          Buffer.of(0xe9),
+          Buffer.from(" needle\r\ncaf"),
+          Buffer.of(0xe9, 0xe9),
+          Buffer.from(" needle needle\r\n"),
+        ],
+      ],
+      ["mixed.ts", [Buffer.from("😀"), Buffer.of(0xe2, 0x82), Buffer.from(" needle\n")]],
+      [
+        "long.ts",
+        [Buffer.from("caf"), Buffer.of(0xe9), Buffer.from(` needle ${"a".repeat(520)}\n`)],
+      ],
+      ["literal.ts", [Buffer.from("caf\uFFFD needle\n")]],
+    ] as const) {
+      yield* fileSystem.writeFile(path.join(cwd, "src", name), Buffer.concat(data));
+    }
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const search = (options: { wholeWord: boolean; useRegex: boolean }) =>
+      searchIndex
+        .searchContents({ query: "needle", limit: 10, caseSensitive: true, ...options })
+        .pipe(
+          Effect.map((result) =>
+            result.matches
+              .map(
+                (match) =>
+                  `${match.path}:${match.lineNumber}:${match.matchRanges.map((r) => `${r.start}-${r.end}`).join(",")}`,
+              )
+              .toSorted(),
+          ),
+        );
+    const expected = [
+      "src/latin1.ts:1:5-11",
+      "src/latin1.ts:2:6-12,13-19",
+      "src/literal.ts:1:5-11",
+      "src/long.ts:1:5-11",
+      "src/mixed.ts:1:4-10",
+    ];
+    expect(yield* search({ wholeWord: false, useRegex: false })).toEqual(expected);
+    expect(yield* search({ wholeWord: true, useRegex: true })).toEqual(expected);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live(
   "content search reports a file past the per-file match cap as truncated in both backends",
   () =>
