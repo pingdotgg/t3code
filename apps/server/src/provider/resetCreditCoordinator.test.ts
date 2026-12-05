@@ -8,7 +8,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 
 describe("ResetCreditCoordinator", () => {
-  it.effect("re-sends the same idempotency key after a failed attempt, then clears it", () =>
+  it.effect("re-sends a credit's idempotency key after a failed attempt, then clears it", () =>
     Effect.gen(function* () {
       const { redeem } = yield* ResetCreditCoordinator.ResetCreditCoordinator;
       const keys = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -21,16 +21,19 @@ describe("ResetCreditCoordinator", () => {
           return "reset" as const;
         });
 
-      const first = yield* redeem("acct", consume).pipe(Effect.result);
+      const first = yield* redeem("acct", consume, undefined, "fable").pipe(Effect.result);
       assert.isTrue(first._tag === "Failure");
-      const second = yield* redeem("acct", consume);
+      // Choosing another credit meanwhile must not send the pending credit's key.
+      yield* redeem("acct", consume, undefined, "full");
+      const second = yield* redeem("acct", consume, undefined, "fable");
       assert.strictEqual(second, "reset");
-      yield* redeem("acct", consume);
+      yield* redeem("acct", consume, undefined, "fable");
 
       const seen = yield* Ref.get(keys);
-      assert.strictEqual(seen.length, 3);
-      assert.strictEqual(seen[0], seen[1]);
-      assert.notStrictEqual(seen[1], seen[2]);
+      assert.strictEqual(seen.length, 4);
+      assert.notStrictEqual(seen[1], seen[0]);
+      assert.strictEqual(seen[2], seen[0]);
+      assert.notStrictEqual(seen[3], seen[2]);
     }).pipe(Effect.provide(ResetCreditCoordinator.layerTest)),
   );
 
