@@ -15,7 +15,9 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import {
   clearComposerDraft,
   composerDraftsAtom,
+  getComposerDraftSnapshot,
   questionAttachmentDraftsAtom,
+  releaseComposerDraftModelSelection,
 } from "./use-composer-drafts";
 import {
   composerAttachmentUploadsAtom,
@@ -415,9 +417,17 @@ export function useSelectedThreadRequests() {
       attachmentsByQuestionId.set(question.id, ready);
       flatAttachments.push(...ready);
     }
+    // A pick of another provider only runs on a sent message, so the answers go as one.
+    const pickedModel = getComposerDraftSnapshot(
+      scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id),
+    ).modelSelection;
+    const switchesProvider =
+      pickedModel != null &&
+      pickedModel.instanceId !== selectedThreadShell.modelSelection.instanceId;
     if (
-      !activePendingUserInputAnswers &&
-      questionSetUsesCustomAnswer(activePendingUserInput.questions, activePendingUserInputDrafts)
+      switchesProvider ||
+      (!activePendingUserInputAnswers &&
+        questionSetUsesCustomAnswer(activePendingUserInput.questions, activePendingUserInputDrafts))
     ) {
       const text = formatQueuedQuestionAnswers(
         activePendingUserInput.questions,
@@ -436,7 +446,7 @@ export function useSelectedThreadRequests() {
             text,
             attachments: flatAttachments,
           },
-          modelSelection: selectedThreadShell.modelSelection,
+          modelSelection: switchesProvider ? pickedModel : selectedThreadShell.modelSelection,
           runtimeMode: selectedThreadShell.runtimeMode,
           interactionMode: selectedThreadShell.interactionMode,
           dispatchMode: "queue",
@@ -455,6 +465,13 @@ export function useSelectedThreadRequests() {
           error instanceof Error ? error.message : m(msg("Try again.")),
         );
         return;
+      }
+      // The pick has run; released on the reply, so a later change from another client shows.
+      if (switchesProvider) {
+        releaseComposerDraftModelSelection(
+          scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id),
+          pickedModel,
+        );
       }
       collectAnsweredRequestDrafts(
         selectedThreadShell.environmentId,
