@@ -889,6 +889,23 @@ it.effect(
     }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect("modified arrows reach the editor while composer suggestions are open (#49197)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const prompt = HtmlLocator.label("Message");
+    const row = (name: RegExp) => HtmlLocator.role("option", { name });
+    yield* play.mounted(MountPromptEditor, edited("/"));
+    yield* play.expect(row(/^\/model/)).toHaveAttribute("aria-selected", "true");
+    for (const modifier of [{ ctrl: true }, { alt: true }, { meta: true }]) {
+      yield* play.keydown(prompt, "ArrowDown", modifier);
+      yield* play.expectIgnored();
+      yield* play.expect(row(/^\/model/)).toHaveAttribute("aria-selected", "true");
+    }
+    yield* play.keydown(prompt, "ArrowDown");
+    yield* play.expect(row(/^\/side/)).toHaveAttribute("aria-selected", "true");
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect("says so when a pasted image has not arrived yet (#47834)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);

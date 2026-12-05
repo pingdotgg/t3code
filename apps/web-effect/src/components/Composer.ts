@@ -8247,7 +8247,8 @@ export const ComposerNoDeps = ComposerDef.make({
       }
       const modKey = p.meta || p.ctrl;
       if (menuOpen && menu.items.length > 0) {
-        if (p.key === "ArrowDown" || p.key === "ArrowUp") {
+        // A modified arrow is the editor's: line and document jumps, or word selection.
+        if ((p.key === "ArrowDown" || p.key === "ArrowUp") && !modKey && !p.alt) {
           return ComposerMessage.MovedMenuHighlight({ delta: p.key === "ArrowDown" ? 1 : -1 });
         }
         if ((p.key === "Enter" || p.key === "Tab") && !p.shift && menu.highlighted) {
