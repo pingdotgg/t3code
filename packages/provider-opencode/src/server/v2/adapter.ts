@@ -2370,39 +2370,53 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // quiet one never reports again, nor do the idle subagents above it that were waiting on it.
     // During a reconnect, reconcile settles kept calls itself once it has read OpenCode's jobs.
     let reconciling = false;
-    const releaseQuiet = Effect.fnUntraced(function* (state: ThreadState) {
+    let reconciles = 0;
+    const releaseQuiet = Effect.fnUntraced(function* (
+      state: ThreadState,
+      moved: (session: ThreadState) => boolean = () => false,
+    ) {
       if (reconciling) return;
       for (
         let current: ThreadState = state;
         current.subagent !== undefined;
         current = current.subagent.call.state
       ) {
-        if (current.active !== undefined || busy.has(current.sessionId) || hasBackground(current))
+        if (
+          moved(current) ||
+          current.active !== undefined ||
+          busy.has(current.sessionId) ||
+          hasBackground(current)
+        )
           return;
         for (const call of callsAttachedTo(current)) {
           if (call.reported !== undefined) yield* settleCall(call, "completed", call.reported);
         }
       }
     });
-    // A busy period or report up the chain meanwhile brings its own release, and a reconnect
-    // judges kept calls itself.
+    // A session that started a busy period or reported meanwhile brings its own release, so the
+    // walk stops there; a reconnect judges kept calls itself.
     const releaseQuietAfter = Effect.fnUntraced(function* (
       state: ThreadState,
       delay: Duration.Input,
     ) {
       if (reconciling) return;
-      const chain: Array<ThreadState> = [];
+      const progress = (session: ThreadState) => session.starts + session.reportsSent;
+      const seen = new Map<ThreadState, number>();
       for (let current: ThreadState | undefined = state; current?.subagent !== undefined;) {
-        chain.push(current);
+        seen.set(current, progress(current));
         current = current.subagent.call.state;
       }
-      const progress = (session: ThreadState) => session.starts + session.reportsSent;
-      const seen = chain.map(progress);
-      const still = () => chain.every((session, index) => progress(session) === seen[index]);
+      const since = reconciles;
       yield* Effect.forkIn(
         Effect.sleep(delay).pipe(
           Effect.andThen(
-            lock.withPermit(Effect.suspend(() => (still() ? releaseQuiet(state) : Effect.void))),
+            lock.withPermit(
+              Effect.suspend(() =>
+                reconciles === since
+                  ? releaseQuiet(state, (session) => seen.get(session) !== progress(session))
+                  : Effect.void,
+              ),
+            ),
           ),
         ),
         sessionScope,
@@ -4182,6 +4196,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // An owned process's exit, rather than a read deadline, bounds recovery; the bounded retry
       // below then borrows a restarted server. HTTP waits stay outside the event lock so Stop can still settle.
       reconciling = true;
+      reconciles += 1;
       const recovery = reconcile().pipe(
         Effect.ensuring(
           Effect.sync(() => {

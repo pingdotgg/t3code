@@ -2314,6 +2314,40 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("releases a kept grandchild whose unseen quiet end its caller outlives", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...keptChain,
+        { type: "runtime_exit", status: "success" } as const,
+        out("event.subscribe"),
+        out("session.active"),
+        replyData("session.active", { [GRAND]: { type: "running" } }),
+        out("permission.list", { sessionID: GRAND }),
+        replyData("permission.list", []),
+        out("session.form.list", { sessionID: GRAND }),
+        replyData("session.form.list", []),
+        event("session.execution.succeeded", { sessionID: GRAND }),
+        // Something else wakes the child, which then reports with nothing running below it.
+        event("session.execution.started", { sessionID: CHILD }),
+        childStep(3),
+        childSaid("CHILD_FINAL", 3),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+        childReport("msg_report_3", "CHILD_FINAL"),
+      ]);
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+      yield* TestClock.adjust("5 seconds");
+      yield* watch.until(
+        () => settled(watch.calls.get("Grand")?.status) && watch.state.roster?.length === 0,
+      );
+      assert.deepEqual(Object.fromEntries(watch.calls), {
+        Sleep: { status: "completed", result: "CHILD_FINAL" },
+        Grand: { status: "completed", result: "GRAND_STARTED" },
+      });
+    }),
+  );
+
   const jobsBelow = (
     ...jobs: ReadonlyArray<{ kind: string; status: string; childSessionID?: string }>
   ) => ({
