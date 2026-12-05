@@ -248,7 +248,11 @@ export class GitManager extends Context.Service<
     }) => Effect.Effect<PullRequestDetail, PullRequestService.PullRequestError>;
     readonly invalidateLocalStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
-    readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
+    /** keepPullRequestLookups is for changes that cannot affect a PR, such as a checkout. */
+    readonly invalidateStatus: (
+      cwd: string,
+      options?: { readonly keepPullRequestLookups?: boolean },
+    ) => Effect.Effect<void, never>;
     readonly resolvePullRequest: (
       input: GitPullRequestRefInput,
     ) => Effect.Effect<GitResolvePullRequestResult, GitManagerServiceError>;
@@ -1582,11 +1586,23 @@ export const make = Effect.gen(function* () {
         prLookupEpochByCwd.set(cacheKey, prLookupEpoch(cacheKey) + 1);
       }),
     );
+  // Separate from the PR lookup epoch because a checkout keeps PR lookups but changes git state.
+  const prLookupGitStateEpochByCwd = new Map<string, number>();
+  const prLookupGitStateEpoch = (cwd: string) => prLookupGitStateEpochByCwd.get(cwd) ?? 0;
+  const bumpPrLookupGitStateEpoch = (cwd: string) =>
+    normalizeStatusCacheKey(cwd).pipe(
+      Effect.map((cacheKey) => {
+        prLookupGitStateEpochByCwd.set(cacheKey, prLookupGitStateEpoch(cacheKey) + 1);
+      }),
+    );
   const isActivePrLookupGitReads = (
     shared: SharedPrLookupGitReads | null,
     cwd: string,
   ): shared is SharedPrLookupGitReads =>
-    shared !== null && shared.open && shared.cwd === cwd && prLookupEpoch(cwd) === shared.epoch;
+    shared !== null &&
+    shared.open &&
+    shared.cwd === cwd &&
+    prLookupGitStateEpoch(cwd) === shared.epoch;
   // Branch remote and remote URLs that local status just read, reused by the PR lookups that
   // follow it (turn end runs the status lookup and the thread's PR backfill) instead of reading again.
   const localStatusGitReads = new Map<
@@ -1597,7 +1613,7 @@ export const make = Effect.gen(function* () {
     Clock.currentTimeMillis.pipe(
       Effect.map((now) => {
         const handoff = localStatusGitReads.get(cwd);
-        if (handoff === undefined || handoff.epoch !== prLookupEpoch(cwd)) return undefined;
+        if (handoff === undefined || handoff.epoch !== prLookupGitStateEpoch(cwd)) return undefined;
         const isFresh = (entry: RememberedPrLookupValue) =>
           now - entry.readAtMs < Duration.toMillis(LOCAL_STATUS_GIT_READS_HANDOFF_TTL);
         return {
@@ -1616,7 +1632,7 @@ export const make = Effect.gen(function* () {
         open: true,
         queriedProvider: false,
         cwd,
-        epoch: prLookupEpoch(cwd),
+        epoch: prLookupGitStateEpoch(cwd),
         remotes: undefined,
         configValues: handoff?.configValues ?? new Map(),
         remoteUrls: handoff?.remoteUrls ?? new Map(),
@@ -2070,7 +2086,7 @@ export const make = Effect.gen(function* () {
         open: true,
         queriedProvider: false,
         cwd,
-        epoch: prLookupEpoch(cwd),
+        epoch: prLookupGitStateEpoch(cwd),
         remotes: undefined,
         configValues: new Map(),
         remoteUrls: new Map(),
@@ -2080,6 +2096,7 @@ export const make = Effect.gen(function* () {
         Effect.ensuring(
           Effect.sync(() => {
             reads.open = false;
+            if (reads.epoch !== prLookupGitStateEpoch(cwd)) return;
             localStatusGitReads.delete(cwd);
             if (localStatusGitReads.size >= STATUS_RESULT_CACHE_CAPACITY) {
               const oldestCwd = localStatusGitReads.keys().next().value;
@@ -3556,14 +3573,17 @@ export const make = Effect.gen(function* () {
     }
     // invalidateStatus bumps the epoch. A read that started before a T3 git
     // action, or before a newer read finished, must not replace their state.
-    const epoch = prLookupEpoch(cwd);
+    const epoch = prLookupGitStateEpoch(cwd);
     const useMemoized =
       memoized !== undefined &&
       (remembered === undefined || remembered.readAtMs <= memoized.readAtMs);
     const readAtMs = useMemoized ? memoized.readAtMs : now;
     const value = useMemoized ? memoized.value : yield* read;
     const latest = prLookupGitStateByKey.get(entryKey);
-    if (prLookupEpoch(cwd) !== epoch || (latest !== undefined && latest.readAtMs > readAtMs)) {
+    if (
+      prLookupGitStateEpoch(cwd) !== epoch ||
+      (latest !== undefined && latest.readAtMs > readAtMs)
+    ) {
       return value;
     }
     prLookupGitStateByKey.delete(entryKey);
@@ -3986,10 +4006,11 @@ export const make = Effect.gen(function* () {
     yield* invalidateRemoteStatusResultCache(cwd);
   });
   const invalidateStatus: GitManager["Service"]["invalidateStatus"] = Effect.fn("invalidateStatus")(
-    function* (cwd) {
+    function* (cwd, options) {
       yield* invalidateLocalStatusResultCache(cwd);
       yield* invalidateRemoteStatusResultCache(cwd);
-      yield* bumpPrLookupEpoch(cwd);
+      if (!options?.keepPullRequestLookups) yield* bumpPrLookupEpoch(cwd);
+      yield* bumpPrLookupGitStateEpoch(cwd);
       yield* forgetPrLookupGitState(cwd);
     },
   );
