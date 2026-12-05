@@ -311,6 +311,7 @@ const make = Effect.gen(function* () {
               worktreePath: null,
               expectedProjectId: projectId,
               expectedWorktreePath: null,
+              directoryChanged: true,
             })
             .pipe(
               Effect.catch((cause) =>
