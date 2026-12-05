@@ -179,6 +179,33 @@ it.layer(NetService.layer)("NetService", (it) => {
     }
 
     it.effect.skipIf(ownIpv4 === undefined)(
+      "findAvailablePort ignores an interface address that cannot be bound for wildcard hosts",
+      () =>
+        Effect.gen(function* () {
+          const net = yield* NetService.NetService;
+          const preferred = yield* net.reserveLoopbackPort();
+          const listen = NodeNet.Server.prototype.listen;
+          const spy = vi.spyOn(NodeNet.Server.prototype, "listen").mockImplementation(function (
+            this: NodeNet.Server,
+            ...args
+          ) {
+            const [options] = args;
+            if (options?.host === ownIpv4) {
+              const error = Object.assign(new Error("EADDRNOTAVAIL"), { code: "EADDRNOTAVAIL" });
+              process.nextTick(() => this.emit("error", error));
+              return this;
+            }
+            return listen.apply(this, args);
+          });
+          try {
+            assert.equal(yield* net.findAvailablePort(preferred, "0.0.0.0"), preferred);
+          } finally {
+            spy.mockRestore();
+          }
+        }),
+    );
+
+    it.effect.skipIf(ownIpv4 === undefined)(
       "findAvailablePort keeps a port that only loopback uses for a specific bind address",
       () =>
         Effect.acquireUseRelease(
