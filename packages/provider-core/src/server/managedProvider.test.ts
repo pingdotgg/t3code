@@ -377,6 +377,41 @@ describe("makeManagedServerProvider", () => {
     ),
   );
 
+  it.effect(
+    "runs each periodic check in its own trace, not the trace that built the provider",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const owner = yield* Effect.makeSpan("owner");
+          const traceIds = yield* Queue.unbounded<string>();
+          yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+            refreshOnInterval: () => true,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Effect.currentSpan.pipe(
+              Effect.orDie,
+              Effect.flatMap((span) => Queue.offer(traceIds, span.traceId)),
+              Effect.as(refreshedSnapshot),
+            ),
+            refreshInterval: "1 second",
+          }).pipe(Effect.withParentSpan(owner));
+
+          yield* Queue.take(traceIds);
+          yield* TestClock.adjust("1 second");
+          const first = yield* Queue.take(traceIds);
+          yield* TestClock.adjust("1 second");
+          const second = yield* Queue.take(traceIds);
+
+          assert.notEqual(first, owner.traceId);
+          assert.notEqual(second, owner.traceId);
+          assert.notEqual(first, second);
+        }),
+      ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
+  );
+
   it.effect("stops periodic recovery checks once the snapshot is ready", () =>
     Effect.scoped(
       Effect.gen(function* () {
