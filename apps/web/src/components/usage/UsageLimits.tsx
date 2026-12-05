@@ -12,6 +12,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
+  bankedResetCreditCount,
   type LimitPace,
   paceOf,
   paceRemainingPercent,
@@ -344,13 +345,13 @@ export function ResetCredits({
     useResetCredit(environmentId);
   const gt = useGT();
   const m = useMessages();
-  if (credits.availableCount === 0 && status === null) return null;
+  if (bankedResetCreditCount(credits) === 0 && status === null) return null;
   return (
     <div className="flex flex-col gap-1 text-xs text-muted-foreground">
       {resetCreditChoices(credits, input, now, false, m).map((choice) => (
         <div key={choice.key} className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="tabular-nums">{choice.summary}</span>
-          {choice.availableCount > 0 ? (
+          {choice.canUse ? (
             <Button
               size="xs"
               variant="outline"

@@ -1,4 +1,5 @@
 import {
+  bankedResetCreditCount,
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -159,9 +160,10 @@ function SegmentPopover({
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
       : account.sourceLabel;
+  const credits = account.limits.resetCredits;
   const choices =
-    redeem && account.redeem && account.limits.resetCredits?.availableCount
-      ? resetCreditChoices(account.limits.resetCredits, account.redeem.input, now, true, m)
+    redeem && account.redeem && credits && bankedResetCreditCount(credits) > 0
+      ? resetCreditChoices(credits, account.redeem.input, now, true, m)
       : [];
   return (
     <div className="flex w-72 max-w-[calc(100vw-3rem)] flex-col gap-2.5 text-xs">
@@ -220,7 +222,7 @@ function SegmentPopover({
           {choices.map((choice) => (
             <span key={choice.key} className="flex items-center gap-3">
               <span className="tabular-nums">{choice.summary}</span>
-              {choice.availableCount > 0 ? (
+              {choice.canUse ? (
                 <Button
                   size="xs"
                   variant="outline"
@@ -374,7 +376,7 @@ function SegmentTriggers({
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
-  const credits = account.limits.resetCredits?.availableCount ?? 0;
+  const credits = bankedResetCreditCount(account.limits.resetCredits);
   const gt = useGT();
   const segmentLabel = [
     gt`${{ name: account.displayName ?? (account.email ? accountInitials(account.email) : account.driver) }}: ${{ remaining }}% left`,
@@ -497,7 +499,7 @@ function LegendRow({
   const remaining = remainingPercent(window);
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m, "refill");
-  const credits = account.limits.resetCredits?.availableCount ?? 0;
+  const credits = bankedResetCreditCount(account.limits.resetCredits);
   const gt = useGT();
   return (
     <PopoverTrigger
