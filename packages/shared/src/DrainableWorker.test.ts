@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Logger from "effect/Logger";
+import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
 
 import { makeDrainableWorker } from "./DrainableWorker.ts";
@@ -78,6 +79,56 @@ describe("makeDrainableWorker", () => {
       expect(drained.pollUnsafe()).toEqual(Exit.void);
       expect(processed).toEqual(["block"]);
     }).pipe(Effect.provide(loggerLayer));
+  });
+
+  it.effect("drains after its scope closes on either side of a dequeue", () => {
+    const closeAfterCallbacks = Effect.fnUntraced(function* (callbacks: number) {
+      const pending: Array<() => void> = [];
+      const scheduler = new Scheduler.MixedScheduler("async", (task) => {
+        pending.push(task);
+        return () => {
+          const index = pending.indexOf(task);
+          if (index >= 0) pending.splice(index, 1);
+        };
+      });
+      const runCallbacks = (count = Infinity) =>
+        Effect.sync(() => {
+          for (let i = 0; i < count && pending.length > 0; i++) pending.shift()?.();
+        });
+      const fork = <A, E>(effect: Effect.Effect<A, E>) =>
+        Effect.forkChild(effect, { startImmediately: true }).pipe(
+          Effect.provideService(Scheduler.Scheduler, scheduler),
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, 20),
+        );
+
+      let processed = 0;
+      const scope = yield* Scope.make();
+      const started = yield* fork(
+        makeDrainableWorker((_: string) => Effect.sync(() => processed++)).pipe(
+          Scope.provide(scope),
+        ),
+      );
+      yield* runCallbacks();
+      const worker = yield* Fiber.join(started);
+
+      yield* fork(worker.enqueue("item"));
+      yield* runCallbacks(callbacks);
+      const close = yield* fork(Scope.close(scope, Exit.void));
+      yield* runCallbacks();
+      const drain = yield* fork(worker.drain);
+      yield* runCallbacks();
+      return { callbacks, processed, close: close.pollUnsafe(), drain: drain.pollUnsafe() };
+    });
+
+    return Effect.gen(function* () {
+      const processedCounts = new Set<number>();
+      for (let callbacks = 0; callbacks < 8; callbacks++) {
+        const outcome = yield* closeAfterCallbacks(callbacks);
+        expect(outcome).toMatchObject({ callbacks, close: Exit.void, drain: Exit.void });
+        processedCounts.add(outcome.processed);
+      }
+      expect([...processedCounts].sort()).toEqual([0, 1]);
+    });
   });
 
   it.effect("waits for work enqueued during active processing before draining", () =>

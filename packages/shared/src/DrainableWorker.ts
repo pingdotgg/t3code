@@ -35,11 +35,14 @@ export const makeDrainableWorker = Effect.fn("DrainableWorker.makeDrainableWorke
     ),
   );
 
-  yield* TxQueue.take(queue).pipe(
+  // Only the wait and the item are interruptible, so an interrupt cannot land
+  // between dequeuing a counted item and installing its decrement.
+  yield* Effect.interruptible(TxQueue.peek(queue)).pipe(
+    Effect.andThen(TxQueue.take(queue)),
     Effect.flatMap((a) =>
       // `suspend` turns a `process` that throws while building its effect
       // into this item's defect instead of the loop's.
-      Effect.suspend(() => process(a)).pipe(
+      Effect.interruptible(Effect.suspend(() => process(a))).pipe(
         // The worker outlives the span it was made under; each item starts its own trace.
         Effect.updateContext(
           (context: Context.Context<R>) =>
@@ -55,6 +58,7 @@ export const makeDrainableWorker = Effect.fn("DrainableWorker.makeDrainableWorke
         Effect.ensuring(TxRef.update(outstanding, (n) => n - 1)),
       ),
     ),
+    Effect.uninterruptible,
     Effect.forever,
     Effect.forkScoped,
   );
