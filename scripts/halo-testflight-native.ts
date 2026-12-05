@@ -11,7 +11,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import Plist from "plist";
 import sharp from "sharp";
 
-import haloTestFlightUpdates from "../apps/mobile/plugins/withHaloTestFlightUpdates.cjs";
 import {
   HALO_ARCHIVE_NAME,
   HALO_BUNDLE_ID,
@@ -42,15 +41,6 @@ export interface HaloNativeInput {
 }
 
 type BuildVersion = Pick<HaloNativeInput, "version" | "build">;
-const BuildVersionSchema = Schema.Struct({
-  version: Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+$/)),
-  build: Schema.String.check(Schema.isPattern(/^[1-9]\d*$/)),
-});
-const decodeBuildVersion = Schema.decodeUnknownEffect(BuildVersionSchema);
-const CacheReceipt = Schema.fromJsonString(BuildVersionSchema);
-const decodeCacheReceipt = Schema.decodeEffect(CacheReceipt);
-const encodeCacheReceipt = Schema.encodeEffect(CacheReceipt);
-
 class HaloNativeError extends Schema.TaggedError<
   HaloNativeError,
   { readonly brand: unique symbol }
@@ -158,32 +148,31 @@ const run = Effect.fn("haloNative.runCommand")(function* (
   if (status !== 0) return yield* failure(`${label} exited with status ${status}.`);
 });
 
-export const assertGeneratedHaloPlist = (
+export const assertNativeHaloPlist = (
   target: (typeof HALO_TARGETS)[number]["target"],
   fields: Record<string, unknown>,
-  { version, build }: BuildVersion,
 ) => {
   switch (target) {
     case "Halo":
-      return expectHaloFields("Generated Halo plist", fields, {
+      return expectHaloFields("Native Halo plist", fields, {
         CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)",
-        CFBundleShortVersionString: version,
-        CFBundleVersion: build,
+        CFBundleShortVersionString: "$(MARKETING_VERSION)",
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)",
       });
     case "ExpoWidgetsTarget":
-      return expectHaloFields("Generated widget plist", fields, {
-        CFBundleShortVersionString: version,
-        CFBundleVersion: build,
+      return expectHaloFields("Native widget plist", fields, {
+        CFBundleShortVersionString: "$(MARKETING_VERSION)",
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)",
         ExpoWidgetsAppGroupIdentifier: GROUP,
       }).pipe(
         Effect.andThen(
-          expectHaloFields("Generated widget extension", object(fields.NSExtension), {
+          expectHaloFields("Native widget extension", object(fields.NSExtension), {
             NSExtensionPointIdentifier: "com.apple.widgetkit-extension",
           }),
         ),
       );
     case "expo-sharing-extension":
-      return expectHaloFields("Generated sharing plist", fields, {
+      return expectHaloFields("Native sharing plist", fields, {
         CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)",
         CFBundleShortVersionString: "$(MARKETING_VERSION)",
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)",
@@ -191,7 +180,7 @@ export const assertGeneratedHaloPlist = (
         MainTargetUrlScheme: "halo",
       }).pipe(
         Effect.andThen(
-          expectHaloFields("Generated share extension", object(fields.NSExtension), {
+          expectHaloFields("Native share extension", object(fields.NSExtension), {
             NSExtensionPointIdentifier: "com.apple.share-services",
           }),
         ),
@@ -352,9 +341,7 @@ const prepareContext = Effect.fn("haloNative.prepareContext")(function* (input: 
     ...publicEnv,
     APP_VARIANT: "production",
     T3CODE_IOS_PERSONAL_TEAM: "0",
-    HALO_LOCAL_TESTFLIGHT: "1",
     EXPO_NO_DOTENV: "1",
-    EXPO_NO_GIT_STATUS: "1",
     EXPO_NO_TELEMETRY: "1",
     NODE_ENV: "production",
     FORCE_BUNDLING: "1",
@@ -391,8 +378,8 @@ const prepareContext = Effect.fn("haloNative.prepareContext")(function* (input: 
     "SHA-256",
     new TextEncoder().encode(
       yield* encodeJson([
-        // Keep the cache format explicit when generated project or dependency setup changes.
-        1,
+        // Keep staged checked-in projects separate from the old generated-project cache.
+        2,
         node.trim(),
         nodeVersion.trim(),
         xcode.trim(),
@@ -443,16 +430,24 @@ const withCacheLock = Effect.fn("haloNative.withCacheLock")(function* <A, E, R>(
   );
 });
 
-const validateGeneratedProject = Effect.fn("haloNative.validateGeneratedProject")(function* (
+const validateNativeProject = Effect.fn("haloNative.validateNativeProject")(function* (
   ios: string,
-  input: BuildVersion,
 ) {
   const path = yield* Path.Path;
   for (const { target } of HALO_TARGETS) {
     const file = path.join(ios, target, "Info.plist");
-    yield* assertGeneratedHaloPlist(target, yield* readHaloPlist(file), input);
+    yield* assertNativeHaloPlist(target, yield* readHaloPlist(file));
   }
 });
+
+// These local podspecs include the physical checkout path in their checksum.
+export function matchesHaloPodLock(committed: string, installed: string): boolean {
+  const normalize = (text: string) =>
+    text.replace(/^SPEC CHECKSUMS:\n(?: {2}[^\n]+\n)+/m, (section) =>
+      section.replace(/^ {2}(?:EXConstants|EXUpdates|ExpoWidgets): [a-f0-9]+\n/gm, ""),
+    );
+  return normalize(committed) === normalize(installed);
+}
 
 const stageProject = Effect.fn("haloNative.stageProject")(function* (
   input: HaloNativeInput,
@@ -464,7 +459,7 @@ const stageProject = Effect.fn("haloNative.stageProject")(function* (
   const ios = path.join(app, "ios");
   const workspace = path.join(ios, "Halo.xcworkspace");
   const pbxproj = path.join(ios, "Halo.xcodeproj", "project.pbxproj");
-  const cacheReceipt = path.join(ctx.lane, "native-cache.json");
+  const projectSource = path.join(app, "native", "ios");
   yield* fs.makeDirectory(ctx.source, { recursive: true });
   if ((yield* fs.realPath(ctx.source)) !== ctx.source)
     return yield* failure("The native source cache path changed; use a physical source directory.");
@@ -499,10 +494,16 @@ const stageProject = Effect.fn("haloNative.stageProject")(function* (
     gitOptions,
   );
 
-  const expo = path.join(app, "node_modules", "expo", "bin", "cli");
+  const nativeProject = path.join(projectSource, "Halo.xcodeproj", "project.pbxproj");
+  if (!(yield* fs.exists(nativeProject))) {
+    return yield* failure(
+      "The selected source has no checked-in production iOS project. Choose a source from the native release branch.",
+    );
+  }
+
   const modules = path.join(ctx.source, "node_modules");
   const installed = yield* Effect.all([
-    fs.exists(expo),
+    fs.exists(path.join(app, "node_modules", "react-native", "scripts", "react_native_pods.rb")),
     fs.exists(path.join(modules, ".modules.yaml")),
     fs.exists(path.join(modules, ".pnpm", "lock.yaml")),
   ]);
@@ -545,32 +546,17 @@ const stageProject = Effect.fn("haloNative.stageProject")(function* (
       }),
     ),
   );
-  const previous = yield* fs
-    .readFileString(cacheReceipt)
-    .pipe(Effect.flatMap(decodeCacheReceipt), Effect.option);
   const podfile = path.join(ios, "Podfile");
-  const nativeReady = yield* Effect.gen(function* () {
-    const info = yield* readHaloPlist(path.join(ios, "Halo", "Info.plist"));
-    const expected =
-      Option.getOrUndefined(previous) ??
-      (yield* decodeBuildVersion({
-        version: info.CFBundleShortVersionString,
-        build: info.CFBundleVersion,
-      }));
-    yield* validateGeneratedProject(ios, expected);
+  const ready = yield* Effect.gen(function* () {
+    yield* validateNativeProject(ios);
     yield* fs.readFileString(podfile);
     return yield* appProject;
   }).pipe(Effect.option);
-
-  let project = Option.getOrUndefined(nativeReady);
+  let project = Option.getOrUndefined(ready);
   if (!project) {
-    yield* run(
-      "Generating the production Halo iOS project",
-      ctx.node,
-      [expo, "prebuild", "--clean", "--no-install", "--platform", "ios"],
-      { cwd: app, env },
-    );
-    yield* validateGeneratedProject(ios, input);
+    yield* Console.log("Staging Halo’s checked-in production iOS project.");
+    yield* fs.copy(projectSource, ios, { overwrite: true });
+    yield* validateNativeProject(ios);
     project = yield* appProject;
   }
 
@@ -580,23 +566,6 @@ const stageProject = Effect.fn("haloNative.stageProject")(function* (
     yield* json(yield* fs.readFileString(registryPath), "Expo widget layout registry"),
   );
   yield* fs.writeFileString(registryPath, `${yield* encodeJson({ widgets: entries })}\n`);
-  const desiredVersion = {
-    CFBundleShortVersionString: input.version,
-    CFBundleVersion: input.build,
-  };
-  for (const { target } of HALO_TARGETS.slice(0, 2)) {
-    const file = path.join(ios, target, "Info.plist");
-    for (const [key, value] of Object.entries(desiredVersion)) {
-      yield* run(`Setting ${target} ${key}`, "/usr/bin/plutil", [
-        "-replace",
-        key,
-        "-string",
-        value,
-        file,
-      ]);
-    }
-  }
-  yield* validateGeneratedProject(ios, input);
   const expoPlist = path.join(ios, "Halo", "Supporting", "Expo.plist");
   yield* expectHaloFields("Halo Expo configuration", yield* readHaloPlist(expoPlist), {
     EXUpdatesEnabled: false,
@@ -608,17 +577,12 @@ const stageProject = Effect.fn("haloNative.stageProject")(function* (
     input.version,
     expoPlist,
   ]);
-  const sourcePodfile = yield* fs.readFileString(podfile);
-  const updatedPodfile = yield* Effect.try({
-    try: () => haloTestFlightUpdates.configureTestFlightUpdatesPodfile(sourcePodfile),
-    catch: (cause) => failure(String(cause)),
-  });
   const podProject = path.join(ios, "Pods", "Pods.xcodeproj", "project.pbxproj");
   const configPods = parseProject(podProject).pipe(
     Effect.flatMap((pods) =>
       Effect.try({
         try: () => assertHaloPodsProject(pods),
-        catch: (cause) => failure(`Invalid generated Halo Pods project. ${String(cause)}`),
+        catch: (cause) => failure(`Invalid Halo Pods project. ${String(cause)}`),
       }),
     ),
   );
@@ -628,6 +592,12 @@ const stageProject = Effect.fn("haloNative.stageProject")(function* (
     );
     const lock = yield* fs.readFileString(path.join(ios, "Podfile.lock"));
     const installedLock = yield* fs.readFileString(path.join(ios, "Pods", "Manifest.lock"));
+    const committedLock = yield* fs.readFileString(path.join(projectSource, "Podfile.lock"));
+    if (!matchesHaloPodLock(committedLock, lock)) {
+      return yield* failure(
+        `The staged CocoaPods dependencies changed. Review and sync ${path.join(ios, "Podfile.lock")} with the native project.`,
+      );
+    }
     if (lock !== installedLock || !workspaceData.includes("Pods/Pods.xcodeproj")) {
       return yield* failure("The generated Halo CocoaPods workspace or install lock is stale.");
     }
@@ -637,9 +607,8 @@ const stageProject = Effect.fn("haloNative.stageProject")(function* (
     path.join(ios, ".xcode.env.local"),
     `export NODE_BINARY='${ctx.node.replaceAll("'", "'\\''")}'\n`,
   );
-  if (sourcePodfile !== updatedPodfile || !(yield* checkPods.pipe(Effect.isSuccess))) {
-    if (sourcePodfile !== updatedPodfile) yield* fs.writeFileString(podfile, updatedPodfile);
-    // CocoaPods cannot repair an unreadable generated project until its corrupt file is removed.
+  if (!(yield* checkPods.pipe(Effect.isSuccess))) {
+    // CocoaPods cannot repair an unreadable Pods project while its corrupt file exists.
     if (!(yield* parseProject(podProject).pipe(Effect.isSuccess))) {
       yield* fs.remove(podProject, { force: true });
     }
@@ -672,15 +641,6 @@ const stageProject = Effect.fn("haloNative.stageProject")(function* (
     [...git, "diff", "--no-ext-diff", "--quiet", input.source, "--"],
     gitOptions,
   );
-  const pendingReceipt = yield* fs.makeTempFileScoped({
-    directory: ctx.lane,
-    prefix: ".native-cache-",
-  });
-  yield* fs.writeFileString(
-    pendingReceipt,
-    `${yield* encodeCacheReceipt({ version: input.version, build: input.build })}\n`,
-  );
-  yield* fs.rename(pendingReceipt, cacheReceipt);
   return { app, env, workspace, entries };
 }, Effect.scoped);
 
@@ -688,8 +648,10 @@ export const prepareHaloNative = Effect.fn("haloNative.prepare")(function* (
   input: HaloNativeInput,
 ) {
   const ctx = yield* prepareContext(input);
-  yield* withCacheLock(ctx.lane, stageProject(input, ctx));
-  yield* Console.log(`Prepared generated Halo iOS targets for ${input.version} (${input.build}).`);
+  const stage = yield* withCacheLock(ctx.lane, stageProject(input, ctx));
+  yield* Console.log(
+    `Prepared native Halo iOS targets for ${input.version} (${input.build}).\n${stage.workspace}`,
+  );
 });
 
 const launcherIconHashes = Effect.fn("haloNative.launcherIconHashes")(function* (

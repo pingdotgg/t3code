@@ -6,7 +6,6 @@ vi.mock("../../scripts/lib/public-config.ts", () => ({
   loadRepoEnv: () => ({
     APP_VARIANT: process.env.APP_VARIANT,
     HALO_IOS_BUILD_NUMBER: process.env.HALO_IOS_BUILD_NUMBER,
-    HALO_LOCAL_TESTFLIGHT: process.env.HALO_LOCAL_TESTFLIGHT,
   }),
 }));
 
@@ -14,15 +13,10 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function loadConfig(
-  variant: string | undefined,
-  iosBuildNumber?: string,
-  localTestFlight?: string,
-) {
+async function loadConfig(variant: string | undefined, iosBuildNumber?: string) {
   vi.resetModules();
   vi.stubEnv("APP_VARIANT", variant);
   vi.stubEnv("HALO_IOS_BUILD_NUMBER", iosBuildNumber);
-  vi.stubEnv("HALO_LOCAL_TESTFLIGHT", localTestFlight);
   return (await import("./app.config.ts")).default;
 }
 
@@ -67,11 +61,4 @@ it.each(["", "0", "1.2"])("rejects an invalid TestFlight build number %j", async
   await expect(loadConfig("production", value)).rejects.toThrow(
     "HALO_IOS_BUILD_NUMBER must be a positive integer.",
   );
-});
-
-it("registers the disabled updates mod only for the local production TestFlight lane", async () => {
-  const plugin = "./plugins/withHaloTestFlightUpdates.cjs";
-  expect((await loadConfig("production", "42", "1")).plugins).toContain(plugin);
-  expect((await loadConfig("production", "42")).plugins).not.toContain(plugin);
-  expect((await loadConfig("development", undefined, "1")).plugins).not.toContain(plugin);
 });

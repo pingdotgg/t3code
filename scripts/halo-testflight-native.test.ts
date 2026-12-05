@@ -7,46 +7,73 @@ import * as Path from "effect/Path";
 import Plist from "plist";
 import { expect, it as viteIt } from "vite-plus/test";
 
-import haloTestFlightUpdates from "../apps/mobile/plugins/withHaloTestFlightUpdates.cjs";
 import {
-  assertGeneratedHaloPlist,
+  assertNativeHaloPlist,
   canonicalWidgetImports,
+  matchesHaloPodLock,
   verifyArchivedHaloLauncherHashes,
 } from "./halo-testflight-native.ts";
 import { configureHaloReleaseSigning } from "./lib/halo-testflight-xcode.ts";
 
 const it = makeMethods(viteIt);
 
-it.effect("rejects a stale literal build in the generated widget plist", () =>
+it.effect("rejects a literal build number in the checked-in widget plist", () =>
   Effect.gen(function* () {
-    const result = yield* assertGeneratedHaloPlist(
-      "ExpoWidgetsTarget",
-      {
-        CFBundleShortVersionString: "3.0.0",
-        CFBundleVersion: "4",
-        ExpoWidgetsAppGroupIdentifier: "group.com.columbuslabs.halo",
-        NSExtension: { NSExtensionPointIdentifier: "com.apple.widgetkit-extension" },
-      },
-      { version: "3.0.0", build: "5" },
-    ).pipe(Effect.flip);
+    const result = yield* assertNativeHaloPlist("ExpoWidgetsTarget", {
+      CFBundleShortVersionString: "$(MARKETING_VERSION)",
+      CFBundleVersion: "4",
+      ExpoWidgetsAppGroupIdentifier: "group.com.columbuslabs.halo",
+      NSExtension: { NSExtensionPointIdentifier: "com.apple.widgetkit-extension" },
+    }).pipe(Effect.flip);
     expect(result.message).toMatch(/CFBundleVersion/);
   }),
 );
 
-it.effect("checks the sharing plist keeps its build settings substitutions", () =>
-  assertGeneratedHaloPlist(
-    "expo-sharing-extension",
-    {
-      CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)",
-      CFBundleShortVersionString: "$(MARKETING_VERSION)",
-      CFBundleVersion: "$(CURRENT_PROJECT_VERSION)",
-      AppGroupId: "group.com.columbuslabs.halo",
-      MainTargetUrlScheme: "halo",
-      NSExtension: { NSExtensionPointIdentifier: "com.apple.share-services" },
-    },
-    { version: "3.0.0", build: "5" },
-  ),
+it.effect("checks the sharing plist uses the shared build settings", () =>
+  assertNativeHaloPlist("expo-sharing-extension", {
+    CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)",
+    CFBundleShortVersionString: "$(MARKETING_VERSION)",
+    CFBundleVersion: "$(CURRENT_PROJECT_VERSION)",
+    AppGroupId: "group.com.columbuslabs.halo",
+    MainTargetUrlScheme: "halo",
+    NSExtension: { NSExtensionPointIdentifier: "com.apple.share-services" },
+  }),
 );
+
+it.effect("checks the production Xcode project uses shared bundle version settings", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const native = yield* path.fromFileUrl(new URL("../apps/mobile/native/ios/", import.meta.url));
+    for (const target of ["Halo", "ExpoWidgetsTarget", "expo-sharing-extension"] as const) {
+      const info = yield* fs.readFileString(path.join(native, target, "Info.plist"));
+      const fields = Plist.parse(info);
+      if (typeof fields !== "object" || !fields || Array.isArray(fields)) {
+        throw new Error(`Invalid Info.plist for ${target}`);
+      }
+      yield* assertNativeHaloPlist(target, fields as Record<string, unknown>);
+    }
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it("allows relocated local podspec checksums and rejects dependency drift", () => {
+  const committed = [
+    "PODS:",
+    "  - EXUpdates (58.0.20)",
+    "  - OtherPod (2.0)",
+    "",
+    "SPEC CHECKSUMS:",
+    "  EXUpdates: abc123",
+    "  OtherPod: def456",
+    "",
+    "PODFILE CHECKSUM: 789abc",
+    "",
+  ].join("\n");
+  const relocated = committed.replace("abc123", "789abc");
+  expect(matchesHaloPodLock(committed, relocated)).toBe(true);
+  expect(matchesHaloPodLock(committed, relocated.replace("2.0", "3.0"))).toBe(false);
+  expect(matchesHaloPodLock(committed, relocated.replace("def456", "bad000"))).toBe(false);
+});
 
 it.effect("rejects absolute widget imports through a symlink alias before bundling", () =>
   Effect.gen(function* () {
@@ -106,22 +133,6 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       expect(stale.message).toMatch(/AppIcon76x76/);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
-
-it("adds the TestFlight updates CocoaPods hook exactly once", () => {
-  const { configureTestFlightUpdatesPodfile } = haloTestFlightUpdates;
-  const podfile =
-    "target 'Halo' do\n  post_install do |installer|\n    react_native_post_install(installer)\n  end\nend\n";
-  const updated = configureTestFlightUpdatesPodfile(podfile);
-  expect(updated).toContain('target.name == "EXUpdates"');
-  expect(updated).toContain('configuration.build_settings["SKIP_BUNDLING"] = "YES"');
-  expect(configureTestFlightUpdatesPodfile(updated)).toBe(updated);
-  expect(() => configureTestFlightUpdatesPodfile("target 'Halo' do\nend\n")).toThrow(
-    "post_install",
-  );
-  expect(() =>
-    haloTestFlightUpdates({ name: "Halo", slug: "halo", updates: { enabled: true } }),
-  ).toThrow("requires Expo updates to be disabled");
-});
 
 it("configures Release signing and refuses a stale app bundle ID", () => {
   const release: Record<string, string> = {

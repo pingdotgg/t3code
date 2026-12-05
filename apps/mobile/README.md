@@ -93,18 +93,22 @@ T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code.dev \
 vp run ios:dev
 ```
 
-Build and install a self-contained Release app that does not need Metro:
+The `ios`, `ios:prod`, and `ios:release` commands create a production iOS archive with Xcode and a bundled Metro build:
 
 ```bash
-vp run ios:release
+vp run ios:release --app-version 3.0.0 --build 42
 ```
 
-The Personal Team equivalent also needs a unique bundle identifier:
+For a local run from the production project, add `--check` and open the native
+workspace printed by the command. In Xcode, select the Halo scheme and an iOS
+simulator, then run it.
+
+For a separate local Personal Team install, pass a unique bundle identifier:
 
 ```bash
 T3CODE_IOS_PERSONAL_TEAM=1 \
 T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code \
-vp run ios:release
+vp run ios:release:personal
 ```
 
 Build and run the local iOS preview app:
@@ -129,6 +133,14 @@ node ../../scripts/mobile-native-static-check.ts
 The native lint task runs SwiftLint for Swift plus ktlint and detekt for Kotlin. Missing native tools are reported as warnings and skipped locally. CI installs the default toolset from `apps/mobile/Brewfile` before running the native checks.
 
 ## Halo Internal TestFlight
+
+Production iOS builds use the checked-in project in
+[`native/ios`](native/ios/Halo.xcodeproj/project.pbxproj). The CLI stages it
+from the exact Git commit, installs its Pods, and runs Xcode. The stage uses
+`apps/mobile/ios` so it can resolve the package dependencies and widget sources
+from the mobile app. The production archive and upload use Xcode CLI and have
+no Expo Prebuild or EAS step. Metro and the existing Expo runtime modules supply
+the app and widget bundles.
 
 Run the Halo release CLI from `apps/mobile` on the Mac that has the Columbus Labs
 distribution certificate and the Halo app, widget, and sharing provisioning profiles.
