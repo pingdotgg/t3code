@@ -718,6 +718,70 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "publishes the signed-in Google account's email, and only while that account is signed in",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const tokenPath = h.path.join(
+          h.profileDirectory,
+          "antigravity-acp",
+          "antigravity-oauth-token",
+        );
+        const signInAs = (email: string | undefined) =>
+          h.fs.makeDirectory(h.path.dirname(tokenPath), { recursive: true }).pipe(
+            Effect.andThen(
+              h.fs.writeFileString(
+                tokenPath,
+                JSON.stringify({
+                  token: "not-a-real-token",
+                  auth_method: "oauth",
+                  ...(email ? { id_token_email: email } : {}),
+                }),
+              ),
+            ),
+          );
+
+        yield* signInAs("first@example.com");
+        yield* h.refresh();
+        expect((yield* h.instance.snapshot.getSnapshot).auth).toMatchObject({
+          status: "authenticated",
+          email: "first@example.com",
+        });
+
+        yield* signInAs("second@example.com");
+        yield* h.refresh();
+        expect((yield* h.instance.snapshot.getSnapshot).auth.email).toBe("second@example.com");
+
+        h.controls.selected = h.signedOut;
+        yield* h.refresh().pipe(Effect.flip);
+        const signedOutAuth = (yield* h.instance.snapshot.getSnapshot).auth;
+        expect(signedOutAuth.status).toBe("unauthenticated");
+        expect(signedOutAuth.email).toBeUndefined();
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "stays signed in without an email when the token file has none or is unreadable",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const tokenPath = h.path.join(
+          h.profileDirectory,
+          "antigravity-acp",
+          "antigravity-oauth-token",
+        );
+        yield* h.fs.makeDirectory(h.path.dirname(tokenPath), { recursive: true });
+        for (const contents of [undefined, "not json", JSON.stringify({ token: "x" })]) {
+          if (contents !== undefined) yield* h.fs.writeFileString(tokenPath, contents);
+          yield* h.refresh();
+          const { auth } = yield* h.instance.snapshot.getSnapshot;
+          expect(auth.status).toBe("authenticated");
+          expect(auth.email).toBeUndefined();
+        }
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "reports an outdated managed runtime as a provider update (#43402)",
     () =>
       Effect.gen(function* () {
