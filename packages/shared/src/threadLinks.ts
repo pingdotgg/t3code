@@ -432,6 +432,7 @@ function parsedLinkSource(markdown: string) {
   const scanCode =
     markdown.includes("]:") ||
     INDENTED_CODE_LINE.test(markdown) ||
+    (text !== markdown && FENCE_LIKE_LINE.test(markdown)) ||
     (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
   const scanLabels = mayHaveComplexLabel(markdown);
   const source = threadLinkSource(text);
@@ -442,6 +443,8 @@ function parsedLinkSource(markdown: string) {
   if (!root) return { text, source, links, skippedRanges: undefined };
 
   const skippedRanges = scanCode ? new Array<{ start: number; end: number }>() : undefined;
+  let lines: ReturnType<typeof codeSpanLines> | undefined;
+  let lineIndex = 0;
   const pending: Nodes[] = [root];
   while (pending.length > 0) {
     const node = pending.pop()!;
@@ -455,6 +458,24 @@ function parsedLinkSource(markdown: string) {
       node.type === "imageReference"
     ) {
       if (start !== undefined && end !== undefined) skippedRanges?.push({ start, end });
+      continue;
+    }
+    if (node.type === "html" && skippedRanges && start !== undefined && end !== undefined) {
+      // A raw HTML block has no inlineCode nodes; keep the flat scanner's code spans inside it.
+      lines ??= codeSpanLines(text);
+      // Bounded to the node: a span never leaves its block, and later blocks are not rescanned.
+      const block = text.slice(0, end);
+      const ticks = new RegExp(String.raw`${ESCAPED_CHARACTER}|\`+`, "g");
+      ticks.lastIndex = start;
+      for (let match = ticks.exec(block); match; match = ticks.exec(block)) {
+        if (match[0][0] !== "`") continue;
+        while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
+          lineIndex++;
+        const spanEnd = findCodeSpanEnd(block, match.index, match[0].length, lines, lineIndex);
+        if (spanEnd === -1) continue;
+        skippedRanges.push({ start: match.index, end: spanEnd });
+        ticks.lastIndex = spanEnd;
+      }
       continue;
     }
     if (scanLabels && (node.type === "link" || node.type === "image")) {
