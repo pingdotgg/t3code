@@ -78,6 +78,8 @@ export interface DesktopBrowserTabDebugger {
   readonly cookiesCleared?: () => Promise<void>;
   /** Whether the person at this window is annotating the page, whose overlay is theirs alone. */
   readonly annotating?: () => boolean;
+  /** Paints a base64 PNG's transparent pixels white. */
+  readonly flattenScreenshot?: (pngBase64: string) => string;
 }
 
 const keyOf = ({ threadId, tabId }: DesktopBrowserTabKey) => `${threadId}\u0000${tabId}`;
@@ -634,6 +636,15 @@ export const make = Effect.gen(function* () {
     // person's at this window, so relayed input waits until they finish.
     const annotated = (method: string) =>
       method.startsWith("Input.") && tab.debuggee.annotating?.() === true;
+    // JPEG has no alpha, so Chromium has already turned transparent pixels black there.
+    const flattenScreenshot = (result: unknown, params: Record<string, unknown>) => {
+      const flatten = tab.debuggee.flattenScreenshot;
+      const data = (result as { readonly data?: unknown } | null)?.data;
+      if (!flatten || (params["format"] ?? "png") !== "png" || typeof data !== "string") {
+        return result;
+      }
+      return { ...(result as object), data: flatten(data) };
+    };
     const send = async (
       method: string,
       params: Record<string, unknown>,
@@ -765,7 +776,7 @@ export const make = Effect.gen(function* () {
                   held
                     ? holdFocus(tab, owner, sessionId, () => forward(current))
                     : forward(current),
-              )
+              ).then((result) => flattenScreenshot(result, params))
             : method === "Page.startScreencast"
               ? holdFocus(tab, owner, sessionId, forward).then(
                   (result) => {
