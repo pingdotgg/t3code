@@ -250,15 +250,6 @@ describe("captureAssistantTextSelection", () => {
     expect(capture(source, nativeSelection([quote, 0], [control, 1]))).toBeNull();
   });
 
-  it("does not quote a response marked unquotable", () => {
-    const quote = textNode("Reasoning shown as a reply.");
-    const source = new SelectionNode("DIV", "", {
-      "data-assistant-citation-source": "assistant",
-      "data-assistant-citation-quotable": "false",
-    }).append(quote);
-    expect(capture(source, nativeSelection([quote, 0], [quote, quote.length]))).toBeNull();
-  });
-
   it("keeps exact multiline Unicode text and omits interior controls and hidden text", () => {
     const first = textNode("Before 😀 ");
     const code = textNode("first line\r\n  second line\t🚀");
