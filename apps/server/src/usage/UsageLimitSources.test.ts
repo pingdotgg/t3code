@@ -743,3 +743,71 @@ it.effect(
     );
   },
 );
+
+it.effect("does not read a moved hub's cooldowns into the old hub's accounts", () => {
+  const hosts: Array<string> = [];
+  const client = HttpClient.make((request, url) => {
+    hosts.push(`${url.host}${url.pathname}`);
+    // The new hub's first usage read stalls, so the old hub's snapshot stays cached.
+    if (url.host === "new-hub.test" && url.pathname.endsWith("/api-call")) return Effect.never;
+    const files = [
+      {
+        id: "a.json",
+        auth_index: "a",
+        provider: "claude",
+        cooldowns: [{ scope: "credential", retry_at: at(url.host === "new-hub.test" ? 2 : 1) }],
+      },
+    ];
+    const body = url.pathname.endsWith("/auth-files")
+      ? { files }
+      : url.pathname.endsWith("/api-call")
+        ? {
+            status_code: 200,
+            body: JSON.stringify({ five_hour: { utilization: 1, resets_at: at(4) } }),
+          }
+        : null;
+    return Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        body === null ? Response.json({}, { status: 404 }) : Response.json(body),
+      ),
+    );
+  });
+  const hubAt = (url: string) => ({
+    [UsageLimitSourceId.make("hub")]: {
+      kind: "cliproxy" as const,
+      url,
+      managementKey: "key",
+      enabled: true,
+    },
+  });
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const sources = yield* UsageLimitSources.make;
+    yield* sources.refresh;
+    const claude = ProviderDriverKind.make("claudeAgent");
+    expect(yield* sources.cooldownResetAt("http://old-hub.test", claude, "claude-x")).toBe(at(1));
+    yield* settings.updateSettings({ usageLimitSources: hubAt("http://new-hub.test") });
+    yield* Effect.forkChild(sources.refresh);
+    yield* TestClock.adjust("1 second");
+    expect((yield* sources.current)[0]?.origin).toBe("http://old-hub.test");
+    const before = hosts.length;
+    expect(yield* sources.cooldownResetAt("http://old-hub.test", claude, "claude-x")).toBeNull();
+    expect(hosts.slice(before)).toEqual([]);
+  }).pipe(
+    Effect.provide([
+      Layer.succeed(SecretResolver.SecretResolver, {
+        label: (provider) => Effect.succeed(provider),
+        read: (references) => Effect.succeed(references.map(() => undefined)),
+        invalidate: () => Effect.void,
+      }),
+      ServerSettings.layerTest({ usageLimitSources: hubAt("http://old-hub.test") }),
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+        shouldRunScopeWork: () => Effect.succeed(false),
+      }),
+      Layer.succeed(HttpClient.HttpClient, client),
+      NodeCrypto.layer,
+    ]),
+  );
+});

@@ -128,6 +128,9 @@ function keepLastGoodReadings(
   });
 }
 
+const hubEndpoint = (url: URL) =>
+  `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`;
+
 function missingManagementKey(config: UsageLimitSourceConfig): string {
   return typeof config.managementKey === "string"
     ? "No management key configured."
@@ -164,10 +167,7 @@ export const make = Effect.gen(function* () {
       kind: config.kind,
       label: sourceLabel(id, config),
       ...(config.kind === "cliproxy" && url && /^https?:$/.test(url.protocol)
-        ? {
-            origin: url.origin,
-            endpoint: `${url.origin}${url.pathname.replace(/(\/management\.html)?\/*$/i, "")}`,
-          }
+        ? { origin: url.origin, endpoint: hubEndpoint(url) }
         : {}),
       checkedAt,
     } as const;
@@ -281,7 +281,10 @@ export const make = Effect.gen(function* () {
         (snapshot) =>
           Effect.gen(function* () {
             const config = settings.usageLimitSources[snapshot.id];
-            if (!config?.enabled || config.kind !== "cliproxy") return null;
+            const url = config === undefined ? null : URL.parse(config.url);
+            // A source moved to another hub keeps the old hub's snapshot until a refresh lands.
+            if (!config?.enabled || config.kind !== "cliproxy" || !url) return null;
+            if (hubEndpoint(url) !== snapshot.endpoint) return null;
             const managementKey = yield* readManagementKey(config);
             if (managementKey.length === 0) return null;
             const cooldowns = yield* api.cooldowns({ url: config.url, managementKey });
