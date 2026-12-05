@@ -154,6 +154,7 @@ import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes";
 import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
+  isOutdatedReviewComment,
   usePendingReviewComments,
   usePullRequestReviewStore,
   type PendingReviewComment,
@@ -904,7 +905,7 @@ function PullRequestCodeTab({
     }
     if (commit === null) {
       for (const comment of pendingComments) {
-        if (comment.path !== path) continue;
+        if (comment.path !== path || isOutdatedReviewComment(comment, detail.headSha)) continue;
         const anchor = getReviewPositionAnchor(comment.position);
         groupAt(anchor.side, anchor.line).pending.push(comment);
       }
@@ -1437,6 +1438,7 @@ function PullRequestCodeTab({
             }
             addComment(reviewKey, {
               id: nextPendingReviewCommentId(),
+              ...(detail.headSha === undefined ? {} : { headSha: detail.headSha }),
               path: draft.path,
               ...(draft.oldPath === null ? {} : { oldPath: draft.oldPath }),
               ...(draft.startPosition === undefined ? {} : { startPosition: draft.startPosition }),

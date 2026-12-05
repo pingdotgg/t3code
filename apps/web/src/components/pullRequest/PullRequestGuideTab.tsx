@@ -16,6 +16,7 @@ import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
   usePendingReviewComments,
+  isOutdatedReviewComment,
   usePullRequestReviewStore,
 } from "./pullRequestReviewStore";
 import type { PullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
@@ -62,6 +63,7 @@ export function PullRequestGuideTab({
   const pending = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
   const removeComment = usePullRequestReviewStore((store) => store.removeComment);
+  const guide = data?.guide ?? null;
   const commenting: ExcerptCommenting | null =
     !canComment && onAskAboutLines === null
       ? null
@@ -69,10 +71,11 @@ export function PullRequestGuideTab({
           canComment,
           rangeComments,
           completionScope,
-          pending,
+          pending: pending.filter((comment) => !isOutdatedReviewComment(comment, guide?.headSha)),
           onComment: ({ path, oldPath, position, startPosition, body }) =>
             addComment(reviewKey, {
               id: nextPendingReviewCommentId(),
+              ...(guide === null ? {} : { headSha: guide.headSha }),
               path,
               ...(oldPath === null ? {} : { oldPath }),
               ...(startPosition === undefined ? {} : { startPosition }),
@@ -82,7 +85,6 @@ export function PullRequestGuideTab({
           onRemove: (commentId) => removeComment(reviewKey, commentId),
           onAskAgent: onAskAboutLines,
         };
-  const guide = data?.guide ?? null;
   const tourShown = active && guide !== null;
   const reportTourShown = useEffectEvent(() => onTourShown?.());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the parent once the loaded guide tour is on screen, which data arrival can cause

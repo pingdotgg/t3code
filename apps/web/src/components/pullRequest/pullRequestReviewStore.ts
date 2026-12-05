@@ -7,7 +7,11 @@ import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
 import { resolveStorage } from "../../lib/storage";
 import { randomUUID } from "../../lib/utils";
 
-export type PendingReviewComment = PullRequestReviewCommentDraft & { readonly id: string };
+export type PendingReviewComment = PullRequestReviewCommentDraft & {
+  readonly id: string;
+  /** The head its positions point into; absent for hosts that report none. */
+  readonly headSha?: string;
+};
 
 // Content-derived ids can collide across comments, and a counter restarts below persisted ids.
 export function nextPendingReviewCommentId(): string {
@@ -41,7 +45,9 @@ const EMPTY: ReadonlyArray<PendingReviewComment> = [];
 
 const isCommentDraft = Schema.is(PullRequestReviewCommentDraft);
 const isPendingComment = (entry: unknown): entry is PendingReviewComment =>
-  isCommentDraft(entry) && typeof (entry as { id?: unknown }).id === "string";
+  isCommentDraft(entry) &&
+  typeof (entry as { id?: unknown }).id === "string" &&
+  ["string", "undefined"].includes(typeof (entry as { headSha?: unknown }).headSha);
 
 type PersistedReviewDrafts = Pick<
   PullRequestReviewStoreState,
@@ -145,4 +151,12 @@ export function usePendingReviewComments(
   return usePullRequestReviewStore(
     (store) => store.drafts[pullRequestReviewKey(reference)] ?? EMPTY,
   );
+}
+
+/** Positions point into a head; after a push they may land on different code. */
+export function isOutdatedReviewComment(
+  comment: PendingReviewComment,
+  headSha: string | undefined,
+) {
+  return comment.headSha !== headSha;
 }

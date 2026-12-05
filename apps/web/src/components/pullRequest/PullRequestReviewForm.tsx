@@ -1,7 +1,7 @@
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts";
 import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
-import { msg, useGT, useMessages, select, type Msg } from "gt-react";
+import { msg, part, plural, useGT, useMessages, select, type Msg } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 
 import { m } from "~/i18n/messages";
@@ -16,6 +16,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger } from "../ui/select";
 import { toastManager } from "../ui/toast";
 import { readableFailure } from "./pullRequestDetail.logic";
 import {
+  isOutdatedReviewComment,
   pullRequestReviewKey,
   usePendingReviewComments,
   usePullRequestReviewStore,
@@ -98,6 +99,7 @@ export function PullRequestReviewForm({
   const resolve = useMessages();
   const [requestedVerdict, setRequestedVerdict] = useState<PullRequestReviewVerdict>("comment");
   const comments = usePendingReviewComments(reference);
+  const outdatedComments = comments.filter((comment) => isOutdatedReviewComment(comment, headSha));
   const reviewKey = pullRequestReviewKey(reference);
   const body = usePullRequestReviewStore((store) => store.summaries[reviewKey] ?? "");
   const removeComments = usePullRequestReviewStore((store) => store.removeComments);
@@ -127,7 +129,12 @@ export function PullRequestReviewForm({
 
   const submit = async (verdict: (typeof VERDICTS)[number], text: string) => {
     const submittedComments = usePullRequestReviewStore.getState().drafts[reviewKey] ?? [];
-    if (pending || !canSubmit(verdict.value, text, submittedComments.length)) return;
+    if (
+      pending ||
+      submittedComments.some((comment) => isOutdatedReviewComment(comment, headSha)) ||
+      !canSubmit(verdict.value, text, submittedComments.length)
+    )
+      return;
     const submittedBody = text;
     onPendingChange(true);
     const result = await submitReview({
@@ -198,6 +205,32 @@ export function PullRequestReviewForm({
           }
         }}
       />
+      {outdatedComments.length > 0 ? (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-destructive-foreground">
+          <span>
+            {gt`${plural(
+              { count: outdatedComments.length },
+              {
+                one: part`The branch changed since you wrote ${{ count: outdatedComments.length }} line comment. Its line may now point at different code.`,
+                other: part`The branch changed since you wrote ${{ count: outdatedComments.length }} line comments. Their lines may now point at different code.`,
+              },
+            )}`}
+          </span>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={pending}
+            onClick={() =>
+              removeComments(
+                reviewKey,
+                outdatedComments.map((comment) => comment.id),
+              )
+            }
+          >
+            {gt`Discard outdated comments`}
+          </Button>
+        </div>
+      ) : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         <TextFieldSpeechControls speech={speech} disabled={pending} />
         {offered.length > 1 ? (
@@ -231,6 +264,7 @@ export function PullRequestReviewForm({
           disabled={
             speech.preparing ||
             pending ||
+            outdatedComments.length > 0 ||
             selectedVerdict === undefined ||
             (!canSubmit(selectedVerdict.value, body, comments.length) && !speech.blocksSubmission)
           }
