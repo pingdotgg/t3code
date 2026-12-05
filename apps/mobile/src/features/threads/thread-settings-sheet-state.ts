@@ -73,3 +73,8 @@ export function providerSectionIsCollapsed(input: {
   }
   return input.defaultExpanded ? input.hasExpansionOverride : !input.hasExpansionOverride;
 }
+
+/** The composer's model chip opens the reasoning panel first; the settings button opens models. */
+export function threadSettingsInitialRoute(quickSettings: boolean | undefined) {
+  return quickSettings ? ("ThreadSettingsQuick" as const) : ("ThreadSettingsModels" as const);
+}

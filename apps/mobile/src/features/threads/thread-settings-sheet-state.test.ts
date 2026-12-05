@@ -11,7 +11,11 @@ import {
   rememberModelOptions,
   withRememberedModelOptions,
 } from "../../state/use-model-option-memory";
-import { canCommitPendingModel, pendingModelAfterPress } from "./thread-settings-sheet-state";
+import {
+  canCommitPendingModel,
+  pendingModelAfterPress,
+  threadSettingsInitialRoute,
+} from "./thread-settings-sheet-state";
 
 function modelOption(
   model: string,
@@ -69,6 +73,12 @@ afterEach(() => {
 });
 
 describe("thread settings sheet state", () => {
+  it("opens the reasoning panel from the model chip and the model list otherwise", () => {
+    expect(threadSettingsInitialRoute(true)).toBe("ThreadSettingsQuick");
+    expect(threadSettingsInitialRoute(false)).toBe("ThreadSettingsModels");
+    expect(threadSettingsInitialRoute(undefined)).toBe("ThreadSettingsModels");
+  });
+
   it("preserves in-progress edits when the staged model is pressed again", () => {
     rememberModelOptions("codex", "gpt-next", [{ id: "effort", value: "medium" }]);
     const pending = modelOption("gpt-next", [{ id: "effort", value: "high" }]);

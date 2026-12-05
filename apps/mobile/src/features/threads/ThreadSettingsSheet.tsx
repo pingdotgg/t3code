@@ -127,6 +127,7 @@ import {
   modelMatchesCatalogQuery,
   pendingModelAfterPress,
   providerSectionIsCollapsed,
+  threadSettingsInitialRoute,
 } from "./thread-settings-sheet-state";
 import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import type { MessageResolver } from "../../i18n/messages";
@@ -1540,7 +1541,7 @@ function ThreadSettingsPickerNavigator(
   return (
     <ThreadSettingsPickerPresentationContext.Provider value={presentation}>
       <ThreadSettingsPickerStack.Navigator
-        initialRouteName={props.quickSettings ? "ThreadSettingsQuick" : "ThreadSettingsModels"}
+        initialRouteName={threadSettingsInitialRoute(props.quickSettings)}
         screenOptions={screenOptions}
       >
         <ThreadSettingsPickerStack.Screen
