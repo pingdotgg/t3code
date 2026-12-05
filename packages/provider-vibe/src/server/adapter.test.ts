@@ -628,7 +628,9 @@ describe("Vibe adapter against an in-memory app-server", () => {
   it.effect("declines a non-interactive callback while keeping the protocol reader open", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { spawner, send, responses, takeRequest } = yield* fakeVibeProcess();
+        const { spawner, send, responses, takeRequest } = yield* fakeVibeProcess((method) =>
+          method === "config/read" ? { result: { config: {} } } : undefined,
+        );
         yield* withVibeAppServerClient({ cwd: process.cwd() }, (client) =>
           Effect.gen(function* () {
             yield* send({
@@ -652,6 +654,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
                 output: { type: "approval", decision: { type: "deny" } },
               },
             });
+            expect(yield* client.configRead()).toEqual({});
           }),
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       }),
