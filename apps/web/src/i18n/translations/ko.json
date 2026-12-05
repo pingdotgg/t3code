@@ -21577,18 +21577,13 @@
       "count",
       "plural",
       {
-        "one": [
-          "The branch changed since you wrote ",
-          ["count"],
-          " line comment. Its line may now point at different code."
-        ],
         "other": [
-          "The branch changed since you wrote ",
+          "줄 댓글 ",
           ["count"],
-          " line comments. Their lines may now point at different code."
+          "개를 작성한 뒤 브랜치가 변경되었습니다. 줄이 다른 코드를 가리킬 수 있습니다."
         ]
       }
     ]
   ],
-  "963a26048841b817": "Discard outdated comments"
+  "963a26048841b817": "오래된 댓글 삭제"
 }

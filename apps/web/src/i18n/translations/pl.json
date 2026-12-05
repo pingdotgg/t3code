@@ -24374,17 +24374,27 @@
       "plural",
       {
         "one": [
-          "The branch changed since you wrote ",
+          "Gałąź zmieniła się od czasu napisania ",
           ["count"],
-          " line comment. Its line may now point at different code."
+          " komentarza do wiersza. Jego wiersz może teraz wskazywać inny kod."
+        ],
+        "few": [
+          "Gałąź zmieniła się od czasu napisania ",
+          ["count"],
+          " komentarzy do wierszy. Ich wiersze mogą teraz wskazywać inny kod."
+        ],
+        "many": [
+          "Gałąź zmieniła się od czasu napisania ",
+          ["count"],
+          " komentarzy do wierszy. Ich wiersze mogą teraz wskazywać inny kod."
         ],
         "other": [
-          "The branch changed since you wrote ",
+          "Gałąź zmieniła się od czasu napisania ",
           ["count"],
-          " line comments. Their lines may now point at different code."
+          " komentarza do wierszy. Ich wiersze mogą teraz wskazywać inny kod."
         ]
       }
     ]
   ],
-  "963a26048841b817": "Discard outdated comments"
+  "963a26048841b817": "Odrzuć nieaktualne komentarze"
 }

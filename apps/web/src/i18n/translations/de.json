@@ -22805,17 +22805,17 @@
       "plural",
       {
         "one": [
-          "The branch changed since you wrote ",
+          "Der Branch hat sich geändert, seit du ",
           ["count"],
-          " line comment. Its line may now point at different code."
+          " Zeilenkommentar geschrieben hast. Seine Zeile zeigt jetzt möglicherweise auf anderen Code."
         ],
         "other": [
-          "The branch changed since you wrote ",
+          "Der Branch hat sich geändert, seit du ",
           ["count"],
-          " line comments. Their lines may now point at different code."
+          " Zeilenkommentare geschrieben hast. Ihre Zeilen zeigen jetzt möglicherweise auf anderen Code."
         ]
       }
     ]
   ],
-  "963a26048841b817": "Discard outdated comments"
+  "963a26048841b817": "Veraltete Kommentare verwerfen"
 }

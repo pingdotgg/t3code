@@ -22590,17 +22590,17 @@
       "plural",
       {
         "one": [
-          "The branch changed since you wrote ",
+          "Grenen har ändrats sedan du skrev ",
           ["count"],
-          " line comment. Its line may now point at different code."
+          " radkommentar. Dess rad kan nu peka på annan kod."
         ],
         "other": [
-          "The branch changed since you wrote ",
+          "Grenen har ändrats sedan du skrev ",
           ["count"],
-          " line comments. Their lines may now point at different code."
+          " radkommentarer. Deras rader kan nu peka på annan kod."
         ]
       }
     ]
   ],
-  "963a26048841b817": "Discard outdated comments"
+  "963a26048841b817": "Släng inaktuella kommentarer"
 }

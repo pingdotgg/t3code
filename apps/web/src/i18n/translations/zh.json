@@ -21202,18 +21202,9 @@
       "count",
       "plural",
       {
-        "one": [
-          "The branch changed since you wrote ",
-          ["count"],
-          " line comment. Its line may now point at different code."
-        ],
-        "other": [
-          "The branch changed since you wrote ",
-          ["count"],
-          " line comments. Their lines may now point at different code."
-        ]
+        "other": ["你写下 ", ["count"], " 条行评论后分支已更改。这些行现在可能指向不同的代码。"]
       }
     ]
   ],
-  "963a26048841b817": "Discard outdated comments"
+  "963a26048841b817": "丢弃过时的评论"
 }
