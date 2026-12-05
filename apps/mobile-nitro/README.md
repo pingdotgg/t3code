@@ -29,7 +29,7 @@ Native modules in `Modules/`:
   `apps/mobile`: an `AVAudioRecorder` (16 kHz mono AAC) and Apple's on-device `SpeechTranscriber`
   (iOS 26+), copied from `apps/mobile/modules/t3-voice-transcription`. There is no server
   transcription fallback yet, and pool simulators cannot record (the host has no microphone).
-- `T3Clerk`: clerk-ios 1.7.4, the version `@clerk/expo-native-components` pins, with its native
+- `T3Clerk`: clerk-ios 1.8.0, the version `@clerk/expo-native-components` pins, with its native
   `AuthView`.
 - `T3UIKit`: keyboard avoidance, sheets and scroll edge effects, none of which alpha.17 exposes.
   `presentSheet` wraps a Nitro `ViewController` (a separate `renderRoot`, given the app's atom
