@@ -37,6 +37,25 @@ final class SourceInputTests: XCTestCase {
         editor.contentOffset.y = 34
         editor.layoutIfNeeded()
         XCTAssertEqual(editor.contentOffset.y, 34, accuracy: 1)
+        XCTAssertTrue(editor.bounds.contains(editor.caretRect(for: caret.start)))
+        editor.rememberReadingPosition()
+
+        // The keyboard can center a still-visible caret both during and after the fold.
+        editor.frame.size = CGSize(width: 430, height: 300)
+        editor.contentOffset.y = 0
+        editor.layoutIfNeeded()
+        XCTAssertEqual(editor.contentOffset.y, 34, accuracy: 1)
+        editor.contentOffset.y = 0
+        editor.layoutIfNeeded()
+        XCTAssertEqual(editor.contentOffset.y, 34, accuracy: 1)
+        editor.contentOffset.y = 0
+        editor.finishAutomaticScroll()
+        XCTAssertEqual(editor.contentOffset.y, 34, accuracy: 1)
+
+        editor.selectedRange = NSRange(location: 0, length: 0)
+        editor.contentOffset.y = 0
+        editor.finishAutomaticScroll()
+        XCTAssertEqual(editor.contentOffset.y, 0, accuracy: 1)
     }
 
     @MainActor

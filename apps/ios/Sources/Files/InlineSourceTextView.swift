@@ -52,7 +52,12 @@ final class InlineSourceTextView: UITextView {
         return row.bottom
     }
 
-    func updateKeyboard() { keys?.update() }
+    func updateKeyboard() {
+        keys?.update()
+        // UIKit can shrink the editor again after its last text layout when
+        // the keyboard moves to the cover. The saved line may only fit now.
+        finishAutomaticScroll()
+    }
 
     func revealInsertionOnLayout() {
         reading = nil
@@ -61,14 +66,15 @@ final class InlineSourceTextView: UITextView {
     }
 
     func rememberReadingPosition() {
-        let saved = isEditable ? sourcePosition : nil
-        reading = saved?.showsCaret == false ? saved : nil
+        // A deliberate scroll chooses the top line even if the caret is still visible.
+        reading = isEditable && selectedRange.length == 0 ? sourcePosition : nil
+        reading?.showsCaret = false
     }
 
     // Reattaching a focused editor can animate back to the caret after layout.
     func finishAutomaticScroll() {
         guard isFirstResponder, !isTracking, !isDecelerating,
-              let reading, reading.selection == selectedRange else { return }
+              let reading, reading.selection == selectedRange, findInteraction?.isFindNavigatorVisible != true else { return }
         showAnchor(reading)
     }
 
@@ -90,6 +96,7 @@ final class InlineSourceTextView: UITextView {
 
     var sourcePosition: SourcePosition? {
         guard bounds.width > 0, bounds.height > 0, selectedRange.location != NSNotFound else { return nil }
+        if let reading, reading.selection == selectedRange { return reading }
         let top = bounds.minY + adjustedContentInset.top
         guard let first = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) else { return nil }
         return SourcePosition(selection: selectedRange, anchor: offset(from: beginningOfDocument, to: first),
@@ -234,6 +241,7 @@ final class InlineSourceTextView: UITextView {
     @objc private func sourceChanged() {
         guard textStorage.editedMask.contains(.editedCharacters) else { return }
         highlight = nil
+        reading = nil
         guard hasLineNumbers else { return }
         guard isEditable, textStorage.length <= WorkspaceDocument.formattingLimit else {
             lineStarts = []
@@ -271,18 +279,25 @@ final class InlineSourceTextView: UITextView {
 
     // The coding keys can shorten the editor after UIKit scrolls to the caret.
     private func keepPosition() {
+        if reading?.selection != selectedRange { reading = nil }
+        if followedInsertion?.range != selectedRange { followedInsertion = nil }
+        if findInteraction?.isFindNavigatorVisible == true {
+            reading = nil
+            followedInsertion = nil
+            caretWasVisible = false
+            return
+        }
         guard isEditable, isFirstResponder, bounds.height > 0, var caret = insertion else {
             caretWasVisible = false
             return
         }
-        if reading?.selection != selectedRange { reading = nil }
         let resized = lastSize != bounds.size
+        lastSize = bounds.size
         // A display change can adjust the offset again after the last resize.
         // Follow the insertion until the user scrolls or moves the selection.
-        if followedInsertion?.range != selectedRange { followedInsertion = nil }
         let follow = followedInsertion != nil || (resized && caretWasVisible)
-        lastSize = bounds.size
-        if resized, let reading {
+        // TextKit can rewrap the anchor after the final size change.
+        if let reading, !isTracking, !isDecelerating {
             showAnchor(reading)
         } else if followedInsertion?.atTop == true, !isTracking, !isDecelerating,
                   caret.maxY <= bounds.height - adjustedContentInset.top - adjustedContentInset.bottom {
