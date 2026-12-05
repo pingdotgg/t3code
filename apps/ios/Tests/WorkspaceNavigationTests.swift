@@ -546,6 +546,8 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         try await withDraft { workspace, _, first in
             let second = ChatController(workspace: workspace, project: first.project,
                                         thread: ThreadSummary(id: "second", projectId: first.project.id, title: "Second"))
+            let observer = AppearanceObserver()
+            observer.attach(to: second)
             workspace.showChat(second, linked: true)
             await layout(workspace)
             let file = UIViewController()
@@ -557,10 +559,16 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             file.present(editor, animated: false)
             await layout(workspace)
             await resize(workspace, .compact)
+            let restored = expectation(description: "The chat returns beside the open editor")
+            observer.onAppear = { restored.fulfill() }
             await resize(workspace, .regular)
+            await fulfillment(of: [restored], timeout: 3)
+            observer.onAppear = nil
             XCTAssertNotNil(editor.viewIfLoaded?.window)
             XCTAssertNotNil(second.viewIfLoaded?.window)
-            editor.dismiss(animated: false)
+            await withCheckedContinuation { done in
+                editor.dismiss(animated: false) { done.resume() }
+            }
             await layout(workspace)
             XCTAssertNotNil(file.viewIfLoaded?.window)
             workspace.closeTool(from: second)
