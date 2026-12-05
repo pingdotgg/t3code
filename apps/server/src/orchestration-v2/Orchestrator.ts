@@ -15292,7 +15292,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (providerTurn === undefined) {
-      if (command.allowAlreadySettled && !hasBackgroundWork && run.status !== "queued") return;
+      // Force stop picked this run before it settled; one that ended meanwhile has nothing to stop.
+      if (
+        command.allowAlreadySettled === true &&
+        !hasBackgroundWork &&
+        !isActiveRun(run) &&
+        run.status !== "queued"
+      ) {
+        return;
+      }
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
