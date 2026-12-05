@@ -9,7 +9,9 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FiberHandle from "effect/FiberHandle";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -38,6 +40,8 @@ const encodeBackendIdleMarker = Schema.encodeEffect(
     }),
   ),
 );
+
+const ROLLOVER_REQUEST_ID = "backend-rollover";
 
 export type QuietRestartProbeDecision = Omit<
   DesktopTelemetryQuietRestartProbeResult,
@@ -138,6 +142,8 @@ export class QuietRestartGate extends Context.Service<
       request: DesktopQuietRestartProbeRequest,
     ) => Effect.Effect<QuietRestartProbeDecision>;
     readonly releaseLease: (requestId: string) => Effect.Effect<void>;
+    readonly acquireRolloverFence: () => Effect.Effect<boolean>;
+    readonly releaseRolloverFence: () => Effect.Effect<void>;
     readonly isDraining: Effect.Effect<boolean>;
     readonly pendingBackendRollover: Effect.Effect<boolean>;
     readonly isServerIdle: Effect.Effect<boolean>;
@@ -224,14 +230,42 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
     yield* fence.releaseLease(requestId);
   });
 
+  const acquireRolloverFence: QuietRestartGate["Service"]["acquireRolloverFence"] = Effect.fn(
+    "desktopUpdate.quietRestartGate.acquireRolloverFence",
+  )(function* () {
+    return yield* mutex.withPermits(1)(
+      Effect.gen(function* () {
+        const heldBy = yield* Ref.get(lease);
+        if (heldBy !== null) return heldBy === ROLLOVER_REQUEST_ID;
+        const [hasActiveRun, remoteClientCount, hasRunningTerminalSubprocess] =
+          yield* sampleForProbe;
+        if (hasActiveRun || remoteClientCount > 0 || hasRunningTerminalSubprocess) return false;
+        yield* Ref.set(lease, ROLLOVER_REQUEST_ID);
+        return true;
+      }),
+    );
+  });
+
+  const releaseRolloverFence: QuietRestartGate["Service"]["releaseRolloverFence"] = Effect.fn(
+    "desktopUpdate.quietRestartGate.releaseRolloverFence",
+  )(function* () {
+    yield* fence.releaseLease(ROLLOVER_REQUEST_ID);
+  });
+
   return QuietRestartGate.of({
     probe,
     releaseLease,
+    acquireRolloverFence,
+    releaseRolloverFence,
     isDraining,
     pendingBackendRollover: Ref.get(pendingBackendRolloverRef),
     isServerIdle,
   });
 });
+
+// The desktop polls the idle marker every 2s, then waits out its home-ownership release grace
+// after SIGTERM, so a rollover in progress stays inside this bound before the fence re-arms.
+const ROLLOVER_FENCE_HOLD_TIMEOUT = Duration.seconds(30);
 
 export const layer = Layer.effect(
   QuietRestartGate,
@@ -251,28 +285,59 @@ export const layer = Layer.effect(
     const idleMarkerFile = path.join(runtimeDir, DESKTOP_BACKEND_IDLE_MARKER_FILE);
     const idleMarkerTempFile = `${idleMarkerFile}.tmp`;
 
+    const rolloverHold = yield* FiberHandle.make<void>();
+
+    const publishIdleMarker = Effect.gen(function* () {
+      const updatedAt = yield* Clock.currentTimeMillis;
+      const payload = yield* encodeBackendIdleMarker({
+        pid: process.pid,
+        idle: true,
+        updatedAt,
+      });
+      yield* fileSystem.makeDirectory(runtimeDir, { recursive: true });
+      yield* fileSystem.writeFileString(idleMarkerTempFile, payload);
+      yield* fileSystem.rename(idleMarkerTempFile, idleMarkerFile);
+    }).pipe(
+      Effect.ensuring(fileSystem.remove(idleMarkerTempFile, { force: true }).pipe(Effect.ignore)),
+    );
+    const removeIdleMarker = fileSystem.remove(idleMarkerFile, { force: true }).pipe(Effect.ignore);
+
+    // The published marker authorizes the desktop to SIGTERM this backend, so the fence stays
+    // held through the rollover; the hold first withdraws the marker, then re-arms only if the
+    // backend is still idle so work refused in the meantime is retried.
+    const holdRolloverFence = Effect.gen(function* () {
+      while (true) {
+        yield* Effect.sleep(ROLLOVER_FENCE_HOLD_TIMEOUT);
+        yield* removeIdleMarker;
+        yield* gate.releaseRolloverFence();
+        const [pendingRollover, idle] = yield* Effect.all(
+          [gate.pendingBackendRollover, gate.isServerIdle],
+          { concurrency: "unbounded" },
+        );
+        if (!pendingRollover || !idle) return;
+        if (!(yield* gate.acquireRolloverFence())) return;
+        yield* publishIdleMarker.pipe(Effect.ignore);
+      }
+    });
+
     const syncIdleMarker = Effect.fn("desktopUpdate.quietRestartGate.syncIdleMarker")(function* (
       idle: boolean,
     ) {
       yield* Effect.gen(function* () {
         const pendingRollover = yield* gate.pendingBackendRollover;
         if (!pendingRollover || !idle) {
-          yield* fileSystem.remove(idleMarkerFile, { force: true }).pipe(Effect.ignore);
+          yield* FiberHandle.clear(rolloverHold);
+          yield* gate.releaseRolloverFence();
+          yield* removeIdleMarker;
           return;
         }
-        const updatedAt = yield* Clock.currentTimeMillis;
-        const payload = yield* encodeBackendIdleMarker({
-          pid: process.pid,
-          idle: true,
-          updatedAt,
-        });
-        yield* fileSystem.makeDirectory(runtimeDir, { recursive: true });
-        yield* fileSystem.writeFileString(idleMarkerTempFile, payload);
-        yield* fileSystem.rename(idleMarkerTempFile, idleMarkerFile);
-      }).pipe(
-        Effect.ensuring(fileSystem.remove(idleMarkerTempFile, { force: true }).pipe(Effect.ignore)),
-        Effect.ignore,
-      );
+        if (!(yield* gate.acquireRolloverFence())) {
+          yield* removeIdleMarker;
+          return;
+        }
+        yield* publishIdleMarker.pipe(Effect.ignore);
+        yield* FiberHandle.run(rolloverHold, holdRolloverFence);
+      }).pipe(Effect.ignore);
     });
 
     yield* Effect.addFinalizer(() =>

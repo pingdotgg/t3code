@@ -315,4 +315,122 @@ describe("QuietRestartGate", () => {
         assert.equal(yield* gate.pendingBackendRollover, true);
       }),
   );
+
+  it.effect("closes admission while the backend rollover fence is held", () =>
+    Effect.gen(function* () {
+      const admission = yield* Admission.make();
+      const gate = yield* makeWithDeps(
+        {
+          hasActiveRun: Effect.succeed(false),
+          remoteClientCount: Effect.succeed(0),
+          hasRunningTerminalSubprocess: Effect.succeed(false),
+          publishUpdateMarker: Effect.void,
+        },
+        admission,
+      );
+
+      assert.isTrue(yield* gate.acquireRolloverFence());
+      assert.isTrue(yield* gate.isDraining);
+      for (const kind of ["active_run", "terminal_process", "remote_client"] as const) {
+        const refusal = yield* Effect.flip(admission.admit(kind, Effect.succeed("started")));
+        assert.instanceOf(refusal, Admission.QuietRestartDrainingError);
+      }
+
+      const decision = yield* gate.probe({
+        version: 1,
+        type: "quietRestartProbe",
+        requestId: "req-live-desktop",
+        targetVersion: "1.42.0",
+        targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+        allowUiOnlyDetach: true,
+      });
+      assert.isFalse(decision.admitted);
+      assert.deepEqual(decision.blockers, ["active_run"]);
+
+      assert.isTrue(yield* gate.acquireRolloverFence());
+    }),
+  );
+
+  it.effect("refuses the rollover fence while work is in flight or the sample is busy", () =>
+    Effect.gen(function* () {
+      const admission = yield* Admission.make();
+      const gate = yield* makeWithDeps(
+        {
+          hasActiveRun: Effect.succeed(false),
+          remoteClientCount: Effect.succeed(0),
+          hasRunningTerminalSubprocess: Effect.succeed(false),
+          publishUpdateMarker: Effect.void,
+        },
+        admission,
+      );
+
+      const inFlight = yield* Deferred.make<void>();
+      const proceed = yield* Deferred.make<void>();
+      const work = yield* admission
+        .admit(
+          "terminal_process",
+          Deferred.succeed(inFlight, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(inFlight);
+
+      assert.isFalse(yield* gate.acquireRolloverFence());
+      assert.isFalse(yield* gate.isDraining);
+
+      yield* Deferred.succeed(proceed, undefined);
+      yield* Fiber.join(work);
+      assert.isTrue(yield* gate.acquireRolloverFence());
+      yield* gate.releaseRolloverFence();
+
+      const runBusyGate = yield* makeWithDeps({
+        hasActiveRun: Effect.succeed(true),
+        remoteClientCount: Effect.succeed(0),
+        hasRunningTerminalSubprocess: Effect.succeed(false),
+        publishUpdateMarker: Effect.void,
+      });
+      assert.isFalse(yield* runBusyGate.acquireRolloverFence());
+
+      const clientBusyGate = yield* makeWithDeps({
+        hasActiveRun: Effect.succeed(false),
+        remoteClientCount: Effect.succeed(1),
+        hasRunningTerminalSubprocess: Effect.succeed(false),
+        publishUpdateMarker: Effect.void,
+      });
+      assert.isFalse(yield* clientBusyGate.acquireRolloverFence());
+    }),
+  );
+
+  it.effect("reopens admission when the backend rollover fence is released", () =>
+    Effect.gen(function* () {
+      const admission = yield* Admission.make();
+      const retries = yield* Ref.make(0);
+      yield* admission.onLeaseReleased(Ref.update(retries, (n) => n + 1));
+      const gate = yield* makeWithDeps(
+        {
+          hasActiveRun: Effect.succeed(false),
+          remoteClientCount: Effect.succeed(0),
+          hasRunningTerminalSubprocess: Effect.succeed(false),
+          publishUpdateMarker: Effect.void,
+        },
+        admission,
+      );
+
+      assert.isTrue(yield* gate.acquireRolloverFence());
+      assert.instanceOf(
+        yield* Effect.flip(admission.admit("active_run", Effect.succeed("started"))),
+        Admission.QuietRestartDrainingError,
+      );
+
+      yield* gate.releaseRolloverFence();
+      assert.isFalse(yield* gate.isDraining);
+      assert.equal(yield* Ref.get(retries), 1);
+      for (const kind of ["active_run", "terminal_process", "remote_client"] as const) {
+        assert.equal(yield* admission.admit(kind, Effect.succeed("started")), "started");
+      }
+
+      assert.isTrue(yield* gate.acquireRolloverFence());
+      yield* gate.releaseRolloverFence();
+      assert.equal(yield* Ref.get(retries), 2);
+    }),
+  );
 });
