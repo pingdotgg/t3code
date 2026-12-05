@@ -15,7 +15,7 @@ export function ProjectEnvironmentBadge(props: {
     .filter((member) => member.environmentId !== props.primaryEnvironmentId)
     .map((member) => ({
       ...member,
-      environmentLabel: member.environmentLabel ?? gt("Remote", { $context: "machine location" }),
+      environmentLabel: member.environmentLabel ?? gt({ context: "machine location" })`Remote`,
     }))
     .sort((a, b) => a.environmentLabel.localeCompare(b.environmentLabel));
   const first = remoteMembers[0];
@@ -25,7 +25,7 @@ export function ProjectEnvironmentBadge(props: {
     .filter((label, index, all) => all.indexOf(label) === index)
     .join(", ");
   const alsoHere = remoteMembers.length < props.group.memberProjects.length;
-  const description = alsoHere ? gt("Also on {labels}", { labels }) : gt("On {labels}", { labels });
+  const description = alsoHere ? gt`Also on ${{ labels }}` : gt`On ${{ labels }}`;
   return (
     <SharedTooltipTrigger
       render={
