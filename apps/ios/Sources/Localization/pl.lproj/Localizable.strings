@@ -279,6 +279,7 @@
 "Connecting…" = "Łączenie…";
 "Connection" = "Połączenie";
 "Connection closed. Check the repository before trying again." = "Połączenie zamknięto. Przed ponowną próbą sprawdź repozytorium.";
+"Contains" = "Zawiera";
 "Contents" = "Treść";
 "Continue" = "Kontynuuj";
 "Continue cloning on the host." = "Kontynuuj klonowanie na hoście.";
@@ -600,6 +601,7 @@
 "Initialize Git repository" = "Zainicjuj repozytorium Git";
 "Initializing…" = "Inicjalizowanie…";
 "Input" = "Wejście";
+"Insert" = "Wstaw";
 "Insert at cursor" = "Wstaw w miejscu kursora";
 "Insert new line" = "Wstaw nowy wiersz";
 "Installed %@" = "Zainstalowana wersja %@";
@@ -684,6 +686,7 @@
 "Mark unread" = "Oznacz jako nieprzeczytane";
 "Marked area from (%lld, %lld) to (%lld, %lld) in a %lld × %lld viewport." = "Zaznaczono obszar od (%lld, %lld) do (%lld, %lld) w widoku %lld × %lld.";
 "Marked point (%lld, %lld) in a %lld × %lld viewport." = "Zaznaczony punkt (%lld, %lld) w obszarze %lld × %lld.";
+"Match Case" = "Rozróżniaj wielkość liter";
 "Match value" = "Szukana wartość";
 "Maximize device" = "Powiększ widok urządzenia";
 "Maximum age" = "Maksymalny wiek";
@@ -757,6 +760,7 @@
 "Next in queue" = "Następne w kolejce";
 "Next machine" = "Następny komputer";
 "Next message starts a fresh session" = "Twoja następna wiadomość rozpocznie nową sesję";
+"Next Result" = "Następny wynik";
 "Next run" = "Następne uruchomienie";
 "Next run %@" = "Następne uruchomienie %@";
 "Next stop" = "Następny punkt";
@@ -885,6 +889,7 @@
 "Plan mode" = "Tryb planowania";
 "Post" = "Opublikuj";
 "Preparing triage on %@…" = "Przygotowywanie diagnostyki na komputerze %@…";
+"Previous Result" = "Poprzedni wynik";
 "Processed tokens" = "Przetworzone tokeny";
 "Product" = "Produkt";
 "Progress" = "Postęp";
@@ -1074,12 +1079,14 @@
 "Same repository path" = "Ta sama ścieżka repozytorium";
 "Save" = "Zapisz";
 "Save Anyway" = "Zapisz mimo to";
-"Save backup to Files" = "Zachowaj kopię zapasową w aplikacji Pliki";
 "Save current view" = "Zapisz bieżący widok";
 "Save current view…" = "Zapisz bieżący widok…";
 "Save damaged file to Files" = "Zachowaj uszkodzony plik w aplikacji Pliki";
 "Save draft" = "Zapisz szkic";
 "Save files from %@?" = "Zapisać pliki z serwera %@?";
+"Save first backup to Files" = "Zachowaj pierwszą kopię w aplikacji Pliki";
+"Save latest repair backup to Files" = "Zachowaj ostatnią kopię sprzed naprawy w aplikacji Pliki";
+"Save latest text backup to Files" = "Zachowaj ostatnią kopię tekstu w aplikacji Pliki";
 "Save not confirmed. Tap Save to check the file and try again." = "Nie udało się potwierdzić zapisu. Stuknij „Zapisz”, aby sprawdzić plik i spróbować ponownie.";
 "Save on this older server?" = "Zapisać mimo starszej wersji serwera?";
 "Save or share" = "Zapisz lub udostępnij";
@@ -1098,6 +1105,7 @@
 "Search issues" = "Szukaj zgłoszeń";
 "Search models and providers" = "Szukaj modeli i dostawców";
 "Search older messages" = "Szukaj we wcześniejszych wiadomościach";
+"Search options" = "Opcje wyszukiwania";
 "Search projects" = "Wyszukaj projekty";
 "Search pull requests" = "Szukaj pull requestów";
 "Search threads" = "Szukaj wątków";
@@ -1220,6 +1228,7 @@
 "Start side chat" = "Rozpocznij czat boczny";
 "Start with ~/ or enter an absolute path." = "Zacznij od ~/ lub podaj ścieżkę bezwzględną.";
 "Start worktrees from origin" = "Twórz drzewa robocze z origin";
+"Starts With" = "Zaczyna się od";
 "Starts with" = "Zaczyna się od";
 "State" = "Stan";
 "Static" = "Statyczny";
@@ -1533,6 +1542,7 @@
 "What should we plan?" = "Co zaplanujemy?";
 "When on, this thread follows your auto-settle settings." = "Po włączeniu ten wątek będzie używać Twoich ustawień automatycznego kończenia.";
 "While the agent is running" = "Podczas pracy agenta";
+"Whole Words" = "Tylko całe słowa";
 "Why did you choose this answer?" = "Dlaczego wybierasz tę odpowiedź?";
 "Withdrawn" = "Wycofano";
 "Work log" = "Dziennik pracy";

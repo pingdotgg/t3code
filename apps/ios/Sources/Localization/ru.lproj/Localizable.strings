@@ -279,6 +279,7 @@
 "Connecting…" = "Подключение…";
 "Connection" = "Подключение";
 "Connection closed. Check the repository before trying again." = "Соединение закрыто. Проверьте репозиторий перед повторной попыткой.";
+"Contains" = "Содержит";
 "Contents" = "Содержимое";
 "Continue" = "Продолжить";
 "Continue cloning on the host." = "Продолжите клонирование на хосте.";
@@ -600,6 +601,7 @@
 "Initialize Git repository" = "Инициализировать репозиторий Git";
 "Initializing…" = "Инициализация…";
 "Input" = "Ввод";
+"Insert" = "Вставить";
 "Insert at cursor" = "Вставить в позицию курсора";
 "Insert new line" = "Вставить перенос строки";
 "Installed %@" = "Установлена версия %@";
@@ -684,6 +686,7 @@
 "Mark unread" = "Отметить непрочитанным";
 "Marked area from (%lld, %lld) to (%lld, %lld) in a %lld × %lld viewport." = "Отмечена область от (%lld, %lld) до (%lld, %lld) в окне просмотра %lld × %lld.";
 "Marked point (%lld, %lld) in a %lld × %lld viewport." = "Отмечена точка (%lld, %lld) в области %lld × %lld.";
+"Match Case" = "Учитывать регистр";
 "Match value" = "Искомое значение";
 "Maximize device" = "Развернуть экран устройства";
 "Maximum age" = "Максимальный возраст";
@@ -757,6 +760,7 @@
 "Next in queue" = "Следующий в очереди";
 "Next machine" = "Следующий компьютер";
 "Next message starts a fresh session" = "Следующее сообщение начнёт новый сеанс";
+"Next Result" = "Следующее совпадение";
 "Next run" = "Следующий запуск";
 "Next run %@" = "Следующий запуск %@";
 "Next stop" = "Следующий пункт";
@@ -885,6 +889,7 @@
 "Plan mode" = "Режим планирования";
 "Post" = "Опубликовать";
 "Preparing triage on %@…" = "Подготовка диагностики на %@…";
+"Previous Result" = "Предыдущее совпадение";
 "Processed tokens" = "Обработанные токены";
 "Product" = "Продукт";
 "Progress" = "Ход работы";
@@ -1074,12 +1079,14 @@
 "Same repository path" = "Тот же путь к репозиторию";
 "Save" = "Сохранить";
 "Save Anyway" = "Всё равно сохранить";
-"Save backup to Files" = "Сохранить резервную копию в «Файлы»";
 "Save current view" = "Сохранить текущее представление";
 "Save current view…" = "Сохранить текущее представление…";
 "Save damaged file to Files" = "Сохранить повреждённый файл в «Файлы»";
 "Save draft" = "Сохранить черновик";
 "Save files from %@?" = "Сохранить файлы с сервера %@?";
+"Save first backup to Files" = "Сохранить первую копию в «Файлы»";
+"Save latest repair backup to Files" = "Сохранить последнюю копию до исправления в «Файлы»";
+"Save latest text backup to Files" = "Сохранить последнюю копию текста в «Файлы»";
 "Save not confirmed. Tap Save to check the file and try again." = "Не удалось подтвердить сохранение. Нажмите «Сохранить», чтобы проверить файл и повторить попытку.";
 "Save on this older server?" = "Сохранить на сервере со старой версией ПО?";
 "Save or share" = "Сохранить или поделиться";
@@ -1098,6 +1105,7 @@
 "Search issues" = "Поиск issue";
 "Search models and providers" = "Поиск моделей и провайдеров";
 "Search older messages" = "Искать в более ранних сообщениях";
+"Search options" = "Параметры поиска";
 "Search projects" = "Поиск проектов";
 "Search pull requests" = "Поиск пул-реквестов";
 "Search threads" = "Поиск тредов";
@@ -1220,6 +1228,7 @@
 "Start side chat" = "Начать боковой чат";
 "Start with ~/ or enter an absolute path." = "Начните с ~/ или введите абсолютный путь.";
 "Start worktrees from origin" = "Создавать рабочие деревья от origin";
+"Starts With" = "Начинается с";
 "Starts with" = "Начинается с";
 "State" = "Состояние";
 "Static" = "Статика";
@@ -1533,6 +1542,7 @@
 "What should we plan?" = "Что запланировать?";
 "When on, this thread follows your auto-settle settings." = "Если включено, к этому треду применяются ваши настройки автоматического разбора.";
 "While the agent is running" = "Пока агент работает";
+"Whole Words" = "Только слова целиком";
 "Why did you choose this answer?" = "Почему вы выбрали этот ответ?";
 "Withdrawn" = "Вопрос отозван";
 "Work log" = "Журнал работы";

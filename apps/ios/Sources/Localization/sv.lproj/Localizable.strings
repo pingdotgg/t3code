@@ -279,6 +279,7 @@
 "Connecting…" = "Ansluter…";
 "Connection" = "Anslutning";
 "Connection closed. Check the repository before trying again." = "Anslutningen stängdes. Kontrollera arkivet innan du försöker igen.";
+"Contains" = "Innehåller";
 "Contents" = "Innehåll";
 "Continue" = "Fortsätt";
 "Continue cloning on the host." = "Fortsätt kloningen på värddatorn.";
@@ -600,6 +601,7 @@
 "Initialize Git repository" = "Initiera Git-arkiv";
 "Initializing…" = "Initierar…";
 "Input" = "Indata";
+"Insert" = "Infoga";
 "Insert at cursor" = "Infoga vid markören";
 "Insert new line" = "Infoga radbrytning";
 "Installed %@" = "Installerad version %@";
@@ -684,6 +686,7 @@
 "Mark unread" = "Markera som oläst";
 "Marked area from (%lld, %lld) to (%lld, %lld) in a %lld × %lld viewport." = "Markerat område från (%lld, %lld) till (%lld, %lld) i en vy på %lld × %lld.";
 "Marked point (%lld, %lld) in a %lld × %lld viewport." = "Markerad punkt (%lld, %lld) i en vy på %lld × %lld.";
+"Match Case" = "Skilj på stora och små bokstäver";
 "Match value" = "Värde att matcha";
 "Maximize device" = "Maximera enhetsvyn";
 "Maximum age" = "Högsta ålder";
@@ -757,6 +760,7 @@
 "Next in queue" = "Näst i kön";
 "Next machine" = "Nästa dator";
 "Next message starts a fresh session" = "Ditt nästa meddelande startar en ny session";
+"Next Result" = "Nästa träff";
 "Next run" = "Nästa körning";
 "Next run %@" = "Nästa körning %@";
 "Next stop" = "Nästa avsnitt";
@@ -885,6 +889,7 @@
 "Plan mode" = "Planeringsläge";
 "Post" = "Publicera";
 "Preparing triage on %@…" = "Förbereder felsökning på %@…";
+"Previous Result" = "Föregående träff";
 "Processed tokens" = "Bearbetade token";
 "Product" = "Produkt";
 "Progress" = "Förlopp";
@@ -1074,12 +1079,14 @@
 "Same repository path" = "Samma sökväg till repo";
 "Save" = "Spara";
 "Save Anyway" = "Spara ändå";
-"Save backup to Files" = "Spara säkerhetskopia i Filer";
 "Save current view" = "Spara aktuell vy";
 "Save current view…" = "Spara aktuell vy…";
 "Save damaged file to Files" = "Spara skadad fil i Filer";
 "Save draft" = "Spara utkast";
 "Save files from %@?" = "Spara filer från %@?";
+"Save first backup to Files" = "Spara första säkerhetskopian i Filer";
+"Save latest repair backup to Files" = "Spara senaste kopian före reparationen i Filer";
+"Save latest text backup to Files" = "Spara senaste textkopian i Filer";
 "Save not confirmed. Tap Save to check the file and try again." = "Det gick inte att bekräfta att filen sparades. Tryck på ”Spara” för att kontrollera filen och försöka igen.";
 "Save on this older server?" = "Spara trots att servern kör en äldre version?";
 "Save or share" = "Spara eller dela";
@@ -1098,6 +1105,7 @@
 "Search issues" = "Sök ärenden";
 "Search models and providers" = "Sök modeller och leverantörer";
 "Search older messages" = "Sök i tidigare meddelanden";
+"Search options" = "Sökalternativ";
 "Search projects" = "Sök projekt";
 "Search pull requests" = "Sök pull requests";
 "Search threads" = "Sök trådar";
@@ -1220,6 +1228,7 @@
 "Start side chat" = "Starta sidochatt";
 "Start with ~/ or enter an absolute path." = "Börja med ~/ eller ange en absolut sökväg.";
 "Start worktrees from origin" = "Skapa arbetsträd från origin";
+"Starts With" = "Börjar med";
 "Starts with" = "Börjar med";
 "State" = "Status";
 "Static" = "Statisk";
@@ -1533,6 +1542,7 @@
 "What should we plan?" = "Vad ska vi planera?";
 "When on, this thread follows your auto-settle settings." = "När detta är på följer tråden dina inställningar för automatisk klarmarkering.";
 "While the agent is running" = "Medan agenten arbetar";
+"Whole Words" = "Hela ord";
 "Why did you choose this answer?" = "Varför valde du det här svaret?";
 "Withdrawn" = "Återtagen";
 "Work log" = "Arbetslogg";

@@ -26,7 +26,7 @@ final class MarkdownAccessibilityTests: XCTestCase {
         controller.openAttachment = { image, _ in
             if let index = image["resource"]["index"].int { opened.append(index) }
         }
-        let text = try XCTUnwrap(controller.view as? UITextView)
+        let text = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? UITextView }.first)
         let formatted = expectation(forNotification: NSTextStorage.didProcessEditingNotification,
                                     object: text.textStorage) { note in
             guard let storage = note.object as? NSTextStorage, storage.length > 0 else { return false }
@@ -59,7 +59,17 @@ final class MarkdownAccessibilityTests: XCTestCase {
         }
         XCTAssertEqual(opened, [0, 1])
         XCTAssertNotNil(text.textLayoutManager)
-        XCTAssertTrue(text.interactions.contains { $0 is UIFindInteraction })
+        controller.findInOutput()
+        let bar = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? ToolFindBar }.first)
+        let field = try XCTUnwrap(bar.subviews.compactMap { $0 as? UISearchTextField }.first)
+        XCTAssertFalse(bar.isHidden)
+        field.text = "Passed test 1499"
+        field.sendActions(for: .editingChanged)
+        let result = (log as NSString).range(of: "Passed test 1499")
+        XCTAssertEqual(text.selectedRange, result)
+        XCTAssertNotNil(text.textStorage.attribute(.textHighlightStyle, at: result.location, effectiveRange: nil))
+        bar.close()
+        XCTAssertNil(text.textStorage.attribute(.textHighlightStyle, at: result.location, effectiveRange: nil))
         XCTAssertTrue(text.text.hasPrefix(log))
     }
 

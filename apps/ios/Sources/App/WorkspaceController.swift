@@ -1011,6 +1011,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     @objc private func runCommand(_ command: UIKeyCommand) {
         guard let id = command.propertyList as? String, let action = WorkspaceAction(rawValue: id) else { return }
+        if action == .find, let output = shortcutWorkspace.commandChat?.navigationController?.topViewController as? TimelineToolController,
+           output.viewIfLoaded?.window != nil {
+            output.findInOutput()
+            return
+        }
         shortcutWorkspace.run(action)
     }
 

@@ -161,7 +161,7 @@ final class ScrollPerformanceTests: XCTestCase {
         let scroll: UIScrollView
         if inDetail {
             let detail = TimelineToolController(item: tool) { _ in ["output": .string(log)] }
-            let text = try XCTUnwrap(detail.view as? UITextView)
+            let text = try XCTUnwrap(detail.view.subviews.compactMap { $0 as? UITextView }.first)
             let length = log.utf16.count
             let loaded = expectation(forNotification: NSTextStorage.didProcessEditingNotification, object: text.textStorage) {
                 (($0.object as? NSTextStorage)?.length ?? 0) >= length

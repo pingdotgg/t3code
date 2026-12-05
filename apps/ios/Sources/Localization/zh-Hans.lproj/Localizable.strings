@@ -279,6 +279,7 @@
 "Connecting…" = "正在连接…";
 "Connection" = "连接";
 "Connection closed. Check the repository before trying again." = "连接已关闭。请先检查仓库，再重试。";
+"Contains" = "包含";
 "Contents" = "内容";
 "Continue" = "继续";
 "Continue cloning on the host." = "请在主机上继续克隆。";
@@ -600,6 +601,7 @@
 "Initialize Git repository" = "初始化 Git 仓库";
 "Initializing…" = "正在初始化…";
 "Input" = "输入";
+"Insert" = "插入";
 "Insert at cursor" = "在光标处插入";
 "Insert new line" = "插入换行";
 "Installed %@" = "已安装 %@";
@@ -684,6 +686,7 @@
 "Mark unread" = "标为未读";
 "Marked area from (%lld, %lld) to (%lld, %lld) in a %lld × %lld viewport." = "标记区域从 (%lld, %lld) 到 (%lld, %lld)，视口大小为 %lld × %lld。";
 "Marked point (%lld, %lld) in a %lld × %lld viewport." = "标记点为 (%lld, %lld)，视口大小为 %lld × %lld。";
+"Match Case" = "区分大小写";
 "Match value" = "匹配值";
 "Maximize device" = "最大化设备视图";
 "Maximum age" = "最长时限";
@@ -757,6 +760,7 @@
 "Next in queue" = "排在队首";
 "Next machine" = "下一台设备";
 "Next message starts a fresh session" = "你的下一条消息将以全新上下文开始";
+"Next Result" = "下一个结果";
 "Next run" = "下次运行";
 "Next run %@" = "下次运行 %@";
 "Next stop" = "下一小节";
@@ -885,6 +889,7 @@
 "Plan mode" = "计划模式";
 "Post" = "发布";
 "Preparing triage on %@…" = "正在 %@ 上准备问题诊断…";
+"Previous Result" = "上一个结果";
 "Processed tokens" = "已处理的 token";
 "Product" = "产品";
 "Progress" = "进度";
@@ -1074,12 +1079,14 @@
 "Same repository path" = "相同的仓库路径";
 "Save" = "保存";
 "Save Anyway" = "仍然保存";
-"Save backup to Files" = "将备份保存到“文件”";
 "Save current view" = "保存当前视图";
 "Save current view…" = "保存当前视图…";
 "Save damaged file to Files" = "将损坏的文件保存到“文件”";
 "Save draft" = "保存草稿";
 "Save files from %@?" = "保存来自 %@ 的文件？";
+"Save first backup to Files" = "将首次备份保存到“文件”";
+"Save latest repair backup to Files" = "将最近一次修复前的备份保存到“文件”";
+"Save latest text backup to Files" = "将最新的文本备份保存到“文件”";
 "Save not confirmed. Tap Save to check the file and try again." = "无法确认是否已保存。请点按“保存”以检查文件并重试。";
 "Save on this older server?" = "要保存到此旧版本服务器吗？";
 "Save or share" = "保存或分享";
@@ -1098,6 +1105,7 @@
 "Search issues" = "搜索 issue";
 "Search models and providers" = "搜索模型和提供商";
 "Search older messages" = "搜索更早的消息";
+"Search options" = "查找选项";
 "Search projects" = "搜索项目";
 "Search pull requests" = "搜索 PR";
 "Search threads" = "搜索会话";
@@ -1220,6 +1228,7 @@
 "Start side chat" = "发起侧聊";
 "Start with ~/ or enter an absolute path." = "请以 ~/ 开头或输入绝对路径。";
 "Start worktrees from origin" = "从 origin 创建工作树";
+"Starts With" = "开头为";
 "Starts with" = "开头为";
 "State" = "状态";
 "Static" = "静态";
@@ -1533,6 +1542,7 @@
 "What should we plan?" = "要规划什么？";
 "When on, this thread follows your auto-settle settings." = "开启后，此会话会按你的设置自动标为已搞定。";
 "While the agent is running" = "智能体运行时";
+"Whole Words" = "全词匹配";
 "Why did you choose this answer?" = "为什么选择此答案？";
 "Withdrawn" = "已撤回";
 "Work log" = "工作日志";

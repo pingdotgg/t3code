@@ -1,67 +1,21 @@
 import UIKit
 
-// UIKit can close the old Find bar after moving the same search to a new
-// bar on the other display. Only restore results if that search is still open.
-private final class ToolFindSession: UITextSearchingFindSession {
-    private weak var text: ToolOutputTextView?
-    private var interaction: UIFindInteraction? { text?.findInteraction }
-    private var search: (query: String, options: UITextSearchOptions?)?
-    private var repeatingSearch = false
-
-    init(text: ToolOutputTextView) {
-        self.text = text
-        super.init(searchableObject: text)
-    }
-
-    override func performSearch(query: String, options: UITextSearchOptions?) {
-        repeatingSearch = search?.query == query
-        // UIKit starts the next search after the selection. Include this match.
-        if repeatingSearch { text?.selectedRange.length = 0 }
-        search = (query, options)
-        super.performSearch(query: query, options: options)
-    }
-
-    override func highlightNextResult(in direction: UITextStorageDirection) {
-        // An explicit Next or Previous should return to the matches after a manual scroll.
-        if !repeatingSearch { text?.scrolledAway = false }
-        repeatingSearch = false
-        super.highlightNextResult(in: direction)
-    }
-
-    func refresh() {
-        guard let search, let interaction, interaction.searchText == search.query else { return }
-        performSearch(query: search.query, options: search.options)
-        highlightNextResult(in: .forward)
-        interaction.updateResultCount()
-    }
-
-    override func invalidateFoundResults() {
-        let previous = resultCount > 0 ? search : nil
-        search = nil
-        super.invalidateFoundResults()
-        guard let previous else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, search == nil, let interaction, interaction.isFindNavigatorVisible,
-                  interaction.activeFindSession === self, interaction.searchText == previous.query else { return }
-            search = previous
-            refresh()
-        }
-    }
-}
-
 private final class ToolOutputTextView: AccessibleTextView {
-    override func findInteraction(_ interaction: UIFindInteraction, sessionFor view: UIView) -> UIFindSession? {
-        ToolFindSession(text: self)
-    }
+    weak var searchBar: ToolFindBar?
+
+    override func find(_ sender: Any?) { searchBar?.open() }
+    override func findNext(_ sender: Any?) { searchBar?.forward() }
+    override func findPrevious(_ sender: Any?) { searchBar?.back() }
 
     // The keyboard can resize the viewport after Find scrolls. Keep UIKit's
     // exact match until the reader scrolls away or the search changes.
     private var match: UITextRange?
     private var scheduled = false
-    var scrolledAway = false
+    private var restoringPosition = false
 
     override func scrollRangeToVisible(_ range: UITextRange, inDocument document: (any NSCopying & NSObjectProtocol)?) {
-        guard !scrolledAway else { return }
+        highlight(range)
+        guard !restoringPosition else { return }
         // Let layout place the match once. UIKit's animated scroll can finish
         // after a fold and move the viewport back to its old coordinates.
         match = range
@@ -101,22 +55,46 @@ private final class ToolOutputTextView: AccessibleTextView {
         if abs(next - contentOffset.y) > 0.5 { contentOffset.y = next }
     }
 
+    // A standalone Find session does not paint the current match.
+    private var highlightRange: NSRange?
+
+    private func highlight(_ range: UITextRange?) {
+        if let highlightRange {
+            textStorage.removeAttribute(.textHighlightStyle, range: highlightRange)
+            textStorage.removeAttribute(.textHighlightColorScheme, range: highlightRange)
+            self.highlightRange = nil
+        }
+        guard let range else { return }
+        let span = NSRange(location: offset(from: beginningOfDocument, to: range.start),
+                           length: offset(from: range.start, to: range.end))
+        textStorage.addAttributes([.textHighlightStyle: NSAttributedString.TextHighlightStyle.default,
+                                   .textHighlightColorScheme: NSAttributedString.TextHighlightColorScheme.orange], range: span)
+        highlightRange = span
+    }
+
     override func clearAllDecoratedFoundText() {
+        highlight(nil)
         match = nil
         super.clearAllDecoratedFoundText()
     }
 
     func replaceOutput(_ output: NSAttributedString) {
-        match = nil
-        scrolledAway = false
-        attributedText = output
-        (findInteraction?.activeFindSession as? ToolFindSession)?.refresh()
+        let start = highlightRange?.location ?? selectedRange.location
+        let keepPosition = match == nil && (highlightRange != nil || searchBar?.isHidden == true)
+        highlight(nil)
+        let update = {
+            self.attributedText = output
+            guard let find = self.searchBar, !find.isHidden else { return }
+            self.selectedRange = NSRange(location: min(start, output.length), length: 0)
+            find.search()
+        }
+        guard keepPosition else { return update() }
+        restoringPosition = true
+        preservingReadingPosition(update)
+        restoringPosition = false
     }
 
-    func stopFollowingMatch() {
-        scrolledAway = findInteraction?.isFindNavigatorVisible == true
-        match = nil
-    }
+    func stopFollowingMatch() { match = nil }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
         stopFollowingMatch()
@@ -133,8 +111,7 @@ private final class ToolOutputTextView: AccessibleTextView {
     override var frame: CGRect {
         get { super.frame }
         set {
-            guard match == nil || findInteraction?.isFindNavigatorVisible != true,
-                  newValue.width != bounds.width, bounds.width > 0, newValue.width > 0 else {
+            guard match == nil, newValue.width != bounds.width, bounds.width > 0, newValue.width > 0 else {
                 super.frame = newValue
                 return
             }
@@ -151,6 +128,11 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
     private let item: TimelineItem
     private let load: ((String) async throws -> JSON)?
     private let text = ToolOutputTextView(frame: .zero, textContainer: nil)
+    private lazy var find = ToolFindBar(text: text)
+    private var output: NSAttributedString?
+    private lazy var copyOutput = UIBarButtonItem(image: UIImage(systemName: "doc.on.doc"), primaryAction:
+        UIAction(title: String(localized: "Copy")) { [weak self] _ in self?.copyText() })
+
     private var task: Task<Void, Never>?
     private var images: [JSON] = []
 
@@ -175,26 +157,41 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
             guard let self, let image = attachment(at: url) else { return }
             openAttachment?(image, images)
         }
+        // UITextView requires Find to be enabled even with a separate search field.
         text.isFindInteractionEnabled = true
         text.keyboardDismissMode = .interactive
-        text.keyboardLayoutGuide.usesBottomSafeArea = false
         text.font = outputFont
-        view = text
+        view = UIView()
+        view.backgroundColor = .black
+        view.addSubview(text)
+        view.addSubview(find)
+        text.searchBar = find
+        find.onRead = { [weak self] in self?.onRead?() }
         // The keyboard guide can move after the controller's last layout pass.
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged),
                                                name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
     }
 
     @objc private func keyboardChanged() {
-        if text.window != nil { text.setNeedsLayout() }
+        if text.window != nil { view.setNeedsLayout() }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let bottom = text.keyboardLayoutGuide.layoutFrame.height
-        let safe = text.safeAreaInsets.bottom - additionalSafeAreaInsets.bottom
-        let extra = max(0, bottom - safe)
-        if abs(extra - additionalSafeAreaInsets.bottom) > 0.5 { additionalSafeAreaInsets.bottom = extra }
+        let safe = view.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 8, dy: 0)
+        let height = find.isHidden ? 0 : find.sizeThatFits(safe.size).height
+        if !find.isHidden {
+            find.frame = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: height)
+        }
+        let top = safe.minY + height
+        let bottom = view.bounds.maxY - max(view.safeAreaInsets.bottom, view.keyboardLayoutGuide.layoutFrame.height)
+        text.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: max(0, bottom - top))
+    }
+
+    @objc func findInOutput() { find.open() }
+
+    override var keyCommands: [UIKeyCommand]? {
+        [UIKeyCommand(input: "f", modifierFlags: .command, action: #selector(findInOutput))]
     }
 
     private var outputFont: UIFont {
@@ -211,12 +208,9 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(updateFont), name: ReadingSizes.didChange, object: nil)
         var actions = [
             UIBarButtonItem(systemItem: .search, primaryAction: UIAction { [weak self] _ in
-                self?.text.findInteraction?.presentFindNavigator(showingReplace: false)
-                self?.onRead?()
+                self?.findInOutput()
             }),
-            UIBarButtonItem(image: UIImage(systemName: "doc.on.doc"), primaryAction: UIAction(title: String(localized: "Copy")) { [weak self] _ in
-                UIPasteboard.general.string = self?.text.text
-            })
+            copyOutput
         ]
         let fetch = item.raw["outputOmitted"].bool == true || item.isStreaming
         if fetch && load != nil {
@@ -238,8 +232,14 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         return true
     }
 
+    private func copyText() {
+        guard copyOutput.isEnabled, let output else { return }
+        UIPasteboard.general.string = output.string
+    }
+
     private func show(fetch: Bool) {
         task?.cancel()
+        copyOutput.isEnabled = false
         if text.text.isEmpty { text.text = item.text }
         if fetch { navigationItem.prompt = String(localized: "Loading output…") }
         let item = self.item
@@ -252,7 +252,11 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
                 guard !Task.isCancelled, let self else { return }
                 navigationItem.prompt = raw["exitCode"].int.map { String(localized: "Exit code \($0)") }
                 images = result.images
-                text.replaceOutput(result.text)
+                if output != result.text {
+                    output = result.text
+                    text.replaceOutput(result.text)
+                }
+                copyOutput.isEnabled = raw["outputOmitted"].bool != true
                 if font != outputFont { updateFont() }
             } catch {
                 if !Task.isCancelled { self?.navigationItem.prompt = error.localizedDescription }

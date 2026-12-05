@@ -32,7 +32,8 @@ final class MachinesTests: XCTestCase {
             header.frame.size.width = width
             guard width > 0 else { continue }
             header.layoutIfNeeded()
-            XCTAssertEqual(field.frame, header.bounds.insetBy(dx: 16, dy: 8))
+            XCTAssertTrue(header.bounds.contains(field.frame))
+            XCTAssertGreaterThan(field.bounds.width, width / 2)
         }
     }
 

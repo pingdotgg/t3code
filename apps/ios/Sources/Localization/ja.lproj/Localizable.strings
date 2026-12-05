@@ -26,7 +26,7 @@
 "%lld attempts" = "%lld 回試行";
 "%lld days" = "%lld日";
 "%lld left" = "残り%lld";
-"%lld of %lld" = "%2$lld 枚中 %1$lld 枚目";
+"%lld of %lld" = "%lld/%lld";
 "%lld of %lld passed" = "%2$lld 件中 %1$lld 件成功";
 "%lld of %lld viewed" = "%2$lld 件中 %1$lld 件を確認済み";
 "%lld queued" = "待機中（%lld 件）";
@@ -279,6 +279,7 @@
 "Connecting…" = "接続しています…";
 "Connection" = "接続";
 "Connection closed. Check the repository before trying again." = "接続が切れました。再試行する前にリポジトリを確認してください。";
+"Contains" = "部分一致";
 "Contents" = "内容";
 "Continue" = "続行";
 "Continue cloning on the host." = "ホストでクローンを続行してください。";
@@ -600,6 +601,7 @@
 "Initialize Git repository" = "Git リポジトリを初期化";
 "Initializing…" = "初期化しています…";
 "Input" = "入力";
+"Insert" = "挿入";
 "Insert at cursor" = "カーソル位置に挿入";
 "Insert new line" = "改行を挿入";
 "Installed %@" = "インストール済み %@";
@@ -684,6 +686,7 @@
 "Mark unread" = "未読にする";
 "Marked area from (%lld, %lld) to (%lld, %lld) in a %lld × %lld viewport." = "（%lld, %lld）から（%lld, %lld）までの範囲をマークしました。表示領域は %lld × %lld です。";
 "Marked point (%lld, %lld) in a %lld × %lld viewport." = "点（%lld, %lld）をマークしました。表示領域は %lld × %lld です。";
+"Match Case" = "大文字と小文字を区別";
 "Match value" = "一致する値";
 "Maximize device" = "デバイスを全画面表示";
 "Maximum age" = "最大経過時間";
@@ -757,6 +760,7 @@
 "Next in queue" = "次に実行";
 "Next machine" = "次のマシン";
 "Next message starts a fresh session" = "次のメッセージで新しいセッションが始まります";
+"Next Result" = "次の検索結果";
 "Next run" = "次の実行";
 "Next run %@" = "次の実行 %@";
 "Next stop" = "次の項目へ";
@@ -885,6 +889,7 @@
 "Plan mode" = "プランモード";
 "Post" = "投稿";
 "Preparing triage on %@…" = "%@ で問題の調査を準備中…";
+"Previous Result" = "前の検索結果";
 "Processed tokens" = "処理済みトークン";
 "Product" = "プロダクト";
 "Progress" = "進捗";
@@ -1074,12 +1079,14 @@
 "Same repository path" = "同じリポジトリパス";
 "Save" = "保存";
 "Save Anyway" = "そのまま保存";
-"Save backup to Files" = "バックアップを「ファイル」に保存";
 "Save current view" = "現在のビューを保存";
 "Save current view…" = "現在のビューを保存…";
 "Save damaged file to Files" = "破損したファイルを「ファイル」に保存";
 "Save draft" = "下書きを保存";
 "Save files from %@?" = "%@ からのファイルを保存しますか？";
+"Save first backup to Files" = "最初のバックアップを「ファイル」に保存";
+"Save latest repair backup to Files" = "直近の修復前に作成したバックアップを「ファイル」に保存";
+"Save latest text backup to Files" = "テキストの最新バックアップを「ファイル」に保存";
 "Save not confirmed. Tap Save to check the file and try again." = "保存を確認できませんでした。「保存」をタップすると、ファイルを確認してから再度保存を試みます。";
 "Save on this older server?" = "古いバージョンのサーバーに保存しますか？";
 "Save or share" = "保存または共有";
@@ -1098,6 +1105,7 @@
 "Search issues" = "Issue を検索";
 "Search models and providers" = "モデルとプロバイダーを検索";
 "Search older messages" = "以前のメッセージを検索";
+"Search options" = "検索オプション";
 "Search projects" = "プロジェクトを検索";
 "Search pull requests" = "プルリクエストを検索";
 "Search threads" = "スレッドを検索";
@@ -1220,6 +1228,7 @@
 "Start side chat" = "サイドチャットを開始";
 "Start with ~/ or enter an absolute path." = "~/ で始めるか、絶対パスを入力してください。";
 "Start worktrees from origin" = "origin からワークツリーを作成";
+"Starts With" = "前方一致";
 "Starts with" = "で始まる";
 "State" = "状態";
 "Static" = "静的表示";
@@ -1533,6 +1542,7 @@
 "What should we plan?" = "何を計画しますか？";
 "When on, this thread follows your auto-settle settings." = "オンにすると、このスレッドにも自動で対応済みにする設定が適用されます。";
 "While the agent is running" = "エージェントの実行中";
+"Whole Words" = "単語単位で一致";
 "Why did you choose this answer?" = "この回答を選んだ理由は何ですか？";
 "Withdrawn" = "取り下げ済み";
 "Work log" = "作業ログ";

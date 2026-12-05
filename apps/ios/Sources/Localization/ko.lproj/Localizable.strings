@@ -26,7 +26,7 @@
 "%lld attempts" = "시도 %lld회";
 "%lld days" = "%lld일";
 "%lld left" = "%lld개 남음";
-"%lld of %lld" = "%2$lld장 중 %1$lld번째";
+"%lld of %lld" = "%lld/%lld";
 "%lld of %lld passed" = "%2$lld개 중 %1$lld개 통과";
 "%lld of %lld viewed" = "%2$lld개 중 %1$lld개 확인";
 "%lld queued" = "대기 중 %lld개";
@@ -279,6 +279,7 @@
 "Connecting…" = "연결하는 중…";
 "Connection" = "연결";
 "Connection closed. Check the repository before trying again." = "연결이 종료되었습니다. 다시 시도하기 전에 저장소를 확인하세요.";
+"Contains" = "포함";
 "Contents" = "내용";
 "Continue" = "계속";
 "Continue cloning on the host." = "호스트에서 복제를 계속하세요.";
@@ -600,6 +601,7 @@
 "Initialize Git repository" = "Git 저장소 초기화";
 "Initializing…" = "초기화하는 중…";
 "Input" = "입력";
+"Insert" = "삽입";
 "Insert at cursor" = "커서 위치에 삽입";
 "Insert new line" = "줄바꿈 삽입";
 "Installed %@" = "설치된 버전 %@";
@@ -684,6 +686,7 @@
 "Mark unread" = "읽지 않음으로 표시";
 "Marked area from (%lld, %lld) to (%lld, %lld) in a %lld × %lld viewport." = "(%lld, %lld)부터 (%lld, %lld)까지 표시했습니다. 화면 영역은 %lld × %lld입니다.";
 "Marked point (%lld, %lld) in a %lld × %lld viewport." = "표시한 지점은 (%lld, %lld)이며 화면 영역은 %lld × %lld입니다.";
+"Match Case" = "대소문자 구분";
 "Match value" = "일치할 값";
 "Maximize device" = "기기 화면 확대";
 "Maximum age" = "최대 경과 시간";
@@ -757,6 +760,7 @@
 "Next in queue" = "다음 실행 순서";
 "Next machine" = "다음 컴퓨터";
 "Next message starts a fresh session" = "다음 메시지부터 새 세션이 시작됩니다";
+"Next Result" = "다음 검색 결과";
 "Next run" = "다음 실행";
 "Next run %@" = "다음 실행 %@";
 "Next stop" = "다음 단계";
@@ -885,6 +889,7 @@
 "Plan mode" = "계획 모드";
 "Post" = "게시";
 "Preparing triage on %@…" = "%@에서 문제 진단 준비 중…";
+"Previous Result" = "이전 검색 결과";
 "Processed tokens" = "처리된 토큰";
 "Product" = "제품";
 "Progress" = "진행 상황";
@@ -1074,12 +1079,14 @@
 "Same repository path" = "저장소 경로가 같은 프로젝트";
 "Save" = "저장";
 "Save Anyway" = "그래도 저장";
-"Save backup to Files" = "백업을 파일 앱에 저장";
 "Save current view" = "현재 보기 저장";
 "Save current view…" = "현재 보기 저장…";
 "Save damaged file to Files" = "손상된 파일을 파일 앱에 저장";
 "Save draft" = "초안 저장";
 "Save files from %@?" = "%@에서 받은 파일을 저장할까요?";
+"Save first backup to Files" = "첫 백업을 파일 앱에 저장";
+"Save latest repair backup to Files" = "복구 전 최신 백업을 파일 앱에 저장";
+"Save latest text backup to Files" = "최신 텍스트 백업을 파일 앱에 저장";
 "Save not confirmed. Tap Save to check the file and try again." = "저장 여부를 확인하지 못했습니다. ‘저장’을 탭해 파일을 확인하고 다시 시도하세요.";
 "Save on this older server?" = "이전 버전의 서버에 저장할까요?";
 "Save or share" = "저장 또는 공유";
@@ -1098,6 +1105,7 @@
 "Search issues" = "이슈 검색";
 "Search models and providers" = "모델 및 공급자 검색";
 "Search older messages" = "이전 메시지 검색";
+"Search options" = "검색 옵션";
 "Search projects" = "프로젝트 검색";
 "Search pull requests" = "풀 리퀘스트 검색";
 "Search threads" = "스레드 검색";
@@ -1220,6 +1228,7 @@
 "Start side chat" = "사이드 채팅 시작";
 "Start with ~/ or enter an absolute path." = "~/로 시작하거나 절대 경로를 입력하세요.";
 "Start worktrees from origin" = "origin에서 작업 트리 시작";
+"Starts With" = "시작 부분 일치";
 "Starts with" = "다음으로 시작";
 "State" = "상태";
 "Static" = "정적";
@@ -1533,6 +1542,7 @@
 "What should we plan?" = "무엇을 계획할까요?";
 "When on, this thread follows your auto-settle settings." = "켜면 이 스레드에 자동 정리 설정이 적용됩니다.";
 "While the agent is running" = "에이전트 실행 중";
+"Whole Words" = "단어 단위로 일치";
 "Why did you choose this answer?" = "이 답변을 선택한 이유는 무엇인가요?";
 "Withdrawn" = "철회됨";
 "Work log" = "작업 로그";
