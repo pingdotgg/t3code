@@ -32,16 +32,17 @@ type ConnectionLayerSource =
   | typeof BackgroundActivityReporter.layerObserver
   | typeof BackgroundActivityReporter.layer;
 
+export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
+  environmentThemes: true,
+  usageLimitSources: true,
+  hostPressure: true,
+  usageLimitsCommand: true,
+  providerStatusDeltasWithCheckTimes: true,
+  modelCapabilityProfiles: true,
+} as const;
+
 const layerProvidedClientConnection = layerSnapshotLoader.pipe(
-  Layer.provideMerge(
-    Connection.layerWithOptions({
-      environmentThemes: true,
-      usageLimitSources: true,
-      hostPressure: true,
-      usageLimitsCommand: true,
-      modelCapabilityProfiles: true,
-    }),
-  ),
+  Layer.provideMerge(Connection.layerWithOptions(WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS)),
   Layer.provideMerge(
     Layer.mergeAll(
       Runtime.layer,

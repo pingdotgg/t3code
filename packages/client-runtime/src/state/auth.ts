@@ -88,6 +88,10 @@ function projectAuthAccessSnapshot(
 /** Access management runs on the chosen environment with this client's own session there. */
 export function createAuthEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
+  options?: {
+    /** Skip login-session change streams and snapshots on clients that only consume approval notices. */
+    readonly omitSessions?: boolean;
+  },
 ) {
   return {
     createPairingCredential: createEnvironmentCommand(runtime, {
@@ -160,9 +164,10 @@ export function createAuthEnvironmentAtoms<R, E>(
     accessChanges: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:auth-access-changes",
       subscribe: (_input: null) =>
-        subscribe(WS_METHODS.subscribeAuthAccess, {}).pipe(
-          Stream.mapAccum(() => EMPTY_AUTH_ACCESS_SNAPSHOT, projectAuthAccessSnapshot),
-        ),
+        subscribe(
+          WS_METHODS.subscribeAuthAccess,
+          options?.omitSessions === true ? { omitSessions: true } : {},
+        ).pipe(Stream.mapAccum(() => EMPTY_AUTH_ACCESS_SNAPSHOT, projectAuthAccessSnapshot)),
     }),
   };
 }

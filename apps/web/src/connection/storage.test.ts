@@ -2,11 +2,21 @@ import {
   ConnectionTransientError,
   PrimaryConnectionTarget,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ThreadDetailSnapshot,
+} from "@t3tools/contracts";
 import { ConnectionCatalogDocument, Persistence } from "@t3tools/client-runtime/platform";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -117,6 +127,161 @@ describe("IndexedDB connection recovery", () => {
       expect(first.close).not.toHaveBeenCalled();
       expect(second.close).toHaveBeenCalledOnce();
     }),
+  );
+
+  it.effect(
+    "rechecks thread write tickets when an IndexedDB write or oversized removal retries",
+    () =>
+      Effect.gen(function* () {
+        vi.stubGlobal("window", {});
+        const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+        const environmentId = EnvironmentId.make("env");
+        const threadId = ThreadId.make("thread-retry");
+        const projectId = ProjectId.make("project-1");
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const makeSnapshot = (messageText?: string): OrchestrationV2ThreadDetailSnapshot => ({
+          snapshotSequence: 1,
+          projection: {
+            thread: {
+              id: threadId,
+              projectId,
+              title: "Retry thread",
+              providerInstanceId,
+              modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+              forkedFrom: null,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+            runs: [],
+            attempts: [],
+            nodes: [],
+            subagents: [],
+            providerSessions: [],
+            providerThreads: [],
+            providerTurns: [],
+            runtimeRequests: [],
+            messages:
+              messageText === undefined
+                ? []
+                : [
+                    {
+                      id: MessageId.make("msg-large"),
+                      threadId,
+                      runId: null,
+                      nodeId: null,
+                      role: "user",
+                      createdBy: "user",
+                      creationSource: "web",
+                      streaming: false,
+                      text: messageText,
+                      attachments: [],
+                      createdAt: now,
+                      updatedAt: now,
+                    },
+                  ],
+            plans: [],
+            turnItems: [],
+            checkpointScopes: [],
+            checkpoints: [],
+            contextHandoffs: [],
+            contextTransfers: [],
+            visibleTurnItems: [],
+            updatedAt: now,
+          },
+        });
+
+        const secondPut = vi.fn();
+        const secondDelete = vi.fn();
+        let releaseSecondOpen: (() => void) | undefined;
+        let secondOpenStarted: (() => void) | undefined;
+        const firstDb = Object.assign(new EventTarget(), {
+          close: vi.fn(),
+          transaction: () => {
+            throw new DOMException("Connection closing", "InvalidStateError");
+          },
+        }) as unknown as IDBDatabase;
+        const secondDb = Object.assign(new EventTarget(), {
+          close: vi.fn(),
+          transaction: () => {
+            const tx = Object.assign(new EventTarget(), { error: null });
+            queueMicrotask(() => tx.dispatchEvent(new Event("complete")));
+            return Object.assign(tx, {
+              objectStore: () => ({
+                put: secondPut,
+                delete: secondDelete,
+              }),
+            });
+          },
+        }) as unknown as IDBDatabase;
+        let opens = 0;
+        const open = vi.fn(() => {
+          opens += 1;
+          const request = Object.assign(new EventTarget(), {
+            result: opens === 1 ? firstDb : secondDb,
+            error: null,
+          });
+          if (opens === 1) {
+            queueMicrotask(() => request.dispatchEvent(new Event("success")));
+          } else {
+            releaseSecondOpen = () => request.dispatchEvent(new Event("success"));
+            queueMicrotask(() => secondOpenStarted?.());
+          }
+          return request;
+        });
+        vi.stubGlobal("indexedDB", { open });
+
+        yield* Effect.gen(function* () {
+          const cache = yield* Persistence.EnvironmentCacheStore;
+          const openedSecond = yield* Deferred.make<void, Persistence.ConnectionPersistenceError>();
+          secondOpenStarted = () => {
+            Deferred.doneUnsafe(openedSecond, Exit.void);
+          };
+          const saveFiber = yield* cache.saveThread(environmentId, makeSnapshot()).pipe(
+            Effect.onError((cause) => Deferred.failCause(openedSecond, cause)),
+            Effect.forkChild,
+          );
+          yield* Deferred.await(openedSecond);
+          yield* cache.invalidateThreadWrites?.(environmentId, threadId) ?? Effect.void;
+          releaseSecondOpen?.();
+          yield* Fiber.join(saveFiber);
+          expect(secondPut).not.toHaveBeenCalled();
+
+          // Oversized removal also rechecks its ticket before opening the transaction.
+          opens = 0;
+          secondDb.dispatchEvent(new Event("close"));
+          const openedForDelete = yield* Deferred.make<
+            void,
+            Persistence.ConnectionPersistenceError
+          >();
+          secondOpenStarted = () => {
+            Deferred.doneUnsafe(openedForDelete, Exit.void);
+          };
+          const oversizedFiber = yield* cache
+            .saveThread(environmentId, makeSnapshot("x".repeat(4_250_000)))
+            .pipe(
+              Effect.onError((cause) => Deferred.failCause(openedForDelete, cause)),
+              Effect.forkChild,
+            );
+          yield* Deferred.await(openedForDelete);
+          yield* cache.invalidateThreadWrites?.(environmentId, threadId) ?? Effect.void;
+          releaseSecondOpen?.();
+          yield* Fiber.join(oversizedFiber);
+          expect(secondDelete).not.toHaveBeenCalled();
+        }).pipe(Effect.provide(ConnectionStorage.layer));
+      }),
   );
 });
 
