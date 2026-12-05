@@ -39,6 +39,162 @@ test("npm publishing is bound to the environment that admits only main and v* ta
   assert.match(publish, /^ {4}environment: production$/m);
 });
 
+test("release attestation runs on GitHub-hosted production without project code, and release holds no signing credentials", () => {
+  const { attest_release, release } = jobs("workflows/release.yml");
+  assert.match(attest_release, /^ {4}runs-on: ubuntu-24\.04$/m);
+  assert.match(attest_release, /^ {4}environment: production$/m);
+  assert.match(attest_release, /^ {6}contents: read$/m);
+  assert.match(attest_release, /^ {6}id-token: write$/m);
+  assert.match(attest_release, /^ {6}attestations: write$/m);
+  assert.doesNotMatch(attest_release, /actions\/checkout|secrets\.|merge-multiple: true/);
+  assert.ok(!runsProjectCode(attest_release), "attest_release runs project code");
+  assert.doesNotMatch(release, /id-token: write|attestations: write/);
+});
+
+test("release attestation enforces complete per-platform inventory and promoted-stable provenance", () => {
+  const { attest_release } = jobs("workflows/release.yml");
+  const runBlock = (id) =>
+    steps(attest_release)
+      .find((step) => step.startsWith(`id: ${id}\n`))
+      .split(/^ {8}run: \|\n/m)[1]
+      .replace(/^ {10}/gm, "");
+  const idsScript = runBlock("artifact_ids");
+  const inventoryScript = runBlock("inventory");
+  const predicateScript = runBlock("provenance_predicate");
+
+  const artifacts = {
+    "desktop-mac-arm64": ["T3-Code-arm64.dmg", "T3-Code-arm64-mac.zip"],
+    "desktop-mac-x64": ["T3-Code-x64.dmg", "T3-Code-x64-mac.zip"],
+    "desktop-linux-x64": ["T3-Code-x86_64.AppImage", "T3-Code-amd64.deb"],
+    "desktop-linux-arm64": ["T3-Code-arm64.AppImage", "T3-Code-arm64.deb"],
+    "desktop-win-x64": ["T3-Code-x64-setup.exe"],
+    "desktop-win-arm64": ["T3-Code-arm64-setup.exe"],
+    "cli-mac-arm64": ["t3-1.0.0-darwin-arm64.tar.gz"],
+    "cli-linux-x64": ["t3-1.0.0-linux-x64.tar.gz"],
+    "cli-linux-arm64": ["t3-1.0.0-linux-arm64.tar.gz"],
+    "cli-win-x64": ["t3-1.0.0-win-x64.zip"],
+    "cli-win-arm64": ["t3-1.0.0-win-arm64.zip"],
+  };
+
+  function runInventory({ omitArtifact = null, omitFile = null, extraArtifactFile = null } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "t3-attest-inventory-"));
+    try {
+      const githubOutput = join(dir, "github-output");
+      const runnerTemp = join(dir, "temp");
+      mkdirSync(runnerTemp);
+      writeFileSync(githubOutput, "");
+
+      const idsResult = spawnSync("bash", ["-c", idsScript], {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          GITHUB_OUTPUT: githubOutput,
+          IDS: "101 102 103 104 105 106 201 202 203 204 205",
+        },
+      });
+      assert.equal(idsResult.status, 0, idsResult.stderr);
+      assert.equal(
+        readFileSync(githubOutput, "utf8").trim(),
+        "ids=101,102,103,104,105,106,201,202,203,204,205",
+      );
+
+      for (const [name, files] of Object.entries(artifacts)) {
+        if (name === omitArtifact) continue;
+        const artifactDir = join(dir, "release-artifacts", name);
+        mkdirSync(artifactDir, { recursive: true });
+        for (const file of files) {
+          if (file === omitFile) continue;
+          writeFileSync(join(artifactDir, file), `${name}:${file}\n`);
+        }
+        if (extraArtifactFile?.artifact === name) {
+          writeFileSync(join(artifactDir, extraArtifactFile.file), "extra\n");
+        }
+      }
+
+      const result = spawnSync("bash", ["-c", inventoryScript], {
+        cwd: dir,
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, RUNNER_TEMP: runnerTemp },
+      });
+      const checksums =
+        result.status === 0
+          ? readFileSync(join(runnerTemp, "release-attestation", "checksums.txt"), "utf8")
+              .trim()
+              .split("\n")
+          : [];
+      return { status: result.status, stderr: result.stderr, checksums };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  const complete = runInventory();
+  assert.equal(complete.status, 0, complete.stderr);
+  assert.equal(complete.checksums.length, Object.values(artifacts).flat().length);
+
+  const missingWinArmCli = runInventory({ omitArtifact: "cli-win-arm64" });
+  assert.equal(missingWinArmCli.status, 1);
+  assert.match(
+    missingWinArmCli.stderr,
+    /Expected 11 downloaded release artifact directories, found 10/,
+  );
+
+  const missingLinuxArmDeb = runInventory({ omitFile: "T3-Code-arm64.deb" });
+  assert.equal(missingLinuxArmDeb.status, 1);
+  assert.match(missingLinuxArmDeb.stderr, /Missing \*\.deb in artifact: desktop-linux-arm64/);
+
+  const hiddenSignerBinary = runInventory({
+    extraArtifactFile: { artifact: "desktop-win-x64", file: ".fixture.exe" },
+  });
+  assert.equal(hiddenSignerBinary.status, 1);
+  assert.match(hiddenSignerBinary.stderr, /Unexpected hidden release asset: \.fixture\.exe/);
+
+  const dir = mkdtempSync(join(tmpdir(), "t3-attest-predicate-"));
+  try {
+    const githubOutput = join(dir, "github-output");
+    writeFileSync(githubOutput, "");
+    const predResult = spawnSync("bash", ["-c", predicateScript], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_OUTPUT: githubOutput,
+        RUNNER_TEMP: dir,
+        GITHUB_SERVER_URL: "https://github.com",
+        GITHUB_REPOSITORY: "pingdotgg/t3code",
+        GITHUB_REF: "refs/heads/main",
+        GITHUB_SHA: "b".repeat(40),
+        GITHUB_WORKFLOW_REF: "pingdotgg/t3code/.github/workflows/release.yml@refs/heads/main",
+        GITHUB_EVENT_NAME: "workflow_dispatch",
+        GITHUB_RUN_ID: "123",
+        GITHUB_RUN_ATTEMPT: "1",
+        REPOSITORY_ID: "1",
+        REPOSITORY_OWNER_ID: "2",
+        RUNNER_ENVIRONMENT: "github-hosted",
+        RELEASE_REF: "a".repeat(40),
+        NIGHTLY_TAG: "v0.1.0-nightly.20261129.1",
+      },
+    });
+    assert.equal(predResult.status, 0, predResult.stderr);
+    const predicate = JSON.parse(readFileSync(join(dir, "slsa-provenance.json"), "utf8"));
+    assert.deepEqual(predicate.buildDefinition.resolvedDependencies, [
+      {
+        name: "source",
+        uri: "git+https://github.com/pingdotgg/t3code@refs/tags/v0.1.0-nightly.20261129.1",
+        digest: { gitCommit: "a".repeat(40) },
+      },
+      {
+        name: "workflow",
+        uri: "git+https://github.com/pingdotgg/t3code@refs/heads/main",
+        digest: { gitCommit: "b".repeat(40) },
+      },
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the web preview gives the Vercel token to the deploy step only, after an install without lifecycle scripts", () => {
   const deploy = jobs("workflows/web-preview.yml").deploy;
   assert.doesNotMatch(deploy.split(/^ {4}steps:\n/m)[0], /secrets\./);

@@ -59,6 +59,17 @@ Configure `t3` on npm with GitHub Actions Trusted Publishing for `.github/workfl
 
 Set secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`, `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`, and `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME` with an Entra service principal granted Trusted Signing permissions.
 
+## Release attestations
+
+Public `stable` and `nightly` releases attach `release.sigstore.json` (covering desktop installers/packages and CLI archives; updater metadata, Play APKs, and `preview` drafts are excluded). Verify any asset with `gh`:
+
+```sh
+gh attestation verify "$asset" --repo pingdotgg/t3code --deny-self-hosted-runners \
+  --cert-identity "https://github.com/pingdotgg/t3code/.github/workflows/release.yml@refs/heads/main"
+```
+
+Add `--bundle release.sigstore.json --custom-trusted-root trusted_root.jsonl` (from `gh attestation trusted-root`) for offline verification. For `v*` tag pushes, replace `@refs/heads/main` with `@refs/tags/v<version>`. Promoted stable releases record the built nightly commit in `buildDefinition.resolvedDependencies` (`name: "source"`) when the nightly commit differs from the workflow commit.
+
 ## Ongoing stable release checklist
 
 1. Verify the latest nightly (desktop launch, `npm view t3@<version> version`, remote server update + DB migration smoke test).
