@@ -933,7 +933,8 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
       : Effect.fail(AcpError.AcpRequestError.methodNotFound(method));
   };
 
-  // Use the existing command update path for both setup replies and later notifications.
+  // An omitted list stays a no-op: agents may announce commands by notification around the reply,
+  // and clearing on omission would drop those.
   const publishSetupCommands = (
     sessionId: string,
     availableCommands: ReadonlyArray<AcpSchema.AvailableCommand> | undefined,
