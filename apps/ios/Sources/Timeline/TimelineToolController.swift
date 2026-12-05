@@ -1,5 +1,20 @@
 import UIKit
 
+private final class ToolOutputTextView: AccessibleTextView {
+    // The other pane can have focus when this view leaves the window. Anchor
+    // the visible text before UIKit gives the returning view its new width.
+    override var frame: CGRect {
+        get { super.frame }
+        set {
+            guard newValue.width != bounds.width, bounds.width > 0, newValue.width > 0 else {
+                super.frame = newValue
+                return
+            }
+            preservingReadingPosition { super.frame = newValue }
+        }
+    }
+}
+
 // Keep potentially large logs out of the scrolling conversation. The server
 // strips command output from snapshots, so request it only when opened.
 final class TimelineToolController: UIViewController, UITextViewDelegate {
@@ -7,7 +22,7 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
     var onRead: (() -> Void)?
     private let item: TimelineItem
     private let load: ((String) async throws -> JSON)?
-    private let text = AccessibleTextView(frame: .zero, textContainer: nil)
+    private let text = ToolOutputTextView(frame: .zero, textContainer: nil)
     private var task: Task<Void, Never>?
     private var images: [JSON] = []
 
