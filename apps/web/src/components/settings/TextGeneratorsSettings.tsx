@@ -12,7 +12,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { CheckIcon, MoreVertical, PlusIcon, ServerIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
@@ -319,6 +319,15 @@ function TextGeneratorWizard({
     ? textGeneratorDisplayName(config.value, messages)
     : messages(preset.label);
 
+  const closed = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pending connection check must not save after the wizard unmounts (Cancel, navigation)
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
+
   const connect = async () => {
     if (!canConnect || checking) return;
     const id = savedId ?? newId(preset);
@@ -326,6 +335,7 @@ function TextGeneratorWizard({
     setCheckError(null);
     // The form is disabled while this runs, so the checked config is the one saved below.
     const result = await checkTextGeneratorConfig(environmentId, id, config.value);
+    if (closed.current) return;
     setChecking(false);
     if ("error" in result) {
       setCheckError(result.error);
