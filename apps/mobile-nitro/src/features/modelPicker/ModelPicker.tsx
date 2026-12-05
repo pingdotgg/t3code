@@ -55,6 +55,7 @@ import {
   selectThreadModel,
   setComposerRuntimeMode,
 } from "../../state/threads.ts";
+import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -225,6 +226,8 @@ const ActionsContext = createContext<React.RefObject<PickerActions> | null>(null
 const OptionsContext = createContext<OptionsState | null>(null);
 /** How far the model list fades out above the pinned options. */
 const OPTIONS_FADE = 20;
+/** How far the lists fade out under a search field in the bar. */
+const SEARCH_FADE = 12;
 /** Below this much room (a phone in landscape) the options scroll at the end of the models. */
 const PINNED_OPTIONS_MIN_HEIGHT = 400;
 
@@ -604,6 +607,8 @@ function ModelPickerContent() {
   const m = useMessages();
   const insets = useSafeArea("top", "bottom", "left", "right");
   const sheetSize = useViewControllerSize(useRootContext());
+  // The folded iPhone Duo's sheet has its search field in the bar, under the title.
+  const searchInBar = useIOSChromePosture() === "duo-folded";
   const target = useAtomValue(targetAtom);
   const query = useAtomValue(queryAtom);
   const expandedLegacy = useAtomValue(expandedLegacyAtom);
@@ -996,7 +1001,8 @@ function ModelPickerContent() {
                 background: {
                   type: "linear-gradient",
                   colors: [theme.screen, theme.screenClear],
-                  locations: [0.4, 1],
+                  // Rows fade out behind a title, but would show through a search field.
+                  locations: [searchInBar ? 1 - SEARCH_FADE / insets.top : 0.4, 1],
                   ...fadeIn,
                 },
               }}
