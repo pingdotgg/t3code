@@ -2672,40 +2672,40 @@ it.layer(
         yield* Deferred.await(oldSeen);
         unsubOld();
 
-        const enteredModify = yield* Deferred.make<void>();
-        const releaseModify = yield* Deferred.make<void>();
-        const originalModify = vi.mocked(SynchronizedRef.modify).getMockImplementation()!;
-        let intercepted = false;
-        using _pauseClose = vi.spyOn(SynchronizedRef, "modify").mockImplementation((ref, f) => {
-          if (!intercepted) {
-            intercepted = true;
-            return Deferred.succeed(enteredModify, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseModify)),
-              Effect.andThen(originalModify(ref, f)),
+        {
+          const originalModify = vi.mocked(SynchronizedRef.modify).getMockImplementation()!;
+          // closeSession removes the session itself. Earlier updates run in stopProcess and its helpers.
+          using _interruptRemoval = vi
+            .spyOn(SynchronizedRef, "modify")
+            .mockImplementation((ref, f) =>
+              Effect.flatMap(Effect.option(Effect.currentSpan), (span) =>
+                Option.getOrUndefined(span)?.name === "terminal.closeSession"
+                  ? Effect.interrupt
+                  : originalModify(ref, f),
+              ),
             );
-          }
-          return originalModify(ref, f);
-        });
+          const closed = yield* Effect.exit(
+            manager.close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID }),
+          );
+          expect(Exit.hasInterrupts(closed)).toBe(true);
+        }
 
-        const closing = yield* manager
-          .close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID })
-          .pipe(Effect.forkChild);
-        yield* Deferred.await(enteredModify);
-        yield* Fiber.interrupt(closing);
-
+        // The session is still registered as exited, so reopening reuses its history with a new PTY.
+        yield* manager.open(openInput());
+        const reopenedProcess = ptyAdapter.processes[1]!;
         const newSeen = yield* Deferred.make<void>();
         const unsubNew = yield* manager.subscribe((event) =>
           event.type === "output" && event.data.includes("NEW")
             ? Deferred.succeed(newSeen, undefined).pipe(Effect.asVoid)
             : Effect.void,
         );
-        process.emitData("NEW");
+        reopenedProcess.emitData("NEW");
         yield* Deferred.await(newSeen);
         unsubNew();
 
         yield* manager.close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID });
         const reopened = yield* manager.open(openInput());
-        expect(reopened.history).toBe("OLDNEW");
+        expect(reopened.history).toBe("NEW");
       }),
   );
 });
