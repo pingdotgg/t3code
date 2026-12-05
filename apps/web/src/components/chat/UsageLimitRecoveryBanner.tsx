@@ -193,7 +193,7 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
   }
   // Inline errors would widen the actions column and crush the title.
   return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
+    <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1 px-1 [--inline-button-text-align:start] [--inline-button-white-space:normal] *:data-[slot=inline-button]:min-w-0 *:data-[slot=inline-button]:shrink">
       <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
         {pending
           ? gt`Saving...`
