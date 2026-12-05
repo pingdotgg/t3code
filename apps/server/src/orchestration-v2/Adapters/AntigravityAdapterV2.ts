@@ -165,12 +165,12 @@ export function makeAntigravityAcpAdapterFlavor(
             ...input,
             clientFileReads: true,
             // BEGIN LILBOT-HOOK: antigravity-session-isolation
-            sessionSystemPromptAppend: [
-              PULL_REQUEST_LINKING_INSTRUCTIONS,
-              input.processEnvironment?.T3_BOT_SYSTEM_PROMPT_APPEND,
-            ]
-              .filter((part): part is string => typeof part === "string" && part.length > 0)
-              .join("\n\n"),
+            sessionSystemPromptAppend: (() => {
+              const botAppend = input.processEnvironment?.T3_BOT_SYSTEM_PROMPT_APPEND;
+              return typeof botAppend === "string" && botAppend.length > 0
+                ? botAppend
+                : PULL_REQUEST_LINKING_INSTRUCTIONS;
+            })(),
             // END LILBOT-HOOK
           }),
         )

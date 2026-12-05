@@ -148,7 +148,8 @@ export const buildBotSessionIsolationConfig = (input: {
             CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
           }
         : {},
-    strictMcpConfig: input.engine === "claude",
+    // /bot/mcp is the only allowed MCP server for both engines, so strict config always applies.
+    strictMcpConfig: true,
     settingSources: [],
     systemPromptAppend,
     mcpServer: {

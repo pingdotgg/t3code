@@ -438,7 +438,50 @@ const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 const isoAtMs = (epochMilliseconds: number) =>
   DateTime.formatIso(DateTime.makeUnsafe(epochMilliseconds));
 
-export const layer = (input: { readonly redirectUri: string }) =>
+const loopbackHostnames = new Set(["localhost", "127.0.0.1", "::1"]);
+
+const isLoopbackHostname = (hostname: string): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  const bare =
+    normalized.startsWith("[") && normalized.endsWith("]") ? normalized.slice(1, -1) : normalized;
+  return loopbackHostnames.has(bare);
+};
+
+/**
+ * Normalizes an operator-supplied OAuth redirect URI: an HTTPS origin, or plain HTTP on loopback.
+ * Returns null for credentials, a query, a hash, a missing host, or non-loopback plain HTTP, so a
+ * misconfigured public origin can never widen where authorization codes are delivered.
+ */
+export const normalizeBotOAuthRedirectUri = (value: string): string | null => {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (url.username.length > 0 || url.password.length > 0) return null;
+  if (url.search.length > 0 || url.hash.length > 0) return null;
+  if (url.hostname.length === 0) return null;
+  if (url.protocol === "http:" && !isLoopbackHostname(url.hostname)) return null;
+  return `${url.origin}${url.pathname}`;
+};
+
+/** Accepts only a bare public origin (no path beyond `/`) that {@link normalizeBotOAuthRedirectUri} allows. */
+export const normalizeBotOAuthPublicOrigin = (value: string): string | null => {
+  const normalized = normalizeBotOAuthRedirectUri(value);
+  if (normalized === null) return null;
+  const url = new URL(normalized);
+  return url.pathname === "/" ? url.origin : null;
+};
+
+export const layer = (input: {
+  readonly redirectUri: string;
+  /** Extra callbacks (for example the loopback listener beside a public origin) to register too. */
+  readonly additionalRedirectUris?: ReadonlyArray<string> | undefined;
+}) =>
   Layer.effect(
     BotMcpConnectionsService,
     Effect.gen(function* () {
@@ -450,6 +493,15 @@ export const layer = (input: { readonly redirectUri: string }) =>
       const credentials = yield* BotMcpCredentialStore.BotMcpCredentialStore;
       const pendingFlows = new Map<string, PendingSignInFlow>();
       const registrationSecrets = new Map<string, string>();
+      // Dynamic registration must advertise every callback the app can serve, or the provider
+      // rejects a remote (Tailscale) callback as an unregistered redirect URI.
+      const registeredRedirectUris = [
+        input.redirectUri,
+        ...(input.additionalRedirectUris ?? []).flatMap((candidate) => {
+          const normalized = normalizeBotOAuthRedirectUri(candidate);
+          return normalized === null ? [] : [normalized];
+        }),
+      ].filter((uri, index, all) => all.indexOf(uri) === index);
 
       const validateRemoteUrl = Effect.fn("BotMcpConnections.validateRemoteUrl")(function* (
         value: string,
@@ -680,7 +732,6 @@ export const layer = (input: { readonly redirectUri: string }) =>
       const discoverOAuth = Effect.fn("BotMcpConnections.discoverOAuth")(function* (input: {
         readonly serverUrl: string;
         readonly authenticateHeader: string | undefined;
-        readonly redirectUri: string;
       }) {
         const resourceMetadataUrl =
           parseResourceMetadataChallenge(input.authenticateHeader) ??
@@ -734,7 +785,7 @@ export const layer = (input: { readonly redirectUri: string }) =>
           headers: { accept: "application/json", "content-type": "application/json" },
           body: JSON.stringify({
             client_name: "T3 Code Bot Platform",
-            redirect_uris: [input.redirectUri],
+            redirect_uris: registeredRedirectUris,
             grant_types: ["authorization_code", "refresh_token"],
             response_types: ["code"],
             token_endpoint_auth_method: "none",
@@ -773,7 +824,6 @@ export const layer = (input: { readonly redirectUri: string }) =>
             discoverOAuth({
               serverUrl: validated.normalized,
               authenticateHeader: initialize.success.headers["www-authenticate"],
-              redirectUri: input.redirectUri,
             }),
           );
           if (Result.isFailure(discovery)) {

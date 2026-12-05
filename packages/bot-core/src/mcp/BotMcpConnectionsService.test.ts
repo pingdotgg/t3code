@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- tests create isolated temporary state directories with deterministic filesystem fixtures.
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import type { BotId, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -14,7 +14,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { BotMcpCredentialStore, layer as credentialStoreLayer } from "./BotMcpCredentialStore.ts";
-import { BotMcpConnectionsService, layer as connectionsLayer } from "./BotMcpConnectionsService.ts";
+import {
+  BotMcpConnectionsService,
+  layer as connectionsLayer,
+  normalizeBotOAuthPublicOrigin,
+  normalizeBotOAuthRedirectUri,
+} from "./BotMcpConnectionsService.ts";
 import {
   BotMcpDnsResolver,
   BotMcpHttpTransport,
@@ -138,17 +143,18 @@ const transportLayer = Layer.succeed(BotMcpHttpTransport, {
 const dnsLayer = Layer.succeed(BotMcpDnsResolver, {
   lookup: () => Effect.succeed(["93.184.216.34"]),
 });
-const dependencies = Layer.mergeAll(
-  NodeServices.layer,
-  NodeSqliteClient.layer({ filename: ":memory:" }),
-  SecureRandom.layerWebCrypto,
-  transportLayer,
-  dnsLayer,
-  credentialStoreLayer({
-    stateDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-bot-mcp-oauth-")),
-  }).pipe(Layer.provide(NodeServices.layer)),
-);
-const testLayer = connectionsLayer({ redirectUri }).pipe(Layer.provideMerge(dependencies));
+const makeDependencies = () =>
+  Layer.mergeAll(
+    NodeServices.layer,
+    NodeSqliteClient.layer({ filename: ":memory:" }),
+    SecureRandom.layerWebCrypto,
+    transportLayer,
+    dnsLayer,
+    credentialStoreLayer({
+      stateDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-bot-mcp-oauth-")),
+    }).pipe(Layer.provide(NodeServices.layer)),
+  );
+const testLayer = connectionsLayer({ redirectUri }).pipe(Layer.provideMerge(makeDependencies()));
 
 it.layer(testLayer)("BotMcpConnectionsService", (it) => {
   it.effect("names the rejected input in the add error message", () =>
@@ -442,5 +448,117 @@ it.layer(testLayer)("BotMcpConnectionsService", (it) => {
         "sign_in_expired",
       );
     }),
+  );
+});
+
+describe("OAuth redirect URI normalization", () => {
+  it("accepts HTTPS origins and loopback HTTP, and rejects anything else", () => {
+    assert.strictEqual(
+      normalizeBotOAuthRedirectUri("https://box.tail123.ts.net/bot/mcp/oauth/callback"),
+      "https://box.tail123.ts.net/bot/mcp/oauth/callback",
+    );
+    assert.strictEqual(
+      normalizeBotOAuthRedirectUri("  HTTPS://Bot.Example.com:8443/callback  "),
+      "https://bot.example.com:8443/callback",
+    );
+    assert.strictEqual(
+      normalizeBotOAuthRedirectUri("http://127.0.0.1:3773/bot/mcp/oauth/callback"),
+      "http://127.0.0.1:3773/bot/mcp/oauth/callback",
+    );
+    assert.strictEqual(
+      normalizeBotOAuthRedirectUri("http://localhost:3773/bot/mcp/oauth/callback"),
+      "http://localhost:3773/bot/mcp/oauth/callback",
+    );
+    assert.strictEqual(
+      normalizeBotOAuthRedirectUri("http://[::1]:3773/bot/mcp/oauth/callback"),
+      "http://[::1]:3773/bot/mcp/oauth/callback",
+    );
+    for (const rejected of [
+      "http://bot.example.com/bot/mcp/oauth/callback",
+      "https://user:secret@bot.example.com/callback",
+      "https://bot.example.com/callback?tenant=1",
+      "https://bot.example.com/callback#fragment",
+      "ftp://bot.example.com/callback",
+      "not a url",
+      "",
+    ]) {
+      assert.isNull(normalizeBotOAuthRedirectUri(rejected), rejected);
+    }
+  });
+
+  it("only treats a bare origin as a public origin", () => {
+    assert.strictEqual(
+      normalizeBotOAuthPublicOrigin("https://box.tail123.ts.net"),
+      "https://box.tail123.ts.net",
+    );
+    assert.strictEqual(
+      normalizeBotOAuthPublicOrigin("https://box.tail123.ts.net/"),
+      "https://box.tail123.ts.net",
+    );
+    assert.strictEqual(
+      normalizeBotOAuthPublicOrigin("http://127.0.0.1:3773"),
+      "http://127.0.0.1:3773",
+    );
+    assert.isNull(
+      normalizeBotOAuthPublicOrigin("https://box.tail123.ts.net/bot/mcp/oauth/callback"),
+    );
+    assert.isNull(normalizeBotOAuthPublicOrigin("http://box.tail123.ts.net"));
+  });
+});
+
+const additionalRedirectUris = [
+  "http://127.0.0.1:3773/bot/mcp/oauth/callback",
+  "https://box.tail123.ts.net/bot/mcp/oauth/callback",
+  "http://127.0.0.1:3773/bot/mcp/oauth/callback",
+  "http://evil.example.com/bot/mcp/oauth/callback",
+  "https://box.tail123.ts.net/other/callback?tenant=1",
+];
+const multiRedirectLayer = connectionsLayer({
+  redirectUri,
+  additionalRedirectUris,
+}).pipe(Layer.provideMerge(makeDependencies()));
+
+it.layer(multiRedirectLayer)("BotMcpConnectionsService with additional redirect URIs", (it) => {
+  it.effect(
+    "registers every valid configured callback and keeps the flow bound to the primary",
+    () =>
+      Effect.gen(function* () {
+        requests.length = 0;
+        const service = yield* BotMcpConnectionsService;
+        const added = yield* service.addConnection({
+          serviceKey: "notion-multi",
+          name: "Notion",
+          serverUrl,
+        });
+        assert.strictEqual(added.state, "needs_sign_in");
+        const registration = requests.find((request) => request.url === `${issuer}/register`);
+        assert.isDefined(registration);
+        const body = JSON.parse(registration?.body ?? "{}") as {
+          redirect_uris: ReadonlyArray<string>;
+        };
+        assert.deepStrictEqual(body.redirect_uris, [
+          redirectUri,
+          "http://127.0.0.1:3773/bot/mcp/oauth/callback",
+          "https://box.tail123.ts.net/bot/mcp/oauth/callback",
+        ]);
+
+        const card = yield* service.startSignIn({ connectionId: added.id, botId });
+        const opened = yield* service.openSignIn({ cardId: card.id });
+        const authorization = new URL(opened.url);
+        assert.strictEqual(authorization.searchParams.get("redirect_uri"), redirectUri);
+        const state = authorization.searchParams.get("state");
+        const otherCallback = yield* Effect.result(
+          service.finishSignIn({
+            cardId: card.id,
+            callbackUrl: `https://box.tail123.ts.net/bot/mcp/oauth/callback?code=code-1&state=${state}&iss=${encodeURIComponent(issuer)}`,
+          }),
+        );
+        assert.isTrue(Result.isFailure(otherCallback));
+        const finished = yield* service.finishSignIn({
+          cardId: card.id,
+          callbackUrl: `${redirectUri}?code=code-1&state=${state}&iss=${encodeURIComponent(issuer)}`,
+        });
+        assert.strictEqual(finished.state, "connected");
+      }),
   );
 });

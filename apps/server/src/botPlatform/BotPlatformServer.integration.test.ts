@@ -149,7 +149,7 @@ describe("BotPlatform server integration", () => {
             assert.deepStrictEqual(isolation.settingSources, []);
           } else {
             assert.isUndefined(isolation.environment.GEMINI_HOME);
-            assert.strictEqual(isolation.strictMcpConfig, false);
+            assert.strictEqual(isolation.strictMcpConfig, true);
           }
         }
       }),

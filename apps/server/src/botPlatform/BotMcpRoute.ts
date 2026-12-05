@@ -20,13 +20,94 @@ const forbidden = HttpServerResponse.jsonUnsafe(
   { status: 403, headers: { "cache-control": "no-store" } },
 );
 
+const hostnameOf = (host: string): string => {
+  const normalized = host.trim().toLowerCase();
+  if (normalized.startsWith("[")) {
+    const end = normalized.indexOf("]");
+    return end === -1 ? normalized : normalized.slice(1, end);
+  }
+  return normalized.split(":")[0] ?? normalized;
+};
+
 const loopbackHost = (host: string | undefined) => {
   if (host === undefined) return false;
-  const normalized = host.trim().toLowerCase();
-  const name = normalized.startsWith("[")
-    ? normalized.slice(1, normalized.indexOf("]"))
-    : normalized.split(":")[0];
+  const name = hostnameOf(host);
   return name === "localhost" || name === "127.0.0.1" || name === "::1";
+};
+
+/** Proxy headers may carry a list; only the first value is the one the client used. */
+const firstHeaderValue = (value: string | undefined): string | undefined => {
+  const first = value?.split(",")[0]?.trim().toLowerCase();
+  return first === undefined || first.length === 0 ? undefined : first;
+};
+
+const hostKey = (host: string): string => {
+  const normalized = host.trim().toLowerCase();
+  return normalized.endsWith(":443") ? normalized.slice(0, -4) : normalized;
+};
+
+const TAILNET_HOST_SUFFIX = ".ts.net";
+
+/**
+ * The callback advertised to MCP providers: the configured public origin when it is a valid
+ * HTTPS (or loopback) origin, otherwise the loopback listener.
+ */
+export const resolveBotOAuthRedirectUri = (input: {
+  readonly port: number;
+  readonly publicOrigin?: string | undefined;
+}): string => {
+  const origin =
+    input.publicOrigin === undefined
+      ? null
+      : BotMcpConnectionsService.normalizeBotOAuthPublicOrigin(input.publicOrigin);
+  return `${origin ?? `http://127.0.0.1:${input.port}`}${BOT_MCP_OAUTH_CALLBACK_PATH}`;
+};
+
+const configuredPublicOrigin = (): string | undefined => {
+  const value = process.env.T3_BOT_OAUTH_PUBLIC_ORIGIN;
+  return value === undefined || value.trim().length === 0 ? undefined : value;
+};
+
+/**
+ * Rebuilds the URL the provider redirected to. Loopback requests stay loopback; a remote callback
+ * is only trusted when a proxy reports HTTPS for a Tailnet or configured public host, so an
+ * arbitrary `Host` header can never steer the authorization code elsewhere.
+ */
+const resolveCallbackUrl = (input: {
+  readonly url: string;
+  readonly host: string | undefined;
+  readonly forwardedProto: string | undefined;
+  readonly forwardedHost: string | undefined;
+  readonly port: number;
+  readonly publicOrigin: string | undefined;
+}): string | null => {
+  const incomingHost = input.host?.trim().toLowerCase();
+  const forwardedHost = firstHeaderValue(input.forwardedHost);
+  if (forwardedHost === undefined && loopbackHost(incomingHost)) {
+    return `http://127.0.0.1:${input.port}${input.url}`;
+  }
+  if (firstHeaderValue(input.forwardedProto) !== "https") return null;
+  const effectiveHost = forwardedHost ?? incomingHost;
+  if (effectiveHost === undefined || effectiveHost.length === 0) return null;
+  if (!loopbackHost(incomingHost) && hostKey(incomingHost ?? "") !== hostKey(effectiveHost)) {
+    return null;
+  }
+  const normalizedRemoteOrigin = BotMcpConnectionsService.normalizeBotOAuthPublicOrigin(
+    `https://${effectiveHost}`,
+  );
+  if (normalizedRemoteOrigin === null) return null;
+  const parsedRemote = new URL(normalizedRemoteOrigin);
+  const publicOrigin =
+    input.publicOrigin === undefined
+      ? null
+      : BotMcpConnectionsService.normalizeBotOAuthPublicOrigin(input.publicOrigin);
+  const publicHost = publicOrigin === null ? null : new URL(publicOrigin).host;
+  const isTailnetHost =
+    parsedRemote.hostname.endsWith(TAILNET_HOST_SUFFIX) &&
+    parsedRemote.hostname.length > TAILNET_HOST_SUFFIX.length;
+  const trusted =
+    isTailnetHost || (publicHost !== null && hostKey(parsedRemote.host) === hostKey(publicHost));
+  return trusted ? `${normalizedRemoteOrigin}${input.url}` : null;
 };
 
 const handler = Effect.gen(function* () {
@@ -98,13 +179,20 @@ const callbackHtml = (title: string, message: string, status: number) =>
 
 const oauthCallbackHandler = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
-  if (!loopbackHost(request.headers.host)) {
+  const config = yield* ServerConfig.ServerConfig;
+  const callbackUrl = resolveCallbackUrl({
+    url: request.url,
+    host: request.headers.host,
+    forwardedProto: request.headers["x-forwarded-proto"],
+    forwardedHost: request.headers["x-forwarded-host"],
+    port: config.port,
+    publicOrigin: configuredPublicOrigin(),
+  });
+  if (callbackUrl === null) {
     return forbidden;
   }
-  const config = yield* ServerConfig.ServerConfig;
   const connections = yield* BotMcpConnectionsService.BotMcpConnectionsService;
   const eventsOption = yield* Effect.serviceOption(BotPlatformEventBus);
-  const callbackUrl = `http://127.0.0.1:${config.port}${request.url}`;
   const result = yield* Effect.result(connections.finishSignInByCallbackUrl({ callbackUrl }));
   if (eventsOption._tag === "Some") {
     yield* eventsOption.value.publish({ type: "signInCardChanged" }).pipe(Effect.ignore);

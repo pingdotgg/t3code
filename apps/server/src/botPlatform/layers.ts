@@ -8,57 +8,28 @@ import * as BotMcpConnectionsService from "@t3tools/bot-core/mcp/connections";
 import * as BotMcpCredentialStore from "@t3tools/bot-core/mcp/credential-store";
 import * as BotMcpHttp from "@t3tools/bot-core/mcp/http";
 import { BOT_MCP_OAUTH_CALLBACK_PATH } from "@t3tools/bot-core/constants";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as ServerConfig from "../config.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { resolveBotOAuthRedirectUri } from "./BotMcpRoute.ts";
+import { layerReviewExecutor } from "./BotMemoryReviewExecutor.ts";
 import * as BotPlatformServer from "./BotPlatformServer.ts";
-
-const layerReviewExecutor = Layer.effect(
-  BotMemoryReviewer.BotMemoryReviewExecutor,
-  Effect.gen(function* () {
-    const textGenerationOption = yield* Effect.serviceOption(TextGeneration.TextGeneration);
-    const config = yield* ServerConfig.ServerConfig;
-    return BotMemoryReviewer.BotMemoryReviewExecutor.of({
-      execute: Effect.fn("BotMemoryReviewExecutor.execute")(function* (input) {
-        const modelSelection = input.modelSelection ?? {
-          instanceId: ProviderInstanceId.make("claudeAgent"),
-          model: "claude-haiku-5-5",
-        };
-        if (!textGenerationOption._tag || textGenerationOption._tag !== "Some") {
-          return yield* new BotMemoryReviewer.BotMemoryReviewExecutorError({
-            botId: input.botId,
-            transient: true,
-          });
-        }
-        return yield* textGenerationOption.value
-          .generateTranscriptionPostProcessing({
-            cwd: config.stateDir,
-            prompt: input.prompt,
-            modelSelection,
-          })
-          .pipe(
-            Effect.map((result) => result.transcription),
-            Effect.mapError(
-              (cause) =>
-                new BotMemoryReviewer.BotMemoryReviewExecutorError({
-                  botId: input.botId,
-                  transient: true,
-                  cause,
-                }),
-            ),
-          );
-      }),
-    });
-  }),
-);
 
 export const layerBotPlatformCore = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const stateDir = config.stateDir;
+    const publicOrigin = yield* Config.option(Config.String("T3_BOT_OAUTH_PUBLIC_ORIGIN")).pipe(
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+    const loopbackRedirectUri = `http://127.0.0.1:${config.port}${BOT_MCP_OAUTH_CALLBACK_PATH}`;
+    const redirectUri = resolveBotOAuthRedirectUri({
+      port: config.port,
+      publicOrigin: Option.getOrUndefined(publicOrigin),
+    });
     const layerPlatformConfig = layerConfig({ stateDir, loopbackPort: config.port });
     const layerRegistry = BotRegistryService.layer.pipe(
       Layer.provide(BotRegistryService.layerWorkspacesConfig(`${stateDir}/bot-workspaces`)),
@@ -68,7 +39,10 @@ export const layerBotPlatformCore = Layer.unwrap(
       Layer.provide(layerReviewExecutor),
     );
     const layerConnections = BotMcpConnectionsService.layer({
-      redirectUri: `http://127.0.0.1:${config.port}${BOT_MCP_OAUTH_CALLBACK_PATH}`,
+      redirectUri,
+      ...(redirectUri === loopbackRedirectUri
+        ? {}
+        : { additionalRedirectUris: [loopbackRedirectUri] }),
     }).pipe(
       Layer.provide(BotMcpCredentialStore.layer({ stateDir })),
       Layer.provide(BotMcpHttp.layerFetch),

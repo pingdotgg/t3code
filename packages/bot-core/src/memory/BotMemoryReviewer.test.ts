@@ -175,6 +175,42 @@ describe("BotMemoryReviewer", () => {
     }).pipe(Effect.provide(reviewerTestLayer(execute)));
   });
 
+  it.effect("applies facts from a json-fenced executor response", () => {
+    const execute: Execute = () =>
+      Effect.succeed('\n```json\n{"add":[{"text":"Fenced fact"}],"update":[],"forget":[]}\n```\n');
+    return Effect.gen(function* () {
+      const reviewer = yield* BotMemoryReviewer;
+      const memory = yield* BotMemoryService;
+      yield* enqueue(reviewer, "turn-1");
+      const result = yield* reviewer.triggerImmediateReview({ botId: botA, threadId: threadA });
+      assert.strictEqual(result.status, "done");
+      assert.strictEqual(result.appliedAddCount, 1);
+      const recalled = yield* memory.recallFacts({ botId: botA });
+      assert.deepEqual(
+        recalled.facts.map((fact) => fact.text),
+        ["Fenced fact"],
+      );
+    }).pipe(Effect.provide(reviewerTestLayer(execute)));
+  });
+
+  it.effect("applies facts from a plain-fenced executor response", () => {
+    const execute: Execute = () =>
+      Effect.succeed('```\n{"add":[{"text":"Plain fence fact"}],"update":[],"forget":[]}\n```');
+    return Effect.gen(function* () {
+      const reviewer = yield* BotMemoryReviewer;
+      const memory = yield* BotMemoryService;
+      yield* enqueue(reviewer, "turn-1");
+      const result = yield* reviewer.triggerImmediateReview({ botId: botA, threadId: threadA });
+      assert.strictEqual(result.status, "done");
+      assert.strictEqual(result.appliedAddCount, 1);
+      const recalled = yield* memory.recallFacts({ botId: botA });
+      assert.deepEqual(
+        recalled.facts.map((fact) => fact.text),
+        ["Plain fence fact"],
+      );
+    }).pipe(Effect.provide(reviewerTestLayer(execute)));
+  });
+
   it.effect(
     "schedules transient failures for retry and completes after TestClock time passes",
     () => {

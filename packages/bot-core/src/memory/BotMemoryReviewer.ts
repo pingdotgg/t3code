@@ -162,6 +162,22 @@ const reviewEvidenceText = (text: string) => {
 
 const decodeReviewOperations = Schema.decodeUnknownEffect(BotMemoryReviewOperations);
 
+// Models sometimes wrap the JSON object in markdown fences despite the prompt asking for plain JSON.
+const stripCodeFences = (text: string) => {
+  const trimmed = text.trim();
+  const match = /^```(?:json)?\s*\n([\s\S]*?)\n?```$/.exec(trimmed);
+  return match?.[1] !== undefined ? match[1].trim() : trimmed;
+};
+
+const parseExecutorOutput = (value: unknown): unknown => {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(stripCodeFences(value));
+  } catch {
+    return value;
+  }
+};
+
 const buildReviewPrompt = (input: {
   readonly facts: ReadonlyArray<BotMemoryFact>;
   readonly turns: ReadonlyArray<QueueRow>;
@@ -447,7 +463,9 @@ const make = Effect.gen(function* () {
       return yield* scheduleReviewFailure(botId, rows, failure.transient);
     }
 
-    const decoded = yield* decodeReviewOperations(executed.success).pipe(Effect.result);
+    const decoded = yield* decodeReviewOperations(parseExecutorOutput(executed.success)).pipe(
+      Effect.result,
+    );
     if (Result.isFailure(decoded)) {
       return yield* scheduleReviewFailure(botId, rows, true);
     }
