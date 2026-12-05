@@ -84,14 +84,15 @@ export const ModelListRow = memo(function ModelListRow(props: {
           </span>
         }
       >
-        <div className="min-w-0 truncate text-sm font-normal leading-snug">
+        {/* Name and sub-provider wrap rather than truncate: variants often differ only at the end. */}
+        <div className="min-w-0 wrap-break-word text-sm font-normal leading-snug">
           {getDisplayModelName(model)}
           {/* The logo is decorative, so name the provider for screen readers. */}
           <span className="sr-only">, {props.providerDisplayName}</span>
         </div>
         {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
         {props.subProvider ? (
-          <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
+          <span className="min-w-0 wrap-break-word text-xs text-muted-foreground/70">
             {props.subProvider}
           </span>
         ) : null}

@@ -224,7 +224,7 @@ it("closes an open option side menu when a model jump shortcut moves focus to ef
   await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
 });
 
-it("names a picker row's model, provider instance and slug, and a clipped docked model, on hover", async () => {
+it("shows a picker row's full model and sub-provider, names its instance and slug on hover, and a clipped docked model", async () => {
   // Wide enough for the side-by-side layout, where the effort column is narrow.
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1280, 800);
@@ -272,6 +272,13 @@ it("names a picker row's model, provider instance and slug, and a clipped docked
   await using screen = await render(<Picker />);
   await userEvent.click(screen.getByRole("button", { name: "Choose model" }));
   const row = page.getByRole("option", { name: /Fusion/ });
+  // Neither the long name nor its sub-provider is cut off beside the sidebar and effort column.
+  const name = Array.from(row.element().querySelectorAll("div")).find(
+    (element) => element.firstChild?.textContent === models[0]!.name,
+  )!;
+  for (const element of [name, row.getByText(subProvider, { exact: true }).element()]) {
+    expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+  }
   // The row's details name the instance and slug, which the row itself never shows.
   await userEvent.hover(row.getByText(subProvider, { exact: true }));
   await expect.element(page.getByText(`Devin · ${subProvider}`, { exact: true })).toBeVisible();
