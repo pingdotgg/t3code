@@ -1,0 +1,384 @@
+// @effect-diagnostics nodeBuiltinImport:off - builds real data homes and SQLite files on disk.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+
+import { afterEach, assert, describe, it } from "@effect/vitest";
+
+import {
+  DataHomeError,
+  IN_PLACE_MODE,
+  copyLegacyHome,
+  dataSourcePath,
+  resolveDataHome,
+  settleDataHome,
+  useLegacyInPlace,
+  useOwnHome,
+} from "./dataHome.ts";
+import { LEGACY_HOME_DIR_NAME, LEGACY_HOME_ENV } from "./legacyT3.ts";
+
+const isRoot = process.getuid?.() === 0;
+const cleanups: Array<() => void> = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+});
+
+const makeHome = () => {
+  const homeDirectory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "l3-data-home-"));
+  cleanups.push(() => {
+    chmodTree(homeDirectory, 0o700, 0o600);
+    NodeFS.rmSync(homeDirectory, { recursive: true, force: true });
+  });
+  return {
+    homeDirectory,
+    input: { env: {}, homeDirectory },
+    l3Home: NodePath.join(homeDirectory, ".l3"),
+    legacyHome: NodePath.join(homeDirectory, LEGACY_HOME_DIR_NAME),
+  };
+};
+
+const write = (path: string, contents: string) => {
+  NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+  NodeFS.writeFileSync(path, contents);
+};
+
+function chmodTree(root: string, directoryMode: number, fileMode: number) {
+  if (!NodeFS.existsSync(root)) return;
+  const stat = NodeFS.lstatSync(root);
+  if (stat.isSymbolicLink()) return;
+  if (stat.isDirectory()) {
+    NodeFS.chmodSync(root, 0o700);
+    for (const entry of NodeFS.readdirSync(root)) {
+      chmodTree(NodePath.join(root, entry), directoryMode, fileMode);
+    }
+    NodeFS.chmodSync(root, directoryMode);
+    return;
+  }
+  NodeFS.chmodSync(root, fileMode);
+}
+
+/** Clears every write bit, keeping each file's other bits (a 0600 secret becomes 0400). */
+function makeReadOnly(root: string) {
+  const stat = NodeFS.lstatSync(root);
+  if (stat.isSymbolicLink()) return;
+  if (stat.isDirectory()) {
+    for (const entry of NodeFS.readdirSync(root)) makeReadOnly(NodePath.join(root, entry));
+  }
+  NodeFS.chmodSync(root, stat.mode & 0o7555);
+}
+
+/** A WAL database whose newest rows exist only in the -wal file. */
+const writeWalDatabase = (stateDir: string) => {
+  const build = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "l3-data-home-db-"));
+  cleanups.push(() => NodeFS.rmSync(build, { recursive: true, force: true }));
+  const databasePath = NodePath.join(build, "statev2.sqlite");
+  const db = new NodeSqlite.DatabaseSync(databasePath);
+  db.exec("PRAGMA journal_mode = WAL; CREATE TABLE threads (id TEXT PRIMARY KEY);");
+  db.exec("INSERT INTO threads VALUES ('checkpointed')");
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA wal_autocheckpoint = 0;");
+  db.exec("INSERT INTO threads VALUES ('wal-1'); INSERT INTO threads VALUES ('wal-2');");
+  // Snapshot the files while the writer is open, so closing cannot checkpoint them.
+  NodeFS.mkdirSync(stateDir, { recursive: true });
+  for (const suffix of ["", "-wal", "-shm"]) {
+    NodeFS.copyFileSync(
+      `${databasePath}${suffix}`,
+      NodePath.join(stateDir, `statev2.sqlite${suffix}`),
+    );
+  }
+  db.close();
+};
+
+const readThreadIds = (databasePath: string) => {
+  const db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT id FROM threads ORDER BY id")
+      .all()
+      .map((row) => String(row.id));
+  } finally {
+    db.close();
+  }
+};
+
+const buildLegacyHome = (legacyHome: string) => {
+  const state = NodePath.join(legacyHome, "userdata");
+  writeWalDatabase(state);
+  write(NodePath.join(state, "server-owner.sqlite"), "");
+  write(NodePath.join(state, "settings.json"), '{"theme":"grove"}\n');
+  write(NodePath.join(state, "keybindings.json"), "[]\n");
+  write(NodePath.join(state, "environment-id"), "env-1\n");
+  write(NodePath.join(state, "themes", "mine.json"), "{}\n");
+  write(NodePath.join(state, "attachments", "a", "image.png"), "png");
+  write(NodePath.join(state, "secrets", "token"), "secret");
+  NodeFS.chmodSync(NodePath.join(state, "secrets", "token"), 0o600);
+  write(NodePath.join(legacyHome, "workflows", "flow.ts"), "export {}\n");
+  // Runtime state that must stay behind.
+  write(NodePath.join(state, "server-runtime.json"), "{}");
+  write(NodePath.join(state, "anonymous-id"), "anon");
+  write(NodePath.join(state, "logs", "server.log"), "log");
+  write(NodePath.join(state, "browser-artifacts", "x"), "x");
+  for (const dir of ["caches", "runtime", "ssh-launch", "dev", "worktrees"]) {
+    write(NodePath.join(legacyHome, dir, "marker"), dir);
+  }
+};
+
+/** Path, type, size, mtime, mode and sha256 of everything under a directory. */
+const snapshot = (root: string) => {
+  const entries: Array<string> = [];
+  const visit = (path: string) => {
+    const stat = NodeFS.lstatSync(path);
+    const relative = NodePath.relative(root, path) || ".";
+    if (stat.isDirectory()) {
+      entries.push(`${relative} dir ${stat.mode.toString(8)} ${stat.mtimeMs}`);
+      for (const entry of NodeFS.readdirSync(path).toSorted()) visit(NodePath.join(path, entry));
+      return;
+    }
+    const hash = NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(path)).digest("hex");
+    entries.push(`${relative} file ${stat.mode.toString(8)} ${stat.size} ${stat.mtimeMs} ${hash}`);
+  };
+  visit(root);
+  return entries;
+};
+
+const holdLock = (legacyHome: string) => {
+  const db = new NodeSqlite.DatabaseSync(
+    NodePath.join(legacyHome, "userdata", "server-owner.sqlite"),
+  );
+  db.exec("BEGIN EXCLUSIVE");
+  return () => db.close();
+};
+
+const expectDataHomeError = async (run: () => unknown, code: DataHomeError["code"]) => {
+  try {
+    await run();
+  } catch (error) {
+    assert.instanceOf(error, DataHomeError);
+    assert.equal(error.code, code);
+    return;
+  }
+  assert.fail(`expected ${code}`);
+};
+
+const readPointer = (homeDirectory: string) =>
+  JSON.parse(NodeFS.readFileSync(dataSourcePath(homeDirectory), "utf8")) as Record<string, unknown>;
+
+describe("resolveDataHome", () => {
+  it("uses L3CODE_HOME without prompting, even with upstream data", () => {
+    const { homeDirectory, legacyHome } = makeHome();
+    writeWalDatabase(NodePath.join(legacyHome, "userdata"));
+    const custom = NodePath.join(homeDirectory, "custom");
+    const dataHome = settleDataHome({ env: { L3CODE_HOME: custom }, homeDirectory });
+    assert.deepInclude(dataHome, {
+      home: custom,
+      l3Home: custom,
+      source: "env",
+      needsChoice: false,
+    });
+    assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
+  });
+
+  it("records L3's own home silently when there is no upstream data", () => {
+    const { input, l3Home, homeDirectory } = makeHome();
+    const dataHome = settleDataHome(input);
+    assert.deepInclude(dataHome, { home: l3Home, mode: "l3", needsChoice: false });
+    assert.equal(readPointer(homeDirectory).mode, "l3");
+    assert.equal(resolveDataHome(input).source, "pointer");
+  });
+
+  it("asks only when upstream data exists and L3 has none", () => {
+    const { input, l3Home, legacyHome, homeDirectory } = makeHome();
+    write(NodePath.join(legacyHome, "userdata", "state.sqlite"), "");
+    const dataHome = settleDataHome(input);
+    assert.deepInclude(dataHome, { home: l3Home, source: "detected", needsChoice: true });
+    assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
+
+    write(NodePath.join(l3Home, "userdata", "statev2.sqlite"), "");
+    assert.isFalse(resolveDataHome(input).needsChoice);
+  });
+
+  it("finds the upstream home through its environment variable", () => {
+    const { homeDirectory } = makeHome();
+    const legacyHome = NodePath.join(homeDirectory, "elsewhere");
+    write(NodePath.join(legacyHome, "userdata", "statev2.sqlite"), "");
+    const dataHome = resolveDataHome({ env: { [LEGACY_HOME_ENV]: legacyHome }, homeDirectory });
+    assert.deepInclude(dataHome, { legacyHome, needsChoice: true });
+  });
+
+  it("keeps dev servers in L3's own home whatever the pointer says", () => {
+    const { input, l3Home, legacyHome, homeDirectory } = makeHome();
+    write(NodePath.join(legacyHome, "userdata", "statev2.sqlite"), "");
+    useLegacyInPlace(input);
+    const dataHome = settleDataHome({ ...input, development: true });
+    assert.deepInclude(dataHome, { home: l3Home, source: "development", needsChoice: false });
+    assert.equal(readPointer(homeDirectory).mode, IN_PLACE_MODE);
+  });
+
+  it("asks again when the pointer is unreadable", () => {
+    const { input, legacyHome, homeDirectory } = makeHome();
+    write(NodePath.join(legacyHome, "userdata", "statev2.sqlite"), "");
+    write(dataSourcePath(homeDirectory), "{ not json");
+    assert.isTrue(resolveDataHome(input).needsChoice);
+  });
+});
+
+describe("in place", () => {
+  it("points the server home at the upstream home", () => {
+    const { input, legacyHome, l3Home } = makeHome();
+    write(NodePath.join(legacyHome, "userdata", "statev2.sqlite"), "");
+    useLegacyInPlace(input);
+    assert.deepInclude(resolveDataHome(input), {
+      home: legacyHome,
+      l3Home,
+      mode: IN_PLACE_MODE,
+      source: "pointer",
+      needsChoice: false,
+    });
+  });
+
+  it("refuses while the upstream server holds its lock", async () => {
+    const { input, legacyHome, homeDirectory } = makeHome();
+    write(NodePath.join(legacyHome, "userdata", "statev2.sqlite"), "");
+    write(NodePath.join(legacyHome, "userdata", "server-owner.sqlite"), "");
+    const release = holdLock(legacyHome);
+    try {
+      await expectDataHomeError(() => useLegacyInPlace(input), "legacy-running");
+    } finally {
+      release();
+    }
+    assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
+    useLegacyInPlace(input);
+  });
+});
+
+describe("fresh", () => {
+  it("points the server home at L3's own home", () => {
+    const { input, l3Home, legacyHome } = makeHome();
+    write(NodePath.join(legacyHome, "userdata", "statev2.sqlite"), "");
+    useOwnHome(input);
+    assert.deepInclude(resolveDataHome(input), {
+      home: l3Home,
+      mode: "l3",
+      source: "pointer",
+      needsChoice: false,
+    });
+  });
+});
+
+describe("copy", () => {
+  it.skipIf(isRoot)(
+    "copies a read-only upstream home without changing it, WAL rows included",
+    async () => {
+      const { input, legacyHome, l3Home, homeDirectory } = makeHome();
+      buildLegacyHome(legacyHome);
+      const sourceDatabase = NodePath.join(legacyHome, "userdata", "statev2.sqlite");
+      // Proof the fixture's newest rows live only in the WAL.
+      const mainOnly = NodePath.join(homeDirectory, "main-only.sqlite");
+      NodeFS.copyFileSync(sourceDatabase, mainOnly);
+      assert.deepEqual(readThreadIds(mainOnly), ["checkpointed"]);
+      NodeFS.rmSync(mainOnly);
+
+      makeReadOnly(legacyHome);
+      const before = snapshot(legacyHome);
+      await copyLegacyHome(input);
+      assert.deepEqual(snapshot(legacyHome), before);
+
+      const state = NodePath.join(l3Home, "userdata");
+      assert.deepEqual(readThreadIds(NodePath.join(state, "statev2.sqlite")), [
+        "checkpointed",
+        "wal-1",
+        "wal-2",
+      ]);
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(state, "statev2.sqlite"));
+      assert.equal(db.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
+      db.exec("INSERT INTO threads VALUES ('writable')");
+      db.close();
+      assert.deepEqual(NodeFS.readdirSync(state).toSorted(), [
+        "attachments",
+        "environment-id",
+        "keybindings.json",
+        "secrets",
+        "settings.json",
+        "statev2.sqlite",
+        "themes",
+      ]);
+      assert.equal(NodeFS.readFileSync(NodePath.join(state, "secrets", "token"), "utf8"), "secret");
+      assert.equal(NodeFS.statSync(NodePath.join(state, "secrets", "token")).mode & 0o777, 0o600);
+      assert.equal(
+        NodeFS.readFileSync(NodePath.join(state, "attachments", "a", "image.png"), "utf8"),
+        "png",
+      );
+      assert.isTrue(NodeFS.existsSync(NodePath.join(l3Home, "workflows", "flow.ts")));
+      for (const skipped of ["caches", "runtime", "ssh-launch", "dev", "worktrees"]) {
+        assert.isFalse(NodeFS.existsSync(NodePath.join(l3Home, skipped)), skipped);
+      }
+      assert.deepEqual(NodeFS.readdirSync(l3Home).toSorted(), [
+        "data-source.json",
+        "userdata",
+        "workflows",
+      ]);
+      assert.deepInclude(resolveDataHome(input), { home: l3Home, mode: "l3", source: "pointer" });
+    },
+  );
+
+  it("refuses while the upstream server holds its lock", async () => {
+    const { input, legacyHome, l3Home } = makeHome();
+    buildLegacyHome(legacyHome);
+    const release = holdLock(legacyHome);
+    try {
+      await expectDataHomeError(() => copyLegacyHome(input), "legacy-running");
+    } finally {
+      release();
+    }
+    assert.isFalse(NodeFS.existsSync(l3Home));
+  });
+
+  it("never replaces existing L3 data", async () => {
+    const { input, legacyHome, l3Home } = makeHome();
+    buildLegacyHome(legacyHome);
+    write(NodePath.join(l3Home, "userdata", "settings.json"), "mine");
+    await expectDataHomeError(() => copyLegacyHome(input), "destination-exists");
+    assert.equal(
+      NodeFS.readFileSync(NodePath.join(l3Home, "userdata", "settings.json"), "utf8"),
+      "mine",
+    );
+  });
+
+  it.skipIf(isRoot)("leaves no L3 data and no pointer when the copy fails", async () => {
+    const { input, legacyHome, l3Home, homeDirectory } = makeHome();
+    buildLegacyHome(legacyHome);
+    const unreadable = NodePath.join(legacyHome, "userdata", "attachments", "a", "image.png");
+    NodeFS.chmodSync(unreadable, 0o000);
+    await expectDataHomeError(() => copyLegacyHome(input), "copy-failed");
+    assert.isFalse(NodeFS.existsSync(NodePath.join(l3Home, "userdata")));
+    assert.isFalse(NodeFS.existsSync(NodePath.join(l3Home, "workflows")));
+    assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
+    assert.deepEqual(NodeFS.readdirSync(l3Home), []);
+    assert.isTrue(resolveDataHome(input).needsChoice);
+  });
+
+  it("leaves no L3 data and no pointer when the copied database is corrupt", async () => {
+    const { input, legacyHome, l3Home, homeDirectory } = makeHome();
+    buildLegacyHome(legacyHome);
+    const state = NodePath.join(legacyHome, "userdata");
+    for (const suffix of ["-wal", "-shm"])
+      NodeFS.rmSync(NodePath.join(state, `statev2.sqlite${suffix}`));
+    NodeFS.writeFileSync(NodePath.join(state, "statev2.sqlite"), "not a database".repeat(512));
+    await expectDataHomeError(() => copyLegacyHome(input), "copy-failed");
+    assert.deepEqual(NodeFS.readdirSync(l3Home), []);
+    assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
+  });
+
+  it("removes staging folders a crashed copy left behind", async () => {
+    const { input, legacyHome, l3Home } = makeHome();
+    buildLegacyHome(legacyHome);
+    write(NodePath.join(l3Home, ".import-999999999-abcdef", "userdata", "partial"), "x");
+    await copyLegacyHome(input);
+    assert.deepEqual(NodeFS.readdirSync(l3Home).toSorted(), [
+      "data-source.json",
+      "userdata",
+      "workflows",
+    ]);
+  });
+});

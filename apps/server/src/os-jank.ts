@@ -1,4 +1,6 @@
+import { type DataHomeInput, resolveDataHome } from "@l3tools/shared/dataHome";
 import * as HostProcess from "@l3tools/shared/HostProcess";
+import { LEGACY_HOME_ENV } from "@l3tools/shared/legacyT3";
 import {
   buildEnvironmentCaptureCommand,
   extractEnvironmentValues,
@@ -299,10 +301,24 @@ export const expandHomePath = Effect.fn(function* (input: string) {
   return input;
 });
 
-export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
-  const { join, resolve } = yield* Path.Path;
+/** Without `L3CODE_HOME`: `~/.l3/data-source.json` decides between L3's home and the upstream app's. */
+export const dataHomeInput = Effect.fn(function* (options?: { readonly development?: boolean }) {
+  const env = yield* HostProcess.Environment;
+  return {
+    env: { [LEGACY_HOME_ENV]: env[LEGACY_HOME_ENV] },
+    homeDirectory: yield* HostProcess.HomeDirectory,
+    development: options?.development ?? false,
+  } satisfies DataHomeInput;
+});
+
+export const resolveBaseDir = Effect.fn(function* (
+  raw: string | undefined,
+  options?: { readonly development?: boolean },
+) {
+  const { resolve } = yield* Path.Path;
   if (!raw || raw.trim().length === 0) {
-    return join(yield* HostProcess.HomeDirectory, ".l3");
+    const input = yield* dataHomeInput(options);
+    return yield* Effect.sync(() => resolveDataHome(input).home);
   }
   return resolve(yield* expandHomePath(raw.trim()));
 });

@@ -37,6 +37,7 @@ import { sshHelperCommand } from "./cli/sshHelper.ts";
 import { serviceCommand } from "./cli/service.ts";
 import { servicePreflightCommand } from "./cli/servicePreflight.ts";
 import { themeCommand } from "./cli/theme.ts";
+import { dataCommand } from "./cli/data.ts";
 import { traceCommand } from "./cli/trace.ts";
 import { triageCommand } from "./cli/triage.ts";
 import { statusCommand, upCommand } from "./cli/up.ts";
@@ -85,6 +86,7 @@ export const makeCli = () =>
       sshHelperCommand,
       servicePreflightCommand,
       themeCommand,
+      dataCommand,
       traceCommand,
       doctorCommand,
       policyCommand,
