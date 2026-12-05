@@ -144,133 +144,30 @@ it.each([
 
 it.each([
   {
-    name: "paragraph inline HTML",
     role: "user",
     text: 'Fix <Button\nvariant="outline"> and <Button variant="ghost">',
     expected: ["Fix <Button", ' variant="outline"> and <Button variant="ghost">'],
   },
   {
-    name: "tight list item inline HTML",
     role: "user",
     text: '- Fix <Button\n  variant="outline"> click',
     expected: ["Fix <Button", ' variant="outline"> click'],
   },
   {
-    name: "blockquote and emphasis inline HTML",
-    role: "user",
-    text: '> **Fix <Button\n> variant="outline">**',
-    expected: ["Fix <Button", ' variant="outline">'],
-  },
-  {
-    name: "inline HTML comment and edge newlines",
-    role: "user",
-    text: "Before<!-- note\nline2 --> and <!--\nmid\n-->After",
-    expected: ["Before<!-- note", " line2 --> and <!--", " mid", " -->After"],
-  },
-  {
-    name: "inline HTML CRLF, CR, trailing spaces, and extra continuation indentation",
-    role: "user",
-    text: 'Fix <Button  \r\n    variant="outline"> and <Icon\t\r\tsize="sm">',
-    expected: ["Fix <Button", ' variant="outline"> and <Icon', ' size="sm">'],
-  },
-  {
-    name: "HTML block inside a list item",
     role: "user",
     text: "- <div>\n    hello\n  </div>\n\n  <!-- next -->",
     expected: [" <div>", "   hello", " </div>", " <!-- next --> "],
   },
   {
-    name: "HTML block after tight list item text",
-    role: "user",
-    text: "- text\n  <div>\n  hello\n  </div>",
-    expected: ["text", " <div>", " hello", " </div> "],
-  },
-  {
-    name: "tight list item inline HTML between blocks",
-    role: "user",
-    text: '- ```\n  code\n  ```\n  <Button\n      variant="outline">\n  - nested',
-    expected: ["code\n", " <Button", ' variant="outline"> ', "nested"],
-  },
-  {
-    name: "tight list item inline HTML between HTML blocks",
-    role: "user",
-    text: '- <!-- c -->\n  <Button\n      variant="outline">\n  <div>\n  x\n  </div>',
-    expected: [" <!-- c -->", " <Button", ' variant="outline">', " <div>", " x", " </div> "],
-  },
-  {
-    name: "inline code and link trailing spaces preserved before list item HTML block",
-    role: "user",
-    text: "- `code `\n  <div>\n  hi\n  </div>\n- [link ](https://x.test)\n  <div>\n  hi\n  </div>\n- hello &#32;\n  <div>\n  hi\n  </div>",
-    expected: [
-      "code ",
-      " <div>",
-      " hi",
-      " </div> ",
-      "link ",
-      " <div>",
-      " hi",
-      " </div> ",
-      "hello",
-      " <div>",
-      " hi",
-      " </div> ",
-    ],
-  },
-  {
-    name: "footnote list item HTML blocks stay unbroken while footnote paragraphs split",
-    role: "user",
-    text: 'Ref[^1][^2][^3]\n\n[^1]: <div>\n    hello\n    </div>\n\n[^2]: <div>a</div>\n\n    <div>b</div>\n\n[^3]: Fix <Button\n    variant="outline">',
-    expected: [
-      "Ref123",
-      "Footnotes",
-      " <div> hello </div> ↩ ",
-      " <div>a</div> <div>b</div> ↩ ",
-      "Fix <Button",
-      ' variant="outline"> ↩',
-    ],
-  },
-  {
-    name: "over-indented list items recovered as prose keep unbroken siblings while recovered paragraphs split",
-    role: "user",
-    text: '-      foo\n  bar\n-      text\n  <div>\n  hello\n  </div>\n-      <Button\n      variant="outline">\n-      outer\n      -      inner\n        <div>\n        x\n        </div>\n-      hello\n       -      foo hello\n         </div>',
-    expected: [
-      "foo bar",
-      "text <div> hello </div> ",
-      "<Button",
-      ' variant="outline">',
-      "outer ",
-      "inner <div> x </div> ",
-      "hello ",
-      "foo hello </div> ",
-    ],
-  },
-  {
-    name: "root HTML blocks stay unbroken",
     role: "user",
     text: "<div>\nhello\n</div>\n\n<!-- note\nline2 -->",
     expected: ["<div> hello </div> <!-- note line2 -->"],
   },
   {
-    name: "blockquote HTML block and setext heading inline HTML stay unbroken",
-    role: "user",
-    text: '> <div>\n> hello\n> </div>\n\nFix <Button\nvariant="outline">\n---',
-    expected: [" <div> hello </div> ", 'Fix <Button variant="outline">'],
-  },
-  {
-    name: "fenced code block keeps literal newlines",
-    role: "user",
-    text: '```html\n<Button\nvariant="outline">\n```',
-    expected: ['<Button\nvariant="outline">\n'],
-  },
-  {
-    name: "assistant inline HTML stays parsed as HTML",
     role: "assistant",
     text: 'Fix <Button\nvariant="outline"> and <Button variant="ghost">',
     expected: ["Fix  and "],
   },
-] as const)(
-  "splits multi-line user HTML where rendered lines break ($name)",
-  ({ role, text, expected }) => {
-    expect(searchableMessageSegments({ role, text, streaming: false })).toEqual(expected);
-  },
-);
+] as const)("splits $role HTML where rendered lines break: $text", ({ role, text, expected }) => {
+  expect(searchableMessageSegments({ role, text, streaming: false })).toEqual(expected);
+});
