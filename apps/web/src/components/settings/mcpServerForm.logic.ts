@@ -111,8 +111,10 @@ const ENVIRONMENT_REFERENCE = /\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}
 /** Whether `url` is an http(s) URL once expanded. A leading reference can supply the scheme. */
 function isHttpUrl(url: string) {
   if (url.search(ENVIRONMENT_REFERENCE) === 0) return true;
-  // "0" fits wherever a reference can stand: host, port, path or query.
-  const filled = url.replace(ENVIRONMENT_REFERENCE, "0");
+  // A port needs digits, but a numeric last host label (`mcp.0`) is parsed as a bad IPv4.
+  const filled = url.replace(ENVIRONMENT_REFERENCE, (_, offset: number) =>
+    /[:\d]/.test(url[offset - 1] ?? "") ? "0" : "x",
+  );
   return URL.canParse(filled) && /^https?:$/.test(new URL(filled).protocol);
 }
 

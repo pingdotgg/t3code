@@ -79,6 +79,9 @@ describe("MCP server form", () => {
     });
     expect(draftProblem(draft, new Set())).toBeUndefined();
     expect(
+      draftProblem({ ...draft, url: "https://mcp.${MCP_DOMAIN}:${MCP_PORT}/mcp" }, new Set()),
+    ).toBeUndefined();
+    expect(
       draftProblem({ ...draft, url: "tracker.example/mcp?token=${MCP_TOKEN}" }, new Set()),
     ).toMatchObject({ field: "url", reason: "invalid" });
   });
