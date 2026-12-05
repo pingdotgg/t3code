@@ -655,16 +655,19 @@ export function usePendingThreadRequests(input: {
     );
     if (nextPrompt !== currentPrompt) setComposerDraftPrompt(composerDraftTarget, nextPrompt);
     if (activeThreadId && activePendingUserInput && displaced.attachmentIds.length > 0) {
-      moveDraftAttachments(
-        composerDraftTarget,
-        questionAttachmentDraftId(
-          environmentId,
-          activeThreadId,
-          activePendingUserInput.requestId,
-          questionId,
-        ),
-        new Set(displaced.attachmentIds),
+      const questionTarget = questionAttachmentDraftId(
+        environmentId,
+        activeThreadId,
+        activePendingUserInput.requestId,
+        questionId,
       );
+      const ids = new Set(displaced.attachmentIds);
+      const moved = moveDraftAttachments(composerDraftTarget, questionTarget, ids);
+      for (const id of moved) ids.delete(id);
+      // Images set aside while preparing finished in the thread's own draft.
+      if (ids.size > 0) {
+        moveDraftAttachments({ environmentId, threadId: activeThreadId }, questionTarget, ids);
+      }
     }
   });
   const onChangeActivePendingUserInputCustomAnswer = makePendingCustomAnswerSetter({
