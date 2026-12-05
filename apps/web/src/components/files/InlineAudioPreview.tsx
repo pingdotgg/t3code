@@ -52,6 +52,7 @@ export function InlineAudioPreview(props: {
         }
         failed={failed}
         onOpen={props.onOpen}
+        href={!props.resource && /^https?:/i.test(props.src ?? "") ? props.src : undefined}
         onRetry={() => setFailedSrc(null)}
         onError={() => setFailedSrc(src ?? null)}
       />

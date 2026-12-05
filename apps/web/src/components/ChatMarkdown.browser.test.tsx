@@ -247,6 +247,27 @@ it("shows unavailable audio when a workspace embed has no thread", async () => {
   expect(screen.container.querySelector("audio")).toBeNull();
 });
 
+it("opens the source of embedded audio the browser cannot play, not the enclosing link", async () => {
+  setup();
+  const src = `${location.origin}/test/fixtures/audio/interview.aiff`;
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  try {
+    await using screen = await renderText(`Listen to [![Interview](${src})](#notes)`);
+    await expect.element(screen.getByText("Unavailable", { exact: true })).toBeVisible();
+    const links = screen.container.querySelectorAll<HTMLAnchorElement>(`a[href="${src}"]`);
+    expect(links.length).toBe(1);
+    await screen.getByRole("link", { name: "Open interview.aiff" }).click();
+    await screen.getByRole("button", { name: "Audio unavailable. Open interview.aiff" }).click();
+    expect(open.mock.calls).toEqual([
+      [src, "_blank", "noopener,noreferrer"],
+      [src, "_blank", "noopener,noreferrer"],
+    ]);
+    expect(location.hash).toBe("");
+  } finally {
+    open.mockRestore();
+  }
+});
+
 it("loads a host image through the page's own route when there is no environment", async () => {
   setup();
   const pixel =
