@@ -826,7 +826,18 @@ export const layerWithOptions = (
                   }
                   dropMcpCredentialReservation(threadId, existing.providerSessionId);
                 }
-                yield* mcpSessionRegistry.revokeThread(threadId);
+                // The old bearer's gateway routes end with it, before routing the new one can be
+                // interrupted, so its open relays don't outlive the revocation.
+                yield* mcpSessionRegistry
+                  .revokeThread(threadId)
+                  .pipe(
+                    Effect.andThen(
+                      Option.isSome(mcpGateway)
+                        ? mcpGateway.value.forgetThread(threadId)
+                        : Effect.void,
+                    ),
+                    Effect.uninterruptible,
+                  );
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
                   providerInstanceId,
@@ -2152,16 +2163,22 @@ export const layerWithOptions = (
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
                 const mcpCredentialId = prepared.mcpCredentialId;
-                yield* Ref.update(sessions, (current) => {
+                const recorded = yield* Ref.modify(sessions, (current) => {
                   const key = sessionKey(input.providerSessionId);
                   const entry = current.get(key);
-                  if (entry === undefined) return current;
+                  if (entry === undefined || !entry.attachedThreadIds.has(input.threadId)) {
+                    return [false, current] as const;
+                  }
                   const mcpCredentialIdByThread = new Map(entry.mcpCredentialIdByThread);
                   mcpCredentialIdByThread.set(input.threadId, mcpCredentialId);
                   const updated = new Map(current);
                   updated.set(key, { ...entry, mcpCredentialIdByThread });
-                  return updated;
+                  return [true, updated] as const;
                 });
+                // Detached while preparing: its detach found no credential to end, so this does.
+                if (!recorded && Option.isSome(mcpGateway)) {
+                  yield* mcpGateway.value.revokeCredential(mcpCredentialId);
+                }
               }
               const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
               if (entry !== undefined) {
@@ -4062,11 +4079,22 @@ export const layerWithOptions = (
               };
               const updated = new Map(current);
               updated.set(key, updatedEntry);
+              const detachedCredential = entry.mcpCredentialIdByThread.get(input.threadId);
+              // A replacement sharing the credential keeps its routes, as in releaseEntry.
+              const heldElsewhere =
+                detachedCredential !== undefined &&
+                (isMcpCredentialReserved(input.threadId, detachedCredential) ||
+                  Array.from(updated.entries()).some(
+                    ([otherKey, other]) =>
+                      otherKey !== key &&
+                      (other.attachedThreadIds.has(input.threadId) ||
+                        other.mcpCredentialIdByThread.get(input.threadId) === detachedCredential),
+                  ));
               return [
                 Option.some({
                   entry: updatedEntry,
                   idleUnloadFibers,
-                  mcpCredentialId: entry.mcpCredentialIdByThread.get(input.threadId),
+                  mcpCredentialId: heldElsewhere ? undefined : detachedCredential,
                 }),
                 updated,
               ] as const;
