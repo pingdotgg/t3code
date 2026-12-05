@@ -213,16 +213,33 @@ export const deliverHaloRelease = Effect.fn("haloRelease.deliver")(function* <Er
         "An upload retry requires a previous unconfirmed attempt and no Apple upload or build.",
     });
   }
+  let uploadFailure: Option.Option<Error> = Option.none();
   if (!uploadStarted(state) || retryUpload) {
     const started: State = { ...state, progress: { _tag: "uploading", archiveHash } };
     yield* operations.save(started);
     state = started;
     const uploaded = yield* Effect.result(operations.upload());
     if (uploaded._tag === "Failure") {
+      uploadFailure = Option.some(uploaded.failure);
       yield* Console.warn("Xcode did not confirm the upload. Checking its delivery receipt.");
     }
     yield* recoverUpload;
     releases = yield* operations.releases();
+  }
+
+  if (!uploadIdOf(state)) {
+    if (releases.builds.some(matches) || releases.uploads.some(matches)) {
+      return yield* new HaloReleaseError({
+        message:
+          "Apple has a build that could not be matched to this archive’s Xcode delivery receipt.",
+      });
+    }
+    if (Option.isSome(uploadFailure)) {
+      return yield* Effect.fail(uploadFailure.value);
+    }
+    return yield* new HaloReleaseError({
+      message: `Xcode’s upload.log contains no buildUploads ID for ${releaseLabel(state)}. Inspect upload.log and App Store Connect before running --retry-upload.`,
+    });
   }
 
   let unexpectedUpload = false;
@@ -333,14 +350,27 @@ const resolveCommit = Effect.fn("haloRelease.resolveCommit")(function* (
   return yield* decodeCommit(commit);
 });
 
-const findComparison = Effect.fn("haloRelease.findComparison")(function* (
+const compareUploadedDatesDesc = (a: string, b: string) => {
+  const timeA = Date.parse(a);
+  const timeB = Date.parse(b);
+  const finiteA = Number.isFinite(timeA);
+  const finiteB = Number.isFinite(timeB);
+  if (finiteA && finiteB) {
+    if (timeB !== timeA) return timeB - timeA;
+    return b.localeCompare(a);
+  }
+  if (finiteA !== finiteB) return finiteB ? 1 : -1;
+  return b.localeCompare(a);
+};
+
+export const findComparison = Effect.fn("haloRelease.findComparison")(function* (
   repoRoot: string,
   buildRoot: string,
   builds: ReadonlyArray<HaloBuild>,
 ) {
   const prior = builds
     .filter((build) => build.distributed)
-    .toSorted((a, b) => b.uploadedDate.localeCompare(a.uploadedDate))[0];
+    .toSorted((a, b) => compareUploadedDatesDesc(a.uploadedDate, b.uploadedDate))[0];
   if (!prior) return null;
   yield* decodeVersion(prior.version);
   yield* decodeBuildNumber(prior.build);

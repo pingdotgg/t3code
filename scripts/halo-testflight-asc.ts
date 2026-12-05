@@ -95,8 +95,7 @@ export function haloAscFromRequest(request: Request) {
     const builds: HaloBuild[] = [];
     for (const item of buildPages.results) {
       const release = releases.get(item.relationships?.preReleaseVersion?.data?.id ?? "");
-      if (!release)
-        return yield* fail("A build is missing its App Store Connect version information.");
+      if (!release) continue;
       const actualVersion = string(release.attributes?.version);
       if (release.attributes?.platform !== "IOS" || (version && version !== actualVersion))
         continue;
@@ -104,7 +103,7 @@ export function haloAscFromRequest(request: Request) {
       const processingState = string(item.attributes?.processingState);
       const audience = string(item.attributes?.buildAudienceType);
       const uploadedDate = string(item.attributes?.uploadedDate);
-      if (!build || !actualVersion || !processingState || !audience || !uploadedDate)
+      if (!build || !actualVersion || !processingState || !uploadedDate)
         return yield* fail("App Store Connect returned incomplete build information.");
       builds.push({
         id: item.id,

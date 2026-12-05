@@ -71,15 +71,27 @@ struct SubscriptionUsageTimelineProvider: AppIntentTimelineProvider {
   }
 
   func parseTimeline(configuration: SubscriptionUsageConfigurationAppIntent) -> [SubscriptionUsageTimelineEntry] {
+    let fallback = [
+      SubscriptionUsageTimelineEntry(
+        date: Date(),
+        name: "SubscriptionUsage",
+        props: WidgetsLayoutRegistry.initialProps(for: "SubscriptionUsage"),
+        entryIndex: nil,
+        configuration: configuration
+      )
+    ]
     guard let timeline = WidgetsStorage.getArray(forKey: "__expo_widgets_SubscriptionUsage_timeline") else {
-      return [SubscriptionUsageTimelineEntry(date: Date(), name: "SubscriptionUsage", props: WidgetsLayoutRegistry.initialProps(for: "SubscriptionUsage"), entryIndex: nil, configuration: configuration)]
+      return fallback
     }
-    let entries: [SubscriptionUsageTimelineEntry?] = timeline.enumerated().map { index, entry in
-      guard let entry = entry as? [String: Any], let timestamp = entry["timestamp"] as? Int, let props = entry["props"] as? [String: Any] else {
+    let entries: [SubscriptionUsageTimelineEntry] = timeline.enumerated().compactMap { index, entry in
+      guard let entry = entry as? [String: Any],
+            let timestamp = (entry["timestamp"] as? NSNumber)?.doubleValue,
+            timestamp.isFinite,
+            let props = entry["props"] as? [String: Any] else {
         return nil
       }
       return SubscriptionUsageTimelineEntry(
-        date: Date(timeIntervalSince1970: Double(timestamp) / 1000),
+        date: Date(timeIntervalSince1970: timestamp / 1000),
         name: "SubscriptionUsage",
         props: props,
         entryIndex: index,
@@ -87,7 +99,7 @@ struct SubscriptionUsageTimelineProvider: AppIntentTimelineProvider {
       )
     }
 
-    return entries.compactMap(\.self)
+    return entries.isEmpty ? fallback : entries
   }
 }
 

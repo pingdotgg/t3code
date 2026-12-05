@@ -253,17 +253,24 @@ const inspectProvision = Effect.fn("haloNative.inspectProvision")(function* (
   return certificateHashes.map((fingerprint) => fingerprint.toUpperCase());
 });
 
+export function parseAppleDistributionIdentities(output: string): string[] {
+  return Array.from(
+    new Set(
+      output
+        .split("\n")
+        .flatMap(
+          (line) => /^\s*\d+\)\s+([A-F0-9]{40})\s+"Apple Distribution:/.exec(line)?.[1] ?? [],
+        ),
+    ),
+  );
+}
+
 const signingCertificate = Effect.fn("haloNative.signingCertificate")(function* (home: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const identities = (yield* read("/usr/bin/security", [
-    "find-identity",
-    "-v",
-    "-p",
-    "codesigning",
-  ]))
-    .split("\n")
-    .flatMap((line) => /^\s*\d+\)\s+([A-F0-9]{40})\s+"Apple Distribution:/.exec(line)?.[1] ?? []);
+  const identities = parseAppleDistributionIdentities(
+    yield* read("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"]),
+  );
   if (identities.length === 0)
     return yield* failure(
       "No valid Apple Distribution identity is available in the local keychain.",
@@ -552,12 +559,11 @@ const stageProject = Effect.fn("haloNative.stageProject")(function* (
     yield* fs.readFileString(podfile);
     return yield* appProject;
   }).pipe(Effect.option);
-  let project = Option.getOrUndefined(ready);
-  if (!project) {
+  if (Option.isNone(ready)) {
     yield* Console.log("Staging Halo’s checked-in production iOS project.");
     yield* fs.copy(projectSource, ios, { overwrite: true });
     yield* validateNativeProject(ios);
-    project = yield* appProject;
+    yield* appProject;
   }
 
   const registryPath = path.join(ios, "ExpoWidgetsTarget", `${REGISTRY_NAME}.config.json`);
@@ -623,6 +629,7 @@ const stageProject = Effect.fn("haloNative.stageProject")(function* (
     "production",
     entitlementPath,
   ]);
+  const project = yield* appProject;
   const signedProject = yield* Effect.try({
     try: () =>
       configureHaloReleaseSigning(project, HALO_TARGETS, {
@@ -683,11 +690,19 @@ const launcherIconHashes = Effect.fn("haloNative.launcherIconHashes")(function* 
 export const verifyArchivedHaloLauncherHashes = Effect.fn("haloNative.verifyArchivedIconHashes")(
   function* (app: string, expected: Record<string, unknown>) {
     const path = yield* Path.Path;
+    const expectedHashes: Record<string, string> = {};
+    for (const { file } of LAUNCHER_ICONS) {
+      const value = expected[file];
+      if (typeof value !== "string" || value.length === 0) {
+        return yield* failure(`The Halo archive receipt is missing the expected ${file} hash.`);
+      }
+      expectedHashes[file] = value;
+    }
     const actual = yield* launcherIconHashes(
       app,
       yield* readHaloPlist(path.join(app, "Info.plist")),
     );
-    yield* expectHaloFields("Archived Halo launcher artwork", expected, actual);
+    yield* expectHaloFields("Archived Halo launcher artwork", actual, expectedHashes);
   },
 );
 

@@ -22,6 +22,8 @@ class ShareIntoViewController: SLComposeServiceViewController {
     return _appGroupId
   }
 
+  private var hasHandledShare = false
+
   // MARK: - Lifecycle
 
   override func didSelectPost() {
@@ -40,6 +42,9 @@ class ShareIntoViewController: SLComposeServiceViewController {
   // MARK: - Core Logic
 
   private func handleShare() {
+    guard !hasHandledShare else { return }
+    hasHandledShare = true
+
     guard let items = extensionContext?.inputItems as? [NSExtensionItem] else {
       self.extensionContext?.completeRequest(returningItems: nil)
       return
@@ -202,6 +207,13 @@ class ShareIntoViewController: SLComposeServiceViewController {
   // MARK: - File Management
 
   private func copyAndProcessFile(url: URL, type: ShareType) -> SharePayload? {
+    let didStartAccessing = url.startAccessingSecurityScopedResource()
+    defer {
+      if didStartAccessing {
+        url.stopAccessingSecurityScopedResource()
+      }
+    }
+
     let fileName = safeShareFileName(url.lastPathComponent, fallback: UUID().uuidString)
     guard let destinationURL = try? ShareIntoFileStore(appGroupId: appGroupId)?.makeDestination(fileName: fileName) else {
       return nil
@@ -260,21 +272,19 @@ class ShareIntoViewController: SLComposeServiceViewController {
       fatalError("The app scheme \(hostAppScheme) is invalid - it is not possible to create a valid deep link URL with it")
     }
 
-    openURL(url)
-    self.close()
-  }
-
-  // This is a hack that allows us to open the main app target from a share-extension target. Technically this is really
-  // discouraged by apple, but I've found that multiple apps exist that use this method and pass the App Store review.
-  // We should mention this as a possible future issue in the docs.
-  private func openURL(_ url: URL) {
     var responder: UIResponder? = self
-    while responder != nil {
-      if let application = responder as? UIApplication {
-        application.open(url, options: [:], completionHandler: nil)
+    while let current = responder {
+      if let application = current as? UIApplication {
+        application.open(url, options: [:]) { _ in
+          Task { @MainActor in
+            self.close()
+          }
+        }
+        return
       }
-      responder = responder?.next
+      responder = current.next
     }
+    self.close()
   }
 
   private func close() {

@@ -10,6 +10,7 @@ import { readHaloUploadId } from "./halo-testflight.ts";
 import {
   decodeHaloReleaseState,
   deliverHaloRelease,
+  findComparison,
   generateHaloTestNotes,
   nextHaloBuildNumber,
   type HaloReleaseState,
@@ -352,3 +353,99 @@ it.effect("persists each delivery transition in order and never reuploads an ava
     assert.strictEqual(uploadCount, 1);
   }),
 );
+
+it.effect("fails immediately without polling when an upload fails with no upload ID", () =>
+  Effect.gen(function* () {
+    let waitCalls = 0;
+    let releaseFetches = 0;
+    const failed = yield* deliverHaloRelease(candidate, {
+      releases: () =>
+        Effect.sync(() => {
+          releaseFetches += 1;
+          return { builds: [], uploads: [] };
+        }),
+      save: () => Effect.void,
+      uploadEvidence: Effect.undefined,
+      upload: () => Effect.fail(failure),
+      finish: () => Effect.succeed(finished),
+      wait: Effect.sync(() => {
+        waitCalls += 1;
+      }),
+      attemptLimit: 40,
+    }).pipe(Effect.flip);
+    assert.deepStrictEqual(failed, failure);
+    assert.strictEqual(waitCalls, 0);
+    assert.strictEqual(releaseFetches, 2);
+  }),
+);
+
+it.effect("fails immediately without polling when resuming uploading state with no upload ID", () =>
+  Effect.gen(function* () {
+    let waitCalls = 0;
+    let releaseFetches = 0;
+    let uploads = 0;
+    const uploading: HaloReleaseState = {
+      ...candidate,
+      progress: { _tag: "uploading", archiveHash: "signed-archive" },
+    };
+    const failed = yield* deliverHaloRelease(uploading, {
+      releases: () =>
+        Effect.sync(() => {
+          releaseFetches += 1;
+          return { builds: [], uploads: [] };
+        }),
+      save: () => Effect.void,
+      uploadEvidence: Effect.undefined,
+      upload: () =>
+        Effect.sync(() => {
+          uploads += 1;
+        }),
+      finish: () => Effect.succeed(finished),
+      wait: Effect.sync(() => {
+        waitCalls += 1;
+      }),
+      attemptLimit: 40,
+    }).pipe(Effect.flip);
+    assert.strictEqual(failed._tag, "HaloReleaseError");
+    assert.include(failed.message, "buildUploads ID");
+    assert.include(failed.message, "--retry-upload");
+    assert.strictEqual(uploads, 0);
+    assert.strictEqual(waitCalls, 0);
+    assert.strictEqual(releaseFetches, 1);
+  }),
+);
+
+it.layer(NodeServices.layer)("findComparison timestamp ordering", (it) => {
+  it.effect("sorts RFC 3339 timestamps with different UTC offsets chronologically", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const earlierChronologically: HaloBuild = {
+        ...build,
+        id: "build-earlier",
+        build: "5",
+        distributed: true,
+        // 17:30:00Z — lexically larger than 10:00:00-08:00, but chronologically earlier.
+        uploadedDate: "2026-12-05T10:30:00-07:00",
+      };
+      const laterChronologically: HaloBuild = {
+        ...build,
+        id: "build-later",
+        build: "6",
+        distributed: true,
+        // 18:00:00Z — chronologically newer than 10:30:00-07:00.
+        uploadedDate: "2026-12-05T10:00:00-08:00",
+      };
+      const comparison = yield* findComparison(root, root, [
+        earlierChronologically,
+        laterChronologically,
+      ]);
+      assert.deepStrictEqual(comparison, {
+        version: "3.0.0",
+        buildNumber: "6",
+        buildId: "build-later",
+        source: null,
+      });
+    }),
+  );
+});

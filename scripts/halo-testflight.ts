@@ -6,6 +6,7 @@ import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -52,6 +53,33 @@ export const readHaloUploadId = Effect.fn("haloTestFlight.readUploadId")(functio
   if (ids.size === 1) return ids.values().next().value;
 });
 
+const UPLOAD_HOST_KEYS = [
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "TMPDIR",
+  "LANG",
+  "DEVELOPER_DIR",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+] as const;
+
+const readUploadEnv = Effect.forEach(UPLOAD_HOST_KEYS, (key) =>
+  Config.option(Config.String(key)).pipe(
+    Effect.map((value) => [key, Option.getOrUndefined(value)] as const),
+  ),
+).pipe(
+  Effect.map((entries) => {
+    const host = Object.fromEntries(entries.filter(([, value]) => value !== undefined));
+    return { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", ...host };
+  }),
+);
+
 export const uploadHaloArchive = Effect.fn("haloTestFlight.uploadArchive")(function* (
   options: ArchiveOptions & { readonly exportPath: string; readonly log?: string },
 ) {
@@ -59,6 +87,7 @@ export const uploadHaloArchive = Effect.fn("haloTestFlight.uploadArchive")(funct
   const keyPath = yield* Config.String("HALO_ASC_KEY_PATH");
   const keyId = yield* Config.String("HALO_ASC_KEY_ID");
   const issuerId = yield* Config.String("HALO_ASC_ISSUER_ID");
+  const env = yield* readUploadEnv;
   const child = yield* spawner.spawn(
     ChildProcess.make(
       "/usr/bin/xcodebuild",
@@ -78,7 +107,7 @@ export const uploadHaloArchive = Effect.fn("haloTestFlight.uploadArchive")(funct
         issuerId,
       ],
       {
-        env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+        env,
         stdout: options.log ? "pipe" : "inherit",
         stderr: options.log ? "pipe" : "inherit",
       },

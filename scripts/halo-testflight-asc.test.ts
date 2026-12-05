@@ -186,3 +186,90 @@ it.effect("lists older builds with no upload relation but cannot finish them wit
     assert.deepStrictEqual(fake.writes, []);
   }),
 );
+
+it.effect(
+  "tolerates unrelated builds missing preReleaseVersion and processing builds without buildAudienceType",
+  () =>
+    Effect.gen(function* () {
+      const client = haloAscFromRequest((path) => {
+        if (path === `apps/${app}`)
+          return Effect.succeed({
+            data: {
+              id: app,
+              attributes: { name: "Halo Remote Client", bundleId: "com.columbuslabs.halo" },
+            },
+          });
+        if (path === `apps/${app}/betaGroups?limit=200`)
+          return Effect.succeed({
+            data: [{ id: group, attributes: { name: "Halo Internal", isInternalGroup: true } }],
+          });
+        if (path.startsWith("builds?"))
+          return Effect.succeed({
+            data: [
+              {
+                id: "orphan-build",
+                attributes: {
+                  version: "1",
+                  processingState: "EXPIRED",
+                  uploadedDate: "2026-01-01T00:00:00Z",
+                },
+                relationships: {
+                  preReleaseVersion: { data: null },
+                },
+              },
+              {
+                id: "processing-build",
+                attributes: {
+                  version: "7",
+                  processingState: "PROCESSING",
+                  buildAudienceType: null,
+                  uploadedDate: "2026-12-05T02:00:00Z",
+                },
+                relationships: {
+                  preReleaseVersion: { data: { id: "prerelease" } },
+                  buildUpload: { data: { id: "processing-upload" } },
+                },
+              },
+              {
+                id: build.id,
+                attributes: {
+                  version: build.build,
+                  processingState: build.processingState,
+                  buildAudienceType: build.audience,
+                  uploadedDate: build.uploadedDate,
+                },
+                relationships: {
+                  preReleaseVersion: { data: { id: "prerelease" } },
+                  buildUpload: { data: { id: build.uploadId } },
+                },
+              },
+            ],
+            included: [
+              {
+                id: "prerelease",
+                type: "preReleaseVersions",
+                attributes: { version: build.version, platform: "IOS" },
+              },
+            ],
+          });
+        if (path === `betaGroups/${group}/builds?limit=200`) return Effect.succeed({ data: [] });
+        if (path === `apps/${app}/buildUploads?limit=200`) return Effect.succeed({ data: [] });
+        return Effect.fail(new HaloAscError({ message: `Unexpected request ${path}` }));
+      });
+
+      const result = yield* client.listReleases("3.0.0");
+      assert.deepStrictEqual(result.builds, [
+        {
+          id: "processing-build",
+          build: "7",
+          version: "3.0.0",
+          processingState: "PROCESSING",
+          audience: "",
+          uploadedDate: "2026-12-05T02:00:00Z",
+          uploadId: "processing-upload",
+          distributed: false,
+        },
+        build,
+      ]);
+    }),
+);

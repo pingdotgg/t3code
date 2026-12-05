@@ -11,9 +11,15 @@ import {
   assertNativeHaloPlist,
   canonicalWidgetImports,
   matchesHaloPodLock,
+  parseAppleDistributionIdentities,
   verifyArchivedHaloLauncherHashes,
 } from "./halo-testflight-native.ts";
-import { configureHaloReleaseSigning } from "./lib/halo-testflight-xcode.ts";
+import { HALO_TARGETS } from "./halo-testflight-archive.ts";
+import {
+  configureHaloReleaseSigning,
+  haloReleaseBuildSettings,
+  makeXcodeProjectReader,
+} from "./lib/halo-testflight-xcode.ts";
 
 const it = makeMethods(viteIt);
 
@@ -130,7 +136,11 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       yield* verifyArchivedHaloLauncherHashes(app, expected);
       yield* fs.writeFileString(ipad, "stale image");
       const stale = yield* verifyArchivedHaloLauncherHashes(app, expected).pipe(Effect.flip);
-      expect(stale.message).toMatch(/AppIcon76x76/);
+      expect(stale.message).toContain(`expected ${expected["AppIcon76x76@2x~ipad.png"]}`);
+      const staleDigest = yield* Effect.promise(() =>
+        crypto.subtle.digest("SHA-256", new TextEncoder().encode("stale image")),
+      );
+      expect(stale.message).not.toContain(new Uint8Array(staleDigest).toHex());
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -180,3 +190,34 @@ it("configures Release signing and refuses a stale app bundle ID", () => {
     configureHaloReleaseSigning(project, [{ ...targets[0]!, id: "wrong" }], options),
   ).toThrow("Wrong Release bundle identifier");
 });
+
+it("deduplicates identical Apple Distribution identities across keychains", () => {
+  const sha = "A".repeat(40);
+  const other = "B".repeat(40);
+  const output = [
+    `  1) ${sha} "Apple Distribution: Columbus Labs LLC (78PXX669LQ)"`,
+    `  2) ${sha} "Apple Distribution: Columbus Labs LLC (78PXX669LQ)"`,
+    `  3) ${other} "Apple Development: Zach (78PXX669LQ)"`,
+    "     3 valid identities found",
+  ].join("\n");
+  expect(parseAppleDistributionIdentities(output)).toEqual([sha]);
+});
+
+it.effect("parses and validates the checked-in Halo Xcode project", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const mobileManifest = yield* path.fromFileUrl(
+      new URL("../apps/mobile/package.json", import.meta.url),
+    );
+    const pbxproj = yield* path.fromFileUrl(
+      new URL("../apps/mobile/native/ios/Halo.xcodeproj/project.pbxproj", import.meta.url),
+    );
+    const readProject = makeXcodeProjectReader(mobileManifest);
+    const settings = haloReleaseBuildSettings(readProject(pbxproj), HALO_TARGETS);
+    expect(settings.map((entry) => entry.target.target)).toEqual([
+      "Halo",
+      "ExpoWidgetsTarget",
+      "expo-sharing-extension",
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

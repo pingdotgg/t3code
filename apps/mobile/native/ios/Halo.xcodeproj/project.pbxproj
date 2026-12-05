@@ -16,6 +16,7 @@
 		4DEAEE4D934A45D6BC23D10C /* DMSans_500Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3252FF0A2E714D3AA6B948BC /* DMSans_500Medium.ttf */; };
 		54D4B35393324B609493CA7D /* ExpoWidgetsTarget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9142C7FBFEF24F4FAC37724A /* ExpoWidgetsTarget.appex */; };
 		5AFB381DBED84908A4079805 /* index.swift in Sources */ = {isa = PBXBuildFile; fileRef = D480FB2A65954A958AFD3C17 /* index.swift */; };
+		9D3C7A418E2B46F5B04D82E1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 4E8B2C197D3A4F50A91E63B2 /* PrivacyInfo.xcprivacy */; };
 		AD469D1C943741D8A0EB75AD /* expo-sharing-extension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A93241B98F0B43F0BB67E731 /* expo-sharing-extension.appex */; };
 		AD4DF218BC064460BA7C0324 /* DMSans_700Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A6EDB0B6CB9F4820836F1509 /* DMSans_700Bold.ttf */; };
 		B8FE401D36BF4C25A1EE5168 /* AgentActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35EA7061CE7847DABA6A8CD4 /* AgentActivity.swift */; };
@@ -39,6 +40,13 @@
 			remoteGlobalIDString = F91750418F6D4B9B86602C2B;
 			remoteInfo = ExpoWidgetsTarget;
 		};
+		6A4E2F918C3D4B7EA15F028C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 83CBB9F71A601CBA00E9B192 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 595C1BE9896B4871AD8D1C49;
+			remoteInfo = "expo-sharing-extension";
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -54,16 +62,6 @@
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		D08D2F2D693544648341A714 /* Embed Foundation Extensions */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 13;
-			files = (
-			);
-			name = "Embed Foundation Extensions";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -75,6 +73,7 @@
 		1A055C8C928F4564870D0C7F /* ShareIntoFileStore.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = ShareIntoFileStore.swift; path = "../node_modules/expo-sharing/ios/shared/ShareIntoFileStore.swift"; sourceTree = SOURCE_ROOT; };
 		3252FF0A2E714D3AA6B948BC /* DMSans_500Medium.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = DMSans_500Medium.ttf; path = "../node_modules/@expo-google-fonts/dm-sans/500Medium/DMSans_500Medium.ttf"; sourceTree = SOURCE_ROOT; };
 		35EA7061CE7847DABA6A8CD4 /* AgentActivity.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = AgentActivity.swift; path = AgentActivity.swift; sourceTree = "<group>"; };
+		4E8B2C197D3A4F50A91E63B2 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; name = PrivacyInfo.xcprivacy; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		582C664CE1B87C879B385DD1 /* ExpoModulesProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpoModulesProvider.swift; path = "Pods/Target Support Files/Pods-Halo/ExpoModulesProvider.swift"; sourceTree = "<group>"; };
 		69BBDCD0B1C142CA8A5A99A2 /* ShareProtocol.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = ShareProtocol.swift; path = "../node_modules/expo-sharing/ios/shared/ShareProtocol.swift"; sourceTree = SOURCE_ROOT; };
 		6AF087CCCC9646EA8FE7A034 /* SubscriptionUsage.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = SubscriptionUsage.swift; path = SubscriptionUsage.swift; sourceTree = "<group>"; };
@@ -271,6 +270,7 @@
 				B8B1037D172443CAA9AE1095 /* ShareIntoViewController.swift */,
 				DABAD3F5D5984D64976B1C6D /* expo-sharing-extension.entitlements */,
 				71BF6333B2954C2AB6D7C63F /* Info.plist */,
+				4E8B2C197D3A4F50A91E63B2 /* PrivacyInfo.xcprivacy */,
 				28A7EA1DFBA549F285C2F6F2 /* shared */,
 			);
 			name = "expo-sharing-extension";
@@ -301,13 +301,13 @@
 				800E24972A6A228C8D4807E9 /* [CP] Copy Pods Resources */,
 				BF99AD4A13B84CF391279079 /* [Expo Dev Launcher] Strip Local Network Keys for Release */,
 				C6780D17943D47A7950B40E8 /* Embed Foundation Extensions */,
-				D08D2F2D693544648341A714 /* Embed Foundation Extensions */,
 				2A19A1655AEA8E746F45E91B /* [CP] Embed Pods Frameworks */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				02724FA2914C4D22B8FDF2D0 /* PBXTargetDependency */,
+				7B5F3A829D4E4C6FB26E139D /* PBXTargetDependency */,
 			);
 			name = Halo;
 			productName = Halo;
@@ -411,6 +411,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9D3C7A418E2B46F5B04D82E1 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -732,6 +733,11 @@
 			target = F91750418F6D4B9B86602C2B /* ExpoWidgetsTarget */;
 			targetProxy = 1B24DFD9BD2F4F828219E668 /* PBXContainerItemProxy */;
 		};
+		7B5F3A829D4E4C6FB26E139D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 595C1BE9896B4871AD8D1C49 /* expo-sharing-extension */;
+			targetProxy = 6A4E2F918C3D4B7EA15F028C /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -744,9 +750,9 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ExpoWidgetsTarget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = ExpoWidgetsTarget;
+				INFOPLIST_KEY_CFBundleDisplayName = Halo;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 3.0.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
 				PRODUCT_BUNDLE_IDENTIFIER = com.columbuslabs.halo.widgets;
@@ -839,15 +845,15 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ExpoWidgetsTarget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = ExpoWidgetsTarget;
+				INFOPLIST_KEY_CFBundleDisplayName = Halo;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 3.0.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
 				PRODUCT_BUNDLE_IDENTIFIER = com.columbuslabs.halo.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -899,7 +905,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					/usr/lib/swift,
 					"$(inherited)",
@@ -962,7 +968,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					/usr/lib/swift,
 					"$(inherited)",
@@ -1000,7 +1006,7 @@
 				INFOPLIST_FILE = "expo-sharing-extension/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Halo;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1042,7 +1048,7 @@
 				INFOPLIST_FILE = "expo-sharing-extension/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Halo;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
