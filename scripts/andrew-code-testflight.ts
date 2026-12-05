@@ -22,7 +22,7 @@ export const ANDREW_CODE = {
   teamId: "RZY3NS8FM2",
   bundleId: "ai.makenewfriends.t3code",
   displayName: "Andrew Code",
-  // TestFlight already holds this train, so builds stack in it.
+  // Hand builds only (the runner passes the next TestFlight version): never go below 2.4.1.
   versionFloor: "2.4.1",
   // Never configurable: saved environments and the T3 Connect session live in this group.
   keychainGroup: "$(AppIdentifierPrefix)com.t3tools.t3code",
@@ -125,18 +125,23 @@ export function resolvedConfigProblems(config: unknown, expectedVersion: string)
       `ios.entitlements keychain-access-groups is ${JSON.stringify(groups)}, expected it to contain ${ANDREW_CODE.keychainGroup}.`,
     );
   }
-  for (const [label, path] of [
-    ["clerk.publishableKey", ["clerk", "publishableKey"]],
-    ["clerk.jwtTemplate", ["clerk", "jwtTemplate"]],
-    ["relay.url", ["relay", "url"]],
-  ] as const) {
-    if (!isSet(at(config, "extra", ...path))) {
-      problems.push(
+  return [...problems, ...t3ConnectProblems(config)];
+}
+
+/** The app hides T3 Connect unless all three public values are baked into `extra`. */
+export function t3ConnectProblems(config: unknown): string[] {
+  return (
+    [
+      ["clerk.publishableKey", ["clerk", "publishableKey"]],
+      ["clerk.jwtTemplate", ["clerk", "jwtTemplate"]],
+      ["relay.url", ["relay", "url"]],
+    ] as const
+  )
+    .filter(([, path]) => !isSet(at(config, "extra", ...path)))
+    .map(
+      ([label]) =>
         `extra.${label} is empty, so T3 Connect would be hidden in Settings. Set it in .env.example or the environment.`,
-      );
-    }
-  }
-  return problems;
+    );
 }
 
 /** The `keychain-access-groups` strings in `codesign -d --entitlements :-` output. */
@@ -246,12 +251,16 @@ const onlyEntry = Effect.fn("andrewCode.onlyEntry")(function* (directory: string
   return path.join(directory, names[0]!);
 });
 
-/** Checks the app the way Apple will see it: its bundle ID and its signed entitlements. */
+/**
+ * Checks the app the way Apple and the phone will see it: its bundle ID, its signed entitlements,
+ * and the Expo config expo-constants embedded during the archive (what the app reads at runtime).
+ */
 const verifyApp = Effect.fn("andrewCode.verifyApp")(function* (
   label: string,
   app: string,
   cwd: string,
 ) {
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const bundleId = (yield* capture(
     "/usr/libexec/PlistBuddy",
@@ -261,7 +270,13 @@ const verifyApp = Effect.fn("andrewCode.verifyApp")(function* (
   const keychainGroups = signedKeychainGroups(
     yield* capture("codesign", ["-d", "--entitlements", ":-", app], { cwd }),
   );
-  yield* failOnProblems(label, signedAppProblems({ bundleId, keychainGroups }));
+  const embeddedConfig = yield* fs
+    .readFileString(path.join(app, "EXConstants.bundle", "app.config"))
+    .pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))));
+  yield* failOnProblems(label, [
+    ...signedAppProblems({ bundleId, keychainGroups }),
+    ...t3ConnectProblems(embeddedConfig),
+  ]);
   yield* Console.log(
     `==> Verified ${label}: ${bundleId}, keychain group ${ANDREW_CODE.signedKeychainGroup}`,
   );
@@ -331,7 +346,7 @@ const ship = Effect.fn("andrewCode.ship")(function* (options: {
     T3CODE_MOBILE_VERSION: marketingVersion,
     T3CODE_MOBILE_UPDATES_ENABLED: "0",
     EXPO_NO_GIT_STATUS: "1",
-    NODE_OPTIONS: "--max-old-space-size=4096",
+    NODE_OPTIONS: "--max-old-space-size=8192",
   };
   const inMobile = { cwd: mobile, env: buildEnvironment };
 
@@ -395,7 +410,9 @@ const ship = Effect.fn("andrewCode.ship")(function* (options: {
       `MARKETING_VERSION=${marketingVersion}`,
       "archive",
     ],
-    { cwd: ios },
+    // expo-constants re-reads app.config.ts and Metro inlines EXPO_PUBLIC_* during the archive,
+    // so without this env the shipped app loses its identity and hides T3 Connect.
+    { cwd: ios, env: buildEnvironment },
   );
   yield* verifyApp(
     "the archived app",

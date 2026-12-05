@@ -10,6 +10,7 @@ import {
   resolvedConfigProblems,
   signedAppProblems,
   signedKeychainGroups,
+  t3ConnectProblems,
 } from "./andrew-code-testflight.ts";
 
 it.effect("ships the runner's version, else the larger of the fork's version and the floor", () =>
@@ -64,6 +65,16 @@ const goodConfig = {
 
 it("accepts the resolved config of the Andrew Code build", () => {
   assert.deepEqual(resolvedConfigProblems(goodConfig, "2.4.1"), []);
+});
+
+it("rejects the embedded config of an archive built without the public values", () => {
+  assert.deepEqual(t3ConnectProblems(goodConfig), []);
+  // What expo-constants embeds when xcodebuild runs without the build environment.
+  const embedded = {
+    name: "T3 Code Dev",
+    extra: { clerk: { publishableKey: null, jwtTemplate: null }, relay: { url: null } },
+  };
+  assert.lengthOf(t3ConnectProblems(embedded), 3);
 });
 
 it("rejects a config that drops the keychain group or hides T3 Connect", () => {
