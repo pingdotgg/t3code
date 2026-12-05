@@ -4,6 +4,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import {
+  LIMIT_RECOVERY_ARM_ID_PREFIX,
+  LIMIT_RECOVERY_RESUME_ID_PREFIX,
+} from "./LimitRecoveryRequest.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -45,7 +49,7 @@ export function limitRecoveryCommand(
     if (!autoResume && (!snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",
-      commandId: CommandId.make(`limit-arm:${identity}`),
+      commandId: CommandId.make(`${LIMIT_RECOVERY_ARM_ID_PREFIX}${identity}`),
       threadId: thread.id,
       limitRecovery: {
         runId: thread.latestRunId,
@@ -64,8 +68,8 @@ export function limitRecoveryCommand(
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
   return {
     type: "message.dispatch",
-    commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
-    messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
+    commandId: CommandId.make(`${LIMIT_RECOVERY_RESUME_ID_PREFIX}${deliveryIdentity}`),
+    messageId: MessageId.make(`${LIMIT_RECOVERY_RESUME_ID_PREFIX}${deliveryIdentity}`),
     threadId: thread.id,
     usageLimitContinuationOfRunId: thread.latestRunId,
     ...(recovery.requestId === undefined
