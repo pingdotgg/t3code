@@ -10,12 +10,13 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   CONNECT_ONBOARDING_OPT_OUT_STORAGE_KEY,
   ConnectOnboardingOptOutSchema,
   EMPTY_CONNECT_ONBOARDING_OPT_OUT_STATE,
+  useConnectOnboardingTriggerStore,
 } from "~/cloud/connectOnboarding";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
@@ -63,7 +64,7 @@ function canPublishOnEnvironment(id: EnvironmentId | null): boolean {
 
 export default function ConnectOnboardingDialogContent() {
   // Pending Clerk sessions must not look signed out or activation would look like a new sign-in.
-  const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
+  const { isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
   const gt = useGT();
   const m = useMessages();
   const [optOutState, setOptOutState] = useLocalStorage(
@@ -103,7 +104,7 @@ export default function ConnectOnboardingDialogContent() {
     ? ["publish", "devices"]
     : ["devices"];
 
-  const [requestedAccount, setRequestedAccount] = useState<string | null>(null);
+  const requestedAccount = useConnectOnboardingTriggerStore((state) => state.requestedAccount);
   const [openForAccount, setOpenForAccount] = useState<string | null>(null);
   const [step, setStep] = useState<OnboardingStep>("devices");
   const [exposeEnvironment, setExposeEnvironment] = useState(true);
@@ -112,8 +113,6 @@ export default function ConnectOnboardingDialogContent() {
   const [dontShowAgain, setDontShowAgain] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
   const [prefilledFromLinkState, setPrefilledFromLinkState] = useState(false);
-  // Start undefined so an existing account never looks like a fresh sign-in.
-  const [observedAccount, setObservedAccount] = useState<string | null | undefined>(undefined);
 
   if (step === "publish" && sessionScopesKnown && !showPublishStep && !isApplying) {
     setStep("devices");
@@ -121,42 +120,48 @@ export default function ConnectOnboardingDialogContent() {
 
   const optOutAccounts = optOutState.optOutAccounts;
 
-  // A signed-in snapshot without userId is incomplete; recording signed-out would fake a fresh sign-in.
-  if (isLoaded && !(isSignedIn && !userId)) {
-    const nextAccount = isSignedIn && userId ? userId : null;
-    if (nextAccount !== observedAccount) {
-      setObservedAccount(nextAccount);
-      if (observedAccount !== undefined && nextAccount !== null) {
-        setRequestedAccount(nextAccount);
-      }
-    }
-  }
-
   if (openForAccount !== null && (!isSignedIn || userId !== openForAccount)) {
     setOpenForAccount(null);
-  }
-  if (requestedAccount !== null && (!isSignedIn || userId !== requestedAccount)) {
-    setRequestedAccount(null);
   }
 
   // Wait for the publish target before opening; otherwise the wizard can freeze on devices before publish
   // becomes available.
   const publishStepDecided = !canManageRelay || controller.linkState.target !== null;
+  const activeRequestedAccount =
+    requestedAccount !== null && isSignedIn && userId === requestedAccount
+      ? requestedAccount
+      : null;
+  const shouldSkipRequestedAccount =
+    activeRequestedAccount !== null &&
+    (homeScreenAddsComputers || optOutAccounts.includes(activeRequestedAccount));
 
-  if (requestedAccount !== null && openForAccount === null) {
-    if (homeScreenAddsComputers || optOutAccounts.includes(requestedAccount)) {
-      setRequestedAccount(null);
-    } else if (sessionScopesKnown && publishStepDecided) {
-      setRequestedAccount(null);
-      setPrefilledFromLinkState(false);
-      setExposeEnvironment(true);
-      setPublishAgentActivity(true);
-      setRequireDeviceApproval(false);
-      setDontShowAgain(false);
-      setStep(canManageRelay && controller.linkState.target !== null ? "publish" : "devices");
-      setOpenForAccount(requestedAccount);
-    }
+  if (
+    activeRequestedAccount !== null &&
+    openForAccount === null &&
+    !shouldSkipRequestedAccount &&
+    sessionScopesKnown &&
+    publishStepDecided
+  ) {
+    setPrefilledFromLinkState(false);
+    setExposeEnvironment(true);
+    setPublishAgentActivity(true);
+    setRequireDeviceApproval(false);
+    setDontShowAgain(false);
+    setStep(canManageRelay && controller.linkState.target !== null ? "publish" : "devices");
+    setOpenForAccount(activeRequestedAccount);
   }
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes the pending onboarding trigger once opened, skipped, or superseded by sign-out
+  useEffect(() => {
+    if (requestedAccount === null) return;
+    if (
+      activeRequestedAccount === null ||
+      shouldSkipRequestedAccount ||
+      openForAccount === requestedAccount
+    ) {
+      useConnectOnboardingTriggerStore.getState().clearOnboardingRequest(requestedAccount);
+    }
+  }, [activeRequestedAccount, openForAccount, requestedAccount, shouldSkipRequestedAccount]);
 
   const linkStateData = controller.linkState.data;
   if (openForAccount !== null && !prefilledFromLinkState && linkStateData !== null) {
