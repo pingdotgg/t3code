@@ -132,6 +132,44 @@ it.effect("keeps the thread a view showed while its reopened stream has read not
   }).pipe(Effect.scoped),
 );
 
+it.effect("clears a bounded linked transcript when its owner deletes it", () =>
+  Effect.gen(function* () {
+    const deleted: OrchestrationV2ThreadStreamItem = {
+      kind: "event",
+      sequence: 2,
+      event: {
+        id: EventId.make("event:2"),
+        type: "thread.deleted",
+        threadId: v2Projection.thread.id,
+        occurredAt: v2Now,
+        payload: { ...v2Projection.thread, deletedAt: v2Now },
+      },
+    };
+    const views = yield* followLinkedThread({
+      items: Stream.make(snapshot(1, "older"), deleted, snapshot(3)),
+      historyPage: () => Effect.die("unused"),
+    }).pipe(Stream.runCollect);
+
+    const [shown, removed] = views;
+    expect(shown?.thread.historyCursor).toBe("older");
+    const terminal = keepLinkedThreadView(shown!, removed!);
+    expect({
+      sequence: terminal.thread.sequence,
+      hasProjection: terminal.thread.projection !== null,
+      historyCursor: terminal.thread.historyCursor,
+      partial: terminal.thread.partial,
+      error: terminal.error,
+    }).toEqual({
+      sequence: 2,
+      hasProjection: false,
+      historyCursor: null,
+      partial: null,
+      error: failure("thread_not_found"),
+    });
+    expect(views).toHaveLength(2);
+  }),
+);
+
 it.effect("loads the turns before a snapshot's window once per request", () =>
   Effect.gen(function* () {
     const asked: string[] = [];
