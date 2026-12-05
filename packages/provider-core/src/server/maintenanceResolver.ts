@@ -13,7 +13,7 @@ import {
   type ServerProvider,
   type ServerProviderVersionAdvisory,
 } from "@t3tools/contracts";
-import { compareSemverVersions, satisfiesSemverRange } from "@t3tools/shared/semver";
+import { compareSemverVersions, parseSemver, satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -464,7 +464,13 @@ const runProbe = Effect.fn("runProbe")(function* (
 
 const decodeOutdated = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Record(Schema.String, Schema.Struct({ latest: Schema.optional(Schema.String) })),
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        current: Schema.optional(Schema.String),
+        latest: Schema.optional(Schema.String),
+      }),
+    ),
   ),
 );
 const GlobalPackageList = Schema.Struct({
@@ -551,11 +557,29 @@ const runNpmGlobalLatestVersions = Effect.fn("runNpmGlobalLatestVersions")(funct
   const outdatedEntries = outdated ? Option.getOrUndefined(decodeOutdated(outdated)) : undefined;
   // npm prints failures such as an unreachable registry as `{"error": ...}`, also exiting 1.
   if (!outdatedEntries || "error" in outdatedEntries) return versions;
+  const current: string[] = [];
   for (const name of packageNames) {
-    versions.set(name, nonEmptyString(outdatedEntries[name]?.latest));
+    const entry = outdatedEntries[name];
+    const latest = nonEmptyString(entry?.latest);
+    if (!latest) {
+      current.push(name);
+      continue;
+    }
+    if (parseSemver(latest)?.prerelease.length) {
+      if (!parseSemver(entry?.current ?? "")?.prerelease.length) continue;
+      // outdated omits os/cpu restrictions. Let npm check the prerelease on this host.
+      const installable = yield* runProbe(
+        npmPath,
+        ["install", "-g", "--prefix", npmPrefix, "--dry-run", "--ignore-scripts", `${name}@latest`],
+        env,
+        [0],
+        NPM_REGISTRY_PROBE_TIMEOUT,
+      );
+      if (installable === null) continue;
+    }
+    versions.set(name, latest);
   }
   // An empty result means the installed version is still the eligible release.
-  const current = packageNames.filter((name) => versions.get(name) === null);
   if (current.length === 0) return versions;
   const listed = yield* runProbe(
     npmPath,
