@@ -14,6 +14,7 @@ import "~/index.css";
 import { act, fakeTimers, render } from "../../../test/render";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
 it("keeps each registry image when adding a model from another ACP agent", async () => {
@@ -386,4 +387,55 @@ it("opens the next provider's tooltip at once while moving down the picker sideb
   await userEvent.hover(second);
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
+});
+
+it("picks the row above while the row below shows its details tooltip", async () => {
+  const instanceId = ProviderInstanceId.make("opencode");
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("opencode"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  const slugs = ["a", "b", "c"].map((letter) => `openai/gpt-6.2-${letter}-healthcare-fast`);
+  const options = new Map([
+    [instanceId, slugs.map((slug, index) => ({ slug, name: `Model ${"ABC"[index]}` }))],
+  ]);
+  const onInstanceModelChange = vi.fn();
+
+  // The app's shared tooltip, unlike Base UI's fallback, takes pointer events.
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={instanceId}
+        model={slugs[0]!}
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={options}
+        triggerAriaLabel="Choose model"
+        onInstanceModelChange={onInstanceModelChange}
+      />
+    </SharedTooltipProvider>,
+  );
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  await userEvent.hover(page.getByRole("option", { name: /Model C/ }));
+  await expect.element(page.getByText(slugs[2]!, { exact: true })).toBeVisible();
+  // The tooltip opens over the row above; the pointer must still reach that row.
+  const rowB = page.getByRole("option", { name: /Model B/ }).element();
+  const box = rowB.getBoundingClientRect();
+  expect(
+    rowB.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+  ).toBe(true);
+  await userEvent.click(rowB);
+  expect(onInstanceModelChange).toHaveBeenCalledWith(instanceId, slugs[1]);
 });

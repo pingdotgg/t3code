@@ -72,6 +72,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
       <SharedTooltipTrigger
         render={<div className="flex min-w-0 flex-1 items-center gap-2 text-left" />}
         disabled={Boolean(props.disabledReason)}
+        // The details open over the row above, so the pointer passes through to pick it.
+        className="pointer-events-none"
         label={
           <span className="flex flex-col">
             <span>{getDisplayModelName(model)}</span>
