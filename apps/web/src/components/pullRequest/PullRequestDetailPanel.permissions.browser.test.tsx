@@ -523,6 +523,8 @@ it("closes the base-branch freshness popover when scrolling swaps the header", a
   const expandedButton = expandedTrigger.element();
   const condensedButton = condensedTrigger.element();
   await expect.element(screen.getByText("Line 79")).toBeInTheDocument();
+  // The redesign clips a long description until it is opened.
+  await userEvent.click(screen.getByRole("button", { name: "Read more", exact: true }));
   let scroller = screen.getByText("Line 79").element().parentElement;
   while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
     scroller = scroller.parentElement;
