@@ -381,6 +381,9 @@ export function buildAndroidChromeConfigJson(input: {
     railUnselected: rail.unselectedColor,
     actionBg: v["--color-primary"],
     actionFg: v["--color-primary-foreground"],
+    inputText: flattenThemeColor(v["--color-foreground"], screen),
+    inputPlaceholder: flattenThemeColor(v["--color-placeholder"], screen),
+    inputCursor: flattenThemeColor(v["--color-focus"], screen),
     hasConnections,
     chatsTabIndex,
   });
