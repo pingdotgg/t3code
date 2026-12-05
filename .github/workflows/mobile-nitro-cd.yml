@@ -54,16 +54,14 @@ jobs:
       group: mobile-nitro-ios-testflight
       cancel-in-progress: false
     steps:
-      - name: Validate signing and App Store Connect secrets
+      - name: Validate App Store Connect secrets
         env:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          IOS_DISTRIBUTION_CERT_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERT_BASE64 }}
-          IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
         run: |
           missing=()
-          for name in APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER IOS_DISTRIBUTION_CERT_BASE64 IOS_DISTRIBUTION_CERT_PASSWORD; do
+          for name in APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
             if [ -z "${!name}" ]; then
               missing+=("$name")
             fi
@@ -121,55 +119,17 @@ jobs:
       - name: Prepare native iOS project
         run: vp run --filter @t3tools/mobile-nitro prepare:native
 
-      - name: Configure temporary signing keychain and ASC auth key
+      - name: Write App Store Connect auth key
         env:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          IOS_DISTRIBUTION_CERT_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERT_BASE64 }}
-          IOS_DISTRIBUTION_CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
         run: |
-          keychain="$RUNNER_TEMP/t3-nitro-signing.keychain-db"
-          keychain_password="$(openssl rand -hex 24)"
-          cert_path="$RUNNER_TEMP/ios-distribution.p12"
-          wwdr_path="$RUNNER_TEMP/AppleWWDRCAG3.cer"
           key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
-
-          curl -fsSL -o "$wwdr_path" https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer
-          sudo security add-certificates -k /Library/Keychains/System.keychain "$wwdr_path" || true
-
-          security create-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -lut 3600 "$keychain"
-          security unlock-keychain -p "$keychain_password" "$keychain"
-          existing_keychains=()
-          while IFS= read -r line; do
-            trimmed="$(echo "$line" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')"
-            [ -n "$trimmed" ] && existing_keychains+=("$trimmed")
-          done < <(security list-keychains -d user)
-          security list-keychains -d user -s "$keychain" "${existing_keychains[@]}"
-          security default-keychain -d user -s "$keychain"
-
-          security import "$wwdr_path" -k "$keychain" -A >/dev/null 2>&1 || true
-
           (
             umask 077
-            printf '%s' "$IOS_DISTRIBUTION_CERT_BASE64" | base64 --decode > "$cert_path"
             printf '%s\n' "$APPLE_API_KEY" > "$key_path"
           )
-
-          security import "$cert_path" \
-            -k "$keychain" \
-            -P "$IOS_DISTRIBUTION_CERT_PASSWORD" \
-            -f pkcs12 \
-            -T /usr/bin/codesign \
-            -T /usr/bin/security \
-            -T /usr/bin/productbuild
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
-          security find-identity -v -p codesigning "$keychain"
-
-          {
-            echo "NITRO_KEYCHAIN_PATH=$keychain"
-            echo "NITRO_ASC_KEY_PATH=$key_path"
-          } >> "$GITHUB_ENV"
+          echo "NITRO_ASC_KEY_PATH=$key_path" >> "$GITHUB_ENV"
 
       - name: Compute next TestFlight build number
         id: build_number
@@ -185,11 +145,11 @@ jobs:
           echo "value=$next_build" >> "$GITHUB_OUTPUT"
           echo "Next iOS TestFlight build number: $next_build"
 
+      # Ad-hoc archive with entitlements preserved; -exportArchive re-signs via Apple's
+      # Cloud-Managed Distribution certificate (no local .p12 or keychain required).
       - name: Archive iOS app
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           NEXT_BUILD: ${{ steps.build_number.outputs.value }}
         run: |
           team_id="${APPLE_TEAM_ID:-ARK85ZXQ4Z}"
@@ -200,11 +160,15 @@ jobs:
             -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/ReactNitro.xcarchive" \
             -clonedSourcePackagesDirPath "$PWD/apps/mobile-nitro/.nitro/ios/SourcePackages" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$NITRO_ASC_KEY_PATH" \
-            -authenticationKeyID "$APPLE_API_KEY_ID" \
-            -authenticationKeyIssuerID "$APPLE_API_ISSUER" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="-" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            PROVISIONING_PROFILE_REQUIRED=NO \
+            PROVISIONING_PROFILE_SUPPORTED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
             DEVELOPMENT_TEAM="$team_id" \
+            AppIdentifierPrefix="${team_id}." \
             CURRENT_PROJECT_VERSION="$NEXT_BUILD"
 
       - name: Export and upload to TestFlight
@@ -253,15 +217,10 @@ jobs:
             echo "- Commit: \`$GITHUB_SHA\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Clean up signing credentials
+      - name: Clean up App Store Connect credentials
         if: always()
         run: |
-          if [ -n "${NITRO_KEYCHAIN_PATH:-}" ]; then
-            security delete-keychain "$NITRO_KEYCHAIN_PATH" 2>/dev/null || true
-          fi
           rm -f \
-            "$RUNNER_TEMP/ios-distribution.p12" \
-            "$RUNNER_TEMP/AppleWWDRCAG3.cer" \
             "$RUNNER_TEMP/ExportOptions.plist" \
             "$RUNNER_TEMP"/AuthKey_*.p8
 
