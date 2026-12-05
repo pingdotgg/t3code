@@ -7,6 +7,8 @@ import type {
 } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { parseUrl } from "@t3tools/shared/url";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -309,12 +311,13 @@ function enrichSandboxEntry(
 
 function formatSinceTimestamp(value: string | number | null | undefined): string | null {
   if (value === null || value === undefined || value === "") return null;
-  const date = typeof value === "number" ? new Date(value * 1000) : new Date(value);
-  if (Number.isNaN(date.getTime())) {
+  const parsed = DateTime.make(typeof value === "number" ? value * 1000 : value);
+  if (Option.isNone(parsed)) {
     return typeof value === "string" ? value : null;
   }
+  const parts = DateTime.toParts(DateTime.setZone(parsed.value, DateTime.zoneMakeLocal()));
   const two = (n: number) => String(n).padStart(2, "0");
-  return `${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+  return `${two(parts.month)}-${two(parts.day)} ${two(parts.hour)}:${two(parts.minute)}`;
 }
 
 export function parseSandboxListOutput(
@@ -325,7 +328,7 @@ export function parseSandboxListOutput(
   if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
     const decoded = decodeSandboxListJson(trimmed);
     if (Result.isSuccess(decoded)) {
-      const entries = Array.isArray(decoded.success) ? decoded.success : decoded.success.sandboxes;
+      const entries = "sandboxes" in decoded.success ? decoded.success.sandboxes : decoded.success;
       return entries.map((entry) => {
         const since =
           entry.since ??
