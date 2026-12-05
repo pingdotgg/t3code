@@ -2071,6 +2071,16 @@ code {
 }
 
 .chat-markdown p,
+.chat-markdown ul,
+.chat-markdown ol,
+.chat-markdown blockquote,
+.chat-markdown pre,
+.chat-markdown .chat-markdown-table-container,
+.composer-tiptap ul,
+.composer-tiptap ol {
+  margin: 0.65rem 0;
+}
+
 /* Vim mode: the caret becomes a block on the character it acts on. */
 .composer-tiptap[data-vim-mode="normal"] {
   caret-color: transparent;
@@ -2110,16 +2120,6 @@ code {
   background: transparent;
   color: var(--foreground);
   font: inherit;
-}
-
-.chat-markdown ul,
-.chat-markdown ol,
-.chat-markdown blockquote,
-.chat-markdown pre,
-.chat-markdown .chat-markdown-table-container,
-.composer-tiptap ul,
-.composer-tiptap ol {
-  margin: 0.65rem 0;
 }
 
 :is(.chat-markdown, .composer-tiptap) h1,

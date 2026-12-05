@@ -41,9 +41,11 @@ export function VimrcSettings() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the saved vimrc through the lazily loaded vim engine, which alone knows its options
   useEffect(() => {
     let current = true;
-    void checkVimrc(vimrc).then((next) => {
-      if (current) setProblems(next);
-    });
+    void checkVimrc(vimrc)
+      .then((next) => {
+        if (current) setProblems(next);
+      })
+      .catch(() => {});
     return () => {
       current = false;
     };
@@ -67,6 +69,7 @@ export function VimrcSettings() {
           key={vimrc}
           aria-label={gt`Vim mappings`}
           rows={6}
+          maxLength={20_000}
           spellCheck={false}
           defaultValue={vimrc}
           onChange={() => {

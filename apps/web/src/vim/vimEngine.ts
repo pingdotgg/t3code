@@ -322,7 +322,7 @@ export class VimHost {
       this.buffer.text[head] !== undefined &&
       this.buffer.text[head] !== "\n"
     ) {
-      this.buffer.setSelection(head, head + 1);
+      this.buffer.setSelection(head, head + codePointWidthAt(this.buffer.text, head));
     }
     this.replaceSelection(text);
   }
@@ -649,6 +649,8 @@ export class VimHost {
         return this.state.textwidth;
       case "keyMap":
         return this.state.keyMap ?? "vim";
+      case "allowVisualBlock":
+        return false;
       default:
         return undefined;
     }
@@ -692,11 +694,15 @@ export class VimHost {
     Down: (host) => moveLine(host, 1),
     Backspace: (host) => {
       const head = host.buffer.selection.head;
-      if (head > 0) host.buffer.replace(head - 1, head, "");
+      if (head > 0) {
+        host.buffer.replace(head - previousCodePointWidth(host.buffer.text, head), head, "");
+      }
     },
     Delete: (host) => {
       const head = host.buffer.selection.head;
-      if (head < host.buffer.text.length) host.buffer.replace(head, head + 1, "");
+      if (head < host.buffer.text.length) {
+        host.buffer.replace(head, head + codePointWidthAt(host.buffer.text, head), "");
+      }
     },
   };
   static isWordChar(character: string) {
@@ -735,6 +741,18 @@ export class VimHost {
   }
 }
 
+function codePointWidthAt(text: string, offset: number): number {
+  const code = text.codePointAt(offset);
+  return code !== undefined && code > 0xffff ? 2 : 1;
+}
+
+function previousCodePointWidth(text: string, offset: number): number {
+  if (offset < 2) return 1;
+  const low = text.charCodeAt(offset - 1);
+  const high = text.charCodeAt(offset - 2);
+  return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff ? 2 : 1;
+}
+
 function moveCursor(host: VimHost, by: number) {
   const target = Math.max(0, Math.min(host.buffer.text.length, host.buffer.selection.head + by));
   host.buffer.setSelection(target, target);
@@ -764,8 +782,10 @@ const commands = {
   newlineAndIndent: (host: VimHost) => host.buffer.newline(),
   cursorCharLeft: (host: VimHost) => {
     const head = host.buffer.selection.head;
-    if (head > 0 && host.buffer.text[head - 1] !== "\n")
-      host.buffer.setSelection(head - 1, head - 1);
+    if (head > 0 && host.buffer.text[head - 1] !== "\n") {
+      const next = head - previousCodePointWidth(host.buffer.text, head);
+      host.buffer.setSelection(next, next);
+    }
   },
   indentAuto: () => {},
   toggleLineComment: () => {},
@@ -841,16 +861,18 @@ function openDialog(
   let closed = false;
   showDialog(host, dialog);
   const input = dialog.querySelector("input");
-  const close = (value?: string) => {
+  const close = (value?: string, restoreFocus = true) => {
     if (typeof value === "string") {
       if (input) input.value = value;
       return;
     }
     if (closed) return;
     closed = true;
-    if (host.state.dialog === dialog) showDialog(host, null);
-    host.focus();
+    const isCurrent = host.state.dialog === dialog;
+    if (isCurrent) showDialog(host, null);
+    if (restoreFocus && isCurrent) host.focus();
     options.onClose?.(dialog);
+    signal(host, "vim-dialog-done");
   };
   if (input) {
     if (options.value) {
@@ -862,21 +884,24 @@ function openDialog(
     input.addEventListener("keydown", (event) => {
       // The prompt owns its keys; nothing behind it may act on them.
       event.stopPropagation();
+      if (event.isComposing || event.keyCode === 229) return;
       if (options.onKeyDown?.(event, input.value, close)) return;
       if (event.key === "Enter") {
         event.preventDefault();
-        callback?.(input.value);
+        const value = input.value;
+        if (options.closeOnEnter !== false) close();
+        callback?.(value);
+        return;
       }
-      if (event.key === "Escape" || (options.closeOnEnter !== false && event.key === "Enter")) {
+      if (event.key === "Escape") {
         event.preventDefault();
-        input.blur();
         close();
       }
     });
     if (options.closeOnBlur !== false) {
       input.addEventListener("blur", () => {
         queueMicrotask(() => {
-          if (document.activeElement !== input) close();
+          if (document.activeElement !== input) close(undefined, false);
         });
       });
     }
@@ -925,16 +950,27 @@ export function detachVimHost(host: VimHost) {
   Vim.leaveVimMode(host as any);
 }
 
+export function clearVimSearch(host: VimHost) {
+  const vim = vimState(host);
+  host.removeOverlay();
+  vim.searchState_?.setOverlay(null);
+}
+
 export function enterVimInsertMode(host: VimHost) {
   const vim = vimState(host);
+  if (vim.visualMode) Vim.exitVisualMode(host as any);
+  (Vim as any).clearInputState(host);
+  vim.status = "";
   if (vim.insertMode) return;
-  Vim.handleKey(host as any, "i", "user");
+  (Vim as any).enterInsertMode(host);
 }
 
 export function enterVimNormalMode(host: VimHost) {
   const vim = vimState(host);
-  if (!vim.insertMode && !vim.visualMode) return;
-  Vim.handleKey(host as any, "<Esc>", "user");
+  if (vim.visualMode) Vim.exitVisualMode(host as any);
+  if (vim.insertMode) Vim.exitInsertMode(host as any);
+  (Vim as any).clearInputState(host);
+  vim.status = "";
 }
 
 /** The engine's name for a key event, such as `<C-j>`, or undefined for a lone modifier. */
@@ -954,10 +990,9 @@ export function handleVimKey(
   const key = Vim.vimKeyFromEvent(event as KeyboardEvent, vim as any);
   if (!key) return false;
   if (key === "<Esc>" && !vim.insertMode && !vim.visualMode && vim.searchState_) {
-    host.removeOverlay();
-    vim.searchState_.setOverlay(null);
+    clearVimSearch(host);
   }
-  vim.status = (vim.status || "") + key;
+  if (!vim.insertMode) vim.status = (vim.status || "") + key;
   let handled = Boolean(Vim.multiSelectHandleKey(host as any, key, "user"));
   vim = vimState(host);
   if (!handled && vim.insertMode && host.state.overwrite) {

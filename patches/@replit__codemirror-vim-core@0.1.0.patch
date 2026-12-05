@@ -1,8 +1,72 @@
 diff --git a/vim.js b/vim.js
-index 3cafa6bcf0c99f2ae25a5da8936d3f29445f2d6d..fca5669a26956ecd69e26f7ebcc168bf28a80f3e 100644
+index 3cafa6bcf0..39324cf60d 100644
 --- a/vim.js
 +++ b/vim.js
-@@ -1513,7 +1513,8 @@ export function initVim(CM) {
+@@ -1012,7 +1012,21 @@ export function initVim(CM) {
+           mainKey = vim.inputState.operatorShortcut;
+         }
+         var match = commandDispatcher.matchCommand(mainKey, defaultKeymap, vim.inputState, context);
+-        if (match.type == 'none') { clearInputState(cm); return false; }
++        if (match.type == 'none') {
++          if (
++            vim.inputState.heldKeyCount &&
++            !noremap &&
++            vim.inputState.keyBuffer.length > vim.inputState.heldKeyCount
++          ) {
++            var buffered = vim.inputState.keyBuffer.slice();
++            var heldCount = vim.inputState.heldKeyCount;
++            vim.inputState.keyBuffer.length = 0;
++            vim.inputState.heldKeyCount = 0;
++            return { type: 'replayPrefix', keys: buffered, heldCount: heldCount };
++          }
++          clearInputState(cm);
++          return false;
++        }
+         else if (match.type == 'partial') {
+           if (match.expectLiteralNext) vim.expectLiteralNext = true;
+           return true;
+@@ -1021,6 +1035,7 @@ export function initVim(CM) {
+         vim.expectLiteralNext = false;
+ 
+         vim.inputState.keyBuffer.length = 0;
++        vim.inputState.heldKeyCount = 0;
+         keysMatcher = /^(\d*)(.*)$/.exec(keys);
+         if (keysMatcher && keysMatcher[1] && keysMatcher[1] != '0') {
+           vim.inputState.pushRepeatDigit(keysMatcher[1]);
+@@ -1047,7 +1062,17 @@ export function initVim(CM) {
+             try {
+               if (typeof command != 'object') return;
+               
+-              if (command.type == 'keyToKey') {
++              if (command.type == 'replayPrefix') {
++                var prevNoremap = noremap;
++                try {
++                  for (var ri = 0; ri < command.keys.length; ri++) {
++                    noremap = ri < command.heldCount ? true : prevNoremap;
++                    vimApi.handleKey(cm, command.keys[ri], origin);
++                  }
++                } finally {
++                  noremap = prevNoremap;
++                }
++              } else if (command.type == 'keyToKey') {
+                 doKeyToKey(cm, command.toKeys, command);
+               } else {
+                 commandDispatcher.processCommand(cm, vim, command);
+@@ -1081,7 +1106,12 @@ export function initVim(CM) {
+     defineRegister: defineRegister,
+ 
+     exitVisualMode: exitVisualMode,
+-    exitInsertMode: exitInsertMode
++    exitInsertMode: exitInsertMode,
++    enterInsertMode: function(cm) {
++      var vim = maybeInitVimState(cm);
++      if (!vim.insertMode) actions.enterInsertMode(cm, {}, vim);
++    },
++    clearInputState: clearInputState
+   };
+ 
+   var keyToKeyStack = [];
+@@ -1513,7 +1543,8 @@ export function initVim(CM) {
          register.setText(text, linewise, blockwise);
        }
        if (registerName === '+') {
@@ -12,26 +76,49 @@ index 3cafa6bcf0c99f2ae25a5da8936d3f29445f2d6d..fca5669a26956ecd69e26f7ebcc168bf
        }
        // The unnamed register always has the same value as the last used
        // register.
-@@ -1599,6 +1600,9 @@ export function initVim(CM) {
+@@ -1599,6 +1630,12 @@ export function initVim(CM) {
      matchCommand: function(keys, keyMap, inputState, context) {
        var matches = commandMatches(keys, keyMap, context, inputState);
        var bestMatch = matches.full[0];
 +      // A user mapping that these keys begin waits for its other keys, as in vim, rather than
 +      // losing to a default binding of the keys so far.
-+      if (context != 'insert' && matches.userPartial && !matches.userFull) bestMatch = undefined;
++      if (context != 'insert' && matches.userPartial && !matches.userFull) {
++        if (bestMatch) inputState.heldKeyCount = inputState.keyBuffer.length;
++        bestMatch = undefined;
++      }
        if (!bestMatch) {
          if (matches.partial.length) {
            return {
-@@ -3251,7 +3255,7 @@ export function initVim(CM) {
+@@ -3126,6 +3163,7 @@ export function initVim(CM) {
+       selectForInsert(cm, head, height);
+     },
+     toggleVisualMode: function(cm, actionArgs, vim) {
++      if (actionArgs.blockwise && cm.getOption('allowVisualBlock') === false) return;
+       var repeat = actionArgs.repeat;
+       var anchor = cm.getCursor();
+       var head;
+@@ -3251,8 +3289,18 @@ export function initVim(CM) {
        var register = vimGlobalState.registerController.getRegister(
            actionArgs.registerName);
        if (actionArgs.registerName === '+') {
 -        navigator.clipboard.readText().then((value) => {
+-          this.continuePaste(cm, actionArgs, vim, value, register);
++        var pasteToken = cm.beginAsyncPaste ? cm.beginAsyncPaste() : null;
 +        (CM.readClipboard ? CM.readClipboard() : navigator.clipboard.readText()).then((value) => {
-           this.continuePaste(cm, actionArgs, vim, value, register);
++          if (cm.canFinishAsyncPaste && !cm.canFinishAsyncPaste(pasteToken)) return;
++          cm.operation(() => {
++            if (cm.curOp) cm.curOp.isVimOp = true;
++            try {
++              this.continuePaste(cm, actionArgs, vim, value, register);
++            } finally {
++              cm.pasting = null;
++            }
++          });
++          if (cm.finishAsyncPaste) cm.finishAsyncPaste();
          })
        } else {
-@@ -3264,6 +3268,8 @@ export function initVim(CM) {
+         var text = register.toString();
+@@ -3264,6 +3312,8 @@ export function initVim(CM) {
        if (!text) {
          return;
        }
@@ -40,7 +127,7 @@ index 3cafa6bcf0c99f2ae25a5da8936d3f29445f2d6d..fca5669a26956ecd69e26f7ebcc168bf
        if (actionArgs.matchIndent) {
          var tabSize = cm.getOption("tabSize");
          // length that considers tabs and tabSize
-@@ -3300,6 +3306,7 @@ export function initVim(CM) {
+@@ -3300,6 +3350,7 @@ export function initVim(CM) {
        }
        var linewise = actionArgs.linewise == undefined ? register.linewise : actionArgs.linewise;
        var blockwise = register.blockwise;
@@ -48,7 +135,7 @@ index 3cafa6bcf0c99f2ae25a5da8936d3f29445f2d6d..fca5669a26956ecd69e26f7ebcc168bf
        var textLines = blockwise ? text.split('\n') : undefined;
        if (textLines) {
          if (linewise) {
-@@ -3398,6 +3405,7 @@ export function initVim(CM) {
+@@ -3398,6 +3449,7 @@ export function initVim(CM) {
            }
          }
        }
@@ -56,7 +143,7 @@ index 3cafa6bcf0c99f2ae25a5da8936d3f29445f2d6d..fca5669a26956ecd69e26f7ebcc168bf
        if (vim.visualMode) {
          exitVisualMode(cm, false);
        }
-@@ -3623,18 +3631,23 @@ export function initVim(CM) {
+@@ -3623,18 +3675,23 @@ export function initVim(CM) {
      var match, partial = [], full = [];
      // if currently expanded key comes from a noremap, searcg only in default keys
      var startIndex = noremap ? keyMap.length - defaultKeymapLength : 0;

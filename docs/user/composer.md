@@ -24,16 +24,15 @@ On web and desktop, turn on **Settings → Chat → Vim mode** to edit prompts w
 - Commands act on the text as shown: chips count as one character, and Markdown markers appear only while you type. Yanking and putting keeps chips, styles, headings, and list items.
 - The composer returns to insert mode after you send and when focus leaves it.
 - Yanks stay in the app. Use the `"+` register, as in `"+y`, for the system clipboard (web needs HTTPS or localhost).
-- Outside macOS, `Ctrl` keys stay with the app except `Ctrl+R`, `Ctrl+D`, `Ctrl+U`, `Ctrl+A`, `Ctrl+X`, `Ctrl+O`, `Ctrl+I`, `Ctrl+E`, and `Ctrl+Y`, unless a [keybinding](./keybindings.md) uses one. Insert mode keeps the browser's own keys.
+- Outside macOS, `Ctrl` keys stay with the app except `Ctrl+R`, `Ctrl+A`, `Ctrl+X`, `Ctrl+I`, `Ctrl+E`, `Ctrl+Y`, and (when not bound to a [keybinding](./keybindings.md)) `Ctrl+D`, `Ctrl+U`, and `Ctrl+O`. Insert mode keeps the browser's own keys.
 - Visual block mode is not supported.
 
-Add mappings and options under **Settings → Chat → Vim mappings**, one per line as in a vimrc. The map commands (`nnoremap`, `inoremap`, `vmap`, …), `unmap`, `mapclear`, `set`, and `let mapleader` work; any other line is reported by number. A key you map is yours in vim mode, even `Esc` or `Enter`.
+Add mappings and options under **Settings → Chat → Vim mappings**, one per line as in a vimrc. The map commands (`nnoremap`, `inoremap`, `vmap`, …), `unmap`, `mapclear`, `set`, and `let mapleader` work; any other line is reported by number. A key you map is yours in vim mode (except `Esc` leaving insert mode).
 
 ```vim
 let mapleader = " "
 inoremap jk <Esc>
 nnoremap <leader>d dd
-set ignorecase smartcase
 ```
 
 ## Attach files

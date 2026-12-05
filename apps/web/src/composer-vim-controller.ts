@@ -12,7 +12,9 @@ import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model"
 import { Selection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Mapping } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
+import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 
+import { importPastedComposerText } from "./components/composerInlineTokenPaste";
 import { indentCodeBlock, indentedNewlineInCodeBlock } from "@t3tools/client-runtime/composer-editor/code-block";
 import { collapseShownMarkdownSource } from "@t3tools/client-runtime/composer-editor/markdown-source";
 import {
@@ -36,9 +38,11 @@ import {
   replaceComposerVimAtoms,
   type ComposerVimProjection,
 } from "./composer-vim-projection";
+import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { VimBuffer } from "./vim/vimBuffer";
 import {
   attachVimHost,
+  clearVimSearch,
   detachVimHost,
   enterVimInsertMode,
   enterVimNormalMode,
@@ -86,21 +90,26 @@ setVimClipboardCodec({
   decode: (text) => text,
 });
 
+interface RichRegisterEntry {
+  readonly markdown: string;
+  readonly contextFragment: string | null;
+}
+
 // Registers hold text. Text whose Markdown says more (chips, styles, headings, list items) keeps
-// that Markdown here, found again by the text when it is pasted. Text identity covers the engine's
-// own register rotation without mirroring it.
-const richRegisterText = new Map<string, string>();
+// that Markdown and any referenced context payloads here, found again by the text when pasted.
+const richRegisterText = new Map<string, RichRegisterEntry>();
 
 function registerKey(text: string) {
   return text.endsWith("\n") ? text.slice(0, -1) : text;
 }
 
-function rememberRichText(text: string, markdown: string) {
+function rememberRichText(text: string, markdown: string, contextFragment: string | null) {
   const key = registerKey(text);
   if (!key) return;
   richRegisterText.delete(key);
-  if (registerKey(markdown) === key) return;
-  richRegisterText.set(key, registerKey(markdown));
+  const normalized = registerKey(markdown);
+  if (normalized === key && contextFragment === null) return;
+  richRegisterText.set(key, { markdown: normalized, contextFragment });
   if (richRegisterText.size > RICH_REGISTER_LIMIT) {
     richRegisterText.delete(richRegisterText.keys().next().value!);
   }
@@ -117,6 +126,9 @@ interface PasteContext {
 /** The engine sets `pasting` around the replacements a put makes. */
 class ComposerVimHost extends VimHost {
   pasting: PasteContext | null = null;
+  beginAsyncPaste: (() => number) | undefined;
+  canFinishAsyncPaste: ((token: number) => boolean) | undefined;
+  finishAsyncPaste: (() => void) | undefined;
   declare readonly buffer: ComposerVimBuffer;
 
   // Operators read what they yank or delete through these two.
@@ -132,7 +144,12 @@ class ComposerVimHost extends VimHost {
     return text;
   }
   private remember(text: string, from: number, to: number) {
-    if (text && this.buffer.richText) rememberRichText(text, this.buffer.markdownBetween(from, to));
+    if (!text) return;
+    const markdown = this.buffer.richText ? this.buffer.markdownBetween(from, to) : text;
+    const contextFragment = this.buffer.buildContextFragment(markdown);
+    if (this.buffer.richText || contextFragment !== null) {
+      rememberRichText(text, markdown, contextFragment);
+    }
   }
 }
 
@@ -251,7 +268,11 @@ class ComposerVimBuffer implements VimBuffer {
         tr.split(at, 2, [{ type: item.type, attrs }]);
       } else {
         const heading = $at.parent.type.name === "heading";
-        tr.split(at, 1, heading ? [{ type: schema.nodes.paragraph! }] : undefined);
+        if (heading && $at.parentOffset === 0) {
+          tr.insert($at.before(), schema.nodes.paragraph!.create());
+        } else {
+          tr.split(at, 1, heading ? [{ type: schema.nodes.paragraph! }] : undefined);
+        }
       }
     }
     return tr.mapping.slice(steps).map(at, 1);
@@ -323,6 +344,13 @@ class ComposerVimBuffer implements VimBuffer {
     }
   }
 
+  buildContextFragment(markdown: string): string | null {
+    const build = this.options.buildContextFragment;
+    if (!build) return null;
+    const contextIds = Array.from(new Set(collectInlineContextIds(markdown)));
+    return contextIds.length > 0 ? build(contextIds) : null;
+  }
+
   /** Puts text from a register that remembered its Markdown, or from the system clipboard. */
   private pasteRich(from: number, to: number, paste: PasteContext) {
     const remembered = richRegisterText.get(registerKey(paste.text));
@@ -330,11 +358,29 @@ class ComposerVimBuffer implements VimBuffer {
     if (remembered === undefined && !(fromClipboard && containsMarkdownSyntax(paste.text))) {
       return false;
     }
-    const body = remembered ?? registerKey(paste.text);
+    const { state } = this.view;
+    const projection = this.projection;
+    // Code blocks keep raw text; rich Markdown parsing would split or inject disallowed marks.
+    const targetPos = composerVimPosition(
+      projection,
+      paste.linewise
+        ? (projection.lineStarts[this.host!.posFromIndex(paste.after ? from : to).line] ?? 0)
+        : from,
+    );
+    if (state.doc.resolve(targetPos).parent.type.spec.code) return false;
+    let body = remembered?.markdown ?? registerKey(paste.text);
+    if (remembered?.contextFragment) {
+      const fragment = decodeComposerContextFragment(remembered.contextFragment);
+      if (fragment) {
+        body = importPastedComposerText(
+          { text: body, context: fragment },
+          this.options.importContextFragment,
+        );
+      }
+    }
     const markdown = Array.from({ length: paste.repeat }, () => body).join(
       paste.linewise ? "\n" : "",
     );
-    const { state } = this.view;
     const { schema } = state;
     let nodes: ProseMirrorNode[];
     try {
@@ -343,14 +389,10 @@ class ComposerVimBuffer implements VimBuffer {
       return false;
     }
     if (nodes.length === 0) return false;
-    const projection = this.projection;
     const tr = state.tr;
     if (paste.linewise) {
       // The engine puts linewise text at the end of the line (after) or its start (before).
-      const line = this.host!.posFromIndex(paste.after ? from : to).line;
-      const $line = state.doc.resolve(
-        composerVimPosition(projection, projection.lineStarts[line] ?? 0),
-      );
+      const $line = state.doc.resolve(targetPos);
       const only = nodes.length === 1 ? nodes[0]! : null;
       // Items pasted into their own kind of list join it, beside the current item.
       let depth = $line.depth - 1;
@@ -426,16 +468,41 @@ class ComposerVimBuffer implements VimBuffer {
   // and kind. Undo steps back to the history depth the previous command finished at.
   private readonly checkpoints: number[] = [0];
   private readonly redoTargets: number[] = [];
+  private lastCheckpointDoc: ProseMirrorNode | null = null;
   private lastCheckpointValue = "";
+  private lastCheckpointDepth = 0;
+
+  resetCheckpoints() {
+    this.dispatch(closeHistory(this.view.state.tr).setMeta("addToHistory", false));
+    const depth = undoDepth(this.view.state);
+    this.checkpoints.length = 0;
+    for (let i = 0; i <= depth; i += 1) this.checkpoints.push(i);
+    this.redoTargets.length = 0;
+    this.lastCheckpointDoc = this.view.state.doc;
+    this.lastCheckpointDepth = depth;
+    this.lastCheckpointValue = serializeEditorDoc(this.view.state.doc).value;
+  }
 
   checkpoint() {
+    if (this.view.state.doc === this.lastCheckpointDoc) return;
     // The next edit starts its own history event, however soon it follows this one.
     this.dispatch(closeHistory(this.view.state.tr).setMeta("addToHistory", false));
     const depth = undoDepth(this.view.state);
     const value = serializeEditorDoc(this.view.state.doc).value;
+    this.lastCheckpointDoc = this.view.state.doc;
     while (this.checkpoints.length > 0 && this.checkpoints.at(-1)! > depth) this.checkpoints.pop();
-    if (value === this.lastCheckpointValue) return;
+    if (value === this.lastCheckpointValue) {
+      this.lastCheckpointDepth = depth;
+      return;
+    }
+    if (depth > 0 && depth === this.lastCheckpointDepth) {
+      // History hit its depth cap and dropped its oldest entry, shifting depths down by one.
+      for (let i = 0; i < this.checkpoints.length; i += 1) {
+        this.checkpoints[i] = Math.max(0, this.checkpoints[i]! - 1);
+      }
+    }
     this.lastCheckpointValue = value;
+    this.lastCheckpointDepth = depth;
     if (this.checkpoints.at(-1) !== depth) this.checkpoints.push(depth);
   }
 
@@ -457,6 +524,8 @@ class ComposerVimBuffer implements VimBuffer {
       if (!undo(view.state, (tr) => view.dispatch(tr))) break;
     }
     this.redoTargets.push(depth);
+    this.lastCheckpointDoc = view.state.doc;
+    this.lastCheckpointDepth = undoDepth(view.state);
     this.lastCheckpointValue = serializeEditorDoc(view.state.doc).value;
   }
 
@@ -523,7 +592,9 @@ export function createComposerVimController(
   const host = new ComposerVimHost(buffer);
   buffer.host = host;
   let handling = false;
+  let recallingHistory = false;
   let destroyed = false;
+  let draftGeneration = 0;
 
   const publish = () => {
     if (destroyed || editor.isDestroyed) return;
@@ -536,6 +607,15 @@ export function createComposerVimController(
     const current = readComposerVimState(editor.state);
     if (current.mode === next.mode && current.pending === next.pending) return;
     editor.view.dispatch(setComposerVimState(editor.state.tr, next));
+  };
+
+  host.beginAsyncPaste = () => draftGeneration;
+  host.canFinishAsyncPaste = (token) =>
+    !destroyed && !editor.isDestroyed && token === draftGeneration;
+  host.finishAsyncPaste = () => {
+    if (destroyed || editor.isDestroyed) return;
+    buffer.checkpoint();
+    publish();
   };
 
   const run = (event: KeyboardEvent) => {
@@ -551,13 +631,17 @@ export function createComposerVimController(
     return handled;
   };
 
-  const returnToInsert = () => {
+  const returnToInsert = (clearSearch = false) => {
+    if (destroyed || editor.isDestroyed) return;
     // A message about the last command no longer applies.
-    if (!host.state.dialog?.querySelector("input")) host.state.currentNotificationClose?.();
-    if (readVimMode(host) === "insert") return;
+    if (!host.state.dialog?.querySelector("input")) {
+      host.state.currentNotificationClose?.();
+      host.state.closeVimNotification = null;
+    }
+    if (clearSearch) clearVimSearch(host);
+    if (readVimMode(host) === "insert" && !readVimPendingKeys(host)) return;
     handling = true;
     try {
-      enterVimNormalMode(host);
       enterVimInsertMode(host);
     } finally {
       handling = false;
@@ -565,10 +649,34 @@ export function createComposerVimController(
     publish();
   };
 
+  const reset = () => {
+    if (destroyed || editor.isDestroyed) return;
+    draftGeneration += 1;
+    host.state.currentNotificationClose?.();
+    host.state.closeVimNotification = null;
+    host.state.dialog = null;
+    buffer.showPanel(null);
+    for (const id in host.marks) host.marks[id]!.clear();
+    clearVimSearch(host);
+    handling = true;
+    try {
+      enterVimInsertMode(host);
+    } finally {
+      handling = false;
+    }
+    buffer.resetCheckpoints();
+    publish();
+  };
+
   host.on("vim-command-done", () => {
     if (host.state.vim) host.state.vim.status = "";
     // An insert is one change however many keys it took; the mode change closes it.
     if (readVimMode(host) !== "insert") buffer.checkpoint();
+  });
+  host.on("vim-dialog-done", () => {
+    if (destroyed || editor.isDestroyed) return;
+    if (readVimMode(host) !== "insert") buffer.checkpoint();
+    publish();
   });
   host.on("vim-mode-change", (event: { mode: string }) => {
     // `cw` and what is typed after it are one change, so entering insert mode keeps it open.
@@ -597,10 +705,17 @@ export function createComposerVimController(
         },
         diffText(before.text, after.text),
       );
-      if (!transactions.some(isHistoryTransaction)) buffer.clearRedoTargets();
+      if (
+        transactions.some(
+          (tr) =>
+            tr.docChanged && tr.getMeta("addToHistory") !== false && !isHistoryTransaction(tr),
+        )
+      ) {
+        buffer.clearRedoTargets();
+      }
       // A sent or replaced draft starts over in insert mode.
-      if (!handling && after.text === "") {
-        queueMicrotask(returnToInsert);
+      if (!handling && !recallingHistory && after.text === "") {
+        queueMicrotask(() => returnToInsert(true));
       }
     }
     if (transactions.some((tr) => tr.selectionSet) || docChanged) host.onSelectionChange();
@@ -615,6 +730,7 @@ export function createComposerVimController(
   const onCopy = () => {
     if (readVimMode(host).startsWith("visual"))
       setTimeout(() => {
+        if (destroyed || editor.isDestroyed) return;
         enterVimNormalMode(host);
         publish();
       });
@@ -624,7 +740,7 @@ export function createComposerVimController(
 
   attachVimHost(host);
   enterVimInsertMode(host);
-  buffer.checkpoint();
+  buffer.resetCheckpoints();
   publish();
 
   const handleKeyDown = (event: KeyboardEvent, hooks: ComposerVimHooks): boolean => {
@@ -633,6 +749,9 @@ export function createComposerVimController(
     if (MODIFIER_KEYS.has(event.key)) return false;
     const mode = readVimMode(host);
     const pending = readVimPendingKeys(host);
+    const isAltGraph =
+      event.getModifierState?.("AltGraph") ||
+      (!isMac && event.ctrlKey && event.altKey && !event.metaKey && event.key.length === 1);
     // A key the user mapped is theirs, even one the composer would otherwise keep.
     const mapped =
       mode === "insert" || mode === "replace"
@@ -640,17 +759,22 @@ export function createComposerVimController(
         : mode === "normal"
           ? mappedKeys.normal
           : mappedKeys.visual;
-    if (!pending && mapped.size > 0) {
+    if (/^\d*$/.test(pending) && mapped.size > 0) {
       const name = vimKeyName(host, event);
       if (name && name.length > 1 && mapped.has(name)) {
-        run(event);
-        return true;
+        const handled = run(event);
+        return mode === "insert" ? handled : true;
       }
     }
     if (isEscapeKey(event)) {
       if (mode === "insert" || mode === "replace") {
         if (hooks.dismiss(event)) return true;
-      } else if (mode === "normal" && !pending) {
+      } else if (
+        mode === "normal" &&
+        !pending &&
+        readComposerVimState(editor.state).search === null &&
+        !host.state.closeVimNotification
+      ) {
         return false;
       }
       run(event);
@@ -658,11 +782,17 @@ export function createComposerVimController(
     }
     if (mode === "insert") {
       // Typing stays native; the engine sees plain characters for insert mode mappings.
-      if (event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return false;
+      if (
+        (!isAltGraph && (event.ctrlKey || event.altKey)) ||
+        event.metaKey ||
+        event.key.length !== 1
+      ) {
+        return false;
+      }
       return run(event);
     }
     if (mode === "replace") {
-      if (event.ctrlKey || event.metaKey || event.altKey) return false;
+      if ((!isAltGraph && (event.ctrlKey || event.altKey)) || event.metaKey) return false;
       if (event.key === "Enter") {
         buffer.newline();
         return true;
@@ -670,13 +800,15 @@ export function createComposerVimController(
       return event.key.length === 1 || event.key === "Backspace" ? run(event) || true : false;
     }
     if (event.metaKey) return false;
-    if (event.altKey && !isMac) return false;
+    if (event.altKey && !isAltGraph) {
+      if (!isMac || hooks.isAppShortcut(event)) return false;
+    }
     if (event.key === "Tab" || event.key === "PageUp" || event.key === "PageDown") return false;
-    if (event.key === "Enter" && !pending) {
+    if (event.key === "Enter" && !pending && !host.state.closeVimNotification) {
       hooks.send(event);
       return true;
     }
-    if (event.ctrlKey) {
+    if (event.ctrlKey && !isAltGraph) {
       const key = event.key.toLowerCase();
       // Ctrl+C cancels a command still being typed, as in vim; otherwise it copies.
       if (key === "c" && pending) return run(event) || true;
@@ -684,13 +816,26 @@ export function createComposerVimController(
       if (hooks.isAppShortcut(event)) return false;
       return run(event);
     }
-    if (mode === "normal" && !pending && !event.shiftKey) {
+    if (mode === "normal" && !pending && !event.shiftKey && !event.altKey) {
       const cursor = host.getCursor();
       const backward = event.key === "k" || event.key === "ArrowUp";
       const forward = event.key === "j" || event.key === "ArrowDown";
-      if (backward && cursor.line === 0 && hooks.history("backward", event)) return true;
-      if (forward && cursor.line === host.lastLine() && hooks.history("forward", event))
-        return true;
+      if (backward && cursor.line === 0) {
+        recallingHistory = true;
+        try {
+          if (hooks.history("backward", event)) return true;
+        } finally {
+          recallingHistory = false;
+        }
+      }
+      if (forward && cursor.line === host.lastLine()) {
+        recallingHistory = true;
+        try {
+          if (hooks.history("forward", event)) return true;
+        } finally {
+          recallingHistory = false;
+        }
+      }
     }
     if (event.key.length > 1 && !ENGINE_NAMED_KEYS.has(event.key)) return run(event);
     // Every other key is a command here, never text.
@@ -701,8 +846,10 @@ export function createComposerVimController(
   return {
     host,
     handleKeyDown,
+    reset,
     destroy() {
       destroyed = true;
+      draftGeneration += 1;
       editor.off("transaction", onTransaction);
       editor.view.dom.removeEventListener("focusout", onFocusOut);
       editor.view.dom.removeEventListener("copy", onCopy);

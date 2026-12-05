@@ -1,6 +1,8 @@
 import { Extension, type Editor, type JSONContent } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
+import type { ComposerContextClipboardFragment } from "@t3tools/contracts";
 
 import {
   composerVimOffset,
@@ -49,6 +51,7 @@ export interface ComposerVimHooks {
 
 export interface ComposerVimController {
   handleKeyDown(event: KeyboardEvent, hooks: ComposerVimHooks): boolean;
+  reset(): void;
   destroy(): void;
 }
 
@@ -58,6 +61,12 @@ export interface ComposerVimOptions {
   readonly richText: boolean;
   /** Parses prompt Markdown into blocks, the way a paste does. */
   readonly parseMarkdown: (markdown: string) => JSONContent[];
+  /** Serializes referenced context chip payloads for cross-draft yanks. */
+  readonly buildContextFragment?: (contextIds: ReadonlyArray<string>) => string | null;
+  /** Imports yanked context chip payloads into the current draft. */
+  readonly importContextFragment?: (
+    fragment: ComposerContextClipboardFragment,
+  ) => ReadonlyMap<string, string>;
   /** The user's mappings and options, applied to the shared engine. */
   readonly vimrc: string;
 }
@@ -83,6 +92,11 @@ export function handleComposerVimKeyDown(
   return controllers.get(view)?.handleKeyDown(event, hooks) ?? false;
 }
 
+/** Resets vim state when the editor swaps to another draft without recreating the view. */
+export function resetComposerVim(view: EditorView): void {
+  controllers.get(view)?.reset();
+}
+
 /** Outside insert mode, typed text never reaches the draft. */
 export function blocksComposerVimTextInput(state: EditorState): boolean {
   const { mode } = readComposerVimState(state);
@@ -96,11 +110,13 @@ export function blocksComposerVimTextInput(state: EditorState): boolean {
 export function enableComposerVim(editor: Editor, options: ComposerVimOptions): () => void {
   let cancelled = false;
   let controller: ComposerVimController | null = null;
-  const ready = import("./composer-vim-controller").then(({ createComposerVimController }) => {
-    if (cancelled || editor.isDestroyed) return;
-    controller = createComposerVimController(editor, options);
-    registerComposerVimController(editor.view, controller);
-  });
+  const ready = import("./composer-vim-controller")
+    .then(({ createComposerVimController }) => {
+      if (cancelled || editor.isDestroyed) return;
+      controller = createComposerVimController(editor, options);
+      registerComposerVimController(editor.view, controller);
+    })
+    .catch(() => {});
   readiness.set(editor.view, ready);
   return () => {
     cancelled = true;
@@ -136,7 +152,14 @@ function emptyCursor() {
   return cursor;
 }
 
+const searchDecorationCache = new WeakMap<
+  ProseMirrorNode,
+  { readonly query: RegExp; readonly decorations: Decoration[] }
+>();
+
 function searchDecorations(state: EditorState, query: RegExp): Decoration[] {
+  const cached = searchDecorationCache.get(state.doc);
+  if (cached?.query === query) return cached.decorations;
   const projection = projectComposerVimDocument(state.doc);
   const flags = `g${query.ignoreCase ? "i" : ""}${query.unicode ? "u" : ""}m`;
   const pattern = new RegExp(query.source, flags);
@@ -148,6 +171,7 @@ function searchDecorations(state: EditorState, query: RegExp): Decoration[] {
     if (to > from) decorations.push(Decoration.inline(from, to, { class: "composer-vim-search" }));
     if (decorations.length > 500) break;
   }
+  searchDecorationCache.set(state.doc, { query, decorations });
   return decorations;
 }
 

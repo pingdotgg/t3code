@@ -199,6 +199,7 @@ import {
   handleComposerVimKeyDown,
   readComposerVimMode,
   readComposerVimState,
+  resetComposerVim,
 } from "~/composer-vim";
 import {
   captureComposerAttachmentInsertion,
@@ -1088,6 +1089,7 @@ const ComposerChipSelectionExtension = Extension.create({
           handleDOMEvents: {
             // Chrome's IME skips deleting a range bounded by a user-select: none chip.
             compositionstart: (view) => {
+              if (blocksComposerVimTextInput(view.state)) return false;
               if (ChipSelectionPluginKey.getState(view.state)?.find().length) {
                 view.dispatch(markAsCompositionReplace(view.state.tr.deleteSelection()));
               }
@@ -1431,6 +1433,7 @@ function ComposerPromptEditorTiptapInner(
     onPageScrollKeyDown,
     onPageScrollRelease,
     isPathQueryActive,
+    buildContextClipboardFragment,
     importContextFragment,
   }));
 
@@ -2214,9 +2217,13 @@ function ComposerPromptEditorTiptapInner(
           blocks: true,
           isKnownModel,
         }) as JSONContent[],
+      buildContextFragment: (contextIds) =>
+        readCallbacks().buildContextClipboardFragment?.(contextIds) ?? null,
+      importContextFragment: (fragment) =>
+        readCallbacks().importContextFragment?.(fragment) ?? new Map(),
       vimrc,
     });
-  }, [vimModeEnabled, editor, richText, skillLabelFor, isKnownModel, vimrc]);
+  }, [vimModeEnabled, editor, richText, skillLabelFor, isKnownModel, readCallbacks, vimrc]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses native caret blinking after 15s idle in the focused editor DOM
   useEffect(() => {
@@ -2429,6 +2436,7 @@ function ComposerPromptEditorTiptapInner(
           }),
         );
       }
+      resetComposerVim(editor.view);
     } else if (initialSelection) {
       const restoredState = restoreSavedDraftState(null);
       if (restoredState) {
