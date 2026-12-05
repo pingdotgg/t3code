@@ -81,6 +81,7 @@ export const definition = defineSourceControl({
     singular: "pull request",
     plural: "pull requests",
   },
+  changeRequestLabels: true,
   repositoryPathHint: "owner/repo",
   // Codeberg is the public Forgejo; any other server is self-hosted.
   publicHost: "codeberg.org",

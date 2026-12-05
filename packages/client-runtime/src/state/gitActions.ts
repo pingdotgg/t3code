@@ -42,7 +42,7 @@ export type DefaultBranchConfirmableAction =
 
 export type GitActionRequestInput = Pick<
   GitRunStackedActionInput,
-  "action" | "commitMessage" | "featureBranch" | "expectedBranch" | "filePaths"
+  "action" | "commitMessage" | "featureBranch" | "expectedBranch" | "filePaths" | "labels"
 >;
 
 export function changeRequestTerminologyFor(

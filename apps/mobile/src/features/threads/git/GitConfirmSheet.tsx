@@ -29,6 +29,7 @@ type GitConfirmSheetProps = StaticScreenProps<
     readonly environmentId: string;
     readonly threadId: string;
     readonly confirmAction?: string;
+    readonly labels?: ReadonlyArray<string>;
   } & GitRepositoryRouteParams
 >;
 
@@ -90,12 +91,15 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     [branchName, confirmAction, includesCommit, messages, terminology],
   );
 
+  const labels = params.labels;
+
   const continuePendingAction = async () => {
     if (!canWriteSourceControl || !confirmAction || !copy || !branchName) return;
     returnToThread({ environmentId, threadId });
     await gitActions.onRunSelectedThreadGitAction({
       action: confirmAction,
       expectedBranch: branchName,
+      ...(labels?.length ? { labels } : {}),
     });
   };
 
@@ -104,7 +108,11 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     returnToThread({ environmentId, threadId });
 
     if (includesCommit) {
-      await gitActions.onRunSelectedThreadGitAction({ action: confirmAction, featureBranch: true });
+      await gitActions.onRunSelectedThreadGitAction({
+        action: confirmAction,
+        featureBranch: true,
+        ...(labels?.length ? { labels } : {}),
+      });
       return;
     }
 
@@ -113,13 +121,17 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     const newBranchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
     const created = await gitActions.onCreateSelectedThreadBranch(newBranchName);
     if (created === null) return;
-    await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
+    await gitActions.onRunSelectedThreadGitAction({
+      action: confirmAction,
+      ...(labels?.length ? { labels } : {}),
+    });
   }, [
     canCreateFeatureBranch,
     confirmAction,
     copy,
     gitActions,
     includesCommit,
+    labels,
     returnToThread,
     environmentId,
     threadId,

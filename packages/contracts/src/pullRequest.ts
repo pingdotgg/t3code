@@ -601,6 +601,7 @@ export const PullRequestFilterOptionsInput = Schema.Struct({
   projectIds: Schema.optional(Schema.Array(ProjectId).check(Schema.isMaxLength(100))),
   host: Schema.optional(TrimmedNonEmptyString),
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(100))),
+  repositoryCwd: Schema.optional(TrimmedNonEmptyString),
   /** For `references`, the sigil typed, so a host can search only what it links. */
   sigil: Schema.optional(PullRequestReferenceSigil),
 });

@@ -418,6 +418,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
           ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
+          ...(input.labels?.length ? { labels: [...input.labels] } : {}),
           threadId: thread.id,
           ...(input.onProgress ? { onProgress: input.onProgress } : {}),
         });

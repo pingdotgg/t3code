@@ -10,6 +10,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { PULL_REQUEST_CHANGE_BATCH_LIMIT } from "./pullRequest.ts";
 import { SourceControlProviderError, SourceControlProviderInfo } from "./sourceControl.ts";
 import { VcsDriverKind } from "./vcs.ts";
 
@@ -141,6 +142,12 @@ export const GitRunStackedActionInput = Schema.Struct({
   /** The branch the user confirmed; the action fails if the checkout has moved off it. */
   expectedBranch: Schema.optional(GitRefName),
   filePaths: Schema.optional(Schema.Array(GitFilePath).check(Schema.isMinLength(1))),
+  labels: Schema.optional(
+    Schema.Array(TrimmedNonEmptyStringSchema).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(PULL_REQUEST_CHANGE_BATCH_LIMIT),
+    ),
+  ),
   threadId: Schema.optional(ThreadId),
   projectId: Schema.optional(ProjectId),
 });
@@ -355,6 +362,8 @@ export const GitRunStackedActionResult = Schema.Struct({
     baseBranch: Schema.optional(GitRefName),
     headBranch: Schema.optional(GitRefName),
     title: Schema.optional(TrimmedNonEmptyStringSchema),
+    /** Set when labels were asked for and could not be added; the pull request is open anyway. */
+    labelsAdded: Schema.optional(Schema.Boolean),
   }),
   toast: GitRunStackedActionToast,
 });

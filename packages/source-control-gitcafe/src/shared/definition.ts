@@ -67,6 +67,7 @@ export const definition = defineSourceControl({
     singular: "pull request",
     plural: "pull requests",
   },
+  changeRequestLabels: true,
   repositoryPathHint: "owner/repo",
   // Escaped and plain spellings of one remote must select, and list, the same repository.
   repositorySelector: ({ displayName, owner, name }) => {

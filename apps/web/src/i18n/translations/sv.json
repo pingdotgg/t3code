@@ -22583,5 +22583,17 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "317283e7caa24c00": [
+    "Skapa ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "en ändringsbegäran",
+        "mr": "en sammanslagningsbegäran",
+        "other": "en pull request"
+      }
+    ]
+  ]
 }

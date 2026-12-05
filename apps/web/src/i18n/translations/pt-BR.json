@@ -22746,5 +22746,17 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "317283e7caa24c00": [
+    "Criar ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "uma solicitação de alteração",
+        "mr": "uma solicitação de merge",
+        "other": "um pull request"
+      }
+    ]
+  ]
 }

@@ -22730,5 +22730,17 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"]
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
+  "317283e7caa24c00": [
+    "Crear ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambio",
+        "mr": "solicitud de fusión",
+        "other": "solicitud de extracción"
+      }
+    ]
+  ]
 }

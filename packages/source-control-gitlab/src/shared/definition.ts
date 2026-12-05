@@ -66,6 +66,7 @@ export const definition = defineSourceControl({
     singular: "merge request",
     plural: "merge requests",
   },
+  changeRequestLabels: true,
   repositoryPathHint: "group/project",
   publicHost: "gitlab.com",
   publishDescription: "gitlab.com",

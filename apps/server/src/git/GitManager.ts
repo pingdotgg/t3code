@@ -931,6 +931,27 @@ export const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const resolveProjectId = Effect.fnUntraced(function* (input: {
+    readonly cwd: string;
+    readonly threadId?: ThreadId | undefined;
+    readonly projectId?: ProjectId | undefined;
+  }) {
+    const threadProjectId =
+      input.threadId === undefined
+        ? null
+        : yield* threads.getThreadShell(input.threadId).pipe(
+            Effect.map((thread) => thread?.projectId ?? null),
+            Effect.orElseSucceed(() => null),
+          );
+    return (
+      threadProjectId ??
+      input.projectId ??
+      (yield* projects.findActiveByWorkspaceRoot(input.cwd).pipe(
+        Effect.map((project) => Option.getOrNull(project)?.projectId ?? null),
+        Effect.orElseSucceed(() => null),
+      ))
+    );
+  });
   const projectSettingsFor = Effect.fnUntraced(function* (input: {
     readonly cwd: string;
     readonly threadId?: ThreadId | undefined;
@@ -939,20 +960,7 @@ export const make = Effect.gen(function* () {
     const settings = yield* serverSettingsService.getSettings;
     if (!hasProjectSettingsOverrides(settings))
       return { settings, projectId: null as ProjectId | null };
-    const threadProjectId =
-      input.threadId === undefined
-        ? null
-        : yield* threads.getThreadShell(input.threadId).pipe(
-            Effect.map((thread) => thread?.projectId ?? null),
-            Effect.orElseSucceed(() => null),
-          );
-    const projectId =
-      threadProjectId ??
-      input.projectId ??
-      (yield* projects.findActiveByWorkspaceRoot(input.cwd).pipe(
-        Effect.map((project) => Option.getOrNull(project)?.projectId ?? null),
-        Effect.orElseSucceed(() => null),
-      ));
+    const projectId = yield* resolveProjectId(input);
     return { settings: resolveProjectSettings(settings, projectId).settings, projectId };
   });
   const readThreadContext = Effect.fnUntraced(
@@ -3529,24 +3537,30 @@ export const make = Effect.gen(function* () {
       input.draft === true && !openedAsDraft ? yield* draftOpened(input, opened) : undefined;
     const result = notDrafted === undefined ? opened : { ...opened, notDrafted };
     if (input.labels === undefined) return result;
-    const project = yield* projects.getShell(input.projectId).pipe(
+    const labelsAdded = yield* addLabels(input.projectId, result, input.labels);
+    return { ...result, labelsAdded };
+  });
+
+  /** Labels are best-effort: the pull request is open either way. */
+  const addLabels = Effect.fn("GitManager.addLabels")(function* (
+    projectId: ProjectId,
+    result: GitCreatePullRequestResult,
+    labels: ReadonlyArray<string>,
+  ) {
+    const project = yield* projects.getShell(projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
     const key = createdPullRequestKey({ pr: result }, project?.repositoryIdentity);
-    const labelsAdded =
-      key !== null &&
-      (yield* pullRequests
-        .setLabels({ projectId: input.projectId, ...key, labels: input.labels, applied: true })
-        .pipe(
-          Effect.as(true),
-          Effect.catch((cause) =>
-            Effect.logWarning("GitManager.createPullRequest labels failed", {
-              errorTag: cause._tag,
-            }).pipe(Effect.as(false)),
-          ),
-        ));
-    return { ...result, labelsAdded };
+    if (key === null) return false;
+    return yield* pullRequests.setLabels({ projectId, ...key, labels, applied: true }).pipe(
+      Effect.as(true),
+      Effect.catch((cause) =>
+        Effect.logWarning("GitManager.addLabels failed", { errorTag: cause._tag }).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
   });
 
   /**
@@ -4841,6 +4855,13 @@ export const make = Effect.gen(function* () {
               )
           : { status: "skipped_not_requested" as const };
 
+        const skipLabels = pr.status === "skipped_not_requested" || input.labels === undefined;
+        const labelsProjectId = skipLabels ? null : yield* resolveProjectId(input);
+        const labelsAdded =
+          pr.status === "skipped_not_requested" ||
+          input.labels === undefined ||
+          (labelsProjectId !== null && (yield* addLabels(labelsProjectId, pr, input.labels)));
+
         const completionToast = yield* buildCompletionToast(input.cwd, {
           action: input.action,
           branch: branchStep,
@@ -4848,16 +4869,21 @@ export const make = Effect.gen(function* () {
           push,
           pr,
         });
-        const toast = indexSyncFailed
-          ? { ...completionToast, description: COMMIT_INDEX_SYNC_FAILED_DESCRIPTION }
-          : completionToast;
+        const failureDescriptions = [
+          ...(indexSyncFailed ? [COMMIT_INDEX_SYNC_FAILED_DESCRIPTION] : []),
+          ...(labelsAdded ? [] : ["The labels could not be added."]),
+        ];
+        const toast =
+          failureDescriptions.length > 0
+            ? { ...completionToast, description: failureDescriptions.join(" ") }
+            : completionToast;
 
         const result = {
           action: input.action,
           branch: branchStep,
           commit,
           push,
-          pr,
+          pr: labelsAdded ? pr : { ...pr, labelsAdded },
           toast,
         };
         yield* progress.emit({

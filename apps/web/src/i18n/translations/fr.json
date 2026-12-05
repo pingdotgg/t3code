@@ -22841,5 +22841,17 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "317283e7caa24c00": [
+    "Créer ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "une demande de modification",
+        "mr": "une demande de fusion",
+        "other": "une pull request"
+      }
+    ]
+  ]
 }

@@ -139,6 +139,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
+import { CreatePullRequestDialog } from "./CreatePullRequestDialog";
 import { useOpenLink } from "~/browser/useOpenLink";
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
@@ -192,6 +193,7 @@ interface PendingDefaultBranchAction {
   commitMessage?: string;
   onConfirmed?: () => void;
   filePaths?: string[];
+  labels?: string[];
 }
 
 interface RunGitActionWithToastInput {
@@ -203,6 +205,7 @@ interface RunGitActionWithToastInput {
   statusOverride?: VcsStatusResult | null;
   featureBranch?: boolean;
   filePaths?: string[];
+  labels?: string[];
 }
 
 interface InlineGitActionSuccess {
@@ -1038,6 +1041,10 @@ function CheckoutGitActionsControl({
     readonly createdBranch: string | null;
   } | null>(null);
   const [isEditingFiles, setIsEditingFiles] = useState(false);
+  const [createPrDialog, setCreatePrDialog] = useState<{
+    readonly action: "create_pr" | "commit_push_pr";
+    readonly label: string;
+  } | null>(null);
   const [isPublishDialogOpen, setIsPublishDialogOpen] = useState(false);
   const [inlineSuccess, setInlineSuccess] = useState<InlineGitActionSuccess | null>(null);
   const [pendingDefaultBranchAction, setPendingDefaultBranchAction] =
@@ -1062,6 +1069,10 @@ function CheckoutGitActionsControl({
   const sourceControlPresentation = getSourceControlPresentation(gitStatus?.sourceControlProvider);
   const changeRequestTerminology = sourceControlPresentation.terminology;
   const SourceControlIcon = sourceControlPresentation.Icon;
+  const labelsProjectId =
+    sourceControlClients.get(gitStatus?.sourceControlProvider?.kind).changeRequestLabels === true
+      ? owner?.projectId
+      : undefined;
   const isRepo = gitStatus?.isRepo ?? true;
   const hasPrimaryRemote = gitStatus?.hasPrimaryRemote ?? false;
   const gitStatusForActions = gitStatus;
@@ -1205,6 +1216,7 @@ function CheckoutGitActionsControl({
     statusOverride,
     featureBranch = false,
     filePaths,
+    labels,
   }: RunGitActionWithToastInput) {
     if (
       activeEnvironmentId === null ||
@@ -1240,6 +1252,7 @@ function CheckoutGitActionsControl({
         ...(commitMessage ? { commitMessage } : {}),
         ...(onConfirmed ? { onConfirmed } : {}),
         ...(filePaths ? { filePaths } : {}),
+        ...(labels?.length ? { labels } : {}),
       });
       return false;
     }
@@ -1260,6 +1273,7 @@ function CheckoutGitActionsControl({
       ...(featureBranch ? { featureBranch } : {}),
       ...(expectedBranch !== undefined ? { expectedBranch } : {}),
       ...(filePaths ? { filePaths } : {}),
+      ...(labels?.length ? { labels } : {}),
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
       onProgress: (event) => {
@@ -1314,7 +1328,11 @@ function CheckoutGitActionsControl({
             },
           )}`
         : actionResult.toast.title,
-      description: createdPullRequest ? null : (actionResult.toast.description ?? null),
+      // A created PR's description is its title, shown elsewhere; a label failure replaces it.
+      description:
+        createdPullRequest && actionResult.pr.labelsAdded !== false
+          ? null
+          : (actionResult.toast.description ?? null),
       expiresAtMs: inlineSuccessExpiresAt(),
     });
     return true;
@@ -1324,7 +1342,7 @@ function CheckoutGitActionsControl({
     if (!pendingDefaultBranchAction || !canWriteSourceControl) return;
     if (featureBranch && (!canCreateFeatureBranch || featureBranchUnavailableReason !== null))
       return;
-    const { action, branchName, commitMessage, onConfirmed, filePaths } =
+    const { action, branchName, commitMessage, onConfirmed, filePaths, labels } =
       pendingDefaultBranchAction;
     setPendingDefaultBranchAction(null);
     void runGitActionWithToast({
@@ -1332,6 +1350,7 @@ function CheckoutGitActionsControl({
       ...(commitMessage ? { commitMessage } : {}),
       ...(onConfirmed ? { onConfirmed } : {}),
       ...(filePaths ? { filePaths } : {}),
+      ...(labels?.length ? { labels } : {}),
       featureBranch,
       skipDefaultBranchPrompt: true,
       expectedBranch: branchName,
@@ -1412,6 +1431,13 @@ function CheckoutGitActionsControl({
       return;
     }
     if (quickAction.action) {
+      if (
+        labelsProjectId !== undefined &&
+        (quickAction.action === "create_pr" || quickAction.action === "commit_push_pr")
+      ) {
+        setCreatePrDialog({ action: quickAction.action, label: quickAction.label });
+        return;
+      }
       void runGitActionWithToast({ action: quickAction.action });
     }
   };
@@ -1423,6 +1449,10 @@ function CheckoutGitActionsControl({
       return;
     }
     if (item.dialogAction === "create_pr") {
+      if (labelsProjectId !== undefined) {
+        setCreatePrDialog({ action: "create_pr", label: item.label });
+        return;
+      }
       void runGitActionWithToast({ action: "create_pr" });
       return;
     }
@@ -1992,6 +2022,32 @@ function CheckoutGitActionsControl({
         </DialogPopup>
       </Dialog>
 
+      {activeEnvironmentId !== null && labelsProjectId !== undefined ? (
+        <CreatePullRequestDialog
+          key={`${activeEnvironmentId}:${gitCwd}`}
+          open={createPrDialog !== null}
+          onOpenChange={(open) => {
+            if (!open) setCreatePrDialog(null);
+          }}
+          title={gt`Create ${select(
+            { term: changeRequestTermKind(changeRequestTerminology) },
+            { mr: "merge request", cr: "change request", other: "pull request" },
+          )}`}
+          submitLabel={createPrDialog?.label ?? ""}
+          environmentId={activeEnvironmentId}
+          projectId={labelsProjectId}
+          repositoryCwd={gitCwd}
+          canSubmit={canWriteSourceControl && !isGitActionRunning}
+          onSubmit={(labels) => {
+            if (createPrDialog === null) return;
+            void runGitActionWithToast({
+              action: createPrDialog.action,
+              ...(labels.length > 0 ? { labels: [...labels] } : {}),
+            });
+          }}
+        />
+      ) : null}
+
       {/* Its discovery query should stop when the Git actions row that opens it is hidden. */}
       {showActions ? (
         <PublishRepositoryDialog
@@ -2176,6 +2232,8 @@ export default function ThreadGitActionsControl({
     isSelectingWorktreeBase,
   ]);
 
+  const ownerProjectId = activeServerThread?.projectId ?? activeDraftThread?.projectId;
+
   return (
     <GitActionsControl
       {...view}
@@ -2183,7 +2241,7 @@ export default function ThreadGitActionsControl({
       threadRef={activeThreadRef}
       owner={{
         ...(activeServerThread ? { threadId: activeServerThread.id } : {}),
-        ...(activeDraftThread ? { projectId: activeDraftThread.projectId } : {}),
+        ...(ownerProjectId ? { projectId: ownerProjectId } : {}),
       }}
       branchFollower={{
         canFollow: () =>

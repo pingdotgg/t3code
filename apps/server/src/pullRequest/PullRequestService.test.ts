@@ -31,7 +31,10 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import type { SourceControlProvider } from "@t3tools/source-control-core/server/SourceControlProvider";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import {
+  fakePullRequestProvider,
+  fakeSourceControlProvider,
+} from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import {
   PullRequestProviderError,
   type ProviderChangeRequest,
@@ -777,6 +780,76 @@ it.effect("keeps healthy repositories when one of them cannot be read", () =>
       result.errors.map((error) => error.projectTitle),
       ["broken"],
     );
+  }),
+);
+
+it.effect("searches only the selected repository's labels from its worktree", () =>
+  Effect.gen(function* () {
+    const api = project({
+      id: "p1",
+      title: "API",
+      workspaceRoot: "/ws/api",
+      repository: "acme/api",
+      provider: "gitlab",
+    });
+    const web = project({
+      id: "p1",
+      title: "Web",
+      workspaceRoot: "/ws/web",
+      repository: "acme/web",
+      provider: "gitlab",
+    });
+    const reads: Array<{ cwd: string; repository: string }> = [];
+    const kind = SourceControlProviderKind.make("gitlab");
+    let createsInSelectedRepo = true;
+    const service = yield* makeService({
+      projects: [
+        {
+          ...project({ id: "p1", title: "Workspace", workspaceRoot: "/ws" }),
+          trackedFolders: [
+            { name: "api", path: "/ws/api", discovered: true },
+            { name: "web", path: "/ws/web", discovered: true },
+          ],
+        },
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(
+          cwd === "/ws/api" || cwd === "/worktrees/api"
+            ? (api.repositoryIdentity ?? null)
+            : cwd === "/ws/web"
+              ? (web.repositoryIdentity ?? null)
+              : null,
+        ),
+      resolveHandle: () =>
+        Effect.succeed({
+          context: {
+            provider: { kind, name: "GitLab", baseUrl: "https://gitlab.com" },
+            remoteName: "origin",
+            remoteUrl: "https://gitlab.com/acme/api.git",
+          },
+          provider: fakeSourceControlProvider(kind, {
+            createsChangeRequestsIn: () => Effect.succeed(createsInSelectedRepo),
+          }),
+        }),
+      providers: [
+        fakePullRequestProvider(kind, {
+          listRepositoryLabels: ({ cwd, repository }) => {
+            reads.push({ cwd, repository });
+            return Effect.succeed({ items: [{ name: "bug", color: null }], truncated: false });
+          },
+        }),
+      ],
+    });
+    const input = { kind: "labels", projectId: api.id, repositoryCwd: "/worktrees/api" } as const;
+    const initial = yield* service.filterOptions(input);
+    createsInSelectedRepo = false;
+    const mismatch = yield* Effect.flip(service.filterOptions(input));
+    assert.deepStrictEqual(
+      initial.labels.map(({ name }) => name),
+      ["bug"],
+    );
+    assert.include(mismatch.message, "different repository");
+    assert.deepStrictEqual(reads, [{ cwd: "/worktrees/api", repository: "acme/api" }]);
   }),
 );
 

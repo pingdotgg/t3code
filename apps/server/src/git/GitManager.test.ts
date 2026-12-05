@@ -1,6 +1,7 @@
 import {
   type PullRequestActionInput,
   type PullRequestDetail,
+  type PullRequestLabelChangeInput,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off
@@ -3746,6 +3747,60 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ),
       ).toEqual([true]);
       expect(newActions).toEqual([]);
+
+      // Labels go on the opened PR; a refusal leaves it open and reports labelsAdded: false.
+      const labelWrites: Array<PullRequestLabelChangeInput> = [];
+      const labeled = yield* makeManager({
+        providerScenario: { prListSequence: [[], [open]] },
+        pullRequests: {
+          setLabels: (input) => Effect.sync(() => void labelWrites.push(input)),
+        },
+      });
+      yield* labeled.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Feature",
+        body: "Body",
+        labels: ["no-greptile", "bug"],
+      });
+      expect(labelWrites).toMatchObject([
+        {
+          repository: "pingdotgg/codething-mvp",
+          number: 7,
+          labels: ["no-greptile", "bug"],
+          applied: true,
+        },
+      ]);
+
+      const refusedLabels = yield* makeManager({
+        providerScenario: { prListSequence: [[open], [open]] },
+        pullRequests: {
+          setLabels: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "setLabels",
+                detail: "You need triage access on this repository to change its labels.",
+              }),
+            ),
+        },
+      });
+      const refused = yield* refusedLabels.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Feature",
+        body: "Body",
+        labels: ["no-greptile"],
+      });
+      expect(refused.labelsAdded).toBe(false);
+      const refusedStacked = yield* refusedLabels.manager.runStackedAction({
+        actionId: "action-labels",
+        cwd: repoDir,
+        action: "create_pr",
+        projectId: ProjectId.make("project-1"),
+        labels: ["no-greptile"],
+      });
+      expect(refusedStacked.toast.description).toBe("The labels could not be added.");
+      expect(refusedStacked.pr.labelsAdded).toBe(false);
 
       // A host failure after the push says the branch was pushed, and a retry that none was needed.
       NodeFS.writeFileSync(NodePath.join(repoDir, "limited.txt"), "limited\n");
