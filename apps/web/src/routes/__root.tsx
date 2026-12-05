@@ -206,17 +206,17 @@ function RootRouteBranch() {
       {!threadWindow && isElectron ? <RunningThreadKeepAlive /> : null}
       {!threadWindow ? (
         <>
-          <RelayClientInstallDialog />
           <ConnectOnboardingDialog />
           <SshPasswordPromptDialog />
           <SnapShotCoordinator />
           <ProjectCloneToastCoordinator />
           <ConnectDeviceApprovalCoordinator />
-          <UseInAnotherAppDialogHost />
           {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
         </>
       ) : null}
+      <RelayClientInstallDialog />
       <AddProjectToMachineDialogHost />
+      <UseInAnotherAppDialogHost />
       <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />

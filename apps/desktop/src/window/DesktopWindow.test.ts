@@ -1066,6 +1066,7 @@ describe("DesktopWindow", () => {
         threadFake.webContentsListeners.get("did-navigate-in-page")?.(
           {},
           "t3code-dev://app/?window=thread#/env-1/thread-2",
+          true,
         );
         revealed.length = 0;
         yield* desktopWindow.openThreadWindow(target2);

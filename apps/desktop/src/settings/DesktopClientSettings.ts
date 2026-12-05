@@ -244,6 +244,7 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const writeMutex = yield* Semaphore.make(1);
 
+  // Untraced because callers `set`/`patch` already provide the settings-write tracing boundary.
   const writeUnlocked = Effect.fnUntraced(function* (settings: ClientSettings) {
     const suffix = (yield* random.uuidV4()).replace(/-/g, "");
     yield* writeClientSettings({

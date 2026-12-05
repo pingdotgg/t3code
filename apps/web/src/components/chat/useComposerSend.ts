@@ -76,6 +76,7 @@ import {
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
+import { withThreadWindowComposerSend } from "../../lib/threadWindow";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   beginBackgroundDraftSubmissionByRef,
@@ -442,7 +443,7 @@ export function useComposerSend(input: ComposerSendInput) {
     respondingRequestIdsRef.current = respondingRequestIds;
   }, [pendingApprovals, respondingRequestIds]);
 
-  const onSend = async (
+  const runSend = async (
     e?: { preventDefault: () => void },
     dispatchMode: ComposerDispatchMode = "auto",
     submissionIntent: ComposerSubmissionIntent = "foreground",
@@ -1927,6 +1928,8 @@ export function useComposerSend(input: ComposerSendInput) {
     }
   };
 
+  const onSend = (...args: Parameters<typeof runSend>) =>
+    withThreadWindowComposerSend(routeThreadKey, () => runSend(...args));
   const onSendLatest = useStableCallback(onSend);
   const reportDraftChangedBeforeSend = () => {
     if (currentRouteThreadKeyRef.current !== routeThreadKey || !activeThread) return;
@@ -1968,15 +1971,17 @@ export function useComposerSend(input: ComposerSendInput) {
     if (ready && draftReady) return onSendLatest(...args);
   };
   const sendWithEnvironmentRefreshLatest = useStableCallback(sendWithEnvironmentRefresh);
-  const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
+  const onSendWithRouting = (...args: Parameters<typeof onSend>) => {
     args[0]?.preventDefault();
-    const workspaceDefault =
-      draftId && !sendInFlightRef.current ? readPendingWorkspaceDefault(draftId) : null;
-    if (workspaceDefault === null) return sendWithEnvironmentRefresh(...args);
-    const { result, draftReady, sameRoute } = await waitBeforeSend(workspaceDefault);
-    if (result === "moved") reportDraftChangedBeforeSend();
-    if (result === false || result === "moved" || !draftReady || !sameRoute) return;
-    return sendWithEnvironmentRefreshLatest(...args);
+    return withThreadWindowComposerSend(routeThreadKey, async () => {
+      const workspaceDefault =
+        draftId && !sendInFlightRef.current ? readPendingWorkspaceDefault(draftId) : null;
+      if (workspaceDefault === null) return await sendWithEnvironmentRefresh(...args);
+      const { result, draftReady, sameRoute } = await waitBeforeSend(workspaceDefault);
+      if (result === "moved") reportDraftChangedBeforeSend();
+      if (result === false || result === "moved" || !draftReady || !sameRoute) return;
+      return await sendWithEnvironmentRefreshLatest(...args);
+    });
   };
   // No load-balancing refresh: it bails once the draft is no longer displayed, which is the
   // only time a detached send runs, so the draft keeps the environment it was dictated for.

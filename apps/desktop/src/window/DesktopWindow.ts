@@ -841,6 +841,17 @@ export const make = Effect.gen(function* () {
       let developmentLoadRetryIndex = 0;
       let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
       let rendererRecoveryTimestamps: number[] = [];
+      let recoveryUrl = loadUrl;
+      const updateRecoveryUrl = (url: string) => {
+        if (
+          isSameOriginRendererNavigation({
+            applicationUrl,
+            navigationUrl: url,
+          })
+        ) {
+          recoveryUrl = url;
+        }
+      };
       const clearDevelopmentLoadRetry = () => {
         if (developmentLoadRetryFiber === undefined) {
           return;
@@ -849,11 +860,11 @@ export const make = Effect.gen(function* () {
         developmentLoadRetryFiber = undefined;
         runFork(Fiber.interrupt(retryFiber));
       };
-      const loadApplication = () => {
+      const loadApplication = (targetUrl: string = loadUrl) => {
         if (window.isDestroyed()) {
           return;
         }
-        void window.loadURL(loadUrl).catch(() => undefined);
+        void window.loadURL(targetUrl).catch(() => undefined);
       };
       const scheduleDevelopmentLoadRetry = () => {
         if (developmentLoadRetryFiber !== undefined || window.isDestroyed()) {
@@ -882,18 +893,28 @@ export const make = Effect.gen(function* () {
       };
 
       window.webContents.on("did-finish-load", () => {
+        const loadedUrl = window.webContents.getURL();
         if (
           environment.isDevelopment &&
           !isSameOriginRendererNavigation({
             applicationUrl,
-            navigationUrl: window.webContents.getURL(),
+            navigationUrl: loadedUrl,
           })
         ) {
           return;
         }
+        updateRecoveryUrl(loadedUrl);
         clearDevelopmentLoadRetry();
         developmentLoadRetryIndex = 0;
         if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      });
+      window.webContents.on("did-navigate", (_event, url) => {
+        updateRecoveryUrl(url);
+      });
+      window.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+        if (isMainFrame) {
+          updateRecoveryUrl(url);
+        }
       });
       window.webContents.on(
         "did-fail-load",
@@ -962,7 +983,7 @@ export const make = Effect.gen(function* () {
             rendererRecoveryTimestamps.push(now + reloadInMs);
             yield* Effect.sleep(reloadInMs);
             if (!window.isDestroyed()) {
-              loadApplication();
+              loadApplication(recoveryUrl);
             }
           }),
         );
@@ -1415,7 +1436,9 @@ export const make = Effect.gen(function* () {
         threadWindows.set(nextKey, window);
       }
     };
-    window.webContents.on("did-navigate-in-page", (_event, url) => syncThreadWindowKey(url));
+    window.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+      if (isMainFrame) syncThreadWindowKey(url);
+    });
     window.webContents.on("did-navigate", (_event, url) => syncThreadWindowKey(url));
     loadApplication();
 

@@ -797,15 +797,14 @@ export function ThreadRelationshipsPanel(props: {
 
   // Idle children can be omitted from the shell; opening one loads its own detail.
   const openThread = (threadId: ThreadId) => {
-    const routeRef = resolveThreadOpenRoute(
-      scopeThreadRef(props.environmentId, threadId),
-      graph.nodes.get(threadId)?.thread ?? null,
-    );
-    if (routeRef.threadId === ref.threadId) return;
+    const directRef = scopeThreadRef(props.environmentId, threadId);
     if (isThreadWindow()) {
-      void openThreadInPopoutWindow(routeRef);
+      if (directRef.threadId === ref.threadId) return;
+      void openThreadInPopoutWindow(directRef);
       return;
     }
+    const routeRef = resolveThreadOpenRoute(directRef, graph.nodes.get(threadId)?.thread ?? null);
+    if (routeRef.threadId === ref.threadId) return;
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(routeRef),
@@ -834,13 +833,10 @@ export function ThreadRelationshipsPanel(props: {
       toastManager.close(mergeErrorToastId.current);
       mergeErrorToastId.current = null;
     }
-    const mergeRouteRef = resolveThreadOpenRoute(
-      scopeThreadRef(props.environmentId, mergeTargetThreadId),
-      graph.nodes.get(mergeTargetThreadId)?.thread ?? null,
-    );
+    const directMergeRef = scopeThreadRef(props.environmentId, mergeTargetThreadId);
     const reservedPopout =
-      isThreadWindow() && mergeRouteRef.threadId !== ref.threadId
-        ? reserveWebThreadPopoutWindow(mergeRouteRef)
+      isThreadWindow() && directMergeRef.threadId !== ref.threadId
+        ? reserveWebThreadPopoutWindow(directMergeRef)
         : null;
     setBusyAction("merge");
     let result;
@@ -868,7 +864,7 @@ export function ThreadRelationshipsPanel(props: {
       return;
     }
     if (reservedPopout !== null) {
-      void reservedPopout.open(mergeRouteRef);
+      void reservedPopout.open(directMergeRef);
       return;
     }
     openThread(mergeTargetThreadId);

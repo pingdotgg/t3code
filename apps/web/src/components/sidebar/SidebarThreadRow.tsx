@@ -138,7 +138,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
-import { InlineButton } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -1746,13 +1746,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const popoutButton = showPopoutButton ? (
     <SharedTooltipTrigger
       render={
-        <button
-          type="button"
+        <Button
+          size="icon-micro"
+          variant="ghost-muted"
           aria-label={gt`Pop out into window`}
           onClick={handlePopoutClick}
           onDoubleClick={(event) => event.stopPropagation()}
           onPointerDown={(event) => event.stopPropagation()}
-          className="inline-flex h-full cursor-pointer items-center rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
+          className="self-center"
         />
       }
       label={
@@ -1761,7 +1762,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         </>
       }
     >
-      <SquareArrowOutUpRightIcon className="size-3" />
+      <SquareArrowOutUpRightIcon />
     </SharedTooltipTrigger>
   ) : null;
   const hasWideCompactHoverActions =

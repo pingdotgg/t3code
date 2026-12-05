@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   DesktopThreadWindowTarget,
   EnvironmentId,
@@ -43,9 +44,76 @@ type ComposerDraftSyncBridge = {
 };
 
 let composerDraftSyncBridge: ComposerDraftSyncBridge | null = null;
+const activeThreadWindowComposerSends = new Map<string, number>();
 
 export function registerComposerDraftSyncBridge(bridge: ComposerDraftSyncBridge): void {
   composerDraftSyncBridge = bridge;
+}
+
+/** Tracks in-flight composer sends so returning to the main window cannot abort an active submit. */
+export async function withThreadWindowComposerSend<T>(
+  threadKey: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  activeThreadWindowComposerSends.set(
+    threadKey,
+    (activeThreadWindowComposerSends.get(threadKey) ?? 0) + 1,
+  );
+  try {
+    return await work();
+  } finally {
+    const next = (activeThreadWindowComposerSends.get(threadKey) ?? 0) - 1;
+    if (next <= 0) {
+      activeThreadWindowComposerSends.delete(threadKey);
+    } else {
+      activeThreadWindowComposerSends.set(threadKey, next);
+    }
+  }
+}
+
+async function getPendingThreadWindowCloseBlocker(
+  threadRef: ScopedThreadRef,
+): Promise<"submitting" | "uploading" | null> {
+  const key = scopedThreadKey(threadRef);
+  if ((activeThreadWindowComposerSends.get(key) ?? 0) > 0) {
+    return "submitting";
+  }
+  try {
+    const [
+      { useComposerDraftStore },
+      { useAttachmentUploadStore },
+      { countPreparingComposerImages },
+    ] = await Promise.all([
+      import("~/composerDraftStore"),
+      import("~/lib/attachmentUploadQueue"),
+      import("~/components/chat/preparingComposerImages"),
+    ]);
+    const composerState = useComposerDraftStore.getState();
+    if (composerState.backgroundSubmissionThreadKeys[key] === true) {
+      return "submitting";
+    }
+    if (countPreparingComposerImages(key) > 0) {
+      return "uploading";
+    }
+    const draft = composerState.draftsByThreadKey[key];
+    if (draft) {
+      const uploadsByImageId = useAttachmentUploadStore.getState().uploadsByImageId;
+      for (const image of draft.images) {
+        if (uploadsByImageId[image.id]?.status === "uploading") {
+          return "uploading";
+        }
+      }
+      for (const file of draft.files) {
+        if (
+          uploadsByImageId[file.id]?.status === "uploading" ||
+          (file.file !== null && file.uploadedAttachmentId === undefined)
+        ) {
+          return "uploading";
+        }
+      }
+    }
+  } catch {}
+  return null;
 }
 
 type ThreadWindowBroadcastMessage =
@@ -261,6 +329,30 @@ async function showPopupBlockedToast(): Promise<void> {
   });
 }
 
+function shouldNavigateWebThreadPopup(
+  popup: Window,
+  targetUrlString: string,
+  createdBlank: boolean,
+): boolean {
+  if (createdBlank) return true;
+  try {
+    const currentUrl = new URL(popup.location.href);
+    const targetUrl = new URL(targetUrlString);
+    if (currentUrl.pathname !== targetUrl.pathname) {
+      return true;
+    }
+    if (
+      targetUrl.searchParams.get("connect") === "true" &&
+      currentUrl.searchParams.get("connect") !== "true"
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Synchronously reserves a Web popup inside a user gesture handler before an async RPC runs
  * (e.g. forking a response or validating a parent thread), preventing browser popup blockers.
@@ -306,8 +398,7 @@ export function reserveWebThreadPopoutWindow(
       }
       broadcastWebThreadDraftSync(resolvedRef);
       try {
-        const targetPath = new URL(url).pathname;
-        if (createdBlank || popup.location.pathname !== targetPath) {
+        if (shouldNavigateWebThreadPopup(popup, url, createdBlank)) {
           popup.location.assign(url);
         }
         popup.focus();
@@ -365,14 +456,27 @@ export async function openThreadInPopoutWindow(
     connect: options?.connect,
   });
   const name = threadPopoutWindowName(threadRef, options);
-  const popup = window.open(url, name, buildWebPopupFeatures());
+  const popup = window.open("", name, buildWebPopupFeatures());
   if (popup === null) {
     await showPopupBlockedToast();
     return false;
   }
+  const createdBlank = (() => {
+    try {
+      return popup.location.href === "about:blank";
+    } catch {
+      return false;
+    }
+  })();
   try {
+    if (shouldNavigateWebThreadPopup(popup, url, createdBlank)) {
+      popup.location.assign(url);
+    }
     popup.focus();
-  } catch {}
+  } catch {
+    await showPopupBlockedToast();
+    return false;
+  }
   return true;
 }
 
@@ -500,6 +604,18 @@ export async function returnThreadToMainWindow(
   threadRef: ScopedThreadRef,
   options?: OpenThreadPopoutOptions,
 ): Promise<void> {
+  const pendingBlocker = await getPendingThreadWindowCloseBlocker(threadRef);
+  if (pendingBlocker !== null) {
+    await showThreadWindowToast({
+      type: "warning",
+      title: m(msg("Could not return to main window")),
+      description:
+        pendingBlocker === "submitting"
+          ? m(msg("Still sending your previous message."))
+          : m(msg("Wait for attachments to finish uploading, or remove failed uploads.")),
+    });
+    return;
+  }
   composerDraftSyncBridge?.flush();
   const target: DesktopThreadWindowTarget = {
     environmentId: threadRef.environmentId,
