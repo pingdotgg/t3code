@@ -280,6 +280,7 @@ interface AdoptionEvent {
 
 interface ThreadAdoption {
   readonly notifications: AdoptionEvent[];
+  openTimedOut?: true;
   snapshot?: {
     readonly state: VibeAppServer.PublicSessionState;
     readonly watermark: number | undefined;
@@ -1333,6 +1334,18 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
               : {}),
           });
       const started = yield* open.pipe(
+        Effect.timeoutOrElse({
+          duration: "30 seconds",
+          orElse: () =>
+            Effect.suspend(() => {
+              adoption.openTimedOut = true;
+              return Effect.fail(
+                new VibeAppServerError.VibeAppServerProtocolError({
+                  detail: "Timed out opening the Vibe session.",
+                }),
+              );
+            }),
+        }),
         Effect.tapError((cause) =>
           cause._tag === "VibeAppServerRequestError" && cause.code === "unauthorized"
             ? (options.onSessionAuthenticationRequired ?? Effect.void)
@@ -1515,13 +1528,20 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
                 (event) => event.cancel ?? Effect.succeed(true),
                 { concurrency: "unbounded" },
               );
-              if (outcomes.some((settled) => !settled)) {
+              const unresolvedTimeout =
+                adoption.openTimedOut &&
+                (sessionId === undefined ||
+                  state.activeTurn !== undefined ||
+                  state.startingRun !== undefined);
+              if (unresolvedTimeout || outcomes.some((settled) => !settled)) {
                 yield* retireConnection(connection);
                 yield* Deferred.fail(
                   termination,
                   new ProviderAdapter.ProviderAdapterProtocolError({
                     driver: VIBE_PROVIDER,
-                    detail: "Could not cancel a pending Vibe callback during session recovery.",
+                    detail: unresolvedTimeout
+                      ? "Timed out recovering the Vibe session."
+                      : "Could not cancel a pending Vibe callback during session recovery.",
                   }),
                 );
               }

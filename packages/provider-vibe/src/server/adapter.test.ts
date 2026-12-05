@@ -2191,6 +2191,53 @@ describe("Vibe adapter against an in-memory app-server", () => {
       ),
   );
 
+  it.effect.each([true, false])(
+    "releases a stalled resume with a buffered terminal event (%s)",
+    (completed) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const turnId = "tracked-turn";
+          const vibe = yield* openFakeVibe((method) =>
+            method === "session/resume" ? { noReply: true } : undefined,
+          );
+          yield* vibe.notify("turn/started", { turn: { id: turnId } });
+          const { providerTurn } = yield* vibe.takeEvent("provider_turn.updated");
+          const resume = yield* vibe.runtime
+            .resumeThread({ providerThread: vibe.providerThread })
+            .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+          yield* vibe.takeRequest("session/resume");
+          if (completed) {
+            yield* vibe.notify("history/entryAdded", {
+              entry: {
+                id: "answer",
+                type: "message",
+                role: "assistant",
+                turnId,
+                content: [{ type: "text", text: "Final answer" }],
+                generationStatus: "completed",
+              },
+            });
+            yield* vibe.notify("turn/completed", { turn: { id: turnId } });
+            yield* vibe.send({ jsonrpc: "2.0", id: 501, method: "unhandled", params: {} });
+            yield* Queue.take(vibe.responses);
+          }
+          yield* TestClock.adjust("30 seconds");
+          expect(yield* Fiber.join(resume)).toMatchObject({ _tag: "ProviderAdapterProtocolError" });
+          if (completed) {
+            expect((yield* vibe.takeEvent("message.updated")).message.text).toBe("Final answer");
+            expect(yield* vibe.takeEvent("turn.terminal")).toMatchObject({
+              status: "completed",
+              providerTurnId: providerTurn.id,
+            });
+          } else {
+            expect(yield* Effect.flip(Stream.runDrain(vibe.runtime.events))).toMatchObject({
+              detail: "Timed out recovering the Vibe session.",
+            });
+          }
+        }).pipe(Effect.provide(layerTest)),
+      ),
+  );
+
   it.effect("fails the runtime when recovery cannot cancel a buffered callback", () =>
     Effect.scoped(
       Effect.gen(function* () {
