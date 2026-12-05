@@ -30,6 +30,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -88,8 +89,10 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     scope.kind !== "checkout";
   const policy = useManagedPolicy(environmentId);
   // A locked server keeps its sign-in too: removing it would sign out, then fail to save.
-  const locked = (name: string) => isManagedSettingPath(policy, `mcpServers.${name}`);
-  const canAdd = canEdit && !(policy?.lockedSettings.includes("mcpServers") ?? false);
+  const managed = policy && gt`Managed by ${{ organization: policy.organization }}.`;
+  const lockedReason = (name: string) =>
+    isManagedSettingPath(policy, `mcpServers.${name}`) ? managed : undefined;
+  const addLockedReason = policy?.lockedSettings.includes("mcpServers") ? managed : undefined;
 
   return (
     <SettingsPageContainer>
@@ -98,10 +101,17 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         title={gt`MCP servers`}
         headerAction={
           canManage ? (
-            <Button size="sm" variant="outline" disabled={!canAdd} onClick={servers.add}>
-              <PlusIcon aria-hidden />
-              <T>Add server</T>
-            </Button>
+            <ManagedHint reason={addLockedReason}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!canEdit || addLockedReason !== undefined}
+                onClick={servers.add}
+              >
+                <PlusIcon aria-hidden />
+                <T>Add server</T>
+              </Button>
+            </ManagedHint>
           ) : null
         }
       >
@@ -109,7 +119,8 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           environmentId={environmentId}
           configs={configs}
           canManage={canManage}
-          canEdit={(name) => canEdit && !locked(name)}
+          canEdit={canEdit}
+          lockedReason={lockedReason}
           onEdit={servers.edit}
           signInNext={signInNext}
           onSignInNextHandled={() => setSignInNext(null)}
@@ -119,7 +130,8 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         <AgentMcpServerRows
           environmentId={environmentId}
           configs={configs}
-          canAdd={canAdd}
+          canAdd={canEdit}
+          addLockedReason={addLockedReason}
           onImport={servers.importServer}
         />
       ) : null}
@@ -137,6 +149,7 @@ function McpServerRows({
   configs,
   canManage,
   canEdit,
+  lockedReason,
   onEdit,
   signInNext,
   onSignInNextHandled,
@@ -144,7 +157,9 @@ function McpServerRows({
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
   readonly canManage: boolean;
-  readonly canEdit: (name: string) => boolean;
+  readonly canEdit: boolean;
+  /** Why an administrator's policy keeps this server as it is, if it does. */
+  readonly lockedReason: (name: string) => string | undefined;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
   readonly signInNext: string | null;
   readonly onSignInNextHandled: () => void;
@@ -188,7 +203,8 @@ function McpServerRows({
       server={server}
       config={configOf(configs, server.name)}
       canManage={canManage}
-      canEdit={canEdit(server.name)}
+      canEdit={canEdit}
+      lockedReason={lockedReason(server.name)}
       onEdit={onEdit}
       signInNext={signInNext === server.name}
       onSignInNextHandled={onSignInNextHandled}
@@ -203,6 +219,7 @@ function McpGatewayServerRow({
   config,
   canManage,
   canEdit,
+  lockedReason,
   onEdit,
   signInNext,
   onSignInNextHandled,
@@ -214,6 +231,8 @@ function McpGatewayServerRow({
   readonly canManage: boolean;
   /** Changing the server also needs settings:write, and the environment selected. */
   readonly canEdit: boolean;
+  /** Its settings are locked: no Edit or Remove, since Remove signs out before saving. */
+  readonly lockedReason: string | undefined;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
   /** It was just added: start its sign-in if it offers one. */
   readonly signInNext: boolean;
@@ -328,18 +347,20 @@ function McpGatewayServerRow({
       {signInControl}
       {config === undefined ? null : (
         <Menu>
-          <MenuTrigger
-            render={
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                disabled={!canEdit}
-                aria-label={gt`More for ${{ server: server.name }}`}
-              />
-            }
-          >
-            <EllipsisIcon aria-hidden />
-          </MenuTrigger>
+          <ManagedHint reason={lockedReason}>
+            <MenuTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  disabled={!canEdit || lockedReason !== undefined}
+                  aria-label={gt`More for ${{ server: server.name }}`}
+                />
+              }
+            >
+              <EllipsisIcon aria-hidden />
+            </MenuTrigger>
+          </ManagedHint>
           <MenuPopup align="end">
             <MenuItem onClick={() => onEdit(server.name, config)}>
               <T>Edit</T>
@@ -459,11 +480,13 @@ function AgentMcpServerRows({
   environmentId,
   configs,
   canAdd,
+  addLockedReason,
   onImport,
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
   readonly canAdd: boolean;
+  readonly addLockedReason: string | undefined;
   readonly onImport: (server: AgentMcpServer, name: string) => void;
 }) {
   const gt = useGT();
@@ -606,15 +629,17 @@ function AgentMcpServerRows({
         }
         control={
           added || server.transport === undefined ? null : (
-            <Button
-              size="sm"
-              variant="outline"
-              aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
-              disabled={!canAdd}
-              onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
-            >
-              <T>Add to T3 Code</T>
-            </Button>
+            <ManagedHint reason={addLockedReason}>
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
+                disabled={!canAdd || addLockedReason !== undefined}
+                onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
+              >
+                <T>Add to T3 Code</T>
+              </Button>
+            </ManagedHint>
           )
         }
         serverScoped
@@ -679,5 +704,29 @@ function AgentOption({ source }: { readonly source: AgentMcpServerSource | undef
       />
       {source.agent}
     </span>
+  );
+}
+
+/** A disabled button takes no pointer events, so the policy's reason sits on a wrapper. */
+function ManagedHint({
+  reason,
+  children,
+}: {
+  readonly reason: string | undefined;
+  readonly children: ReactNode;
+}) {
+  if (reason === undefined) return children;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span
+          tabIndex={0}
+          className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        />
+      }
+      label={reason}
+    >
+      {children}
+    </SharedTooltipTrigger>
   );
 }
