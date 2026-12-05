@@ -18,6 +18,7 @@ import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixt
 import { threadKey } from "./entities.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { isThreadWorking } from "./threadInbox.ts";
+import { filterVisibleThreadListThreads } from "./threadList.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
@@ -881,5 +882,53 @@ describe("resolveListedAncestorThreadRef", () => {
     expect(rowOf(task.id, environmentId, [parent, task])).toEqual(
       ref(remoteEnvironmentId, parent.id),
     );
+  });
+});
+
+describe("filterVisibleThreadListThreads", () => {
+  it("lists a moved thread once, where it continues", () => {
+    const here = EnvironmentId.make("environment-here");
+    const there = EnvironmentId.make("environment-there");
+    const thread = (envId: EnvironmentId, id: string) => ({
+      environmentId: envId,
+      id: ThreadId.make(id),
+      projectId: "project",
+      archivedAt: null,
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+    });
+    const visible = filterVisibleThreadListThreads([
+      {
+        ...thread(here, "thread-left-behind"),
+        handoff: {
+          state: "departed" as const,
+          environmentId: there,
+          handoffId: "handoff-1",
+          label: "There",
+          threadId: ThreadId.make("thread-continues"),
+        },
+      },
+      thread(there, "thread-continues"),
+    ]);
+    expect(visible.map((entry) => entry.id)).toEqual(["thread-continues"]);
+
+    // An archived continuation is not listed, so the copy left behind still is.
+    const left = {
+      ...thread(here, "thread-left"),
+      handoff: {
+        state: "departed" as const,
+        environmentId: there,
+        handoffId: "handoff-2",
+        label: "There",
+        threadId: ThreadId.make("thread-archived-there"),
+      },
+    };
+    const archived = { ...thread(there, "thread-archived-there"), archivedAt: "2026-01-01" };
+    expect(filterVisibleThreadListThreads([left, archived]).map((entry) => entry.id)).toEqual([
+      "thread-left",
+    ]);
   });
 });

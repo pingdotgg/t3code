@@ -1,7 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -26,7 +25,6 @@ vi.mock(import("~/state/entities"), async (original) => ({
 import { RegistryContext } from "@effect/atom-react";
 
 import { retainThreadOverlaysForThread } from "~/components/chat/threadOverlayRetention";
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { act, render } from "../../../test/render";
 import { LinkPullRequestDialogHost, openLinkPullRequestDialog } from "./LinkPullRequestDialog";
@@ -92,6 +90,19 @@ it("starts only one link request on repeated Enter presses while pending and ret
   await expect.element(dialog.input).not.toBeInTheDocument();
 });
 
+it("clears the submit error when editing the reference after a failed link", async () => {
+  await using dialog = await openDialog();
+  linking.changeLink.mockRejectedValueOnce(new Error("link failed"));
+
+  await dialog.input.fill(PR_URL);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("link failed")).toBeVisible();
+
+  await dialog.input.fill("https://github.com/acme/demo-app/pull/42");
+  await expect.element(page.getByText("github.com/acme/demo-app #42")).toBeVisible();
+  await expect.element(page.getByText("link failed")).not.toBeInTheDocument();
+});
+
 it.each([{ isComposing: true }, { keyCode: 229 }, { repeat: true }])(
   "ignores Enter during IME composition or auto-repeat without validating or submitting: %j",
   async (ignoredEnter) => {
@@ -114,17 +125,13 @@ it.each([{ isComposing: true }, { keyCode: 229 }, { repeat: true }])(
 );
 
 it("shows the number error in the UI language when the thread has no repository", async () => {
-  // GTProvider leaves its locale in a cookie; this sets it back to English.
-  initializeI18n(() => {});
   linking.changeLink.mockReset().mockResolvedValue(undefined);
   appAtomRegistry.reset();
-  const translations = await getTranslationsSnapshot("de");
   await using _screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
-      <GTProvider locale="de" translations={translations}>
-        <LinkPullRequestDialogHost />
-      </GTProvider>
+      <LinkPullRequestDialogHost />
     </RegistryContext.Provider>,
+    { locale: "de" },
   );
   await act(() =>
     openLinkPullRequestDialog({
@@ -144,7 +151,6 @@ it("shows the number error in the UI language when the thread has no repository"
     )
     .toBeVisible();
   expect(page.getByText(/this thread has no repository/).query()).toBeNull();
-  initializeI18n(() => {});
   appAtomRegistry.reset();
 });
 
