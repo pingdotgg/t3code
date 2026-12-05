@@ -15,7 +15,9 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2ServerCommand,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import {
   createAttachmentId,
@@ -24,7 +26,7 @@ import {
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { OrchestratorDispatchError } from "./Orchestrator.ts";
+import { OrchestratorCommandRejectedError, OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 
@@ -256,4 +258,115 @@ it.effect("a queued /logout edit without provider management must keep an attach
     expect(captured[1]).not.toHaveProperty("attachments");
     expect(captured[2]).not.toHaveProperty("attachments");
   }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "releases claimed copies on verified rejection or interrupted rejection, and keeps uncertain copies on competing keys",
+  () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const pendingId = ChatAttachmentId.make(createPendingAttachmentId()!);
+      NodeFS.writeFileSync(
+        NodePath.join(config.attachmentsDir, `${pendingId}.png`),
+        new Uint8Array([9, 8, 7]),
+      );
+      const attachment = {
+        type: "image" as const,
+        id: pendingId,
+        name: "screen.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+      };
+      const filesFor = (threadId: string) =>
+        NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
+          entry.startsWith(`${threadId}-`),
+        );
+
+      // 1. OrchestratorCommandRejectedError without a stored thread rejection (e.g. competing project key) keeps copies.
+      yield* dispatchCommand({
+        type: "queued-run.edit",
+        commandId: CommandId.make("edit-competing-project-key"),
+        threadId: ThreadId.make("thread-competing"),
+        runId: RunId.make("run-1"),
+        text: "Updated",
+        attachments: [attachment],
+      }).pipe(
+        Effect.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            isCommandRejected: () => Effect.succeed(false),
+            dispatch: (command) =>
+              Effect.fail(
+                new OrchestratorCommandRejectedError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "Simulated competing project key",
+                }),
+              ),
+          }),
+        ),
+        Effect.result,
+      );
+      expect(filesFor("thread-competing")).toHaveLength(1);
+
+      // 2. Matching stored thread rejection releases this attempt's copies.
+      yield* dispatchCommand({
+        type: "queued-run.edit",
+        commandId: CommandId.make("edit-verified-rejected"),
+        threadId: ThreadId.make("thread-rejected"),
+        runId: RunId.make("run-1"),
+        text: "Updated",
+        attachments: [attachment],
+      }).pipe(
+        Effect.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            isCommandRejected: (input) =>
+              Effect.succeed(
+                input.commandId === "edit-verified-rejected" &&
+                  input.threadId === "thread-rejected" &&
+                  input.commandType === "queued-run.edit",
+              ),
+            dispatch: (command) =>
+              Effect.fail(
+                new OrchestratorCommandRejectedError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "Run is no longer queued",
+                }),
+              ),
+          }),
+        ),
+        Effect.result,
+      );
+      expect(filesFor("thread-rejected")).toHaveLength(0);
+
+      // 3. Caller interruption after a stored rejection cleans up this attempt's copies too.
+      const entered = yield* Deferred.make<void>();
+      const fiber = yield* dispatchCommand({
+        type: "message.dispatch",
+        commandId: CommandId.make("msg-interrupted-rejected"),
+        threadId: ThreadId.make("thread-interrupted"),
+        messageId: MessageId.make("msg-1"),
+        text: "Interrupted",
+        attachments: [attachment],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      }).pipe(
+        Effect.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            isCommandRejected: () => Effect.succeed(true),
+            dispatch: () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+          }),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.await(entered);
+      yield* Fiber.interrupt(fiber);
+      expect(filesFor("thread-interrupted")).toHaveLength(0);
+      expect(NodeFS.existsSync(NodePath.join(config.attachmentsDir, `${pendingId}.png`))).toBe(
+        true,
+      );
+    }).pipe(Effect.provide(layerIntakeTest)),
 );

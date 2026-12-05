@@ -30,6 +30,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
+import { REIMPORTED_HISTORY_ROLLBACK_MESSAGE } from "./importedThreadHistory.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -670,5 +671,156 @@ it.effect.each([3, 4])(
         yield* Ref.get(events),
         processLossCount > 3 ? ["recover-child"] : ["dispatch", "recover-child"],
       );
+    }),
+);
+
+it.effect(
+  "settles a reimported-history rollback refusal in one attempt and retries only when recording fails",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const timestamp = DateTime.formatIso(now);
+      const rollbackCommandId = CommandId.make("command:rollback-reimported-refusal");
+      const rollbackEffect: EffectOutbox.OrchestrationEffectV2 = {
+        id: "effect:rollback-reimported-refusal",
+        commandId: rollbackCommandId,
+        threadId: ThreadId.make("import:codex:session-ambiguous"),
+        request: {
+          type: "provider-thread.rollback",
+          providerThreadId,
+          checkpointId: CheckpointId.make("checkpoint:ambiguous"),
+          scopeId: CheckpointScopeId.make("scope:ambiguous"),
+          restoreFiles: true,
+        },
+        status: "running",
+        attemptCount: 1,
+        availableAt: timestamp,
+        leaseOwner: "test-worker",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      };
+      const dispatched: Array<string> = [];
+      let failRecord = false;
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const layer = layerExecutorFor({
+        events,
+        rollback: (input) =>
+          Effect.fail(
+            new CheckpointRollbackService.CheckpointRollbackExecutionError({
+              reason: "reimported-history-ambiguous",
+              threadId: input.threadId,
+              providerThreadId: input.providerThreadId,
+              checkpointId: input.checkpointId,
+            }),
+          ),
+        threads: {
+          dispatch: (command) => {
+            if (failRecord) {
+              return Effect.fail(new Error("simulated dispatch failure") as never);
+            }
+            if (command.type === "checkpoint.rollback.fail") {
+              dispatched.push(command.message);
+            }
+            return Effect.succeed({ sequence: 1, storedEvents: [] });
+          },
+        },
+      });
+
+      // Attempt 1 records the specific refusal and finishes cleanly even though retries remain.
+      const settled = yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        return yield* executor.execute(rollbackEffect, { willRetry: true });
+      }).pipe(Effect.provide(layer), Effect.exit);
+      assert.isTrue(Exit.isSuccess(settled));
+      assert.deepEqual(dispatched, [REIMPORTED_HISTORY_ROLLBACK_MESSAGE]);
+
+      // If recording checkpoint.rollback.fail itself fails, the job fails so the worker retries.
+      failRecord = true;
+      const retryNeeded = yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        return yield* executor.execute(rollbackEffect, { willRetry: true });
+      }).pipe(Effect.provide(layer), Effect.exit);
+      assert.isTrue(Exit.isFailure(retryNeeded));
+    }),
+);
+
+it.effect(
+  "settles rollback-partially-applied without replaying the rollback effect even if recording the failure fails",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const timestamp = DateTime.formatIso(now);
+      const rollbackEffect: EffectOutbox.OrchestrationEffectV2 = {
+        id: "effect:rollback-partial",
+        commandId: CommandId.make("cmd:rollback-partial"),
+        threadId,
+        request: {
+          type: "provider-thread.rollback",
+          providerThreadId,
+          checkpointId: CheckpointId.make("checkpoint:partial"),
+          scopeId: CheckpointScopeId.make("scope:partial"),
+          restoreFiles: true,
+        },
+        status: "running",
+        attemptCount: 1,
+        availableAt: timestamp,
+        leaseOwner: "test-worker",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      };
+      const dispatched: Array<string> = [];
+      let dispatchAttempts = 0;
+      let failAttemptsRemaining = 1;
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const layer = layerExecutorFor({
+        events,
+        rollback: (input) =>
+          Effect.fail(
+            new CheckpointRollbackService.CheckpointRollbackExecutionError({
+              reason: "rollback-partially-applied",
+              threadId: input.threadId,
+              providerThreadId: input.providerThreadId,
+              checkpointId: input.checkpointId,
+            }),
+          ),
+        threads: {
+          dispatch: (command) => {
+            dispatchAttempts += 1;
+            if (failAttemptsRemaining > 0) {
+              failAttemptsRemaining -= 1;
+              return Effect.fail(new Error("transient dispatch failure") as never);
+            }
+            if (command.type === "checkpoint.rollback.fail") {
+              dispatched.push(command.message);
+            }
+            return Effect.succeed({ sequence: 1, storedEvents: [] });
+          },
+        },
+      });
+
+      // Retries recording checkpoint.rollback.fail in place and settles with the truthful message.
+      const recovered = yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        return yield* executor.execute(rollbackEffect, { willRetry: true });
+      }).pipe(Effect.provide(layer), Effect.exit);
+      assert.isTrue(Exit.isSuccess(recovered));
+      assert.equal(dispatchAttempts, 2);
+      assert.deepEqual(dispatched, [
+        CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+      ]);
+
+      // Even if checkpoint.rollback.fail keeps failing, settle so the worker never replays provider rollback.
+      dispatchAttempts = 0;
+      failAttemptsRemaining = 10;
+      const settledOnPersistentDispatchFailure = yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        return yield* executor.execute(rollbackEffect, { willRetry: true });
+      }).pipe(Effect.provide(layer), Effect.exit);
+      assert.isTrue(Exit.isSuccess(settledOnPersistentDispatchFailure));
+      assert.equal(dispatchAttempts, 3);
     }),
 );

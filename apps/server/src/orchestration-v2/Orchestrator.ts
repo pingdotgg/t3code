@@ -135,6 +135,10 @@ import {
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
+import {
+  isAgentSessionImportThreadId,
+  REIMPORTED_HISTORY_ROLLBACK_MESSAGE,
+} from "./importedThreadHistory.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
   CommandPolicyV2,
@@ -15739,6 +15743,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} is deleted.`,
         });
       }
+      if (isAgentSessionImportThreadId(command.threadId)) {
+        const verifiedCreation = yield* projectionStore
+          .verifyImportedThreadRollbackHistory({
+            threadId: command.threadId,
+            historyOrigin: projection.thread.historyOrigin,
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        if (verifiedCreation === null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: REIMPORTED_HISTORY_ROLLBACK_MESSAGE,
+          });
+        }
+      }
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === projection.thread.activeProviderThreadId,
       );
@@ -17749,7 +17772,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const inserted = yield* commandReceipts.insertIfAbsent({
           commandId: command.commandId,
           threadId: commandThreadId(command),
-          commandType: command.type,
+          // A no-op onlyIfUnused delete kept the thread alive; don't mark it as a deletion receipt.
+          commandType:
+            command.type === "thread.delete" && command.onlyIfUnused === true
+              ? "thread.delete.noop"
+              : command.type,
           acceptedAt: yield* DateTime.now,
           resultSequence: sequence,
           status: "accepted",

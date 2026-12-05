@@ -82,6 +82,20 @@ import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
+export type ThreadManagementFileDispatchWrapper = <E>(
+  command: {
+    readonly commandId: CommandId;
+    readonly threadId: ThreadId;
+    readonly type: OrchestrationV2Command["type"];
+  },
+  dispatch: Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, E>,
+) => Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, E>;
+
+/** Tracks only the file-carrying dispatch for an in-flight attachment claim attempt. */
+export const FileDispatchTracker = Context.Reference<
+  ThreadManagementFileDispatchWrapper | undefined
+>("t3/orchestration-v2/FileDispatchTracker", { defaultValue: () => undefined });
+
 export interface ThreadManagementProvenance {
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
@@ -515,6 +529,12 @@ export interface ThreadManagementServiceShape {
   }) => Effect.Effect<boolean>;
   /** Receipt replays start no work; skip enablement checks with the same command id so settings cannot reject accepted retries. */
   readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
+  /** True only when a stored thread command receipt explicitly rejected this exact thread and command type. */
+  readonly isCommandRejected: (input: {
+    readonly commandId: CommandId;
+    readonly threadId: ThreadId;
+    readonly commandType: OrchestrationV2Command["type"];
+  }) => Effect.Effect<boolean>;
   readonly waitForThread: (
     input: ThreadManagementWaitInput,
   ) => Effect.Effect<ThreadManagementWaitResult, ThreadManagementError>;
@@ -679,6 +699,20 @@ const make = Effect.gen(function* () {
     receipts.getByCommandId(commandId).pipe(
       Effect.orElseSucceed(() => Option.none()),
       Effect.map(Option.isSome),
+    );
+
+  const isCommandRejected: ThreadManagementServiceShape["isCommandRejected"] = (input) =>
+    receipts.getByCommandId(input.commandId).pipe(
+      Effect.map(
+        Option.match({
+          onNone: () => false,
+          onSome: (receipt) =>
+            receipt.status === "rejected" &&
+            receipt.threadId === input.threadId &&
+            receipt.commandType === input.commandType,
+        }),
+      ),
+      Effect.orElseSucceed(() => false),
     );
 
   const ensureLegacyTranscript = Effect.fn(
@@ -965,7 +999,7 @@ const make = Effect.gen(function* () {
         );
     }
 
-    const dispatched = yield* dispatch({
+    const dispatchMessage = dispatch({
       type: "message.dispatch",
       commandId: input.commandId,
       threadId: input.threadId,
@@ -984,6 +1018,17 @@ const make = Effect.gen(function* () {
       createdBy: input.createdBy,
       creationSource: input.creationSource,
     });
+    const wrapFileDispatch = yield* FileDispatchTracker;
+    const dispatched = yield* wrapFileDispatch === undefined
+      ? dispatchMessage
+      : wrapFileDispatch(
+          {
+            commandId: input.commandId,
+            threadId: input.threadId,
+            type: "message.dispatch",
+          },
+          dispatchMessage,
+        );
     const projection = yield* getProjectThreadRecords(input, ["runs", "messages", "turnItems"], {
       messageIds: [input.messageId],
       turnItemTypes: ["user_message"],
@@ -2064,6 +2109,7 @@ const make = Effect.gen(function* () {
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
     hasReceipt,
+    isCommandRejected,
     waitForThread,
     settleAfterRun,
     settleThread,
