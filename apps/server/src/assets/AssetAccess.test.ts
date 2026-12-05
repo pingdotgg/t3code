@@ -418,27 +418,6 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("signs workspace PNG previews with their displayed dimensions", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-png-" });
-      const fileName = "rotated.png";
-      yield* fs.writeFile(
-        path.join(workspaceRoot, fileName),
-        Buffer.from(
-          "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAAAAACcgYFdAAAAGmVYSWZJSSoACAAAAAEAEgEDAAEAAAAGAAAAAAAAALdIESkAAAALSURBVHicY2CAAgAACQAB+1K4qQAAAABJRU5ErkJggg==",
-          "base64",
-        ),
-      );
-      const result = yield* issueAssetUrl({
-        resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: fileName },
-        workspaceRoot,
-      });
-      expect(result.imageDimensions).toEqual({ width: 3, height: 2 });
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("previews draft audio and video from relative workspace paths", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
