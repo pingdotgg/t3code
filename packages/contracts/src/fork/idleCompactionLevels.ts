@@ -11,7 +11,46 @@ import type { OrchestrationV2IdleCompaction } from "../orchestrationV2.ts";
  */
 export const WHILE_IDLE_COMPACTION_ID_PREFIX = "idle-compact-while-idle:";
 
-export type IdleCompactionLevel = OrchestrationV2IdleCompaction | "whileIdle";
+/**
+ * The prefix of the message id of an automatic context-window compaction (such as Antigravity's
+ * post-turn threshold). Its wire marker also stays "beforeCacheExpires" for rollback compatibility.
+ */
+export const AUTO_WINDOW_COMPACTION_ID_PREFIX = "idle-compact-auto-window:";
+
+export type IdleCompactionLevel = OrchestrationV2IdleCompaction | "whileIdle" | "autoWindow";
+
+export const ANTIGRAVITY_AUTO_COMPACT_WINDOW_DEFAULT = 256_000;
+const ANTIGRAVITY_AUTO_COMPACT_WINDOW_PATTERN = /^(?:|0|[1-9]\d{5}|1000000)$/;
+
+/**
+ * Effective Antigravity auto-compact threshold: 256,000 when unset or invalid, null when "0",
+ * or the configured integer between 100,000 and 1,000,000.
+ */
+export const parseAntigravityAutoCompactWindow = (value: string): number | null => {
+  const trimmed = value.trim();
+  if (trimmed === "") return ANTIGRAVITY_AUTO_COMPACT_WINDOW_DEFAULT;
+  if (trimmed === "0") return null;
+  return /^(?:[1-9]\d{5}|1000000)$/.test(trimmed)
+    ? Number(trimmed)
+    : ANTIGRAVITY_AUTO_COMPACT_WINDOW_DEFAULT;
+};
+
+export const AntigravityAutoCompactWindowSettings = {
+  autoCompactWindow: TrimmedString.check(
+    Schema.isPattern(ANTIGRAVITY_AUTO_COMPACT_WINDOW_PATTERN),
+  ).pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+    Schema.annotateKey({
+      title: "Auto-compact after",
+      description:
+        "Compact after 100,000 to 1,000,000 tokens. Leave empty for 256,000, or enter 0 to disable.",
+      providerSettingsForm: {
+        placeholder: "256000",
+        clearWhenEmpty: "omit",
+      },
+    }),
+  ),
+};
 
 /** The Compact chip reads its own constant, so these defaults do not move it. */
 export const COMPACT_WHEN_IDLE_DEFAULTS = { cacheTokens: 200_000, tokens: 400_000, minutes: 15 };

@@ -1,4 +1,5 @@
 import {
+  AUTO_WINDOW_COMPACTION_ID_PREFIX,
   CHAT_REPLY_MESSAGE_ID_PREFIX,
   CHAT_THREAD_TAG,
   IDLE_COMPACTION_TEXT,
@@ -235,6 +236,7 @@ export const chatHiddenUserRecordSql = (idExpr: string, payloadExpr: string): st
     END = 0
     AND (
       ${sqlGlobPrefix(idExpr, WHILE_IDLE_COMPACTION_ID_PREFIX)}
+      OR ${sqlGlobPrefix(idExpr, AUTO_WINDOW_COMPACTION_ID_PREFIX)}
       OR (
         json_extract(${payloadExpr}, '$.createdBy') IS 'agent'
         AND json_extract(${payloadExpr}, '$.creationSource') IS 'server'

@@ -50,6 +50,7 @@ import {
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import {
+  AUTO_WINDOW_COMPACTION_ID_PREFIX,
   type IdleCompactionLevel,
   WHILE_IDLE_COMPACTION_ID_PREFIX,
 } from "./fork/idleCompactionLevels.ts";
@@ -794,6 +795,7 @@ export function idleCompactionOf(
 ): IdleCompactionLevel | undefined {
   if (!isCompactionCommandMessage(message)) return undefined;
   if (message.id.startsWith(WHILE_IDLE_COMPACTION_ID_PREFIX)) return "whileIdle";
+  if (message.id.startsWith(AUTO_WINDOW_COMPACTION_ID_PREFIX)) return "autoWindow";
   if (message.idleCompaction !== undefined) return message.idleCompaction;
   // Servers before `idleCompaction` marked their own as agent-created.
   return message.createdBy === "agent" && message.creationSource === "server"

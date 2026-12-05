@@ -2,7 +2,6 @@ import {
   CommandId,
   IDLE_COMPACTION_TEXT,
   type OrchestrationV2Run,
-  resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -15,7 +14,7 @@ import * as Stream from "effect/Stream";
 import {
   idleCompactionHeld,
   idleCompactionMessageId,
-  resolveIdleCompactionLevels,
+  resolveIdleCompactionPolicy,
 } from "../fork/idleCompaction/idleCompactionLevels.ts";
 import * as LastUserInput from "../fork/idleCompaction/lastUserInput.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -44,12 +43,8 @@ export const make = Effect.gen(function* () {
       while (true) {
         const current = yield* settings.getSettings;
         const thread = yield* projections.getThread(threadId);
-        const claudeInstance = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
-          ? current.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
-          : thread.providerInstanceId === "claudeAgent";
         if (
-          !claudeInstance ||
-          resolveIdleCompaction(current, thread.providerInstanceId) !== "beforeCacheExpires" ||
+          resolveIdleCompactionPolicy(current, thread.providerInstanceId) === null ||
           !resolveProjectProviderInstanceEnabled(
             current,
             thread.projectId,
@@ -85,9 +80,9 @@ export const make = Effect.gen(function* () {
             contextTransferStatuses: ["pending"],
           },
         );
+        const policy = resolveIdleCompactionPolicy(current, records.thread.providerInstanceId);
         if (
-          resolveIdleCompaction(current, records.thread.providerInstanceId) !==
-            "beforeCacheExpires" ||
+          policy === null ||
           !resolveProjectProviderInstanceEnabled(
             current,
             records.thread.projectId,
@@ -106,14 +101,10 @@ export const make = Effect.gen(function* () {
           runId = latestRun.id;
           continue;
         }
-        const lastUserInputMs = yield* lastUserInput.atMs(threadId);
+        const lastUserInputMs =
+          policy.driver === "claudeAgent" ? yield* lastUserInput.atMs(threadId) : null;
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const window = idleCompactionWindow(
-          records,
-          nowMs,
-          resolveIdleCompactionLevels(current, records.thread.providerInstanceId),
-          lastUserInputMs,
-        );
+        const window = idleCompactionWindow(records, nowMs, policy, lastUserInputMs);
         if (window?.runId !== runId) return;
         if (nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
