@@ -5,7 +5,7 @@ export const ko: Messages = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code. 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인.",
     socialImageAlt:
-      "T3 Code: 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인. Claude Code, Codex, OpenCode, Grok Build, Antigravity 지원.",
+      "T3 Code: 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity 지원.",
     homeLabel: "T3 Code 홈",
     docs: "문서",
     download: "다운로드",

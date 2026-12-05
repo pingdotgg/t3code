@@ -5,7 +5,7 @@ export const de: Messages = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code. Die Open-Source-Steuerzentrale für Coding-Agenten.",
     socialImageAlt:
-      "T3 Code: die Open-Source-Steuerzentrale für Coding-Agenten, mit Claude Code, Codex, OpenCode, Grok Build und Antigravity.",
+      "T3 Code: die Open-Source-Steuerzentrale für Coding-Agenten, mit Claude Code, Codex, OpenCode, Grok Build, Muse Code und Antigravity.",
     homeLabel: "Startseite von T3 Code",
     docs: "Doku",
     download: "Download",

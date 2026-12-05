@@ -5,7 +5,7 @@ export const ptBR: Messages = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code. O painel de controle open source para agentes de programação.",
     socialImageAlt:
-      "T3 Code: o painel de controle open source para agentes de programação, com Claude Code, Codex, OpenCode, Grok Build e Antigravity.",
+      "T3 Code: o painel de controle open source para agentes de programação, com Claude Code, Codex, OpenCode, Grok Build, Muse Code e Antigravity.",
     homeLabel: "Página inicial do T3 Code",
     docs: "Docs",
     download: "Baixar",
