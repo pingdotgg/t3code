@@ -90,6 +90,7 @@ import {
   type PreviewAnnotationPayload,
   ProviderInstanceId,
   type ServerProvider,
+  type RunId,
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
@@ -3377,15 +3378,52 @@ export default function ChatView(props: ChatViewProps) {
     linkCheckoutPullRequest,
   });
 
+  const [localRetry, setLocalRetry] = useState<{
+    readonly threadId: ThreadId;
+    readonly runId: RunId | null;
+  } | null>(null);
   const onWorktreeSetupWorkLocally = () => {
-    if (!worktreeSetup || worktreeSetup.phase !== "running" || !draftId) {
+    if (!worktreeSetup || worktreeSetup.phase !== "running") return;
+    const threadId = worktreeSetup.threadId;
+    // Once the server owns the launch, cancelling fails its run; that run is retried in place.
+    if (isServerThread) {
+      const runId = activeActivityRun?.status === "preparing" ? activeActivityRun.runId : null;
+      void cancelWorktreeSetup().then((cancelled) => {
+        if (cancelled) setLocalRetry({ threadId, runId });
+      });
       return;
     }
+    if (!draftId) return;
     void cancelWorktreeSetup().then((cancelled) => {
-      if (cancelled) setWorkLocallyResendDraftId(draftId);
+      if (!cancelled) return;
+      setWorkLocallyResendDraftId(draftId);
+      // The draft can still be promoted before its resend; the server run then continues.
+      setLocalRetry({ threadId, runId: null });
     });
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
+  const localRetryRunId =
+    localRetry !== null &&
+    isServerThread &&
+    activeThread?.id === localRetry.threadId &&
+    activeThread.worktreePath === null
+      ? (serverProjection?.runs.findLast(
+          (run) =>
+            (localRetry.runId === null || run.id === localRetry.runId) &&
+            run.workspacePreparation?.type === "worktree" &&
+            retryableWorkspacePreparationRunIds.has(run.id),
+        )?.id ?? null)
+      : null;
+  const retryLocally = (runId: RunId) => {
+    setLocalRetry(null);
+    setWorkLocallyResendDraftId(null);
+    onRetryWorkspacePreparationStable(runId, true);
+  };
+  const retryLocallyStable = useStableCallback(retryLocally);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retries the cancelled run in the project folder once the server reports it as failed
+  useEffect(() => {
+    if (localRetryRunId !== null) retryLocallyStable(localRetryRunId);
+  }, [localRetryRunId, retryLocallyStable]);
   const onComposerSendStable = useStableCallback(onSend);
   const sendPreviewAnnotation = (
     annotation: PreviewAnnotationPayload,
@@ -3945,7 +3983,7 @@ export default function ChatView(props: ChatViewProps) {
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                   onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
-                  {...(draftId
+                  {...(draftId || serverThread?.worktreePath === null
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
