@@ -6666,6 +6666,11 @@ it.each([
   };
   const original = applyWorkingWindow(deriveMessagesTimelineRows(input), input);
   const collapsed = applyBackgroundActivityGroups(original, input);
+  // The running wake-up stays in view, which leaves one settled wake: a reply, not a group.
+  if (active) {
+    expect(collapsed).toEqual(original);
+    return;
+  }
   const answerRows = (runId: RunId, rows = original) =>
     rows.filter(
       (row) =>
@@ -6677,19 +6682,14 @@ it.each([
   };
   expect(keptAnswer(original)).not.toEqual([]);
   expect(collapsed.slice(1)).toEqual(keptAnswer(original));
-  if (active) {
-    const streaming = deriveMessagesTimelineRows(input);
-    expect(keptAnswer(streaming)).toMatchObject([{ message: { streaming: true } }]);
-    expect(applyBackgroundActivityGroups(streaming, input).slice(1)).toEqual(keptAnswer(streaming));
-  }
   expect(collapsed[0]).toMatchObject({
     kind: "background-activity",
     updateCount: 2,
-    active,
+    active: false,
     expanded: false,
     runIds: [fixture.historyRunId, fixture.runId],
   });
-  if (!active) {
+  {
     const queuedRunId = RunId.make("queued-wake-run");
     const queuedInput = {
       ...input,
@@ -6705,12 +6705,16 @@ it.each([
     const queuedRows = applyWorkingWindow(deriveMessagesTimelineRows(queuedInput), queuedInput);
     const queued = applyBackgroundActivityGroups(queuedRows, queuedInput);
     expect(keptAnswer(queuedRows)).toMatchObject([{ message: { streaming: false } }]);
-    expect(queued.slice(1)).toEqual(keptAnswer(queuedRows));
+    expect(queued).toEqual(expect.arrayContaining(keptAnswer(queuedRows)));
+    // The next run's work row stays in view below the fold; it does not join it.
+    const working = queuedRows.filter((row) => row.kind === "working");
+    expect(working).not.toEqual([]);
+    expect(queued).toEqual(expect.arrayContaining(working));
     expect(queued[0]).toMatchObject({
       id: collapsed[0]!.id,
       updateCount: 2,
-      active: true,
-      runIds: [fixture.historyRunId, fixture.runId, queuedRunId],
+      active: false,
+      runIds: [fixture.historyRunId, fixture.runId],
     });
     const silentInput = {
       ...input,
@@ -6753,15 +6757,15 @@ it.each([
     ),
   };
   const recent = applyWorkingWindow(deriveMessagesTimelineRows(recentInput), recentInput);
-  const recentGroup = applyBackgroundActivityGroups(recent, recentInput);
-  expect(applyBackgroundActivityGroups(original, input, recentGroup)[0]?.id).toBe(
-    recentGroup[0]?.id,
-  );
+  // Loaded on its own, the latest wake-up is a reply; its older one arriving makes the fold.
+  expect(applyBackgroundActivityGroups(recent, recentInput)).toEqual(recent);
+  // An open fold restored under its latest wake-up's key keeps that key.
+  const restoredId = `background-activity:${recent[0]!.id}`;
   const restored = applyBackgroundActivityGroups(original, {
     ...input,
-    expandedWorkGroupIds: new Set([recentGroup[0]!.id]),
+    expandedWorkGroupIds: new Set([restoredId]),
   });
-  expect(restored[0]).toMatchObject({ id: recentGroup[0]!.id, expanded: true, updateCount: 2 });
+  expect(restored[0]).toMatchObject({ id: restoredId, expanded: true, updateCount: 2 });
   expect(restored.slice(1)).toEqual(original);
 
   // A matching label without typed delivery metadata is never a grouping signal.
@@ -6775,6 +6779,226 @@ it.each([
   expect(applyBackgroundActivityGroups(original, { ...input, timelineEntries: untyped })).toBe(
     original,
   );
+});
+
+it("keeps a running wake-up in view with its live work row", () => {
+  const fixture = makeStreamingTimelineFixture("Checking the nightly build");
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: fixture.visibleTurnItems.map(
+      (row): OrchestrationV2ProjectedTurnItem =>
+        row.item.type === "user_message" && row.item.runId === fixture.runId
+          ? {
+              ...row,
+              item: {
+                ...row.item,
+                type: "notification",
+                source: { kind: "background_task" },
+                outcome: "updated",
+                summary: "Background activity updated",
+              },
+            }
+          : row,
+    ),
+    optimisticMessages: [],
+  });
+  const input = {
+    timelineEntries: entries,
+    latestRun: {
+      runId: fixture.runId,
+      status: "running" as const,
+      startedAt: fixture.time(5),
+      completedAt: null,
+    },
+    isWorking: true,
+    activeTurnStartedAt: fixture.time(5),
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    hasPendingRequest: false,
+    hasThreadError: false,
+    turnWorkFold: true,
+  };
+  const original = applyWorkingWindow(deriveMessagesTimelineRows(input), input);
+  expect(original.some((row) => row.kind === "working")).toBe(true);
+  expect(applyBackgroundActivityGroups(original, input)).toEqual(original);
+});
+
+describe("wake-ups that fold", () => {
+  const nextRunId = RunId.make("next-run");
+  // Two settled wake-ups, then a typed message that is only sent, running or answered.
+  const build = (
+    next: "none" | "sent" | "running" | "answered",
+    secondReply = "No change.",
+  ) => {
+    const fixture = makeStreamingTimelineFixture(secondReply);
+    const visibleTurnItems = fixture.visibleTurnItems.map(
+      (row): OrchestrationV2ProjectedTurnItem => {
+        const item = row.item;
+        if (item.type === "user_message") {
+          return {
+            ...row,
+            item: {
+              ...item,
+              type: "notification",
+              source: { kind: "background_task" },
+              outcome: "completed",
+              summary: "Nightly check finished",
+            },
+          };
+        }
+        if (item.type === "command_execution") {
+          return { ...row, item: { ...item, status: "completed", exitCode: 0, output: "Passed" } };
+        }
+        if (item.type === "assistant_message") {
+          return { ...row, item: { ...item, streaming: false, status: "completed" } };
+        }
+        return row;
+      },
+    );
+    const add = (item: OrchestrationV2ProjectedTurnItem["item"]) =>
+      visibleTurnItems.push({
+        ...visibleTurnItems.at(-1)!,
+        position: visibleTurnItems.length,
+        sourceItemId: item.id,
+        item,
+      });
+    if (next !== "none") {
+      add({
+        ...fixture.base("next-user-item", nextRunId, 9),
+        type: "user_message",
+        messageId: MessageId.make("next-user"),
+        text: "Anything else?",
+        attachments: [],
+        inputIntent: "turn_start",
+        createdBy: "user",
+        creationSource: "web",
+      });
+    }
+    if (next === "running" || next === "answered") {
+      add({
+        ...fixture.base("next-assistant-item", nextRunId, 10),
+        type: "assistant_message",
+        messageId: MessageId.make("next-assistant"),
+        text: "Nothing else.",
+        streaming: next === "running",
+        ...(next === "running" ? { status: "running" as const, completedAt: null } : {}),
+      });
+    }
+    const running = next === "sent" || next === "running";
+    const input = {
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems,
+        optimisticMessages: [],
+      }),
+      latestRun:
+        next === "none"
+          ? {
+              runId: fixture.runId,
+              status: "completed" as const,
+              startedAt: fixture.time(5),
+              completedAt: fixture.time(8),
+            }
+          : {
+              runId: nextRunId,
+              status: running ? ("running" as const) : ("completed" as const),
+              startedAt: fixture.time(9),
+              completedAt: running ? null : fixture.time(11),
+            },
+      isWorking: running,
+      ...(running ? { activeTurnStartedAt: fixture.time(9) } : {}),
+      turnWorkFold: true,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      hasPendingRequest: false,
+      hasThreadError: false,
+    };
+    const original = applyWorkingWindow(deriveMessagesTimelineRows(input), input);
+    const answer = original.filter(
+      (row) =>
+        (row.kind === "message" || row.kind === "assistant-meta") &&
+        row.message.role === "assistant" &&
+        row.message.runId === fixture.runId,
+    );
+    return { fixture, input, original, answer };
+  };
+
+  it("keeps the latest answer under the fold when a message is sent or running", () => {
+    for (const next of ["none", "sent", "running"] as const) {
+      const { fixture, input, original, answer } = build(next);
+      const grouped = applyBackgroundActivityGroups(original, input);
+      expect(grouped[0]).toMatchObject({
+        kind: "background-activity",
+        runIds: [fixture.historyRunId, fixture.runId],
+      });
+      expect(grouped[0]).not.toHaveProperty("foldedAnswer");
+      expect(grouped.slice(1, 1 + answer.length)).toEqual(answer);
+    }
+  });
+
+  it("folds the latest answer once the next turn settles", () => {
+    const { input, original, answer } = build("answered", "\n**Tests** pass now.\nSecond line");
+    const collapsed = applyBackgroundActivityGroups(original, input);
+    expect(collapsed[0]).toMatchObject({
+      kind: "background-activity",
+      expanded: false,
+      foldedAnswer: "**Tests** pass now.",
+      endsTurn: true,
+    });
+    expect(collapsed).not.toEqual(expect.arrayContaining(answer));
+    const nextTurn = original.findIndex((row) => row.kind === "message" && row.message.role === "user");
+    expect(collapsed.slice(1)).toEqual(original.slice(nextTurn));
+
+    // Opened, the answer sits in place on the rail with the rest of the wake-ups.
+    const opened = applyBackgroundActivityGroups(original, {
+      ...input,
+      expandedWorkGroupIds: new Set([collapsed[0]!.id]),
+    });
+    const wakeRows = original.slice(0, nextTurn);
+    expect(opened[0]).toMatchObject({ expanded: true, revealedRowIds: wakeRows.map((r) => r.id) });
+    expect(opened[0]).not.toHaveProperty("foldedAnswer");
+    expect(opened[0]).not.toHaveProperty("endsTurn");
+    expect(wakeUpsRailRows(wakeUpsRailKey(opened)).get(wakeRows.at(-1)!.id)?.position).toBe("end");
+
+    // Scrolled away when the turn settled, the answer on screen stays; the fold keeps its id.
+    const sent = build("sent", "\n**Tests** pass now.\nSecond line");
+    const atEnd = applyBackgroundActivityGroups(sent.original, sent.input);
+    const held = applyBackgroundActivityGroups(original, { ...input, holdAnswers: true }, atEnd);
+    expect(held[0]?.id).toBe(atEnd[0]!.id);
+    expect(held.slice(1)).toEqual([...answer, ...original.slice(nextTurn)]);
+    expect(applyBackgroundActivityGroups(original, input, atEnd)).toEqual(collapsed);
+    expect(
+      applyBackgroundActivityGroups(original, { ...input, holdAnswers: true }, collapsed),
+    ).toEqual(collapsed);
+  });
+
+  it("draws one wake-up, or one with a reply to read, as a reply in full", () => {
+    const reply = [
+      "Nothing in the thread is fixed yet: 0 of 44 asks have a merged PR.",
+      "",
+      "| ask | state |",
+      "| --- | --- |",
+      "| usage limits | on nightly |",
+    ].join("\n");
+    for (const [next, text] of [
+      ["none", reply],
+      ["sent", reply],
+      ["answered", reply],
+    ] as const) {
+      const { input, original } = build(next, text);
+      expect(applyBackgroundActivityGroups(original, input)).toEqual(original);
+    }
+    const { fixture, input, original } = build("none");
+    const single = {
+      ...input,
+      timelineEntries: input.timelineEntries.filter((entry) =>
+        entry.kind === "message"
+          ? entry.message.runId !== fixture.historyRunId
+          : entry.kind !== "work" || entry.entry.runId !== fixture.historyRunId,
+      ),
+    };
+    const singleRows = applyWorkingWindow(deriveMessagesTimelineRows(single), single);
+    expect(singleRows.length).toBeLessThan(original.length);
+    expect(applyBackgroundActivityGroups(singleRows, single)).toEqual(singleRows);
+  });
 });
 
 function wakeWithLiveItem(
@@ -6792,10 +7016,20 @@ function wakeWithLiveItem(
     | "retried-error"
     | "info-notice"
     | "mcp-sign-in",
+  // Settled, after a first wake-up: two wake-ups, the least a fold holds.
+  settled = false,
 ) {
   const fixture = makeStreamingTimelineFixture("Response");
   const visibleTurnItems = fixture.visibleTurnItems.map((row): OrchestrationV2ProjectedTurnItem => {
-    if (row.item.runId !== fixture.runId) return row;
+    if (settled && row.item.type === "assistant_message") {
+      return { ...row, item: { ...row.item, streaming: false, status: "completed" } };
+    }
+    if (settled && row.item.type === "command_execution") {
+      return { ...row, item: { ...row.item, status: "completed", exitCode: 0, output: "Passed" } };
+    }
+    if (row.item.runId !== fixture.runId && !(settled && row.item.type === "user_message")) {
+      return row;
+    }
     if (row.item.type === "user_message" && condition !== "user") {
       return {
         ...row,
@@ -6884,9 +7118,17 @@ function wakeWithLiveItem(
   });
   const input = {
     timelineEntries: entries,
-    runningRunId: fixture.runId,
-    isWorking: true,
-    activeTurnStartedAt: fixture.time(5),
+    ...(settled
+      ? {
+          latestRun: {
+            runId: fixture.runId,
+            status: "completed" as const,
+            startedAt: fixture.time(5),
+            completedAt: fixture.time(8),
+          },
+        }
+      : { runningRunId: fixture.runId, activeTurnStartedAt: fixture.time(5) }),
+    isWorking: !settled,
     turnDiffSummaries: [],
     supportsConversationRollback: false,
     hasPendingRequest: condition === "pending",
@@ -7039,31 +7281,29 @@ describe("scheduled runs in the wake-ups fold", () => {
     const { fixture, input, original, runRows } = build("typed");
     const grouped = applyBackgroundActivityGroups(original, input);
     expect(grouped).toEqual(expect.arrayContaining(runRows(fixture.historyRunId)));
-    expect(grouped.find((row) => row.kind === "background-activity")).toMatchObject({
-      runIds: [fixture.runId],
-      automations: [taskId],
-    });
+    // The one scheduled run left is drawn as its reply.
+    expect(grouped).toEqual(original);
   });
 
   it.each(["running", "stopped", "failed"] as const)("keeps a %s scheduled run in view", (live) => {
     const { fixture, input, original, runRows } = build("scheduled", live);
     const grouped = applyBackgroundActivityGroups(original, input);
     expect(grouped).toEqual(expect.arrayContaining(runRows(fixture.runId)));
-    expect(grouped[0]).toMatchObject({
-      kind: "background-activity",
-      runIds: [fixture.historyRunId],
-      automations: [taskId],
-    });
+    // That leaves one settled scheduled run, drawn as its reply.
+    expect(grouped).toEqual(original);
   });
 });
 
 it.each(["tool-failure", "retried-error", "info-notice", "mcp-sign-in"] as const)(
   "folds a wake that carried on past %s",
   (condition) => {
-    const { input, original } = wakeWithLiveItem(condition);
+    const { input, original } = wakeWithLiveItem(condition, true);
     const collapsed = applyBackgroundActivityGroups(original, input);
     const fold = collapsed.find((row) => row.kind === "background-activity");
-    expect(fold).toMatchObject({ updateCount: 1, runIds: [RunId.make("live-run")] });
+    expect(fold).toMatchObject({
+      updateCount: 2,
+      runIds: [RunId.make("history-run"), RunId.make("live-run")],
+    });
     const opened = applyBackgroundActivityGroups(original, {
       ...input,
       expandedWorkGroupIds: new Set([fold!.id]),
@@ -7072,94 +7312,6 @@ it.each(["tool-failure", "retried-error", "info-notice", "mcp-sign-in"] as const
     expect(opened.filter((row) => row.kind !== "background-activity")).toEqual(original);
   },
 );
-
-it("hides an older wake's answer under its closed fold once a turn follows it", () => {
-  const fixture = makeStreamingTimelineFixture("Next answer");
-  const entries = deriveTimelineEntriesFromVisibleTurnItems({
-    visibleTurnItems: fixture.visibleTurnItems.map((row) => ({
-      ...row,
-      item:
-        row.item.type === "user_message" && row.item.runId === fixture.historyRunId
-          ? {
-              ...row.item,
-              type: "notification",
-              source: { kind: "background_task" },
-              outcome: "completed",
-              summary: "vp test finished",
-            }
-          : row.item.type === "assistant_message"
-            ? {
-                ...row.item,
-                ...(row.item.runId === fixture.historyRunId
-                  ? { text: "\n**Tests** pass now.\nSecond line" }
-                  : {}),
-                streaming: false,
-                status: "completed",
-              }
-            : row.item,
-    })),
-    optimisticMessages: [],
-  });
-  const input = {
-    timelineEntries: entries,
-    latestRun: {
-      runId: fixture.runId,
-      status: "completed" as const,
-      startedAt: fixture.time(5),
-      completedAt: fixture.time(8),
-    },
-    isWorking: false,
-    turnDiffSummaries: [],
-    supportsConversationRollback: false,
-    hasPendingRequest: false,
-    hasThreadError: false,
-  };
-  const original = deriveMessagesTimelineRows(input);
-  const nextTurn = original.findIndex(
-    (row) => row.kind === "message" && row.message.role === "user",
-  );
-  const wakeRows = original.slice(0, nextTurn);
-  const answer = wakeRows.filter((row) => row.kind === "message" || row.kind === "assistant-meta");
-  expect(answer[0]).toMatchObject({ kind: "message", message: { role: "assistant" } });
-
-  const collapsed = applyBackgroundActivityGroups(original, input);
-  expect(collapsed[0]).toMatchObject({
-    kind: "background-activity",
-    expanded: false,
-    foldedAnswer: "**Tests** pass now.",
-  });
-  expect(collapsed.slice(1)).toEqual(original.slice(nextTurn));
-
-  // Opened, the answer sits in place on the rail with the rest of the wake.
-  const opened = applyBackgroundActivityGroups(original, {
-    ...input,
-    expandedWorkGroupIds: new Set([collapsed[0]!.id]),
-  });
-  expect(opened[0]).toMatchObject({ expanded: true, revealedRowIds: wakeRows.map((r) => r.id) });
-  expect(opened[0]).not.toHaveProperty("foldedAnswer");
-  expect(wakeUpsRailRows(wakeUpsRailKey(opened)).get(wakeRows.at(-1)!.id)?.position).toBe("end");
-
-  // Ending the thread, the group keeps its answer under the closed fold.
-  const wakeInput = {
-    ...input,
-    timelineEntries: entries.slice(
-      0,
-      entries.findIndex((entry) => entry.kind === "message" && entry.message.role === "user"),
-    ),
-  };
-  const atEnd = applyBackgroundActivityGroups(wakeRows, wakeInput);
-  expect(atEnd.slice(1)).toEqual(answer);
-  expect(atEnd[0]).not.toHaveProperty("foldedAnswer");
-
-  // Scrolled away when the turn arrived, the answer on screen stays; the fold keeps its id.
-  const held = applyBackgroundActivityGroups(original, { ...input, holdAnswers: true }, atEnd);
-  expect(held[0]?.id).toBe(atEnd[0]!.id);
-  expect(held.slice(1)).toEqual([...answer, ...original.slice(nextTurn)]);
-  expect(applyBackgroundActivityGroups(original, input, atEnd)).toEqual(collapsed);
-  expect(
-    applyBackgroundActivityGroups(original, { ...input, holdAnswers: true }, collapsed),
-  ).toEqual(collapsed);
-});
 
 describe("scheduled runs under the wake-ups answer rules", () => {
   const taskId = ScheduledTaskId.make("monitor-task");
@@ -7214,46 +7366,13 @@ describe("scheduled runs under the wake-ups answer rules", () => {
     return { fixture, input, original: deriveMessagesTimelineRows(input) };
   };
 
-  it("folds a scheduled run past a failed command and hides its answer once a turn follows", () => {
-    const { fixture, input, original } = build("scheduled-first");
-    const nextTurn = original.findIndex(
-      (row) => row.kind === "message" && row.message.runId === fixture.runId,
-    );
-    const collapsed = applyBackgroundActivityGroups(original, input);
-    expect(collapsed[0]).toMatchObject({
-      kind: "background-activity",
-      runIds: [fixture.historyRunId],
-      automations: [taskId],
-      foldedAnswer: "No change since the last check.",
-      endsTurn: true,
-    });
-    expect(collapsed.slice(1)).toEqual(original.slice(nextTurn));
-
-    // Opened, the failed command is back on the rail and the next turn follows the answer.
-    const opened = applyBackgroundActivityGroups(original, {
-      ...input,
-      expandedWorkGroupIds: new Set([collapsed[0]!.id]),
-    });
-    expect(opened[0]).toMatchObject({ expanded: true });
-    expect(opened[0]).not.toHaveProperty("endsTurn");
-    expect(opened.slice(1)).toEqual(original);
-  });
-
-  it("keeps a turn gap under a stopped turn above a fold, and none under a fold that keeps its answer", () => {
-    const { fixture, input, original } = build("stopped-first");
-    const grouped = applyBackgroundActivityGroups(original, input);
-    const foldIndex = grouped.findIndex((row) => row.kind === "background-activity");
-    expect(grouped[foldIndex]).toMatchObject({ runIds: [fixture.runId] });
-    expect(grouped[foldIndex]).not.toHaveProperty("endsTurn");
-    expect(grouped[foldIndex]).not.toHaveProperty("foldedAnswer");
-    expect(grouped[foldIndex - 1]).toMatchObject({ kind: "turn-fold", endsTurn: true });
-    expect(grouped[foldIndex + 1]).toMatchObject({
-      kind: "message",
-      message: { role: "assistant", runId: fixture.runId },
-    });
-    // Without the fold the stopped turn's row keeps its spacing.
-    expect(original.find((row) => row.kind === "turn-fold")).not.toHaveProperty("endsTurn");
-  });
+  it.each(["scheduled-first", "stopped-first"] as const)(
+    "draws a lone scheduled run as its reply (%s)",
+    (order) => {
+      const { input, original } = build(order);
+      expect(applyBackgroundActivityGroups(original, input)).toEqual(original);
+    },
+  );
 });
 
 describe("live subagents after their parent turn settles", () => {
