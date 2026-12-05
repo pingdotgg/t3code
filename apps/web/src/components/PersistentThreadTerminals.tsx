@@ -199,17 +199,17 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   }
 
   return (
-    <div
-      className={cn(
-        "grid shrink-0 overflow-clip",
-        active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
-        active &&
-          "[[data-panel-animations=true]_&]:transition-[grid-template-rows] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
-        active && visible && "[[data-panel-animations=true]_&]:starting:grid-rows-[0fr]!",
-      )}
-    >
-      <div className="min-h-0 overflow-clip">
-        <Suspense fallback={null}>
+    <Suspense fallback={null}>
+      <div
+        className={cn(
+          "grid shrink-0 overflow-clip",
+          active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
+          active &&
+            "[[data-panel-animations=true]_&]:transition-[grid-template-rows] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
+          active && visible && "[[data-panel-animations=true]_&]:starting:grid-rows-[0fr]!",
+        )}
+      >
+        <div className="min-h-0 overflow-clip">
           <ThreadTerminalDrawer
             threadRef={threadRef}
             threadId={threadId}
@@ -241,9 +241,9 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             terminalLabelsById={terminalLabelsById}
             terminalLaunchLocationsById={terminalLaunchLocationsById}
           />
-        </Suspense>
+        </div>
       </div>
-    </div>
+    </Suspense>
   );
 });
 

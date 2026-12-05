@@ -496,7 +496,9 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
             label={label}
           >
-            <Suspense fallback={null}>
+            <Suspense
+              fallback={<div className="h-20 w-72 rounded-md bg-muted/30" aria-busy="true" />}
+            >
               <LazyUserMessageReviewCommentCard
                 comment={{
                   id: record.contextId,
