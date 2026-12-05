@@ -70,7 +70,7 @@ export function FileReadResult({
 }) {
   const gt = useGT();
   const { attachViewport, highlighted } = useFileReadHighlighting(excerpt);
-  const lineStart = excerpt.lines.length > 0 ? excerpt.startLine : null;
+  const lineStart = excerpt.startLine;
   const lineEnd = lineStart === null ? null : lineStart + excerpt.lines.length - 1;
   const chunkSize = FILE_READ_HIGHLIGHT_CHUNK_SIZE;
   const chunkCount = Math.ceil(excerpt.lines.length / chunkSize);
