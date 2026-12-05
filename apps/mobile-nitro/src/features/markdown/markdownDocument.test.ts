@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   extractInlineMarkdownImageUrls,
+  findMarkdownReferenceDefinitions,
   markdownLinksJson,
   markdownParts,
   markdownWithMultilineFileLinks,
@@ -195,5 +196,23 @@ describe("markdownLinksJson", () => {
       "spec.md",
       "notes.md · L10",
     ]);
+  });
+});
+
+describe("findMarkdownReferenceDefinitions", () => {
+  it("keeps a fence open past marker lines that have an info string", () => {
+    for (const marker of ["~~~", "```"]) {
+      const markdown = [
+        marker,
+        `${marker}not-a-close`,
+        "[shot]: https://example.com/code-only.png",
+        marker,
+        "",
+        "[shot]: https://example.com/actual.png",
+      ].join("\n");
+      expect(findMarkdownReferenceDefinitions(markdown)).toEqual([
+        "[shot]: https://example.com/actual.png",
+      ]);
+    }
   });
 });

@@ -537,6 +537,27 @@ function splitParagraphLineImages(
   };
 }
 
+/** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
+export function findMarkdownReferenceDefinitions(markdown: string): string[] {
+  if (!markdown.includes("]:")) return [];
+  const definitions: string[] = [];
+  let fence: string | null = null;
+  for (const line of markdown.split(/\r?\n/u)) {
+    const marker = fenceMarker(line, fence);
+    if (marker !== undefined) {
+      if (fence === null) fence = marker;
+      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+      continue;
+    }
+    if (fence !== null) continue;
+    const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
+    if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+/u.test(stripped)) {
+      definitions.push(stripped.trim());
+    }
+  }
+  return definitions;
+}
+
 /**
  * The document split around block & trailing images outside code, the ones apps/mobile draws
  * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
