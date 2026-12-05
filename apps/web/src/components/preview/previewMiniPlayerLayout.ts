@@ -1,10 +1,6 @@
-import type { DevicePlatform, PreviewViewportSetting } from "@t3tools/contracts";
+import type { DevicePlatform } from "@t3tools/contracts";
 
-import type { BrowserSurfaceContentPresentation } from "~/browser/browserSurfaceStore";
-import {
-  resolveFittedBrowserViewport,
-  type BrowserViewportResizeDirection,
-} from "~/browser/browserViewportLayout";
+import type { BrowserViewportResizeDirection } from "~/browser/browserViewportLayout";
 import type { PreviewMiniPlayerPosition, PreviewMiniPlayerSize } from "~/previewMiniPlayerStore";
 
 import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
@@ -17,19 +13,6 @@ const PREVIEW_MINI_PLAYER_DEFAULT_BOX = { width: 320, height: 320 } as const;
 export const PREVIEW_MINI_PLAYER_MIN_SIZE = { width: 240, height: 150 } as const;
 
 export interface PreviewMiniPlayerFrame extends PreviewMiniPlayerPosition, PreviewMiniPlayerSize {}
-
-export function resolvePreviewMiniPlayerSourceSize(
-  viewport: PreviewViewportSetting,
-  fittedSourceContent: BrowserSurfaceContentPresentation | null,
-  zoomFactor: number,
-): PreviewMiniPlayerSize {
-  const normalizedZoomFactor = Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1;
-  const fitted = resolveFittedBrowserViewport(viewport, fittedSourceContent, normalizedZoomFactor);
-  return {
-    width: fitted.width * normalizedZoomFactor,
-    height: fitted.height * normalizedZoomFactor,
-  };
-}
 
 export function resolveDeviceMiniPlayerSourceSize(
   platform: DevicePlatform,

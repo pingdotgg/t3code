@@ -212,7 +212,13 @@ function RetentionControl({
         event.preventDefault();
         event.stopPropagation();
         edited.current = false;
-        setDraft(String(value ?? DEFAULT_RETENTION_DAYS));
+        const saved = String(value ?? DEFAULT_RETENTION_DAYS);
+        // The restored age is selected, so the next key replaces it.
+        if (input.current && event.target === input.current) {
+          input.current.value = saved;
+          input.current.select();
+        }
+        setDraft(saved);
         if (value === null) setCustomRequested(false);
       }}
     >
@@ -271,7 +277,8 @@ function RetentionControl({
         <InputGroup className="w-24">
           <InputGroupInput
             ref={input}
-            autoFocus
+            // Only a Custom the user just picked takes focus; a saved custom age leaves it where it is.
+            autoFocus={customRequested}
             size="sm"
             type="number"
             min={minimum}
