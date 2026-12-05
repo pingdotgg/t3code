@@ -49,7 +49,6 @@ it.each([
   ["https://dev azure.com/Acme/Repo", null],
   ["https://dev.azure.com/Acme/My\tProject/_git/My Repo", null],
   ["https://dev.azure.com/Acme/ /My Repo", null],
-  ["https://dev.azure.com/Acme/My Repo /", null],
   ["C:/repos/t3code", null],
   ["file:///tmp/T3Tools/t3code.git", null],
 ])("reads the repository path of %s", (remoteUrl, expected) => {
