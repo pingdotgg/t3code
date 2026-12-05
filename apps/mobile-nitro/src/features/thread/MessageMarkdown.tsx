@@ -43,7 +43,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { shareFile, showAlert } from "../../ui/uikit.ts";
+import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
@@ -325,6 +325,7 @@ export function useThreadLinkPress(threadRef: ScopedThreadRef, directory: string
   );
 }
 
+const MAX_SHARED_FILE_BYTES = 25 * 1024 * 1024;
 const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+/g;
 
 const MENU_ICONS: Record<MessageLinkMenuItemId, string> = {
@@ -462,6 +463,11 @@ function runLinkMenuAction(
           // The file itself, not its link: a share target wants the document.
           const response = await fetch(url);
           if (!response.ok) return;
+          // The share sheet takes the file through memory, so a large one goes as its link.
+          if (Number(response.headers.get("content-length") ?? 0) > MAX_SHARED_FILE_BYTES) {
+            shareUrl(url);
+            return;
+          }
           await shareFile(new Uint8Array(await response.arrayBuffer()), fileBasename(fullPath));
         })
         .catch(() => undefined);

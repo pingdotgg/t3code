@@ -19,6 +19,8 @@ const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
  */
 export interface MarkdownLinkEntry {
   readonly url: string;
+  /** An ICU regex over the link's URL, which the iOS view prefers to `url`. */
+  readonly pattern?: string;
   readonly color: string;
   readonly fontFamily?: string;
   readonly icon?: string;

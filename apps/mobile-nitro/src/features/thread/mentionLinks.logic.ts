@@ -119,7 +119,7 @@ export function mentionLinkPattern(
   const patterns: string[] = [];
   if (skills.length > 0) {
     patterns.push(
-      `(?<![A-Za-z0-9_-])(?<!\\$)\\$(?:${alternatives(skills.map((skill) => skill.name))})(?![A-Za-z0-9_-])`,
+      `(?<![A-Za-z0-9_-])(?<!\\p{Sc})\\p{Sc}(?:${alternatives(skills.map((skill) => skill.name))})(?![A-Za-z0-9_-])`,
     );
   }
   if (models.length > 0) {
@@ -156,7 +156,7 @@ export function mentionLinkTarget(
     };
   }
   // Only `$name`: that is the spelling each skill's pill is keyed on.
-  const name = /^\$(.+)$/.exec(url)?.[1];
+  const name = /^\p{Sc}(.+)$/u.exec(url)?.[1];
   const skill = name === undefined ? undefined : skills.find((entry) => entry.name === name);
   if (skill === undefined) return null;
   const path = skill.path && !/^[a-z][a-z\d+.-]*:\/\//i.test(skill.path) ? skill.path : undefined;
@@ -191,6 +191,9 @@ export function mentionLinksJson(
   for (const skill of skills) {
     const color = look.color(SKILL_CHIP_ACCENT);
     entries.push({
+      // Any currency sign opens a skill, as in apps/mobile, so the pill matches by pattern where
+      // the renderer reads one; `url` is the usual spelling for a renderer that does not.
+      pattern: `^\\p{Sc}${escapeRegExp(skill.name)}$`,
       url: `$${skill.name}`,
       color,
       ...font,

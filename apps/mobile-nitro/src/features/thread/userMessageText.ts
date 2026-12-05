@@ -5,8 +5,9 @@ import { replaceComposerContextReferences } from "@t3tools/shared/composerContex
 // mail addresses, model mentions, list items, setext underlines and rules, indented code.
 const MARKDOWN_HINT =
   /[`*_~[\]<>#|\\$&@]|:\/\/|www\.|model:|^[ \t]*(?:[-+]|\d+[.)])[ \t]|^[ \t]*[-=]+[ \t]*$|^(?: {4}|\t)/im;
-// A label is literal text: also the punctuation that would start a list item.
-const MARKDOWN_SYNTAX = /[\\`*_~[\]<>#|&$.)+-]/g;
+const MARKDOWN_SYNTAX = /[\\`*_~[\]<>#|&$]/g;
+// A label is literal text, so one that opens like a list item (`1. `, `- `) has that marker escaped.
+const LIST_MARKER = /^(\s*)(?:(\d+)([.)])|([-+]))(?=\s)/;
 // Also a fence inside a blockquote or a list item.
 const FENCE = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[ \t>]*(`{3,}|~{3,})/;
 // Also inside a blockquote, where the indent follows the `>` markers.
@@ -23,6 +24,7 @@ function withHardBreaks(markdown: string): string {
   if (!markdown.includes("\n")) return markdown;
   const lines = markdown.replaceAll("\r\n", "\n").split("\n");
   let fence: string | null = null;
+  let inCodeSpan = false;
   for (let index = 0; index < lines.length - 1; index += 1) {
     const line = lines[index]!;
     const marker = FENCE.exec(line)?.[1];
@@ -38,7 +40,15 @@ function withHardBreaks(markdown: string): string {
     }
     // Code keeps its lines as typed: trailing spaces there would become part of the code.
     if (INDENTED_CODE.test(line)) continue;
-    if (line.trim() === "" || lines[index + 1]!.trim() === "" || line.endsWith("\\")) continue;
+    if (line.trim() === "") {
+      inCodeSpan = false;
+      continue;
+    }
+    // A code span left open on a line runs on: its line breaks are part of its text.
+    const wasInCodeSpan = inCodeSpan;
+    if ((line.match(/`+/g)?.length ?? 0) % 2 === 1) inCodeSpan = !inCodeSpan;
+    if (wasInCodeSpan || inCodeSpan) continue;
+    if (lines[index + 1]!.trim() === "" || line.endsWith("\\")) continue;
     lines[index] = `${line}  `;
   }
   return lines.join("\n");
@@ -57,9 +67,16 @@ export function userMessageMarkdown(source: string, shown: string): string | nul
     markdown = withHardBreaks(
       assistantCitationsToPlainText(
         replaceComposerContextReferences(source, (reference) =>
-          (reference.label || reference.kind).replace(MARKDOWN_SYNTAX, "\\$&"),
+          (reference.label || reference.kind)
+            .replace(MARKDOWN_SYNTAX, "\\$&")
+            .replace(LIST_MARKER, (_, space: string, digits = "", dot = "", bullet = "") =>
+              bullet === "" ? `${space}${digits}\\${dot}` : `${space}\\${bullet}`,
+            ),
         ),
-      ).trim(),
+      )
+        // Leading blank lines go, but not the indent that makes a first line code.
+        .replace(/^(?:[ \t]*\n)+/, "")
+        .trimEnd(),
     );
     cache.set(source, markdown);
   }
