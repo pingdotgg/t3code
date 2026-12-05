@@ -11,7 +11,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import {
+  antigravityManagedPath,
+  antigravityProfileRoot,
+  isValidAntigravityNativeId,
+  resolveAntigravitySessionAppDataSegments,
+} from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
@@ -76,7 +81,6 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
   m: 60_000,
   h: 3_600_000,
 };
-const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
   readonly type: number;
@@ -288,8 +292,6 @@ function turnFailure(
     : reusable(failure);
 }
 
-const conversationSegments = ["antigravity-acp", "conversations"];
-
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },
@@ -297,6 +299,7 @@ type PromptOutcomeCheck = (
 
 interface PromptBaseline {
   readonly root: string;
+  readonly segmentsKey: string;
   readonly sessionId: string;
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
@@ -304,7 +307,6 @@ interface PromptBaseline {
 
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
 const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
-
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
  * session log ends that turn with an error step, so the check reads only steps the
@@ -318,12 +320,14 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
-  if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
-  const segments = [...conversationSegments, `${sessionId}.db`];
+  if (!isValidAntigravityNativeId(sessionId)) return typedOnly;
   const before = yield* Effect.tryPromise({
     try: async () => {
       const root = await antigravityProfileRoot(profileDirectory);
       if (root === undefined) return undefined;
+      const appDataSegments = await resolveAntigravitySessionAppDataSegments(root, sessionId);
+      const conversationSegments = [...appDataSegments, "conversations"];
+      const segments = [...conversationSegments, `${sessionId}.db`];
       if ((await antigravityManagedPath(root, conversationSegments, "directory")) === undefined) {
         return undefined;
       }
@@ -334,9 +338,9 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           () => true,
           () => false,
         );
-        return present ? undefined : { root, identity: undefined, startIndex: -1 };
+        return present ? undefined : { root, segments, identity: undefined, startIndex: -1 };
       }
-      return { root, identity: database.info, startIndex: undefined };
+      return { root, segments, identity: database.info, startIndex: undefined };
     },
     catch: sessionLogError,
   }).pipe(Effect.orElseSucceed(() => undefined));
@@ -346,7 +350,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   }
   const startIndex =
     before.startIndex ??
-    (yield* readSteps(NodePath.join(before.root, ...segments), lastStepIndex).pipe(
+    (yield* readSteps(NodePath.join(before.root, ...before.segments), lastStepIndex).pipe(
       Effect.map((index) => index ?? -1),
       Effect.orElseSucceed(() => undefined),
     ));
@@ -355,10 +359,12 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     return typedOnly;
   }
   // A turn baseline from an earlier copy of this session's log has no bearing on this one.
+  const segmentsKey = before.segments.join("/");
   const turnBaseline = turnStart === undefined ? undefined : promptBaselines.get(turnStart);
   const turnStartIndex =
     turnBaseline !== undefined &&
     turnBaseline.root === before.root &&
+    turnBaseline.segmentsKey === segmentsKey &&
     turnBaseline.sessionId === sessionId &&
     turnBaseline.startIndex <= startIndex &&
     (turnBaseline.identity === undefined ||
@@ -373,7 +379,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
-      try: () => antigravityManagedPath(before.root, segments, "file"),
+      try: () => antigravityManagedPath(before.root, before.segments, "file"),
       catch: sessionLogError,
     }).pipe(Effect.orElseSucceed(() => undefined));
     const sameFile =
@@ -402,6 +408,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   });
   promptBaselines.set(check, {
     root: before.root,
+    segmentsKey,
     sessionId,
     identity: before.identity,
     startIndex,
