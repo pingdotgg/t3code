@@ -150,6 +150,20 @@ it.each([
     },
     background: [{ id: 294_123, title: "", bounds: { x: 0, y: 39, width: 1_800, height: 1_068 } }],
   },
+  {
+    name: "a floating Chrome tooltip",
+    helpers: [{ id: 120, title: "", bounds: { x: 612, y: 418, width: 38, height: 22 } }],
+    content: { id: 71, title: "Google", bounds: { x: 0, y: 39, width: 1_512, height: 943 } },
+  },
+  {
+    name: "Chrome's find bar",
+    helpers: [{ id: 1_178_509, title: "", bounds: { x: 1_196, y: 102, width: 403, height: 84 } }],
+    content: {
+      id: 1_175_526,
+      title: "Page title",
+      bounds: { x: 0, y: 30, width: 1_920, height: 1_050 },
+    },
+  },
 ])("selects the content window behind $name", async ({ helpers, content, background = [] }) => {
   stubMacLookup(macLookup([...helpers, content, ...background]));
 
