@@ -893,6 +893,9 @@ const make = Effect.gen(function* () {
       RelayEnvironmentLinkResponse,
       RelayRequestError | ServerSecretStore.SecretStoreError
     >;
+    readonly guardApply?: <A, E>(
+      runApply: Effect.Effect<A, E>,
+    ) => Effect.Effect<A | void, E | ServerSecretStore.SecretStoreError>;
   }) {
     const proof = yield* makeCloudLinkProof({
       challenge: input.challenge,
@@ -905,7 +908,7 @@ const make = Effect.gen(function* () {
       origin: input.parsedOrigin.origin,
     });
     const link = yield* input.submit({ proof });
-    yield* applyCloudRelayConfig(
+    const runApply = applyCloudRelayConfig(
       {
         relayUrl: input.relayUrl,
         relayIssuer: link.relayIssuer,
@@ -920,6 +923,7 @@ const make = Effect.gen(function* () {
         ...(input.replaceRevokedLink === true ? { replaceRevokedLink: true } : {}),
       },
     );
+    yield* input.guardApply ? input.guardApply(runApply) : runApply;
   });
 
   /**
@@ -980,6 +984,22 @@ const make = Effect.gen(function* () {
                 schema: RelayEnvironmentLinkResponse,
                 timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
               }),
+            // Serialize credential activation with CLI/server disconnect under `withHostRequestLock`
+            // so a disconnect that completed while `/link` was in flight aborts local installation.
+            guardApply: (runApply) =>
+              HostEnrollment.withHostRequestLock(
+                Effect.gen(function* () {
+                  const current = yield* HostEnrollment.readLocalHostRequest.pipe(withSecrets);
+                  if (
+                    current === null ||
+                    current.requestId !== request.requestId ||
+                    !HostEnrollment.isActiveHostRequestStatus(current.status)
+                  ) {
+                    return;
+                  }
+                  yield* runApply;
+                }),
+              ).pipe(withSecrets),
           });
         }),
       );
@@ -1459,28 +1479,30 @@ const make = Effect.gen(function* () {
     function* () {
       const { endpointRuntimeStatus, pendingHostRequest } =
         yield* endpointRuntime.withLinkStateLock(
-          Effect.gen(function* () {
-            const pendingHostRequest =
-              yield* HostEnrollment.removeLocalHostRequest().pipe(withSecrets);
-            const endpointRuntimeStatus = yield* endpointRuntime.applyConfig(null);
-            yield* Effect.all(
-              [
-                secrets.remove(CLOUD_LINKED_USER_ID),
-                secrets.remove(RELAY_URL_SECRET),
-                secrets.remove(RELAY_ISSUER_SECRET),
-                secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-                secrets.remove(CLOUD_MINT_PUBLIC_KEY),
-                secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-                secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
-                secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
-                secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
-                secrets.remove(CLOUD_LINK_REVOKED),
-              ],
-              { concurrency: 10 },
-            );
-            yield* setCliDesiredCloudLink(false).pipe(withSecrets);
-            return { endpointRuntimeStatus, pendingHostRequest };
-          }),
+          HostEnrollment.withHostRequestLock(
+            Effect.gen(function* () {
+              const pendingHostRequest =
+                yield* HostEnrollment.removeLocalHostRequestUnlocked().pipe(withSecrets);
+              const endpointRuntimeStatus = yield* endpointRuntime.applyConfig(null);
+              yield* Effect.all(
+                [
+                  secrets.remove(CLOUD_LINKED_USER_ID),
+                  secrets.remove(RELAY_URL_SECRET),
+                  secrets.remove(RELAY_ISSUER_SECRET),
+                  secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+                  secrets.remove(CLOUD_MINT_PUBLIC_KEY),
+                  secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+                  secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+                  secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
+                  secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
+                  secrets.remove(CLOUD_LINK_REVOKED),
+                ],
+                { concurrency: 10 },
+              );
+              yield* setCliDesiredCloudLink(false).pipe(withSecrets);
+              return { endpointRuntimeStatus, pendingHostRequest };
+            }),
+          ).pipe(withSecrets),
         );
       if (
         pendingHostRequest !== null &&

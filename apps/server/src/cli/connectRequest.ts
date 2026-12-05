@@ -124,15 +124,27 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
     Console.log(flags.json ? formatResultJson(record) : text);
 
   // An already linked machine keeps its link. Unlinking first is an explicit choice.
-  // While an active managed request is still finishing setup, require confirmed connector startup
-  // before treating the machine as already linked (completed publish-only links still exit early).
+  // While an active managed request is still finishing setup, let `createHostRequest` reuse its
+  // recovery path or report an expired incomplete link rather than exiting with `already_linked`.
   const existingRequest = yield* HostEnrollment.readLocalHostRequest;
   const activeManagedRequest =
     existingRequest !== null &&
     HostEnrollment.isActiveHostRequestStatus(existingRequest.status) &&
     existingRequest.managedTunnelsEnabled;
-  if (yield* HostEnrollment.hasCompletedLocalCloudLink(activeManagedRequest)) {
+  const linkStatus = yield* HostEnrollment.readLocalCloudLinkStatus();
+  if (
+    linkStatus === "completed_managed" ||
+    (linkStatus === "completed_publish_only" && !activeManagedRequest)
+  ) {
     return yield* Console.log(flags.json ? ALREADY_LINKED_JSON : ALREADY_LINKED);
+  }
+  if (
+    linkStatus === "incomplete" &&
+    !(activeManagedRequest && existingRequest.status === "approved")
+  ) {
+    return yield* fail(
+      "This machine has an incomplete T3 Connect link. Run `t3 connect unlink` first, then try again.",
+    );
   }
 
   const address = yield* HostEnrollment.validateHostRequestAddress(flags.address).pipe(

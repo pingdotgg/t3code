@@ -187,13 +187,40 @@ it.effect("keeps retrying when linking fails after approval or during recovery r
     yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, new TextEncoder().encode("mint-pk"));
     assert.isTrue(yield* HostEnrollment.hasCompletedLocalCloudLink(false));
     assert.isFalse(yield* HostEnrollment.hasCompletedLocalCloudLink(true));
+    // If a managed link saved runtime config but connector startup failed (no confirmed origin),
+    // retrying createHostRequest reuses the recovering request instead of creating a replacement.
     yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, new TextEncoder().encode("{}"));
     assert.isFalse(yield* HostEnrollment.hasCompletedLocalCloudLink(true));
+    const createdBeforeRetry = relay.state.created.length;
+    const reused = yield* HostEnrollment.createHostRequest({
+      relayUrl: RELAY,
+      address: "theo@example.com",
+      inviteCode: null,
+      reported,
+    });
+    assert.strictEqual(reused.requestId, REQUEST_ID);
+    assert.strictEqual(reused.status, "approved");
+    assert.strictEqual(relay.state.created.length, createdBeforeRetry);
+
+    // If recovery expires while the local managed link is still incomplete, createHostRequest
+    // reports the incomplete link instead of silently treating it as linked.
+    relay.state.relinkChallenge = false;
+    const incompleteError = yield* Effect.flip(
+      HostEnrollment.createHostRequest({
+        relayUrl: RELAY,
+        address: "theo@example.com",
+        inviteCode: null,
+        reported,
+      }),
+    );
+    assert.strictEqual(incompleteError._tag, "HostEnrollmentInputError");
+    assert.include(incompleteError.message, "incomplete T3 Connect link");
+    assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "expired");
+
+    // Confirmed origin completes managed link detection, while a relay view still offering a
+    // recovery challenge keeps `localUpdateForRelayView` at `approved`.
     yield* secrets.set(CLOUD_ENDPOINT_CONFIRMED_ORIGIN, new TextEncoder().encode("{}"));
     assert.isTrue(yield* HostEnrollment.hasCompletedLocalCloudLink(true));
-
-    // Even when locally completed, a relay view still offering a recovery challenge keeps
-    // `localUpdateForRelayView` at `approved` so CLI status never short-circuits recovery.
     assert.strictEqual(
       HostEnrollment.localUpdateForRelayView(
         { status: "linked", expiresAt: "2026-12-12T00:00:00.000Z", challenge: "c" },
@@ -201,6 +228,24 @@ it.effect("keeps retrying when linking fails after approval or during recovery r
       ).status,
       "approved",
     );
+
+    // Clear the simulated link secrets, create a fresh request, and finish linking cleanly.
+    yield* Effect.all([
+      secrets.remove(CLOUD_LINKED_USER_ID),
+      secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+      secrets.remove(CLOUD_MINT_PUBLIC_KEY),
+      secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+      secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+    ]);
+    relay.state.status = "pending";
+    yield* HostEnrollment.createHostRequest({
+      relayUrl: RELAY,
+      address: "theo@example.com",
+      inviteCode: null,
+      reported,
+    });
+    relay.state.status = "linked";
+    relay.state.relinkChallenge = true;
 
     assert.isFalse(yield* HostEnrollment.stepHostEnrollment(() => Effect.void));
     assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "linked");

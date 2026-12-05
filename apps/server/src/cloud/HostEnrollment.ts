@@ -95,12 +95,11 @@ export const isActiveHostRequestStatus = (status: RelayHostRequestStatus): boole
   status === "pending" || status === "approved";
 
 /**
- * True only after `CloudLink.applyRelayConfig` has persisted every secret needed for a usable
- * link, including confirmed managed-tunnel startup (`CLOUD_ENDPOINT_CONFIRMED_ORIGIN`) when
- * `requireManagedTunnelConfirmed` is true.
+ * Classifies the local T3 Connect secret state so incomplete writes or unconfirmed managed
+ * tunnels are never mistaken for a completed link.
  */
-export const hasCompletedLocalCloudLink = Effect.fn("cloud.host_enrollment.has_completed_link")(
-  function* (requireManagedTunnelConfirmed: boolean) {
+export const readLocalCloudLinkStatus = Effect.fn("cloud.host_enrollment.local_link_status")(
+  function* () {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const [linkedUser, credential, mintKey, revoked, runtimeConfig, confirmedOrigin] =
       yield* Effect.all([
@@ -108,21 +107,39 @@ export const hasCompletedLocalCloudLink = Effect.fn("cloud.host_enrollment.has_c
         secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
         secrets.get(CLOUD_MINT_PUBLIC_KEY),
         secrets.get(CLOUD_LINK_REVOKED),
-        requireManagedTunnelConfirmed
-          ? secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)
-          : Effect.succeedNone,
-        requireManagedTunnelConfirmed
-          ? secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN)
-          : Effect.succeedNone,
+        secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+        secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
       ]);
-    return (
-      Option.isSome(linkedUser) &&
-      Option.isSome(credential) &&
-      Option.isSome(mintKey) &&
-      Option.isNone(revoked) &&
-      (!requireManagedTunnelConfirmed ||
-        (Option.isSome(runtimeConfig) && Option.isSome(confirmedOrigin)))
-    );
+    if (Option.isSome(revoked)) return "none" as const;
+    const hasAnyCore =
+      Option.isSome(linkedUser) ||
+      Option.isSome(credential) ||
+      Option.isSome(mintKey) ||
+      Option.isSome(runtimeConfig);
+    if (!hasAnyCore) return "none" as const;
+    const hasAllCore =
+      Option.isSome(linkedUser) && Option.isSome(credential) && Option.isSome(mintKey);
+    if (!hasAllCore) return "incomplete" as const;
+    if (Option.isSome(runtimeConfig)) {
+      return Option.isSome(confirmedOrigin)
+        ? ("completed_managed" as const)
+        : ("incomplete" as const);
+    }
+    return "completed_publish_only" as const;
+  },
+);
+
+/**
+ * True only after `CloudLink.applyRelayConfig` has persisted every secret needed for a usable
+ * link, including confirmed managed-tunnel startup (`CLOUD_ENDPOINT_CONFIRMED_ORIGIN`) when
+ * `requireManagedTunnelConfirmed` is true.
+ */
+export const hasCompletedLocalCloudLink = Effect.fn("cloud.host_enrollment.has_completed_link")(
+  function* (requireManagedTunnelConfirmed: boolean) {
+    const status = yield* readLocalCloudLinkStatus();
+    return requireManagedTunnelConfirmed
+      ? status === "completed_managed"
+      : status === "completed_managed" || status === "completed_publish_only";
   },
 );
 
@@ -184,9 +201,11 @@ const inProcessLockFor = (key: string | undefined): Semaphore.Semaphore => {
   return lock;
 };
 
-/** Serializes local host-request writes and removals across CLI and server processes. */
-// Untraced: always runs inside traced `cloud.host_enrollment.*` operations.
-const withHostRequestLock = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+/** Serializes local host-request writes, disconnect cleanup, and activation across CLI and server processes. */
+// Untraced: always runs inside traced `cloud.host_enrollment.*` or `cloud.cli.*` operations.
+export const withHostRequestLock = Effect.fnUntraced(function* <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const lockPath =
     typeof secrets.directory === "string" && secrets.directory.length > 0
@@ -228,16 +247,19 @@ const writeLocalHostRequestUnlocked = Effect.fn("cloud.host_enrollment.write_loc
   yield* secrets.set(CLOUD_HOST_REQUEST_SECRET, new TextEncoder().encode(encoded));
 });
 
+/** Removes the saved host request while the caller already holds `withHostRequestLock`. */
+export const removeLocalHostRequestUnlocked = Effect.fn(
+  "cloud.host_enrollment.remove_local_unlocked",
+)(function* () {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const previous = yield* readLocalHostRequest;
+  yield* secrets.remove(CLOUD_HOST_REQUEST_SECRET);
+  return previous;
+});
+
 /** Atomically removes the saved host request so a concurrent poll cannot write it back. */
 export const removeLocalHostRequest = Effect.fn("cloud.host_enrollment.remove_local")(function* () {
-  return yield* withHostRequestLock(
-    Effect.gen(function* () {
-      const secrets = yield* ServerSecretStore.ServerSecretStore;
-      const previous = yield* readLocalHostRequest;
-      yield* secrets.remove(CLOUD_HOST_REQUEST_SECRET);
-      return previous;
-    }),
-  );
+  return yield* withHostRequestLock(removeLocalHostRequestUnlocked());
 });
 
 const signHostProof = Effect.fn("cloud.host_enrollment.sign_proof")(function* (
@@ -353,6 +375,95 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
   // replies cannot overwrite a newer request or recreate one after disconnect.
   return yield* withHostRequestLock(
     Effect.gen(function* () {
+      const maskedAddress = maskHostRequestAddress(address);
+      const existing = yield* readLocalHostRequest;
+      const linkStatus = yield* readLocalCloudLinkStatus();
+
+      // If an approved request is still recovering after a partial install or failed connector
+      // startup, reuse it instead of filing a replacement that would discard the recovery path.
+      if (
+        existing !== null &&
+        existing.status === "approved" &&
+        existing.relayUrl === input.relayUrl &&
+        existing.maskedAddress === maskedAddress &&
+        inviteCode === null
+      ) {
+        const fresh = yield* pollHostRequest(existing).pipe(
+          Effect.catchTags({
+            HostEnrollmentRefusedError: (error) => {
+              if (error.code === "host_request_rate_limited") {
+                return Effect.fail(error);
+              }
+              return DateTime.now.pipe(
+                Effect.flatMap((now) =>
+                  writeLocalHostRequestUnlocked({
+                    ...existing,
+                    status: error.status ?? "expired",
+                    updatedAt: DateTime.formatIso(now),
+                    lastError: error.message,
+                  }),
+                ),
+                Effect.as(null),
+              );
+            },
+          }),
+        );
+        if (fresh !== null) {
+          if (fresh.challenge !== null) {
+            const reused: LocalHostRequest = {
+              ...existing,
+              expiresAt: fresh.expiresAt,
+              updatedAt: DateTime.formatIso(yield* DateTime.now),
+            };
+            yield* writeLocalHostRequestUnlocked(reused);
+            return reused;
+          }
+          if (fresh.status === "linked") {
+            const completed =
+              linkStatus === "completed_managed" ||
+              (!existing.managedTunnelsEnabled && linkStatus === "completed_publish_only");
+            if (completed) {
+              const linkedRecord: LocalHostRequest = {
+                ...existing,
+                status: "linked",
+                expiresAt: fresh.expiresAt,
+                updatedAt: DateTime.formatIso(yield* DateTime.now),
+                lastError: null,
+              };
+              yield* writeLocalHostRequestUnlocked(linkedRecord);
+              return linkedRecord;
+            }
+            const expiredRecord: LocalHostRequest = {
+              ...existing,
+              status: "expired",
+              expiresAt: fresh.expiresAt,
+              updatedAt: DateTime.formatIso(yield* DateTime.now),
+              lastError: APPROVAL_INACTIVE_MESSAGE,
+            };
+            yield* writeLocalHostRequestUnlocked(expiredRecord);
+            if (linkStatus === "incomplete") {
+              return yield* new HostEnrollmentInputError({
+                message:
+                  "This machine has an incomplete T3 Connect link and its previous approval expired. Run `t3 connect unlink` first, then try again.",
+              });
+            }
+          } else if (!isActiveHostRequestStatus(fresh.status)) {
+            yield* writeLocalHostRequestUnlocked({
+              ...existing,
+              status: fresh.status,
+              expiresAt: fresh.expiresAt,
+              updatedAt: DateTime.formatIso(yield* DateTime.now),
+            });
+          }
+        }
+      }
+      if (linkStatus === "incomplete") {
+        return yield* new HostEnrollmentInputError({
+          message:
+            "This machine has an incomplete T3 Connect link. Run `t3 connect unlink` first, then try again.",
+        });
+      }
+
       const proof = yield* signHostProof(input.relayUrl, {
         action: "create",
         address,
@@ -367,7 +478,7 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
         environmentId: yield* (yield* ServerEnvironment.ServerEnvironmentIdentity).getEnvironmentId,
         hostKeyThumbprint: thumbprint,
         words: hostRequestWords({ requestId: view.requestId, hostKeyThumbprint: thumbprint }),
-        maskedAddress: maskHostRequestAddress(address),
+        maskedAddress,
         managedTunnelsEnabled: true,
         status: view.status,
         expiresAt: view.expiresAt,

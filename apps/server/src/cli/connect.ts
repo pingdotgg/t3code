@@ -491,19 +491,29 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
 }) {
   yield* CliState.setCliDesiredCloudLink(false);
   const liveResult = yield* runLiveCloudUnlink();
-  const removedHostRequest = yield* HostEnrollment.removeLocalHostRequest();
-  if (
-    removedHostRequest !== null &&
-    HostEnrollment.isActiveHostRequestStatus(removedHostRequest.status)
-  ) {
-    yield* HostEnrollment.cancelHostRequest(removedHostRequest).pipe(
-      Effect.provide(EnvironmentKeys.layer.pipe(Layer.provide(NodeCrypto.layer))),
-      Effect.timeout("5 seconds"),
-      Effect.ignore,
-    );
-  }
-  const relayResult = yield* Effect.exit(unlinkRelayEnvironment());
-  yield* CliState.clearPersistedCloudLink;
+  // Hold the cross-process host-request lock across request removal, relay cancellation/unlink,
+  // and local credential cleanup so no concurrent request can be created or activated before
+  // cleanup finishes.
+  const relayResult = yield* HostEnrollment.withHostRequestLock(
+    Effect.gen(function* () {
+      const removedHostRequest = yield* HostEnrollment.removeLocalHostRequestUnlocked();
+      if (
+        removedHostRequest !== null &&
+        HostEnrollment.isActiveHostRequestStatus(removedHostRequest.status)
+      ) {
+        yield* HostEnrollment.cancelHostRequest(removedHostRequest).pipe(
+          Effect.provide(EnvironmentKeys.layer.pipe(Layer.provide(NodeCrypto.layer))),
+          Effect.timeout("5 seconds"),
+          Effect.ignore,
+        );
+      }
+      const result = yield* Effect.exit(
+        unlinkRelayEnvironment().pipe(Effect.timeout("10 seconds")),
+      );
+      yield* CliState.clearPersistedCloudLink;
+      return result;
+    }),
+  );
 
   if (options.clearAuthorization) {
     const tokens = yield* CliTokenManager.CloudCliTokenManager;
