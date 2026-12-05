@@ -402,8 +402,8 @@ export const make = Effect.gen(function* () {
   const recordFullScan = (source: TranscriptSource, windowStartMs: number, scannedAtMs: number) => {
     const key = coverageKey(source);
     const current = lastFullScans.get(key) ?? [];
-    // Drop entries superseded by this scan (narrower or equal window, older timestamp).
-    const kept = current.filter((entry) => entry.windowStartMs < windowStartMs);
+    // Drop entries superseded by this scan (narrower or equal window, older timestamp) and cap history.
+    const kept = current.filter((entry) => entry.windowStartMs < windowStartMs).slice(-31);
     kept.push({ scannedAtMs, windowStartMs });
     lastFullScans.set(key, kept);
   };
@@ -895,14 +895,13 @@ export const make = Effect.gen(function* () {
           hostPlatform === "win32" ? name.toUpperCase() : name;
         const safeEnvMap = new Map<string, string>();
         for (const variable of instance.environment ?? []) {
+          // Match mergeProviderInstanceEnvironment: skip unresolved non-string secret references.
+          if (typeof variable.value !== "string") continue;
           const normalizedName = normalizeEnvName(variable.name);
           if (!SAFE_USAGE_ENV_KEYS.has(normalizedName)) continue;
-          const encodedValue =
-            typeof variable.value === "string"
-              ? variable.sensitive
-                ? `sha256:${hashCacheDiscriminator(variable.value)}`
-                : variable.value
-              : `secret:${variable.value.provider}:${variable.value.reference}`;
+          const encodedValue = variable.sensitive
+            ? `sha256:${hashCacheDiscriminator(variable.value)}`
+            : variable.value;
           safeEnvMap.set(normalizedName, encodedValue);
         }
         const safeEnv = [...safeEnvMap.entries()].sort(([a], [b]) => a.localeCompare(b));
@@ -913,17 +912,15 @@ export const make = Effect.gen(function* () {
         const cursorKeyVar =
           instance.driver === "cursor"
             ? instance.environment?.findLast(
-                (variable) => normalizeEnvName(variable.name) === "CURSOR_API_KEY",
+                (variable): variable is typeof variable & { readonly value: string } =>
+                  typeof variable.value === "string" &&
+                  normalizeEnvName(variable.name) === "CURSOR_API_KEY",
               )
             : undefined;
         const cursorAccountDiscriminator =
-          cursorKeyVar === undefined
-            ? null
-            : typeof cursorKeyVar.value === "string"
-              ? cursorKeyVar.value.trim().length > 0
-                ? `sha256:${hashCacheDiscriminator(cursorKeyVar.value.trim())}`
-                : null
-              : `secret:${cursorKeyVar.value.provider}:${cursorKeyVar.value.reference}`;
+          cursorKeyVar !== undefined && cursorKeyVar.value.trim().length > 0
+            ? `sha256:${hashCacheDiscriminator(cursorKeyVar.value.trim())}`
+            : null;
         return [
           id,
           instance.driver,
@@ -1871,13 +1868,15 @@ export const make = Effect.gen(function* () {
         for (const record of file.records) addRateModel(record.model, record.rateModel);
       }
     }
+    // Capture fileCacheVersion before refreshForUnlistedModels or resolveServiceTiers can yield
+    // to concurrent scans that replace collected file snapshots.
+    let scanFileCacheVersion = fileCacheVersion;
     // A saved answer prices with saved rates and the full scan after it refetches.
     if (!fromMemory) yield* refreshForUnlistedModels(rateModels);
 
-    // Snapshot rates, file cache version, and pricing metadata together before yields can run a concurrent scan/refresh.
+    // Snapshot rates and pricing metadata together before resolveServiceTiers can yield to a concurrent refresh.
     const scanRates = rates;
     const scanRatesVersion = ratesVersion;
-    let scanFileCacheVersion = fileCacheVersion;
     const summaryPricing = pricing();
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
@@ -1946,17 +1945,21 @@ export const make = Effect.gen(function* () {
     const seenCachedFiles = new Set<CachedFile>();
     const duplicateCachedFiles = new Set<CachedFile>();
     const externalCollisions = new Set<string>();
-    for (const files of filesByDir) {
+    let staleFileSnapshot = false;
+    for (const [dirIndex, files] of filesByDir.entries()) {
+      const dirProvider = scannedDirs[dirIndex]!.provider;
+      const isTranscriptProvider = transcriptFormats.has(dirProvider);
       for (const file of files) {
         allFiles.push(file);
         const resolvedCached =
           file.cached === undefined
             ? undefined
             : (replacedCachedEntries.get(file.cached) ?? file.cached);
-        // If a concurrent scan replaced or removed this file in fileCache while resolveServiceTiers
-        // yielded, treat this snapshot as uncached so its dedupe keys collide safely via aggregator.add.
+        const currentCached = fileCache.get(file.path);
+        // If a concurrent scan replaced or removed this file in fileCache while yields ran,
+        // treat this snapshot as uncached so dedupe keys collide safely and skip summary caching.
         const activeCached =
-          resolvedCached !== undefined && fileCache.get(file.path) === resolvedCached
+          resolvedCached !== undefined && currentCached === resolvedCached
             ? resolvedCached
             : undefined;
         if (activeCached !== undefined) {
@@ -1964,6 +1967,14 @@ export const make = Effect.gen(function* () {
           if (seenCachedFiles.has(activeCached)) duplicateCachedFiles.add(activeCached);
           else seenCachedFiles.add(activeCached);
         } else {
+          const overwrittenBySameProvider =
+            currentCached === undefined || currentCached.provider === dirProvider;
+          if (
+            (resolvedCached !== undefined && overwrittenBySameProvider) ||
+            (isTranscriptProvider && file.records.length > 0 && overwrittenBySameProvider)
+          ) {
+            staleFileSnapshot = true;
+          }
           for (const record of file.records) {
             if (record.dedupeKey !== null && dedupeKeyCounts.has(record.dedupeKey)) {
               externalCollisions.add(record.dedupeKey);
@@ -2214,6 +2225,8 @@ export const make = Effect.gen(function* () {
 
     const isSettledSummary =
       !fromMemory &&
+      !staleFileSnapshot &&
+      scanFileCacheVersion === fileCacheVersion &&
       pendingAccessRequests.length === 0 &&
       !sources.some(
         (source) =>
