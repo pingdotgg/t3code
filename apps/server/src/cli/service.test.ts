@@ -60,29 +60,25 @@ function makeTestService(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands", (it) => {
-  it.effect.each(
-    (["install", "update"] as const).flatMap((command) => [
-      {
-        command,
-        label: "a downgrade",
-        status: newerServiceStatus,
-        error: {
-          _tag: "BootServiceDowngradeRefusedError",
-          installedVersion: "999.0.0",
-          targetVersion: packageJson.version,
-        },
+  it.effect.each([
+    {
+      label: "a downgrade",
+      status: newerServiceStatus,
+      error: {
+        _tag: "BootServiceDowngradeRefusedError",
+        installedVersion: "999.0.0",
+        targetVersion: packageJson.version,
       },
-      // This home's newer state must not ask for --allow-downgrade first.
-      {
-        command,
-        label: "another home's service",
-        status: { ...newerServiceStatus, otherBaseDir: "/srv/t3" },
-        error: { _tag: "BootServiceOtherBaseDirError", installedBaseDir: "/srv/t3" },
-      },
-    ]),
-  )(
-    "$command refuses $label before changing the service",
-    ({ command, status: serviceStatus, error: expected }) =>
+    },
+    // This home's newer state must not ask for --allow-downgrade first.
+    {
+      label: "another home's service",
+      status: { ...newerServiceStatus, otherBaseDir: "/srv/t3" },
+      error: { _tag: "BootServiceOtherBaseDirError", installedBaseDir: "/srv/t3" },
+    },
+  ])(
+    "install refuses $label before changing the service",
+    ({ status: serviceStatus, error: expected }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
@@ -92,7 +88,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
         );
 
         const error = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
-          command,
+          "install",
           "--base-dir",
           baseDir,
         ]).pipe(
@@ -222,41 +218,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
   );
 
   // regression: #13239 a stale nvm-installed CLI reported "already using" its own version
-  it.effect.each(["install", "update"] as const)(
-    "%s names the CLI that found nothing to change",
-    (command) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
-        const { service, installOptions } = makeTestService(status);
-        vi.spyOn(BootService, "layer").mockReturnValue(
-          Layer.succeed(BootService.BootService, service),
-        );
-        const node = "/home/me/.nvm/versions/node/v26.8.2/bin/node";
-        const script = "/home/me/.nvm/versions/node/v26.8.2/lib/node_modules/t3/dist/bin.mjs";
+  it.effect("install names the CLI that found nothing to change", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
+      const { service, installOptions } = makeTestService(status);
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(BootService.BootService, service),
+      );
+      const node = "/home/me/.nvm/versions/node/v26.8.2/bin/node";
+      const script = "/home/me/.nvm/versions/node/v26.8.2/lib/node_modules/t3/dist/bin.mjs";
 
-        const output = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
-          command,
-          "--base-dir",
-          baseDir,
-        ]).pipe(
-          Effect.andThen(TestConsole.logLines),
-          Effect.map((lines) => lines.join("\n")),
-          Effect.provideService(HostProcess.Environment, {}),
-          Effect.provideService(HostProcess.IsExecutable, false),
-          Effect.provideService(HostProcess.ExecutablePath, node),
-          Effect.provideService(HostProcess.Arguments, [node, script, "service", command]),
-          Effect.provide(
-            Layer.mergeAll(
-              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-              Layer.fresh(TestConsole.layer),
-            ),
+      const output = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
+        "install",
+        "--base-dir",
+        baseDir,
+      ]).pipe(
+        Effect.andThen(TestConsole.logLines),
+        Effect.map((lines) => lines.join("\n")),
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HostProcess.IsExecutable, false),
+        Effect.provideService(HostProcess.ExecutablePath, node),
+        Effect.provideService(HostProcess.Arguments, [node, script, "service", "install"]),
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            Layer.fresh(TestConsole.layer),
           ),
-        );
-        expect(output).toContain(`t3@${packageJson.version}`);
-        expect(output).toContain(script);
-        expect(installOptions).toEqual([]);
-      }),
+        ),
+      );
+      expect(output).toContain(`t3@${packageJson.version}`);
+      expect(output).toContain(script);
+      expect(installOptions).toEqual([]);
+    }),
   );
 
   it.effect.each([
@@ -264,20 +258,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
       label: "a missing service",
       status: { ...status, installed: false },
       hint: "service install",
-      args: [],
     },
-    { label: "a newer service", status: newerServiceStatus, hint: "update", args: ["999.0.0"] },
+    {
+      label: "a newer service",
+      status: newerServiceStatus,
+      hint: "service install",
+    },
     {
       label: "a stopped service",
       status: { ...status, problems: ["service-stopped"] as const },
       hint: "service install",
-      args: [],
     },
     {
       label: "a restart-pending service",
       status: { ...status, problems: ["restart-pending"] as const },
       hint: "service restart",
-      args: [],
     },
   ])("status of $label names its next step with --base-dir", (input) =>
     Effect.gen(function* () {
@@ -293,7 +288,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
         Effect.andThen(
           Effect.all([
             TestConsole.logLines,
-            resolveHostCliCommand(input.hint, ["--base-dir", baseDir, ...input.args]),
+            resolveHostCliCommand(input.hint, ["--base-dir", baseDir]),
           ]),
         ),
         Effect.provideService(HostProcess.Environment, {}),
@@ -304,7 +299,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
           ),
         ),
       );
-      expect(lines.join("\n")).toContain(`\`${next.command}\``);
+      const output = lines.join("\n");
+      expect(output).toContain(`\`${next.command}\``);
+      if ("installedVersion" in input.status) {
+        expect(output).toContain(`Use CLI version ${input.status.installedVersion}`);
+      }
     }),
   );
 

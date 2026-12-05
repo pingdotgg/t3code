@@ -20,12 +20,39 @@ import {
   pinnedRuntimeVersionsDir,
   readPosixLauncherTarget,
   resolveLauncherPath,
+  windowsShimTarget,
 } from "../cloud/pinnedRuntime.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 import { awaitDetachedSpawn } from "../process/windowsVerbatimSpawn.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
-import { findWindowsShim } from "./update.ts";
+
+/** Windows executables see their own path, so locate the installer shim by matching its target. */
+const findWindowsShim = Effect.fn("cli.uninstall.findWindowsShim")(function* (
+  executablePath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const environment = yield* HostProcess.Environment;
+  const directories = [
+    environment.T3CODE_INSTALL_BIN_DIR ?? "",
+    ...(environment.PATH ?? environment.Path ?? "").split(";"),
+  ];
+  for (const directory of directories) {
+    if (directory.trim().length === 0) continue;
+    const shimPath = path.join(directory, "t3.cmd");
+    const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
+    if (Option.isNone(contents)) continue;
+    const target = windowsShimTarget(contents.value);
+    if (
+      target !== undefined &&
+      path.resolve(target).toLowerCase() === path.resolve(executablePath).toLowerCase()
+    ) {
+      return shimPath;
+    }
+  }
+  return undefined;
+});
 
 export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
   "CliUninstallError",

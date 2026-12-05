@@ -5,6 +5,9 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 
+import { DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -12,7 +15,6 @@ import { Argument, Command } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { compareExactServiceVersions, isExactServiceVersion } from "../cloud/serviceProtocol.ts";
-import * as DesktopUpdateMarker from "../desktopUpdate/DesktopUpdateMarker.ts";
 import { serviceLauncherIsServing, stateDirOwned } from "../serviceLauncher.ts";
 
 const canBind = (port: number) =>
@@ -166,19 +168,33 @@ const keepServer = Command.make("keep-server", {
   ),
 );
 
+const decodeUpdateMarker = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ startedAt: Schema.Number, expiresAt: Schema.Number })),
+);
+
+// Archive launchers poll this while the desktop replaces its bundled server.
 const updateRemaining = Command.make("update-remaining", {
   markerFile: Argument.String("marker-file"),
 }).pipe(
-  Command.withHandler(({ markerFile }) =>
-    DesktopUpdateMarker.DesktopUpdateMarker.use((marker) => marker.remainingWait(markerFile)).pipe(
-      Effect.flatMap((remaining) =>
-        Effect.sync(() => {
-          process.stdout.write(Option.match(remaining, { onNone: () => "", onSome: String }));
-        }),
-      ),
-    ),
+  Command.withHandler(
+    Effect.fn("sshHelper.updateRemaining")(function* ({ markerFile }) {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const marker = yield* fileSystem
+        .readFileString(markerFile)
+        .pipe(Effect.flatMap(decodeUpdateMarker), Effect.option);
+      if (Option.isNone(marker)) return;
+      const { startedAt, expiresAt } = marker.value;
+      const now = yield* Clock.currentTimeMillis;
+      if (
+        Number.isFinite(startedAt) &&
+        Number.isFinite(expiresAt) &&
+        startedAt <= now &&
+        expiresAt > now
+      ) {
+        process.stdout.write(String(Math.min(expiresAt - now, DESKTOP_UPDATE_IN_PROGRESS_TTL_MS)));
+      }
+    }),
   ),
-  Command.provide(DesktopUpdateMarker.layer),
 );
 
 /** Exits 0 while a server holds this home or a boot service is about to start one. */

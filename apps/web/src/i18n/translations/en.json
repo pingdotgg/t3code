@@ -2723,8 +2723,6 @@
   "78b74c9039fcde9a": "Only saved bearer environments can be edited.",
   "3aebd53b885b54da": "The saved bearer credential is unavailable.",
   "91944040850cf263": "Environment label cannot be empty.",
-  "b621c5f18bf15dbe": ["Update T3 Code on ", ["host"], " manually; it cannot update itself."],
-  "eb5348123c451d7e": [["host"], " did not come back on a compatible T3 Code version."],
   "967e098b5f1cd486": "Available",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Connecting...",
@@ -7298,51 +7296,6 @@
   "5b0640ce2505c260": "Save your search, filters, and sort order on this device.",
   "4231c1d78f9753b8": "View name",
   "9eb2dbf6073def42": "Save",
-  "bff2cac3aec08574": "Downloading…",
-  "e0f68c2e11d6a0a1": "Restarting…",
-  "b9a9dfcbe4b1749e": [["serverLabel"], " not updated"],
-  "ec8df24926ead85a": [["serverLabel"], " update failed"],
-  "29a18fcd5f9d57b0": [["serverLabel"], " updated"],
-  "4b827101f8a6eebf": ["Desktop app relaunched on ", ["version"], "."],
-  "a3bb3a0a88263cca": ["Reconnected on t3@", ["version"], "."],
-  "90d7f42565532a9d": "Clipboard API is unavailable while copying update command.",
-  "a44c52a5872e5f6a": "Failed to copy update command to the clipboard.",
-  "d301890d58e8e79d": "Clipboard API is unavailable while copying relaunch command.",
-  "2bf4d5fc40e2f0fa": "Failed to copy relaunch command to the clipboard.",
-  "5212684812814585": [
-    "Update the T3 Code desktop apps on ",
-    ["servers"],
-    "? They will close and relaunch on those machines."
-  ],
-  "4b615738deb70c94": "Update all",
-  "fcd997c4fbc229c5": "Update command copied",
-  "8b21f11b7c0996f8": "Relaunch command copied",
-  "9aebed060b7e8b35": [
-    "Run `",
-    ["command"],
-    "` on ",
-    ["serverLabel"],
-    ", then restart t3 with your usual options."
-  ],
-  "966bdcf0e0beaf09": [
-    "Stop t3 on ",
-    ["serverLabel"],
-    ", then relaunch with `",
-    ["command"],
-    "` using the same subcommand and options. This does not update an installed t3 command."
-  ],
-  "bb3c0629dd10fa7b": "Could not copy update command",
-  "1b9a7ec8537ef018": [
-    "Update the T3 Code desktop app that runs the ",
-    ["serverLabel"],
-    "? It will close and relaunch on that machine."
-  ],
-  "791034d8f578b489": "Copy update command",
-  "e57d9acafee56822": "Copy relaunch command",
-  "bbcecf4812943489": "Update",
-  "0f653542ff9c0cae": [["action"], " for ", ["serverLabel"]],
-  "f8725d62bc72896d": "Switch tracks in About → Update track",
-  "048a22fa4de22f96": "Update the desktop app on that machine to update this server.",
   "8df5e79b235d946a": ["Regenerating… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Regenerate titles (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Unpin (", ["count"], ")"],
@@ -8006,13 +7959,6 @@
   "4028a06ca7011326": "Update ready downloaded. Click to restart and install.",
   "37c66d57c4c2cc2d": ["Update ", ["version"], " downloaded. Click to restart and install."],
   "048f1619c9b7a71d": "Update failed",
-  "b80079f025b79057": [
-    "This ",
-    ["build"],
-    " build ignores ",
-    ["track"],
-    " releases. Review the update track in Settings to finish the switch."
-  ],
   "da7dbb06eb0521bc": "Up to date",
   "1d45e88138b4a837": "Update ready to download",
   "f44a122983fb1952": "Update ready to install",
@@ -8647,10 +8593,6 @@
   "540fd44cfe628730": "Failed to load WSL state.",
   "857a246a038cdef7": "The project did not appear in the desktop app.",
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
-  "32fc030f2962f0cf": "Connect to this server to check releases.",
-  "14cba9a2080ebbc9": "This server does not support registry lookups. Update it before switching tracks.",
-  "5d381e48fec89417": "Could not check this environment's npm registry. Check the connection and registry settings.",
-  "86fc7cdafcf9b958": "Connect to a server to check releases.",
   "b7aedb07ed89a954": "Could not tell whether this environment runs on this computer.",
   "6f0b47519a5e3916": "Port forwarding needs the desktop app.",
   "e92a5ec017519378": [
@@ -10617,6 +10559,7 @@
   "b526890a6850ee95": "Refresh microphones",
   "9ed5508f0bc1e2fa": "Other models",
   "0bd010593ad7eac7": "Choose a model",
+  "bff2cac3aec08574": "Downloading…",
   "a749074814609067": "Download model",
   "49ded0dd78951482": "Needs an admin to download",
   "efd1be7cc04dd85d": [
@@ -10753,62 +10696,6 @@
   "d68b45e475008816": [["text"], " More in the thread."],
   "463fcb12d9b63828": "Could not apply model selection",
   "7e29ccd5cb6fa639": ["This model pick was not saved. ", ["detail"]],
-  "47290c89be393cdb": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Updating ", ["count"], " machine"],
-        "other": ["Updating ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "347da191c68aa9ea": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Could not update ", ["count"], " machine"],
-        "other": ["Could not update ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "445a26f24b421c06": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Update available for ", ["count"], " machine"],
-        "other": ["Update available for ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "661ddbd3ed65717d": [["title"], ". View machines"],
-  "e7c6cc381ebae7f4": ["Ready to update to ", ["version"]],
-  "0a3e1d8a05d8e7be": "Reconnect this machine to update",
-  "09bd0b7845d159b5": [
-    [
-      "manual",
-      "plural",
-      {
-        "one": [["manual"], " needs a manual update"],
-        "other": [["manual"], " need a manual update"]
-      }
-    ]
-  ],
-  "51b64611a8699826": "Retry",
-  "fde0b8ee0bfb8838": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Update ", ["count"], " machine"],
-        "other": ["Update ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "34c0716e0a543b58": "Dismiss update notice",
-  "fb8b1585e3724cda": "Manual update required",
   "9d12409279d83ea5": ["Failed to run script \"", ["name"], "\"."],
   "0a58171324dc365f": "Could not open preview",
   "d20f79d41609a48e": "Chat code block",
@@ -11035,19 +10922,12 @@
   "652f4d960cad23e0": "Failed to reconnect.",
   "491887c4084c9d9a": "Could not disconnect server",
   "edf6969e56e3b571": "Failed to disconnect.",
-  "bc57fdef2cf44507": [["environment"], " server"],
-  "b83f5703f97a76a1": "server",
   "d64269d2c1506700": "Hide this server's threads. Switch it on again in Environments.",
   "b06850d51cab5711": [["environment"], " is waiting to approve this device"],
   "a6528cf818473317": [["environment"], " is reconnecting"],
   "03f60bfa49fac05f": [["environment"], " is offline"],
   "231ebd12f91c2ba1": "Retry now",
   "79be67c8885af022": "Reconnect",
-  "48ce6c77a1a4c1a7": ["Could not update ", ["environment"], " server"],
-  "58c3051c49053aca": ["Updating ", ["environment"], " server"],
-  "4ed36b1c42bbf339": "Could not update server",
-  "8ebd39a6456ca0d9": "Updating server",
-  "56f4a07d3a111330": "Retry",
   "9d743826a077a1dd": "Disconnect server",
   "ae38902a1e844e8a": "Failed to switch checkout",
   "47858a23ae75e538": "Checkout switched, but the thread could not be updated",
@@ -14820,6 +14700,7 @@
   "cd904b1454c70227": "This client can change who can issue pairing credentials.",
   "83415d81aad5dbb9": "Creating…",
   "d15bc134303f23f2": "Default",
+  "e0f68c2e11d6a0a1": "Restarting…",
   "814f90c6276141ed": "Setup",
   "deac3ea8d60804a3": "Disable",
   "568aae4a722512f5": "Granted scopes",
@@ -15419,9 +15300,6 @@
   "49811d498a77ce28": "Primary environment",
   "7174ec78d27b54d4": "More actions for this machine",
   "32f50e2de26da758": "Version",
-  "7bc4713b617218c1": "server",
-  "a6fb12d3c1a0859c": "Retry update",
-  "72dea87608e4858d": ["Update to ", ["version"]],
   "8989a7161d9ee018": "Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.",
   "5eb790ca0f90e09a": "Allow the preview tunnel",
   "a353886ba6693ab7": "Authorized clients",
@@ -16936,6 +16814,7 @@
   "cefb1c0307768675": "Unsupported",
   "bd07ccc79ad985fc": "Limited support",
   "99bf362c59c64097": [["status"], ", view details"],
+  "791034d8f578b489": "Copy update command",
   "2e8d6bb7d3ab294e": ["Select ", ["provider"]],
   "18e3d04a9ccf0009": ["Updating · ", ["progress"]],
   "c8dd07c646952679": ["Reset ", ["provider"], " enablement to default"],
@@ -17372,9 +17251,7 @@
   "1c2db511899e1153": ["Add it to an agent, e.g. claude mcp add --transport http t3 ", ["url"]],
   "2fb402f2177b704f": "Could not copy MCP URL",
   "98bf1d8f67015315": "Could not copy trace ID",
-  "5e7f506d8ccf54bb": "Restarting",
   "5e0da5abb10c02b6": "Switched off",
-  "9d9a2dbc8c0ad072": ["Update available: ", ["serverVersion"], " → ", ["clientVersion"]],
   "7f209eb6bb209579": "Routes",
   "079b2bbb90b80932": [
     [
@@ -17386,8 +17263,6 @@
       }
     ]
   ],
-  "356a351409aa54b5": [["label"], " server"],
-  "7c16da895b8f6c2a": "Update",
   "b0c86b3130480d20": ["Switch off ", ["label"]],
   "84cc62623bcaa084": ["Switch on ", ["label"]],
   "9e36adf4dc5897ed": "Switch off",
@@ -17771,23 +17646,6 @@
   "93a0de7f3ff8287b": "Check for Updates",
   "68898ceffcc969e0": "Update available.",
   "074d225fd9ccdd66": "Current version of the application.",
-  "57c78e9c8d07f649": [
-    ["policy"],
-    " Nightly builds are not available; switch to Stable to keep getting updates."
-  ],
-  "ca076b96fd7c5815": [["policy"], " Nightly builds are not available."],
-  "26ce9e63ab01b36f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " machine still runs ", ["track"], "."],
-        "other": [["count"], " machines still run ", ["track"], "."]
-      }
-    ]
-  ],
-  "f6e315143348a1ff": "Switches this app and every connected machine whose database the target release supports.",
-  "22ebda96e6e5d30b": "Update track",
   "660d62a2c17be79f": "Theme",
   "0acdabe0cc54abe7": "Follow system",
   "a0e2f0f6d62630a3": "Theme mix",
@@ -17972,9 +17830,6 @@
   "f21837892a7c1322": "See your agents, import projects, and set up your phone.",
   "4caaafb5bd6e5556": "Legal",
   "54519fa37a8ba2b2": "Notices for dependencies, assets, and optional tools used by T3 Code.",
-  "e39a57514be028e9": "Review",
-  "7c0512387c3a42ea": "Stable",
-  "3476687eaa175b32": "Nightly",
   "cbf6a6bbc17e75e1": "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
   "83ca942c7163904f": "Combine matching repositories across environments.",
   "609da998ca13521e": "Order of projects in the sidebar project picker and command palette.",
@@ -19242,6 +19097,7 @@
       }
     ]
   ],
+  "7c16da895b8f6c2a": "Update",
   "d2a72df6448d8909": [
     [
       "count",
@@ -19380,26 +19236,6 @@
   "aa30e856573729b0": "Code blocks, diffs, file previews, and the terminal.",
   "08b028810a47dcf4": "Typography",
   "a1fdf30827883729": [["title"], " family"],
-  "f185179de4cad4e1": [
-    "Could not find the latest ",
-    ["label"],
-    " release in this environment's npm registry."
-  ],
-  "6809d46f90948c8f": "Checking releases…",
-  "9009d3dd5fa62bb6": ["Could not switch to ", ["label"]],
-  "c92ee2b4eb62994b": ["This app downloaded nothing, not ", ["version"], " or newer."],
-  "f33eefd0ed491c5f": ["This app downloaded ", ["downloaded"], ", not ", ["version"], " or newer."],
-  "203b0c7de6b8a59b": ["Switch to ", ["label"], "?"],
-  "b12bea69716ccd10": "This app's updates are off here, so reinstall it yourself to switch.",
-  "b5e89aa812a44aa8": "If T3 Code does not reopen after it restarts, open it again.",
-  "af1ffbe630449b72": ["Switch to ", ["label"]],
-  "3f2a49a89d19f97d": [
-    "Switch to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "72c93eccca3a0af2": "No usage sources configured.",
   "2a942f0bc16dcc63": "HTTP quota source",
   "d0c48c036ea14b08": [["name"], " · Disabled"],
@@ -19842,7 +19678,6 @@
   "95587883db335304": "improve rewrite draft composer prompt enhance model provider",
   "d503b7b5c884e329": "generated thread titles prompt custom style naming rename regenerate",
   "4a586e2689f2d497": "about check for updates download install upgrade release",
-  "44d8a71d6a8af6ff": "release channel stable latest nightly prerelease",
   "57e546f4a6e5972e": "t3 command",
   "53950e7deed2d40e": "cli terminal shell path install command line",
   "85f5f7c3376675f8": "Welcome page",
@@ -19949,23 +19784,6 @@
       }
     ]
   ],
-  "9ca6dc8dd0127c29": "The update track did not change.",
-  "62a91a077eb715c2": [
-    "This app found ",
-    ["found"],
-    ", which is older than ",
-    ["version"],
-    ". Try again in a few minutes."
-  ],
-  "0a00f9710fca6bfb": ["This app found no build of ", ["version"], " to install."],
-  "041ee8b4635da2e2": ["Every connected machine is already on ", ["label"], "."],
-  "e8008eac68e87309": ["No machine can switch to ", ["label"], " now."],
-  "a771da0f0109a587": [
-    "Every connected machine is already on ",
-    ["label"],
-    ". This only saves the track."
-  ],
-  "8e37da8f57090188": ["No machine can switch to ", ["label"], " now. This only saves the track."],
   "1591611d81463719": "This connection cannot test device hosts.",
   "abf442f5d96ccc55": "Failed to save project actions",
   "6e3ed65e6d847101": "No available machine, or another action change is saving.",
@@ -20187,18 +20005,9 @@
       }
     ]
   ],
-  "74285ef9addd8e87": ["restarts in ", ["seconds"], "s"],
-  "c277f3ed47d88909": "restarting",
-  "5d4ce58a69bafd3b": "downloading",
-  "2aed9f73e41e16ca": ["downloading ", ["percent"], "%"],
-  "fe1fbe68bd6d5208": "restarts after the servers",
-  "e821adbeb7085e2f": "Later",
-  "d6a3ce01f1a7330f": "This app",
-  "013b586a2034d312": "Restart to update",
   "bf51e139bf7b5f36": "Could not download update",
   "f2b9f0ec0a0cdd88": "Could not start update download",
   "090e7070ddac5217": "Checking for updates…",
-  "8c7ca771b5379228": "Could not update everything",
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Update release notes",
   "9dd53d8800e2c835": "Intel build on Apple Silicon",
@@ -20233,343 +20042,6 @@
       "v": "v"
     }
   ],
-  "bd552766bcbbe3b3": "Desktop app",
-  "d34613bf880c6c24": "Nothing to update",
-  "9f1635a2f4fa4dad": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Update ", ["count"], " machine?"],
-        "other": ["Update ", ["count"], " machines?"]
-      }
-    ]
-  ],
-  "f1eaa39a17043034": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " provider update"],
-        "other": [["count"], " provider updates"]
-      }
-    ]
-  ],
-  "531d6135bd5925a8": "Checking for more…",
-  "5f1892b54fb11d35": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " skipped"],
-        "other": [["count"], " skipped"]
-      }
-    ]
-  ],
-  "3e1a1303f43f8f8d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running thread will be interrupted and can resume after the restart."],
-        "other": [
-          ["count"],
-          " running threads will be interrupted and can resume after the restart."
-        ]
-      }
-    ]
-  ],
-  "e28909c9679de967": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running thread will be interrupted."],
-        "other": [["count"], " running threads will be interrupted."]
-      }
-    ]
-  ],
-  "aca4c889e5db3cb9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " can resume after the restart."],
-        "other": [["count"], " can resume after the restart."]
-      }
-    ]
-  ],
-  "14eb31f3eb6dda11": "Update",
-  "c8bac68c57d8335f": [
-    "Servers to",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ],
-  "3d9a2f6b9c114039": "Providers",
-  "f4baf8deafbb227d": "Skipped",
-  "f938bb483eb3d189": "restarts last",
-  "c7a96a282279387e": "update T3 Code on that machine",
-  "4a537961b4c9ed6d": "not connected",
-  "b65827a0bb2842d9": "needs a manual update",
-  "034c3b83bc55849a": ["on the ", ["channel"], " channel"],
-  "9e1ce5b0b20181ef": "turned off",
-  "f484d07028f10b3b": "still loading",
-  "7ec0981306bb10d9": "no permission",
-  "2554fd24078d8752": "already updating",
-  "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Stable",
-  "7cb1ccf72da24094": ["its server predates database checks; update it on ", ["from"], " first"],
-  "5bf1bff850b56ce0": [
-    ["version"],
-    " predates database checks; wait for a newer ",
-    ["to"],
-    " release"
-  ],
-  "666705b3d02b63b1": [
-    "its database has changes ",
-    ["version"],
-    " does not support yet; stay on ",
-    ["from"],
-    " until ",
-    ["to"],
-    " has them"
-  ],
-  "5481d774ff388a5c": [
-    "This app cannot switch: its server predates database checks; update it on ",
-    ["from"],
-    " first."
-  ],
-  "60e720e394f3ad68": [
-    "This app cannot switch: ",
-    ["version"],
-    " predates database checks; wait for a newer ",
-    ["to"],
-    " release."
-  ],
-  "cd28639518a583e3": [
-    "This app cannot switch: its database has changes ",
-    ["version"],
-    " does not support yet; stay on ",
-    ["from"],
-    " until ",
-    ["to"],
-    " has them."
-  ],
-  "95e8a42009e3e264": "This app cannot switch: its server is not connected, so its database cannot be checked.",
-  "87bfe43f232120be": ["run `", ["command"], "` there"],
-  "57b3e781016d3dff": "runs a preview build",
-  "c046472a4d7893f5": "change the update track on that machine",
-  "a939bb5278f574b8": "switch the Mac app on that Mac",
-  "b901380bbc18e512": "<1m",
-  "b3ca03ce18aecae6": ["Restart in ", ["seconds"], "s"],
-  "6b03a76101be7b38": [["done"], " of ", ["total"], " updated"],
-  "ec53e7669c2028c5": ["Downloading ", ["percent"], "%"],
-  "ad034b5017a756fd": [["machine"], " failed"],
-  "dc8379827614781d": "updating providers",
-  "702991d004304b1c": "waiting",
-  "ff69810de5340bfb": "done",
-  "165a1c9ccc2ccb64": "failed",
-  "34a97cfcb55a8a1b": ["This app: ", ["failure"]],
-  "ade9e9a774a9731d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["machines"], " is still restarting."],
-        "other": [["machines"], " are still restarting."]
-      }
-    ]
-  ],
-  "510fc278326d3020": [
-    "Update this app, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ],
-    ", and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "1bced8645b636cf9": [
-    "Updated this app, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ],
-    ", and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "5a23363fdeebac94": [
-    "Update this app and ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ]
-  ],
-  "5310e4732b9b10c4": [
-    "Updated this app and ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ]
-  ],
-  "b522a0f7e58274df": [
-    "Update this app and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "bde5b19a84d2c099": [
-    "Updated this app and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "169f5097f7df38bc": [
-    "Update ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ],
-    " and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "50f2dbc80465fa2b": [
-    "Updated ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ],
-    " and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "a1add452670131e4": "Update this app",
-  "38cbf60286c00f12": "Updated this app",
-  "a9349aae14b4e3be": [
-    "Update ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ]
-  ],
-  "3f5e485e9c58c003": [
-    "Updated ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ]
-  ],
-  "e1d8d85e5aa14824": [
-    "Update ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "8c02abf264b9f963": [
-    "Updated ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "98fa843b3d894abe": ["Update ", ["items"]],
-  "e419a0d544b3220c": "Could not start the update",
-  "ef55990f7990c126": [["machine"], ": ", ["failure"]],
-  "a7be9c004ebea0fa": ["Not back after ", ["minutes"], " minutes"],
-  "2d7f09fb99b5c4a9": "Update did not apply",
-  "03deefc7f37055c1": [
-    "T3 Code is still on ",
-    ["current"],
-    ". Install ",
-    ["version"],
-    " again from the update button."
-  ],
-  "9e415f0ae5ad30e1": "Provider update interrupted",
   "aed147971ae54e39": "Failed to copy",
   "6f1987ad33d55517": [["label"], " saturation and brightness"],
   "7370efcc114209eb": [["label"], " saturation"],
@@ -21157,7 +20629,9 @@
   "f93922a9de93c2fb": "working",
   "27476552e042a3c1": ["wakes in ", ["duration"]],
   "02a653303ed085cc": "about to wake",
+  "702991d004304b1c": "waiting",
   "5b5e1f0f58bc6344": "running",
+  "165a1c9ccc2ccb64": "failed",
   "67a9703a0adc15f2": ["You said ", ["choice"]],
   "a10e5816028d73f9": [["who"], " said ", ["choice"]],
   "5d909061745095f6": "nobody answered",

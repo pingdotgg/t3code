@@ -2765,12 +2765,6 @@
   "78b74c9039fcde9a": "Solo se pueden editar los entornos bearer guardados.",
   "3aebd53b885b54da": "La credencial bearer guardada no está disponible.",
   "91944040850cf263": "La etiqueta del entorno no puede estar vacía.",
-  "b621c5f18bf15dbe": [
-    "Actualiza T3 Code en ",
-    ["host"],
-    " manualmente; no puede actualizarse solo."
-  ],
-  "eb5348123c451d7e": [["host"], " no volvió con una versión compatible de T3 Code."],
   "967e098b5f1cd486": "Disponible",
   "7ca97056e5a14fad": "Sin conexión",
   "e5178e2feb17b236": "Conectando...",
@@ -7426,51 +7420,6 @@
   "5b0640ce2505c260": "Guarda tu búsqueda, filtros y orden en este dispositivo.",
   "4231c1d78f9753b8": "Nombre de la vista",
   "9eb2dbf6073def42": "Guardar",
-  "bff2cac3aec08574": "Descargando…",
-  "e0f68c2e11d6a0a1": "Reiniciando…",
-  "b9a9dfcbe4b1749e": [["serverLabel"], " no actualizado"],
-  "ec8df24926ead85a": ["Falló la actualización de ", ["serverLabel"]],
-  "29a18fcd5f9d57b0": [["serverLabel"], " actualizado"],
-  "4b827101f8a6eebf": ["La app de escritorio se reinició con la versión ", ["version"], "."],
-  "a3bb3a0a88263cca": ["Reconectado con t3@", ["version"], "."],
-  "90d7f42565532a9d": "La API del portapapeles no está disponible al copiar el comando de actualización.",
-  "a44c52a5872e5f6a": "No se pudo copiar el comando de actualización al portapapeles.",
-  "d301890d58e8e79d": "La API del portapapeles no está disponible al copiar el comando de reinicio.",
-  "2bf4d5fc40e2f0fa": "No se pudo copiar el comando de reinicio al portapapeles.",
-  "5212684812814585": [
-    "¿Actualizar las apps de escritorio de T3 Code en ",
-    ["servers"],
-    "? Se cerrarán y se volverán a abrir en esas máquinas."
-  ],
-  "4b615738deb70c94": "Actualizar todo",
-  "fcd997c4fbc229c5": "Comando de actualización copiado",
-  "8b21f11b7c0996f8": "Comando de reinicio copiado",
-  "9aebed060b7e8b35": [
-    "Ejecuta `",
-    ["command"],
-    "` en ",
-    ["serverLabel"],
-    " y reinicia t3 con tus opciones habituales."
-  ],
-  "966bdcf0e0beaf09": [
-    "Detén t3 en ",
-    ["serverLabel"],
-    " y vuelve a iniciarlo con `",
-    ["command"],
-    "` usando el mismo subcomando y las mismas opciones. Esto no actualiza un comando t3 instalado."
-  ],
-  "bb3c0629dd10fa7b": "No se pudo copiar el comando de actualización",
-  "1b9a7ec8537ef018": [
-    "¿Actualizar la app de escritorio de T3 Code que ejecuta ",
-    ["serverLabel"],
-    "? Se cerrará y se volverá a abrir en esa máquina."
-  ],
-  "791034d8f578b489": "Copiar comando de actualización",
-  "e57d9acafee56822": "Copiar comando de reinicio",
-  "bbcecf4812943489": "Actualizar",
-  "0f653542ff9c0cae": [["action"], " para ", ["serverLabel"]],
-  "f8725d62bc72896d": "Cambia de canal en Acerca de → Canal de actualizaciones",
-  "048a22fa4de22f96": "Actualiza la app de escritorio en esa máquina para actualizar este servidor.",
   "8df5e79b235d946a": ["Regenerando… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Regenerar títulos (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Desfijar (", ["count"], ")"],
@@ -8145,13 +8094,6 @@
     " descargada. Haz clic para reiniciar e instalar."
   ],
   "048f1619c9b7a71d": "Falló la actualización",
-  "b80079f025b79057": [
-    "Esta compilación ",
-    ["build"],
-    " ignora las versiones ",
-    ["track"],
-    ". Revisa el canal de actualizaciones en Ajustes para terminar el cambio."
-  ],
   "da7dbb06eb0521bc": "Actualizado",
   "1d45e88138b4a837": "Actualización lista para descargar",
   "f44a122983fb1952": "Actualización lista para instalar",
@@ -8779,10 +8721,6 @@
   "540fd44cfe628730": "No se pudo cargar el estado de WSL.",
   "857a246a038cdef7": "El proyecto no apareció en la app de escritorio.",
   "004b2b37fbbf025e": ["Gestionado por ", ["organization"], "."],
-  "32fc030f2962f0cf": "Conéctate a este servidor para comprobar las versiones.",
-  "14cba9a2080ebbc9": "Este servidor no permite consultas al registro. Actualízalo antes de cambiar de canal.",
-  "5d381e48fec89417": "No se pudo comprobar el registro npm de este entorno. Revisa la conexión y los ajustes del registro.",
-  "86fc7cdafcf9b958": "Conéctate a un servidor para comprobar las versiones.",
   "b7aedb07ed89a954": "No se pudo saber si este entorno se ejecuta en este equipo.",
   "6f0b47519a5e3916": "El reenvío de puertos necesita la app de escritorio.",
   "e92a5ec017519378": [
@@ -10767,6 +10705,7 @@
   "b526890a6850ee95": "Actualizar micrófonos",
   "9ed5508f0bc1e2fa": "Otros modelos",
   "0bd010593ad7eac7": "Elige un modelo",
+  "bff2cac3aec08574": "Descargando…",
   "a749074814609067": "Descargar modelo",
   "49ded0dd78951482": "Necesita un administrador para descargarlo",
   "efd1be7cc04dd85d": [
@@ -10903,62 +10842,6 @@
   "d68b45e475008816": [["text"], " Más en el hilo."],
   "463fcb12d9b63828": "No se pudo aplicar la selección de modelo",
   "7e29ccd5cb6fa639": ["No se guardó esta selección de modelo. ", ["detail"]],
-  "47290c89be393cdb": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Actualizando ", ["count"], " máquina"],
-        "other": ["Actualizando ", ["count"], " máquinas"]
-      }
-    ]
-  ],
-  "347da191c68aa9ea": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["No se pudo actualizar ", ["count"], " máquina"],
-        "other": ["No se pudieron actualizar ", ["count"], " máquinas"]
-      }
-    ]
-  ],
-  "445a26f24b421c06": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Actualización disponible para ", ["count"], " máquina"],
-        "other": ["Actualización disponible para ", ["count"], " máquinas"]
-      }
-    ]
-  ],
-  "661ddbd3ed65717d": [["title"], ". Ver máquinas"],
-  "e7c6cc381ebae7f4": ["Lista para actualizar a ", ["version"]],
-  "0a3e1d8a05d8e7be": "Vuelve a conectar esta máquina para actualizarla",
-  "09bd0b7845d159b5": [
-    [
-      "manual",
-      "plural",
-      {
-        "one": [["manual"], " necesita una actualización manual"],
-        "other": [["manual"], " necesitan una actualización manual"]
-      }
-    ]
-  ],
-  "51b64611a8699826": "Reintentar",
-  "fde0b8ee0bfb8838": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Actualizar ", ["count"], " máquina"],
-        "other": ["Actualizar ", ["count"], " máquinas"]
-      }
-    ]
-  ],
-  "34c0716e0a543b58": "Descartar el aviso de actualización",
-  "fb8b1585e3724cda": "Se necesita una actualización manual",
   "9d12409279d83ea5": ["No se pudo ejecutar el script \"", ["name"], "\"."],
   "0a58171324dc365f": "No se pudo abrir la vista previa",
   "d20f79d41609a48e": "Bloque de código del chat",
@@ -11202,19 +11085,12 @@
   "652f4d960cad23e0": "No se pudo volver a conectar.",
   "491887c4084c9d9a": "No se pudo desconectar el servidor",
   "edf6969e56e3b571": "No se pudo desconectar.",
-  "bc57fdef2cf44507": ["Servidor ", ["environment"]],
-  "b83f5703f97a76a1": "servidor",
   "d64269d2c1506700": "Oculta los hilos de este servidor. Vuelve a activarlo en Entornos.",
   "b06850d51cab5711": [["environment"], " está esperando para aprobar este dispositivo"],
   "a6528cf818473317": [["environment"], " se está reconectando"],
   "03f60bfa49fac05f": [["environment"], " no tiene conexión"],
   "231ebd12f91c2ba1": "Reintentar ahora",
   "79be67c8885af022": "Volver a conectar",
-  "48ce6c77a1a4c1a7": ["No se pudo actualizar el servidor ", ["environment"]],
-  "58c3051c49053aca": ["Actualizando el servidor ", ["environment"]],
-  "4ed36b1c42bbf339": "No se pudo actualizar el servidor",
-  "8ebd39a6456ca0d9": "Actualizando el servidor",
-  "56f4a07d3a111330": "Reintentar",
   "9d743826a077a1dd": "Desconectar servidor",
   "ae38902a1e844e8a": "No se pudo cambiar de checkout",
   "47858a23ae75e538": "Se cambió el checkout, pero no se pudo actualizar el hilo",
@@ -14986,6 +14862,7 @@
   "cd904b1454c70227": "Este cliente puede cambiar quién puede emitir credenciales de emparejamiento.",
   "83415d81aad5dbb9": "Creando…",
   "d15bc134303f23f2": "Predeterminado",
+  "e0f68c2e11d6a0a1": "Reiniciando…",
   "814f90c6276141ed": "Configurar",
   "deac3ea8d60804a3": "Desactivar",
   "568aae4a722512f5": "Ámbitos concedidos",
@@ -15593,9 +15470,6 @@
   "49811d498a77ce28": "Entorno principal",
   "7174ec78d27b54d4": "Más acciones para esta máquina",
   "32f50e2de26da758": "Versión",
-  "7bc4713b617218c1": "servidor",
-  "a6fb12d3c1a0859c": "Reintentar actualización",
-  "72dea87608e4858d": ["Actualizar a ", ["version"]],
   "8989a7161d9ee018": "Permite que otros dispositivos abran los servidores locales de esta máquina: pestañas del navegador cargadas en el dispositivo, Abrir en este dispositivo y reenvío de puertos. Desactivado: las pestañas del navegador se transmiten desde esta máquina.",
   "5eb790ca0f90e09a": "Permitir el túnel de vista previa",
   "a353886ba6693ab7": "Clientes autorizados",
@@ -17127,6 +17001,7 @@
   "cefb1c0307768675": "No compatible",
   "bd07ccc79ad985fc": "Compatibilidad limitada",
   "99bf362c59c64097": [["status"], ", ver detalles"],
+  "791034d8f578b489": "Copiar comando de actualización",
   "2e8d6bb7d3ab294e": ["Seleccionar ", ["provider"]],
   "18e3d04a9ccf0009": ["Actualizando · ", ["progress"]],
   "c8dd07c646952679": ["Restablecer la activación de ", ["provider"], " al valor predeterminado"],
@@ -17570,9 +17445,7 @@
   "1c2db511899e1153": ["Añádela a un agente, p. ej., claude mcp add --transport http t3 ", ["url"]],
   "2fb402f2177b704f": "No se pudo copiar la URL de MCP",
   "98bf1d8f67015315": "No se pudo copiar el ID de traza",
-  "5e7f506d8ccf54bb": "Reiniciando",
   "5e0da5abb10c02b6": "Apagado",
-  "9d9a2dbc8c0ad072": ["Actualización disponible: ", ["serverVersion"], " → ", ["clientVersion"]],
   "7f209eb6bb209579": "Rutas",
   "079b2bbb90b80932": [
     [
@@ -17584,8 +17457,6 @@
       }
     ]
   ],
-  "356a351409aa54b5": ["servidor ", ["label"]],
-  "7c16da895b8f6c2a": "Actualizar",
   "b0c86b3130480d20": ["Apagar ", ["label"]],
   "84cc62623bcaa084": ["Encender ", ["label"]],
   "9e36adf4dc5897ed": "Apagar",
@@ -17969,23 +17840,6 @@
   "93a0de7f3ff8287b": "Buscar actualizaciones",
   "68898ceffcc969e0": "Actualización disponible.",
   "074d225fd9ccdd66": "Versión actual de la aplicación.",
-  "57c78e9c8d07f649": [
-    ["policy"],
-    " Las compilaciones Nightly no están disponibles; cambia a Stable para seguir recibiendo actualizaciones."
-  ],
-  "ca076b96fd7c5815": [["policy"], " Las compilaciones Nightly no están disponibles."],
-  "26ce9e63ab01b36f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " máquina aún ejecuta ", ["track"], "."],
-        "other": [["count"], " máquinas aún ejecutan ", ["track"], "."]
-      }
-    ]
-  ],
-  "f6e315143348a1ff": "Cambia esta app y todas las máquinas conectadas cuya base de datos admita la versión de destino.",
-  "22ebda96e6e5d30b": "Canal de actualizaciones",
   "660d62a2c17be79f": "Tema",
   "0acdabe0cc54abe7": "Seguir al sistema",
   "a0e2f0f6d62630a3": "Mezcla de temas",
@@ -18170,9 +18024,6 @@
   "f21837892a7c1322": "Consulta tus agentes, importa proyectos y configura tu teléfono.",
   "4caaafb5bd6e5556": "Legal",
   "54519fa37a8ba2b2": "Avisos de las dependencias, recursos y herramientas opcionales que usa T3 Code.",
-  "e39a57514be028e9": "Revisar",
-  "7c0512387c3a42ea": "Estable",
-  "3476687eaa175b32": "Nightly",
   "cbf6a6bbc17e75e1": "Muestra un aviso cuando otro hilo termina, falla o necesita una respuesta o aprobación mientras la app está en primer plano.",
   "83ca942c7163904f": "Combina los repositorios coincidentes de distintos entornos.",
   "609da998ca13521e": "Orden de los proyectos en el selector de la barra lateral y en la paleta de comandos.",
@@ -19450,6 +19301,7 @@
       }
     ]
   ],
+  "7c16da895b8f6c2a": "Actualizar",
   "d2a72df6448d8909": [
     [
       "count",
@@ -19588,32 +19440,6 @@
   "aa30e856573729b0": "Bloques de código, diffs, vistas previas de archivos y la terminal.",
   "08b028810a47dcf4": "Tipografía",
   "a1fdf30827883729": ["Familia de ", ["title"]],
-  "f185179de4cad4e1": [
-    "No se encontró la última versión de ",
-    ["label"],
-    " en el registro npm de este entorno."
-  ],
-  "6809d46f90948c8f": "Comprobando versiones…",
-  "9009d3dd5fa62bb6": ["No se pudo cambiar a ", ["label"]],
-  "c92ee2b4eb62994b": ["Esta app no descargó nada, ni ", ["version"], " ni una más reciente."],
-  "f33eefd0ed491c5f": [
-    "Esta app descargó ",
-    ["downloaded"],
-    ", no ",
-    ["version"],
-    " ni una más reciente."
-  ],
-  "203b0c7de6b8a59b": ["¿Cambiar a ", ["label"], "?"],
-  "b12bea69716ccd10": "Las actualizaciones de esta app están desactivadas aquí, así que reinstálala tú para cambiar.",
-  "b5e89aa812a44aa8": "Si T3 Code no se vuelve a abrir tras reiniciarse, ábrelo de nuevo.",
-  "af1ffbe630449b72": ["Cambiar a ", ["label"]],
-  "3f2a49a89d19f97d": [
-    "Cambiar a ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "72c93eccca3a0af2": "No hay fuentes de uso configuradas.",
   "2a942f0bc16dcc63": "Fuente de cuotas HTTP",
   "d0c48c036ea14b08": [["name"], " · Deshabilitado"],
@@ -20066,7 +19892,6 @@
   "95587883db335304": "mejorar reescribir borrador editor prompt optimizar modelo proveedor",
   "d503b7b5c884e329": "títulos de hilos generados prompt estilo personalizado nombres renombrar regenerar",
   "4a586e2689f2d497": "acerca de buscar actualizaciones descargar instalar actualizar versión",
-  "44d8a71d6a8af6ff": "canal de versiones estable latest nightly preliminar",
   "57e546f4a6e5972e": "Comando t3",
   "53950e7deed2d40e": "cli terminal shell ruta instalar línea de comandos",
   "85f5f7c3376675f8": "Página de bienvenida",
@@ -20178,31 +20003,6 @@
         ]
       }
     ]
-  ],
-  "9ca6dc8dd0127c29": "El canal de actualizaciones no cambió.",
-  "62a91a077eb715c2": [
-    "Esta app encontró ",
-    ["found"],
-    ", que es anterior a ",
-    ["version"],
-    ". Inténtalo de nuevo en unos minutos."
-  ],
-  "0a00f9710fca6bfb": [
-    "Esta app no encontró ninguna compilación de ",
-    ["version"],
-    " que instalar."
-  ],
-  "041ee8b4635da2e2": ["Todas las máquinas conectadas ya están en ", ["label"], "."],
-  "e8008eac68e87309": ["Ninguna máquina puede cambiar a ", ["label"], " ahora."],
-  "a771da0f0109a587": [
-    "Todas las máquinas conectadas ya están en ",
-    ["label"],
-    ". Esto solo guarda el canal."
-  ],
-  "8e37da8f57090188": [
-    "Ninguna máquina puede cambiar a ",
-    ["label"],
-    " ahora. Esto solo guarda el canal."
   ],
   "1591611d81463719": "Esta conexión no puede probar los hosts de dispositivos.",
   "abf442f5d96ccc55": "No se pudieron guardar las acciones del proyecto",
@@ -20426,18 +20226,9 @@
       }
     ]
   ],
-  "74285ef9addd8e87": ["se reinicia en ", ["seconds"], " s"],
-  "c277f3ed47d88909": "reiniciando",
-  "5d4ce58a69bafd3b": "descargando",
-  "2aed9f73e41e16ca": ["descargando ", ["percent"], "%"],
-  "fe1fbe68bd6d5208": "se reinicia después de los servidores",
-  "e821adbeb7085e2f": "Más tarde",
-  "d6a3ce01f1a7330f": "Esta app",
-  "013b586a2034d312": "Reiniciar para actualizar",
   "bf51e139bf7b5f36": "No se pudo descargar la actualización",
   "f2b9f0ec0a0cdd88": "No se pudo iniciar la descarga de la actualización",
   "090e7070ddac5217": "Buscando actualizaciones…",
-  "8c7ca771b5379228": "No se pudo actualizar todo",
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Notas de la versión de la actualización",
   "9dd53d8800e2c835": "Compilación para Intel en Apple Silicon",
@@ -20472,349 +20263,6 @@
       "v": "v"
     }
   ],
-  "bd552766bcbbe3b3": "App de escritorio",
-  "d34613bf880c6c24": "Nada que actualizar",
-  "9f1635a2f4fa4dad": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["¿Actualizar ", ["count"], " máquina?"],
-        "other": ["¿Actualizar ", ["count"], " máquinas?"]
-      }
-    ]
-  ],
-  "f1eaa39a17043034": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " actualización de proveedor"],
-        "other": [["count"], " actualizaciones de proveedores"]
-      }
-    ]
-  ],
-  "531d6135bd5925a8": "Buscando más…",
-  "5f1892b54fb11d35": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " omitido"],
-        "other": [["count"], " omitidos"]
-      }
-    ]
-  ],
-  "3e1a1303f43f8f8d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Se interrumpirá ",
-          ["count"],
-          " hilo en ejecución, que podrá reanudarse tras el reinicio."
-        ],
-        "other": [
-          "Se interrumpirán ",
-          ["count"],
-          " hilos en ejecución, que podrán reanudarse tras el reinicio."
-        ]
-      }
-    ]
-  ],
-  "e28909c9679de967": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Se interrumpirá ", ["count"], " hilo en ejecución."],
-        "other": ["Se interrumpirán ", ["count"], " hilos en ejecución."]
-      }
-    ]
-  ],
-  "aca4c889e5db3cb9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " puede reanudarse después del reinicio."],
-        "other": [["count"], " pueden reanudarse después del reinicio."]
-      }
-    ]
-  ],
-  "14eb31f3eb6dda11": "Actualizar",
-  "c8bac68c57d8335f": [
-    "Servidores a",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ],
-  "3d9a2f6b9c114039": "Proveedores",
-  "f4baf8deafbb227d": "Omitido",
-  "f938bb483eb3d189": "se reinicia el último",
-  "c7a96a282279387e": "actualiza T3 Code en ese equipo",
-  "4a537961b4c9ed6d": "sin conexión",
-  "b65827a0bb2842d9": "requiere una actualización manual",
-  "034c3b83bc55849a": ["en el canal ", ["channel"]],
-  "9e1ce5b0b20181ef": "desactivado",
-  "f484d07028f10b3b": "aún cargando",
-  "7ec0981306bb10d9": "sin permiso",
-  "2554fd24078d8752": "ya se está actualizando",
-  "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Estable",
-  "7cb1ccf72da24094": [
-    "su servidor es anterior a las comprobaciones de base de datos; actualízalo primero en ",
-    ["from"]
-  ],
-  "5bf1bff850b56ce0": [
-    ["version"],
-    " es anterior a las comprobaciones de base de datos; espera a una versión ",
-    ["to"],
-    " más reciente"
-  ],
-  "666705b3d02b63b1": [
-    "su base de datos tiene cambios que ",
-    ["version"],
-    " aún no admite; quédate en ",
-    ["from"],
-    " hasta que ",
-    ["to"],
-    " los incluya"
-  ],
-  "5481d774ff388a5c": [
-    "Esta app no puede cambiar: su servidor es anterior a las comprobaciones de base de datos; actualízalo primero en ",
-    ["from"],
-    "."
-  ],
-  "60e720e394f3ad68": [
-    "Esta app no puede cambiar: ",
-    ["version"],
-    " es anterior a las comprobaciones de base de datos; espera a una versión más reciente de ",
-    ["to"],
-    "."
-  ],
-  "cd28639518a583e3": [
-    "Esta app no puede cambiar: su base de datos tiene cambios que ",
-    ["version"],
-    " aún no admite; quédate en ",
-    ["from"],
-    " hasta que ",
-    ["to"],
-    " los incluya."
-  ],
-  "95e8a42009e3e264": "Esta app no puede cambiar: su servidor no está conectado, así que no se puede comprobar su base de datos.",
-  "87bfe43f232120be": ["ejecuta `", ["command"], "` allí"],
-  "57b3e781016d3dff": "ejecuta una compilación preliminar",
-  "c046472a4d7893f5": "cambia el canal de actualizaciones en ese equipo",
-  "a939bb5278f574b8": "cambia la app de Mac en ese Mac",
-  "b901380bbc18e512": "<1 min",
-  "b3ca03ce18aecae6": ["Reiniciar en ", ["seconds"], " s"],
-  "6b03a76101be7b38": [["done"], " de ", ["total"], " actualizados"],
-  "ec53e7669c2028c5": ["Descargando ", ["percent"], "%"],
-  "ad034b5017a756fd": [["machine"], " falló"],
-  "dc8379827614781d": "actualizando proveedores",
-  "702991d004304b1c": "esperando",
-  "ff69810de5340bfb": "hecho",
-  "165a1c9ccc2ccb64": "falló",
-  "34a97cfcb55a8a1b": ["Esta app: ", ["failure"]],
-  "ade9e9a774a9731d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["machines"], " aún se está reiniciando."],
-        "other": [["machines"], " aún se están reiniciando."]
-      }
-    ]
-  ],
-  "510fc278326d3020": [
-    "Actualizar esta app, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ],
-    " y ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " proveedor"],
-        "other": [["providers"], " proveedores"]
-      }
-    ]
-  ],
-  "1bced8645b636cf9": [
-    "Se actualizaron esta app, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ],
-    " y ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " proveedor"],
-        "other": [["providers"], " proveedores"]
-      }
-    ]
-  ],
-  "5a23363fdeebac94": [
-    "Actualizar esta app y ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ]
-  ],
-  "5310e4732b9b10c4": [
-    "Se actualizaron esta app y ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ]
-  ],
-  "b522a0f7e58274df": [
-    "Actualizar esta app y ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " proveedor"],
-        "other": [["providers"], " proveedores"]
-      }
-    ]
-  ],
-  "bde5b19a84d2c099": [
-    "Se actualizaron esta app y ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " proveedor"],
-        "other": [["providers"], " proveedores"]
-      }
-    ]
-  ],
-  "169f5097f7df38bc": [
-    "Actualizar ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ],
-    " y ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " proveedor"],
-        "other": [["providers"], " proveedores"]
-      }
-    ]
-  ],
-  "50f2dbc80465fa2b": [
-    "Se actualizaron ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ],
-    " y ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " proveedor"],
-        "other": [["providers"], " proveedores"]
-      }
-    ]
-  ],
-  "a1add452670131e4": "Actualizar esta app",
-  "38cbf60286c00f12": "Se actualizó esta app",
-  "a9349aae14b4e3be": [
-    "Actualizar ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ]
-  ],
-  "3f5e485e9c58c003": [
-    [
-      "servers",
-      "plural",
-      {
-        "one": ["Se actualizó ", ["servers"], " servidor"],
-        "other": ["Se actualizaron ", ["servers"], " servidores"]
-      }
-    ]
-  ],
-  "e1d8d85e5aa14824": [
-    "Actualizar ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " proveedor"],
-        "other": [["providers"], " proveedores"]
-      }
-    ]
-  ],
-  "8c02abf264b9f963": [
-    [
-      "providers",
-      "plural",
-      {
-        "one": ["Se actualizó ", ["providers"], " proveedor"],
-        "other": ["Se actualizaron ", ["providers"], " proveedores"]
-      }
-    ]
-  ],
-  "98fa843b3d894abe": ["Actualizar ", ["items"]],
-  "e419a0d544b3220c": "No se pudo iniciar la actualización",
-  "ef55990f7990c126": [["machine"], ": ", ["failure"]],
-  "a7be9c004ebea0fa": ["No ha vuelto tras ", ["minutes"], " minutos"],
-  "2d7f09fb99b5c4a9": "No se aplicó la actualización",
-  "03deefc7f37055c1": [
-    "T3 Code sigue en ",
-    ["current"],
-    ". Vuelve a instalar ",
-    ["version"],
-    " desde el botón de actualizar."
-  ],
-  "9e415f0ae5ad30e1": "Actualización del proveedor interrumpida",
   "aed147971ae54e39": "No se pudo copiar",
   "6f1987ad33d55517": ["Saturación y brillo de ", ["label"]],
   "7370efcc114209eb": ["Saturación de ", ["label"]],
@@ -21420,7 +20868,9 @@
   "f93922a9de93c2fb": "trabajando",
   "27476552e042a3c1": ["despierta en ", ["duration"]],
   "02a653303ed085cc": "a punto de despertar",
+  "702991d004304b1c": "esperando",
   "5b5e1f0f58bc6344": "en curso",
+  "165a1c9ccc2ccb64": "falló",
   "67a9703a0adc15f2": ["Dijiste ", ["choice"]],
   "a10e5816028d73f9": [["who"], " dijo ", ["choice"]],
   "5d909061745095f6": "nadie respondió",
