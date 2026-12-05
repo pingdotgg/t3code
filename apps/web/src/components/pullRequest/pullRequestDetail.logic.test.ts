@@ -1,6 +1,7 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import {
   GitCommandError,
+  IssueOperationError,
   ProjectId,
   type PullRequestCheck,
   type PullRequestComment,
@@ -368,6 +369,10 @@ describe("pull request timeline", () => {
         "Checked the cache first[^1] and it was stale.\n\n[^1]: Redis TTL is 60s.",
         "Checked the cache first and it was stale.",
       ],
+      ["Please re**start** the job.", "Please restart the job."],
+      ["Run `make`.\n\nThen check CI.", "Run make. Then check CI."],
+      ["Linux![passing](https://example.com/linux.svg)Windows", "Linux Windows"],
+      ["# Plan\n- **one**\n- two  \nthree\n\n| a | b |\n|---|---|", "Plan one two three a b"],
     ] as const) {
       expect(
         pullRequestLinkSubject(`${pr}#issuecomment-5`, {
@@ -2199,6 +2204,14 @@ describe("readableFailure", () => {
     expect(readableFailure(new Error("Branch is protected."), "Try again.")).toBe(
       "Branch is protected.",
     );
+  });
+
+  it("strips an issue operation's prefix like a pull request's", () => {
+    const failure = (detail: string) => new IssueOperationError({ operation: "comment", detail });
+    expect(readableFailure(failure("Comments are locked."), "Try again.")).toBe(
+      "Comments are locked.",
+    );
+    expect(readableFailure(failure("GitHub CLI failed."), "Try again.")).toBe("Try again.");
   });
 });
 

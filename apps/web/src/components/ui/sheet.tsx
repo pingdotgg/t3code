@@ -115,7 +115,7 @@ function SheetPopup({
           {children}
           {showCloseButton && (
             <SheetPrimitive.Close
-              aria-label={gt("Close", { $context: "button, closes the panel" })}
+              aria-label={gt({ context: "button, closes the panel" })`Close`}
               className="absolute end-2 top-2"
               render={<Button size="icon" variant="ghost" />}
             >

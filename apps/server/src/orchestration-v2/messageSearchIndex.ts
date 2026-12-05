@@ -1,5 +1,6 @@
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -52,8 +53,11 @@ const readableText = (row: string) =>
   `COALESCE(${row}.search_text, json_extract(${row}.payload_json, '$.text'))`;
 
 // A file mention stores `__init__.py` as `[\_\_init\_\_.py](...)`; the index
-// holds the label as it reads, so search can find the name as typed.
-const LINK_LABEL = /(!?\[)([^\]\n]*)(\]\([^)\s]*\))/g;
+// holds the label as it reads, so search can find the name as typed. As CommonMark allows, a label
+// may hold balanced brackets, an address balanced or escaped parentheses, or spaces inside <...>
+// (as file citations and image embeds write it), and either address may carry a "title".
+export const MARKDOWN_LINK =
+  /(!?\[)((?:[^[\]\n]|\[[^[\]\n]*\])*)(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\((?:\\.|[^()\\\n])*\)))?[ \t]*\))/g;
 
 /**
  * What search_text holds for a message: its text as it reads, a quote's
@@ -62,7 +66,7 @@ const LINK_LABEL = /(!?\[)([^\]\n]*)(\]\([^)\s]*\))/g;
  */
 export const readableSearchText = (text: string) => {
   const readable = assistantCitationsToPlainText(text).replace(
-    LINK_LABEL,
+    MARKDOWN_LINK,
     (link, _open: string, label: string) => {
       const decoded = label.replace(
         /\\([\\*_~&])|&#9(1|3);/g,
@@ -79,8 +83,23 @@ export const messageSearchText = (sql: SqlClient.SqlClient) =>
   sql.literal(readableText("messages"));
 
 /** What the index stores for a message, so a scan matches the folded query as the index does. */
-export const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
+const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
   sql.literal(foldApostrophes(readableText(row)));
+
+/**
+ * The folded text without the separate accents the index drops, so a scan's substring
+ * filters read "resume" in "re\u0301sume\u0301" as the index does.
+ */
+export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
+  const text = foldApostrophes(readableText("messages"));
+  const stripped = Array.from(INDEX_DROPPED_ACCENTS).reduce(
+    (inner, accent) => `replace(${inner}, '${accent}', '')`,
+    text,
+  );
+  return sql.literal(
+    `CASE WHEN ${text} GLOB '*[${INDEX_DROPPED_ACCENTS}]*' THEN ${stripped} ELSE ${text} END`,
+  );
+};
 
 /**
  * A message's stored text with apostrophes folded, what the index held before
