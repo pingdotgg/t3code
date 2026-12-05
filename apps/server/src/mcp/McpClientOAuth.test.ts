@@ -6,6 +6,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -34,6 +35,7 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    readonly onRefresh?: (reply: (status: number, body: unknown) => void) => void;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -107,6 +109,9 @@ const oauthServer = (
                 });
                 if (options.tokenError !== undefined) {
                   return json(400, { error: options.tokenError });
+                }
+                if (form.get("grant_type") === "refresh_token" && options.onRefresh !== undefined) {
+                  return options.onRefresh(json);
                 }
                 if (form.get("grant_type") === "refresh_token" && mock.refresh !== undefined) {
                   return json(mock.refresh.status, mock.refresh.body);
@@ -200,6 +205,37 @@ it.effect("refuses a sign-in whose token endpoint is plain HTTP off this machine
     };
     const error = yield* Effect.flip(oauth.start(server));
     assert.include(error.detail, "doesn't offer an OAuth sign-in");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.live("keeps a rotated sign-in when an MCP caller cancels during refresh", () =>
+  Effect.gen(function* () {
+    const rotated = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let consumed = false;
+    const mock = yield* oauthServer({
+      onRefresh: (reply) => {
+        if (consumed) return reply(400, { error: "invalid_grant" });
+        consumed = true;
+        rotated.resolve();
+        void release.promise.then(() =>
+          reply(200, { access_token: "second", refresh_token: "r2", expires_in: 3600 }),
+        );
+      },
+    });
+    const server: ResolvedMcpServer = {
+      name: "notes",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const oauth = yield* signedIn(server);
+    const request = yield* oauth.accessToken(server, "first").pipe(Effect.forkScoped);
+    yield* Effect.promise(() => rotated.promise);
+    const stopping = yield* Fiber.interrupt(request).pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    release.resolve();
+    yield* Fiber.join(stopping);
+    assert.strictEqual(yield* oauth.accessToken(server, "first"), "second");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 

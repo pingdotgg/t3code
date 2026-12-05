@@ -660,6 +660,8 @@ const make = Effect.gen(function* () {
       Effect.flatMap((key) =>
         refreshLock.withLock(
           key,
+          // A caller that stops must not abandon a refresh between the issuer rotating the grant
+          // and its save; each request is bounded by its own timeout.
           Effect.gen(function* () {
             const stored = yield* readStored(server);
             if (Option.isNone(stored)) return undefined;
@@ -728,7 +730,7 @@ const make = Effect.gen(function* () {
               ),
             );
             return next;
-          }),
+          }).pipe(Effect.uninterruptible),
         ),
       ),
     );
