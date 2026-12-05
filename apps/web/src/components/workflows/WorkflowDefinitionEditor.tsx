@@ -201,10 +201,12 @@ function Surface({
     setSavedOnce(true);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     const mac = isMacPlatform(navigator.platform);
-    if (event.key.toLowerCase() !== "s" || !(mac ? event.metaKey : event.ctrlKey)) return;
+    const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (!mod || event.shiftKey || event.altKey || event.key.toLowerCase() !== "s") return;
     event.preventDefault();
-    void saveNow();
+    if (!event.repeat) void saveNow();
   };
   const deleteNow = async () => {
     if (onDelete === undefined || deleting || saving) return;
