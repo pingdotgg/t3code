@@ -199,6 +199,22 @@ it.effect("labs' skipped-runs field saves the count once the edit is committed",
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("labs' MCP gateway switch saves the server setting and is searchable", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("labs"));
+    const saved = () =>
+      Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (api) =>
+        Stream.runHead(api.serverState),
+      ).pipe(Effect.map((state) => Option.getOrThrow(state).settings.mcpGatewayEnabled));
+    assert.strictEqual(yield* saved(), false);
+    yield* play.click(HtmlLocator.label("MCP gateway"));
+    assert.strictEqual(yield* saved(), true);
+
+    yield* play.type(HtmlLocator.label("Search settings"), "mcp gateway");
+    yield* play.expect(Locator.text("MCP gateway")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("appearance's thread details menu toggles an item and resets to the default", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));

@@ -53,6 +53,7 @@ type BooleanServerKey =
   | "linkedEnvironmentsEnabled"
   | "workflowsEnabled"
   | "promptSuggestionsEnabled"
+  | "mcpGatewayEnabled"
   | "simlockDeviceHostsEnabled"
   | "fastWorktreeCheckout";
 
@@ -256,6 +257,24 @@ function LabsSettingsView(
             server,
             "promptSuggestionsEnabled",
             m(msg("Suggest next prompt")),
+            model.savingServer,
+          ),
+        }),
+        Settings.Row(h, {
+          id: "mcp-gateway-beta",
+          title: settingTitle("mcp-gateway-beta", m),
+          badge: layers("mcpGatewayEnabled"),
+          disabled: unavailable,
+          description: m(
+            msg(
+              "Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
+            ),
+          ),
+          control: ServerSwitch(
+            h,
+            server,
+            "mcpGatewayEnabled",
+            m(msg("MCP gateway")),
             model.savingServer,
           ),
         }),
