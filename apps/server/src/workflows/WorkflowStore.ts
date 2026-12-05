@@ -468,6 +468,7 @@ export class WorkflowStore extends Context.Service<
       readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
       /** Only skipped runs no other run invoked (true), or only the rest (false). */
       readonly skippedTopLevel?: boolean | undefined;
+      /** Only paused runs and runs with an open question, up to their own limit. */
       readonly waitingOnPerson?: true;
     }) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
     readonly triggerNext: (triggerId: string) => Effect.Effect<string | undefined>;
