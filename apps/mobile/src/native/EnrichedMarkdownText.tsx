@@ -468,7 +468,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
                   {
                     text: gt({ context: "verb, quote selected text" })`Cite`,
                     icon: "quote.bubble",
-                    onPress: ({ text }) => props.onCiteText?.(text),
+                    onPress: ({ text, selection }) => props.onCiteText?.(text, selection),
                   },
                 ]
               : undefined

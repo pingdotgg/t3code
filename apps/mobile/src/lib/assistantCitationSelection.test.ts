@@ -106,3 +106,27 @@ it("uses the web math representation around a selected passage", () => {
   );
   expect(display?.selector.prefix).toBe("Before \\[ x \\] ");
 });
+
+it("cites the occurrence at the native selection instead of asking which one", () => {
+  const markdown = "I added clamp next to sum and the tests pass.\n\n- Reads the manifest first";
+  const at = (start: number) =>
+    collectMobileAssistantTextSelectors(markdown, "0:0", "the", { start });
+  expect(at(28).map((choice) => choice.index)).toEqual([0]);
+  expect(at(55).map((choice) => choice.index)).toEqual([1]);
+  // Offsets restart in each block native renders as its own view, such as a code block.
+  const withCode = (start: number) =>
+    collectMobileAssistantTextSelectors("quote\n\n```text\nab quote\n```", "0:0", "quote", {
+      start,
+    }).map((choice) => choice.index);
+  expect(withCode(3)).toEqual([1]);
+  expect(withCode(0)).toEqual([0]);
+  // An exact tie still asks.
+  expect(
+    collectMobileAssistantTextSelectors("quote\n\n```text\nquote\n```", "0:0", "quote", {
+      start: 0,
+    }),
+  ).toHaveLength(2);
+  expect(
+    collectMobileAssistantTextSelectors("one quote two quote", "0:0", "quote", { start: 14 }),
+  ).toHaveLength(1);
+});
