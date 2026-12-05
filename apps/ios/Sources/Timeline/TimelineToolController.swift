@@ -17,11 +17,18 @@ private final class ToolOutputTextView: AccessibleTextView {
     override func scrollRangeToVisible(_ range: UITextRange, inDocument document: (any NSCopying & NSObjectProtocol)?) {
         highlight(range)
         guard !restoringPosition else { return }
-        // A new search may not trigger another layout. Schedule the same
-        // check used after resizing so an animated scroll cannot outlast a fold.
         match = range
         repairedViewport = false
         selectedTextRange = range
+        // Jump once on a new result. After rewrapping, following estimated
+        // rectangles alone can scroll through the whole log a page at a time.
+        if let index = highlightRange?.location, let layout = textLayoutManager,
+           let content = layout.textContentManager,
+           let start = content.location(content.documentRange.location, offsetBy: index),
+           let visible = layout.textViewportLayoutController.viewportRange, !visible.contains(start) {
+            layout.textViewportLayoutController.relocateViewport(to: start)
+            setNeedsLayout()
+        }
         scheduleMatchCheck()
     }
 
@@ -50,8 +57,7 @@ private final class ToolOutputTextView: AccessibleTextView {
         let page = bounds.inset(by: adjustedContentInset)
         guard page.height > 0 else { return }
 
-        // Relocating TextKit's viewport can leave it empty when the scroll
-        // offset is already at its limit. Let the text view own the viewport.
+        // During a resize, relocating again at the scroll limit can clear the viewport.
         let first = firstRect(for: match)
         guard !first.isEmpty else { return }
         // Measure just the two ends. If the result is taller than the pane,
