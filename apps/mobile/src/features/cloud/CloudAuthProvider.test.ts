@@ -53,7 +53,7 @@ vi.mock("./publicConfig", () => ({
 vi.mock("../agent-awareness/remoteRegistration", () => ({
   releaseAgentAwarenessRelayTokenProvider: vi.fn(),
   setAgentAwarenessRelayTokenProvider: vi.fn(),
-  unregisterAgentAwarenessDeviceForCurrentUser: vi.fn(),
+  unregisterAgentAwarenessDevice: vi.fn(),
 }));
 
 type ClerkListener = (resources: { readonly user: { readonly id: string } | null }) => void;

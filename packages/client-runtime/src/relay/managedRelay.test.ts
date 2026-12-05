@@ -2,6 +2,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import {
   RelayEnvironmentConnectScope,
   RelayEnvironmentStatusScope,
+  RelayMobileRegistrationScope,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -320,6 +321,68 @@ describe("ManagedRelayClient", () => {
         {
           accessToken: "fresh-relay-token",
         },
+      ]);
+    }).pipe(Effect.provide(layerManagedRelayTest(fetchFn, undefined, accessTokenStore)));
+  });
+
+  it.effect("unregisters a device with the account's cached token and no Clerk token", () => {
+    const requests: Array<string> = [];
+    const accessTokenStore: ManagedRelay.ManagedRelayAccessTokenStore = {
+      load: Effect.succeed([
+        {
+          accountId: "user-1",
+          clientId: "t3-mobile",
+          relayUrl: "https://relay.example.test",
+          thumbprint: "client-thumbprint",
+          scopes: [RelayMobileRegistrationScope],
+          accessToken: "expiring-relay-token",
+          expiresAtMillis: 15 * 60_000,
+        },
+      ]),
+      save: () => Effect.void,
+      clear: Effect.void,
+    };
+    const fetchFn = ((input, init) => {
+      const url = String(input);
+      if (url.endsWith("/v1/client/dpop-token")) {
+        requests.push("exchange");
+        return Promise.resolve(
+          Response.json({
+            access_token: "renewed-relay-token",
+            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+            token_type: "DPoP",
+            expires_in: 1_800,
+            scope: RelayMobileRegistrationScope,
+          }),
+        );
+      }
+      const path = new URL(url).pathname;
+      requests.push(`${init?.method} ${path} ${new Headers(init?.headers).get("authorization")}`);
+      return Promise.resolve(Response.json({ ok: true }));
+    }) satisfies typeof globalThis.fetch;
+
+    return Effect.gen(function* () {
+      const relayClient = yield* ManagedRelay.ManagedRelayClient;
+      const renew = (minValidityMillis: number) =>
+        relayClient.renewMobileRegistrationToken({
+          clerkToken: clerkToken("user-1", "session-1"),
+          minValidityMillis,
+        });
+
+      yield* renew(10 * 60_000);
+      expect(requests).toEqual([]);
+      yield* renew(20 * 60_000);
+      expect(requests).toEqual(["exchange"]);
+
+      expect(
+        yield* relayClient.unregisterDevice({ accountId: "user-2", deviceId: "device-1" }),
+      ).toBe(false);
+      expect(
+        yield* relayClient.unregisterDevice({ accountId: "user-1", deviceId: "device-1" }),
+      ).toBe(true);
+      expect(requests).toEqual([
+        "exchange",
+        "DELETE /v1/mobile/devices/device-1 DPoP renewed-relay-token",
       ]);
     }).pipe(Effect.provide(layerManagedRelayTest(fetchFn, undefined, accessTokenStore)));
   });
