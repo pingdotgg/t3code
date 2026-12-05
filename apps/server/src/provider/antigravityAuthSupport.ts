@@ -108,6 +108,29 @@ export function antigravityAuthUsesBrowser(authMethod: AntigravityAuthMethod): b
   return authMethod === "oauth-personal" || authMethod === "oauth-business";
 }
 
+export const antigravityOAuthTokenPath = (path: Path.Path, profileDirectory: string) =>
+  path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+
+const decodeOAuthTokenEmail = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.String })),
+);
+
+/** The Google account the instance signed in with, or undefined when its token file names none. */
+export const readAntigravityAccountEmail = Effect.fn("readAntigravityAccountEmail")(function* (
+  profileDirectory: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const contents = yield* fs
+    .readFileString(antigravityOAuthTokenPath(path, profileDirectory))
+    .pipe(Effect.option);
+  return Option.flatMap(contents, decodeOAuthTokenEmail).pipe(
+    Option.map((token) => token.id_token_email.trim()),
+    Option.filter((email) => email !== ""),
+    Option.getOrUndefined,
+  );
+});
+
 export function antigravityAuthLabel(authMethod: AntigravityAuthMethod): string {
   switch (authMethod) {
     case "oauth-personal":

@@ -141,6 +141,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly accountEmail?: Effect.Effect<string | undefined>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
 ) {
@@ -158,6 +159,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
+      ...(options.accountEmail ? { accountEmail: options.accountEmail } : {}),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
@@ -1157,6 +1159,28 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       } satisfies ServerProviderUsageLimits;
       yield* Deferred.succeed(readResult, limits);
       expect((yield* published)?.usageLimits).toEqual(limits);
+    }),
+  );
+
+  it.effect("never shows the previous account's email after sign-out or a new sign-in", () =>
+    Effect.gen(function* () {
+      const email = yield* Ref.make<string | undefined>("first@example.com");
+      const harness = yield* makeHarness({ accountEmail: Ref.get(email) });
+      yield* harness.initialize;
+      const auth = harness.provider.snapshot.getSnapshot.pipe(
+        Effect.map((snapshot) => snapshot.auth),
+      );
+      yield* harness.provider.onSessionStarted(started);
+      expect((yield* auth).email).toBe("first@example.com");
+
+      yield* Ref.set(email, "second@example.com");
+      yield* harness.provider.onSignedIn;
+      expect((yield* auth).email).toBeUndefined();
+      yield* harness.provider.onSessionStarted(started);
+      expect((yield* auth).email).toBe("second@example.com");
+
+      yield* harness.provider.onSignedOut;
+      expect(yield* auth).toEqual({ status: "unauthenticated" });
     }),
   );
 
