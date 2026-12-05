@@ -171,7 +171,8 @@ export function rehypePreserveImageSourceMeta() {
 }
 
 const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"];
-const NORMALIZED_HREF_SCHEMES = new Set([...(defaultSchema.protocols?.href ?? []), "file"]);
+const LINK_HREF_PROTOCOLS = [...(defaultSchema.protocols?.href ?? []), "tel"];
+const NORMALIZED_HREF_SCHEMES = new Set([...LINK_HREF_PROTOCOLS, "file"]);
 
 // The sanitizer compares schemes case-sensitively, so lowercase accepted link schemes first.
 function normalizeHrefScheme(href: string): string {
@@ -237,7 +238,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
   protocols: {
     ...defaultSchema.protocols,
     href: [
-      ...(defaultSchema.protocols?.href ?? []),
+      ...LINK_HREF_PROTOCOLS,
       "file",
       "sandbox",
       "t3-citation",
