@@ -37,6 +37,7 @@ import {
   type Session,
   clipboard,
   nativeImage,
+  screen,
   shell,
   webContents,
 } from "electron";
@@ -216,6 +217,24 @@ const fitPictureInPictureContentSize = (
   width *= minimumScale;
   height *= minimumScale;
   return [Math.round(width), Math.round(height)];
+};
+
+// Encodes no more pixels than the window can show; object-fit: contain does the rest.
+const fitPictureInPictureFrameSize = (
+  frame: Electron.Size,
+  contentSize: ReadonlyArray<number>,
+  scaleFactor: number,
+): Electron.Size => {
+  const scale = Math.min(
+    1,
+    ((contentSize[0] ?? frame.width) * scaleFactor) / frame.width,
+    ((contentSize[1] ?? frame.height) * scaleFactor) / frame.height,
+  );
+  if (!Number.isFinite(scale) || scale <= 0 || scale >= 1) return frame;
+  return {
+    width: Math.max(1, Math.round(frame.width * scale)),
+    height: Math.max(1, Math.round(frame.height * scale)),
+  };
 };
 
 const recordingFileExtension = (mimeType: string): string => {
@@ -2981,29 +3000,39 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       frameSession.consumers.has("picture-in-picture") &&
       (fingerprint === null || frameSession.lastPictureInPictureFingerprint !== fingerprint);
     if (!pictureInPicture) return;
+    const pictureInPictureWindow = (yield* SynchronizedRef.get(pictureInPictureSessionsRef)).get(
+      tabId,
+    )?.window;
+    if (!pictureInPictureWindow || pictureInPictureWindow.isDestroyed()) return;
     const encoded = yield* attempt(
       {
         operation: "frameCapture.encodeFrame",
         tabId,
         webContentsId: wc.id,
       },
-      () => image.toJPEG(PICTURE_IN_PICTURE_JPEG_QUALITY),
+      () => {
+        const encodedSize = fitPictureInPictureFrameSize(
+          size,
+          pictureInPictureWindow.getContentSize(),
+          screen.getDisplayMatching(pictureInPictureWindow.getBounds()).scaleFactor,
+        );
+        const fitted =
+          encodedSize === size ? image : image.resize({ ...encodedSize, quality: "good" });
+        return { ...encodedSize, data: fitted.toJPEG(PICTURE_IN_PICTURE_JPEG_QUALITY) };
+      },
     );
     const receivedAt = yield* currentIso;
     const frame: DesktopPreviewRecordingFrame = {
       tabId,
-      data: encoded.toString("base64"),
-      width: size.width,
-      height: size.height,
+      data: encoded.data.toString("base64"),
+      width: encoded.width,
+      height: encoded.height,
       receivedAt,
     };
-    const pictureInPictureWindow = (yield* SynchronizedRef.get(pictureInPictureSessionsRef)).get(
-      tabId,
-    )?.window;
-    if (!pictureInPictureWindow || pictureInPictureWindow.isDestroyed()) return;
     yield* Effect.gen(function* () {
       const previousAspectRatio = (yield* Ref.get(pictureInPictureAspectRatiosRef)).get(tabId);
-      const aspectRatio = frame.width / frame.height;
+      // From the capture, not the rounded encode, so window resizes cannot shift it.
+      const aspectRatio = size.width / size.height;
       if (
         previousAspectRatio === undefined ||
         Math.abs(previousAspectRatio - aspectRatio) > PICTURE_IN_PICTURE_ASPECT_RATIO_EPSILON

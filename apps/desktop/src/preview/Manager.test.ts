@@ -122,6 +122,9 @@ vi.mock("electron", () => ({
   nativeImage: {
     createFromPath,
   },
+  screen: {
+    getDisplayMatching: vi.fn(() => ({ scaleFactor: 1 })),
+  },
   shell: {
     showItemInFolder,
   },
@@ -534,6 +537,7 @@ const makeTestPictureInPictureWindow = (loadURL: () => Promise<void> = async () 
     setVisibleOnAllWorkspaces: vi.fn(),
     setAspectRatio: vi.fn(),
     getContentSize: vi.fn(() => [480, 320]),
+    getBounds: vi.fn(() => ({ x: 0, y: 0, width: 480, height: 320 })),
     setContentSize: vi.fn(),
     loadURL: vi.fn(loadURL),
     showInactive: vi.fn(() => {
@@ -2042,17 +2046,20 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const encodedSizes: Array<{ width: number; height: number }> = [];
-        const makeImage = (width: number, height: number): Electron.NativeImage =>
-          ({
-            getSize: () => ({ width, height }),
-            toBitmap: () => Buffer.from(`${width}x${height}`),
-            resize: ({ width: w, height: h }: { width?: number; height?: number }) =>
-              makeImage(w ?? width, h ?? height),
-            toJPEG: () => {
-              encodedSizes.push({ width, height });
-              return Buffer.from("jpeg");
-            },
-          }) as unknown as Electron.NativeImage;
+        const makeImage = (
+          width: number,
+          height: number,
+        ): TestCapturedPreviewImage & {
+          readonly resize: (size: { width?: number; height?: number }) => TestCapturedPreviewImage;
+        } => ({
+          getSize: () => ({ width, height }),
+          toBitmap: () => Buffer.from(`${width}x${height}`),
+          resize: ({ width: w, height: h }) => makeImage(w ?? width, h ?? height),
+          toJPEG: () => {
+            encodedSizes.push({ width, height });
+            return Buffer.from("jpeg");
+          },
+        });
         const capturePage = vi.fn(async () => makeImage(1400, 800));
         fromId.mockReturnValue(makeTestPreviewWebContents(capturePage));
         const { pictureInPictureWindow, send } = makeTestPictureInPictureWindow();
