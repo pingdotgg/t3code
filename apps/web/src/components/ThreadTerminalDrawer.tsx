@@ -672,11 +672,13 @@ function TerminalSessionViewport({
   });
   // The surface reports a resent grid like any other, so the next report is the retry.
   const resizeRetryGenerationRef = useRef<number | null>(null);
+  const latestResizeRequestRef = useRef(0);
   const resizeTerminal = useEffectEvent(async (cols: number, rows: number) => {
     const generation = writableSessionGeneration(readTerminalSession(), hasTerminalWriteAccess());
     const retry = generation !== null && generation === resizeRetryGenerationRef.current;
     resizeRetryGenerationRef.current = null;
     if (generation === null) return;
+    const request = ++latestResizeRequestRef.current;
     const result = await runTerminalResize({
       environmentId,
       input: { threadId, terminalId, cols, rows },
@@ -687,7 +689,8 @@ function TerminalSessionViewport({
       terminalRef.current?.resendSize();
       return;
     }
-    if (!isAtomCommandInterrupted(result)) {
+    // An in-flight resize finishes before a newer queued one; only the newest grid is the PTY's.
+    if (!isAtomCommandInterrupted(result) && request === latestResizeRequestRef.current) {
       handleResized();
     }
   });
