@@ -25,7 +25,12 @@ import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { type DiskChange, diskChange, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
+import {
+  type DiskChange,
+  diskChange,
+  isSaveChord,
+  staleAfterSave,
+} from "./WorkflowDefinitionEditor.logic";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 
 type DefinitionEditor = Editor<"file", undefined, undefined>;
@@ -202,9 +207,7 @@ function Surface({
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
-    const mac = isMacPlatform(navigator.platform);
-    const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    if (!mod || event.shiftKey || event.altKey || event.key.toLowerCase() !== "s") return;
+    if (!isSaveChord(event, isMacPlatform(navigator.platform))) return;
     event.preventDefault();
     if (!event.repeat) void saveNow();
   };
