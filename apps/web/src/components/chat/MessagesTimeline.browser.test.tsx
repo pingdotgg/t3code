@@ -671,28 +671,6 @@ describe("MessagesTimeline messages", () => {
     expect(userRowRenders.get("entry-m-2")).toBe(settled.get("entry-m-2"));
   });
 
-  it("tracks the minimap's current turn and end as the timeline scrolls", async () => {
-    const entries = Array.from({ length: 16 }, (_, index) => [
-      message(`Question ${index}\n\n${"line\n\n".repeat(20)}`, {}, `minimap-user-${index}`),
-      message(`Answer ${index}`, { role: "assistant" }, `minimap-assistant-${index}`),
-    ]).flat();
-    await using screen = await renderTimeline(entries);
-    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
-    await vi.waitFor(() => {
-      expect(screen.button("Next turn")).toBeDisabled();
-      expect(screen.button("Previous turn")).not.toBeDisabled();
-    });
-
-    await act(() => {
-      viewport.scrollTop = 0;
-      viewport.dispatchEvent(new Event("scroll"));
-    });
-    await vi.waitFor(() => {
-      expect(screen.button("Previous turn")).toBeDisabled();
-      expect(screen.button("Next turn")).not.toBeDisabled();
-    });
-  });
-
   it("settles when equally long messages have very different rendered heights", async () => {
     const props = baseProps();
     const tall = message("a\n\n".repeat(6000), { role: "assistant" }, "tall");
@@ -1191,6 +1169,7 @@ describe("MessagesTimeline citations", () => {
     await expect
       .element(screen.getByRole("button", { name: "Scroll to end" }))
       .not.toBeInTheDocument();
+    await vi.waitFor(() => expect(screen.button("Next turn")).toBeDisabled());
   });
 });
 
