@@ -133,6 +133,11 @@ export const ForgejoStatus = Schema.Struct({
   target_url: Schema.NullOr(Schema.String),
   updated_at: Schema.String,
 });
+/** Forgejo 16+ `GET actions/runs`; older servers have no such endpoint. */
+export const ForgejoActionRunList = Schema.Struct({
+  workflow_runs: Schema.NullOr(Schema.Array(Schema.Struct({ id: Schema.Int }))),
+});
+export const ForgejoActionRunJob = Schema.Struct({ id: Schema.Int });
 export const ForgejoReaction = Schema.Struct({
   content: Schema.String,
   user: Schema.NullOr(ForgejoUser),
