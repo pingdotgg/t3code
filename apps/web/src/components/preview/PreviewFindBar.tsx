@@ -1,20 +1,25 @@
 import { useGT } from "gt-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { use, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { cn } from "~/lib/utils";
+import { useFindStepShortcut } from "~/shortcuts/findStepShortcut";
+import { HiddenThreadContext } from "../chat/backgroundThread";
 import { previewBridge } from "./previewBridge";
 
 interface PreviewFindBarProps {
   readonly tabId: string;
   readonly focusRequestId: number;
+  readonly visible: boolean;
   readonly onClose: () => void;
 }
 
-export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBarProps) {
+export function PreviewFindBar({ tabId, focusRequestId, visible, onClose }: PreviewFindBarProps) {
   const gt = useGT();
+  const hidden = use(HiddenThreadContext);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ active: number; matches: number } | null>(null);
 
@@ -61,6 +66,7 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
     if (query.length === 0) return;
     search(query, { forward, newSession: false });
   };
+  useFindStepShortcut(barRef, visible && !hidden, (delta) => step(delta === 1));
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -82,7 +88,10 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
   const navigationDisabled = !result || result.matches === 0;
 
   return (
-    <div className="pointer-events-auto absolute top-3 right-3 z-40 w-[min(22rem,calc(100%-1.5rem))]">
+    <div
+      ref={barRef}
+      className="pointer-events-auto absolute top-3 right-3 z-40 w-[min(22rem,calc(100%-1.5rem))]"
+    >
       <InputGroup
         variant="popover"
         size="lg"
