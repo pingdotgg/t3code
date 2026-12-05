@@ -1,24 +1,86 @@
 import UIKit
 
+// UIKit can close the old Find bar after moving the same search to a new
+// bar on the other display. Only restore results if that search is still open.
+private final class ToolFindSession: UITextSearchingFindSession {
+    private weak var text: ToolOutputTextView?
+    private var interaction: UIFindInteraction? { text?.findInteraction }
+    private var search: (query: String, options: UITextSearchOptions?)?
+    private var repeatingSearch = false
+
+    init(text: ToolOutputTextView) {
+        self.text = text
+        super.init(searchableObject: text)
+    }
+
+    override func performSearch(query: String, options: UITextSearchOptions?) {
+        repeatingSearch = search?.query == query
+        // UIKit starts the next search after the selection. Include this match.
+        if repeatingSearch { text?.selectedRange.length = 0 }
+        search = (query, options)
+        super.performSearch(query: query, options: options)
+    }
+
+    override func highlightNextResult(in direction: UITextStorageDirection) {
+        // An explicit Next or Previous should return to the matches after a manual scroll.
+        if !repeatingSearch { text?.scrolledAway = false }
+        repeatingSearch = false
+        super.highlightNextResult(in: direction)
+    }
+
+    func refresh() {
+        guard let search, let interaction, interaction.searchText == search.query else { return }
+        performSearch(query: search.query, options: search.options)
+        highlightNextResult(in: .forward)
+        interaction.updateResultCount()
+    }
+
+    override func invalidateFoundResults() {
+        let previous = resultCount > 0 ? search : nil
+        search = nil
+        super.invalidateFoundResults()
+        guard let previous else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, search == nil, let interaction, interaction.isFindNavigatorVisible,
+                  interaction.activeFindSession === self, interaction.searchText == previous.query else { return }
+            search = previous
+            refresh()
+        }
+    }
+}
+
 private final class ToolOutputTextView: AccessibleTextView {
+    override func findInteraction(_ interaction: UIFindInteraction, sessionFor view: UIView) -> UIFindSession? {
+        ToolFindSession(text: self)
+    }
+
     // The keyboard can resize the viewport after Find scrolls. Keep UIKit's
     // exact match until the reader scrolls away or the search changes.
     private var match: UITextRange?
-    private var positioning = false
+    private var scheduled = false
+    var scrolledAway = false
 
     override func scrollRangeToVisible(_ range: UITextRange, inDocument document: (any NSCopying & NSObjectProtocol)?) {
+        guard !scrolledAway else { return }
+        // Let layout place the match once. UIKit's animated scroll can finish
+        // after a fold and move the viewport back to its old coordinates.
         match = range
-        super.scrollRangeToVisible(range, inDocument: document)
+        selectedTextRange = range
         setNeedsLayout()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard let match, findInteraction?.isFindNavigatorVisible == true, !positioning else { return }
+        guard match != nil, !scheduled else { return }
+        scheduled = true
+        DispatchQueue.main.async { [weak self] in self?.revealMatch() }
+    }
+
+    private func revealMatch() {
+        scheduled = false
+        guard let match, window != nil else { return }
         let page = bounds.inset(by: adjustedContentInset)
         guard page.height > 0 else { return }
-        positioning = true
-        defer { positioning = false }
 
         // TextKit can revise distant line heights after Find scrolls or the
         // output rewraps. Lay out only the destination when it is offscreen.
@@ -40,11 +102,21 @@ private final class ToolOutputTextView: AccessibleTextView {
     }
 
     override func clearAllDecoratedFoundText() {
-        stopFollowingMatch()
+        match = nil
         super.clearAllDecoratedFoundText()
     }
 
-    func stopFollowingMatch() { match = nil }
+    func replaceOutput(_ output: NSAttributedString) {
+        match = nil
+        scrolledAway = false
+        attributedText = output
+        (findInteraction?.activeFindSession as? ToolFindSession)?.refresh()
+    }
+
+    func stopFollowingMatch() {
+        scrolledAway = findInteraction?.isFindNavigatorVisible == true
+        match = nil
+    }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
         stopFollowingMatch()
@@ -108,6 +180,13 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         text.keyboardLayoutGuide.usesBottomSafeArea = false
         text.font = outputFont
         view = text
+        // The keyboard guide can move after the controller's last layout pass.
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged),
+                                               name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+    }
+
+    @objc private func keyboardChanged() {
+        if text.window != nil { text.setNeedsLayout() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -173,8 +252,7 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
                 guard !Task.isCancelled, let self else { return }
                 navigationItem.prompt = raw["exitCode"].int.map { String(localized: "Exit code \($0)") }
                 images = result.images
-                text.stopFollowingMatch()
-                text.attributedText = result.text
+                text.replaceOutput(result.text)
                 if font != outputFont { updateFont() }
             } catch {
                 if !Task.isCancelled { self?.navigationItem.prompt = error.localizedDescription }

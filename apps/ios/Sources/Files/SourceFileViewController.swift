@@ -1032,8 +1032,13 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             if attemptedWrite { document = nil }
             saving = false
             updateControls()
-            if FileEditConflict.matches(error) { compare() }
-            else { showSaveError(error, attemptedWrite: attemptedWrite) }
+            if FileEditConflict.matches(error) {
+                // Leave the warning visible before offering to replace a different file version.
+                if repair != nil { showConflict() }
+                else { compare() }
+            } else {
+                showSaveError(error, attemptedWrite: attemptedWrite)
+            }
         }
     }
 
