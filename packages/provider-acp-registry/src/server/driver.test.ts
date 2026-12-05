@@ -369,6 +369,15 @@ describe("acpRegistrySnapshotReadiness", () => {
     ]);
   });
 
+  it("keeps an emoji whole when a model name reaches the display length limit", () => {
+    const live = normalizeAcpRegistryLiveConfiguration([], undefined, {
+      currentModelId: "demo",
+      availableModels: [{ modelId: "demo", name: `${"x".repeat(159)}🚀` }],
+    });
+
+    expect(live.models[0]?.name).toBe("x".repeat(159));
+  });
+
   it("keeps a default model only when the agent advertises none", () => {
     const snapshot = buildCheckedAcpRegistrySnapshot({
       ...identity,
