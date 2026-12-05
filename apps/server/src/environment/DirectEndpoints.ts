@@ -5,12 +5,15 @@ import {
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
@@ -34,14 +37,25 @@ import {
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
-// Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
-const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
+// Together these keep the startup check, which `resolve` waits for, below the config discovery
+// timeout, so a slow Tailscale drops only the Serve URL.
+const TAILSCALE_STATUS_TIMEOUT = Duration.millis(2_500);
+const TAILSCALE_SERVE_PROBE_TIMEOUT = Duration.seconds(2);
+const SERVE_RECHECK = Duration.minutes(1);
+// Tailscale can take a minute to issue a first Serve certificate.
+const SERVE_RETRY = Schedule.exponential("2 seconds").pipe(
+  Schedule.modifyDelay(({ duration }) => Effect.succeed(Duration.min(duration, SERVE_RECHECK))),
+);
 
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
   {
+    /** The endpoints as of the latest Serve check, without waiting. */
     readonly resolveAvailable: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
+    /** The endpoints once the startup Serve check has finished. */
     readonly resolve: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
+    /** The current endpoints, then again whenever a Serve check changes them. */
+    readonly changes: Stream.Stream<ReadonlyArray<ServerDirectEndpoint>>;
   }
 >()("t3/environment/DirectEndpoints") {}
 
@@ -185,7 +199,7 @@ export const make = Effect.gen(function* () {
     : Effect.succeed(false);
   yield* Effect.forkDetach(onCloudVm);
 
-  const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
+  const servedEndpoint = yield* SubscriptionRef.make<string | null>(null);
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
     const interfaces = NodeOS.networkInterfaces();
     const isolatedBridges =
@@ -204,42 +218,62 @@ export const make = Effect.gen(function* () {
         ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
       }),
     ];
-    const servedUrl = yield* Ref.get(servedEndpoint);
-    if (Option.isSome(servedUrl)) endpoints.push({ kind: "tailnet", httpBaseUrl: servedUrl.value });
+    const servedUrl = yield* SubscriptionRef.get(servedEndpoint);
+    if (servedUrl !== null) endpoints.push({ kind: "tailnet", httpBaseUrl: servedUrl });
     return endpoints;
   });
 
-  const resolve = Effect.gen(function* () {
-    // Serve setup can fail without stopping startup; advertise only after it answers as this server.
-    if (config.tailscaleServeEnabled) {
-      const servedUrl = yield* readTailscaleStatus.pipe(
-        Effect.map((status) => status.magicDnsName),
-        Effect.flatMap((magicDnsName) => {
-          if (magicDnsName === null) return Effect.succeed(null);
-          const httpBaseUrl = buildTailscaleHttpsBaseUrl({
-            magicDnsName,
-            servePort: config.tailscaleServePort,
-          });
-          return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
-          );
-        }),
-        Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-        Effect.map(Option.flatMap(Option.fromNullishOr)),
-        Effect.orElseSucceed(() => Option.none<string>()),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      );
-      yield* Ref.set(servedEndpoint, servedUrl);
+  /** Rechecks Serve; true once it answers as this server, or when Serve is off. */
+  const checkServe = Effect.gen(function* () {
+    if (!config.tailscaleServeEnabled) return true;
+    const status = yield* readTailscaleStatus.pipe(
+      Effect.timeoutOption(TAILSCALE_STATUS_TIMEOUT),
+      Effect.map(Option.getOrNull),
+      Effect.orElseSucceed(() => null),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    // A slow or failing CLI says nothing new, so keep what the last check found.
+    if (status === null) return false;
+    let servedUrl: string | null = null;
+    if (status.magicDnsName !== null) {
+      const httpBaseUrl = buildTailscaleHttpsBaseUrl({
+        magicDnsName: status.magicDnsName,
+        servePort: config.tailscaleServePort,
+      });
+      // Serve setup can fail without stopping startup; advertise only after it answers as this server.
+      const reachable = yield* probeTailscaleHttpsEndpoint({
+        baseUrl: httpBaseUrl,
+        environmentId,
+        timeout: TAILSCALE_SERVE_PROBE_TIMEOUT,
+      }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+      if (reachable) servedUrl = httpBaseUrl;
     }
-    return yield* resolveAvailable();
+    if (servedUrl !== (yield* SubscriptionRef.get(servedEndpoint))) {
+      yield* SubscriptionRef.set(servedEndpoint, servedUrl);
+    }
+    return servedUrl !== null;
   });
+
+  // Only this loop checks Serve, so clients never wait on it after startup and learn what
+  // changes through `changes`. It retries until Serve answers, then rechecks.
+  const startupCheck = yield* Deferred.make<void>();
+  yield* checkServe.pipe(
+    Effect.ensuring(Deferred.succeed(startupCheck, undefined)),
+    Effect.repeat({ schedule: SERVE_RETRY, until: (answered) => answered }),
+    Effect.andThen(Effect.sleep(SERVE_RECHECK)),
+    Effect.forever,
+    Effect.forkScoped,
+  );
 
   return DirectEndpoints.of({
     resolveAvailable,
-    resolve: Effect.fn("DirectEndpoints.resolve")(function () {
-      return resolve;
+    resolve: Effect.fn("DirectEndpoints.resolve")(function* () {
+      yield* Deferred.await(startupCheck);
+      return yield* resolveAvailable();
     }),
+    changes: SubscriptionRef.changes(servedEndpoint).pipe(
+      Stream.mapEffect(() => resolveAvailable()),
+    ),
   });
 });
 
