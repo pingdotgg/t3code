@@ -504,6 +504,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   // Trackers and hosts count requests, and nothing here is in that much of a hurry.
   const lookedAt = new Map<string, number>();
+  // How far back a pull request look pages, apart from the mark of what counts as opened: an
+  // older opening can still start a run when it comes to match the query.
+  const pullRequestsReadSince = new Map<string, number>();
   // Said once per engine: the same item is in every look until newer ones push it out.
   const turnedDown = new Set<string>();
   const millisOf = (at: string) =>
@@ -519,6 +522,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     sinceMillis: number,
   ) {
     const read: Array<PullRequest> = [];
+    let complete = true;
     let cursors: PullRequestListCursors | undefined;
     do {
       const page: PullRequestPage = yield* forge.pullRequests.listPage({
@@ -529,12 +533,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         cursors,
       });
       read.push(...page.entries);
+      complete &&= page.complete;
       const oldest = Math.min(
         ...page.entries.map((entry) => millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY),
       );
       cursors = page.entries.length === 0 || oldest < sinceMillis ? undefined : page.cursors;
     } while (cursors !== undefined);
-    return read;
+    return { entries: read, complete };
   });
 
   /**
@@ -559,19 +564,30 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const sinceMillis = millisOf(since) ?? at;
         const found =
           trigger.kind === "issues"
-            ? forge.issues.list({
-                project: trigger.project,
-                // Closed ones too: an item can open and close between two looks.
-                state: "all",
-                sort: "created",
-                limit: LOOK_AT_MOST,
-                labels: trigger.labels,
-                query: trigger.query,
-              })
-            : pullRequestsUpdatedSince(trigger, sinceMillis);
+            ? forge.issues
+                .list({
+                  project: trigger.project,
+                  // Closed ones too: an item can open and close between two looks.
+                  state: "all",
+                  sort: "created",
+                  limit: LOOK_AT_MOST,
+                  labels: trigger.labels,
+                  query: trigger.query,
+                })
+                .pipe(Effect.map((entries) => ({ entries, complete: true })))
+            : pullRequestsUpdatedSince(
+                trigger,
+                Math.max(sinceMillis, pullRequestsReadSince.get(id) ?? sinceMillis),
+              );
         yield* found.pipe(
           Effect.flatMap(
-            Effect.fnUntraced(function* (entries: ReadonlyArray<Issue | PullRequest>) {
+            Effect.fnUntraced(function* ({
+              entries,
+              complete,
+            }: {
+              entries: ReadonlyArray<Issue | PullRequest>;
+              complete: boolean;
+            }) {
               // From the mark on, not after it: two items can share a moment. As times, since a
               // host writes them in its own format and the mark is ours.
               const fresh = entries
@@ -620,7 +636,22 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     }),
                   );
                 }
-                yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
+                // An incomplete look may have missed an older opening, so it moves nothing.
+                if (complete) {
+                  yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
+                }
+              }
+              if (trigger.kind === "pullRequests" && complete) {
+                // In the host's time, not ours, since its clock and ours can disagree. The overlap
+                // covers a row the host lists a little after it was updated.
+                const newest = Math.max(
+                  ...entries.map((entry) => millisOf(entry.updatedAt) ?? Number.NEGATIVE_INFINITY),
+                );
+                const readSince = Math.max(
+                  pullRequestsReadSince.get(id) ?? sinceMillis,
+                  newest - Duration.toMillis(LOOK_EVERY),
+                );
+                pullRequestsReadSince.set(id, readSince);
               }
             }),
           ),
