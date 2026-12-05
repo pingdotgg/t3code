@@ -36,6 +36,7 @@ import {
   type ChatAttachment,
   type EnvironmentId,
   isThreadMoveMessage,
+  MessageId,
   type OrchestrationV2ProjectedTurnItem,
   type RunId,
   type ScopedThreadRef,
@@ -1003,10 +1004,10 @@ const WorkRow = memo(function WorkRow(props: {
   );
 });
 
-function ProposedPlan(props: { readonly markdown: string }) {
+function ProposedPlan(props: { readonly planId: string; readonly markdown: string }) {
   const theme = useTheme();
   const m = useMessages();
-  const { threadRef, workspaceRoot } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
   const canWrite = useAtomValue(
     projectEnvironment.writeFile.permissionAtom(threadRef.environmentId),
   );
@@ -1056,6 +1057,22 @@ function ProposedPlan(props: { readonly markdown: string }) {
             {proposedPlanTitle(props.markdown) ?? m(msg("Proposed plan"))}
           </Text>
           <CopyButton text={contents} size={30} />
+          {canQuote ? (
+            <Pressable
+              onPress={() =>
+                openQuoteAssistantMessageSheet({
+                  environmentId: threadRef.environmentId,
+                  threadId: threadRef.threadId,
+                  messageId: MessageId.make(props.planId),
+                  markdown: stripDisplayedPlanMarkdown(props.markdown),
+                  onCite: onQuote,
+                })
+              }
+              layout={COPY_LAYOUT_30}
+            >
+              <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
+            </Pressable>
+          ) : null}
         </View>
         <MessageMarkdown threadRef={threadRef} text={stripDisplayedPlanMarkdown(props.markdown)} />
         <View layout={{ flexDirection: "row" }}>
@@ -1265,7 +1282,8 @@ const ActivityGroup = memo(function ActivityGroup(props: {
       />
     );
   }
-  if (item.type === "proposed_plan") return <ProposedPlan markdown={item.markdown} />;
+  if (item.type === "proposed_plan")
+    return <ProposedPlan planId={item.id} markdown={item.markdown} />;
   if (item.type === "subagent") {
     return (
       <Subagents
