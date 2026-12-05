@@ -1241,17 +1241,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <span
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
       className={cn(
-        "min-w-0 text-sm transition-opacity motion-reduce:transition-none",
+        "min-w-0 text-left text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        // Titles line up on the left in either direction. A clamped title drops its ellipsis
-        // unless aligned to its start, so it hugs its text instead of stretching.
-        titleWraps ? "max-w-max mr-auto text-start" : "text-left",
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"
             ? cn(
-                titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
+                // Chromium drops a clamped right-to-left line's ellipsis under text-left;
+                // justified full lines still reach the left edge and keep it.
+                titleWraps
+                  ? "line-clamp-2 break-words whitespace-normal rtl:text-justify rtl:[text-align-last:left]"
+                  : "truncate",
                 shouldRecede
                   ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
                   : status === "failed" && !isUnread && !isWoke
