@@ -72,6 +72,7 @@ import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
@@ -2526,6 +2527,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   });
 
   const persistedHistory = new WeakMap<BoundedTerminalHistory, TerminalHistoryPersistenceCursor>();
+  // Flushes run outside the worker's dispatcher; writes stay one at a time, as when it ran them
+  // all. Distinct terminal ids can also share a file on case-insensitive filesystems.
+  const historyWrites = yield* Semaphore.make(1);
   const persistWorker = yield* makeKeyedCoalescingWorker<
     string,
     PersistHistoryRequest,
@@ -2558,6 +2562,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           flag: update.append ? "a" : "w",
         })
         .pipe(
+          historyWrites.withPermits(1),
           Effect.tap(() => Effect.sync(() => persistedHistory.set(request.history, update.cursor))),
           Effect.catch((error) =>
             Effect.logWarning("failed to persist terminal history", {
@@ -2570,7 +2575,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }),
   });
 
-  const queuePersist = Effect.fn("terminal.queuePersist")(function* (
+  // Runs for every output chunk; a span each would flood the trace file.
+  const queuePersist = Effect.fnUntraced(function* (
     threadId: string,
     terminalId: string,
     history: BoundedTerminalHistory,
@@ -2597,7 +2603,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       history,
       immediate: true,
     });
-    yield* flushPersist(threadId, terminalId);
+    yield* persistWorker.flushKey(toSessionKey(threadId, terminalId));
   });
 
   const readHistoryTail = Effect.fn("terminal.readHistoryTail")(function* (filePath: string) {
@@ -2847,7 +2853,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     },
   );
 
-  const drainProcessEvents = Effect.fn("terminal.drainProcessEvents")(function* (
+  // Runs for every output burst; a span each would flood the trace file.
+  const drainProcessEvents = Effect.fnUntraced(function* (
     session: TerminalSessionState,
     expectedPid: number,
   ) {
@@ -4217,9 +4224,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         firstInputs.get(process) ??
         (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
       if (overlong && raw !== true) {
-        const line = /[\r\n]$/.test(input.data)
-          ? undefined
-          : { written: Deferred.makeUnsafe<boolean>(), cancel: Deferred.makeUnsafe<void>() };
+        // A split write's first chunk stays cancellable even when it happens to end a line.
+        const line =
+          /[\r\n]$/.test(input.data) && phase !== "start"
+            ? undefined
+            : { written: Deferred.makeUnsafe<boolean>(), cancel: Deferred.makeUnsafe<void>() };
         if (line) {
           heldLines.set(process, line);
           hold.release = (written) => {

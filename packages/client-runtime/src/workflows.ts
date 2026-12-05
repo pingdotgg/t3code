@@ -8,6 +8,7 @@ import {
   WorkflowReferenceKind,
   type WorkflowQuestion,
   type WorkflowRun,
+  type WorkflowRunDetail,
   type WorkflowRunReference,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
@@ -99,6 +100,24 @@ export function workflowRunRefreshKey(
 ): unknown {
   const run = snapshot?.runs.find((candidate) => candidate.runId === runId);
   return run === undefined || run.endedAt === null ? snapshot : run.updatedAt;
+}
+
+/**
+ * The list with a run it leaves out, as read on its own, so a link to an old run still opens on
+ * it and its questions can be answered.
+ */
+export function withWorkflowRun(
+  snapshot: WorkflowRunsSnapshot,
+  detail: WorkflowRunDetail | null,
+): WorkflowRunsSnapshot {
+  if (detail === null || snapshot.runs.some((run) => run.runId === detail.run.runId)) {
+    return snapshot;
+  }
+  return {
+    ...snapshot,
+    runs: [...snapshot.runs, detail.run],
+    questions: [...snapshot.questions, ...(detail.questions ?? [])],
+  };
 }
 
 export interface WorkflowRunNode {
@@ -939,10 +958,29 @@ export function workflowStepReferences(
   return references.filter((reference) => reference.steps.includes(step));
 }
 
-/** A step's time in one shape down a column: 0.3s, 9.7s, 12s, then minutes. */
-export function workflowStepTime(ms: number, resolve: M = mFallback): string {
+const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+/**
+ * A step's time in one shape down a column: 0.3s, 9.7s, 12s, then minutes. `locale` is the app's
+ * formatting locale; `undefined` follows the host's, like `Intl`.
+ */
+export function workflowStepTime(
+  ms: number,
+  resolve: M = mFallback,
+  locale: string | undefined,
+): string {
   if (ms < 9_950 && ms % 1000 !== 0) {
-    return resolve(msg`${{ seconds: (Math.max(ms, 100) / 1000).toFixed(1) }}s`);
+    let format = tenthFormats.get(locale);
+    if (!format) {
+      format = new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      });
+      tenthFormats.set(locale, format);
+    }
+    // Round with toFixed first: Intl rounds 1.45 up to 1.5, where the column has always read 1.4.
+    const seconds = format.format(Number((Math.max(ms, 100) / 1000).toFixed(1)));
+    return resolve(msg`${{ seconds }}s`);
   }
   const seconds = Math.round(ms / 1000);
   if (seconds < 60) return resolve(msg`${{ seconds }}s`);

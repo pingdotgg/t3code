@@ -168,8 +168,8 @@ export function parseSpans(spans: readonly string[], axis: "rows" | "columns"): 
 
 /**
  * Moves a selection's focus off hidden rows and columns, on in the direction it moved, as Excel's arrow keys skip
- * them. A move that would leave the sheet stays where it started, and a single cell that lands in a merged cell
- * selects its first cell unless that cell is hidden.
+ * them. A move that hits a hidden edge lands on the nearest visible cell back toward where it started, and a single
+ * cell that lands in a merged cell selects its first cell unless that cell is hidden.
  */
 export function skipHidden(
   from: CellAddr,
@@ -186,10 +186,48 @@ export function skipHidden(
 
   if (collapsed(selection)) {
     const merge = merges.find((candidate) => contains(candidate, focus));
+    if (merge && contains(merge, from)) return selectionAt(from);
     return selectionAt(mergeFocus(focus, merge, hidden));
   }
 
   return { anchor: selection.anchor, focus };
+}
+
+/**
+ * Selects a cell, or the first visible cell of the merged cell holding it. A hidden row or column the cell cannot
+ * leave within its merge gives way to the nearest visible one after it, then before it.
+ */
+export function selectCell(
+  cell: CellAddr,
+  merges: readonly CellRange[],
+  hidden: HiddenSpans,
+): Selection {
+  const merge = merges.find((candidate) => contains(candidate, cell)) ?? {
+    top: cell.row,
+    bottom: cell.row,
+    left: cell.col,
+    right: cell.col,
+  };
+  return selectionAt({
+    row: visible(merge.top, merge.bottom, hidden.rows, lastCell.row),
+    col: visible(merge.left, merge.right, hidden.columns, lastCell.col),
+  });
+}
+
+function visible(start: number, end: number, spans: readonly Span[], last: number) {
+  let index = start;
+  while (index <= last) {
+    const span = hiddenSpan(index, spans);
+    if (!span) return index;
+    index = span.end + 1;
+  }
+  index = start - 1;
+  while (index >= 0) {
+    const span = hiddenSpan(index, spans);
+    if (!span) return index;
+    index = span.start - 1;
+  }
+  return start;
 }
 
 /** Runs an engine call that throws on input it cannot take, such as a viewport with too many cells to draw. */
@@ -238,15 +276,28 @@ function columnIndex(letters: string) {
 
 /** Where a move along one axis lands once past any hidden span it ended in. */
 function clear(from: number, to: number, spans: readonly Span[], last: number): number {
-  const span = spans.find((candidate) => to >= candidate.start && to <= candidate.end);
+  const span = hiddenSpan(to, spans);
 
   if (!span || to === from) return to;
 
-  const next = to > from ? span.end + 1 : span.start - 1;
+  const forward = to > from;
+  const next = forward ? span.end + 1 : span.start - 1;
 
-  if (next < 0 || next > last) return from;
+  if (next < 0 || next > last) {
+    let back = forward ? span.start - 1 : span.end + 1;
+    while (forward ? back > from : back < from) {
+      const hidden = hiddenSpan(back, spans);
+      if (!hidden) return back;
+      back = forward ? hidden.start - 1 : hidden.end + 1;
+    }
+    return from;
+  }
 
   return clear(from, next, spans, last);
+}
+
+function hiddenSpan(index: number, spans: readonly Span[]) {
+  return spans.find((candidate) => index >= candidate.start && index <= candidate.end);
 }
 
 /** One step along an axis: past the merge's far edge in the direction of the move, or where it was. */
