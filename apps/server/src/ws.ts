@@ -3496,15 +3496,9 @@ export const layerWsRpc = (
           Stream.callback<
             GitActionProgressEvent,
             GitManagerServiceError,
-            | GitWorkflowService.GitWorkflowService
-            | ProjectService.ProjectService
-            | ThreadManagementService.ThreadManagementService
+            Effect.Services<ReturnType<typeof assertCheckoutIdle>>
           >((queue) =>
-            Effect.context<
-              | GitWorkflowService.GitWorkflowService
-              | ProjectService.ProjectService
-              | ThreadManagementService.ThreadManagementService
-            >().pipe(
+            Effect.context<Effect.Services<ReturnType<typeof assertCheckoutIdle>>>().pipe(
               Effect.flatMap((services) =>
                 gitWorkflow.runStackedAction(input, {
                   actionId: input.actionId,
