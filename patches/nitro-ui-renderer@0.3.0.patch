@@ -375,7 +375,7 @@ index 017556ae92a66ec03a7ccdfa97b0748b9d5c0559..9b7163ed75d7549cac2ac3cf0e65001a
      needsTextUpdate = false
    }
 diff --git a/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift b/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
-index 31757fdd13a07189fb643fe0cad32a6bceb69b75..a11740702f999a79e3359573e3582a093fcda92f 100644
+index 31757fdd13a07189fb643fe0cad32a6bceb69b75..4e8c459a51b134cd64914799e39310c3ec905ff4 100644
 --- a/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
 @@ -7,7 +7,16 @@ final class CustomImageView: UIImageView, ShadowContentHost {
@@ -404,9 +404,7 @@ index 31757fdd13a07189fb643fe0cad32a6bceb69b75..a11740702f999a79e3359573e3582a09
        source = newValue
        showImage()
      }
-@@ -75,8 +85,10 @@ final class CustomImageView: UIImageView, ShadowContentHost {
-   private var attachedSize: CGSize = .zero
-   private var attachedTraits: UITraitCollection?
+@@ -77,6 +87,8 @@ final class CustomImageView: UIImageView, ShadowContentHost {
  
    init() {
      super.init(image: nil)
@@ -1478,10 +1476,10 @@ index 8c3d3672a02f8e2b8358146bd9e0ab2b9f5163da..c262b57b06eecad7139227bd330dfbb1
      load = null
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
-index 0893ec187eb029a354988ef627f38031374ca5ef..720857d53ac6b717f64c3adf83297d73dd71eb57 100644
+index 0893ec187eb029a354988ef627f38031374ca5ef..587edbb87248206f1a32e901c7f6763bf12b6bac 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
-@@ -11,7 +11,9 @@ class HybridImageView
+@@ -11,26 +11,39 @@ class HybridImageView
  private constructor(private val imageView: VisibleImageView, override val nativeState: ViewState) :
    HybridImageViewSpec(), ViewOperations by nativeState {
    private var loader: HybridImageLoaderSpec? = null
@@ -1491,7 +1489,6 @@ index 0893ec187eb029a354988ef627f38031374ca5ef..720857d53ac6b717f64c3adf83297d73
    private var needsUpdate = false
    private var clearBeforeLoad = false
  
-@@ -18,19 +20,30 @@ private constructor(private val imageView: VisibleImageView, override val native
    init {
      nativeState.bind(this)
 +    nativeState.clipsToBounds = true
@@ -2629,7 +2626,7 @@ index ba7162b0091699dfc424f778fcc7e47239a2dd69..fdfdb20b5c6795e8941c160771734686
        view.isEnabled = value
      }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
-index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..decde0383e7eb5b47e2deec76adfab1f4c2a3324 100644
+index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..a56379d2120097e447a7135d3c8d3f14cb57a106 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
 @@ -8,6 +8,7 @@ import android.view.View
@@ -2649,7 +2646,7 @@ index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..decde0383e7eb5b47e2deec76adfab1f
  
    internal fun setDropShadows(options: Array<DropShadowOptions>) {
      if (options.isEmpty()) {
-@@ -48,17 +51,34 @@ internal class VisibleImageView(context: Context) :
+@@ -47,16 +50,33 @@ internal class VisibleImageView(context: Context) :
  
    override fun draw(canvas: Canvas) {
      val renderer = shadows
@@ -2687,8 +2684,7 @@ index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..decde0383e7eb5b47e2deec76adfab1f
      }
      super.draw(recording)
      renderer.end(canvas)
-   }
-@@ -67,16 +88,35 @@ internal class VisibleImageView(context: Context) :
+@@ -67,16 +87,35 @@ internal class VisibleImageView(context: Context) :
    private val visibleRect = Rect()
    private var visible = false
  
@@ -2728,7 +2724,7 @@ index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..decde0383e7eb5b47e2deec76adfab1f
      setVisible(false)
      super.onDetachedFromWindow()
    }
-@@ -102,10 +142,14 @@ internal class VisibleImageView(context: Context) :
+@@ -102,10 +141,14 @@ internal class VisibleImageView(context: Context) :
  
    private fun updateVisibility() {
      val next =
@@ -3059,6 +3055,95 @@ index 9bc7e81f45086005f5f9b4debdb17df793918b17..43b97637dcf026fd66ec8d152fe85ca1
    }
  
    return (
+diff --git a/src/components/Text.tsx b/src/components/Text.tsx
+index 804ed48e348a8f1a6ecf36c00bce35de7413a949..21c7aa44e823e0062d24899cb76007402b1bcffd 100644
+--- a/src/components/Text.tsx
++++ b/src/components/Text.tsx
+@@ -18,9 +18,65 @@ export type TextProps = Omit<SharedViewProps, "children"> &
+     font?: FontAsset;
+   };
+ 
++/** The faces a {@linkcode Text} without a `font` uses, by weight. Empty slots use the system font. */
++export type DefaultTextFonts = {
++  readonly regular?: FontAsset | undefined;
++  readonly medium?: FontAsset | undefined;
++  readonly bold?: FontAsset | undefined;
++};
++
++let defaultFonts: DefaultTextFonts = {};
++// Labels on the default face, so a changed default reaches text that is already on screen.
++let defaultLabels: WeakRef<Label>[] = [];
++let defaultLabelsPruneAt = 256;
++const explicitFonts = new WeakSet<Label>();
++
++function defaultFontFor(weight: Label["fontWeight"]): FontAsset | undefined {
++  if (weight === "bold") return defaultFonts.bold;
++  return weight === "regular" ? defaultFonts.regular : defaultFonts.medium;
++}
++
++function liveDefaultLabels(): Label[] {
++  const live: Label[] = [];
++  const refs: WeakRef<Label>[] = [];
++  for (const ref of defaultLabels) {
++    const label = ref.deref();
++    if (label === undefined) continue;
++    refs.push(ref);
++    live.push(label);
++  }
++  defaultLabels = refs;
++  defaultLabelsPruneAt = Math.max(256, refs.length * 2);
++  return live;
++}
++
++/** Sets the app-wide faces for {@linkcode Text} without a `font`, including text already shown. */
++export function setDefaultTextFonts(fonts: DefaultTextFonts): void {
++  if (
++    fonts.regular === defaultFonts.regular &&
++    fonts.medium === defaultFonts.medium &&
++    fonts.bold === defaultFonts.bold
++  ) {
++    return;
++  }
++  defaultFonts = fonts;
++  for (const label of liveDefaultLabels()) {
++    if (explicitFonts.has(label)) continue;
++    label.font = defaultFontFor(label.fontWeight);
++    // Outside a React commit nothing else applies the new face; the next commit lays it out.
++    label.afterUpdate();
++  }
++}
++
+ export const Text = registerView(
+   "Text",
+-  () => new Label(),
++  () => {
++    const label = new Label();
++    if (defaultFonts.regular !== undefined) label.font = defaultFonts.regular;
++    defaultLabels.push(new WeakRef(label));
++    if (defaultLabels.length > defaultLabelsPruneAt) liveDefaultLabels();
++    return label;
++  },
+   {
+     ...viewPropsSetters,
+     text: (view, newText) => {
+@@ -35,8 +91,15 @@ export const Text = registerView(
+     },
+     color(view, value) { view.color = value === undefined ? 0x000000ff : processColor(value); },
+     fontSize(view, value) { view.fontSize = value ?? 17; },
+-    fontWeight(view, value) { view.fontWeight = value ?? "regular"; },
+-    font(view, value) { view.font = value; },
++    fontWeight(view, value) {
++      view.fontWeight = value ?? "regular";
++      if (!explicitFonts.has(view)) view.font = defaultFontFor(view.fontWeight);
++    },
++    font(view, value) {
++      if (value === undefined) explicitFonts.delete(view);
++      else explicitFonts.add(view);
++      view.font = value ?? defaultFontFor(view.fontWeight);
++    },
+     textAlign(view, value) { view.textAlign = value; },
+     lineHeight(view, value) { view.lineHeight = value; },
+     numberOfLines(view, value) { view.numberOfLines = value ?? 0; },
 diff --git a/src/index.ts b/src/index.ts
 index a1df5fbf1dc6e8eb646bf99688fe3f9867627632..ec0907611f66cf77e29f5971c9b5270f321c47d9 100644
 --- a/src/index.ts
