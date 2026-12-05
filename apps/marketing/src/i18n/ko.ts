@@ -41,6 +41,7 @@ export const ko: Messages = {
     harnessBody:
       "T3 Code는 토큰을 재판매하지 않습니다. 이미 쓰고 있는 계정으로 Claude Code, Codex, Antigravity, OpenCode, Grok Build를 연결하세요. 오케스트레이션은 저희가, 요금제는 그대로.",
     googleSignIn: "Google 로그인",
+    browserSignIn: "브라우저 로그인",
     harnessPoints: [
       "키 재판매 없음. 사용량 한도 없음.",
       "스레드 도중 모델 전환.",

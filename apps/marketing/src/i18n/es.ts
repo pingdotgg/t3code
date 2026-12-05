@@ -42,6 +42,7 @@ export const es: Messages = {
     harnessBody:
       "T3 Code no revende tokens. Conecta Claude Code, Codex, Antigravity, OpenCode o Grok Build con las credenciales que ya tienes. Nosotros los orquestamos, tú conservas tu plan.",
     googleSignIn: "Inicio de sesión con Google",
+    browserSignIn: "Inicio de sesión en el navegador",
     harnessPoints: [
       "Sin venta de claves. Sin límites de cuota.",
       "Cambia de modelo a mitad del hilo.",

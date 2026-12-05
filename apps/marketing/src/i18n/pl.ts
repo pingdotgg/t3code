@@ -42,6 +42,7 @@ export const pl: Messages = {
     harnessBody:
       "T3 Code nie odsprzedaje tokenów. Podłącz Claude Code, Codex, Antigravity, OpenCode lub Grok Build z danymi uwierzytelniającymi, które już masz. My nimi orkiestrujemy, a Ty zachowujesz swój plan.",
     googleSignIn: "Logowanie Google",
+    browserSignIn: "Logowanie w przeglądarce",
     harnessPoints: [
       "Bez odsprzedaży kluczy. Bez limitów.",
       "Zmieniaj modele w trakcie wątku.",

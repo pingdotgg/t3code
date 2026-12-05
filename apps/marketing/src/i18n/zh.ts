@@ -41,6 +41,7 @@ export const zh: Messages = {
     harnessBody:
       "T3 Code 不转售 token。用你现有的凭据接入 Claude Code、Codex、Antigravity、OpenCode、Grok Build。我们负责调度，你的套餐还是你的。",
     googleSignIn: "Google 登录",
+    browserSignIn: "浏览器登录",
     harnessPoints: [
       "不转售密钥，不设额度上限。",
       "线程进行中也能切换模型。",
