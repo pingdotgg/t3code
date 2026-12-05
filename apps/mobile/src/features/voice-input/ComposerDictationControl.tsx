@@ -29,6 +29,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
+import { RecordingMicrophoneLink } from "./RecordingMicrophoneLink";
 import type { VoiceComposerPresentation } from "./voiceInputPresentation";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 
@@ -438,6 +439,7 @@ export function ComposerDictationError(props: {
 export function ComposerDictationStatus(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
   readonly elapsedSeconds: number;
+  readonly preferredMicrophoneName: string | null;
   readonly phase: VoiceInputPhase;
   readonly presentation: VoiceComposerPresentation;
 }) {
@@ -451,12 +453,18 @@ export function ComposerDictationStatus(props: {
 
   if (!props.presentation.statusLabel || props.presentation.statusKind === "error") return null;
   return (
-    <View className="relative h-11 min-w-0 flex-1 justify-center">
+    <View className="h-11 min-w-0 flex-1 flex-row items-center">
+      {recording ? (
+        <RecordingMicrophoneLink
+          preferredMicrophoneName={props.preferredMicrophoneName}
+          className="h-11 max-w-[55%] pr-2"
+        />
+      ) : null}
       <View
         accessible
         accessibilityLabel={props.presentation.statusLabel}
         accessibilityLiveRegion={props.phase === "recording" ? "none" : "polite"}
-        className="h-11"
+        className="h-11 min-w-0 flex-1"
       >
         <Animated.View
           className="absolute inset-0 min-w-0 flex-row items-center gap-2 px-1"

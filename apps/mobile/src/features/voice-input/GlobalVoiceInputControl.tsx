@@ -20,6 +20,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { CompactVoiceWaveform, DictationElapsedTime } from "./ComposerDictationControl";
+import { RecordingMicrophoneLink } from "./RecordingMicrophoneLink";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 
@@ -79,6 +80,13 @@ function EdgeDictationPill(props: {
   const progress = useDerivedValue(() => withTiming(expanded ? 1 : 0, MORPH_TIMING));
 
   const expandedWidth = Math.min(width - insets.left - insets.right - 32, EXPANDED_MAX_WIDTH);
+  // Keep the label over the left side of the Android pill, clear of the new-thread button.
+  const microphoneLinkRight =
+    insets.right + (Platform.OS === "android" ? expandedWidth / 2 + 24 : 0);
+  const microphoneLinkWidth = Math.min(
+    expandedWidth,
+    width - insets.left - microphoneLinkRight - 16,
+  );
   const pillStyle = useAnimatedStyle(() => ({
     width: interpolate(progress.value, [0, 1], [COLLAPSED_WIDTH, expandedWidth]),
   }));
@@ -108,6 +116,23 @@ function EdgeDictationPill(props: {
 
   return (
     <View pointerEvents="box-none" className="absolute inset-0">
+      {expanded && phase === "recording" ? (
+        <Animated.View
+          entering={ENTERING}
+          className="absolute rounded-full border border-border bg-card"
+          style={{
+            bottom: bottom + PILL_HEIGHT + 4,
+            right: microphoneLinkRight,
+            maxWidth: microphoneLinkWidth,
+          }}
+        >
+          <RecordingMicrophoneLink
+            preferredMicrophoneName={voice.preferredMicrophoneName}
+            className="h-9 px-3"
+            onOpenSettings={() => setExpanded(false)}
+          />
+        </Animated.View>
+      ) : null}
       <Animated.View
         entering={ENTERING}
         className="absolute rounded-l-full border border-r-0 border-border bg-card shadow-md shadow-black/10"

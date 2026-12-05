@@ -3,12 +3,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
 import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
+import { msg } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { Effect } from "effect";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { makeMutable } from "react-native-reanimated";
 
+import { m } from "../../i18n/messages";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -23,7 +25,7 @@ import {
   voiceInputBlocksSubmission,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
-import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
+import { createLazyVoiceRecorder, type VoiceRecordingInput } from "./lazyVoiceRecorder";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
@@ -87,6 +89,7 @@ export const voiceInputAtom = Atom.make((get) => {
   let keepAwakeSequence = 0;
   let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
   let recordingMicrophoneOrder: ReadonlyArray<MicrophoneEntry> | null = null;
+  let preferredRecordingInput: VoiceRecordingInput | null = null;
   const permission = createVoiceRecordingPermission(() => {
     void session.controller.appMovedToBackground();
   });
@@ -115,7 +118,8 @@ export const voiceInputAtom = Atom.make((get) => {
           }),
         });
       }
-      return preferredMicrophoneInput(inputs, order);
+      preferredRecordingInput = preferredMicrophoneInput(inputs, order);
+      return preferredRecordingInput;
     },
   });
   const session: VoiceInputSession = new VoiceInputSession({
@@ -128,6 +132,7 @@ export const voiceInputAtom = Atom.make((get) => {
     },
     requestPermission: permission.requestPermission,
     configureRecording: async () => {
+      preferredRecordingInput = null;
       const token = acquireAudioSession("recording");
       audioToken = token;
       try {
@@ -155,6 +160,11 @@ export const voiceInputAtom = Atom.make((get) => {
       audioToken = null;
     },
     deleteRecording: (uri) => new File(uri).delete(),
+    // Expo's current-input lookup can select a fallback when the active route is missing.
+    getPreferredMicrophoneName: () =>
+      preferredRecordingInput?.type === "MicrophoneBuiltIn"
+        ? m(msg({ context: "microphone connection type" })`Built-in`)
+        : preferredRecordingInput?.name.trim() || null,
     sampleRecording: () => {
       const status = recorder.getStatus();
       return status?.isRecording

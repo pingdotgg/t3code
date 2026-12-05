@@ -28,6 +28,7 @@ export type VoiceInputSnapshot = {
   readonly label: string | null;
   readonly elapsedSeconds: number;
   readonly focusedOwners: ReadonlySet<string>;
+  readonly preferredMicrophoneName: string | null;
 };
 
 export type VoiceRecordingSample = {
@@ -41,6 +42,7 @@ export type VoiceInputSessionDependencies = Omit<
 > & {
   /** Reads the live recorder, or null when it is not capturing. */
   readonly sampleRecording: () => VoiceRecordingSample | null;
+  readonly getPreferredMicrophoneName?: () => string | null;
   /** Levels change every metering tick, so they bypass React state. */
   readonly publishAudioLevels: (levels: ReadonlyArray<number>) => void;
   /** Holds the screen awake while recording; returns the release. */
@@ -78,6 +80,7 @@ export class VoiceInputSession {
     label: null,
     elapsedSeconds: 0,
     focusedOwners: new Set(),
+    preferredMicrophoneName: null,
   };
   private readonly listeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
@@ -159,6 +162,10 @@ export class VoiceInputSession {
       ownerKey: this.ownerKey,
       label: this.label,
       elapsedSeconds,
+      preferredMicrophoneName:
+        state.phase === "recording"
+          ? (this.dependencies.getPreferredMicrophoneName?.() ?? null)
+          : null,
     });
     if (state.phase === "recording" && previousPhase !== "recording") {
       this.startRecordingActivity();
