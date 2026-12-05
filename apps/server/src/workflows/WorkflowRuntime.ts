@@ -845,7 +845,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
                   return {
                     name,
                     source,
-                    workflows: (good.get(name) ?? []).map(engineTag),
+                    // A change waiting on an engine that did not start is what the file defines.
+                    workflows: (
+                      (held.has(name) ? undefined : pending.get(name)) ??
+                      good.get(name) ??
+                      []
+                    ).map(engineTag),
                     problems: [
                       ...(problem === undefined ? [] : [problem]),
                       ...(held.get(name) ?? []),

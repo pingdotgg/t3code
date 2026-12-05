@@ -442,6 +442,10 @@ it.effect(
         yield* fileSystem.writeFileString(at("hold.ts"), greet("hello"));
         yield* Queue.offer(changed, { _tag: "Update", path: at("hold.ts") });
         yield* problem((text) => text?.includes("engine did not start") === true);
+        assert.deepStrictEqual(
+          (yield* definitions.read).files.map((file) => file.workflows),
+          [["greet@1"]],
+        );
         // The version that came back takes a run before the failure clears.
         const held = yield* workflows.start("hold", {}, { idempotencyKey: "h" });
         yield* workflows.waitFor(held.runId, (run) => run.status === "waiting");
