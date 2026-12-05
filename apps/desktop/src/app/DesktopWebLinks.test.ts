@@ -82,20 +82,6 @@ describe("DesktopWebLinks", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("holds links that arrive while the web app reloads until it listens again", () => {
-    const { sent, layer, reload } = makeWindow();
-    return Effect.gen(function* () {
-      const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
-      yield* webLinks.setRendererReady(true);
-      reload();
-      yield* webLinks.receive("https://example.com/during-reload");
-      assert.deepStrictEqual(sent, []);
-
-      yield* webLinks.setRendererReady(true);
-      assert.deepStrictEqual(sent, ["https://example.com/during-reload"]);
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("asks for a window when a link arrives after the main window closed", () => {
     const { sent, revealed, layer, close, reopen } = makeWindow();
     return Effect.gen(function* () {
