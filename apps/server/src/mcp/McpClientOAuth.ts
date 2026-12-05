@@ -728,7 +728,9 @@ const make = Effect.gen(function* () {
               ),
             );
             return next;
-          }),
+            // A caller that stops must not abandon a refresh between the issuer rotating the
+            // grant and its save; each request is bounded by its own timeout.
+          }).pipe(Effect.uninterruptible),
         ),
       ),
     );
