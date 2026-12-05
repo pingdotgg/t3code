@@ -10510,13 +10510,17 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         branch: null,
         worktreePath: null,
       });
+      const reading = yield* Deferred.make<void>();
       const gaveUp = yield* Deferred.make<void>();
       const hungTracker = Layer.succeed(WorkflowForge, {
         ...unavailableForge,
         issues: {
           ...unavailableForge.issues,
           read: () =>
-            Effect.never.pipe(Effect.onInterrupt(() => Deferred.succeed(gaveUp, undefined))),
+            Deferred.succeed(reading, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() => Deferred.succeed(gaveUp, undefined)),
+            ),
         },
       });
       yield* Effect.gen(function* () {
@@ -10534,6 +10538,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
           issue: { project: projectId, url: "https://github.com/acme/app/issues/7" },
         });
         assert.equal(turn.threadId, threadId);
+        yield* Deferred.await(reading);
         yield* TestClock.adjust("30 seconds");
         yield* Deferred.await(gaveUp);
       }).pipe(

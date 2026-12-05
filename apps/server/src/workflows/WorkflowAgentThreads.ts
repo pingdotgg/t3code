@@ -104,6 +104,11 @@ const make = Effect.gen(function* () {
               cause: error,
             }),
           ),
+          Effect.onInterrupt(() =>
+            Effect.logWarning("Stopped linking a workflow agent's thread to its issue", {
+              threadId,
+            }),
+          ),
           Effect.forkIn(scope),
           Effect.asVoid,
         );
