@@ -8,7 +8,6 @@ import {
 
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
-  claudeReportedModelOffersUltracode,
   getClaudeCatalogModelCapabilities,
   normalizeClaudeCatalogEffort,
   resolveClaudeCatalogApiModelId,
@@ -52,16 +51,10 @@ export function compileClaudeModelSelection(
     !inCatalog || supportsBoolean("thinking")
       ? getModelSelectionBooleanOptionValue(selection, "thinking")
       : undefined;
-  const catalogUltracode = descriptors.find(
-    (descriptor) => descriptor.id === "ultracode",
-  )?.currentValue;
-  // Reported Mythos models are not catalog entries, so their toggle lives on the selection.
-  const ultracode =
-    typeof catalogUltracode === "boolean"
-      ? catalogUltracode
-      : claudeReportedModelOffersUltracode(selection.model)
-        ? getModelSelectionBooleanOptionValue(selection, "ultracode")
-        : undefined;
+  // Outside the catalog the selection only holds options the reported model offered.
+  const ultracode = inCatalog
+    ? descriptors.find((descriptor) => descriptor.id === "ultracode")?.currentValue
+    : getModelSelectionBooleanOptionValue(selection, "ultracode");
   const settings = {
     ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
     ...(typeof fastMode === "boolean" ? { fastMode } : {}),
