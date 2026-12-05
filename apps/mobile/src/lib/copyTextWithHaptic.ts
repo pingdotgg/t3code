@@ -1,6 +1,8 @@
+import { ANDROID_CLIPBOARD_MAX_CHARS } from "@t3tools/client-runtime/media-actions";
 import * as Schema from "effect/Schema";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
+import { Platform } from "react-native";
 
 export class CopyTextClipboardWriteError extends Schema.TaggedError<CopyTextClipboardWriteError>()(
   "CopyTextClipboardWriteError",
@@ -39,16 +41,15 @@ export async function tryCopyTextWithHaptic(
   const target = options.target ?? "text";
   const feedback = options.feedback ?? "light-impact";
 
-  const clipboardWrite = (async () => {
-    try {
-      await Clipboard.setStringAsync(value);
-      return true;
-    } catch (cause) {
-      const error = new CopyTextClipboardWriteError({ target, cause });
-      console.error(error.message, { _tag: error._tag, target, stack: error.stack });
-      return false;
-    }
-  })();
+  if (Platform.OS === "android" && value.length > ANDROID_CLIPBOARD_MAX_CHARS) return false;
+  // Haptics confirm the copy, so they wait for the write to succeed.
+  try {
+    await Clipboard.setStringAsync(value);
+  } catch (cause) {
+    const error = new CopyTextClipboardWriteError({ target, cause });
+    console.error(error.message, { _tag: error._tag, target, stack: error.stack });
+    return false;
+  }
 
   void (async () => {
     try {
@@ -63,7 +64,7 @@ export async function tryCopyTextWithHaptic(
     }
   })();
 
-  return await clipboardWrite;
+  return true;
 }
 
 export function copyTextWithHaptic(value: string, options: CopyTextWithHapticOptions = {}): void {

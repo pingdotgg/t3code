@@ -74,3 +74,40 @@ export async function readFilePreviewResponse(
   }
   return decodeFilePreviewText(bytes);
 }
+
+/** Whole-file reads on mobile stop here; a phone lays out every source row. */
+export const FULL_FILE_TEXT_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The whole body as text, or null when it is not a 200 or passes `maxBytes`. Counts bytes as they
+ * arrive, so a relay that drops Content-Length or a file that grew cannot buffer past the cap.
+ */
+export async function readFullFileTextResponse(
+  response: Pick<Response, "status" | "body">,
+  maxBytes = FULL_FILE_TEXT_MAX_BYTES,
+): Promise<string | null> {
+  const reader = response.status === 200 ? response.body?.getReader() : undefined;
+  if (!reader) {
+    void response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      length += next.value.byteLength;
+      if (length > maxBytes) return null;
+      chunks.push(next.value);
+    }
+  } finally {
+    // Stops the download when the cap ended the read early.
+    await reader.cancel().catch(() => undefined);
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
