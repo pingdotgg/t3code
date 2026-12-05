@@ -10,6 +10,8 @@ import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 
 export function DraftEnvironmentControl(props: {
   readonly label: string;
+  /** Shown instead of the machine while Auto balance owns the draft. */
+  readonly autoBalanceLabel?: string | null;
   readonly connectionState: EnvironmentConnectionPhase;
   readonly machineKind: EnvironmentMachineKind;
   readonly disabled: boolean;
@@ -17,13 +19,14 @@ export function DraftEnvironmentControl(props: {
 }) {
   const gt = useGT();
   const disconnected = props.connectionState !== "connected";
+  const label = props.autoBalanceLabel ?? props.label;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={
         disconnected
-          ? gt`Choose environment, ${{ label: props.label }}, Offline`
-          : gt`Choose environment, ${{ label: props.label }}, Connected`
+          ? gt`Choose environment, ${{ label }}, Offline`
+          : gt`Choose environment, ${{ label }}, Connected`
       }
       disabled={props.disabled}
       onPress={props.onChooseEnvironment}
@@ -35,9 +38,11 @@ export function DraftEnvironmentControl(props: {
         tintColorClassName="accent-icon-muted"
       />
       <Text className="shrink text-sm text-foreground-muted" numberOfLines={1}>
-        <T>
-          on <Var>{props.label}</Var>
-        </T>
+        {props.autoBalanceLabel ?? (
+          <T>
+            on <Var>{props.label}</Var>
+          </T>
+        )}
       </Text>
       <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
       {disconnected ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null}

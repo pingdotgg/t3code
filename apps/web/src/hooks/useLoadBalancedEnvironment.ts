@@ -1,45 +1,16 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
+import {
+  chooseLoadBalancedEnvironment,
+  createHostResourcesAtom,
+  selectLoadBalancedEnvironment,
+} from "@t3tools/client-runtime/load-balancing";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
 import { useContext } from "react";
 
 import { serverEnvironment } from "../state/server";
 
-// Mirrors the freshness window in chooseLoadBalancedEnvironment.
-const HOST_RESOURCES_FRESH_MS = 15_000;
-
-// Keyed by content: callers derive the list every render.
-const hostResourcesAtom = Atom.family((environmentIdsKey: string) =>
-  Atom.make((get) => {
-    const evaluatedAt = Date.now();
-    const resources = (
-      environmentIdsKey === "" ? [] : (environmentIdsKey.split("\n") as EnvironmentId[])
-    ).map((environmentId) => {
-      const result = get(serverEnvironment.hostResources({ environmentId, input: {} }));
-      return {
-        environmentId,
-        resources: result._tag === "Success" ? result.value : null,
-        receivedAt: result._tag === "Success" ? result.timestamp : 0,
-        alwaysOn: get(serverEnvironment.configValueAtom(environmentId))?.environment.alwaysOn,
-        pending: result._tag === "Initial" || result.waiting,
-        failed: result._tag === "Failure",
-      };
-    });
-    // Re-read when the next fresh snapshot ages out, so a frozen evaluatedAt never selects it.
-    const nextExpiry = Math.min(
-      ...resources
-        .map((resource) => resource.receivedAt + HOST_RESOURCES_FRESH_MS)
-        .filter((expiresAt) => expiresAt >= evaluatedAt),
-    );
-    if (Number.isFinite(nextExpiry)) {
-      const timer = setTimeout(() => get.refreshSelf(), nextExpiry - evaluatedAt + 1);
-      get.addFinalizer(() => clearTimeout(timer));
-    }
-    return { evaluatedAt, resources };
-  }),
-);
+const hostResourcesAtom = createHostResourcesAtom(serverEnvironment);
 
 /** Only mounted for unresolved automatic drafts, so idle clients do not poll hosts. */
 export function useLoadBalancedEnvironment(
@@ -72,20 +43,9 @@ export function useLoadBalancedEnvironment(
     );
     return chooseLoadBalancedEnvironment(candidates, Date.now()) as EnvironmentId | null;
   };
-  const { evaluatedAt, resources } = useAtomValue(hostResourcesAtom(environmentIds.join("\n")));
-  const pending = resources.some((resource) => resource.pending);
-  const environmentId = chooseLoadBalancedEnvironment(
-    resources.map((resource) => ({
-      ...resource,
-      weight: weights[resource.environmentId] ?? 50,
-    })),
-    evaluatedAt,
-  ) as EnvironmentId | null;
-  return {
-    refresh,
-    refreshSelection,
-    pending,
-    environmentId,
-    failed: !pending && environmentId === null && resources.some((resource) => resource.failed),
-  };
+  const selection = selectLoadBalancedEnvironment(
+    useAtomValue(hostResourcesAtom(environmentIds.join("\n"))),
+    weights,
+  );
+  return { refresh, refreshSelection, ...selection };
 }

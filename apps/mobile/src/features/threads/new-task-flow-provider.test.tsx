@@ -107,6 +107,13 @@ vi.mock("../../state/use-composer-drafts", () => ({
     draft.text === "" && draft.attachments.length === 0,
 }));
 
+vi.mock("./use-new-task-auto-balance", () => ({
+  useNewTaskAutoBalance: () => ({
+    canAutoBalance: false,
+    autoBalanceStatus: null,
+    selectAutoBalance: () => false,
+  }),
+}));
 vi.mock("../../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
 vi.mock("../../state/project-has-threads", () => ({ useProjectHasThreads: () => false }));
 vi.mock("../../state/workspace", () => ({

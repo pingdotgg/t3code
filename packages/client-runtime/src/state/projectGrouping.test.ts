@@ -10,7 +10,7 @@ import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
-import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
+import { balancedProjectCopies, chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
 import {
   buildProjectGroups,
@@ -74,6 +74,31 @@ describe("load balancing shared project machines", () => {
         now,
       ),
     ).toBeNull();
+  });
+
+  const balancedProject = (environmentId: string, workspaceRoot = "/repo") =>
+    ({
+      environmentId: EnvironmentId.make(environmentId),
+      id: ProjectId.make(`project-${environmentId}${workspaceRoot.replaceAll("/", "-")}`),
+      title: "Repo",
+      workspaceRoot,
+      repositoryIdentity: { canonicalKey: "github.com/acme/repo", rootPath: "/repo" },
+    }) as EnvironmentProject;
+
+  it("balances the selected project on its machine and the group's first project elsewhere", () => {
+    const a = balancedProject("a", "/repo/app");
+    const aRoot = balancedProject("a");
+    const bApp = balancedProject("b", "/repo/app");
+    const grouping = {
+      sidebarProjectGroupingMode: "repository",
+      sidebarProjectGroupingOverrides: {},
+    } as const;
+    const other = {
+      ...balancedProject("c", "/other"),
+      repositoryIdentity: { canonicalKey: "github.com/acme/other", rootPath: "/other" },
+    } as EnvironmentProject;
+    const copies = balancedProjectCopies(a, [aRoot, bApp, balancedProject("b"), other], grouping);
+    expect([...copies.values()]).toEqual([a, bApp]);
   });
 });
 const repositoryIdentity = {

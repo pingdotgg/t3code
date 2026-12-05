@@ -245,6 +245,11 @@ function isPendingShare(shareId: string | undefined): boolean {
   return shareId !== undefined && snapshot.drafts.some((draft) => draft.id === shareId);
 }
 
+/** Whether the share handed to `flowKey`'s draft is still in the inbox, reserved for its project. */
+export function handedShareHeld(flowKey: string): boolean {
+  return isPendingShare(appAtomRegistry.get(handedSharesAtom)[flowKey]);
+}
+
 /** Hands the oldest pending share to the draft on screen once that draft's own imports finished. */
 function handPendingShareToOpenDraft(route: { readonly key: string; readonly params?: object }) {
   const pendingShareId = snapshot.drafts[0]?.id;

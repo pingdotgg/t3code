@@ -1,3 +1,4 @@
+import { loadPreferenceForWeight } from "@t3tools/client-runtime/load-balancing";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 
@@ -26,14 +27,6 @@ const summaryLabels = {
   25: ({ environment }: { environment: string }) => msg`${{ environment }} less often`,
   0: ({ environment }: { environment: string }) => msg`${{ environment }} manual only`,
 } as const;
-
-type LoadPreference = (typeof preferences)[number]["value"];
-
-function loadPreferenceForWeight(weight: number | undefined): LoadPreference {
-  if (weight === undefined || weight === 50) return 50;
-  if (weight === 0) return 0;
-  return weight < 50 ? 25 : 100;
-}
 
 function summarizeLoadPreferences(
   environments: ReadonlyArray<Pick<EnvironmentPresentation, "environmentId" | "label">>,
