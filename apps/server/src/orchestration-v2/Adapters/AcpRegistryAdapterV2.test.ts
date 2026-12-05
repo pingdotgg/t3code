@@ -261,6 +261,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
       ? replayRuntime
       : yield* makeReplay(replacementEntries, "replacement");
   let started = false;
+  let retiredRuntimes = 0;
   const adapterOptions = {
     selfInvocation: yield* resolveSelfInvocation(),
     instanceId,
@@ -283,7 +284,15 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
               ? Queue.offer(outgoing, JSON.parse(event.payload)).pipe(Effect.asVoid)
               : Effect.void,
         },
-      });
+      }).pipe(
+        Effect.tap(() =>
+          Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              retiredRuntimes += 1;
+            }),
+          ),
+        ),
+      );
     },
   };
   const adapter = yield* makeAcpRegistryAdapterV2(adapterOptions).pipe(
@@ -393,6 +402,7 @@ const openClaudeReplaySession = Effect.fn("openClaudeReplaySession")(function* (
     offers,
     offered,
     outgoing,
+    retiredRuntimes: () => retiredRuntimes,
     terminate: () =>
       onTermination(
         new EffectAcpErrors.AcpTransportError({
@@ -2207,6 +2217,7 @@ describe("AcpRegistryAdapterV2", () => {
             providerTurnId: terminal.providerTurnId,
             requestRuntimeRestart: true,
           });
+          assert.equal(session.retiredRuntimes(), 1, "Stop must end the agent's background work");
         }
 
         assert.isFalse(
