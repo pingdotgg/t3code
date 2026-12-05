@@ -31,6 +31,8 @@ export interface McpServerDraft {
 }
 
 export interface McpOAuthDraft {
+  /** Manual registration: the user's own client. Off, T3 registers one itself. */
+  readonly manual: boolean;
   readonly clientId: string;
   /** Typed here; empty keeps a saved one. */
   readonly clientSecret: string;
@@ -74,6 +76,7 @@ function oauthDraftOf(
   oauth: Extract<McpServerTransport, { type: "http" }>["oauth"] | undefined,
 ): McpOAuthDraft {
   return {
+    manual: oauth !== undefined,
     clientId: oauth?.clientId ?? "",
     clientSecret:
       oauth?.clientSecret?.valueRedacted === true ? "" : (oauth?.clientSecret?.value ?? ""),
@@ -120,17 +123,16 @@ export function draftProblem(
       return { field: "url", reason: "invalid" };
     }
     const { oauth } = draft;
-    const clientSet = oauth.clientId.trim().length > 0;
-    for (const field of ["issuer", "tokenEndpoint"] as const) {
-      const value = oauth[field].trim();
-      if (value.length === 0) continue;
-      if (!clientSet) return { field: "clientId", reason: "missing" };
-      if (!URL.canParse(value) || !/^https?:$/.test(new URL(value).protocol)) {
-        return { field, reason: "invalid" };
+    if (oauth.manual) {
+      if (oauth.clientId.trim().length === 0) return { field: "clientId", reason: "missing" };
+      for (const field of ["issuer", "tokenEndpoint"] as const) {
+        const value = oauth[field].trim();
+        if (value.length === 0) continue;
+        if (!URL.canParse(value) || !/^https?:$/.test(new URL(value).protocol)) {
+          return { field, reason: "invalid" };
+        }
       }
     }
-    if (!clientSet && oauth.clientSecret.length > 0)
-      return { field: "clientId", reason: "missing" };
   }
   const seen = new Set<string>();
   for (const variable of draft.variables) {
@@ -167,7 +169,7 @@ function variableOf(serverName: string, variable: McpVariableDraft): McpServerVa
 /** The registered client, or none: T3 then registers one itself when the server allows it. */
 function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "http" }>["oauth"] {
   const clientId = oauth.clientId.trim();
-  if (clientId.length === 0) return undefined;
+  if (!oauth.manual || clientId.length === 0) return undefined;
   const clientSecret =
     oauth.clientSecret.length > 0
       ? { value: oauth.clientSecret, sensitive: true }

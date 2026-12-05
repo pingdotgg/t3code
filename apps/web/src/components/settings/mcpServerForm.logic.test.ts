@@ -58,7 +58,7 @@ describe("MCP server form", () => {
     expect(configOf(draftOf("gmail", withClient.transport), withClient)).toEqual(withClient);
     const cleared = draftOf("gmail", withClient.transport);
     expect(
-      configOf({ ...cleared, oauth: { ...cleared.oauth, clientId: "" } }).transport,
+      configOf({ ...cleared, oauth: { ...cleared.oauth, manual: false } }).transport,
     ).not.toHaveProperty("oauth");
   });
 

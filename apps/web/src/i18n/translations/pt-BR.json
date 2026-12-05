@@ -22529,13 +22529,15 @@
   "eda816c2b93ad4bc": "Usa os cabeçalhos definidos aqui. Todo agente o recebe.",
   "881e38e7ede78c94": "Não precisa de login. Todo agente o recebe.",
   "29dd981bf838aad1": "Só se o cliente tiver um",
-  "89fe223027c57b3e": "Cliente OAuth",
-  "d95c0ec500affcbd": "Ocultar",
-  "a254a688025b295e": "Usar um cliente que você registrou",
-  "6985b620fc99422c": "Para servidores, como os do Google, que só aceitam um cliente registrado com eles. Deixe vazio e o T3 Code registra um sozinho onde o servidor permitir.",
   "43c1f0f9ff920a00": "ID do cliente",
   "c684ff9c409fc8c0": "Segredo do cliente",
   "2645be659a9140fb": "Emissor, se não for o do servidor",
   "7cdd2d273988c65d": "Endpoint de token, se não estiver no endereço do emissor",
-  "7c9b0b2119661b39": "Digite o ID do cliente que você registrou."
+  "7c9b0b2119661b39": "Digite o ID do cliente que você registrou.",
+  "b9c4c7d3dfe7987e": "Registro do cliente",
+  "8bc4b2121710b2ea": "Registro do cliente",
+  "5f35cdb6701a255d": "Automático",
+  "503855211a14e0ae": "Manual",
+  "f119b08bc6441449": "Use um cliente que você registrou no servidor, para servidores como os do Google que não deixam o T3 Code registrar um.",
+  "86e96d05466345ab": "O T3 Code registra um cliente sozinho quando o servidor faz login com OAuth e permite isso."
 }

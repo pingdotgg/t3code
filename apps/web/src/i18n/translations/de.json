@@ -22580,13 +22580,15 @@
   "eda816c2b93ad4bc": "Nutzt die hier gesetzten Header. Jeder Agent erhält ihn.",
   "881e38e7ede78c94": "Braucht keine Anmeldung. Jeder Agent erhält ihn.",
   "29dd981bf838aad1": "Nur falls der Client eines hat",
-  "89fe223027c57b3e": "OAuth-Client",
-  "d95c0ec500affcbd": "Ausblenden",
-  "a254a688025b295e": "Einen registrierten Client verwenden",
-  "6985b620fc99422c": "Für Server wie die von Google, die nur einen bei ihnen registrierten Client akzeptieren. Leer lassen, dann registriert T3 Code selbst einen, wo der Server das erlaubt.",
   "43c1f0f9ff920a00": "Client-ID",
   "c684ff9c409fc8c0": "Client-Secret",
   "2645be659a9140fb": "Aussteller, falls nicht der des Servers",
   "7cdd2d273988c65d": "Token-Endpunkt, falls nicht unter der Adresse des Ausstellers",
-  "7c9b0b2119661b39": "Gib die Client-ID ein, die du registriert hast."
+  "7c9b0b2119661b39": "Gib die Client-ID ein, die du registriert hast.",
+  "b9c4c7d3dfe7987e": "Client-Registrierung",
+  "8bc4b2121710b2ea": "Client-Registrierung",
+  "5f35cdb6701a255d": "Automatisch",
+  "503855211a14e0ae": "Manuell",
+  "f119b08bc6441449": "Nutze einen Client, den du beim Server registriert hast, für Server wie die von Google, bei denen T3 Code keinen registrieren kann.",
+  "86e96d05466345ab": "T3 Code registriert selbst einen Client, wenn sich der Server per OAuth anmeldet und das erlaubt."
 }

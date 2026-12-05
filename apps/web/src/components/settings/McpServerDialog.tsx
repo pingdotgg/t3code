@@ -112,7 +112,6 @@ function McpServerForm({
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [showOAuth, setShowOAuth] = useState(() => draft.oauth.clientId.length > 0);
   const taken = new Set([...names].filter((name) => mode.kind !== "edit" || name !== mode.name));
   const problem = attempted ? draftProblem(draft, taken) : undefined;
 
@@ -280,29 +279,43 @@ function McpServerForm({
           </div>
           {http ? (
             <div className="grid gap-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label render={<span />}>
-                  <T>OAuth client</T>
+                  <T>Client registration</T>
                 </Label>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  aria-expanded={showOAuth}
-                  onClick={() => setShowOAuth((shown) => !shown)}
+                <ToggleGroup
+                  aria-label={gt`Client registration`}
+                  value={[draft.oauth.manual ? "manual" : "automatic"]}
+                  onValueChange={(values) => {
+                    const choice = values[0];
+                    if (choice === "automatic" || choice === "manual") {
+                      update({ oauth: { ...draft.oauth, manual: choice === "manual" } });
+                    }
+                  }}
                 >
-                  {showOAuth ? <T>Hide</T> : <T>Use a client you registered</T>}
-                </Button>
+                  <ToggleGroupItem value="automatic">
+                    <T>Automatic</T>
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="manual">
+                    <T>Manual</T>
+                  </ToggleGroupItem>
+                </ToggleGroup>
               </div>
-              {showOAuth ? (
+              <p className="text-xs text-muted-foreground">
+                {draft.oauth.manual ? (
+                  <T>
+                    Use a client you registered with the server, for servers such as Google's that
+                    don't let T3 Code register one.
+                  </T>
+                ) : (
+                  <T>
+                    T3 Code registers a client itself when the server signs in with OAuth and allows
+                    it.
+                  </T>
+                )}
+              </p>
+              {draft.oauth.manual ? (
                 <>
-                  <p className="text-xs text-muted-foreground">
-                    <T>
-                      For servers, such as Google's, that only accept a client you registered with
-                      them. Leave it empty and T3 Code registers one itself where the server allows
-                      it.
-                    </T>
-                  </p>
                   <Field
                     label={<T>Client ID</T>}
                     problem={problem?.field === "clientId" ? problem : undefined}

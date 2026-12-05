@@ -22221,13 +22221,15 @@
   "eda816c2b93ad4bc": "Uses the headers set here. Every agent gets it.",
   "881e38e7ede78c94": "Needs no sign-in. Every agent gets it.",
   "29dd981bf838aad1": "Only if the client has one",
-  "89fe223027c57b3e": "OAuth client",
-  "d95c0ec500affcbd": "Hide",
-  "a254a688025b295e": "Use a client you registered",
-  "6985b620fc99422c": "For servers, such as Google's, that only accept a client you registered with them. Leave it empty and T3 Code registers one itself where the server allows it.",
   "43c1f0f9ff920a00": "Client ID",
   "c684ff9c409fc8c0": "Client secret",
   "2645be659a9140fb": "Issuer, if not the server's own",
   "7cdd2d273988c65d": "Token endpoint, if not on the issuer's address",
-  "7c9b0b2119661b39": "Enter the client ID you registered."
+  "7c9b0b2119661b39": "Enter the client ID you registered.",
+  "b9c4c7d3dfe7987e": "Client registration",
+  "8bc4b2121710b2ea": "Client registration",
+  "5f35cdb6701a255d": "Automatic",
+  "503855211a14e0ae": "Manual",
+  "f119b08bc6441449": "Use a client you registered with the server, for servers such as Google's that don't let T3 Code register one.",
+  "86e96d05466345ab": "T3 Code registers a client itself when the server signs in with OAuth and allows it."
 }

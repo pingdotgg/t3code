@@ -24130,13 +24130,15 @@
   "eda816c2b93ad4bc": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
   "881e38e7ede78c94": "Nie wymaga logowania. Każdy agent go dostaje.",
   "29dd981bf838aad1": "Tylko jeśli klient go ma",
-  "89fe223027c57b3e": "Klient OAuth",
-  "d95c0ec500affcbd": "Ukryj",
-  "a254a688025b295e": "Użyj zarejestrowanego klienta",
-  "6985b620fc99422c": "Dla serwerów, takich jak Google, które akceptują tylko zarejestrowanego u nich klienta. Zostaw puste, a T3 Code sam go zarejestruje, gdzie serwer na to pozwala.",
   "43c1f0f9ff920a00": "ID klienta",
   "c684ff9c409fc8c0": "Sekret klienta",
   "2645be659a9140fb": "Wystawca, jeśli inny niż serwer",
   "7cdd2d273988c65d": "Endpoint tokenów, jeśli nie pod adresem wystawcy",
-  "7c9b0b2119661b39": "Wpisz zarejestrowane ID klienta."
+  "7c9b0b2119661b39": "Wpisz zarejestrowane ID klienta.",
+  "b9c4c7d3dfe7987e": "Rejestracja klienta",
+  "8bc4b2121710b2ea": "Rejestracja klienta",
+  "5f35cdb6701a255d": "Automatyczna",
+  "503855211a14e0ae": "Ręczna",
+  "f119b08bc6441449": "Użyj klienta zarejestrowanego na serwerze, dla serwerów takich jak Google, które nie pozwalają T3 Code zarejestrować własnego.",
+  "86e96d05466345ab": "T3 Code sam rejestruje klienta, gdy serwer loguje przez OAuth i na to pozwala."
 }

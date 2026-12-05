@@ -22624,13 +22624,15 @@
   "eda816c2b93ad4bc": "Utilise les en-têtes définis ici. Chaque agent le reçoit.",
   "881e38e7ede78c94": "Aucune connexion requise. Chaque agent le reçoit.",
   "29dd981bf838aad1": "Seulement si le client en a un",
-  "89fe223027c57b3e": "Client OAuth",
-  "d95c0ec500affcbd": "Masquer",
-  "a254a688025b295e": "Utiliser un client que vous avez enregistré",
-  "6985b620fc99422c": "Pour les serveurs, comme ceux de Google, qui n’acceptent qu’un client enregistré chez eux. Laissez vide et T3 Code en enregistre un lui-même là où le serveur le permet.",
   "43c1f0f9ff920a00": "ID client",
   "c684ff9c409fc8c0": "Secret client",
   "2645be659a9140fb": "Émetteur, s’il n’est pas celui du serveur",
   "7cdd2d273988c65d": "Point de terminaison des jetons, s’il n’est pas à l’adresse de l’émetteur",
-  "7c9b0b2119661b39": "Saisissez l’ID client que vous avez enregistré."
+  "7c9b0b2119661b39": "Saisissez l’ID client que vous avez enregistré.",
+  "b9c4c7d3dfe7987e": "Enregistrement du client",
+  "8bc4b2121710b2ea": "Enregistrement du client",
+  "5f35cdb6701a255d": "Automatique",
+  "503855211a14e0ae": "Manuel",
+  "f119b08bc6441449": "Utilisez un client enregistré auprès du serveur, pour les serveurs comme ceux de Google qui ne laissent pas T3 Code en enregistrer un.",
+  "86e96d05466345ab": "T3 Code enregistre lui-même un client quand le serveur se connecte avec OAuth et le permet."
 }
