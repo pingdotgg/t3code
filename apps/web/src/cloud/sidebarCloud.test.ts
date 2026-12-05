@@ -1,7 +1,7 @@
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveSidebarThreadStatus, resolveSidebarV2TopStatus } from "../components/Sidebar.logic";
+import { resolveSidebarRowStatus, resolveSidebarV2TopStatus } from "../components/Sidebar.logic";
 import type { DraftSessionState } from "../composerDraftStore";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../types";
 import type { PendingCloudEnvironmentSend } from "./pendingCloudSendSchema";
@@ -9,10 +9,11 @@ import { isCloudSendThreadListed, sidebarDraftStatusLabel } from "./sidebarCloud
 
 describe("a thread whose cloud machine was removed", () => {
   it("reports an expired workspace even when the cached runtime still says it is running", () => {
-    const status = resolveSidebarThreadStatus(
+    const status = resolveSidebarRowStatus(
       {
         hasPendingApprovals: true,
         hasPendingUserInput: false,
+        latestRun: null,
         runtime: {
           status: "running",
           activeRunId: null,
@@ -22,12 +23,7 @@ describe("a thread whose cloud machine was removed", () => {
           updatedAt: "2026-03-09T10:00:00.000Z",
         },
       },
-      {
-        phase: "error",
-        error: "Machine removed",
-        traceId: null,
-        blockedReason: "workspace-missing",
-      },
+      { blockedReason: "workspace-missing" },
     );
     expect(status).toBe("expired");
     expect(resolveSidebarV2TopStatus({ status, isUnread: true, isWoke: true })).toBe("expired");
