@@ -25,6 +25,7 @@ const host = vi.hoisted(() => ({
   disk: { bavail: 512 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 },
   worktreesDisk: null as { bavail: number; blocks: number; bsize: number } | null,
   disksByPath: {} as Record<string, { bavail: number; blocks: number; bsize: number }>,
+  hungStatfsPaths: new Set<string>(),
   realPaths: {} as Record<string, string>,
   hangRealPath: false,
   realpathCalls: 0,
@@ -43,7 +44,7 @@ vi.mock("node:fs/promises", async (importOriginal) => ({
   },
   statfs: (path: string) => {
     host.statfsCalls++;
-    if (host.hangStatfs) return new Promise(() => {});
+    if (host.hangStatfs || host.hungStatfsPaths.has(path)) return new Promise(() => {});
     const exact = host.disksByPath[path];
     if (exact) return Promise.resolve({ ...exact });
     const disk = path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk;
@@ -77,6 +78,7 @@ const setup = (busy = 0) => {
   host.disk = { bavail: 512 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 };
   host.worktreesDisk = null;
   host.disksByPath = {};
+  host.hungStatfsPaths = new Set();
   host.realPaths = {};
   host.hangRealPath = false;
   host.realpathCalls = 0;
@@ -85,6 +87,7 @@ const setup = (busy = 0) => {
 };
 
 afterEach(() => {
+  host.hungStatfsPaths = new Set();
   host.hangRealPath = false;
   host.hangStatfs = false;
 });
@@ -391,6 +394,74 @@ describe("HostResources.layer", () => {
       ),
     ),
   );
+
+  it.effect(
+    "keeps primary T3 disk pressure readable even when optional discovered mounts stall",
+    () =>
+      Effect.gen(function* () {
+        setup();
+        // Severe disk pressure on T3's volume while two optional discovered mounts hang.
+        host.disk = { bavail: 3 * 1024 * 1024 * 2, blocks: 1024 * 1024 * 1024, bsize: 512 };
+        host.hungStatfsPaths = new Set(["/mnt/stalled-1", "/mnt/stalled-2"]);
+        const hostResources = yield* HostResources.HostResources;
+        const sampleFiber = yield* Effect.forkChild(hostResources.read);
+        yield* TestClock.adjust("2 seconds");
+        const snapshot = yield* Fiber.join(sampleFiber);
+        expect(snapshot.diskFreeBytes).toBe(3 * GiB);
+        // Only one optional mount probe was allowed to stall; primary pressure checks keep working.
+        const pressure = yield* hostResources.readPressure;
+        expect(pressure).toMatchObject({ disk: "severe", diskFreeBytes: 3 * GiB });
+      }).pipe(
+        Effect.provide(
+          linuxHost({
+            ...unlimitedCgroup,
+            "/proc/self/mountinfo": [
+              [
+                "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/vg-root rw",
+                "50 48 259:1 / /mnt/stalled-1 rw,relatime - ext4 /dev/nvme1n1p1 rw",
+                "51 48 259:2 / /mnt/stalled-2 rw,relatime - ext4 /dev/nvme2n1p1 rw",
+              ].join("\n"),
+            ],
+          }),
+        ),
+      ),
+  );
+
+  it.effect("runs Windows PowerShell by absolute system path when discovering fixed drives", () =>
+    Effect.gen(function* () {
+      setup();
+      const commands: Array<string> = [];
+      const winLayer = HostResources.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            FileSystem.layerNoop({}),
+            Layer.succeed(HostProcess.Platform, "win32"),
+            Layer.succeed(HostProcess.Environment, { SystemRoot: "D:\\WinSys" }),
+            NativeTelemetryClient.layerTest(),
+            layerConfig,
+            Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make((command) => {
+                if (command._tag === "StandardCommand") commands.push(command.command);
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "ChildProcess",
+                    method: "spawn",
+                  }),
+                );
+              }),
+            ),
+          ),
+        ),
+      );
+      // Probe failure falls back cleanly while still invoking the absolute System32 PowerShell binary.
+      yield* read.pipe(Effect.provide(winLayer));
+      expect(commands).toEqual([
+        String.raw`D:\WinSys\System32\WindowsPowerShell\v1.0\powershell.exe`,
+      ]);
+    }),
+  );
 });
 
 describe("host mount parsers", () => {
@@ -427,18 +498,21 @@ describe("host mount parsers", () => {
     ]);
   });
 
-  it("discards stacked mounts shadowed at the same mount point before matching or reporting", () => {
+  it("discards stacked mounts and nested mounts beneath them before matching or reporting", () => {
     const mountInfo = [
       "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/vg-root rw",
       "50 48 259:1 / /mnt/data rw,relatime - ext4 /dev/nvme0n1p1 rw",
+      "55 50 259:3 / /mnt/data/sub rw,relatime - ext4 /dev/nvme2n1p1 rw",
       "51 48 259:1 / /mnt/underneath rw,relatime - ext4 /dev/nvme0n1p1 rw",
       "60 50 259:2 / /mnt/data rw,relatime - xfs /dev/nvme1n1p1 rw",
+      "65 60 259:4 / /mnt/data/visible-sub rw,relatime - ext4 /dev/nvme3n1p1 rw",
     ].join("\n");
 
-    expect(HostResources.parseLinuxMounts(mountInfo, ["/mnt/data/.t3"])).toEqual([
+    expect(HostResources.parseLinuxMounts(mountInfo, ["/mnt/data/sub/.t3"])).toEqual([
       { mount: "/", isT3Storage: false },
       { mount: "/mnt/underneath", isT3Storage: false },
       { mount: "/mnt/data", isT3Storage: true },
+      { mount: "/mnt/data/visible-sub", isT3Storage: false },
     ]);
   });
 

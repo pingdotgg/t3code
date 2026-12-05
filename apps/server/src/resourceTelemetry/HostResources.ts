@@ -12,6 +12,7 @@ import type {
 import { CALM_HOST_PRESSURE, HOST_PRESSURE_KINDS, ThreadId } from "@t3tools/contracts";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -321,10 +322,10 @@ export function heaviestAgents(
 
 const CGROUP_ROOT = "/sys/fs/cgroup";
 const MAX_REPORTED_DISKS = 32;
-// Node's default libuv threadpool has 4 workers; bound uncancelable native FS probes to at most 2 so
-// stalled network mounts never starve unrelated file I/O (such as `/proc` reads or SQLite).
+// Node's default libuv threadpool has 4 workers; bound uncancelable native FS probes to at most 2
+// total and reserve 1 slot for primary T3 storage so optional mount probes never starve pressure checks or `/proc` I/O.
 const MAX_IN_FLIGHT_FS_PROBES = 2;
-const MAX_IN_FLIGHT_REALPATH = 1;
+const MAX_IN_FLIGHT_OPTIONAL_PROBES = 1;
 
 export interface DiscoveredMount {
   readonly mount: string;
@@ -473,14 +474,30 @@ export function parseLinuxMounts(
     });
   }
 
-  // Discard stacked mounts shadowed by a child at the same mount point before matching or reporting.
+  // Discard stacked mounts shadowed by a child at the same mount point, plus any mounts nested beneath them.
   const mountsById = new Map(parsed.map((entry) => [entry.mountId, entry]));
   const shadowedIds = new Set<string>();
+  const overmounters = new Set<string>();
   for (const entry of parsed) {
     if (entry.parentId === entry.mountId) continue;
     const parent = mountsById.get(entry.parentId);
     if (parent !== undefined && parent.mount === entry.mount) {
       shadowedIds.add(parent.mountId);
+      overmounters.add(entry.mountId);
+    }
+  }
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const entry of parsed) {
+      if (
+        !shadowedIds.has(entry.parentId) ||
+        shadowedIds.has(entry.mountId) ||
+        overmounters.has(entry.mountId)
+      ) {
+        continue;
+      }
+      shadowedIds.add(entry.mountId);
+      changed = true;
     }
   }
   const visibleByMount = new Map<string, RawLinuxMount>();
@@ -653,6 +670,7 @@ function cgroupNumber(text: string, pattern: RegExp): number | null {
 const make = Effect.fn("makeHostResources")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
+  const hostEnv = yield* HostProcess.Environment;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const agentScope = yield* AgentScope.AgentScope;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
@@ -722,28 +740,34 @@ const make = Effect.fn("makeHostResources")(function* () {
     } satisfies CpuReading;
   });
 
-  // libuv cannot cancel started `statfs`/`realpath` calls; share one in-flight worker budget across both.
+  // libuv cannot cancel started `statfs`/`realpath` calls; share one in-flight worker budget across both
+  // while reserving capacity so stalled optional mount probes cannot starve primary T3 storage checks.
   const pendingStatfs = new Set<string>();
   const pendingRealPath = new Set<string>();
   let inFlightFsProbes = 0;
+  let inFlightOptionalProbes = 0;
 
-  const readDiskSpace = (directory: string) =>
-    Effect.promise(() => {
+  const readDiskSpace = (directory: string, options?: { readonly optional?: boolean }) => {
+    const optional = options?.optional === true;
+    return Effect.promise(() => {
       if (
         pendingStatfs.has(directory) ||
         pendingRealPath.has(directory) ||
-        inFlightFsProbes >= MAX_IN_FLIGHT_FS_PROBES
+        inFlightFsProbes >= MAX_IN_FLIGHT_FS_PROBES ||
+        (optional && inFlightOptionalProbes >= MAX_IN_FLIGHT_OPTIONAL_PROBES)
       ) {
         return Promise.resolve(null);
       }
       pendingStatfs.add(directory);
       inFlightFsProbes++;
+      if (optional) inFlightOptionalProbes++;
       // An unreadable volume is reported as unknown, not as an error.
       return NodeFSP.statfs(directory)
         .catch(() => null)
         .finally(() => {
           pendingStatfs.delete(directory);
           inFlightFsProbes--;
+          if (optional) inFlightOptionalProbes--;
         });
     }).pipe(
       // A hung network mount must not hold the sample.
@@ -758,6 +782,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         return { free, total };
       }),
     );
+  };
 
   const pickWorstDiskSpace = (
     previous: HostPressureLevel,
@@ -777,18 +802,16 @@ const make = Effect.fn("makeHostResources")(function* () {
     );
   };
 
+  const t3DiskDirs = [...new Set([config.baseDir, config.worktreesDir])];
+
   // The volume under the most pressure decides, so a severe small volume is not hidden by a larger one.
   const diskSpace = Effect.gen(function* () {
     const previous = (yield* Ref.get(levels)).disk;
-    const volumes = yield* Effect.forEach(
-      [...new Set([config.baseDir, config.worktreesDir])],
-      readDiskSpace,
-      { concurrency: MAX_IN_FLIGHT_FS_PROBES },
-    );
+    const volumes = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
+      concurrency: MAX_IN_FLIGHT_FS_PROBES,
+    });
     return pickWorstDiskSpace(previous, volumes);
   });
-
-  const t3DiskDirs = [...new Set([config.baseDir, config.worktreesDir])];
 
   const readRealPath = (directory: string) =>
     Effect.promise<
@@ -797,13 +820,14 @@ const make = Effect.fn("makeHostResources")(function* () {
       if (
         pendingRealPath.has(directory) ||
         pendingStatfs.has(directory) ||
-        pendingRealPath.size >= MAX_IN_FLIGHT_REALPATH ||
+        inFlightOptionalProbes >= MAX_IN_FLIGHT_OPTIONAL_PROBES ||
         inFlightFsProbes >= MAX_IN_FLIGHT_FS_PROBES
       ) {
         return Promise.resolve({ status: "skipped" });
       }
       pendingRealPath.add(directory);
       inFlightFsProbes++;
+      inFlightOptionalProbes++;
       return NodeFSP.realpath(directory)
         .then(
           (value) => ({ status: "done" as const, value }),
@@ -812,6 +836,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         .finally(() => {
           pendingRealPath.delete(directory);
           inFlightFsProbes--;
+          inFlightOptionalProbes--;
         });
     }).pipe(Effect.timeoutOption("500 millis"));
 
@@ -842,7 +867,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       const output = yield* spawner
         .string(
           ChildProcess.make(
-            "powershell.exe",
+            windowsPowerShellPath(hostEnv),
             [
               "-NoProfile",
               "-NonInteractive",
@@ -883,12 +908,21 @@ const make = Effect.fn("makeHostResources")(function* () {
       ...discovered.filter((entry) => entry.isT3Storage),
       ...discovered.filter((entry) => !entry.isT3Storage),
     ].slice(0, MAX_REPORTED_DISKS);
-    // Probe local mount points before T3 dirs so a stalled T3 path cannot exhaust the probe budget first.
-    const paths = [...new Set([...mounts.map((entry) => entry.mount), ...t3DiskDirs])];
-    const statsList = yield* Effect.forEach(paths, readDiskSpace, {
+    const primaryStats = yield* Effect.forEach(t3DiskDirs, (dir) => readDiskSpace(dir), {
       concurrency: MAX_IN_FLIGHT_FS_PROBES,
     });
-    const statsByPath = new Map(paths.map((path, index) => [path, statsList[index] ?? null]));
+    const statsByPath = new Map(t3DiskDirs.map((dir, index) => [dir, primaryStats[index] ?? null]));
+    const optionalMounts = mounts
+      .map((entry) => entry.mount)
+      .filter((mount) => !statsByPath.has(mount));
+    const optionalStats = yield* Effect.forEach(
+      optionalMounts,
+      (mount) => readDiskSpace(mount, { optional: true }),
+      { concurrency: MAX_IN_FLIGHT_OPTIONAL_PROBES },
+    );
+    optionalMounts.forEach((mount, index) => {
+      statsByPath.set(mount, optionalStats[index] ?? null);
+    });
     const disk = pickWorstDiskSpace(
       previous,
       t3DiskDirs.map((dir) => statsByPath.get(dir) ?? null),
