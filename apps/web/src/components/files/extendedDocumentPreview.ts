@@ -217,9 +217,10 @@ async function odfHtml(
     const mark = `<sup>${escape(find(node, "text:note-citation", "text:note-body").map(text).join(""))}</sup>`;
     const [body] = find(node, "text:note-body");
     const html = body ? (await odfHtml(body, archive, listStyles)).trimStart() : "";
+    const open = /^<p(?:\s[^>]*)?>/.exec(html);
     odfNotes.push(
-      html.startsWith("<p>")
-        ? `<p>${boundedMarkup(mark)}${html.slice(3)}`
+      open
+        ? `${open[0]}${boundedMarkup(mark)}${html.slice(open[0].length)}`
         : `${boundedMarkup(`<p>${mark}</p>`)}${html}`,
     );
     return boundedMarkup(mark);

@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import type { ColorValue } from "react-native";
+import type { ReactNode, RefObject } from "react";
+import type { ColorValue, TextInputInstance } from "react-native";
 import type { AppSymbolName } from "./AppSymbol";
 
 export interface AppBarAction {
@@ -58,8 +58,11 @@ export interface AppBarConfirm {
 }
 
 export interface AppBarSearch {
+  readonly inputRef?: RefObject<TextInputInstance | null>;
   readonly value: string;
   readonly onChangeText: (value: string) => void;
+  readonly onSubmit?: () => void;
+  readonly onClear?: () => void;
   readonly placeholder: string;
   /** Defaults to the placeholder. */
   readonly accessibilityLabel?: string;

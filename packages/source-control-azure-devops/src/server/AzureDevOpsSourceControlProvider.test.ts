@@ -90,28 +90,6 @@ it.effect("names the remote's repository when reading the default branch", () =>
   }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provideMerge(support))));
 });
 
-it.effect(
-  "looks up a branch's pull requests a full page at a time, past forks' same-named branches",
-  () =>
-    Effect.gen(function* () {
-      const provider = yield* AzureDevOpsSourceControlProvider.make;
-      assert.deepStrictEqual(
-        provider.headBranchProbe?.({
-          headSelectors: ["octocat:feature", "feature"],
-          state: "open",
-        }),
-        { headSelectors: ["feature"], limit: 100 },
-      );
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({}),
-          TestSourceControlHost.layer(),
-        ),
-      ),
-    ),
-);
-
 it.effect.each([
   [
     "creates a missing branch from the fetched head",

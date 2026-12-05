@@ -195,7 +195,8 @@ export function skipHidden(
 
 /**
  * Selects a cell, or the first visible cell of the merged cell holding it. A hidden row or column the cell cannot
- * leave within its merge gives way to the nearest visible one after it, then before it.
+ * leave within its merge gives way to the nearest visible one after it, then before it, and a merged cell it lands in
+ * that way is selected from its own first visible cell.
  */
 export function selectCell(
   cell: CellAddr,
@@ -208,10 +209,13 @@ export function selectCell(
     left: cell.col,
     right: cell.col,
   };
-  return selectionAt({
-    row: visible(merge.top, merge.bottom, hidden.rows, lastCell.row),
-    col: visible(merge.left, merge.right, hidden.columns, lastCell.col),
+  const firstVisible = (range: CellRange) => ({
+    row: visible(range.top, range.bottom, hidden.rows, lastCell.row),
+    col: visible(range.left, range.right, hidden.columns, lastCell.col),
   });
+  const landed = firstVisible(merge);
+  const target = merges.find((candidate) => contains(candidate, landed));
+  return selectionAt(target ? firstVisible(target) : landed);
 }
 
 function visible(start: number, end: number, spans: readonly Span[], last: number) {
