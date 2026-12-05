@@ -1,4 +1,5 @@
 import { T3MarkdownView } from "app-t3markdown";
+import { Platform } from "nitro-ui-core";
 import { memo, type ReactNode, useCallback, useContext } from "react";
 import {
   registerView,
@@ -58,12 +59,13 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 const chatMarkdown = new Map<string, string>();
 
 /**
- * The text the native view parses. It always strikes `~one~`, so chat escapes single tildes,
- * last: the passes before it read the authored text.
+ * The text the native view parses. On iOS it always strikes `~one~`, so chat escapes single
+ * tildes, last: the passes before it read the authored text. Android's tokenizer strikes only
+ * `~~two~~` and shows a backslash as written.
  */
 function nativeMarkdown(text: string, chat: boolean | undefined): string {
   const prepared = markdownWithMultilineFileLinks(text);
-  if (!chat || !prepared.includes("~")) return prepared;
+  if (!chat || Platform.OS !== "ios" || !prepared.includes("~")) return prepared;
   let escaped = chatMarkdown.get(prepared);
   if (escaped === undefined) {
     if (chatMarkdown.size >= 256) chatMarkdown.delete(chatMarkdown.keys().next().value!);

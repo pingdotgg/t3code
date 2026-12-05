@@ -208,7 +208,11 @@ import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
-import type { MarkdownExtensions, WordsHastOptions } from "../markdown/wordsHast";
+import {
+  DOCUMENT_MARKDOWN,
+  type MarkdownExtensions,
+  type WordsHastOptions,
+} from "../markdown/wordsHast";
 import {
   type MarkdownIslandOptions,
   renderHastWithIslands,
@@ -2039,6 +2043,7 @@ function PreviewableMarkdownFence({
           threadRef={threadRef}
           headingLevelOffset={headingLevelOffset}
           onImageExpand={expandMedia}
+          extensions={DOCUMENT_MARKDOWN}
           className="mt-1 border-t border-border/70 bg-background px-3 py-3"
         />
       ) : (

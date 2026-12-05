@@ -220,7 +220,7 @@ describe("Markdown fence previews", () => {
     "switches a %s fence between source and rendered Markdown",
     async (language) => {
       setup();
-      const source = "# Release notes\n\nThis is **ready**.";
+      const source = "# Release notes\n\nThis is **ready**, not ~old~.";
       const text = [`\`\`\`${language}`, source, "```"].join("\n");
       const message = (isStreaming: boolean) => (
         <ChatMarkdown
@@ -241,6 +241,8 @@ describe("Markdown fence previews", () => {
       await showPreview.click();
       await expect.element(heading).toBeVisible();
       expect(screen.container.querySelector("strong")?.textContent).toBe("ready");
+      // The fence is a document, so it keeps GFM's single-tilde strikethrough the chat drops.
+      expect(screen.container.querySelector("del")?.textContent).toBe("old");
 
       using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
       await screen.getByRole("button", { name: "Copy code" }).click();
