@@ -27,6 +27,7 @@ import {
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import {
+  normalizeLineBreaks,
   VirtualizedFile,
   type File as FileInstance,
   type FileContents,
@@ -989,10 +990,16 @@ function EditableFileSurface({
     editor,
     lineAnnotations: nextLineAnnotations,
   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
-    if (editedContents === null && file.contents === externalFile.contents) {
+    // The editor reports one line ending for the whole file, so a reloaded file with mixed line
+    // endings comes back different from the file on disk without the user editing it.
+    if (
+      editedContents === null &&
+      normalizeLineBreaks(file.contents) === normalizeLineBreaks(externalFile.contents)
+    ) {
       // The editor applies a file reloaded from disk as an undoable edit. Undoing it would autosave
       // the earlier contents over the file on disk, so the reloaded file starts a new history.
       editor.getEditState()?.document?.clearHistory();
+      return;
     }
     if (file.contents === getProjectFileContents(environmentId, cwd, relativePath)) return;
     setEditedContents(file.contents);
