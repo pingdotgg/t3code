@@ -22451,5 +22451,17 @@
         "other": [["count"], " outras aguardam fora deste filtro."]
       }
     ]
+  ],
+  "34bb5bc6948a02bf": [
+    "Não foi possível carregar a atividade ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de alteração",
+        "mr": "do merge request",
+        "other": "do pull request"
+      }
+    ]
   ]
 }

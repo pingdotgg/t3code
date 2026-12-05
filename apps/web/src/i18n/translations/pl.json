@@ -24052,5 +24052,17 @@
         "other": [["count"], " kolejnych czeka poza tym filtrem."]
       }
     ]
+  ],
+  "34bb5bc6948a02bf": [
+    "Nie udało się wczytać aktywności ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "zgłoszenia zmian",
+        "mr": "merge requesta",
+        "other": "pull requesta"
+      }
+    ]
   ]
 }

@@ -54,6 +54,8 @@ import {
   resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
   allowsSinglePullRequestMerge,
+  pullRequestTabUsesActivity,
+  shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivity,
   resolveBaseFreshness,
   buildPullRequestTimeline,
@@ -2233,5 +2235,59 @@ describe("samePullRequestReadExceptStamps", () => {
       }),
     ).toBe(false);
     expect(samePullRequestReadExceptStamps(read, { ...read, draft: true })).toBe(false);
+  });
+});
+
+describe("shouldLoadPullRequestActivity", () => {
+  it("defers activity while viewing only the guide tab", () => {
+    expect(pullRequestTabUsesActivity("guide")).toBe(false);
+    expect(
+      shouldLoadPullRequestActivity({
+        activeTab: "guide",
+        mountedTabs: new Set(["guide"]),
+      }),
+    ).toBe(false);
+  });
+
+  it("loads activity for tabs that render comments, commits, or threads", () => {
+    for (const activeTab of ["summary", "timeline", "code"] as const) {
+      expect(pullRequestTabUsesActivity(activeTab)).toBe(true);
+      expect(shouldLoadPullRequestActivity({ activeTab })).toBe(true);
+    }
+  });
+
+  it("loads activity on guide when intent, timeline reveal, or a previously mounted activity tab requests it", () => {
+    expect(
+      shouldLoadPullRequestActivity({
+        activeTab: "guide",
+        mountedTabs: new Set(["guide"]),
+        activityIntent: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldLoadPullRequestActivity({
+        activeTab: "guide",
+        mountedTabs: new Set(["guide"]),
+        hasTimelineReveal: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldLoadPullRequestActivity({
+        activeTab: "guide",
+        mountedTabs: new Set(["guide", "summary"]),
+      }),
+    ).toBe(true);
+  });
+
+  it("defers activity while rendered inside a hidden background thread", () => {
+    expect(
+      shouldLoadPullRequestActivity({
+        activeTab: "summary",
+        mountedTabs: new Set(["summary", "timeline"]),
+        activityIntent: true,
+        hasTimelineReveal: true,
+        backgroundThread: true,
+      }),
+    ).toBe(false);
   });
 });
