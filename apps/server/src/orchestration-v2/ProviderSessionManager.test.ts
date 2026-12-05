@@ -530,6 +530,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly scopeCloseReached?: Deferred.Deferred<void>;
     readonly scopeCloseGate?: Deferred.Deferred<void>;
     readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
+    readonly updateRuntimePolicy?: ProviderAdapter.ProviderAdapterV2SessionRuntime["updateRuntimePolicy"];
   } = {},
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -652,6 +653,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             : {
                 hasPendingBackgroundWorkForThread: () => options.hasPendingBackgroundWorkForThread!,
               }),
+          ...(options.updateRuntimePolicy === undefined
+            ? {}
+            : { updateRuntimePolicy: options.updateRuntimePolicy }),
           ensureThread: () => unimplemented("ensureThread unused in test"),
           resumeThread: (threadInput) =>
             Ref.update(state, (current) => ({
@@ -742,6 +746,7 @@ function layerTest(input: {
     readonly paused: Deferred.Deferred<void>;
     readonly resume: Deferred.Deferred<void>;
   };
+  readonly updateRuntimePolicy?: ProviderAdapter.ProviderAdapterV2SessionRuntime["updateRuntimePolicy"];
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
@@ -804,6 +809,9 @@ function layerTest(input: {
       ...(input.eventStreamsEnded === undefined
         ? {}
         : { eventStreamsEnded: input.eventStreamsEnded }),
+      ...(input.updateRuntimePolicy === undefined
+        ? {}
+        : { updateRuntimePolicy: input.updateRuntimePolicy }),
     }).pipe(
       Effect.map((adapter) =>
         ProviderAdapterRegistry.layerSingle(
@@ -3587,6 +3595,74 @@ it.effect("ProviderSessionManagerV2 releases sessions when provider event stream
           failEventStream: true,
           startupPhase: "launch",
           releaseRecorded,
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 shows a failed live mode switch until one succeeds", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const applied = yield* Ref.make<ReadonlyArray<string>>([]);
+    const effect = Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const projectId = yield* idAllocator.allocate.project({
+        fixtureName: "provider-session-manager-live-mode",
+      });
+      const threadId = yield* idAllocator.allocate.thread({
+        fixtureName: "provider-session-manager-live-mode",
+        projectId,
+      });
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const switchTo = (runtimeMode: "approval-required" | "full-access") =>
+        manager.updateRuntimePolicy({
+          providerSessionId,
+          threadId,
+          runtimePolicy: { ...runtimePolicy, runtimeMode },
+        });
+      const lastError = projectionStore
+        .getThreadProjection(threadId)
+        .pipe(
+          Effect.map(
+            (projection) =>
+              projection.providerSessions.find((session) => session.id === providerSessionId)
+                ?.lastError,
+          ),
+        );
+
+      yield* switchTo("approval-required");
+      assert.equal(yield* lastError, ProviderSessionManager.LIVE_RUNTIME_MODE_FAILED_MESSAGE);
+      assert.isTrue(Option.isSome(yield* manager.get(providerSessionId)));
+      yield* switchTo("full-access");
+      assert.isNull(yield* lastError);
+      assert.deepEqual(yield* Ref.get(applied), ["approval-required", "full-access"]);
+    });
+
+    yield* effect.pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 1000,
+          updateRuntimePolicy: (policy) =>
+            Ref.update(applied, (modes) => [...modes, policy.runtimeMode]).pipe(
+              Effect.andThen(
+                policy.runtimeMode === "approval-required"
+                  ? unimplemented("set_mode rejected")
+                  : Effect.void,
+              ),
+            ),
         }),
       ),
     );

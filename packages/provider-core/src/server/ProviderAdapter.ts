@@ -871,6 +871,13 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly interruptTurn: (
     input: ProviderAdapterV2InterruptInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
+  /**
+   * Applies a runtime policy change to the live session, including a turn in progress.
+   * Absent when the adapter applies the policy on its next turn instead.
+   */
+  readonly updateRuntimePolicy?: (
+    runtimePolicy: ProviderAdapterV2RuntimePolicy,
+  ) => Effect.Effect<void, ProviderAdapterV2Error>;
   readonly stopSubagent?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly nativeTaskId: string;

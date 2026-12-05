@@ -20,6 +20,7 @@ import {
   type OrchestrationV2TurnItem,
   isDeliveredProviderTurn,
   parseGoalCommand,
+  type ProviderSessionId,
   RunId,
   RunAttemptId,
   NodeId,
@@ -389,6 +390,11 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly rootNodeId: NodeId;
     readonly message?: string;
   }) => Effect.Effect<void, ProviderTurnStartError | ProviderTurnStartRunStateMissingError>;
+  /** Resolves the thread's policy as a turn start would and pushes it to the live session. */
+  readonly applyRuntimeMode: (input: {
+    readonly threadId: ThreadId;
+    readonly providerSessionId: ProviderSessionId;
+  }) => Effect.Effect<void>;
 }
 
 export class ProviderTurnStartServiceV2 extends Context.Service<
@@ -2973,6 +2979,31 @@ export const layer: Layer.Layer<
               isProviderTurnStartRunStateMissingError(cause)
                 ? cause
                 : new ProviderTurnStartError({ runId, cause }),
+            ),
+          ),
+      ),
+      applyRuntimeMode: Effect.fn("ProviderTurnStartService.applyRuntimeMode")(
+        function* (input) {
+          const thread = yield* projectionStore.getThread(input.threadId);
+          if (thread.deletedAt !== null) return;
+          const resolved = yield* runtimePolicy.resolve({
+            thread,
+            modelSelection: thread.modelSelection,
+          });
+          yield* providerSessions.updateRuntimePolicy({
+            providerSessionId: input.providerSessionId,
+            threadId: input.threadId,
+            runtimePolicy: resolved,
+          });
+        },
+        (effect, input) =>
+          effect.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.provider-session.runtime-mode-resolve-failed", {
+                threadId: input.threadId,
+                providerSessionId: input.providerSessionId,
+                cause,
+              }),
             ),
           ),
       ),

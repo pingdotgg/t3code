@@ -304,6 +304,16 @@ export interface ProviderSessionManagerV2Shape {
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
+   * Pushes a runtime policy change to a live session whose adapter applies it in session. A
+   * failure is logged and shown on the session rather than retried; the adapter restarts its
+   * runtime on the next turn.
+   */
+  readonly updateRuntimePolicy: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly threadId: ThreadId;
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  }) => Effect.Effect<void>;
+  /**
    * Releases the session unless, at the moment of removal, a turn is busy on it other than one
    * of `ownProviderThreadIds` from a run up to `throughRunOrdinal`. Checked atomically with turn
    * starts. Succeeds with whether it was released.
@@ -392,6 +402,9 @@ export interface ProviderSessionManagerV2LayerOptions {
   readonly maxIdlePinMs?: number;
   readonly configureMcp?: boolean;
 }
+
+export const LIVE_RUNTIME_MODE_FAILED_MESSAGE =
+  "The running session did not switch to the new mode. Your next message restarts the agent in it.";
 
 function releaseStatusFor(
   reason: ProviderSessionReleaseReason,
@@ -3964,6 +3977,54 @@ export const layerWithOptions = (
                 ),
             );
           },
+        ),
+        updateRuntimePolicy: Effect.fn("ProviderSessionManager.updateRuntimePolicy")(
+          function* (input) {
+            const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+            const update = entry?.runtime.updateRuntimePolicy;
+            if (entry === undefined || update === undefined) return;
+            if (!entry.attachedThreadIds.has(input.threadId)) return;
+            const result = yield* Effect.result(update(input.runtimePolicy));
+            if (result._tag === "Failure") {
+              yield* Effect.logWarning("orchestration-v2.driver-session.runtime-mode-failed", {
+                providerSessionId: input.providerSessionId,
+                threadId: input.threadId,
+                runtimeMode: input.runtimePolicy.runtimeMode,
+                cause: result.failure,
+              });
+            }
+            const lastError = result._tag === "Failure" ? LIVE_RUNTIME_MODE_FAILED_MESSAGE : null;
+            const projected = yield* projectionStore
+              .getThreadProviderContext(input.threadId)
+              .pipe(
+                Effect.map((context) =>
+                  context.providerSessions.find(
+                    (session) => session.id === input.providerSessionId,
+                  ),
+                ),
+              );
+            const session = projected ?? entry.runtime.providerSession;
+            // Success clears only this banner, never another failure's.
+            if (lastError === null && session.lastError !== LIVE_RUNTIME_MODE_FAILED_MESSAGE)
+              return;
+            if (session.lastError === lastError) return;
+            yield* writeProviderSessionEvents({
+              runtime: entry.runtime,
+              threadIds: entry.attachedThreadIds,
+              type: "provider-session.updated",
+              payload: { ...session, lastError, updatedAt: yield* DateTime.now },
+            });
+          },
+          (effect, input) =>
+            effect.pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.driver-session.runtime-mode-report-failed", {
+                  providerSessionId: input.providerSessionId,
+                  threadId: input.threadId,
+                  cause,
+                }),
+              ),
+            ),
         ),
         detach: Effect.fn("ProviderSessionManager.detach")(
           function* (input) {

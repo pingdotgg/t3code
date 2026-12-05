@@ -260,6 +260,11 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "provider-session.runtime-mode.set":
+            return providerTurnStart.applyRuntimeMode({
+              threadId: effect.threadId,
+              providerSessionId: effect.request.providerSessionId,
+            });
           case "provider-session.apply-thread-title":
             return providerTurnControl
               .applyThreadTitle({ threadId: effect.threadId, title: effect.request.title })
