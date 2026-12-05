@@ -2371,52 +2371,38 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // During a reconnect, reconcile settles kept calls itself once it has read OpenCode's jobs.
     let reconciling = false;
     let reconciles = 0;
-    const releaseQuiet = Effect.fnUntraced(function* (
-      state: ThreadState,
-      moved: (session: ThreadState) => boolean = () => false,
-    ) {
+    const releaseQuiet = Effect.fnUntraced(function* (state: ThreadState) {
       if (reconciling) return;
       for (
         let current: ThreadState = state;
         current.subagent !== undefined;
         current = current.subagent.call.state
       ) {
-        if (
-          moved(current) ||
-          current.active !== undefined ||
-          busy.has(current.sessionId) ||
-          hasBackground(current)
-        )
+        if (current.active !== undefined || busy.has(current.sessionId) || hasBackground(current))
           return;
         for (const call of callsAttachedTo(current)) {
           if (call.reported !== undefined) yield* settleCall(call, "completed", call.reported);
         }
       }
     });
-    // The walk stops at a session that started a busy period meanwhile, whose end brings its own
-    // release, or at its first session if that one reported; a report above may predate the end
-    // that scheduled it. A reconnect judges kept calls itself.
+    // Dropped when the session it starts from ran or reported meanwhile, which brings its own
+    // release, or when a reconnect, which judges kept calls itself, came in between. Sessions above
+    // need no such check: one still running stops the walk, and a report from one may predate the
+    // end that scheduled it.
     const releaseQuietAfter = Effect.fnUntraced(function* (
       state: ThreadState,
       delay: Duration.Input,
     ) {
       if (reconciling || state.subagent === undefined) return;
-      const progress = (session: ThreadState) =>
-        session.starts + (session === state ? session.reportsSent : 0);
-      const seen = new Map<ThreadState, number>();
-      for (let current: ThreadState | undefined = state; current?.subagent !== undefined;) {
-        seen.set(current, progress(current));
-        current = current.subagent.call.state;
-      }
+      const progress = () => state.starts + state.reportsSent;
+      const seen = progress();
       const since = reconciles;
       yield* Effect.forkIn(
         Effect.sleep(delay).pipe(
           Effect.andThen(
             lock.withPermit(
               Effect.suspend(() =>
-                reconciles === since
-                  ? releaseQuiet(state, (session) => seen.get(session) !== progress(session))
-                  : Effect.void,
+                reconciles === since && progress() === seen ? releaseQuiet(state) : Effect.void,
               ),
             ),
           ),

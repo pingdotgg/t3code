@@ -2314,38 +2314,64 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("releases a kept grandchild whose unseen quiet end its caller outlives", () =>
-    Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed([
-        ...keptChain,
-        { type: "runtime_exit", status: "success" } as const,
-        out("event.subscribe"),
-        out("session.active"),
-        replyData("session.active", { [GRAND]: { type: "running" } }),
-        out("permission.list", { sessionID: GRAND }),
-        replyData("permission.list", []),
-        out("session.form.list", { sessionID: GRAND }),
-        replyData("session.form.list", []),
-        event("session.execution.succeeded", { sessionID: GRAND }),
-        // Something else wakes the child, which then reports with nothing running below it.
+  it.effect.each([
+    {
+      name: "reports with nothing running below it",
+      reaction: [
         event("session.execution.started", { sessionID: CHILD }),
         childStep(3),
         childSaid("CHILD_FINAL", 3),
         event("session.execution.succeeded", { sessionID: CHILD }),
         childReport("msg_report_3", "CHILD_FINAL"),
-      ]);
-      const watch = yield* watchCalls(runtime, thread);
-      yield* runtime.startTurn(withLineage(thread));
-      yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
-      yield* TestClock.adjust("5 seconds");
-      yield* watch.until(
-        () => settled(watch.calls.get("Grand")?.status) && watch.state.roster?.length === 0,
-      );
-      assert.deepEqual(Object.fromEntries(watch.calls), {
-        Sleep: { status: "completed", result: "CHILD_FINAL" },
-        Grand: { status: "completed", result: "GRAND_STARTED" },
-      });
-    }),
+      ],
+      reported: true,
+      result: "CHILD_FINAL",
+    },
+    {
+      name: "runs an empty busy period",
+      reaction: [
+        event("session.execution.started", { sessionID: CHILD }),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+      ],
+      reported: false,
+      result: "CHILD_WAITING",
+    },
+  ])(
+    "releases a kept grandchild whose unseen quiet end is followed by its caller that $name",
+    ({ reaction, reported, result }) =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed([
+          ...keptChain,
+          { type: "runtime_exit", status: "success" } as const,
+          out("event.subscribe"),
+          out("session.active"),
+          replyData("session.active", { [GRAND]: { type: "running" } }),
+          out("permission.list", { sessionID: GRAND }),
+          replyData("permission.list", []),
+          out("session.form.list", { sessionID: GRAND }),
+          replyData("session.form.list", []),
+          event("session.execution.succeeded", { sessionID: GRAND }),
+          // Something else wakes the child within the wait.
+          ...reaction,
+        ]);
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() =>
+          reported
+            ? settled(watch.calls.get("Sleep")?.status)
+            : watch.childTurns.get(`${CHILD}:turn:3`) === "completed",
+        );
+        yield* TestClock.adjust("5 seconds");
+        yield* watch.until(
+          () =>
+            ["Sleep", "Grand"].every((title) => settled(watch.calls.get(title)?.status)) &&
+            watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(Object.fromEntries(watch.calls), {
+          Sleep: { status: "completed", result },
+          Grand: { status: "completed", result: "GRAND_STARTED" },
+        });
+      }),
   );
 
   it.effect(
