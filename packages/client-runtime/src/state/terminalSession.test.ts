@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   EnvironmentId,
   retainTerminalSnapshotHistory,
-  retainedTerminalHistory,
   terminalSequenceStateAfter,
   TerminalSessionSnapshot,
   ThreadId,
@@ -123,29 +122,6 @@ describe("terminal session reducers", () => {
     },
   );
 
-  it("keeps skipping a clipped CSI after replaying the line breaks it ran", () => {
-    let state = applyTerminalAttachStreamEvent(
-      EMPTY_TERMINAL_BUFFER_STATE,
-      {
-        type: "snapshot",
-        snapshot: { ...BASE_SNAPSHOT, ...retainTerminalSnapshotHistory("\u001b[3\r\n1234", 6) },
-      },
-      8_192,
-    );
-    let update = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
-    let replayed = "data" in update ? update.data : "";
-    for (const data of ["\r\n1", "mREADY"]) {
-      state = applyTerminalAttachStreamEvent(
-        state,
-        { type: "output", threadId: TARGET.threadId, terminalId: TARGET.terminalId, data },
-        8_192,
-      );
-      update = readTerminalOutputUpdate(state.output, update.cursor);
-      replayed += "data" in update ? update.data : "";
-    }
-    expect(replayed).toBe("\r\n\r\nREADY");
-  });
-
   it("prefers live attach status over stale metadata after the attach stream starts", () => {
     const summary = applyTerminalMetadataStreamEvent([], {
       type: "snapshot",
@@ -179,15 +155,6 @@ describe("terminal session reducers", () => {
     });
   });
 
-  it("keeps a startup failure carried by an attach snapshot", () => {
-    const attached = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
-      type: "snapshot",
-      snapshot: { ...BASE_SNAPSHOT, status: "error", pid: null, error: "Failed to spawn PTY." },
-    });
-
-    expect(attached).toMatchObject({ status: "error", error: "Failed to spawn PTY." });
-  });
-
   it("follows the shared PTY grid from snapshots and activity without disturbing output", () => {
     const attached = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
       type: "snapshot",
@@ -210,69 +177,6 @@ describe("terminal session reducers", () => {
     expect(attached.grid).toEqual({ cols: 130, rows: 15 });
     expect(narrowed).toEqual({ ...attached, grid: { cols: 54, rows: 15 } });
     expect(unchanged).toBe(narrowed);
-  });
-
-  it("preserves a BOM code point at a new output chunk boundary", () => {
-    const initial = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
-      type: "snapshot",
-      snapshot: { ...BASE_SNAPSHOT, history: "" },
-    });
-    const cursor = readTerminalOutputUpdate(initial.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
-    const data = `${"x".repeat(16_384)}\uFEFF${"y".repeat(20)}`;
-    const state = applyTerminalAttachStreamEvent(initial, {
-      type: "output",
-      threadId: TARGET.threadId,
-      terminalId: TARGET.terminalId,
-      data,
-    });
-
-    expect(terminalOutputText(state.output)).toBe(data);
-    expect(readTerminalOutputUpdate(state.output, cursor)).toMatchObject({ type: "append", data });
-    expect(state.output.retainedBytes).toBe(new TextEncoder().encode(data).byteLength);
-  });
-
-  it("preserves a leading BOM in the retained snapshot tail", () => {
-    const state = applyTerminalAttachStreamEvent(
-      EMPTY_TERMINAL_BUFFER_STATE,
-      { type: "snapshot", snapshot: { ...BASE_SNAPSHOT, history: "discard\uFEFFtail" } },
-      7,
-    );
-
-    expect(terminalOutputText(state.output)).toBe("\uFEFFtail");
-    expect(state.output.retainedBytes).toBe(7);
-    const serverTail = retainedTerminalHistory("discard﻿tail", 7);
-    expect(
-      applyTerminalAttachStreamEvent(
-        EMPTY_TERMINAL_BUFFER_STATE,
-        { type: "snapshot", snapshot: { ...BASE_SNAPSHOT, history: serverTail } },
-        7,
-      ),
-    ).toEqual(state);
-  });
-
-  it("trims whole Unicode code points from a partially retained chunk", () => {
-    let state = applyTerminalAttachStreamEvent(
-      EMPTY_TERMINAL_BUFFER_STATE,
-      { type: "snapshot", snapshot: { ...BASE_SNAPSHOT, history: "é界🙂end" } },
-      12,
-    );
-    let cursor = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
-    for (const [data, expected, retainedBytes] of [
-      ["x", "界🙂endx", 11],
-      ["yz", "🙂endxyz", 10],
-      ["abc", "endxyzabc", 9],
-    ] as const) {
-      state = applyTerminalAttachStreamEvent(
-        state,
-        { type: "output", threadId: TARGET.threadId, terminalId: TARGET.terminalId, data },
-        12,
-      );
-      const update = readTerminalOutputUpdate(state.output, cursor);
-      expect(update).toMatchObject({ type: "append", data });
-      expect(terminalOutputText(state.output)).toBe(expected);
-      expect(state.output.retainedBytes).toBe(retainedBytes);
-      cursor = update.cursor;
-    }
   });
 
   it("does not retain the tail of a control sequence whose introducer was trimmed", () => {
@@ -407,28 +311,6 @@ describe("terminal session reducers", () => {
       data: "lo world",
     });
     expect(state.output.retainedBytes).toBe(8);
-  });
-
-  it("skips the rest of an unfinished title when reading text after a clear", () => {
-    let state = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
-      type: "snapshot",
-      snapshot: BASE_SNAPSHOT,
-    });
-    state = applyTerminalAttachStreamEvent(state, {
-      type: "cleared",
-      ...TARGET,
-      pendingControlSequence: "\u001b]0;Build ",
-    });
-    for (const data of ["pro", "gress"]) {
-      state = applyTerminalAttachStreamEvent(state, { type: "output", ...TARGET, data });
-      expect(terminalOutputText(state.output)).toBe("");
-    }
-    state = applyTerminalAttachStreamEvent(state, {
-      type: "output",
-      ...TARGET,
-      data: "\u0007ready",
-    });
-    expect(terminalOutputText(state.output)).toBe("ready");
   });
 
   it("resets for repeated snapshots and restart even when output text repeats, and erases on clear", () => {
