@@ -2133,14 +2133,18 @@ export const make = Effect.gen(function* () {
 
     const remoteUrl = yield* readRemoteUrlNullable(cwd, remoteName);
     let repositoryNameWithOwner = parseRepositoryNameWithOwnerFromRemoteUrl(remoteUrl);
-    // A URL path the generic parser can't settle (a mount, or percent escapes) is the host's to read.
+    const knownKind =
+      remoteUrl === null ? undefined : sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind;
+    // A URL path the generic parser can't settle (a mount, percent escapes, or a known host's own
+    // spelling such as TanStack Source's `@owner`) is the host's to read.
     if (
       remoteUrl !== null &&
       /^https?:\/\//iu.test(remoteUrl) &&
       ((repositoryNameWithOwner?.split("/").length ?? 0) > 2 ||
-        repositoryNameWithOwner?.includes("%"))
+        repositoryNameWithOwner?.includes("%") ||
+        (knownKind !== undefined && knownKind !== "unknown"))
     ) {
-      const kind = sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind;
+      const kind = knownKind;
       const provider =
         kind === undefined
           ? undefined
@@ -2470,6 +2474,29 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.orElseSucceed(() => false));
   });
 
+  // A branch whose upstream is on another forge than the checkout's remotes name (a TanStack
+  // Source companion in a GitHub checkout) has its pull request on that forge.
+  const branchChangeRequestProvider = Effect.fn("GitManager.branchChangeRequestProvider")(
+    function* (cwd: string, remoteName: string | null) {
+      const provider = yield* sourceControlProvider(cwd);
+      if (remoteName === null) return provider;
+      const remoteUrl = yield* readRemoteUrlNullable(cwd, remoteName);
+      const remoteProvider =
+        remoteUrl === null ? null : sourceControlDefinitions.recognizeRemote(remoteUrl);
+      if (
+        remoteUrl === null ||
+        remoteProvider === null ||
+        remoteProvider.kind === "unknown" ||
+        remoteProvider.kind === provider.kind
+      )
+        return provider;
+      return (yield* sourceControlProviders.resolveHandle({
+        cwd,
+        context: { provider: remoteProvider, remoteName, remoteUrl },
+      })).provider;
+    },
+  );
+
   const findOpenPr = Effect.fn("findOpenPr")(function* (
     cwd: string,
     headContext: Pick<
@@ -2479,10 +2506,11 @@ export const make = Effect.gen(function* () {
       | "headRepositoryNameWithOwner"
       | "headRepositoryOwnerLogin"
       | "isCrossRepository"
+      | "remoteName"
     >,
     ownerHeadSelector?: string,
   ) {
-    const provider = yield* sourceControlProvider(cwd);
+    const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
     const probe = headBranchProbe(provider, headContext.headSelectors, "open", ownerHeadSelector);
     for (const headSelector of probe.headSelectors) {
       const pullRequests = yield* provider.listChangeRequests({
@@ -2540,7 +2568,7 @@ export const make = Effect.gen(function* () {
   ) {
     const parsedByNumber = new Map<number, PullRequestInfo>();
 
-    const provider = yield* sourceControlProvider(cwd);
+    const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
     const probe = headBranchProbe(
       provider,
       headContext.headSelectors,

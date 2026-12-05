@@ -763,7 +763,15 @@ function makeManager(input?: {
         SourceControlProviderRegistry.SourceControlProviderRegistry.of({
           resolveLink: (input) => provider.resolveLink?.(input),
           get: (kind) => Effect.succeed(input?.providersByKind?.[kind] ?? provider),
-          resolveHandle: () => Effect.succeed({ provider, context: null }),
+          resolveHandle: (handleInput) => {
+            const kind = handleInput.context?.provider.kind;
+            const other = kind === undefined ? undefined : input?.providersByKind?.[kind];
+            return Effect.succeed(
+              other === undefined
+                ? { provider, context: null }
+                : { provider: other, context: handleInput.context ?? null },
+            );
+          },
           resolve: () => Effect.succeed(provider),
           discover: Effect.succeed([]),
         }),
@@ -7398,6 +7406,71 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(source.calls.map((call) => call.operation)).toContain("getChangeRequest");
       expect(providerCalls).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "finds a branch's TanStack Source PR when it tracks a Source remote in a GitHub checkout",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const originDir = yield* createBareRemote();
+        const companionDir = yield* createBareRemote();
+        const companionUrl = "https://source.tanstack.com/@pingdotgg/t3code.private.git";
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "origin",
+          "https://github.com/pingdotgg/t3code.git",
+          originDir,
+        );
+        yield* runGit(repoDir, ["push", "origin", "main"]);
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "pingdotgg",
+          companionUrl,
+          companionDir,
+        );
+        yield* runGit(repoDir, [
+          "config",
+          "remote.pingdotgg.fetch",
+          "+refs/heads/*:refs/remotes/pingdotgg/*",
+        ]);
+        yield* runGit(repoDir, ["checkout", "-b", "t3/private-fix"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "private.txt"), "private\n");
+        yield* runGit(repoDir, ["add", "private.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Private fix"]);
+        yield* runGit(repoDir, ["push", "-u", "pingdotgg", "t3/private-fix"]);
+        const url = "https://source.tanstack.com/@pingdotgg/t3code/pull/42";
+        const source = createFakeSourceControlProvider({
+          kind: "tanstack-source",
+          prListOtherwise: [
+            {
+              number: 42,
+              title: "Private fix",
+              url,
+              baseRefName: "main",
+              headRefName: "t3/private-fix",
+              state: "open",
+              isCrossRepository: true,
+              headRepositoryNameWithOwner: "pingdotgg/t3code.private",
+              headRepositoryOwnerLogin: "pingdotgg",
+            },
+          ],
+        });
+        const { manager, providerCalls } = yield* makeManager({
+          providersByKind: {
+            "tanstack-source": {
+              ...source.service,
+              // Source spells the owner `@owner` in its URLs; its provider reads past that.
+              repositoryNameFromRemoteUrl: (remoteUrl) =>
+                remoteUrl === companionUrl ? "pingdotgg/t3code.private" : null,
+            },
+          },
+        });
+        const remote = yield* manager.remoteStatus({ cwd: repoDir });
+        expect(remote?.pr).toMatchObject({ number: 42, url });
+        expect(providerCalls.some((call) => call.operation === "listChangeRequests")).toBe(false);
+      }),
   );
 
   it.effect.each([
