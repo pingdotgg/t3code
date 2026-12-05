@@ -5,6 +5,7 @@ import UIKit
 class ToolPane: UIViewController {
     let tools: ThreadTools
     private let switcher = UIStackView()
+    private var needsSwitcher: Bool { switcher.arrangedSubviews.count > 1 }
     private var bottom: NSLayoutConstraint?
 
     init(tools: ThreadTools) {
@@ -27,7 +28,24 @@ class ToolPane: UIViewController {
             switcher.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
             switcher.heightAnchor.constraint(equalToConstant: 48)
         ])
+        // The keyboard guide can move without a layout pass in this pane.
+        NotificationCenter.default.addObserver(self, selector: #selector(updateSwitcherVisibility),
+            name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         attachTools()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateSwitcherVisibility()
+    }
+
+    @objc private func updateSwitcherVisibility() {
+        // Hide covered buttons from accessibility. Keep the tool frame steady
+        // so the editor can still measure the keyboard and show its own keys.
+        let keyboard = view.keyboardLayoutGuide.layoutFrame
+        let covered = !keyboard.isEmpty && keyboard.minY <= switcher.frame.minY
+        let hidden = !needsSwitcher || covered
+        if switcher.isHidden != hidden { switcher.isHidden = hidden }
     }
 
     func showSwitcher(_ items: [UIBarButtonItem]) {
@@ -44,9 +62,9 @@ class ToolPane: UIViewController {
             if item.isSelected { button.accessibilityTraits.insert(.selected) }
             switcher.addArrangedSubview(button)
         }
-        switcher.isHidden = switcher.arrangedSubviews.count < 2
+        updateSwitcherVisibility()
         bottom?.isActive = false
-        bottom = tools.view.bottomAnchor.constraint(equalTo: switcher.isHidden ? view.bottomAnchor : switcher.topAnchor)
+        bottom = tools.view.bottomAnchor.constraint(equalTo: needsSwitcher ? switcher.topAnchor : view.bottomAnchor)
         bottom?.isActive = true
     }
 

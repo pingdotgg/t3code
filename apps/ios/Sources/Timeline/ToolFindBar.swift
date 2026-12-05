@@ -76,6 +76,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         count.adjustsFontForContentSizeCategory = true
         count.adjustsFontSizeToFitWidth = true
         count.minimumScaleFactor = 0.65
+        count.numberOfLines = 2
         count.textAlignment = .center
         count.accessibilityTraits.insert(.updatesFrequently)
         controls.addArrangedSubview(count)
@@ -93,7 +94,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         add(previous, "chevron.up", String(localized: "Previous Result"), #selector(back))
         add(nextButton, "chevron.down", String(localized: "Next Result"), #selector(forward))
         add(UIButton(type: .system), "xmark", String(localized: "Close"), #selector(close))
-        updateCount()
+        updateResults()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -123,7 +124,9 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         settings.isSelected = matchCase || method != .contains
     }
 
-    private var rowHeight: CGFloat { max(44, field.intrinsicContentSize.height, count.font.lineHeight) }
+    private var rowHeight: CGFloat {
+        max(44, field.intrinsicContentSize.height, count.font.lineHeight * (text.parts == nil ? 1 : 2))
+    }
     private func stacks(_ width: CGFloat) -> Bool {
         width < 390 || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
     }
@@ -183,7 +186,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         let start = text.searchOffset
         text.clearHighlight(keepPosition: false)
         revealResult = !keepingPosition
-        guard let value = field.text, !value.isEmpty else { updateCount(); return }
+        guard let value = field.text, !value.isEmpty else { updateResults(); return }
         let query = TimelineQuery(text: value, options: matchCase ? [] : .caseInsensitive,
                                   matchStart: method != .contains, matchEnd: method == .fullWord)
         let source = text.searchSource
@@ -193,10 +196,9 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
             searching = nil
             matches = results
             current = index
-            if results.count > 0 { text.showMatch(results[current], follow: revealResult) }
-            updateCount()
+            updateResults()
         }
-        updateCount()
+        updateResults()
     }
 
     @objc func back() { step(.backward) }
@@ -206,22 +208,25 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         guard let matches, matches.count > 0, field.markedTextRange == nil else { return }
         onRead?()
         current = (current + (direction == .forward ? 1 : -1) + matches.count) % matches.count
-        text.showMatch(matches[current], follow: true)
-        updateCount()
+        revealResult = true
+        updateResults()
         if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: count.text) }
     }
 
-    private func updateCount() {
+    private func updateResults() {
         let total = matches?.count ?? 0
         previous.isEnabled = total > 0
         nextButton.isEnabled = total > 0
         if searching != nil {
             count.text = "…"
-        } else if total == 0 {
-            count.text = field.hasText ? String(localized: "No matches") : nil
-        } else {
+        } else if let matches, total > 0 {
+            let result = matches[current]
+            text.showMatch(result, follow: revealResult)
             let index = current + 1
-            count.text = String(localized: "\(index) of \(total)")
+            let progress = String(localized: "\(index) of \(total)")
+            count.text = text.parts.map { progress + "\n" + $0.title(at: result.location) } ?? progress
+        } else {
+            count.text = field.hasText ? String(localized: "No matches") : nil
         }
         setNeedsLayout()
     }

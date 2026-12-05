@@ -38,7 +38,7 @@
 "1 day" = "1 Tag";
 "1 token" = "1 Token";
 "[Image]" = "[Bild]";
-"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "Sobald das Speichern bestätigt ist, werden die lokalen Sicherungskopien dieser Datei gelöscht. Wenn du Kopien behalten möchtest, brich ab und exportiere sie über das Menü am Dateinamen.";
+"A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "Sobald das Speichern bestätigt ist, werden die lokalen Sicherungskopien dieser Datei gelöscht. Exportiere vorher die Kopien, die du behalten möchtest.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Ein Gast sieht den ganzen Thread samt Befehlsausgaben und Überlegungen. Du prüfst jede Nachricht, bevor sie an den Agenten geht.";
 "A new draft includes this URL. Check the branch before sending." = "Ein neuer Entwurf enthält diese URL. Prüfe vor dem Senden den Branch.";
 "A rule in the agent’s settings requires approval even with full access." = "Eine Regel in den Agenteneinstellungen verlangt auch bei Vollzugriff eine Genehmigung.";
@@ -434,6 +434,7 @@
 "Discard changes to the queued message?" = "Änderungen an der wartenden Nachricht verwerfen?";
 "Discard changes?" = "Änderungen verwerfen?";
 "Discard draft?" = "Diesen Entwurf verwerfen?";
+"Discarding this draft also deletes its recovery copies on this device. Export any copies you want to keep first." = "Wenn du diesen Entwurf verwirfst, werden auch seine Sicherungskopien auf diesem Gerät gelöscht. Exportiere vorher die Kopien, die du behalten möchtest.";
 "Disconnected" = "Getrennt";
 "Discovering sign-in methods…" = "Anmeldemethoden werden gesucht…";
 "Discussion" = "Diskussion";

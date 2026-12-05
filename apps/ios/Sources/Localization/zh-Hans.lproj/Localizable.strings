@@ -38,7 +38,7 @@
 "1 day" = "1 天";
 "1 token" = "1 token";
 "[Image]" = "[图片]";
-"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "确认保存成功后，此设备上用于恢复该文件的副本将被删除。如需保留副本，请先取消，再从文件名菜单中导出所需的副本。";
+"A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "确认保存成功后，此设备上用于恢复该文件的副本将被删除。请先导出要保留的副本。";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "访客可以查看完整会话，包括命令输出和推理过程。每条消息都需你审核后才会发送给智能体。";
 "A new draft includes this URL. Check the branch before sending." = "新草稿包含此网址。请先检查分支，再发送。";
 "A rule in the agent’s settings requires approval even with full access." = "根据智能体设置中的规则，即使拥有完全访问权限也需批准。";
@@ -434,6 +434,7 @@
 "Discard changes to the queued message?" = "放弃对排队消息的更改？";
 "Discard changes?" = "放弃更改？";
 "Discard draft?" = "放弃此草稿？";
+"Discarding this draft also deletes its recovery copies on this device. Export any copies you want to keep first." = "放弃此草稿也会删除保存在此设备上的草稿恢复副本。请先导出要保留的副本。";
 "Disconnected" = "已断开";
 "Discovering sign-in methods…" = "正在查找登录方式…";
 "Discussion" = "讨论";

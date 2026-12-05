@@ -353,7 +353,6 @@ final class ConnectViewController: UITableViewController {
             content.secondaryText = pendingEmail
             content.image = UIImage(systemName: "number")
         case .environment(let environment):
-            content.text = environment.label
             content.image = UIImage(systemName: "desktopcomputer")
             content.textProperties.numberOfLines = 0
             content.secondaryTextProperties.numberOfLines = 0
@@ -391,15 +390,31 @@ final class ConnectViewController: UITableViewController {
     private func machineControl(_ environment: LinkedEnvironment, content: inout UIListContentConfiguration) -> UIView {
         let id = environment.environmentId
         let saved = accounts.saved.first { $0.id == id }
-        let name = saved.map(accounts.machineName) ?? environment.label
-        if let saved, name != saved.address {
-            content.text = saved.name == environment.label ? name : environment.label + " · " + name
+        // The approval code identifies the phone and can be identical on several machines.
+        let linkedIDs = rows.compactMap { row -> String? in
+            guard case .environment(let other) = row, other.label == environment.label, other.environmentId != id else { return nil }
+            return other.environmentId
+        }
+        let savedIDs = accounts.saved.filter { $0.name == environment.label && $0.id != id }.map(\.id)
+        let name = MachineInbox.distinctName(environment.label, id: id, otherIDs: linkedIDs + savedIDs)
+        content.text = name
+        if let saved, saved.name != environment.label {
+            content.text = name + " · " + accounts.machineName(saved)
+        }
+        let address = environment.endpoint.flatMap { endpoint -> String? in
+            let url = endpoint.httpBaseUrl
+            guard let host = url.host(), !host.isEmpty else { return nil }
+            return url.port.map { host + ":" + String($0) } ?? host
+        }
+        func detail(_ message: String) -> String {
+            [address, message].compactMap { $0 }.joined(separator: "\n")
         }
         let retry = UIAction { [weak self] _ in self?.connect(id) }
         func button(_ title: String, action: UIAction? = nil) -> UIButton {
             var config = UIButton.Configuration.plain()
             config.title = title
             let button = UIButton(configuration: config)
+            button.accessibilityLabel = title + " · " + name
             button.addAction(action ?? retry, for: .touchUpInside)
             button.isEnabled = operation == nil
             button.sizeToFit()
@@ -407,13 +422,14 @@ final class ConnectViewController: UITableViewController {
         }
         switch requests.states[id] {
         case .connecting:
-            content.secondaryText = String(localized: "Connecting…")
+            content.secondaryText = detail(String(localized: "Connecting…"))
             return button(String(localized: "Cancel"), action: UIAction { [weak self] _ in self?.cancel(id) })
         case .approval(let code):
-            content.secondaryText = code + "\n" + String(localized: "In Sharing & access on \(environment.label), approve this device if the code matches.")
+            let instruction = String(localized: "In Sharing & access on \(name), approve this device if the code matches.")
+            content.secondaryText = detail(code + "\n" + instruction)
             return button(String(localized: "Continue"))
         case .failed(let message):
-            content.secondaryText = message
+            content.secondaryText = detail(message)
             content.secondaryTextProperties.color = .systemOrange
             return button(String(localized: "Retry"))
         case nil: break
@@ -422,7 +438,7 @@ final class ConnectViewController: UITableViewController {
             content.secondaryText = accounts.connectionLabel(saved)
             if !saved.isCloud { return button(String(localized: "Use T3 Connect")) }
         } else {
-            content.secondaryText = environment.endpoint?.httpBaseUrl.host()
+            content.secondaryText = address
         }
         let toggle = machineSwitch(name: name, enabled: saved != nil && accounts.enabled(id)) { [weak self] enabled in
             guard let self, operation == nil else { return }

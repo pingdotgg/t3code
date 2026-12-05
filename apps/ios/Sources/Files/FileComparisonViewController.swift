@@ -12,6 +12,11 @@ extension FileEdits.Draft {
         }
         return copies
     }
+
+    func repairExports(_ damage: DamagedFile) -> [(title: String, suffix: String, bytes: Data)] {
+        [(String(localized: "Save damaged file to Files"), ".damaged", damage.bytes)]
+            + backupExports.filter { $0.bytes != damage.bytes }
+    }
 }
 
 final class FileComparisonViewController: UITableViewController {
@@ -64,11 +69,8 @@ final class FileComparisonViewController: UITableViewController {
             comparison = diff
             self.sections = sections
             if case let .repair(damage, draft, _) = mode {
-                var rows: [Row] = [
-                    .damage,
-                    .export(title: String(localized: "Save damaged file to Files"), suffix: ".damaged", bytes: damage.bytes),
-                ]
-                for copy in draft.backupExports where copy.bytes != damage.bytes {
+                var rows: [Row] = [.damage]
+                for copy in draft.repairExports(damage) {
                     rows.append(.export(title: copy.title, suffix: copy.suffix, bytes: copy.bytes))
                 }
                 self.sections.insert(rows, at: 0)

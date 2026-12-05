@@ -40,6 +40,7 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
         backgroundColor = .black
         viewport.backgroundColor = .black
         viewport.clipsToBounds = true
+        viewport.contentMode = .topLeft
         addSubview(viewport)
         viewport.onReply = { [weak self] in self?.onInput?($0, true) }
 

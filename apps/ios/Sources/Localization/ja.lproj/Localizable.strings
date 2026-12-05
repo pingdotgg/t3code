@@ -38,7 +38,7 @@
 "1 day" = "1日";
 "1 token" = "1 トークン";
 "[Image]" = "[画像]";
-"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "保存が確認されると、このファイルのバックアップがデバイスから削除されます。残しておきたい場合は、キャンセルしてファイル名のメニューから必要なバックアップを書き出してください。";
+"A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "保存が確認されると、このファイルのバックアップがデバイスから削除されます。残しておきたいバックアップは先に書き出してください。";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "ゲストはコマンド出力や推論を含むスレッド全体を閲覧できます。エージェントに送る前に各メッセージを確認できます。";
 "A new draft includes this URL. Check the branch before sending." = "この URL を含む下書きを作成します。送信前にブランチを確認してください。";
 "A rule in the agent’s settings requires approval even with full access." = "エージェントの設定により、フルアクセスでも承認が必要です。";
@@ -434,6 +434,7 @@
 "Discard changes to the queued message?" = "送信待ちのメッセージへの変更を破棄しますか？";
 "Discard changes?" = "変更を破棄しますか？";
 "Discard draft?" = "この下書きを破棄しますか？";
+"Discarding this draft also deletes its recovery copies on this device. Export any copies you want to keep first." = "この下書きを破棄すると、デバイスに保存されている下書きのバックアップも削除されます。残しておきたいバックアップは先に書き出してください。";
 "Disconnected" = "未接続";
 "Discovering sign-in methods…" = "サインイン方法を検索中…";
 "Discussion" = "ディスカッション";

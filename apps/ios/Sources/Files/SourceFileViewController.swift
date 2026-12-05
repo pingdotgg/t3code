@@ -7,7 +7,8 @@ struct WorkspaceDocument {
     let truncated: Bool
     private let hasBOM: Bool
     private let supportsConditionalWrite: Bool
-    var bytes: Data { hasBOM ? Self.bom + Data(text.utf8) : Data(text.utf8) }
+    var source: String { hasBOM ? "\u{feff}" + text : text }
+    var bytes: Data { Data(source.utf8) }
     static let formattingLimit = 256 * 1024
     var canFormat: Bool { text.utf8.count <= Self.formattingLimit }
 
@@ -300,7 +301,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if hasRecovery {
             return UIBarButtonItem(primaryAction: UIAction(title: String(localized: "Draft")) { [weak self] _ in self?.editFile() })
         }
-        guard editable != nil else { return nil }
+        guard editable != nil else {
+            return document?.truncated == false ? UIBarButtonItem(primaryAction: copyAll) : nil
+        }
         return UIBarButtonItem(systemItem: .edit, primaryAction: UIAction { [weak self] _ in self?.editFile() })
     }
 
@@ -370,6 +373,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             self?.read()
         }
         var actions = [find, open, refresh]
+        if !document.truncated { actions.insert(copyAll, at: 1) }
         if isMarkdown, document.canFormat {
             let toggle = UIAction(
                 title: renderedMarkdown ? String(localized: "Show Source") : String(localized: "Show Preview"),
@@ -597,9 +601,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             action = UIBarButtonItem(barButtonSystemItem: .save, target: self, action: #selector(save))
             action.accessibilityIdentifier = "file.save"
         } else {
-            action = UIBarButtonItem(primaryAction: UIAction(title: String(localized: "Copy All")) { [weak self] _ in
-                self?.copyAll()
-            })
+            action = UIBarButtonItem(primaryAction: copyAll)
         }
         setFileAction(action)
         updateControls()
@@ -622,11 +624,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             actions.append(UIAction(title: undo.redoMenuItemTitle, image: UIImage(systemName: "arrow.uturn.forward"),
                                     attributes: undo.canRedo ? [] : .disabled) { [weak undo] _ in undo?.redo() })
         }
-        if canEditDraft {
-            actions.append(UIAction(title: String(localized: "Copy All"), image: UIImage(systemName: "doc.on.doc")) {
-                [weak self] _ in self?.copyAll()
-            })
-        }
+        if canEditDraft { actions.append(copyAll) }
         actions.append(exportDraft)
         for copy in edit.backupExports {
             actions.append(UIAction(title: copy.title, image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
@@ -643,18 +641,24 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             [weak self] _ in self?.done()
         })
         if changed {
-            let discard = UIAction(title: String(localized: "Discard"), attributes: .destructive) { [weak self] _ in
-                guard let self, !saving else { return }
-                finish(nil)
-            }
-            actions.append(UIMenu(title: String(localized: "Discard changes?"), image: UIImage(systemName: "trash"),
-                                  children: [discard, UIAction(title: String(localized: "Keep Editing")) { _ in }]))
+            actions.append(UIAction(title: String(localized: "Discard"), image: UIImage(systemName: "trash"),
+                                    attributes: .destructive) { [weak self] _ in
+                self?.confirmDiscard(edit)
+            })
         }
         return actions
     }
 
-    private func copyAll() {
-        UIPasteboard.general.string = text.text
+    private var copyAll: UIAction {
+        UIAction(title: String(localized: "Copy All"), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+            guard let self else { return }
+            if edit != nil {
+                UIPasteboard.general.string = text.text
+            } else if let document, !document.truncated {
+                // The preview can omit Markdown syntax and replace links with attachments.
+                UIPasteboard.general.string = document.source
+            }
+        }
     }
 
     private var exportDraft: UIAction {
@@ -665,9 +669,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
     }
 
-    private func export(_ bytes: Data, suffix: String = "") {
+    private func export(_ bytes: Data, suffix: String = "", from page: UIViewController? = nil) {
         let name = (path as NSString).lastPathComponent + suffix
-        performAction { try await OutputActions(self).save([(name, bytes)]) }
+        let presenter = page ?? self
+        presenter.performAction { try await OutputActions(presenter).save([(name, bytes)]) }
     }
 
     private func viewServerFile() {
@@ -925,21 +930,19 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         navigationController?.pushViewController(page, animated: true)
     }
 
+    private func confirmDiscard(_ draft: FileEdits.Draft) {
+        guard changed else { return }
+        let warning = draft.backup == nil ? nil
+            : String(localized: "Discarding this draft also deletes its recovery copies on this device. Export any copies you want to keep first.")
+        confirm(draft, from: self, question: String(localized: "Discard changes?"), warning: warning,
+                action: String(localized: "Discard"), discarding: true) { $0.finish(nil) }
+    }
+
     private func confirmRepair(_ damage: DamagedFile, draft: FileEdits.Draft, from page: UIViewController) {
-        var message = destination
-        if draft.backup != nil {
-            message += "\n\n" + String(localized: "A successful repair deletes the recovery copies on this device. Export any copies you want to keep first.")
-        }
-        let alert = UIAlertController(title: String(localized: "Replace the server file with your draft?"),
-                                      message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Replace"), style: .destructive) { [weak self, weak page] _ in
-            guard let self, let page, navigationController?.topViewController === page,
-                  stillEditing(draft), canEditDraft else { return }
-            navigationController?.popViewController(animated: false)
-            saveDraft(repair: damage)
-        })
-        page.present(alert, animated: true)
+        let warning = draft.backup == nil ? nil
+            : String(localized: "A successful repair deletes the recovery copies on this device. Export any copies you want to keep first.")
+        confirm(draft, from: page, question: String(localized: "Replace the server file with your draft?"),
+                warning: warning, action: String(localized: "Replace"), damage: damage) { $0.saveDraft(repair: damage) }
     }
 
     @objc private func save() {
@@ -955,7 +958,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         updateControls()
         guard navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
         let title: String, action: String
-        var message = destination
+        var warnings: [String] = []
         switch choice {
         case .alreadySaved:
             title = String(localized: "The server already has your draft.")
@@ -967,36 +970,52 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         case .olderServer:
             title = String(localized: "Save on this older server?")
             action = String(localized: "Save Anyway")
-            message += "\n\n" + String(localized: "This save could overwrite changes made after the file check.")
+            warnings.append(String(localized: "This save could overwrite changes made after the file check."))
         }
         if draft.backup != nil {
-            message += "\n\n" + String(localized: "A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu.")
+            warnings.append(String(localized: "A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first."))
         }
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        if choice == .olderServer { offerDraftExport(draft, in: alert) }
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: action, style: .destructive) { [weak self] _ in
-            guard let self, stillEditing(draft), canEditDraft else { return }
-            saveDraft(confirmation: choice)
-        })
-        present(alert, animated: true)
+        confirm(draft, from: self, question: title, warning: warnings.joined(separator: "\n\n"), action: action) {
+            $0.saveDraft(confirmation: choice)
+        }
     }
 
-    private func offerDraftExport(_ draft: FileEdits.Draft, in alert: UIAlertController) {
-        let copy = UIAlertAction(title: String(localized: "Save to Files"), style: .default) { [weak self, weak alert] _ in
-            let save = {
-                guard let self, self.stillEditing(draft) else { return }
-                self.export(Data(draft.text.utf8))
-            }
-            // The document picker needs the alert to finish dismissing.
-            if let alert, alert.isBeingDismissed, let transition = alert.transitionCoordinator {
-                transition.animate(alongsideTransition: nil) { _ in save() }
-            } else {
-                save()
-            }
+    // A system alert can appear over the other chat on Duo. Keep this choice
+    // on the file stack so each Files export returns to the same list.
+    private func confirm(_ draft: FileEdits.Draft, from source: UIViewController, question: String, warning: String?,
+                         action: String, damage: DamagedFile? = nil, discarding: Bool = false,
+                         proceed: @escaping (SourceFileViewController) -> Void) {
+        guard let navigationController, navigationController.topViewController === source,
+              source.viewIfLoaded?.window != nil, stillEditing(draft) else { return }
+        let page = SettingsList(style: .plain)
+        page.title = title
+        var rows = [SettingsList.Row(question, detail: destination, symbol: "exclamationmark.triangle")]
+        if let warning { rows.append(.init(warning)) }
+        var copies = damage.map(draft.repairExports) ?? draft.backupExports
+        if damage == nil {
+            copies.append((String(localized: "Save to Files"), "", Data(draft.text.utf8)))
         }
-        alert.addAction(copy)
-        alert.preferredAction = copy
+        for copy in copies {
+            let detail = copy.suffix.isEmpty ? String(localized: "Draft") : nil
+            rows.append(.init(copy.title, detail: detail, symbol: "square.and.arrow.down", color: .systemBlue) {
+                [weak self, weak page] in
+                guard let self, let page, page.navigationController?.topViewController === page, stillEditing(draft) else { return }
+                export(copy.bytes, suffix: copy.suffix, from: page)
+            })
+        }
+        let cancel = discarding ? String(localized: "Keep Editing") : String(localized: "Cancel")
+        rows.append(.init(cancel, color: .systemBlue) { [weak page] in
+            guard let page, page.navigationController?.topViewController === page else { return }
+            page.navigationController?.popViewController(animated: true)
+        })
+        rows.append(.init(action, color: .systemRed) { [weak self, weak page] in
+            guard let self, let page, let navigation = self.navigationController, navigation.topViewController === page,
+                  page.viewIfLoaded?.window != nil, stillEditing(draft), discarding || canEditDraft else { return }
+            navigation.popToViewController(self, animated: false)
+            proceed(self)
+        })
+        page.sections = [.init(nil, rows)]
+        navigationController.pushViewController(page, animated: true)
     }
 
     private func showInvalidDraft(_ issue: String) {

@@ -3,13 +3,15 @@ import UIKit
 final class ToolOutputTextView: AccessibleTextView {
     weak var searchBar: ToolFindBar?
     weak var parts: OutputParts?
+    var isAttachment = false
 
     override func find(_ sender: Any?) { searchBar?.open() }
     override func findNext(_ sender: Any?) { searchBar?.forward() }
     override func findPrevious(_ sender: Any?) { searchBar?.back() }
 
-    // Keep the result in view while the keyboard moves, including when Find closes.
-    private var match: UITextRange?
+    // Follow a result through keyboard changes, or keep a returning part's first line at the top.
+    typealias Place = (range: NSRange, distance: CGFloat?)
+    private var target: (range: UITextRange, distance: CGFloat?)?
     private var scheduled = false
     private var repairedViewport = false
     private var highlightRange: NSRange?
@@ -17,31 +19,60 @@ final class ToolOutputTextView: AccessibleTextView {
     var searchSource: String { parts.map { $0.source as String } ?? textStorage.string }
     var searchOffset: Int { (parts?.offset ?? 0) + (highlightRange?.location ?? selectedRange.location) }
 
+    var readingPlace: Place? {
+        if let target {
+            let range = target.range
+            return (NSRange(location: offset(from: beginningOfDocument, to: range.start),
+                            length: offset(from: range.start, to: range.end)), target.distance)
+        }
+        let top = bounds.minY + adjustedContentInset.top
+        guard top > 0, let start = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) else { return nil }
+        return (NSRange(location: offset(from: beginningOfDocument, to: start), length: 0),
+                caretRect(for: start).minY - top)
+    }
+
     func showMatch(_ result: NSRange, follow: Bool) {
         if !follow, let parts, !parts.contains(result) { return }
-        clearHighlight(keepPosition: false)
+        clearHighlight(keepPosition: follow)
         let span = parts?.show(result) ?? result
-        guard let start = position(from: beginningOfDocument, offset: span.location),
-              let end = position(from: start, offset: span.length),
-              let range = textRange(from: start, to: end) else { return }
         textStorage.addAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue,
                                    .underlineColor: UIColor.systemOrange,
                                    .backgroundColor: UIColor.systemOrange.withAlphaComponent(0.25)], range: span)
         highlightRange = span
         guard follow else { return }
-        match = range
+        restore((span, nil), select: true)
+    }
+
+    func restore(_ place: Place, select: Bool = false) {
+        guard let start = position(from: beginningOfDocument, offset: place.range.location),
+              let end = position(from: start, offset: place.range.length),
+              let range = textRange(from: start, to: end) else { return }
+        target = (range, place.distance)
         repairedViewport = false
-        selectedTextRange = range
-        // Jump once on a new result. After rewrapping, following estimated
-        // rectangles alone can scroll through the whole log a page at a time.
-        if let layout = textLayoutManager,
-           let content = layout.textContentManager,
-           let start = content.location(content.documentRange.location, offsetBy: span.location),
-           let visible = layout.textViewportLayoutController.viewportRange, !visible.contains(start) {
+        if select { selectedTextRange = range }
+        else { selectedRange = NSRange(location: place.range.location, length: 0) }
+        if place.distance != nil {
+            measureThrough(range.start)
+        } else if let layout = textLayoutManager, let content = layout.textContentManager,
+                  let start = content.location(content.documentRange.location, offsetBy: place.range.location),
+                  let visible = layout.textViewportLayoutController.viewportRange, !visible.contains(start) {
+            // Jump once. Following estimates alone can scroll a long log one page at a time.
             layout.textViewportLayoutController.relocateViewport(to: start)
             setNeedsLayout()
         }
         scheduleMatchCheck()
+    }
+
+    // Attachment parts are bounded. Measure through the saved character so
+    // estimates above it cannot put two lines at the same height after a resize.
+    private func measureThrough(_ position: UITextPosition) {
+        guard let layout = textLayoutManager, let content = layout.textContentManager,
+              let end = content.location(content.documentRange.location, offsetBy: offset(from: beginningOfDocument, to: position)),
+              let prefix = NSTextRange(location: content.documentRange.location, end: end) else { return }
+        layout.invalidateLayout(for: prefix)
+        layout.ensureLayout(for: prefix)
+        invalidateReadingWindow()
+        setNeedsLayout()
     }
 
     override func layoutSubviews() {
@@ -58,40 +89,42 @@ final class ToolOutputTextView: AccessibleTextView {
     }
 
     private func scheduleMatchCheck() {
-        guard match != nil, !scheduled else { return }
+        guard target != nil, !scheduled else { return }
         scheduled = true
         DispatchQueue.main.async { [weak self] in self?.revealMatch() }
     }
 
     private func revealMatch() {
         scheduled = false
-        guard let match, window != nil else { return }
+        guard let target, window != nil else { return }
+        let match = target.range
         let page = bounds.inset(by: adjustedContentInset)
         guard page.height > 0 else { return }
 
         // During a resize, relocating again at the scroll limit can clear the viewport.
-        let first = firstRect(for: match)
+        let first = match.isEmpty ? caretRect(for: match.start) : firstRect(for: match)
         guard !first.isEmpty else { return }
         // Measure just the two ends. If the result is taller than the pane,
         // show its start and let the reader scroll through the rest.
         let span = first.union(caretRect(for: match.end))
-        let target = span.height <= page.height ? span : first
-        if target.minY >= page.minY, target.maxY <= page.maxY {
+        let rect = span.height <= page.height ? span : first
+        if target.distance == nil, rect.minY >= page.minY, rect.maxY <= page.maxY {
             checkVisibleMatch()
             return
         }
         let top = -adjustedContentInset.top
         // After rewrapping, the estimated document can end above the last match.
-        let height = max(contentSize.height, target.maxY + textContainerInset.bottom)
+        let height = max(contentSize.height, rect.maxY + textContainerInset.bottom)
         let bottom = height - bounds.height + adjustedContentInset.bottom
-        let next = max(top, min(target.midY + top - page.height / 2, bottom))
+        let y = target.distance.map { rect.minY - $0 } ?? (rect.midY - page.height / 2)
+        let next = max(top, min(y + top, bottom))
         if abs(next - contentOffset.y) > 0.5 { contentOffset.y = next }
     }
 
     // After a fold, TextKit can assign the match the same rectangle as an
     // earlier line. If the visible characters disagree, measure them together.
     private func checkVisibleMatch() {
-        guard !repairedViewport, let match,
+        guard !repairedViewport, let match = target?.range,
               let layout = textLayoutManager, let content = layout.textContentManager else { return }
         let viewport = layout.textViewportLayoutController
         guard viewport.viewportBounds.intersects(bounds.offsetBy(dx: -textContainerInset.left, dy: -textContainerInset.top)),
@@ -108,7 +141,7 @@ final class ToolOutputTextView: AccessibleTextView {
     }
 
     func clearHighlight(keepPosition: Bool) {
-        if !keepPosition { match = nil }
+        if !keepPosition { target = nil }
         selectedRange.length = 0
         if let highlightRange {
             textStorage.beginEditing()
@@ -123,7 +156,7 @@ final class ToolOutputTextView: AccessibleTextView {
 
     func replaceOutput(_ output: NSAttributedString) {
         let start = highlightRange?.location ?? selectedRange.location
-        let keepPosition = match == nil && (highlightRange != nil || searchBar?.isHidden == true)
+        let keepPosition = target == nil && (highlightRange != nil || searchBar?.isHidden == true)
         clearHighlight(keepPosition: false)
         let update = {
             self.attributedText = output
@@ -136,7 +169,7 @@ final class ToolOutputTextView: AccessibleTextView {
     }
 
     func stopFollowingMatch() {
-        match = nil
+        target = nil
         searchBar?.beganReading()
     }
 
@@ -147,7 +180,7 @@ final class ToolOutputTextView: AccessibleTextView {
 
     override func adjustedContentInsetDidChange() {
         super.adjustedContentInsetDidChange()
-        if match != nil { setNeedsLayout() }
+        if target != nil { setNeedsLayout() }
     }
 
     // The other pane can have focus when this view leaves the window. Anchor
@@ -164,11 +197,12 @@ final class ToolOutputTextView: AccessibleTextView {
                 super.bounds = newValue
                 return
             }
-            if match != nil {
+            if let target {
                 // An animated text container can apply a stale height when the fold ends.
                 UIView.performWithoutAnimation {
                     super.bounds = newValue
                     layoutIfNeeded()
+                    if isAttachment { measureThrough(target.range.end) }
                 }
             } else {
                 preservingReadingPosition { super.bounds = newValue }
@@ -191,6 +225,8 @@ class OutputReaderController: UIViewController, UITextViewDelegate, ChatOutput {
 
     override func loadView() {
         text.backgroundColor = .black
+        // The text starts below both bars. A scroll edge effect would blur the first rows.
+        if #available(iOS 26, *) { text.topEdgeEffect.isHidden = true }
         text.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 24, right: 12)
         text.isEditable = false
         text.delegate = self
@@ -216,6 +252,7 @@ class OutputReaderController: UIViewController, UITextViewDelegate, ChatOutput {
     }
 
     func display(_ contents: String) {
+        text.isAttachment = true
         guard let parts = OutputParts(contents, text: text) else { text.text = contents; return }
         view.addSubview(parts)
         text.parts = parts

@@ -256,7 +256,7 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource, ChatOu
                 self?.dismiss(animated: true)
             })
         let navigation = HorizontalNavigation(rootViewController: self)
-        navigation.modalPresentationStyle = .pageSheet
+        navigation.modalPresentationStyle = .fullScreen
         (source.presentedViewController ?? source).present(navigation, animated: true)
     }
 
@@ -300,13 +300,9 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource, ChatOu
                     reader.onRead = { [weak self] in self?.onRead?() }
                     embed(reader)
                     reader.display(contents)
-                    // A sheet on the cover fits one toolbar above the keyboard.
-                    if navigationController?.viewControllers.first === self {
-                        reader.find.onVisibilityChange = { [weak self] visible in
-                            self?.navigationController?.setNavigationBarHidden(visible, animated: false)
-                        }
-                    }
-                    navigationItem.rightBarButtonItems?.append(reader.searchButton)
+                    let search = reader.searchButton
+                    reader.find.onVisibilityChange = { [weak search] visible in search?.isHidden = visible }
+                    navigationItem.rightBarButtonItems?.append(search)
                 } else {
                     var state = UIContentUnavailableConfiguration.empty()
                     state.text = String(localized: "No preview available")

@@ -38,7 +38,7 @@
 "1 day" = "1일";
 "1 token" = "토큰 1개";
 "[Image]" = "[이미지]";
-"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "저장이 확인되면 이 기기에 저장된 해당 파일의 복구용 사본이 삭제됩니다. 보관할 사본이 있으면 취소한 후 파일 이름 메뉴에서 내보내세요.";
+"A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "저장이 확인되면 이 기기에 저장된 해당 파일의 복구용 사본이 삭제됩니다. 보관할 사본은 먼저 내보내세요.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "게스트는 명령 출력과 추론을 포함한 전체 스레드를 볼 수 있습니다. 각 메시지를 검토한 후 에이전트에게 보냅니다.";
 "A new draft includes this URL. Check the branch before sending." = "새 초안에 이 URL이 포함됩니다. 보내기 전에 브랜치를 확인하세요.";
 "A rule in the agent’s settings requires approval even with full access." = "에이전트 설정의 규칙에 따라 전체 액세스 권한이 있어도 승인이 필요합니다.";
@@ -434,6 +434,7 @@
 "Discard changes to the queued message?" = "대기 중인 메시지의 변경 사항을 버릴까요?";
 "Discard changes?" = "변경 사항을 취소할까요?";
 "Discard draft?" = "이 초안을 삭제할까요?";
+"Discarding this draft also deletes its recovery copies on this device. Export any copies you want to keep first." = "이 초안을 삭제하면 이 기기에 저장된 초안의 복구용 사본도 삭제됩니다. 보관할 사본은 먼저 내보내세요.";
 "Disconnected" = "연결 끊김";
 "Discovering sign-in methods…" = "로그인 방법을 찾는 중…";
 "Discussion" = "토론";

@@ -38,7 +38,7 @@
 "1 day" = "1 день";
 "1 token" = "1 токен";
 "[Image]" = "[Изображение]";
-"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "После подтверждения сохранения резервные копии этого файла будут удалены с устройства. Чтобы оставить нужные копии, нажмите «Отмена» и экспортируйте их через меню имени файла.";
+"A confirmed save deletes the recovery copies on this device. Export any copies you want to keep first." = "После подтверждения сохранения резервные копии этого файла будут удалены с устройства. Сначала экспортируйте копии, которые хотите сохранить.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Гость видит весь тред, включая вывод команд и рассуждения. Вы проверяете каждое сообщение перед отправкой агенту.";
 "A new draft includes this URL. Check the branch before sending." = "Этот URL добавлен в новый черновик. Перед отправкой проверьте ветку.";
 "A rule in the agent’s settings requires approval even with full access." = "Правило в настройках агента требует подтверждения даже при полном доступе.";
@@ -434,6 +434,7 @@
 "Discard changes to the queued message?" = "Отменить изменения сообщения в очереди?";
 "Discard changes?" = "Отменить изменения?";
 "Discard draft?" = "Удалить этот черновик?";
+"Discarding this draft also deletes its recovery copies on this device. Export any copies you want to keep first." = "Если удалить этот черновик, с устройства также удалятся его резервные копии. Сначала экспортируйте копии, которые хотите сохранить.";
 "Disconnected" = "Нет подключения";
 "Discovering sign-in methods…" = "Поиск способов входа…";
 "Discussion" = "Обсуждение";

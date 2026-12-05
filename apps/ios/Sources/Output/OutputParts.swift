@@ -6,6 +6,7 @@ final class OutputParts: UIView {
     let source: NSString
     private let text: ToolOutputTextView
     private var starts = [0]
+    private var places: [Int: ToolOutputTextView.Place] = [:]
     private var index = 0
     private var end = 0
     var offset: Int { starts[index] }
@@ -59,14 +60,18 @@ final class OutputParts: UIView {
     private func move(_ delta: Int) {
         guard starts.indices.contains(index + delta) else { return }
         text.searchBar?.onRead?()
-        load(index + delta)
+        let part = index + delta
+        let place = places[part]
+        load(part, through: starts[part] + (place.map { NSMaxRange($0.range) } ?? 0))
+        if let place { text.restore(place) }
     }
 
     private func load(_ part: Int, through minimum: Int = 0) {
+        if end > 0 { places[index] = text.readingPlace }
         index = part
         previous.isEnabled = index > 0
         nextButton.isEnabled = index + 1 < starts.count
-        label.text = String(localized: "Part \(index + 1) of \(starts.count)")
+        label.text = title(at: offset)
         end = max(minimum, nextButton.isEnabled ? starts[index + 1] : source.length)
         text.stopFollowingMatch()
         text.text = source.substring(with: NSRange(location: offset, length: end - offset))
@@ -75,13 +80,21 @@ final class OutputParts: UIView {
     }
 
     func contains(_ range: NSRange) -> Bool {
-        range.location >= offset && NSMaxRange(range) <= end
+        part(at: range.location) == index && NSMaxRange(range) <= end
+    }
+
+    private func part(at location: Int) -> Int {
+        starts.lastIndex { $0 <= location } ?? 0
+    }
+
+    func title(at location: Int) -> String {
+        String(localized: "Part \(part(at: location) + 1) of \(starts.count)")
     }
 
     func show(_ range: NSRange) -> NSRange {
         // A result can cross the break, including inside a single long line.
         if !contains(range) {
-            load(starts.lastIndex { $0 <= range.location } ?? 0, through: NSMaxRange(range))
+            load(part(at: range.location), through: NSMaxRange(range))
         }
         return NSRange(location: range.location - offset, length: range.length)
     }

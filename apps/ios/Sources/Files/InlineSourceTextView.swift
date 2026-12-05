@@ -17,8 +17,11 @@ final class InlineSourceTextView: AccessibleTextView {
     private var lastSize = CGSize.zero
     private var caretWasVisible = false
     private var followedInsertion: (range: NSRange, atTop: Bool, distance: CGFloat?)?
+    private var findSelection: NSRange?
     private var reading: SourcePosition?
     private var positioning = false
+    private var repairedViewport = false
+    private var checkingViewport = false
     private var highlight: (start: Int, end: Int, view: UIView)? {
         didSet { oldValue?.view.removeFromSuperview() }
     }
@@ -73,7 +76,7 @@ final class InlineSourceTextView: AccessibleTextView {
 
     // Reattaching a focused editor can animate back to the caret after layout.
     func finishAutomaticScroll() {
-        guard isFirstResponder, !isTracking, !isDecelerating,
+        guard isEditable, !isTracking, !isDecelerating,
               let reading, reading.selection == selectedRange, findInteraction?.isFindNavigatorVisible != true else { return }
         showAnchor(reading)
     }
@@ -81,7 +84,22 @@ final class InlineSourceTextView: AccessibleTextView {
     func beginReadingScroll() {
         highlight = nil
         followedInsertion = nil
+        findSelection = nil
         reading = nil
+    }
+
+    override func scrollRangeToVisible(_ range: UITextRange, inDocument document: (any NSCopying & NSObjectProtocol)?) {
+        super.scrollRangeToVisible(range, inDocument: document)
+        let start = offset(from: beginningOfDocument, to: range.start)
+        findSelection = NSRange(location: start, length: offset(from: range.start, to: range.end))
+        repairedViewport = false
+        // A distant match can have the same estimated rectangle as a visible line.
+        if let layout = textLayoutManager, let content = layout.textContentManager,
+           let location = content.location(content.documentRange.location, offsetBy: start),
+           let visible = layout.textViewportLayoutController.viewportRange, !visible.contains(location) {
+            layout.textViewportLayoutController.relocateViewport(to: location)
+        }
+        setNeedsLayout()
     }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
@@ -280,20 +298,44 @@ final class InlineSourceTextView: AccessibleTextView {
 
     // The coding keys can shorten the editor after UIKit scrolls to the caret.
     private func keepPosition() {
+        let resized = lastSize != bounds.size
+        if resized { repairedViewport = false }
+        lastSize = bounds.size
         if reading?.selection != selectedRange { reading = nil }
         if followedInsertion?.range != selectedRange { followedInsertion = nil }
-        if findInteraction?.isFindNavigatorVisible == true {
+        let finding = findInteraction?.isFindNavigatorVisible == true
+        // On the cover UIKit can move Find above the keyboard while still
+        // reporting its inset at the top. Let the last line clear either edge.
+        let top = adjustedContentInset.top
+        let bottom = adjustedContentInset.bottom - contentInset.bottom
+        let extra = finding ? max(0, top - bottom) : 0
+        if contentInset.bottom != extra { contentInset.bottom = extra }
+        if finding {
             reading = nil
             followedInsertion = nil
             caretWasVisible = false
+            let height = bounds.height - top - bottom
+            guard findSelection == selectedRange, !isTracking, !isDecelerating,
+                  height > 0, let range = selectedTextRange else { return }
+            let first = caretRect(for: range.start)
+            let span = first.union(caretRect(for: range.end))
+            let match = span.height <= height ? span : first
+            let centered = (bounds.height - match.height) / 2
+            let distance = max(top, min(centered, bounds.height - bottom - match.height))
+            let end = max(contentSize.height, match.maxY + textContainerInset.bottom)
+            let limit = end - bounds.height + adjustedContentInset.bottom
+            let target = max(-top, min(match.minY - distance, limit))
+            if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
             return
         }
-        guard isEditable, isFirstResponder, bounds.height > 0, var caret = insertion else {
+        findSelection = nil
+        // Closing the Duo resigns keyboard focus. Keep the edited or manually
+        // chosen line through the resize even when the keyboard stays down.
+        guard isEditable, isFirstResponder || followedInsertion != nil || reading != nil,
+              bounds.height > 0, var caret = insertion else {
             caretWasVisible = false
             return
         }
-        let resized = lastSize != bounds.size
-        lastSize = bounds.size
         // A display change can adjust the offset again after the last resize.
         // Follow the insertion until the user scrolls or moves the selection.
         let follow = followedInsertion != nil || (resized && caretWasVisible)
@@ -338,29 +380,35 @@ final class InlineSourceTextView: AccessibleTextView {
         caretWasVisible = bounds.intersects(caret)
     }
 
-    private func topOffset() -> Int {
-        let top = bounds.minY - textContainerInset.top
-        guard top > 0 else { return 0 }
-
-        // After a jump, hit testing can still return the insertion point. Lay out
-        // only the new viewport and start at the fragment that contains its top.
-        if let layout = textLayoutManager, let content = layout.textContentManager {
-            let visible = CGRect(x: 0, y: top, width: textContainer.size.width, height: bounds.height)
-            layout.ensureLayout(for: visible)
-            let point = CGPoint(x: textContainer.lineFragmentPadding, y: top)
-            if let fragment = layout.textLayoutFragment(for: point) {
-                return content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
-            }
-        }
-        let point = CGPoint(x: textContainerInset.left + textContainer.lineFragmentPadding, y: bounds.minY)
-        guard let first = closestPosition(to: point) else { return 0 }
-        return offset(from: beginningOfDocument, to: first)
+    // After a fold TextKit can put two different paragraphs at the same y.
+    // If the tracked character looks visible but belongs to another page, lay
+    // out the span between them together, once for this size.
+    private func scheduleViewportCheck() {
+        guard !repairedViewport, !checkingViewport,
+              reading != nil || followedInsertion != nil || findSelection != nil else { return }
+        checkingViewport = true
+        DispatchQueue.main.async { [weak self] in self?.checkViewport() }
     }
 
-    private func lineRect(_ index: Int) -> CGRect? {
-        guard lineStarts[index] <= textStorage.length,
-              let position = position(from: beginningOfDocument, offset: lineStarts[index]) else { return nil }
-        return caretRect(for: position)
+    private func checkViewport() {
+        checkingViewport = false
+        guard !isTracking, !isDecelerating,
+              let index = reading?.anchor ?? followedInsertion?.range.location ?? findSelection?.location,
+              let layout = textLayoutManager, let content = layout.textContentManager,
+              layout.textViewportLayoutController.viewportBounds.intersects(
+                bounds.offsetBy(dx: -textContainerInset.left, dy: -textContainerInset.top)),
+              let visible = layout.textViewportLayoutController.viewportRange, !visible.isEmpty,
+              let location = content.location(content.documentRange.location, offsetBy: index),
+              !visible.contains(location), index < textStorage.length,
+              let position = position(from: beginningOfDocument, offset: index),
+              bounds.intersects(caretRect(for: position)),
+              let target = layout.textLayoutFragment(for: location) else { return }
+        repairedViewport = true
+        let range = visible.union(target.rangeInElement)
+        layout.invalidateLayout(for: range)
+        layout.ensureLayout(for: range)
+        invalidateReadingWindow()
+        setNeedsLayout()
     }
 
     var selectedLine: Int? {
@@ -377,12 +425,19 @@ final class InlineSourceTextView: AccessibleTextView {
         return index
     }
 
-    private func firstVisibleLine() -> Int {
-        var first = max(0, firstLine(after: topOffset()) - 1)
-        while first > 0, let previous = lineRect(first - 1), previous.maxY >= bounds.minY {
-            first -= 1
+    // Only number paragraphs in the laid-out page. Estimated rectangles for
+    // nearby offscreen lines can land on top of these labels after a resize.
+    private var visibleLines: Range<Int> {
+        guard let layout = textLayoutManager, let content = layout.textContentManager,
+              let visible = layout.textViewportLayoutController.viewportRange else {
+            let point = CGPoint(x: textContainerInset.left, y: bounds.minY)
+            guard let first = closestPosition(to: point) else { return lineStarts.indices }
+            return max(0, firstLine(after: offset(from: beginningOfDocument, to: first)) - 1)..<lineStarts.count
         }
-        return first
+        let start = content.offset(from: content.documentRange.location, to: visible.location)
+        let end = content.offset(from: content.documentRange.location, to: visible.endLocation)
+        let first = max(0, firstLine(after: start) - 1)
+        return first..<firstLine(after: end == textStorage.length ? end : max(start, end - 1))
     }
 
     override func layoutSubviews() {
@@ -405,6 +460,7 @@ final class InlineSourceTextView: AccessibleTextView {
         positioning = true
         defer { positioning = false }
         keepPosition()
+        scheduleViewportCheck()
         if let highlight,
            let start = position(from: beginningOfDocument, offset: highlight.start),
            let end = position(from: beginningOfDocument, offset: highlight.end) {
@@ -415,8 +471,10 @@ final class InlineSourceTextView: AccessibleTextView {
         defer { for label in labels.dropFirst(used) { label.isHidden = true } }
         guard !lineStarts.isEmpty, bounds.height > 0, bounds.width > 0 else { return }
         // Only number the first fragment of a wrapped line.
-        for i in firstVisibleLine()..<lineStarts.count {
-            guard let rect = lineRect(i), rect.height > 0, rect.minY <= bounds.maxY else { break }
+        for i in visibleLines {
+            guard let start = position(from: beginningOfDocument, offset: lineStarts[i]) else { break }
+            let rect = caretRect(for: start)
+            guard rect.height > 0, rect.minY <= bounds.maxY else { break }
             guard rect.maxY >= bounds.minY else { continue }
             if used == labels.count {
                 let label = UILabel()

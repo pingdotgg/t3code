@@ -42,12 +42,17 @@ struct MachineInbox: Sendable {
         if !machine.isCloud, !others.contains(where: { !$0.isCloud && $0.address == machine.address }) {
             return machine.address
         }
+        return distinctName(machine.name, id: machine.id, otherIDs: others.map(\.id))
+    }
+
+    static func distinctName(_ name: String, id: String, otherIDs: [String]) -> String {
+        guard !otherIDs.isEmpty else { return name }
         var count = 4
-        while count < machine.id.count && others.contains(where: { $0.id.suffix(count) == machine.id.suffix(count) }) {
+        while count < id.count && otherIDs.contains(where: { $0.suffix(count) == id.suffix(count) }) {
             count += 1
         }
-        let marker = count < machine.id.count ? "…" : ""
-        return machine.name + " · " + marker + machine.id.suffix(count)
+        let marker = count < id.count ? "…" : ""
+        return name + " · " + marker + id.suffix(count)
     }
 
     @concurrent static func build(machine: SavedEnvironment, shell: ShellSnapshot, tags: SidebarTags,

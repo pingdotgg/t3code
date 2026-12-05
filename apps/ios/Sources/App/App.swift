@@ -1,3 +1,4 @@
+import GameController
 import UIKit
 
 @main
@@ -41,6 +42,20 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
         window.backgroundColor = .black
         window.rootViewController = UIViewController()
+        #if canImport(UIKit, _version: 9127.0.85)
+        if #available(iOS 27.1, *) {
+            // UIKit retains split keyboard keys each time it moves them to the cover.
+            // Observe the window so a presented reader gets the same behavior as chat.
+            var wasOpen = false
+            window.addInteraction(UIHingeInteraction { [weak window] _, update in
+                guard let window, let status = update.hinge?.status, status != .unknown else { return }
+                defer { wasOpen = status != .closed }
+                guard wasOpen, status == .closed, GCKeyboard.coalesced == nil,
+                      let input = window.focusedInput, input.markedTextRange == nil else { return }
+                input.resignFirstResponder()
+            })
+        }
+        #endif
         window.makeKeyAndVisible()
         // Hosted tests supply their own windows and must never reconnect a saved account.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
@@ -233,6 +248,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         settings = page
         return page
+    }
+}
+
+private extension UIView {
+    var focusedInput: (UIView & UITextInput)? {
+        if isFirstResponder { return self as? (UIView & UITextInput) }
+        for child in subviews {
+            if let input = child.focusedInput { return input }
+        }
+        return nil
     }
 }
 
