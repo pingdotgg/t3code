@@ -118,6 +118,13 @@ export function antigravityOAuthTokenPath(path: Path.Path, profileDirectory: str
   return path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
 }
 
+export function parseAntigravityAccountEmail(contents: string): string | undefined {
+  const email = Option.getOrUndefined(
+    decodeAntigravityOAuthTokenFile(contents),
+  )?.id_token_email?.trim();
+  return email || undefined;
+}
+
 export const readAntigravityAccountEmail = Effect.fn("readAntigravityAccountEmail")(
   function* (input: {
     readonly profileDirectory: string;
@@ -129,11 +136,7 @@ export const readAntigravityAccountEmail = Effect.fn("readAntigravityAccountEmai
     const contents = yield* fs
       .readFileString(antigravityOAuthTokenPath(path, input.profileDirectory))
       .pipe(Effect.orElseSucceed((): string | undefined => undefined));
-    if (contents === undefined) return undefined;
-    const email = Option.getOrUndefined(
-      decodeAntigravityOAuthTokenFile(contents),
-    )?.id_token_email?.trim();
-    return email || undefined;
+    return contents === undefined ? undefined : parseAntigravityAccountEmail(contents);
   },
 );
 
