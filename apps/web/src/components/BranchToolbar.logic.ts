@@ -33,6 +33,7 @@ export interface EnvironmentOption {
   projectId: ProjectId | null;
   label: string;
   isPrimary: boolean;
+  pinned?: boolean;
   machine: EnvironmentMachineKind;
 }
 

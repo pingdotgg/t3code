@@ -22845,5 +22845,17 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "90dc1a10c5f91071": ["Impossible de lister les cibles épinglées : ", ["cause"]],
+  "a76c815f75905b7c": ["Impossible d’épingler ou de désépingler la connexion : ", ["cause"]],
+  "2738331b829934c0": "Impossible d’épingler l’environnement",
+  "97f8c83ea826b655": "Impossible de désépingler l’environnement",
+  "fd9d8d170c75cbb5": "Échec de l’épinglage de l’environnement.",
+  "4836930a469c8a9c": "Échec du désépinglage de l’environnement.",
+  "70cf445fcddd0a13": "Désépingler",
+  "a0264063c718257f": "Épingler",
+  "3f48a92617b7e6ce": "Épinglés",
+  "f505b62311ba6476": "Autres environnements",
+  "36fe056f9e13d36f": ["Désépingler ", ["label"]],
+  "b71568956ab7ff02": ["Épingler ", ["label"]]
 }

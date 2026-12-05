@@ -13396,5 +13396,15 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
-  ]
+  ],
+  "ef49c6f22f633457": "Fästa",
+  "aeb972e11dbabcdc": "Andra miljöer",
+  "58781dc210c29b9b": "Fäst",
+  "7e5ae6b7615b70f6": "Fästa miljöer visas först i miljöväljare.",
+  "5ad6230195833b32": ["Lossa ", ["environment"]],
+  "d386d27d93fd803a": ["Fäst ", ["environment"]],
+  "3f48a92617b7e6ce": "Fästa",
+  "f505b62311ba6476": "Andra miljöer",
+  "3b4b7b3a42fdd919": ["Lossa ", ["title"]],
+  "d026e4c5624bd14c": ["Fäst ", ["title"]]
 }

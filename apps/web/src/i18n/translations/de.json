@@ -22802,5 +22802,17 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "90dc1a10c5f91071": ["Angeheftete Ziele konnten nicht aufgelistet werden: ", ["cause"]],
+  "a76c815f75905b7c": ["Anheftstatus der Verbindung konnte nicht festgelegt werden: ", ["cause"]],
+  "2738331b829934c0": "Umgebung konnte nicht angeheftet werden",
+  "97f8c83ea826b655": "Umgebung konnte nicht losgelöst werden",
+  "fd9d8d170c75cbb5": "Die Umgebung konnte nicht angeheftet werden.",
+  "4836930a469c8a9c": "Die Umgebung konnte nicht losgelöst werden.",
+  "70cf445fcddd0a13": "Loslösen",
+  "a0264063c718257f": "Anheften",
+  "3f48a92617b7e6ce": "Angeheftet",
+  "f505b62311ba6476": "Andere Umgebungen",
+  "36fe056f9e13d36f": [["label"], " loslösen"],
+  "b71568956ab7ff02": [["label"], " anheften"]
 }

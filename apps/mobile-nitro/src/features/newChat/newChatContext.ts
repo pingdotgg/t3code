@@ -34,6 +34,7 @@ export const newChatTargetsAtom = Atom.make((get) =>
             environmentId: environment.environmentId,
             label: environment.environmentLabel,
             connected: environment.connectionState === "connected",
+            pinned: environment.isPinned,
           },
         ]
       : [],

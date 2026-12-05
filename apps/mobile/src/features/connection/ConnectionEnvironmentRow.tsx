@@ -56,6 +56,7 @@ export function ConnectionEnvironmentRow(props: {
   readonly onReconnect: (environmentId: EnvironmentId) => void;
   readonly onRemove: (environmentId: EnvironmentId) => void;
   readonly onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
+  readonly onSetPinned?: (environmentId: EnvironmentId, pinned: boolean) => void;
   readonly onUpdate: (
     environmentId: EnvironmentId,
     updates: { readonly label: string; readonly displayUrl: string },
@@ -181,6 +182,32 @@ export function ConnectionEnvironmentRow(props: {
             </Text>
           ) : null}
         </Pressable>
+
+        {props.onSetPinned ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              props.environment.isPinned
+                ? gt`Unpin ${{ environment: props.environment.environmentLabel }}`
+                : gt`Pin ${{ environment: props.environment.environmentLabel }}`
+            }
+            accessibilityState={{ selected: props.environment.isPinned }}
+            onPress={() =>
+              props.onSetPinned?.(props.environment.environmentId, !props.environment.isPinned)
+            }
+            className="min-h-10 min-w-10 items-center justify-center rounded-xl active:opacity-65"
+          >
+            <SymbolView
+              name="pin"
+              size={15}
+              tintColorClassName={
+                props.environment.isPinned ? "accent-foreground" : "accent-icon-subtle"
+              }
+              type="monochrome"
+              style={{ opacity: props.environment.isPinned ? 1 : 0.45 }}
+            />
+          </Pressable>
+        ) : null}
 
         <ThemedSwitch
           accessibilityLabel={gt`Enable ${{ environment: props.environment.environmentLabel }}`}
