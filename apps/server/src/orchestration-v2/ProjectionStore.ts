@@ -882,7 +882,6 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<ProjectionCheckpointRollbackContext, ProjectionStoreV2Error>;
   readonly verifyImportedThreadRollbackHistory: (input: {
     readonly threadId: ThreadId;
-    readonly projectId: ProjectId;
     readonly historyOrigin: OrchestrationV2AppThread["historyOrigin"];
     readonly requestId?: CommandId;
   }) => Effect.Effect<VerifiedImportedCreation | null, ProjectionStoreV2Error>;
@@ -6887,19 +6886,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `;
               const verified = validateImportedCreationChain({
                 threadId: input.threadId,
-                expectedProjectId: input.projectId,
                 rows: creationRows,
               });
               if (verified === null) return null;
               const [deleteReceipts, deletedEvents] = yield* Effect.all([
                 sql<{ readonly deleted: number }>`
                   SELECT 1 AS deleted
-                  FROM orchestration_command_receipts INDEXED BY idx_orch_command_receipts_aggregate
-                  WHERE aggregate_kind = 'thread'
-                    AND aggregate_id = ${input.threadId}
-                    AND command_type = 'thread.delete'
-                    AND status = 'accepted'
-                    AND result_sequence > ${verified.creationSequence}
+                  FROM orchestration_command_receipts AS receipt
+                    INDEXED BY idx_orch_command_receipts_aggregate
+                  WHERE receipt.aggregate_kind = 'thread'
+                    AND receipt.aggregate_id = ${input.threadId}
+                    AND receipt.command_type = 'thread.delete'
+                    AND receipt.status = 'accepted'
+                    AND receipt.result_sequence > ${verified.creationSequence}
+                    AND NOT EXISTS (
+                      SELECT 1
+                      FROM orchestration_events AS evt
+                      WHERE evt.sequence = receipt.result_sequence
+                        AND evt.application_event_version = 2
+                        AND evt.aggregate_kind = 'thread'
+                        AND evt.stream_id = ${input.threadId}
+                        AND evt.event_type <> 'thread.deleted'
+                        AND (evt.command_id IS NULL OR evt.command_id <> receipt.command_id)
+                    )
                   LIMIT 1
                 `,
                 sql<{ readonly deleted: number }>`

@@ -59,33 +59,39 @@ export interface VerifiedImportedCreation {
   readonly creationEventId: EventId;
 }
 
-function isOwnedCreationPayload(input: {
+function decodeOwnedCreationPayload(input: {
   readonly threadId: ThreadId;
-  readonly expectedProjectId: ProjectId;
+  readonly expectedProjectId?: ProjectId;
   readonly expectedProviderInstanceId?: ProviderInstanceId;
   readonly payloadJson: string;
-}): boolean {
+}): { readonly projectId: string; readonly providerInstanceId: string } | null {
   const decoded = decodeCreatedThreadOwnership(input.payloadJson);
-  if (Option.isNone(decoded)) return false;
+  if (Option.isNone(decoded)) return null;
   const payload = decoded.value;
   if (
     payload.id !== input.threadId ||
-    payload.projectId !== input.expectedProjectId ||
+    payload.projectId.length === 0 ||
     payload.historyOrigin !== "v1_import" ||
     payload.providerInstanceId.length === 0 ||
     !input.threadId.startsWith(
       `${AGENT_SESSION_IMPORT_THREAD_PREFIX}${payload.providerInstanceId}:`,
     )
   ) {
-    return false;
+    return null;
+  }
+  if (input.expectedProjectId !== undefined && payload.projectId !== input.expectedProjectId) {
+    return null;
   }
   if (
     input.expectedProviderInstanceId !== undefined &&
     payload.providerInstanceId !== input.expectedProviderInstanceId
   ) {
-    return false;
+    return null;
   }
-  return true;
+  return {
+    projectId: payload.projectId,
+    providerInstanceId: payload.providerInstanceId,
+  };
 }
 
 /**
@@ -95,7 +101,7 @@ function isOwnedCreationPayload(input: {
  */
 export function validateImportedCreationChain(input: {
   readonly threadId: ThreadId;
-  readonly expectedProjectId: ProjectId;
+  readonly expectedProjectId?: ProjectId;
   readonly expectedProviderInstanceId?: ProviderInstanceId;
   readonly rows: ReadonlyArray<ImportedCreationEventRow>;
 }): VerifiedImportedCreation | null {
@@ -103,16 +109,17 @@ export function validateImportedCreationChain(input: {
   if (input.rows.length !== 1 && input.rows.length !== 2) return null;
   const latest = input.rows[0];
   if (latest === undefined) return null;
-  if (
-    !isOwnedCreationPayload({
-      threadId: input.threadId,
-      expectedProjectId: input.expectedProjectId,
-      ...(input.expectedProviderInstanceId === undefined
-        ? {}
-        : { expectedProviderInstanceId: input.expectedProviderInstanceId }),
-      payloadJson: latest.payload_json,
-    })
-  ) {
+  const latestOwned = decodeOwnedCreationPayload({
+    threadId: input.threadId,
+    ...(input.expectedProjectId === undefined
+      ? {}
+      : { expectedProjectId: input.expectedProjectId }),
+    ...(input.expectedProviderInstanceId === undefined
+      ? {}
+      : { expectedProviderInstanceId: input.expectedProviderInstanceId }),
+    payloadJson: latest.payload_json,
+  });
+  if (latestOwned === null) {
     return null;
   }
 
@@ -134,15 +141,20 @@ export function validateImportedCreationChain(input: {
   ) {
     return null;
   }
+  const previousOwned = decodeOwnedCreationPayload({
+    threadId: input.threadId,
+    ...(input.expectedProjectId === undefined
+      ? {}
+      : { expectedProjectId: input.expectedProjectId }),
+    ...(input.expectedProviderInstanceId === undefined
+      ? {}
+      : { expectedProviderInstanceId: input.expectedProviderInstanceId }),
+    payloadJson: previous.payload_json,
+  });
   if (
-    !isOwnedCreationPayload({
-      threadId: input.threadId,
-      expectedProjectId: input.expectedProjectId,
-      ...(input.expectedProviderInstanceId === undefined
-        ? {}
-        : { expectedProviderInstanceId: input.expectedProviderInstanceId }),
-      payloadJson: previous.payload_json,
-    })
+    previousOwned === null ||
+    previousOwned.projectId !== latestOwned.projectId ||
+    previousOwned.providerInstanceId !== latestOwned.providerInstanceId
   ) {
     return null;
   }

@@ -596,7 +596,8 @@ export const layerExecutor: Layer.Layer<
                   const error = Cause.findErrorOption(cause);
                   if (
                     Option.isSome(error) &&
-                    error.value.reason === "reimported-history-ambiguous"
+                    (error.value.reason === "reimported-history-ambiguous" ||
+                      error.value.reason === "rollback-partially-applied")
                   ) {
                     return Effect.void;
                   }
@@ -623,17 +624,34 @@ export const layerExecutor: Layer.Layer<
                         );
                 }),
                 Effect.catchIf(
-                  (error) => error.reason === "reimported-history-ambiguous",
                   (error) =>
-                    threads
-                      .dispatch({
+                    error.reason === "reimported-history-ambiguous" ||
+                    error.reason === "rollback-partially-applied",
+                  (error) => {
+                    const recordFailure = Effect.suspend(() =>
+                      threads.dispatch({
                         type: "checkpoint.rollback.fail",
                         commandId: CommandId.make(`${effect.commandId}:rollback-failed`),
                         threadId: effect.threadId,
                         requestId: effect.commandId,
                         message: CheckpointRollbackService.rollbackFailureClientMessage(error),
-                      })
-                      .pipe(Effect.asVoid),
+                      }),
+                    );
+                    if (error.reason === "rollback-partially-applied") {
+                      return recordFailure.pipe(
+                        Effect.retry({ times: 2 }),
+                        Effect.asVoid,
+                        // Never replay provider-thread.rollback after files or provider already rewound.
+                        Effect.catchCause((recordCause) =>
+                          Effect.logWarning("Failed to record partial rollback failure", {
+                            effectId: effect.id,
+                            cause: recordCause,
+                          }),
+                        ),
+                      );
+                    }
+                    return recordFailure.pipe(Effect.asVoid);
+                  },
                 ),
                 Effect.mapError(
                   (cause) =>
