@@ -1,6 +1,6 @@
 import type { FileReadExcerpt } from "@t3tools/client-runtime/work-log/item-detail";
 import { useGT } from "gt-react";
-import { memo, useRef } from "react";
+import { memo } from "react";
 
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { cn } from "../../lib/utils";
@@ -69,8 +69,7 @@ export function FileReadResult({
   readonly workspaceRoot: string | undefined;
 }) {
   const gt = useGT();
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const highlighted = useFileReadHighlighting(excerpt, scrollRef);
+  const { attachViewport, highlighted } = useFileReadHighlighting(excerpt);
   const lineStart = excerpt.startLine;
   const lineEnd = lineStart === null ? null : lineStart + excerpt.lines.length - 1;
   const chunkSize = FILE_READ_HIGHLIGHT_CHUNK_SIZE;
@@ -96,7 +95,7 @@ export function FileReadResult({
         ) : null}
       </div>
       <div
-        ref={scrollRef}
+        ref={attachViewport}
         role="region"
         aria-label={gt`File contents`}
         tabIndex={0}

@@ -1,7 +1,7 @@
 import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import type { DiffsStreamTokenizer, ThemedToken } from "@pierre/diffs";
 import type { FileReadExcerpt } from "@t3tools/client-runtime/work-log/item-detail";
-import { startTransition, useEffect, useState, type RefObject } from "react";
+import { startTransition, useState } from "react";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { useDiffThemeName } from "../../lib/diffRendering";
@@ -17,16 +17,11 @@ interface FileReadHighlight {
   readonly chunks: ReadonlyArray<FileReadHighlightedChunk>;
 }
 
-export function useFileReadHighlighting(
-  excerpt: FileReadExcerpt,
-  scrollRef: RefObject<HTMLDivElement | null>,
-) {
+export function useFileReadHighlighting(excerpt: FileReadExcerpt) {
   const theme = useDiffThemeName(useRenderedAppearance());
   const [highlight, setHighlight] = useState<FileReadHighlight>();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the scroll viewport and owns a tokenizer for the open excerpt
-  useEffect(() => {
-    const root = scrollRef.current;
+  function attachViewport(root: HTMLDivElement | null) {
     const language = getFiletypeFromFileName(excerpt.path);
     if (!root || language === "text") return;
 
@@ -121,7 +116,11 @@ export function useFileReadHighlighting(
       })
       .catch(stop);
     return stop;
-  }, [excerpt, scrollRef, theme]);
+  }
 
-  return highlight?.excerpt === excerpt && highlight.theme === theme ? highlight.chunks : undefined;
+  return {
+    attachViewport,
+    highlighted:
+      highlight?.excerpt === excerpt && highlight.theme === theme ? highlight.chunks : undefined,
+  };
 }
