@@ -17,12 +17,19 @@ let requestedLocale: ReturnType<typeof resolveWebLocaleSelection> = {
   formattingLocale: undefined,
 };
 
+function syncDocumentLanguage(locale: string): void {
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = locale;
+  }
+}
+
 function activateLocale(locale: string): void {
   if (requestedLocale.catalogLocale !== locale) return;
   const { formattingLocale } = requestedLocale;
   if (snapshot.locale === locale && snapshot.formattingLocale === formattingLocale) return;
   snapshot = { locale, formattingLocale };
   setActiveLocale(locale);
+  syncDocumentLanguage(locale);
   for (const listener of listeners) listener();
 }
 
