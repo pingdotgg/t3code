@@ -153,6 +153,12 @@ export class BotPlatformServer extends Context.Service<
     readonly connectionsAdd: (
       input: typeof BotPlatformRpcSchemas.connectionsAdd.input.Type,
     ) => Effect.Effect<typeof BotPlatformRpcSchemas.connectionsAdd.output.Type, BotPlatformError>;
+    readonly connectionsRefresh: (
+      input: typeof BotPlatformRpcSchemas.connectionsRefresh.input.Type,
+    ) => Effect.Effect<
+      typeof BotPlatformRpcSchemas.connectionsRefresh.output.Type,
+      BotPlatformError
+    >;
     readonly connectionsRemove: (
       input: typeof BotPlatformRpcSchemas.connectionsRemove.input.Type,
     ) => Effect.Effect<
@@ -385,6 +391,13 @@ export const layer = Layer.effect(
       connectionsAdd: (input) =>
         mapRpcError(
           connections.addConnection(input).pipe(
+            Effect.map((connection) => ({ connection })),
+            Effect.tap(() => connectionsChanged),
+          ),
+        ),
+      connectionsRefresh: (input) =>
+        mapRpcError(
+          connections.refreshConnection(input).pipe(
             Effect.map((connection) => ({ connection })),
             Effect.tap(() => connectionsChanged),
           ),

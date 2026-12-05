@@ -5,6 +5,7 @@ import type { BotId, ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -45,8 +46,123 @@ const requests: Array<BotMcpHttpRequest> = [];
 let rejectNextToolCall = false;
 let refreshCount = 0;
 
+const streamUrl = "https://stream.example.com/mcp";
+const openUrl = "https://open.example.com/mcp";
+
+interface StreamableServerState {
+  tools: Array<{ name: string; description: string }>;
+  sessions: Set<string>;
+  issued: number;
+  bearerToken: string | null;
+  requiredHeaders: Record<string, string>;
+  down: boolean;
+  initializeCount: number;
+  notifications: Array<Readonly<Record<string, string>> | undefined>;
+  requests: Array<BotMcpHttpRequest>;
+}
+
+const stream: StreamableServerState = {
+  tools: [],
+  sessions: new Set(),
+  issued: 0,
+  bearerToken: null,
+  requiredHeaders: {},
+  down: false,
+  initializeCount: 0,
+  notifications: [],
+  requests: [],
+};
+
+const resetStream = (
+  tools: Array<{ name: string; description: string }> = [
+    { name: "list_items", description: "List items" },
+  ],
+) => {
+  stream.tools = tools;
+  stream.sessions = new Set();
+  stream.issued = 0;
+  stream.bearerToken = null;
+  stream.requiredHeaders = {};
+  stream.down = false;
+  stream.initializeCount = 0;
+  stream.notifications = [];
+  stream.requests = [];
+};
+
+// A streamable HTTP server that binds every request after initialize to `Mcp-Session-Id` and
+// answers a forgotten session with 404, which is what the service must recover from.
+const streamHandler = (request: BotMcpHttpRequest): BotMcpHttpResponse => {
+  stream.requests.push(request);
+  const headers = request.headers ?? {};
+  const body =
+    request.body === undefined
+      ? {}
+      : (JSON.parse(request.body) as {
+          id?: string;
+          method?: string;
+          params?: { name?: string };
+        });
+  if (stream.down) return response(503, "");
+  if (stream.bearerToken !== null && headers.authorization !== `Bearer ${stream.bearerToken}`) {
+    return response(401, "");
+  }
+  for (const [name, value] of Object.entries(stream.requiredHeaders)) {
+    if (headers[name] !== value) return response(401, "");
+  }
+  const sessionId = headers["mcp-session-id"];
+  if (body.method === "notifications/initialized") {
+    stream.notifications.push(headers);
+    if (sessionId === undefined || !stream.sessions.has(sessionId)) return response(400, "");
+    return response(202, "");
+  }
+  if (body.method === "initialize") {
+    stream.initializeCount += 1;
+    stream.issued += 1;
+    const issued = `session-${stream.issued}`;
+    stream.sessions.add(issued);
+    return response(200, jsonRpc("initialize", { serverInfo: {} }), {
+      "Mcp-Session-Id": issued,
+    });
+  }
+  if (body.method === "tools/list" || body.method === "tools/call") {
+    if (sessionId === undefined) return response(400, "");
+    if (!stream.sessions.has(sessionId)) return response(404, "");
+    if (body.method === "tools/list") {
+      return response(
+        200,
+        jsonRpc("tools", {
+          tools: stream.tools.map((tool) => ({ ...tool, inputSchema: { type: "object" } })),
+        }),
+      );
+    }
+    return response(
+      200,
+      jsonRpc("call", { content: [{ type: "text", text: `called ${body.params?.name ?? ""}` }] }),
+    );
+  }
+  return response(400, "");
+};
+
+const openHandler = (request: BotMcpHttpRequest): BotMcpHttpResponse => {
+  const body =
+    request.body === undefined
+      ? {}
+      : (JSON.parse(request.body) as { id?: string; method?: string });
+  if (body.method === "notifications/initialized") return response(202, "");
+  if (body.method === "initialize") return response(200, jsonRpc("initialize", { serverInfo: {} }));
+  if (body.method === "tools/list") {
+    return response(
+      200,
+      jsonRpc("tools", { tools: [{ name: "ping", description: "Ping the service" }] }),
+    );
+  }
+  return response(400, "");
+};
+
 const handler = (request: BotMcpHttpRequest): BotMcpHttpResponse => {
   requests.push(request);
+  if (request.url === streamUrl) return streamHandler(request);
+  if (request.url === openUrl) return openHandler(request);
   const url = new URL(request.url);
   if (url.origin === "https://service.example.com" && url.pathname === "/mcp") {
     const body =
@@ -447,6 +563,304 @@ it.layer(testLayer)("BotMcpConnectionsService", (it) => {
         listed.connections.find((connection) => connection.id === added.id)?.state,
         "sign_in_expired",
       );
+    }),
+  );
+});
+
+const staticAuthLayer = connectionsLayer({ redirectUri }).pipe(
+  Layer.provideMerge(makeDependencies()),
+);
+
+it.layer(staticAuthLayer)("BotMcpConnectionsService static auth and streamable HTTP", (it) => {
+  it.effect("initializes a streamable session and notifies before any other request", () =>
+    Effect.gen(function* () {
+      resetStream();
+      const service = yield* BotMcpConnectionsService;
+      const added = yield* service.addConnection({
+        serviceKey: "stream-basic",
+        name: "Streamable",
+        serverUrl: streamUrl,
+        enabledBotIds: [botId],
+      });
+      assert.strictEqual(added.state, "connected");
+      assert.strictEqual(added.authMode, "none");
+      assert.deepStrictEqual(
+        stream.requests.map((request) => JSON.parse(request.body ?? "{}").method),
+        ["initialize", "notifications/initialized", "tools/list"],
+      );
+      assert.strictEqual(stream.notifications.length, 1);
+      assert.strictEqual(stream.notifications[0]?.["mcp-session-id"], "session-1");
+
+      const result = yield* service.callToolForBot({
+        botId,
+        serviceKey: "stream-basic",
+        toolName: "list_items",
+      });
+      assert.strictEqual(result.status, "ok");
+      const call = stream.requests.find((request) => request.body?.includes('"tools/call"'));
+      assert.strictEqual(call?.headers?.["mcp-session-id"], "session-1");
+      // The cached session is reused, so a tool call never repeats the handshake.
+      assert.strictEqual(stream.initializeCount, 1);
+    }),
+  );
+
+  it.effect("re-initializes once and retries when the server forgets the session", () =>
+    Effect.gen(function* () {
+      resetStream();
+      const service = yield* BotMcpConnectionsService;
+      yield* service.addConnection({
+        serviceKey: "stream-stale",
+        name: "Streamable",
+        serverUrl: streamUrl,
+        enabledBotIds: [botId],
+      });
+      const first = yield* service.callToolForBot({
+        botId,
+        serviceKey: "stream-stale",
+        toolName: "list_items",
+      });
+      assert.strictEqual(first.status, "ok");
+
+      stream.sessions.clear();
+      const retried = yield* service.callToolForBot({
+        botId,
+        serviceKey: "stream-stale",
+        toolName: "list_items",
+      });
+      assert.strictEqual(retried.status, "ok");
+      assert.strictEqual(stream.initializeCount, 2);
+      const calls = stream.requests.filter((request) => request.body?.includes('"tools/call"'));
+      assert.deepStrictEqual(
+        calls.map((call) => call.headers?.["mcp-session-id"]),
+        ["session-1", "session-1", "session-2"],
+      );
+    }),
+  );
+
+  it.effect("keeps a static bearer token only in the 0600 credential store", () =>
+    Effect.gen(function* () {
+      resetStream();
+      stream.bearerToken = "secret-bearer-token";
+      const service = yield* BotMcpConnectionsService;
+      const credentials = yield* BotMcpCredentialStore;
+      const added = yield* service.addConnection({
+        serviceKey: "stream-bearer",
+        name: "Streamable",
+        serverUrl: streamUrl,
+        enabledBotIds: [botId],
+        bearerToken: "secret-bearer-token",
+      });
+      assert.strictEqual(added.state, "connected");
+      assert.strictEqual(added.authMode, "bearer");
+      assert.isFalse(JSON.stringify(added).includes("secret-bearer-token"));
+
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql`SELECT * FROM bot_mcp_connections`;
+      assert.isFalse(JSON.stringify(rows).includes("secret-bearer-token"));
+
+      const stored = yield* credentials.get(added.id);
+      assert.strictEqual(stored?.accessToken, "secret-bearer-token");
+      assert.strictEqual(stored?.authKind, "static");
+      assert.isNull(stored?.refreshToken);
+      const fileSystem = yield* FileSystem.FileSystem;
+      const raw = yield* fileSystem.readFileString(credentials.filePath);
+      assert.isTrue(raw.includes("secret-bearer-token"));
+      assert.strictEqual(NodeFS.statSync(credentials.filePath).mode & 0o777, 0o600);
+
+      const result = yield* service.callToolForBot({
+        botId,
+        serviceKey: "stream-bearer",
+        toolName: "list_items",
+      });
+      assert.strictEqual(result.status, "ok");
+    }),
+  );
+
+  it.effect("keeps custom auth headers only in the 0600 credential store", () =>
+    Effect.gen(function* () {
+      resetStream();
+      stream.requiredHeaders = { "x-api-key": "header-secret-value" };
+      const service = yield* BotMcpConnectionsService;
+      const credentials = yield* BotMcpCredentialStore;
+      const added = yield* service.addConnection({
+        serviceKey: "stream-headers",
+        name: "Streamable",
+        serverUrl: streamUrl,
+        enabledBotIds: [botId],
+        headers: { "X-Api-Key": "header-secret-value" },
+      });
+      assert.strictEqual(added.state, "connected");
+      assert.strictEqual(added.authMode, "headers");
+      assert.isFalse(JSON.stringify(added).includes("header-secret-value"));
+
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql`SELECT * FROM bot_mcp_connections`;
+      assert.isFalse(JSON.stringify(rows).includes("header-secret-value"));
+
+      const stored = yield* credentials.get(added.id);
+      assert.deepStrictEqual(stored?.staticHeaders, { "x-api-key": "header-secret-value" });
+      assert.strictEqual(stored?.accessToken, "");
+
+      const result = yield* service.callToolForBot({
+        botId,
+        serviceKey: "stream-headers",
+        toolName: "list_items",
+      });
+      assert.strictEqual(result.status, "ok");
+    }),
+  );
+
+  it.effect("rejects reserved, malformed, and line-breaking auth input", () =>
+    Effect.gen(function* () {
+      resetStream();
+      const service = yield* BotMcpConnectionsService;
+      const rejected = [
+        { headers: { host: "evil.example.com" } },
+        { headers: { "content-type": "text/plain" } },
+        { headers: { "mcp-session-id": "forged" } },
+        { headers: { "x-trace": "value\r\nX-Injected: 1" } },
+        { headers: { "bad name": "value" } },
+        { headers: { "x-empty-name": "value", "": "value" } },
+        { bearerToken: "token\r\nX-Injected: 1" },
+        { bearerToken: "   " },
+      ];
+      for (const input of rejected) {
+        const error = yield* Effect.flip(
+          service.addConnection({
+            serviceKey: "stream-invalid",
+            name: "Streamable",
+            serverUrl: streamUrl,
+            ...input,
+          }),
+        );
+        assert.strictEqual(error._tag, "BotMcpConnectionInputError", JSON.stringify(input));
+      }
+      assert.strictEqual(stream.requests.length, 0);
+    }),
+  );
+
+  it.effect("marks a rejected static token unreachable without starting OAuth discovery", () =>
+    Effect.gen(function* () {
+      resetStream();
+      stream.bearerToken = "right-token";
+      const service = yield* BotMcpConnectionsService;
+      const added = yield* service.addConnection({
+        serviceKey: "stream-bad-token",
+        name: "Streamable",
+        serverUrl: streamUrl,
+        bearerToken: "wrong-token",
+      });
+      assert.strictEqual(added.state, "unreachable");
+      assert.strictEqual(added.authMode, "bearer");
+      assert.strictEqual(
+        added.lastError,
+        "Authentication failed. Check the token or headers and refresh.",
+      );
+      assert.isFalse(stream.requests.some((request) => request.url.includes(".well-known")));
+    }),
+  );
+
+  it.effect("marks a rotated-out static token unreachable on the next call", () =>
+    Effect.gen(function* () {
+      resetStream();
+      stream.bearerToken = "token-a";
+      const service = yield* BotMcpConnectionsService;
+      const added = yield* service.addConnection({
+        serviceKey: "stream-rotated",
+        name: "Streamable",
+        serverUrl: streamUrl,
+        enabledBotIds: [botId],
+        bearerToken: "token-a",
+      });
+      assert.strictEqual(added.state, "connected");
+
+      stream.bearerToken = "token-b";
+      const result = yield* service.callToolForBot({
+        botId,
+        serviceKey: "stream-rotated",
+        toolName: "list_items",
+      });
+      assert.strictEqual(result.status, "unreachable");
+      assert.include(result.text, "rejected its saved credentials");
+      const listed = yield* service.listConnections({ botId });
+      const connection = listed.connections.find((entry) => entry.id === added.id);
+      assert.strictEqual(connection?.state, "unreachable");
+      assert.strictEqual(
+        connection?.lastError,
+        "Authentication failed. Check the token or headers and refresh.",
+      );
+      assert.isFalse(stream.requests.some((request) => request.url.includes(".well-known")));
+    }),
+  );
+
+  it.effect("refreshes tools, reconnects after an outage, and rotates a static token", () =>
+    Effect.gen(function* () {
+      resetStream();
+      stream.bearerToken = "token-1";
+      const service = yield* BotMcpConnectionsService;
+      const credentials = yield* BotMcpCredentialStore;
+      const added = yield* service.addConnection({
+        serviceKey: "stream-refresh",
+        name: "Streamable",
+        serverUrl: streamUrl,
+        enabledBotIds: [botId],
+        bearerToken: "token-1",
+      });
+      assert.deepStrictEqual(
+        added.tools.map((tool) => tool.name),
+        ["list_items"],
+      );
+
+      stream.tools = [
+        { name: "list_items", description: "List items" },
+        { name: "create_item", description: "Create an item" },
+      ];
+      const refreshed = yield* service.refreshConnection({ connectionId: added.id });
+      assert.strictEqual(refreshed.state, "connected");
+      assert.strictEqual(refreshed.authMode, "bearer");
+      assert.deepStrictEqual(
+        refreshed.tools.map((tool) => tool.name),
+        ["list_items", "create_item"],
+      );
+
+      stream.down = true;
+      const outage = yield* service.refreshConnection({ connectionId: added.id });
+      assert.strictEqual(outage.state, "unreachable");
+      assert.isNotNull(outage.lastError);
+
+      stream.down = false;
+      stream.bearerToken = "token-2";
+      const rotated = yield* service.refreshConnection({
+        connectionId: added.id,
+        bearerToken: "token-2",
+      });
+      assert.strictEqual(rotated.state, "connected");
+      assert.strictEqual(rotated.authMode, "bearer");
+      assert.strictEqual((yield* credentials.get(added.id))?.accessToken, "token-2");
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql`SELECT * FROM bot_mcp_connections`;
+      assert.isFalse(JSON.stringify(rows).includes("token-2"));
+
+      const result = yield* service.callToolForBot({
+        botId,
+        serviceKey: "stream-refresh",
+        toolName: "create_item",
+      });
+      assert.strictEqual(result.status, "ok");
+    }),
+  );
+
+  it.effect("reports oauth auth mode for a discovered sign-in", () =>
+    Effect.gen(function* () {
+      resetStream();
+      const service = yield* BotMcpConnectionsService;
+      const added = yield* service.addConnection({
+        serviceKey: "oauth-mode",
+        name: "Notion",
+        serverUrl,
+      });
+      assert.strictEqual(added.state, "needs_sign_in");
+      assert.strictEqual(added.authMode, "oauth");
     }),
   );
 });

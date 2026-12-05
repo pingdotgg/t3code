@@ -236,6 +236,10 @@ describe("BotPlatform server integration", () => {
       AuthProvidersManageScope,
     );
     assert.strictEqual(
+      CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.connectionsRefresh],
+      AuthProvidersManageScope,
+    );
+    assert.strictEqual(
       CLIENT_GUARDED_RPC_SCOPES[BOT_PLATFORM_WS_METHODS.signInStart],
       AuthProvidersManageScope,
     );
@@ -249,6 +253,10 @@ describe("BotPlatform server integration", () => {
     );
     assert.strictEqual(
       requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.connectionsAdd),
+      AuthProvidersManageScope,
+    );
+    assert.strictEqual(
+      requiredScopeForRpcMethod(BOT_PLATFORM_WS_METHODS.connectionsRefresh),
       AuthProvidersManageScope,
     );
     assert.strictEqual(

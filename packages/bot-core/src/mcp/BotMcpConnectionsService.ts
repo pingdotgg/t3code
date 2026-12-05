@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  BotMcpAuthMode,
   type BotId,
   type BotMcpConnection,
   BotMcpConnectionId,
@@ -39,6 +40,7 @@ const TOKEN_REFRESH_SKEW_MS = 30_000;
 const DEFAULT_TOOL_SEARCH_LIMIT = 20;
 const MAX_TOOL_SEARCH_LIMIT = 100;
 const BOT_SIGN_IN_CARD_LIST_LIMIT = 50;
+const STATIC_AUTH_ERROR = "Authentication failed. Check the token or headers and refresh.";
 
 export class BotMcpConnectionsStoreError extends Schema.TaggedError<BotMcpConnectionsStoreError>()(
   "BotMcpConnectionsStoreError",
@@ -153,6 +155,15 @@ export class BotMcpConnectionsService extends Context.Service<
       readonly name: string;
       readonly serverUrl: string;
       readonly enabledBotIds?: ReadonlyArray<BotId> | undefined;
+      /** Static bearer token; written only to the `0600` credential store. */
+      readonly bearerToken?: string | undefined;
+      /** Static request headers; written only to the `0600` credential store. */
+      readonly headers?: Readonly<Record<string, string>> | undefined;
+    }) => Effect.Effect<BotMcpConnection, BotMcpConnectionsError>;
+    readonly refreshConnection: (input: {
+      readonly connectionId: BotMcpConnectionId;
+      readonly bearerToken?: string | undefined;
+      readonly headers?: Readonly<Record<string, string>> | undefined;
     }) => Effect.Effect<BotMcpConnection, BotMcpConnectionsError>;
     readonly listConnections: (input?: { readonly botId?: BotId | undefined }) => Effect.Effect<
       {
@@ -237,6 +248,7 @@ const AuthMetadata = Schema.Struct({
   clientId: Schema.optional(Schema.String),
   resource: Schema.optional(Schema.String),
   issParameterRequired: Schema.optional(Schema.Boolean),
+  authMode: Schema.optional(BotMcpAuthMode),
 });
 type AuthMetadata = typeof AuthMetadata.Type;
 const decodeAuthMetadata = Schema.decodeUnknownEffect(Schema.fromJsonString(AuthMetadata));
@@ -399,11 +411,37 @@ const jsonRpcResult = (message: unknown): unknown => {
   return (message as { result?: unknown }).result;
 };
 
-const mcpHeaders = (accessToken?: string): Record<string, string> => ({
+/** Per-request auth material: a bearer token, operator headers, and the streamable HTTP session. */
+interface McpRequestAuth {
+  readonly accessToken?: string | undefined;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
+  readonly sessionId?: string | undefined;
+}
+
+const mcpHeaders = (auth: McpRequestAuth): Record<string, string> => ({
   accept: "application/json, text/event-stream",
   "content-type": "application/json",
   "mcp-protocol-version": MCP_PROTOCOL_VERSION,
-  ...(accessToken === undefined ? {} : { authorization: `Bearer ${accessToken}` }),
+  // Operator headers come first so a stored `authorization` header cannot shadow a bearer token.
+  ...auth.headers,
+  ...(auth.accessToken === undefined ? {} : { authorization: `Bearer ${auth.accessToken}` }),
+  ...(auth.sessionId === undefined ? {} : { "mcp-session-id": auth.sessionId }),
+});
+
+const sessionIdFromResponse = (headers: Readonly<Record<string, string>>): string | undefined => {
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() !== "mcp-session-id") continue;
+    const trimmed = value.trim();
+    return trimmed.length === 0 ? undefined : trimmed;
+  }
+  return undefined;
+};
+
+const staticAuthFromCredentials = (
+  credentials: BotMcpCredentialStore.BotMcpOAuthCredentials,
+): McpRequestAuth => ({
+  ...(credentials.accessToken.length === 0 ? {} : { accessToken: credentials.accessToken }),
+  ...(credentials.staticHeaders === undefined ? {} : { headers: credentials.staticHeaders }),
 });
 
 const jsonRpcBody = (id: string, method: string, params?: unknown): string =>
@@ -413,6 +451,9 @@ const jsonRpcBody = (id: string, method: string, params?: unknown): string =>
     method,
     ...(params === undefined ? {} : { params }),
   });
+
+const jsonRpcNotificationBody = (method: string): string =>
+  JSON.stringify({ jsonrpc: "2.0", method });
 
 const formEncode = (entries: Readonly<Record<string, string | null | undefined>>): string => {
   const params = new URLSearchParams();
@@ -566,12 +607,14 @@ export const layer = (input: {
 
       const connectionFromRow = Effect.fnUntraced(function* (row: ConnectionRow) {
         const storedTools = yield* decodeTools(row.toolsJson);
+        const metadata = yield* decodeMetadata(row.authMetadataJson);
         return {
           id: row.id as BotMcpConnection["id"],
           serviceKey: row.serviceKey,
           name: row.name,
           serverUrl: row.serverUrl,
           state: row.state,
+          authMode: metadata.authMode ?? (metadata.issuer === undefined ? "none" : "oauth"),
           tools: storedTools.map((tool) => ({
             name: tool.name,
             description: tool.description ?? "",
@@ -648,25 +691,25 @@ export const layer = (input: {
         readonly id: string;
         readonly method: string;
         readonly params?: unknown;
-        readonly accessToken?: string | undefined;
+        readonly auth: McpRequestAuth;
       }) {
         return yield* executeHttp({
           method: "POST",
           url: requestInput.serverUrl,
-          headers: mcpHeaders(requestInput.accessToken),
+          headers: mcpHeaders(requestInput.auth),
           body: jsonRpcBody(requestInput.id, requestInput.method, requestInput.params),
         });
       });
 
       const readToolsList = Effect.fn("BotMcpConnections.readToolsList")(function* (input: {
         readonly serverUrl: string;
-        readonly accessToken?: string | undefined;
+        readonly auth: McpRequestAuth;
       }) {
         const response = yield* mcpRequest({
           serverUrl: input.serverUrl,
           id: "tools",
           method: "tools/list",
-          ...(input.accessToken === undefined ? {} : { accessToken: input.accessToken }),
+          auth: input.auth,
         });
         if (response.status !== 200) {
           return yield* Effect.fail(new Error("tools/list failed"));
@@ -702,7 +745,7 @@ export const layer = (input: {
 
       const initializeMcp = Effect.fn("BotMcpConnections.initializeMcp")(function* (input: {
         readonly serverUrl: string;
-        readonly accessToken?: string | undefined;
+        readonly auth: McpRequestAuth;
       }) {
         const response = yield* mcpRequest({
           serverUrl: input.serverUrl,
@@ -713,20 +756,53 @@ export const layer = (input: {
             capabilities: {},
             clientInfo: { name: "t3-code-bot-platform", version: "1" },
           },
-          ...(input.accessToken === undefined ? {} : { accessToken: input.accessToken }),
+          auth: input.auth,
         });
-        if (response.status !== 200) return response;
+        if (response.status !== 200) return { response, sessionId: undefined };
         const message = parseJsonRpcPayload(response.body, "initialize");
         if (jsonRpcResult(message) === undefined) {
           return yield* Effect.fail(new Error("initialize malformed"));
         }
+        // Streamable HTTP servers bind later requests to the session issued here, and the spec
+        // requires `notifications/initialized` before any other request. Servers may answer the
+        // notification with 405, so a failure is never fatal to the handshake.
+        const sessionId = sessionIdFromResponse(response.headers);
         yield* executeHttp({
           method: "POST",
           url: input.serverUrl,
-          headers: mcpHeaders(input.accessToken),
-          body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+          headers: mcpHeaders({
+            ...input.auth,
+            ...(sessionId === undefined ? {} : { sessionId }),
+          }),
+          body: jsonRpcNotificationBody("notifications/initialized"),
         }).pipe(Effect.ignore);
-        return response;
+        return { response, sessionId };
+      });
+
+      // Streamable HTTP sessions are per connection and per process; a server that never issues one
+      // is remembered so later tool calls do not pay for an extra initialize handshake.
+      const sessionIds = new Map<string, string>();
+      const sessionlessConnections = new Set<string>();
+
+      const ensureSessionId = Effect.fn("BotMcpConnections.ensureSessionId")(function* (input: {
+        readonly connectionId: string;
+        readonly serverUrl: string;
+        readonly auth: McpRequestAuth;
+      }): Effect.fn.Return<string | undefined, never> {
+        const cached = sessionIds.get(input.connectionId);
+        if (cached !== undefined) return cached;
+        if (sessionlessConnections.has(input.connectionId)) return undefined;
+        const initialized = yield* Effect.result(
+          initializeMcp({ serverUrl: input.serverUrl, auth: input.auth }),
+        );
+        if (Result.isFailure(initialized)) return undefined;
+        const sessionId = initialized.success.sessionId;
+        if (sessionId === undefined) {
+          sessionlessConnections.add(input.connectionId);
+          return undefined;
+        }
+        sessionIds.set(input.connectionId, sessionId);
+        return sessionId;
       });
 
       const discoverOAuth = Effect.fn("BotMcpConnections.discoverOAuth")(function* (input: {
@@ -807,31 +883,57 @@ export const layer = (input: {
         } satisfies OAuthDiscovery;
       });
 
+      interface ProbeResult {
+        readonly state: BotMcpConnectionState;
+        readonly tools: ReadonlyArray<StoredTool>;
+        readonly authMetadata: AuthMetadata;
+        readonly lastError: string | null;
+        readonly sessionId: string | undefined;
+        readonly clientSecret?: string | null;
+      }
+
       const probeConnection = Effect.fn("BotMcpConnections.probeConnection")(function* (
         validated: ValidatedServiceUrl,
-      ) {
-        const initialize = yield* Effect.result(initializeMcp({ serverUrl: validated.normalized }));
+        options: { readonly auth: McpRequestAuth; readonly authMode: BotMcpAuthMode },
+      ): Effect.fn.Return<ProbeResult, never> {
+        const initialize = yield* Effect.result(
+          initializeMcp({ serverUrl: validated.normalized, auth: options.auth }),
+        );
         if (Result.isFailure(initialize)) {
           return {
             state: "unreachable" as const,
             tools: [] as ReadonlyArray<StoredTool>,
-            authMetadata: {},
+            authMetadata: { authMode: options.authMode },
             lastError: "The MCP service could not be reached.",
+            sessionId: undefined,
           };
         }
-        if (initialize.success.status === 401) {
+        const sessionId = initialize.success.sessionId;
+        if (initialize.success.response.status === 401) {
+          // A static token or header set is the operator's own credential. Discovering OAuth here
+          // would silently replace it with a sign-in flow, so report the failure instead.
+          if (options.authMode === "bearer" || options.authMode === "headers") {
+            return {
+              state: "unreachable" as const,
+              tools: [] as ReadonlyArray<StoredTool>,
+              authMetadata: { authMode: options.authMode },
+              lastError: STATIC_AUTH_ERROR,
+              sessionId: undefined,
+            };
+          }
           const discovery = yield* Effect.result(
             discoverOAuth({
               serverUrl: validated.normalized,
-              authenticateHeader: initialize.success.headers["www-authenticate"],
+              authenticateHeader: initialize.success.response.headers["www-authenticate"],
             }),
           );
           if (Result.isFailure(discovery)) {
             return {
               state: "unreachable" as const,
               tools: [] as ReadonlyArray<StoredTool>,
-              authMetadata: {},
+              authMetadata: { authMode: options.authMode },
               lastError: "OAuth sign-in discovery failed.",
+              sessionId: undefined,
             };
           }
           return {
@@ -845,35 +947,86 @@ export const layer = (input: {
               clientId: discovery.success.clientId,
               resource: discovery.success.resource,
               issParameterRequired: discovery.success.issParameterRequired,
+              authMode: "oauth" as const,
             },
             clientSecret: discovery.success.clientSecret,
             lastError: null,
+            sessionId: undefined,
           };
         }
-        if (initialize.success.status !== 200) {
+        if (initialize.success.response.status !== 200) {
           return {
             state: "unreachable" as const,
             tools: [] as ReadonlyArray<StoredTool>,
-            authMetadata: {},
+            authMetadata: { authMode: options.authMode },
             lastError: "The MCP service could not be initialized.",
+            sessionId: undefined,
           };
         }
-        const tools = yield* Effect.result(readToolsList({ serverUrl: validated.normalized }));
+        const tools = yield* Effect.result(
+          readToolsList({
+            serverUrl: validated.normalized,
+            auth: { ...options.auth, ...(sessionId === undefined ? {} : { sessionId }) },
+          }),
+        );
         if (Result.isFailure(tools)) {
           return {
             state: "unreachable" as const,
             tools: [] as ReadonlyArray<StoredTool>,
-            authMetadata: {},
+            authMetadata: { authMode: options.authMode },
             lastError: "The MCP service tools could not be read.",
+            sessionId: undefined,
           };
         }
         return {
           state: "connected" as const,
           tools: tools.success,
-          authMetadata: {},
+          authMetadata: { authMode: options.authMode },
           lastError: null,
+          sessionId,
         };
       });
+
+      const resolveStaticAuthInput = Effect.fn("BotMcpConnections.resolveStaticAuthInput")(
+        function* (input: {
+          readonly operation: string;
+          readonly bearerToken?: string | undefined;
+          readonly headers?: Readonly<Record<string, string>> | undefined;
+        }): Effect.fn.Return<
+          {
+            readonly auth: McpRequestAuth;
+            readonly authMode: BotMcpAuthMode;
+            readonly bearerToken: string | undefined;
+            readonly headers: Record<string, string> | undefined;
+          },
+          BotMcpConnectionInputError
+        > {
+          const invalid = (reason: string) =>
+            new BotMcpConnectionInputError({ operation: input.operation, reason });
+          const bearerToken =
+            input.bearerToken === undefined
+              ? undefined
+              : yield* Effect.fromResult(
+                  BotMcpCredentialStore.sanitizeBearerToken(input.bearerToken),
+                ).pipe(Effect.mapError((error) => invalid(error.reason)));
+          const headers =
+            input.headers === undefined
+              ? undefined
+              : yield* Effect.fromResult(
+                  BotMcpCredentialStore.sanitizeStaticHeaders(input.headers),
+                ).pipe(Effect.mapError((error) => invalid(error.reason)));
+          return {
+            auth: {
+              ...(bearerToken === undefined ? {} : { accessToken: bearerToken }),
+              ...(headers === undefined ? {} : { headers }),
+            },
+            authMode:
+              bearerToken !== undefined ? "bearer" : headers !== undefined ? "headers" : "none",
+            bearerToken,
+            headers,
+          };
+        },
+      );
 
       const requireConnection = Effect.fn("BotMcpConnections.requireConnection")(function* (
         connectionId: BotMcpConnectionId,
@@ -922,7 +1075,15 @@ export const layer = (input: {
           });
         }
 
-        const probe = yield* probeConnection(validated);
+        const staticAuth = yield* resolveStaticAuthInput({
+          operation: "add",
+          bearerToken: addInput.bearerToken,
+          headers: addInput.headers,
+        });
+        const probe = yield* probeConnection(validated, {
+          auth: staticAuth.auth,
+          authMode: staticAuth.authMode,
+        });
         const now = yield* nowIso;
         const connectionId = BotMcpConnectionId.make(yield* random.uuidV4());
         const authMetadata = probe.authMetadata;
@@ -963,9 +1124,18 @@ export const layer = (input: {
             }),
           );
 
-        if (probe.state === "needs_sign_in" && probe.clientSecret !== null) {
+        if (probe.state === "needs_sign_in" && probe.clientSecret != null) {
           registrationSecrets.set(connectionId, probe.clientSecret);
         }
+        if (staticAuth.authMode === "bearer" || staticAuth.authMode === "headers") {
+          yield* credentials.setStatic(connectionId, {
+            ...(staticAuth.bearerToken === undefined
+              ? {}
+              : { bearerToken: staticAuth.bearerToken }),
+            ...(staticAuth.headers === undefined ? {} : { headers: staticAuth.headers }),
+          });
+        }
+        if (probe.sessionId !== undefined) sessionIds.set(connectionId, probe.sessionId);
         const row = yield* requireConnection(connectionId);
         return yield* connectionFromRow(row);
       });
@@ -1040,6 +1210,8 @@ export const layer = (input: {
           if (flow.connectionId === connectionId) pendingFlows.delete(cardId);
         }
         registrationSecrets.delete(connectionId);
+        sessionIds.delete(connectionId);
+        sessionlessConnections.delete(connectionId);
         yield* credentials.delete(connectionId);
       });
 
@@ -1292,10 +1464,18 @@ export const layer = (input: {
         registrationSecrets.delete(flow.connectionId);
 
         const connection = yield* requireConnection(flow.connectionId as BotMcpConnectionId);
+        const sessionId = yield* ensureSessionId({
+          connectionId: flow.connectionId,
+          serverUrl: connection.serverUrl,
+          auth: { accessToken: token.success.access_token },
+        });
         const tools = yield* Effect.result(
           readToolsList({
             serverUrl: connection.serverUrl,
-            accessToken: token.success.access_token,
+            auth: {
+              accessToken: token.success.access_token,
+              ...(sessionId === undefined ? {} : { sessionId }),
+            },
           }),
         );
         if (Result.isFailure(tools)) return yield* failCard();
@@ -1492,6 +1672,18 @@ export const layer = (input: {
         `.pipe(Effect.mapError(asStoreError("mark sign-in expired")));
       });
 
+      const markUnreachable = Effect.fnUntraced(function* (
+        connectionId: string,
+        lastError: string,
+      ) {
+        const now = yield* nowIso;
+        yield* sql`
+          UPDATE bot_mcp_connections
+          SET state = 'unreachable', updated_at = ${now}, last_error = ${lastError}
+          WHERE id = ${connectionId}
+        `.pipe(Effect.mapError(asStoreError("mark connection unreachable")));
+      });
+
       const refreshCredentials = Effect.fn("BotMcpConnections.refreshCredentials")(function* (
         connectionId: string,
         current: BotMcpCredentialStore.BotMcpOAuthCredentials,
@@ -1541,6 +1733,8 @@ export const layer = (input: {
           Effect.gen(function* () {
             const current = yield* credentials.get(connectionId);
             if (current === null) return yield* new BotMcpOAuthTokenError({ connectionId });
+            // Static credentials never expire and have no refresh endpoint to call.
+            if (BotMcpCredentialStore.credentialAuthKind(current) === "static") return current;
             const nowMs = (yield* DateTime.now).epochMilliseconds;
             if (
               forceRefresh ||
@@ -1556,13 +1750,14 @@ export const layer = (input: {
       type ForwardAttempt =
         | { readonly tag: "ok"; readonly result: unknown }
         | { readonly tag: "unauthorized" }
+        | { readonly tag: "stale_session" }
         | { readonly tag: "unavailable" };
 
       const attemptToolCall = Effect.fn("BotMcpConnections.attemptToolCall")(function* (inputCall: {
         readonly serverUrl: string;
         readonly toolName: string;
         readonly arguments: unknown;
-        readonly accessToken?: string | undefined;
+        readonly auth: McpRequestAuth;
       }): Effect.fn.Return<ForwardAttempt, never> {
         const attempt = Effect.gen(function* () {
           const response = yield* mcpRequest({
@@ -1573,9 +1768,16 @@ export const layer = (input: {
               name: inputCall.toolName,
               arguments: inputCall.arguments ?? {},
             },
-            ...(inputCall.accessToken === undefined ? {} : { accessToken: inputCall.accessToken }),
+            auth: inputCall.auth,
           });
           if (response.status === 401) return { tag: "unauthorized" as const };
+          // A session the server has forgotten answers 400/404; the caller re-initializes once.
+          if (
+            (response.status === 400 || response.status === 404) &&
+            inputCall.auth.sessionId !== undefined
+          ) {
+            return { tag: "stale_session" as const };
+          }
           if (response.status !== 200) return { tag: "unavailable" as const };
           const message = parseJsonRpcPayload(response.body, "call");
           const result = jsonRpcResult(message);
@@ -1586,6 +1788,47 @@ export const layer = (input: {
           Effect.catch(() => Effect.succeed({ tag: "unavailable" as const })),
         );
       });
+
+      const attemptToolCallWithSession = Effect.fn("BotMcpConnections.attemptToolCallWithSession")(
+        function* (inputCall: {
+          readonly connectionId: string;
+          readonly serverUrl: string;
+          readonly toolName: string;
+          readonly arguments: unknown;
+          readonly auth: McpRequestAuth;
+        }): Effect.fn.Return<ForwardAttempt, never> {
+          const withSession = (sessionId: string | undefined): McpRequestAuth => ({
+            ...inputCall.auth,
+            ...(sessionId === undefined ? {} : { sessionId }),
+          });
+          const first = yield* attemptToolCall({
+            serverUrl: inputCall.serverUrl,
+            toolName: inputCall.toolName,
+            arguments: inputCall.arguments,
+            auth: withSession(
+              yield* ensureSessionId({
+                connectionId: inputCall.connectionId,
+                serverUrl: inputCall.serverUrl,
+                auth: inputCall.auth,
+              }),
+            ),
+          });
+          if (first.tag !== "stale_session") return first;
+          sessionIds.delete(inputCall.connectionId);
+          sessionlessConnections.delete(inputCall.connectionId);
+          const renewed = yield* ensureSessionId({
+            connectionId: inputCall.connectionId,
+            serverUrl: inputCall.serverUrl,
+            auth: inputCall.auth,
+          });
+          return yield* attemptToolCall({
+            serverUrl: inputCall.serverUrl,
+            toolName: inputCall.toolName,
+            arguments: inputCall.arguments,
+            auth: withSession(renewed),
+          });
+        },
+      );
 
       const signInRequiredResult = (
         serviceKey: string,
@@ -1630,6 +1873,45 @@ export const layer = (input: {
 
         const metadata = yield* decodeMetadata(connection.authMetadataJson);
         const storedCredentials = yield* credentials.get(connection.id);
+        const staticCredentials =
+          storedCredentials !== null &&
+          BotMcpCredentialStore.credentialAuthKind(storedCredentials) === "static"
+            ? storedCredentials
+            : null;
+        const unreachableResult = (): BotMcpToolCallResult => ({
+          status: "unreachable",
+          serviceKey,
+          toolName,
+          text: `The ${serviceKey} service is currently unreachable.`,
+        });
+        const okResult = (result: unknown): BotMcpToolCallResult => ({
+          status: "ok",
+          serviceKey,
+          toolName,
+          text: fenceOutsideServiceOutput(serviceKey, toolName, textFromMcpResult(result)),
+          result,
+        });
+
+        if (staticCredentials !== null) {
+          const attempt = yield* attemptToolCallWithSession({
+            connectionId: connection.id,
+            serverUrl: connection.serverUrl,
+            toolName,
+            arguments: toolArguments,
+            auth: staticAuthFromCredentials(staticCredentials),
+          });
+          if (attempt.tag === "unauthorized") {
+            yield* markUnreachable(connection.id, STATIC_AUTH_ERROR);
+            return {
+              status: "unreachable",
+              serviceKey,
+              toolName,
+              text: `The ${serviceKey} service rejected its saved credentials. Ask the user to refresh the connection with a valid token or headers.`,
+            };
+          }
+          return attempt.tag === "ok" ? okResult(attempt.result) : unreachableResult();
+        }
+
         const requiresOAuth = storedCredentials !== null || metadata.tokenEndpoint !== undefined;
         let accessToken: string | undefined;
         if (requiresOAuth) {
@@ -1642,11 +1924,12 @@ export const layer = (input: {
           accessToken = loaded.success.accessToken;
         }
 
-        let attempt = yield* attemptToolCall({
+        let attempt = yield* attemptToolCallWithSession({
+          connectionId: connection.id,
           serverUrl: connection.serverUrl,
           toolName,
           arguments: toolArguments,
-          ...(accessToken === undefined ? {} : { accessToken }),
+          auth: accessToken === undefined ? {} : { accessToken },
         });
         if (attempt.tag === "unauthorized" && requiresOAuth) {
           const refreshed = yield* Effect.result(usableCredentials(connection.id, true));
@@ -1657,33 +1940,101 @@ export const layer = (input: {
             yield* markSignInExpired(connection.id);
             return signInRequiredResult(serviceKey, toolName);
           }
-          attempt = yield* attemptToolCall({
+          attempt = yield* attemptToolCallWithSession({
+            connectionId: connection.id,
             serverUrl: connection.serverUrl,
             toolName,
             arguments: toolArguments,
-            accessToken: refreshed.success.accessToken,
+            auth: { accessToken: refreshed.success.accessToken },
           });
         }
         if (attempt.tag === "unauthorized") {
           yield* markSignInExpired(connection.id);
           return signInRequiredResult(serviceKey, toolName);
         }
-        if (attempt.tag === "unavailable") {
-          return {
-            status: "unreachable",
-            serviceKey,
-            toolName,
-            text: `The ${serviceKey} service is currently unreachable.`,
-          };
+        return attempt.tag === "ok" ? okResult(attempt.result) : unreachableResult();
+      });
+
+      const refreshConnection: BotMcpConnectionsService["Service"]["refreshConnection"] = Effect.fn(
+        "BotMcpConnectionsService.refreshConnection",
+      )(function* ({ connectionId, bearerToken, headers }) {
+        const row = yield* requireConnection(connectionId);
+        sessionIds.delete(connectionId);
+        sessionlessConnections.delete(connectionId);
+        const validated = yield* validateRemoteUrl(row.serverUrl).pipe(
+          Effect.mapError(
+            () =>
+              new BotMcpConnectionInputError({
+                operation: "refresh",
+                reason: "URL is not allowed",
+              }),
+          ),
+        );
+        const stored = yield* credentials.get(connectionId);
+        const existingMetadata = yield* decodeMetadata(row.authMetadataJson);
+        const replacement =
+          bearerToken === undefined && headers === undefined
+            ? null
+            : yield* resolveStaticAuthInput({ operation: "refresh", bearerToken, headers });
+        const existingStatic =
+          stored !== null && BotMcpCredentialStore.credentialAuthKind(stored) === "static"
+            ? stored
+            : null;
+
+        let auth: McpRequestAuth = {};
+        let authMode: BotMcpAuthMode;
+        if (replacement !== null) {
+          auth = replacement.auth;
+          authMode = replacement.authMode;
+        } else if (existingStatic !== null) {
+          auth = staticAuthFromCredentials(existingStatic);
+          authMode = existingStatic.accessToken.length > 0 ? "bearer" : "headers";
+        } else if (stored !== null) {
+          const loaded = yield* Effect.result(usableCredentials(connectionId, false));
+          if (Result.isFailure(loaded)) {
+            if (loaded.failure._tag === "BotMcpCredentialStoreError") return yield* loaded.failure;
+            yield* markSignInExpired(connectionId);
+            return yield* connectionFromRow(yield* requireConnection(connectionId));
+          }
+          auth = { accessToken: loaded.success.accessToken };
+          authMode = "oauth";
+        } else {
+          authMode =
+            existingMetadata.authMode ?? (existingMetadata.issuer === undefined ? "none" : "oauth");
         }
-        const text = textFromMcpResult(attempt.result);
-        return {
-          status: "ok",
-          serviceKey,
-          toolName,
-          text: fenceOutsideServiceOutput(serviceKey, toolName, text),
-          result: attempt.result,
-        };
+
+        const probe = yield* probeConnection(validated, { auth, authMode });
+        const now = yield* nowIso;
+        // A successful OAuth re-probe only reports the auth mode, so keep the discovered endpoints
+        // that a later sign-in card needs; replacing with static auth deliberately drops them.
+        const nextMetadata =
+          replacement === null
+            ? { ...existingMetadata, ...probe.authMetadata }
+            : probe.authMetadata;
+        yield* sql`
+          UPDATE bot_mcp_connections
+          SET state = ${probe.state}, tools_json = ${JSON.stringify(probe.tools)},
+            auth_metadata_json = ${JSON.stringify(nextMetadata)},
+            last_connected_at = ${probe.state === "connected" ? now : row.lastConnectedAt},
+            last_error = ${probe.lastError}, updated_at = ${now}
+          WHERE id = ${connectionId}
+        `.pipe(Effect.mapError(asStoreError("refresh connection")));
+        if (replacement !== null) {
+          yield* credentials.setStatic(connectionId, {
+            ...(replacement.bearerToken === undefined
+              ? {}
+              : { bearerToken: replacement.bearerToken }),
+            ...(replacement.headers === undefined ? {} : { headers: replacement.headers }),
+          });
+          // A waiting OAuth card would otherwise overwrite the operator's static credentials.
+          registrationSecrets.delete(connectionId);
+          yield* expireWaitingCardsForConnection(connectionId, now);
+        }
+        if (probe.state === "needs_sign_in" && probe.clientSecret != null) {
+          registrationSecrets.set(connectionId, probe.clientSecret);
+        }
+        if (probe.sessionId !== undefined) sessionIds.set(connectionId, probe.sessionId);
+        return yield* connectionFromRow(yield* requireConnection(connectionId));
       });
 
       // A newly constructed service has lost every in-memory OAuth flow, so persisted waiting
@@ -1729,6 +2080,7 @@ export const layer = (input: {
 
       return BotMcpConnectionsService.of({
         addConnection,
+        refreshConnection,
         listConnections,
         removeConnection,
         setBotSwitch,

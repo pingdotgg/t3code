@@ -3839,6 +3839,8 @@ export const layerWsRpc = (
           botPlatform.memorySetReviewSettings(input),
         [BOT_PLATFORM_WS_METHODS.connectionsList]: (input) => botPlatform.connectionsList(input),
         [BOT_PLATFORM_WS_METHODS.connectionsAdd]: (input) => botPlatform.connectionsAdd(input),
+        [BOT_PLATFORM_WS_METHODS.connectionsRefresh]: (input) =>
+          botPlatform.connectionsRefresh(input),
         [BOT_PLATFORM_WS_METHODS.connectionsRemove]: (input) =>
           botPlatform.connectionsRemove(input),
         [BOT_PLATFORM_WS_METHODS.connectionsSetBotSwitch]: (input) =>

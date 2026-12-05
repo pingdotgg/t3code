@@ -305,6 +305,7 @@ const RPC_AGGREGATES = {
   [BOT_PLATFORM_WS_METHODS.memorySetReviewSettings]: "botPlatform",
   [BOT_PLATFORM_WS_METHODS.connectionsList]: "botPlatform",
   [BOT_PLATFORM_WS_METHODS.connectionsAdd]: "botPlatform",
+  [BOT_PLATFORM_WS_METHODS.connectionsRefresh]: "botPlatform",
   [BOT_PLATFORM_WS_METHODS.connectionsRemove]: "botPlatform",
   [BOT_PLATFORM_WS_METHODS.connectionsSetBotSwitch]: "botPlatform",
   [BOT_PLATFORM_WS_METHODS.signInStart]: "botPlatform",
