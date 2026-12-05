@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
@@ -32,6 +33,8 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
+import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
+import * as HostEnrollment from "../cloud/HostEnrollment.ts";
 import { formatReachabilityFailure } from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
@@ -486,8 +489,20 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
 export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (options: {
   readonly clearAuthorization: boolean;
 }) {
+  const pendingHostRequest = yield* HostEnrollment.readLocalHostRequest;
   yield* CliState.setCliDesiredCloudLink(false);
   const liveResult = yield* runLiveCloudUnlink();
+  if (
+    liveResult.status !== "succeeded" &&
+    pendingHostRequest !== null &&
+    HostEnrollment.isActiveHostRequestStatus(pendingHostRequest.status)
+  ) {
+    yield* HostEnrollment.cancelHostRequest(pendingHostRequest).pipe(
+      Effect.provide(EnvironmentKeys.layer.pipe(Layer.provide(NodeCrypto.layer))),
+      Effect.timeout("5 seconds"),
+      Effect.ignore,
+    );
+  }
   const relayResult = yield* Effect.exit(unlinkRelayEnvironment());
   yield* CliState.clearPersistedCloudLink;
 

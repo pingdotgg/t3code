@@ -250,7 +250,9 @@ export const relayHostRequests = pgTable(
   },
   (table) => [
     index("idx_relay_host_requests_address").on(table.addressDigest, table.createdAt),
-    index("idx_relay_host_requests_key").on(table.environmentId, table.hostKeyThumbprint),
+    uniqueIndex("idx_relay_host_requests_active_key")
+      .on(table.environmentId, table.hostKeyThumbprint)
+      .where(sql`${table.status} in ('pending', 'approved')`),
     index("idx_relay_host_requests_expires").on(table.expiresAt),
     uniqueIndex("idx_relay_host_requests_invite").on(table.inviteDigest),
   ],

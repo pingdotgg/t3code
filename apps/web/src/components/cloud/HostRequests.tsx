@@ -1,9 +1,16 @@
 import { MonitorSmartphoneIcon } from "lucide-react";
 import { T } from "gt-react";
+import { useEffect } from "react";
 
-import { useManagedRelayHostRequests } from "../../cloud/managedRelayState";
+import {
+  refreshManagedRelayHostRequests,
+  refreshManagedTunnelUsage,
+  useManagedRelayHostRequests,
+} from "../../cloud/managedRelayState";
 import { ClerkUserProfileRow } from "../clerk/ClerkUserProfilePage";
 import { HostRequestRow, useHostRequestDecision } from "./HostRequestRow";
+
+const APPROVED_POLL_INTERVAL_MS = 10_000;
 
 /** Pending and approved-but-not-yet-connected machines on the account page. */
 export function T3ConnectPendingMachines() {
@@ -12,6 +19,32 @@ export function T3ConnectPendingMachines() {
   const open = (requests.data ?? []).filter(
     (request) => request.status === "pending" || request.status === "approved",
   );
+  const hasApproved = open.some((request) => request.status === "approved");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window focus/visibility and a poll timer while approved requests wait to connect
+  useEffect(() => {
+    if (!requests.accountId) return;
+    const refresh = () => {
+      refreshManagedRelayHostRequests();
+      if (hasApproved) refreshManagedTunnelUsage();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    const interval = hasApproved
+      ? window.setInterval(() => {
+          if (document.visibilityState !== "hidden") refresh();
+        }, APPROVED_POLL_INTERVAL_MS)
+      : undefined;
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (interval !== undefined) window.clearInterval(interval);
+    };
+  }, [requests.accountId, hasApproved]);
+
   if (open.length === 0) return null;
   return (
     <section className="border-t py-4" aria-labelledby="t3-connect-pending-machines">

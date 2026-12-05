@@ -78,6 +78,7 @@ import * as CliTokenManager from "./CliTokenManager.ts";
 import {
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_HOST_REQUEST_SECRET,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
@@ -93,6 +94,7 @@ import {
   RELAY_URL_SECRET,
 } from "./config.ts";
 import { EnvironmentSigningKey } from "./environmentKeys.ts";
+import * as HostEnrollment from "./HostEnrollment.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -941,6 +943,15 @@ const make = Effect.gen(function* () {
       });
       yield* endpointRuntime.withLinkStateLock(
         Effect.gen(function* () {
+          // Stop if disconnect/unlink or cancel cleared this request before we acquired the lock.
+          const pending = yield* HostEnrollment.readLocalHostRequest.pipe(withSecrets);
+          if (
+            pending === null ||
+            pending.requestId !== request.requestId ||
+            !HostEnrollment.isActiveHostRequestStatus(pending.status)
+          ) {
+            return;
+          }
           // Refuse a cross-account challenge before contacting the relay so an already-linked
           // machine never registers a link or provisions a tunnel for a different account.
           const [linkedUserBytes, revokedBytes] = yield* Effect.all([
@@ -1447,28 +1458,45 @@ const make = Effect.gen(function* () {
 
   const unlink = Effect.fn("environment.cloud.unlink")(
     function* () {
-      return yield* endpointRuntime.withLinkStateLock(
-        Effect.gen(function* () {
-          const endpointRuntimeStatus = yield* endpointRuntime.applyConfig(null);
-          yield* Effect.all(
-            [
-              secrets.remove(CLOUD_LINKED_USER_ID),
-              secrets.remove(RELAY_URL_SECRET),
-              secrets.remove(RELAY_ISSUER_SECRET),
-              secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-              secrets.remove(CLOUD_MINT_PUBLIC_KEY),
-              secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-              secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
-              secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
-              secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
-              secrets.remove(CLOUD_LINK_REVOKED),
-            ],
-            { concurrency: 10 },
-          );
-          yield* setCliDesiredCloudLink(false).pipe(withSecrets);
-          return { ok: true, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult;
-        }),
-      );
+      const { endpointRuntimeStatus, pendingHostRequest } =
+        yield* endpointRuntime.withLinkStateLock(
+          Effect.gen(function* () {
+            const pendingHostRequest = yield* HostEnrollment.readLocalHostRequest.pipe(withSecrets);
+            const endpointRuntimeStatus = yield* endpointRuntime.applyConfig(null);
+            yield* Effect.all(
+              [
+                secrets.remove(CLOUD_LINKED_USER_ID),
+                secrets.remove(RELAY_URL_SECRET),
+                secrets.remove(RELAY_ISSUER_SECRET),
+                secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+                secrets.remove(CLOUD_MINT_PUBLIC_KEY),
+                secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+                secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+                secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
+                secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
+                secrets.remove(CLOUD_LINK_REVOKED),
+                secrets.remove(CLOUD_HOST_REQUEST_SECRET),
+              ],
+              { concurrency: 11 },
+            );
+            yield* setCliDesiredCloudLink(false).pipe(withSecrets);
+            return { endpointRuntimeStatus, pendingHostRequest };
+          }),
+        );
+      if (
+        pendingHostRequest !== null &&
+        HostEnrollment.isActiveHostRequestStatus(pendingHostRequest.status)
+      ) {
+        yield* HostEnrollment.cancelHostRequest(pendingHostRequest).pipe(
+          Effect.provideService(EnvironmentSigningKey, signingKey),
+          Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
+          Effect.provideService(SecureRandom.SecureRandom, random),
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.timeout("5 seconds"),
+          Effect.ignore,
+        );
+      }
+      return { ok: true, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult;
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("remove-relay-config")),
   );

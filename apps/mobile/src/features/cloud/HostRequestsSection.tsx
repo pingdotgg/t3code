@@ -6,8 +6,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { AppState, Pressable, Text, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
@@ -17,8 +17,12 @@ import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   decideManagedRelayHostRequestCommand,
+  refreshManagedRelayEnvironments,
+  refreshManagedRelayHostRequests,
   useManagedRelayHostRequests,
 } from "./managedRelayState";
+
+const APPROVED_POLL_INTERVAL_MS = 10_000;
 
 type Decision = "approve" | "reject";
 
@@ -45,6 +49,29 @@ export function HostRequestsSection() {
   const open = (requests.data ?? []).filter(
     (request) => request.status === "pending" || request.status === "approved",
   );
+  const hasApproved = open.some((request) => request.status === "approved");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to AppState resume and a poll timer while approved requests wait to connect
+  useEffect(() => {
+    if (!requests.accountId) return;
+    const refresh = () => {
+      refreshManagedRelayHostRequests();
+      if (hasApproved) refreshManagedRelayEnvironments();
+    };
+    const subscription = AppState.addEventListener("change", (next) => {
+      if (next === "active") refresh();
+    });
+    const interval = hasApproved
+      ? setInterval(() => {
+          if (AppState.currentState === "active") refresh();
+        }, APPROVED_POLL_INTERVAL_MS)
+      : undefined;
+    return () => {
+      subscription.remove();
+      if (interval !== undefined) clearInterval(interval);
+    };
+  }, [requests.accountId, hasApproved]);
+
   if (open.length === 0) return null;
 
   const run = async (request: RelayHostRequest, decision: Decision) => {

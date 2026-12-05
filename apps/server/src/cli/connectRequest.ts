@@ -243,7 +243,10 @@ const requestStatusCommand = Command.make("status", {
           // Only the background service links, so any challenge in this answer is ignored.
           const polled = yield* HostEnrollment.pollHostRequest(record).pipe(
             Effect.provide(layerSigningKey),
-            Effect.map((fresh) => ({ status: fresh.status, expiresAt: fresh.expiresAt })),
+            Effect.map((fresh) => ({
+              status: HostEnrollment.localStatusForHostView(fresh),
+              expiresAt: fresh.expiresAt,
+            })),
             Effect.catchTags({
               HostEnrollmentRefusedError: (error) =>
                 error.code === "host_request_rate_limited"

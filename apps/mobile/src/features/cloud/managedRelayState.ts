@@ -121,3 +121,10 @@ export function useManagedRelayHostRequests() {
   };
   return { ...snapshot, accountId, refresh };
 }
+
+export function refreshManagedRelayHostRequests(): void {
+  const session = appAtomRegistry.get(managedRelaySessionAtom);
+  if (session) {
+    managedRelayQueryManager.refreshHostRequests(appAtomRegistry, session.accountId);
+  }
+}

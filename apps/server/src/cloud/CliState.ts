@@ -5,6 +5,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_HOST_REQUEST_SECRET,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
@@ -88,6 +89,7 @@ export const clearPersistedCloudLink = Effect.gen(function* () {
       secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
       secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
       secrets.remove(CLOUD_LINK_REVOKED),
+      secrets.remove(CLOUD_HOST_REQUEST_SECRET),
     ],
     { concurrency: "unbounded" },
   );

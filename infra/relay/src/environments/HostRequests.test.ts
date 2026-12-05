@@ -141,35 +141,60 @@ function makeHarness() {
   let onLink: (() => void) | undefined;
 
   const store = HostRequests.HostRequestStore.of({
-    insert: (row) =>
+    createOrReplace: ({ row, now, maxPendingPerAddress }) =>
       Effect.sync(() => {
-        if (row.inviteDigest && [...rows.values()].some((r) => r.inviteDigest === row.inviteDigest))
-          return false;
+        if (row.inviteDigest !== null) {
+          const existingInvite = [...rows.values()].find(
+            (r) => r.inviteDigest === row.inviteDigest,
+          );
+          if (existingInvite !== undefined) {
+            return { _tag: "invite_conflict" as const, row: existingInvite };
+          }
+        }
+        const activeForKey = [...rows.values()].filter(
+          (r) =>
+            r.environmentId === row.environmentId &&
+            r.hostKeyThumbprint === row.hostKeyThumbprint &&
+            (r.status === "pending" || r.status === "approved"),
+        );
+        const stillActive: Array<HostRequests.HostRequestRow> = [];
+        for (const current of activeForKey) {
+          if (current.expiresAt <= now) {
+            rows.set(current.requestId, { ...current, status: "expired" });
+          } else {
+            stillActive.push(current);
+          }
+        }
+        const matched = stillActive.find(
+          (current) =>
+            current.addressDigest === row.addressDigest &&
+            current.inviteDigest === row.inviteDigest &&
+            current.managedTunnelsEnabled === row.managedTunnelsEnabled,
+        );
+        if (matched !== undefined) {
+          const updated = { ...matched, lastSeenAt: now };
+          rows.set(matched.requestId, updated);
+          return { _tag: "reused" as const, row: updated };
+        }
+        const stillActiveIds = new Set(stillActive.map((current) => current.requestId));
+        const pendingCount = [...rows.values()].filter(
+          (r) =>
+            r.addressDigest === row.addressDigest &&
+            r.status === "pending" &&
+            r.expiresAt > now &&
+            (row.inviteDigest === null ? r.inviteDigest === null : r.inviteDigest !== null) &&
+            !stillActiveIds.has(r.requestId),
+        ).length;
+        if (pendingCount >= maxPendingPerAddress) {
+          return { _tag: "rate_limited" as const };
+        }
+        for (const current of stillActive) {
+          rows.set(current.requestId, { ...current, status: "superseded" });
+        }
         rows.set(row.requestId, { ...row });
-        return true;
+        return { _tag: "created" as const, row: { ...row } };
       }),
     get: (id) => Effect.sync(() => rows.get(id) ?? null),
-    findByInvite: (digest) =>
-      Effect.sync(() => [...rows.values()].find((r) => r.inviteDigest === digest) ?? null),
-    listActiveForKey: (input) =>
-      Effect.sync(() =>
-        [...rows.values()].filter(
-          (r) =>
-            r.environmentId === input.environmentId &&
-            r.hostKeyThumbprint === input.hostKeyThumbprint &&
-            (r.status === "pending" || r.status === "approved"),
-        ),
-      ),
-    countPendingForAddress: (input) =>
-      Effect.sync(
-        () =>
-          [...rows.values()].filter(
-            (r) =>
-              r.addressDigest === input.addressDigest &&
-              r.status === "pending" &&
-              r.expiresAt > input.now,
-          ).length,
-      ),
     listForAddresses: (digests) =>
       Effect.sync(() => [...rows.values()].filter((r) => digests.includes(r.addressDigest))),
     transition: (input) =>
@@ -186,7 +211,6 @@ function makeHarness() {
         if (row) rows.set(row.requestId, { ...row, lastSeenAt: input.lastSeenAt });
       }),
     deleteExpiredBefore: () => Effect.succeed(0),
-    deleteForApprover: () => Effect.void,
   });
 
   const layer = HostRequests.layer.pipe(
@@ -251,12 +275,30 @@ function makeHarness() {
               userId: input.userId,
               request: input.request,
             });
+            onLink?.();
+            if (input.beforeCommit !== undefined) {
+              const allowed = yield* input.beforeCommit;
+              if (!allowed) {
+                return yield* new EnvironmentLinker.EnvironmentLinkCommitAborted({
+                  userId: input.userId,
+                  environmentId: ENV,
+                });
+              }
+            }
+            if (
+              input.requireActiveKey === true &&
+              activeLinks.get(`${input.userId}:${ENV}`) !== payload.environmentPublicKey
+            ) {
+              return yield* new EnvironmentLinker.EnvironmentLinkCommitAborted({
+                userId: input.userId,
+                environmentId: ENV,
+              });
+            }
             linkCalls.push({
               userId: input.userId,
               challengeUserId: verified ? input.userId : null,
             });
             activeLinks.set(`${input.userId}:${ENV}`, payload.environmentPublicKey);
-            onLink?.();
             return {
               environmentId: ENV as never,
               endpoint: {
@@ -343,8 +385,18 @@ describe("HostRequests", () => {
       expect(again.status).toBe("linked");
       expect(again.challenge).not.toBeNull();
 
+      // A recovery relink that races with Deregister aborts instead of resurrecting the link.
+      harness.setOnLink(() => {
+        harness.activeLinks.clear();
+      });
+      const racedRelink = yield* Effect.flip(
+        requests.link({ requestId: created.requestId, proof: yield* linkProof(again.challenge!) }),
+      );
+      harness.setOnLink(undefined);
+      expect(racedRelink).toMatchObject({ _tag: "HostRequestConflict", status: "linked" });
+      expect(harness.activeLinks.size).toBe(0);
+
       // After an unlink, the consumed request cannot be revived.
-      harness.activeLinks.clear();
       const revoked = yield* requests.poll({
         requestId: created.requestId,
         proof: yield* actionProof(created.requestId, "poll"),
@@ -467,6 +519,23 @@ describe("HostRequests", () => {
       });
       expect(changed.requestId).not.toBe(first.requestId);
       expect(harness.rows.get(first.requestId)!.status).toBe("superseded");
+
+      // Concurrent retries without an invite still reuse one active request.
+      const [firstRetry, secondRetry] = yield* Effect.all(
+        [
+          requests.create({
+            proof: yield* createProof({ address: "other@example.com" }),
+            observed: null,
+          }),
+          requests.create({
+            proof: yield* createProof({ address: "other@example.com" }),
+            observed: null,
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      expect(firstRetry.requestId).toBe(changed.requestId);
+      expect(secondRetry.requestId).toBe(changed.requestId);
     }).pipe(Effect.provide(harness.layer));
   });
 
@@ -561,22 +630,38 @@ describe("HostRequests", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 
-  it.effect("limits pending requests per address", () => {
-    const harness = makeHarness();
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(START);
-      const requests = yield* service;
-      for (let index = 0; index < 10; index += 1) {
-        yield* requests.create({
-          proof: yield* createProof({ keys: keyPair() }),
+  it.effect(
+    "limits uninvited pending requests per address without superseding or blocking invites",
+    () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(START);
+        const requests = yield* service;
+        const existingOther = yield* requests.create({
+          proof: yield* createProof({ address: "other@example.com" }),
           observed: null,
         });
-      }
-      const limited = yield* Effect.flip(
-        requests.create({ proof: yield* createProof(), observed: null }),
-      );
-      expect(limited._tag).toBe("HostRequestRateLimited");
-      expect(harness.rows.size).toBe(10);
-    }).pipe(Effect.provide(harness.layer));
-  });
+        for (let index = 0; index < 10; index += 1) {
+          yield* requests.create({
+            proof: yield* createProof({ keys: keyPair() }),
+            observed: null,
+          });
+        }
+        // Replacing onto a full address fails without superseding the host's existing active request.
+        const limited = yield* Effect.flip(
+          requests.create({ proof: yield* createProof(), observed: null }),
+        );
+        expect(limited._tag).toBe("HostRequestRateLimited");
+        expect(harness.rows.get(existingOther.requestId)!.status).toBe("pending");
+
+        // Uninvited spam does not block an invited enrollment for the same address.
+        const invited = yield* requests.create({
+          proof: yield* createProof({ invite: "t3inv_" + "b".repeat(43) }),
+          observed: null,
+        });
+        expect(invited.status).toBe("pending");
+        expect(harness.rows.get(existingOther.requestId)!.status).toBe("superseded");
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
 });

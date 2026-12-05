@@ -26,6 +26,7 @@ const INVITE = `t3inv_${"b".repeat(43)}`;
 function makeFakeRelay() {
   const state = {
     status: "pending" as RelayHostRequestStatus,
+    relinkChallenge: false,
     created: [] as Array<Record<string, unknown>>,
     spent: new Set<string>(),
     requests: 0,
@@ -52,7 +53,11 @@ function makeFakeRelay() {
         requestId: REQUEST_ID,
         status: state.status,
         expiresAt: "2026-12-12T00:00:00.000Z",
-        challenge: claims.action === "poll" && state.status === "approved" ? "challenge-1" : null,
+        challenge:
+          claims.action === "poll" &&
+          (state.status === "approved" || (state.status === "linked" && state.relinkChallenge))
+            ? "challenge-1"
+            : null,
       };
       return HttpClientResponse.fromWeb(request, new Response(JSON.stringify(view)));
     }).pipe(Effect.orDie, Effect.provide(NodeCrypto.layer)),
@@ -118,7 +123,7 @@ it.effect("links after a delayed approval with only the saved record and key", (
   }).pipe(Effect.provide(makeLayer(relay)));
 });
 
-it.effect("keeps retrying when linking fails after approval", () => {
+it.effect("keeps retrying when linking fails after approval or during recovery relink", () => {
   const relay = makeFakeRelay();
   return Effect.gen(function* () {
     yield* HostEnrollment.createHostRequest({
@@ -136,6 +141,15 @@ it.effect("keeps retrying when linking fails after approval", () => {
     const record = yield* HostEnrollment.readLocalHostRequest;
     assert.strictEqual(record?.status, "approved");
     assert.strictEqual(record?.lastError, "tunnel limit reached");
+
+    // If the relay already committed linked and returned a recovery challenge, stay locally
+    // active until credential installation actually succeeds.
+    relay.state.status = "linked";
+    relay.state.relinkChallenge = true;
+    assert.isTrue(yield* HostEnrollment.stepHostEnrollment(failing));
+    assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "approved");
+    assert.isFalse(yield* HostEnrollment.stepHostEnrollment(() => Effect.void));
+    assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "linked");
   }).pipe(Effect.provide(makeLayer(relay)));
 });
 

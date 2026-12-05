@@ -17,6 +17,6 @@ CREATE TABLE "relay_host_requests" (
 );
 --> statement-breakpoint
 CREATE INDEX "idx_relay_host_requests_address" ON "relay_host_requests" ("address_digest","created_at");--> statement-breakpoint
-CREATE INDEX "idx_relay_host_requests_key" ON "relay_host_requests" ("environment_id","host_key_thumbprint");--> statement-breakpoint
+CREATE UNIQUE INDEX "idx_relay_host_requests_active_key" ON "relay_host_requests" ("environment_id","host_key_thumbprint") WHERE "status" in ('pending', 'approved');--> statement-breakpoint
 CREATE INDEX "idx_relay_host_requests_expires" ON "relay_host_requests" ("expires_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_relay_host_requests_invite" ON "relay_host_requests" ("invite_digest");

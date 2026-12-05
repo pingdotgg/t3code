@@ -27,7 +27,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID } from "./config.ts";
+import { CLOUD_HOST_REQUEST_SECRET, CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID } from "./config.ts";
 import { EnvironmentSigningKey } from "./environmentKeys.ts";
 
 /**
@@ -36,7 +36,6 @@ import { EnvironmentSigningKey } from "./environmentKeys.ts";
  * once a signed-in device approves. See docs/internals/06_t3-connect.md.
  */
 
-const HOST_REQUEST_SECRET = "cloud-host-request";
 const INVITE_PATTERN = /^t3inv_[A-Za-z0-9_-]{43}$/u;
 const ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 
@@ -82,6 +81,12 @@ export class HostEnrollmentUnavailableError extends Schema.TaggedError<HostEnrol
 export const isActiveHostRequestStatus = (status: RelayHostRequestStatus): boolean =>
   status === "pending" || status === "approved";
 
+/** Keep local state active while the relay still offers a recovery challenge for an uncompleted link. */
+export const localStatusForHostView = (
+  view: Pick<RelayHostRequestHostView, "status" | "challenge">,
+): RelayHostRequestStatus =>
+  view.challenge !== null && view.status === "linked" ? "approved" : view.status;
+
 export const validateHostRequestAddress = (
   address: string,
 ): Effect.Effect<string, HostEnrollmentInputError> =>
@@ -104,7 +109,7 @@ const encodeLocal = Schema.encodeEffect(LocalHostRequestJson);
 
 export const readLocalHostRequest = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const bytes = yield* secrets.get(HOST_REQUEST_SECRET);
+  const bytes = yield* secrets.get(CLOUD_HOST_REQUEST_SECRET);
   if (Option.isNone(bytes)) return null;
   // A record this version cannot read is treated as absent, so a new request can replace it.
   return yield* decodeLocal(new TextDecoder().decode(bytes.value)).pipe(
@@ -117,7 +122,7 @@ const writeLocalHostRequest = Effect.fn("cloud.host_enrollment.write_local")(fun
 ) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const encoded = yield* encodeLocal(record).pipe(Effect.orDie);
-  yield* secrets.set(HOST_REQUEST_SECRET, new TextEncoder().encode(encoded));
+  yield* secrets.set(CLOUD_HOST_REQUEST_SECRET, new TextEncoder().encode(encoded));
 });
 
 const signHostProof = Effect.fn("cloud.host_enrollment.sign_proof")(function* (
@@ -278,8 +283,14 @@ export const updateLocalHostRequest = Effect.fn("cloud.host_enrollment.record_st
   update: Partial<Pick<LocalHostRequest, "status" | "expiresAt" | "lastError">>,
 ) {
   const current = yield* readLocalHostRequest;
-  // Another command replaced or cleared the request meanwhile; leave its record alone.
-  if (current === null || current.requestId !== record.requestId) return null;
+  // Another command replaced, cleared, or finalized the request meanwhile; leave its record alone.
+  if (
+    current === null ||
+    current.requestId !== record.requestId ||
+    !isActiveHostRequestStatus(current.status)
+  ) {
+    return null;
+  }
   const next = { ...current, ...update, updatedAt: DateTime.formatIso(yield* DateTime.now) };
   yield* writeLocalHostRequest(next);
   return next;
@@ -329,8 +340,9 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
     yield* updateLocalHostRequest(record, { status: view.status, expiresAt: view.expiresAt });
     return isActiveHostRequestStatus(view.status);
   }
-  if (view.status !== record.status || view.expiresAt !== record.expiresAt) {
-    yield* updateLocalHostRequest(record, { status: view.status, expiresAt: view.expiresAt });
+  const inFlightStatus = localStatusForHostView(view);
+  if (inFlightStatus !== record.status || view.expiresAt !== record.expiresAt) {
+    yield* updateLocalHostRequest(record, { status: inFlightStatus, expiresAt: view.expiresAt });
   }
   const linked = yield* Effect.exit(link({ record, challenge: view.challenge }));
   if (linked._tag === "Success") {
@@ -344,7 +356,7 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
     "_tag" in error &&
     error._tag === "CloudLinkAccountMismatchError";
   yield* updateLocalHostRequest(record, {
-    status: view.status,
+    status: inFlightStatus,
     lastError: error instanceof Error ? error.message : "Linking failed.",
   });
   yield* Effect.logWarning("T3 Connect host enrollment could not link yet", {

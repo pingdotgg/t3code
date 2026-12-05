@@ -957,12 +957,27 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const config = yield* RelayConfiguration.RelayConfiguration;
     const hostRequests = yield* HostRequests.HostRequests;
+    const rateLimiter = yield* HostRequests.HostRequestRateLimiter;
     return handlers
       .handle(
         "createHostRequest",
         Effect.fn("relay.api.host.createHostRequest")(
           function* ({ payload }) {
             yield* appendRelayCredentialResponseHeaders;
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const clientIp = request.headers["cf-connecting-ip"] ?? "unknown";
+            if (!(yield* rateLimiter.allowCreate(clientIp))) {
+              yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+                Effect.succeed(
+                  HttpServerResponse.setHeader(
+                    response,
+                    "retry-after",
+                    String(HostRequests.HOST_REQUEST_CREATE_RATE_LIMIT.periodSeconds),
+                  ),
+                ),
+              );
+              return yield* new HostRequests.HostRequestRateLimited({});
+            }
             return yield* hostRequests.create({
               proof: payload.proof,
               observed: yield* observedHostNetwork,
@@ -1138,7 +1153,15 @@ export const layerClientApi = HttpApiBuilder.group(
             };
           },
           Effect.tapError(appendCloudflareRetryAfter),
-          mapErrorTags(environmentLinkErrorCases),
+          mapErrorTags({
+            ...environmentLinkErrorCases,
+            EnvironmentLinkCommitAborted: (_error, traceId) =>
+              new RelayInternalError({
+                code: "internal_error",
+                reason: "internal_error",
+                traceId,
+              }),
+          }),
           mapRelayCommonApiErrors("not_authorized"),
         ),
       )

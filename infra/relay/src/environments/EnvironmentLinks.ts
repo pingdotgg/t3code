@@ -38,6 +38,18 @@ export class EnvironmentLinkUpsertPersistenceError extends Schema.TaggedError<En
   }
 }
 
+export class EnvironmentLinkNotActive extends Schema.TaggedError<EnvironmentLinkNotActive>()(
+  "EnvironmentLinkNotActive",
+  {
+    userId: Schema.String,
+    environmentId: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Environment '${this.environmentId}' is no longer actively linked to user '${this.userId}'`;
+  }
+}
+
 export class EnvironmentLinkUserListPersistenceError extends Schema.TaggedError<EnvironmentLinkUserListPersistenceError>()(
   "EnvironmentLinkUserListPersistenceError",
   {
@@ -108,7 +120,9 @@ export class EnvironmentLinks extends Context.Service<
       readonly request: RelayEnvironmentLinkRequest;
       readonly proof: RelayEnvironmentLinkProofPayload;
       readonly endpoint: RelayManagedEndpoint;
-    }) => Effect.Effect<void, EnvironmentLinkUpsertPersistenceError>;
+      /** Update only while the same active (unrevoked) link and key still exist; never resurrect a revoked link. */
+      readonly requireActiveKey?: boolean;
+    }) => Effect.Effect<void, EnvironmentLinkUpsertPersistenceError | EnvironmentLinkNotActive>;
     readonly listDeliveryUsersForEnvironment: (input: {
       readonly environmentId: string;
       readonly environmentPublicKey: string;
@@ -193,13 +207,38 @@ const make = Effect.gen(function* () {
           AND other.hold_webhooks_while_offline
       )`;
       const { endpoint } = input;
-      yield* db.$client
+      const persisted = yield* db.$client
         .withTransaction(
           Effect.gen(function* () {
             // Serialize account switches for the same proven environment identity.
             yield* db.execute(
               sql`select pg_advisory_xact_lock(hashtext(${environmentId}), hashtext(${proof.environmentPublicKey}))`,
             );
+            if (input.requireActiveKey === true) {
+              const updated = yield* db
+                .update(relayEnvironmentLinks)
+                .set({
+                  environmentLabel: proof.descriptor.label,
+                  endpointHttpBaseUrl: endpoint.httpBaseUrl,
+                  endpointWsBaseUrl: endpoint.wsBaseUrl,
+                  endpointProviderKind: endpoint.providerKind,
+                  notificationsEnabled: request.notificationsEnabled,
+                  liveActivitiesEnabled: request.liveActivitiesEnabled,
+                  managedTunnelsEnabled: request.managedTunnelsEnabled,
+                  createdByDeviceId: request.deviceId ?? null,
+                  updatedAt: now,
+                })
+                .where(
+                  and(
+                    eq(relayEnvironmentLinks.userId, input.userId),
+                    eq(relayEnvironmentLinks.environmentId, environmentId),
+                    eq(relayEnvironmentLinks.environmentPublicKey, proof.environmentPublicKey),
+                    isNull(relayEnvironmentLinks.revokedAt),
+                  ),
+                )
+                .returning({ environmentId: relayEnvironmentLinks.environmentId });
+              return updated.length > 0;
+            }
             yield* db
               .insert(relayEnvironmentLinks)
               .values({
@@ -247,6 +286,7 @@ const make = Effect.gen(function* () {
                   isNull(relayEnvironmentLinks.revokedAt),
                 ),
               );
+            return true;
           }),
         )
         .pipe(
@@ -260,6 +300,9 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+      if (!persisted) {
+        return yield* new EnvironmentLinkNotActive({ userId: input.userId, environmentId });
+      }
     }),
 
     listDeliveryUsersForEnvironment: Effect.fn(

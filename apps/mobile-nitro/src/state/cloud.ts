@@ -210,6 +210,7 @@ export function startCloudAccount(): Promise<void> {
 export async function presentCloudAccount(
   connectPage: ViewController,
   onAccountSignedIn?: (accountId: string) => void,
+  onDismiss?: () => void,
 ): Promise<void> {
   await startCloudAccount();
   const before = appAtomRegistry.get(cloudAccountAtom)?.userId ?? null;
@@ -218,6 +219,7 @@ export async function presentCloudAccount(
     activate,
     () => void signOutOfConnect().catch(() => undefined),
     () => {
+      onDismiss?.();
       const after = appAtomRegistry.get(cloudAccountAtom)?.userId ?? null;
       if (after !== null && after !== before) onAccountSignedIn?.(after);
     },

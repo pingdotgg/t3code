@@ -130,6 +130,13 @@ export function useManagedRelayHostRequests() {
   return { ...snapshot, accountId, refresh };
 }
 
+export function refreshManagedRelayHostRequests(): void {
+  const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
+  if (accountId) {
+    managedRelayQueryManager.refreshHostRequests(appAtomRegistry, accountId);
+  }
+}
+
 const EMPTY_T3CHAT_LINK_ATOM = Atom.make(
   AsyncResult.success<RelayT3ChatLinkResponse>({ available: false, link: null }),
 ).pipe(Atom.keepAlive, Atom.withLabel("managed-relay:web:t3chat-link:null"));

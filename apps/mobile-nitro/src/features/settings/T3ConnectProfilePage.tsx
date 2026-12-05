@@ -14,10 +14,11 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import { copyText } from "../../platform/native.ts";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
@@ -81,6 +82,13 @@ function observedLabel(request: RelayHostRequest): string | null {
   return [place, observed.asOrganization].filter(Boolean).join(" · ") || null;
 }
 
+const APPROVED_POLL_INTERVAL_MS = 10_000;
+
+const accountSheetOpenAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:t3-connect:account-sheet-open"),
+);
+
 /** apps/mobile's HostRequestsSection: machines asking to join, with words and Add/Reject. */
 function HostRequestRows() {
   const theme = useTheme();
@@ -88,11 +96,35 @@ function HostRequestRows() {
   const m = useMessages();
   const now = useNowMinuteMs();
   const requests = useManagedRelayHostRequests();
+  const sheetOpen = useAtomValue(accountSheetOpenAtom);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const pending = useRef(false);
   const open = (requests.data ?? []).filter(
     (request) => request.status === "pending" || request.status === "approved",
   );
+  const hasApproved = open.some((request) => request.status === "approved");
+
+  useEffect(() => {
+    const accountId = requests.accountId;
+    if (!sheetOpen || accountId === null) return;
+    const refresh = () => {
+      managedRelayQueries.refreshHostRequests(appAtomRegistry, accountId);
+      if (hasApproved) managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
+    };
+    const unsubscribe = onAppStateChange((state) => {
+      if (state === "active") refresh();
+    });
+    const interval = hasApproved
+      ? setInterval(() => {
+          if (currentAppState() === "active") refresh();
+        }, APPROVED_POLL_INTERVAL_MS)
+      : undefined;
+    return () => {
+      unsubscribe();
+      if (interval !== undefined) clearInterval(interval);
+    };
+  }, [requests.accountId, sheetOpen, hasApproved]);
+
   if (open.length === 0) return null;
 
   const run = async (request: RelayHostRequest, decision: "approve" | "reject") => {
@@ -247,6 +279,7 @@ function T3ConnectProfilePage() {
   const theme = useTheme();
   const m = useMessages();
   const environmentsState = useManagedRelayEnvironments();
+  const hostRequests = useManagedRelayHostRequests();
   const [deregisteringId, setDeregisteringId] = useState<EnvironmentId | null>(null);
   const pending = useRef(false);
   // Hide cached rows by linkedAt until refresh; re-linking changes linkedAt and restores them.
@@ -400,12 +433,12 @@ Trace ID: ${{ traceId }}`)
       paddingBottom={32}
       background={theme.clerkPage}
       refreshControl={{
-        refreshing: environmentsState.isPending && environmentsState.data !== null,
+        refreshing:
+          (environmentsState.isPending && environmentsState.data !== null) ||
+          (hostRequests.isPending && hostRequests.data !== null),
         onRefresh: () => {
           environmentsState.refresh();
-          if (environmentsState.accountId !== null) {
-            managedRelayQueries.refreshHostRequests(appAtomRegistry, environmentsState.accountId);
-          }
+          hostRequests.refresh();
         },
       }}
     >
@@ -492,7 +525,21 @@ export function openAccount(): void {
       connectPage,
     );
   }
-  void presentCloudAccount(connectPage, (accountId) => {
-    void requestConnectOnboarding(accountId).catch(() => undefined);
-  }).catch(() => undefined);
+  const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId ?? null;
+  if (accountId !== null) {
+    managedRelayQueries.refreshHostRequests(appAtomRegistry, accountId);
+    managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
+  }
+  appAtomRegistry.set(accountSheetOpenAtom, true);
+  void presentCloudAccount(
+    connectPage,
+    (signedInAccountId) => {
+      void requestConnectOnboarding(signedInAccountId).catch(() => undefined);
+    },
+    () => {
+      appAtomRegistry.set(accountSheetOpenAtom, false);
+    },
+  ).catch(() => {
+    appAtomRegistry.set(accountSheetOpenAtom, false);
+  });
 }

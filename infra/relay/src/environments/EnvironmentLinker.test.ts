@@ -384,6 +384,97 @@ describe("EnvironmentLinker", () => {
     },
   );
 
+  it.effect(
+    "cleans up a newly provisioned tunnel when beforeCommit aborts and skips cleanup if another link won",
+    () => {
+      const cleanupCalls: Array<string> = [];
+      let upsertCalls = 0;
+      let activeLink: EnvironmentLinks.RelayLinkedEnvironmentRecord | null = null;
+      const target: ManagedEndpointProvider.ManagedEndpointDeprovisionTarget = {
+        userId: "user_123",
+        environmentId: "env-link-test",
+        hostname: "managed.example.test",
+        tunnelId: "fresh-tunnel",
+        tunnelName: "fresh-tunnel-name",
+        dnsRecordId: "dns-1",
+        readyAt: null,
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        generation: 2,
+        tunnelReleasedAt: null,
+      };
+      let preparedCount = 0;
+      return Effect.gen(function* () {
+        const linker = yield* EnvironmentLinker.EnvironmentLinker;
+        const { request } = yield* makeRequest;
+        const aborted = yield* Effect.flip(
+          linker.link({
+            userId: "user_123",
+            request: { ...request, managedTunnelsEnabled: true },
+            beforeCommit: Effect.succeed(false),
+          }),
+        );
+        expect(aborted._tag).toBe("EnvironmentLinkCommitAborted");
+        expect(upsertCalls).toBe(0);
+        expect(cleanupCalls).toEqual(["initial", "fresh-tunnel"]);
+
+        // If a concurrent link committed before cleanup runs, leave the winning tunnel alone.
+        preparedCount = 0;
+        const raced = yield* Effect.flip(
+          linker.link({
+            userId: "user_123",
+            request: { ...request, managedTunnelsEnabled: true },
+            beforeCommit: Effect.sync(() => {
+              activeLink = {
+                environmentPublicKey: environmentKeyPair.publicKey.trim(),
+              } as EnvironmentLinks.RelayLinkedEnvironmentRecord;
+              return false;
+            }),
+          }),
+        );
+        expect(raced._tag).toBe("EnvironmentLinkCommitAborted");
+        expect(cleanupCalls).toEqual(["initial", "fresh-tunnel", "initial"]);
+
+        // requireActiveKey aborts when conditional upsert reports the link was revoked concurrently.
+        const revoked = yield* Effect.flip(
+          linker.link({
+            userId: "user_123",
+            request,
+            requireActiveKey: true,
+          }),
+        );
+        expect(revoked._tag).toBe("EnvironmentLinkCommitAborted");
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            getForUser: () => Effect.succeed(activeLink),
+            prepareDeprovision: () =>
+              Effect.sync(() => {
+                preparedCount += 1;
+                return preparedCount === 1 ? null : target;
+              }),
+            deprovision: (input) =>
+              Effect.sync(() => {
+                cleanupCalls.push(input.target?.tunnelId ?? "initial");
+                return true;
+              }),
+            upsert: (input) =>
+              input.requireActiveKey === true
+                ? Effect.fail(
+                    new EnvironmentLinks.EnvironmentLinkNotActive({
+                      userId: input.userId,
+                      environmentId: input.proof.environmentId,
+                    }),
+                  )
+                : Effect.sync(() => {
+                    upsertCalls += 1;
+                  }),
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect("rejects replayed JWT ids", () =>
     Effect.gen(function* () {
       const { request } = yield* makeRequest;
