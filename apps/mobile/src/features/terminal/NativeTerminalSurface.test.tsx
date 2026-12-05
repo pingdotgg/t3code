@@ -155,11 +155,11 @@ it.each([null, 1])(
     if (revision === 1) {
       expect(mocks.initialBuffers).toEqual([""]);
       expect(mocks.write.mock.calls).toEqual([
-        ["retained", true],
-        ["-new", false],
+        ["retained", true, 0, 0],
+        ["-new", false, 0, 0],
       ]);
       await harness.render(state, "another-environment:thread:term-1");
-      expect(mocks.write).toHaveBeenLastCalledWith("ined-new", true);
+      expect(mocks.write).toHaveBeenLastCalledWith("ined-new", true, 0, 0);
     } else {
       expect(mocks.write).not.toHaveBeenCalled();
       expect(mocks.initialBuffers).toEqual(["retained", "ined-new"]);

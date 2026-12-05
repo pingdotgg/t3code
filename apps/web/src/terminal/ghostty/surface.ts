@@ -1,3 +1,4 @@
+import { createReadOnlyPromptFilter } from "@t3tools/client-runtime/state/terminal";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { isMacPlatform } from "../../lib/utils";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
@@ -672,6 +673,7 @@ export class GhosttyTerminalSurface {
     moved: boolean;
   } | null = null;
   private lastMouseMotionData: TerminalMouseReport | null = null;
+  private readonly promptFilter = createReadOnlyPromptFilter();
   private mouseAnyEventTracking = false;
   private dprMedia: MediaQueryList | null = null;
   // Watch reduced motion changes to restart blink cycles that have no remaining timer.
@@ -819,7 +821,7 @@ export class GhosttyTerminalSurface {
   write(data: string): void {
     if (this.disposed) return;
     this.core.write(
-      data,
+      this.promptFilter.filter(data, this.input.readOnly),
       this.synchronizedRenderTimer === null
         ? undefined
         : () => this.cancelSynchronizedRenderTimer(),
@@ -830,11 +832,30 @@ export class GhosttyTerminalSurface {
     this.requestRender();
   }
 
-  resetAndWrite(data: string): void {
+  /** `replay` is the PTY grid the history was written at, kept with the output. */
+  resetAndWrite(
+    data: string,
+    replay: { readonly cols: number; readonly rows: number } | null = null,
+  ): void {
     if (this.disposed) return;
     this.cancelSynchronizedRenderTimer();
     this.lastMouseMotionData = null;
-    this.core.resetAndWrite(data);
+    this.promptFilter.reset();
+    // Replay the history at its grid and then resize, as a live terminal would,
+    // so Ghostty reflows it and clears the marked prompt the shell redraws.
+    if (replay !== null) {
+      this.core.resize(replay.cols, replay.rows, this.metrics.width, this.metrics.height);
+    }
+    this.core.resetAndWrite(this.promptFilter.filter(data, this.input.readOnly));
+    if (replay !== null) {
+      // Before the first fit this surface has no grid of its own yet; keep the
+      // PTY's so that fit applies the real change.
+      if (!this.hasSize) {
+        this.cols = replay.cols;
+        this.rows = replay.rows;
+      }
+      this.core.resize(this.cols, this.rows, this.metrics.width, this.metrics.height);
+    }
     this.synchronizeMouseTrackingState();
     this.cursorOn = true;
     this.forceFullRender = true;

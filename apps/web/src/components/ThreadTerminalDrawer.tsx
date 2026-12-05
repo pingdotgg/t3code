@@ -170,7 +170,7 @@ export function writeTerminalOutputUpdate(
   update: TerminalOutputUpdate,
 ): void {
   if (update.type === "reset") {
-    terminal.resetAndWrite(update.data);
+    terminal.resetAndWrite(update.data, update.grid);
   } else if (update.type === "append") {
     terminal.write(update.data);
   }

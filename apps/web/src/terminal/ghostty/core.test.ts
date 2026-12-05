@@ -634,6 +634,80 @@ describe("GhosttyTerminalCore scrollback", () => {
   });
 });
 
+describe("GhosttyTerminalCore prompt redraw", () => {
+  // Bytes bash 5.3 wrote in a real PTY with T3 Code's shell integration: OSC 133;A
+  // with its redraw request, the prompt, and bash's redraw of the prompt's last
+  // line after the PTY narrowed.
+  const prompt = "user@workstation:~/projects/a-rather-long-folder $ ";
+  const input = "\x1b]133;I\x07";
+  const lastLine = "\x1b]133;P;k=i\x07";
+
+  it.each([
+    {
+      lines: "one line",
+      from: 44,
+      to: 23,
+      drawn: `\x1b]133;A;redraw=1\x07\x1b[?2004h${prompt}${input}`,
+      redrawn: `\r\x1b[K\r\x1b[A\x1b[K\r${prompt}${input}`,
+      rows: ["user@workstation:~/proj", "ects/a-rather-long-fold", "er $"],
+    },
+    {
+      lines: "two lines",
+      from: 44,
+      to: 23,
+      drawn: `\x1b]133;A;redraw=1\x07\x1b[?2004hfirst-line\r\r\n${lastLine}${prompt}${input}`,
+      redrawn: `\r\x1b[K\r\x1b[A\x1b[K\r${lastLine}${prompt}${input}`,
+      rows: ["first-line", "user@workstation:~/proj", "ects/a-rather-long-fold", "er $"],
+    },
+    {
+      // A command printed the first line. bash 5.3 marks the last line of what it draws.
+      lines: "two lines, the first from a command",
+      from: 44,
+      to: 23,
+      drawn: `\x1b]133;A;redraw=1\x07\x1b[?2004hmain\r\n${lastLine}x ${prompt}${input}`,
+      redrawn: `\r\x1b[K\r\x1b[A\x1b[K\r${lastLine}x ${prompt}${input}`,
+      rows: ["main", "x user@workstation:~/pr", "ojects/a-rather-long-fo", "lder $"],
+    },
+    {
+      // A bash before 5.3 can't tell where that last line starts, so it has no mark.
+      lines: "two lines that asks for its last line",
+      from: 60,
+      to: 30,
+      drawn: `\x1b]133;A;redraw=last\x07\x1b[?2004hmain\r\r\n${prompt}${input}`,
+      redrawn: `\r\x1b[K\r${prompt}${input}`,
+      rows: ["main", "user@workstation:~/projects/a-", "rather-long-folder $"],
+    },
+  ])(
+    "leaves one copy of a bash prompt of $lines after narrowing",
+    async ({ from, to, drawn, redrawn, rows }) => {
+      const core = await GhosttyTerminalCore.create(
+        from,
+        10,
+        8,
+        16,
+        {
+          foreground: { r: 255, g: 255, b: 255 },
+          background: { r: 0, g: 0, b: 0 },
+          cursor: { r: 255, g: 255, b: 255 },
+        },
+        () => {},
+      );
+      try {
+        core.write(`out\r\n${drawn}`);
+        core.resize(to, 10, 8, 16);
+        core.write(redrawn);
+        const text = core
+          .snapshot()
+          .rowData.map((row) => row.text.trimEnd())
+          .filter(Boolean);
+        expect(text).toEqual(["out", ...rows]);
+      } finally {
+        core.dispose();
+      }
+    },
+  );
+});
+
 describe("GhosttyTerminalCore mouse encoding", () => {
   it("reports the cell drawn under the pointer on a fractional grid", async () => {
     // The default 13px font measures a fractional 7.82666015625px cell; rows are 18px.

@@ -51,7 +51,13 @@ export interface NativeTerminalSurfaceProps extends ViewProps {
 }
 
 export interface NativeTerminalSurfaceHandle {
-  readonly writeOutput: (data: string, reset: boolean) => Promise<void>;
+  /** `replayCols`/`replayRows`: the PTY grid the output was written at, or 0 when unknown. */
+  readonly writeOutput: (
+    data: string,
+    reset: boolean,
+    replayCols: number,
+    replayRows: number,
+  ) => Promise<void>;
   /** Absent on native builds that predate it. */
   readonly resetInput?: () => Promise<void>;
 }

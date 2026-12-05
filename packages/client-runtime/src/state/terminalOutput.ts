@@ -13,6 +13,11 @@ export interface TerminalOutputChunk {
   readonly byteLength: number;
 }
 
+export interface TerminalOutputGrid {
+  readonly cols: number;
+  readonly rows: number;
+}
+
 export interface TerminalOutputState {
   readonly generation: number;
   readonly chunks: ReadonlyArray<TerminalOutputChunk>;
@@ -26,6 +31,8 @@ export interface TerminalOutputState {
   readonly pendingSnapshotSequenceState?: number | undefined;
   /** Chunks before this offset are replayed to emulators but are no longer displayed text. */
   readonly textStartOffset: number;
+  /** The PTY grid the latest retained output was written at, where a replay starts. */
+  readonly replayGrid?: TerminalOutputGrid | undefined;
 }
 
 export interface TerminalOutputCursor {
@@ -51,6 +58,7 @@ export type TerminalOutputUpdate =
   | {
       readonly type: "reset";
       readonly data: string;
+      readonly grid: TerminalOutputGrid | null;
       readonly cursor: TerminalOutputCursor;
     }
   | {
@@ -217,6 +225,7 @@ function appendRetainedOutput(
       nextOffset: current.nextOffset + data.length,
       sequenceState: TERMINAL_SEQUENCE_GROUND,
       textStartOffset: current.textStartOffset,
+      replayGrid: current.replayGrid,
     };
   }
   const appended = splitOutputChunks(
@@ -275,12 +284,13 @@ function appendRetainedOutput(
     sequenceState,
     pendingSnapshotSequenceState: current.pendingSnapshotSequenceState,
     textStartOffset: current.textStartOffset,
+    replayGrid: current.replayGrid,
   };
 }
 
 function resetOutput(
   current: TerminalOutputState,
-  snapshot: Pick<TerminalSessionSnapshot, "history" | "historySequenceState">,
+  snapshot: Pick<TerminalSessionSnapshot, "history" | "historySequenceState" | "cols" | "rows">,
   maxBufferBytes: number,
 ): TerminalOutputState {
   const retained = retainTerminalSnapshotHistory(snapshot.history, maxBufferBytes);
@@ -298,6 +308,10 @@ function resetOutput(
     sequenceState: TERMINAL_SEQUENCE_GROUND,
     pendingSnapshotSequenceState: snapshot.historySequenceState ?? retained.historySequenceState,
     textStartOffset: 0,
+    replayGrid:
+      snapshot.cols === undefined || snapshot.rows === undefined
+        ? current.replayGrid
+        : { cols: snapshot.cols, rows: snapshot.rows },
   };
 }
 
@@ -359,6 +373,7 @@ export function readTerminalOutputUpdate(
     return {
       type: "reset",
       data: text.slice(start),
+      grid: output.replayGrid ?? null,
       cursor: {
         ...position,
         sequenceState: terminalSequenceStateAfter(output.sequenceState, text, 0, start),
@@ -389,3 +404,37 @@ export function readTerminalOutputUpdate(
 }
 
 export { appendOutput, clearOutput, resetOutput };
+
+// OSC 133;A;redraw=1 asks a renderer to clear the prompt on resize because the
+// shell redraws it, and redraw=last asks for its last line alone. Only a resize of
+// the PTY makes the shell redraw, and a read-only viewer never resizes the PTY, so
+// it turns the request off and keeps the prompt.
+const SHELL_REDRAWS_PROMPT = ["\x1b]133;A;redraw=1", "\x1b]133;A;redraw=last"];
+const SHELL_KEEPS_PROMPT = "\x1b]133;A;redraw=0";
+const LONGEST_REDRAW_MARK = Math.max(...SHELL_REDRAWS_PROMPT.map((mark) => mark.length));
+
+const startsRedrawMark = (text: string) =>
+  SHELL_REDRAWS_PROMPT.some((mark) => mark.length > text.length && mark.startsWith(text));
+
+/** One per renderer: rewrites prompt marks for a read-only viewer, across chunk boundaries. */
+export function createReadOnlyPromptFilter() {
+  let held = "";
+  return {
+    filter(data: string, readOnly: boolean): string {
+      const text = held + data;
+      // Hold a mark's start in either mode: the viewer can turn read-only before it ends.
+      let keep = Math.min(text.length, LONGEST_REDRAW_MARK - 1);
+      while (keep > 0 && !startsRedrawMark(text.slice(-keep))) keep -= 1;
+      held = text.slice(text.length - keep);
+      const ready = text.slice(0, text.length - keep);
+      if (!readOnly) return ready;
+      return SHELL_REDRAWS_PROMPT.reduce(
+        (kept, mark) => kept.replaceAll(mark, SHELL_KEEPS_PROMPT),
+        ready,
+      );
+    },
+    reset() {
+      held = "";
+    },
+  };
+}
