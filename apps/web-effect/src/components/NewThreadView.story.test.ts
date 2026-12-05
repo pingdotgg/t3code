@@ -233,6 +233,30 @@ describe("NewThreadView", () => {
     }),
   );
 
+  it.effect("a draft whose thread id is taken starts a fresh thread (#49292)", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, props);
+      s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({}))
+        .loaded("repositories", NO_REPOSITORIES)
+        .send(submitted)
+        .expectExact(LaunchThreads)
+        .resolve(
+          LaunchThreads,
+          NewThreadMessage.FailedLaunchThread({ message: "taken", threadIdTaken: true }),
+        )
+        .expectExact(MintDraftThread)
+        .resolve(
+          MintDraftThread,
+          NewThreadMessage.MintedDraftThread({ threadId: ThreadId.make("thread-fresh") }),
+        );
+      assert.strictEqual(s.model.draftThreadId, ThreadId.make("thread-fresh"));
+    }),
+  );
+
   it.effect(
     "starts on the project's default until its usage window resets, by the shared clock",
     () =>

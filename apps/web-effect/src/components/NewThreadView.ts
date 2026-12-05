@@ -21,6 +21,7 @@ import {
   ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { resolveProjectSettings, resolveSendEnvMode } from "@t3tools/shared/projectSettings";
@@ -479,7 +480,11 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   },
   DismissedFileCopyFailure: {},
   SucceededLaunchThread: { threadId: ThreadId, background: Schema.Boolean },
-  FailedLaunchThread: { message: Schema.String },
+  FailedLaunchThread: {
+    message: Schema.String,
+    /** Nothing started: the draft's thread id belongs to another thread, so it takes a new one. */
+    threadIdTaken: Schema.optionalKey(Schema.Literal(true)),
+  },
   MintedDraft: { draftId: DraftId },
   MintedDraftThread: { threadId: ThreadId },
   PressedToggleTerminal: {},
@@ -551,6 +556,9 @@ export class LaunchThreads extends Command.Service<LaunchThreads>()("t3/NewThrea
             onFailure: (error) =>
               NewThreadMessage.FailedLaunchThread({
                 message: ComposerApi.composerErrorText(error),
+                ...(error._tag === "ComposerRequestError" && wasLaunchThreadIdTaken(error.cause)
+                  ? { threadIdTaken: true }
+                  : {}),
               }),
           }),
         );
@@ -2500,7 +2508,10 @@ export const NewThreadViewNoDeps = Html.component({
         ? cleared.run(MintDraft.make({ session: sessionOf($.model) }))
         : cleared;
     },
-    FailedLaunchThread: ($, { message }) => $.evolve({ error: message }),
+    FailedLaunchThread: ($, { message, threadIdTaken }) =>
+      threadIdTaken === true
+        ? $.evolve({ error: message }).run(MintDraftThread.make({}))
+        : $.evolve({ error: message }),
     MintedDraft: ($, { draftId }) =>
       $.run(Router.replace(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop)),
     MintedDraftThread: ($, { threadId }) => $.evolve({ draftThreadId: threadId }),
