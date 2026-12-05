@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { m } from "../../i18n/messages";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
+import { useT3ChatLink } from "../clerk/useT3ChatLink";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
@@ -52,7 +53,7 @@ function AccountProfileSection() {
           control={
             <Button size="sm" variant="outline" onClick={retryClerkLoad}>
               <RotateCwIcon aria-hidden="true" />
-              <T>Retry</T>
+              <T>Retry T3 Connect</T>
             </Button>
           }
         />
@@ -143,6 +144,18 @@ function AccountProfileSection() {
   );
 }
 
+function ConnectedAccountSections() {
+  // Shared between T3 Connect and T3 Chat so link/unlink pending state and linkUrl stay in sync.
+  const t3Chat = useT3ChatLink();
+  return (
+    <>
+      <AccountT3ConnectSection t3Chat={t3Chat} />
+      <AccountT3ChatSection t3Chat={t3Chat} />
+      <AccountMobileClientsSection />
+    </>
+  );
+}
+
 export function AccountSettingsPanel() {
   const { isLoaded, isSignedIn } = useAuth();
   const loadFailed = useClerkLoadFailed();
@@ -151,13 +164,7 @@ export function AccountSettingsPanel() {
   return (
     <SettingsPageContainer>
       <AccountProfileSection />
-      {showConnectedSections ? (
-        <>
-          <AccountT3ConnectSection />
-          <AccountT3ChatSection />
-          <AccountMobileClientsSection />
-        </>
-      ) : null}
+      {showConnectedSections ? <ConnectedAccountSections /> : null}
     </SettingsPageContainer>
   );
 }

@@ -19,7 +19,7 @@ import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useT3ChatLink } from "../clerk/useT3ChatLink";
+import type { useT3ChatLink } from "../clerk/useT3ChatLink";
 import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter } from "../cloud/TunnelUsage";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -28,6 +28,8 @@ import { stackedThreadToast } from "../ui/toastHelpers";
 import { AccountItemRow, AccountSectionRefreshButton } from "./AccountSectionLayout";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+
+type T3ChatLinkController = ReturnType<typeof useT3ChatLink>;
 
 function linkedAtLabel(
   value: string,
@@ -94,11 +96,18 @@ function T3ConnectEnvironmentRow(props: {
               role="group"
               aria-label={gt`Confirm deregistration of ${{ environment: environment.label }}`}
             >
-              <p className="text-xs leading-4.5 text-muted-foreground">
+              <h4 className="text-sm leading-4.5 font-semibold text-foreground">
+                <T>Deregister server</T>
+              </h4>
+              <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
                 <T>
-                  Removes “<Var>{environment.label}</Var>” from this account, revokes T3 Connect
-                  access, removes any managed tunnel, and frees a host space. Local connections stay
-                  unchanged.
+                  “<Var>{environment.label}</Var>” will be removed from this account.
+                </T>
+              </p>
+              <p className="mt-2 max-w-xl text-xs leading-4.5 text-muted-foreground">
+                <T>
+                  T3 Connect access will be revoked, any managed tunnel will be removed, and a host
+                  space will become available. Local connections on your devices are not changed.
                 </T>
               </p>
               <div className="mt-3 flex justify-end gap-2">
@@ -127,9 +136,8 @@ function T3ConnectEnvironmentRow(props: {
   );
 }
 
-function T3ConnectTunnelUsageRow() {
+function T3ConnectTunnelUsageRow({ t3Chat }: { readonly t3Chat: T3ChatLinkController }) {
   const usage = useManagedTunnelUsage();
-  const t3Chat = useT3ChatLink();
   const gt = useGT();
   if (usage.used === null || usage.limit === null) return null;
   const action =
@@ -162,7 +170,7 @@ function T3ConnectTunnelUsageRow() {
             >
               t3.chat
             </a>
-            , then refresh.
+            , then select Refresh.
           </T>
         </p>
       ) : null}
@@ -170,7 +178,7 @@ function T3ConnectTunnelUsageRow() {
   );
 }
 
-export function AccountT3ConnectSection() {
+export function AccountT3ConnectSection({ t3Chat }: { readonly t3Chat: T3ChatLinkController }) {
   const setting = useSearchableSetting();
   const environmentsState = useManagedRelayEnvironments();
   const gt = useGT();
@@ -271,12 +279,11 @@ export function AccountT3ConnectSection() {
         <AccountSectionRefreshButton
           disabled={deregisteringEnvironmentId !== null}
           isPending={environmentsState.isPending}
-          label={gt`Refresh T3 Connect environments`}
           onClick={usage.refresh}
         />
       }
     >
-      <T3ConnectTunnelUsageRow />
+      <T3ConnectTunnelUsageRow t3Chat={t3Chat} />
 
       {environmentsState.error ? (
         <div className="px-3 py-3 text-xs sm:px-4" role="alert">
@@ -306,8 +313,12 @@ export function AccountT3ConnectSection() {
         ))
       ) : environmentsState.error ? null : (
         <SettingsRow
-          title={gt`No registered environments`}
-          description={gt`Link an environment from Environments to reach it through T3 Connect.`}
+          title={<T>No T3 Connect environments</T>}
+          description={
+            <T>
+              Link an environment from its local Settings to make it available through T3 Connect.
+            </T>
+          }
         />
       )}
     </SettingsSection>

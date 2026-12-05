@@ -47,10 +47,10 @@ export function RemoveT3ConnectEnvironmentDialog({
         openAccountSettings("account-t3-connect");
       }}
     >
-      <T>Account settings</T>
+      <T>T3 Connect settings</T>
     </InlineButton>
   ) : (
-    gt`Account settings`
+    gt`T3 Connect settings`
   );
 
   return (

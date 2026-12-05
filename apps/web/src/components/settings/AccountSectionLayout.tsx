@@ -9,16 +9,14 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export function AccountSectionRefreshButton({
   disabled = false,
   isPending,
-  label,
   onClick,
 }: {
   readonly disabled?: boolean;
   readonly isPending: boolean;
-  readonly label?: string;
   readonly onClick: () => void;
 }) {
   const gt = useGT();
-  const accessibleLabel = label ?? gt`Refresh`;
+  const label = gt`Refresh`;
   return (
     <SharedTooltipTrigger
       render={
@@ -27,12 +25,12 @@ export function AccountSectionRefreshButton({
           variant="ghost-muted"
           disabled={disabled || isPending}
           onClick={onClick}
-          aria-label={accessibleLabel}
+          aria-label={label}
         >
           <RefreshIcon aria-hidden="true" refreshing={isPending} />
         </Button>
       }
-      label={accessibleLabel}
+      label={label}
     />
   );
 }

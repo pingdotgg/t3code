@@ -80,7 +80,6 @@ function MobileClientsSkeleton() {
 export function AccountMobileClientsSection() {
   const setting = useSearchableSetting();
   const devicesState = useManagedRelayDevices();
-  const gt = useGT();
   const devices = devicesState.data ?? [];
   const isInitialLoad =
     !devicesState.accountId || (devicesState.data === null && !devicesState.error);
@@ -92,7 +91,6 @@ export function AccountMobileClientsSection() {
       headerAction={
         <AccountSectionRefreshButton
           isPending={devicesState.isPending}
-          label={gt`Refresh mobile clients`}
           onClick={devicesState.refresh}
         />
       }
@@ -120,8 +118,13 @@ export function AccountMobileClientsSection() {
         devices.map((device) => <MobileClientRow key={device.deviceId} device={device} />)
       ) : (
         <SettingsRow
-          title={gt`No mobile clients`}
-          description={gt`Sign in on T3 Code for iOS or Android for push notifications and Live Activities.`}
+          title={<T>No mobile clients</T>}
+          description={
+            <T>
+              Install T3 Code on your phone and sign in to T3 Connect to get push notifications and
+              Live Activities.
+            </T>
+          }
         />
       )}
     </SettingsSection>

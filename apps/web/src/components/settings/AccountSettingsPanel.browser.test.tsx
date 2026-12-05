@@ -31,6 +31,11 @@ const mockState = vi.hoisted(() => ({
     readonly available: boolean;
     readonly link: RelayT3ChatLink | null;
   },
+  t3ChatHookCalls: 0,
+  t3ChatPending: null as "link" | "unlink" | null,
+  t3ChatLinkUrl: null as string | null,
+  t3ChatLinkAction: vi.fn<() => Promise<void>>(),
+  t3ChatUnlinkAction: vi.fn<() => Promise<void>>(),
   tunnelUsage: {
     used: 1 as number | null,
     limit: 3 as number | null,
@@ -51,6 +56,11 @@ function resetMocks() {
   mockState.environments = [];
   mockState.devices = [];
   mockState.t3ChatLink = { available: true, link: null };
+  mockState.t3ChatHookCalls = 0;
+  mockState.t3ChatPending = null;
+  mockState.t3ChatLinkUrl = null;
+  mockState.t3ChatLinkAction.mockReset().mockResolvedValue(undefined);
+  mockState.t3ChatUnlinkAction.mockReset().mockResolvedValue(undefined);
   mockState.tunnelUsage = {
     used: 1,
     limit: 3,
@@ -81,6 +91,27 @@ vi.mock(import("@clerk/react"), async (original) => ({
 vi.mock(import("../clerk/useT3ConnectAuthPrompt"), async (original) => ({
   ...(await original()),
   useT3ConnectAuthPrompt: () => ({ openAuthPrompt: mockState.openAuthPrompt }),
+}));
+
+vi.mock(import("../clerk/useT3ChatLink"), async (original) => ({
+  ...(await original()),
+  useT3ChatLink: () => {
+    mockState.t3ChatHookCalls += 1;
+    return {
+      linkState: {
+        accountId: "user-1",
+        data: mockState.t3ChatLink,
+        error: null,
+        errorTraceId: null,
+        isPending: false,
+        refresh: vi.fn(),
+      },
+      pending: mockState.t3ChatPending,
+      linkUrl: mockState.t3ChatLinkUrl,
+      link: mockState.t3ChatLinkAction,
+      unlink: mockState.t3ChatUnlinkAction,
+    };
+  },
 }));
 
 vi.mock(import("../../cloud/managedRelayState"), async (original) => ({
@@ -203,6 +234,27 @@ describe("AccountSettingsPanel", () => {
 
     await userEvent.click(page.getByRole("button", { name: "Sign out" }));
     expect(mockState.signOut).toHaveBeenCalledTimes(1);
+    expect(mockState.t3ChatHookCalls).toBe(1);
+  });
+
+  it("shares T3 Chat link pending state and link URL across T3 Connect and T3 Chat", async () => {
+    resetMocks();
+    mockState.isSignedIn = true;
+    mockState.t3ChatPending = "link";
+    mockState.t3ChatLinkUrl = "https://t3.chat/link/confirm";
+    mockState.tunnelUsage = {
+      used: 1,
+      limit: 1,
+      upgrade: "link",
+      loading: false,
+      refresh: vi.fn(),
+    };
+
+    await using _screen = await renderAccountPanel();
+
+    expect(mockState.t3ChatHookCalls).toBe(1);
+    expect(page.getByRole("link", { name: "t3.chat" }).elements()).toHaveLength(2);
+    await expect.element(page.getByRole("button", { name: "Opening…" })).toBeDisabled();
   });
 
   it("shows a retry button when Clerk fails to load", async () => {
@@ -211,6 +263,6 @@ describe("AccountSettingsPanel", () => {
     await using _screen = await renderAccountPanel();
 
     await expect.element(page.getByText("Could not load T3 Connect")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Retry" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Retry T3 Connect" })).toBeVisible();
   });
 });

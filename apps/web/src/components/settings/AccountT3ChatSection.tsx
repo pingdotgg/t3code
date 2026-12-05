@@ -4,7 +4,7 @@ import { MessageSquareIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useManagedTunnelUsage } from "../../cloud/managedRelayState";
-import { useT3ChatLink } from "../clerk/useT3ChatLink";
+import type { useT3ChatLink } from "../clerk/useT3ChatLink";
 import { T3CHAT_SUBSCRIPTION_URL } from "../cloud/TunnelUsage";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
@@ -23,22 +23,21 @@ function planLabel(link: RelayT3ChatLink): ReactNode {
     case "pro":
       return (
         <T>
-          Pro · up to <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.pro}</Var> tunnels ·{" "}
+          Pro · up to <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.pro}</Var> tunnels.{" "}
           <a
             className="underline hover:text-foreground"
             href={T3CHAT_SUBSCRIPTION_URL}
             target="_blank"
             rel="noopener noreferrer"
           >
-            Upgrade to Premier
+            Upgrade on T3 Chat
           </a>{" "}
-          for <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.premier}</Var>
+          to Premier for <Var>{T3CHAT_PLAN_TUNNEL_LIMITS.premier}</Var>.
         </T>
       );
     case "free":
       return (
         <T>
-          Free ·{" "}
           <a
             className="underline hover:text-foreground"
             href={T3CHAT_SUBSCRIPTION_URL}
@@ -54,9 +53,13 @@ function planLabel(link: RelayT3ChatLink): ReactNode {
 }
 
 /** Links a T3 Chat account so paid subscribers get more tunnels. */
-export function AccountT3ChatSection() {
+export function AccountT3ChatSection({
+  t3Chat,
+}: {
+  readonly t3Chat: ReturnType<typeof useT3ChatLink>;
+}) {
   const setting = useSearchableSetting();
-  const { linkState, pending, linkUrl, link: handleLink, unlink: handleUnlink } = useT3ChatLink();
+  const { linkState, pending, linkUrl, link: handleLink, unlink: handleUnlink } = t3Chat;
   const usage = useManagedTunnelUsage();
   const gt = useGT();
 
@@ -70,7 +73,6 @@ export function AccountT3ChatSection() {
         <AccountSectionRefreshButton
           disabled={pending !== null}
           isPending={linkState.isPending}
-          label={gt`Refresh T3 Chat link`}
           onClick={usage.refresh}
         />
       }
@@ -94,7 +96,7 @@ export function AccountT3ChatSection() {
         </div>
       ) : !data.available ? (
         <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4">
-          <T>T3 Chat linking isn&apos;t available on this server.</T>
+          <T>This T3 Connect server does not support T3 Chat linking.</T>
         </p>
       ) : (
         <AccountItemRow icon={<MessageSquareIcon className="size-4" />}>
@@ -117,7 +119,7 @@ export function AccountT3ChatSection() {
                     >
                       t3.chat
                     </a>
-                    , then refresh.
+                    , then select Refresh.
                   </T>
                 ) : (
                   gt`Up to ${{ pro: T3CHAT_PLAN_TUNNEL_LIMITS.pro }} tunnels with Pro, ${{ premier: T3CHAT_PLAN_TUNNEL_LIMITS.premier }} with Premier.`
