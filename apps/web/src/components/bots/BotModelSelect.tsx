@@ -4,8 +4,8 @@ import { useGT } from "gt-react";
 import { useEnvironmentProviders } from "~/state/environments";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
-// Bots run on Claude Code or Antigravity only; other providers are not bot engines.
-const BOT_ENGINE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "antigravity"]);
+// Bots run on Claude Code, Antigravity, or Pi; other providers are not bot engines.
+const BOT_ENGINE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "antigravity", "pi"]);
 const DEFAULT_KEY = "default";
 
 const selectionKey = (selection: ModelSelection | null) =>
@@ -65,7 +65,7 @@ export function BotModelSelect({
         ))}
         {options.length === 0 ? (
           <SelectItem value="none" disabled>
-            {gt("No Claude or Antigravity models on this environment")}
+            {gt("No Claude, Antigravity, or Pi models on this environment")}
           </SelectItem>
         ) : null}
       </SelectPopup>

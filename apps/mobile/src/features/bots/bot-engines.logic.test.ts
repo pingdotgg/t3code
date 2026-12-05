@@ -30,15 +30,17 @@ const providers = [
     { slug: "claude-opus-4-1", name: "Claude Opus 4.1", isLegacy: true },
   ]),
   provider("antigravity", "antigravity", [{ slug: "gemini-pro", name: "Gemini Pro" }]),
+  provider("pi", "pi", [{ slug: "hpc-deepseek/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash" }]),
   provider("cursor", "cursor", [{ slug: "auto", name: "Auto" }]),
 ];
 
 describe("bot models", () => {
-  it("offers only current Claude Code and Antigravity models", () => {
+  it("offers only current Claude Code, Antigravity, and Pi models", () => {
     expect(botModelOptions(providers).map((option) => option.selection.model)).toEqual([
       "claude-opus-5-5",
       "claude-haiku-5-5",
       "gemini-pro",
+      "hpc-deepseek/deepseek-v4.1-flash",
     ]);
   });
 

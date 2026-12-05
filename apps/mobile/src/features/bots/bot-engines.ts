@@ -1,8 +1,8 @@
 import { msg } from "gt-react-native";
 
-export type BotEngine = "default" | "claude" | "antigravity";
+export type BotEngine = "default" | "claude" | "antigravity" | "pi";
 
-/** Bots run on Claude Code or Antigravity; the platform owns their memory and services. */
+/** Bots run on Claude Code, Antigravity, or Pi; the platform owns their memory and services. */
 export const BOT_ENGINE_OPTIONS: ReadonlyArray<{
   readonly value: BotEngine;
   readonly label: string;
@@ -16,4 +16,5 @@ export const BOT_ENGINE_OPTIONS: ReadonlyArray<{
   },
   { value: "claude", label: "Claude", translated: false },
   { value: "antigravity", label: "Antigravity", translated: false },
+  { value: "pi", label: "Pi", translated: false },
 ];

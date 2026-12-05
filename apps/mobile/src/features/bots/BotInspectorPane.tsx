@@ -13,6 +13,7 @@ import { SheetPane } from "../../components/ui/SheetPane";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { openSettings } from "../settings/settings-navigation";
+import { BotAppAccessSection } from "./BotAppAccessSection";
 import { BotDeleteButton } from "./BotDeleteButton";
 import { BotIdentitySection } from "./BotIdentitySection";
 import { BotMemoryPanel } from "./BotMemoryPanel";
@@ -72,6 +73,9 @@ export function BotInspectorPane(props: {
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
         >
           <BotIdentitySection environmentId={context.environmentId} bot={context.bot} />
+          <PaneSection title={gt("T3 Code & Projects")}>
+            <BotAppAccessSection environmentId={context.environmentId} bot={context.bot} />
+          </PaneSection>
           <PaneSection
             title={gt("Memory")}
             footer={

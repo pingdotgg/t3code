@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 
 import { botPlatformEnvironment } from "~/state/botPlatform";
 import { useEnvironmentQuery } from "~/state/query";
+import { BotInspectorAppAccess } from "./BotInspectorAppAccess";
 import { BotInspectorIdentity } from "./BotInspectorIdentity";
 import { BotInspectorSessions } from "./BotInspectorSessions";
 import { BotMemoryAddFact } from "./BotMemoryAddFact";
@@ -135,6 +136,9 @@ export function BotInspectorPanel({ threadRef }: { readonly threadRef: ScopedThr
     <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-slot="bot-inspector">
       <InspectorSection title={gt("Bot")}>
         <BotInspectorIdentity environmentId={environmentId} bot={bot} />
+      </InspectorSection>
+      <InspectorSection title={gt("T3 Code & Projects")}>
+        <BotInspectorAppAccess environmentId={environmentId} bot={bot} />
       </InspectorSection>
       <InspectorSection
         title={gt("Memory")}

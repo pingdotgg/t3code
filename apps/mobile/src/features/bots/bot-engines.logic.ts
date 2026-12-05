@@ -5,12 +5,13 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 
-export type BotModelEngine = "claude" | "antigravity";
+export type BotModelEngine = "claude" | "antigravity" | "pi";
 
-/** Bots run on Claude Code or Antigravity only; other providers are not bot engines. */
+/** Bots run on Claude Code, Antigravity, or Pi; other providers are not bot engines. */
 const BOT_ENGINE_BY_DRIVER: Readonly<Record<string, BotModelEngine>> = {
   claudeAgent: "claude",
   antigravity: "antigravity",
+  pi: "pi",
 };
 
 /** The cheapest Claude model, which the server also falls back to for a bot without one. */
