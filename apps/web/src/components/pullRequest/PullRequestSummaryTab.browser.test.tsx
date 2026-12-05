@@ -2,6 +2,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   SourceControlProviderKind,
   type ClientSettings,
+  type PullRequestReviewThread,
 } from "@t3tools/contracts";
 import { EnvironmentId, ProjectId, type PullRequestDetailView } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
@@ -145,6 +146,26 @@ async function render(value = detail) {
     expanded: (title: string) => heading(title).getAttribute("aria-expanded"),
     visibleText: () => container.innerText,
   });
+}
+
+function openThread(id: string, bot = false): PullRequestReviewThread {
+  return {
+    id,
+    path: `src/${id}.ts`,
+    line: 1,
+    side: "right",
+    isResolved: false,
+    isOutdated: false,
+    comments: [
+      {
+        id: `${id}-comment`,
+        author: { ...detail.author!, isBot: bot },
+        body: `Finding ${id}`,
+        createdAt: detail.createdAt,
+        url: null,
+      },
+    ],
+  };
 }
 
 it("updates comment ages without another panel render", async () => {
