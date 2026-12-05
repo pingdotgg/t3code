@@ -246,8 +246,9 @@ export interface GitRenameBranchResult {
 
 export interface GitFetchRefInput {
   cwd: string;
-  /** A ref on the primary remote, such as a host's change request head ref. */
+  /** A ref on the primary remote, or on `remoteName`, such as a host's change request head ref. */
   ref: string;
+  remoteName?: string;
 }
 
 export interface GitResolveCommitInput {
@@ -631,13 +632,6 @@ function isLocalReflogCreation(entry: ReturnType<typeof parseCheckpointReflogEnt
   return !entry.fetched && !REF_MOVE_REFLOG_SUBJECT.test(entry.subject);
 }
 
-const WORKSPACE_GIT_HARDENED_CONFIG_ARGS = [
-  "-c",
-  "core.fsmonitor=false",
-  "-c",
-  "core.untrackedCache=false",
-] as const;
-
 const nowFreshness = Effect.fn("GitVcsDriver.nowFreshness")(function* () {
   const now = yield* DateTime.now;
   return {
@@ -909,7 +903,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       "GitVcsDriver.listWorkspaceFiles",
       cwd,
       [
-        ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+        ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
         "ls-files",
         "--cached",
         "--others",
@@ -1009,7 +1003,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         vcsProcess,
         "GitVcsDriver.filterIgnoredPaths",
         cwd,
-        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "check-ignore", "--no-index", "-z", "--stdin"],
+        [
+          ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "check-ignore",
+          "--no-index",
+          "-z",
+          "--stdin",
+        ],
         {
           stdin: `${chunk.join("\0")}\0`,
           allowNonZeroExit: true,
