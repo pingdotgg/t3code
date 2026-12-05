@@ -2518,6 +2518,133 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // agy 1.5.11 never answers a steered prompt, so only the inactivity watchdog can end it. A
+  // background command that never reported back re-armed that watchdog every 15 minutes, which
+  // left the run in Working under its finished reply until Stop.
+  const steerPastSilentCommand = Effect.fn("steerPastSilentCommand")(function* (
+    profileDirectory?: string,
+  ) {
+    const opened = yield* openSessionWithRunningCommand(
+      { WaitMsBeforeAsync: 10000 },
+      undefined,
+      { agentVersion: "1.5.11", holdsFirstPrompt: true },
+      profileDirectory === undefined ? undefined : { profileDirectory },
+    );
+    yield* opened.startTurn(1, false);
+    const started = yield* opened.until(
+      (event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+    );
+    const providerTurnId = started.flatMap((event) =>
+      event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+    )[0]!;
+    yield* opened.session.steerTurn({
+      threadId: opened.threadId,
+      runId: RunId.make("run-antigravity-wake-1"),
+      providerThread: opened.providerThread,
+      providerTurnId,
+      message: {
+        messageId: MessageId.make("message-antigravity-steer"),
+        text: "you can use this as well",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      },
+    });
+    const terminal = yield* opened.throughTerminal.pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    const reply = Effect.all([
+      opened.send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Here is the full report." },
+      }),
+      opened.send(opened.usage),
+    ]);
+    const commandStatuses = (
+      run: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+      toolCallId: string = opened.command.toolCallId,
+    ) =>
+      run.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.nativeItemRef?.nativeId === toolCallId
+          ? [event.turnItem.status]
+          : [],
+      );
+    return { started, terminal, reply, commandStatuses, send: opened.send };
+  });
+
+  it.effect("retires an open prompt held by a silent command once the agent moved past it", () =>
+    Effect.gen(function* () {
+      const { started, terminal, reply, commandStatuses, send } = yield* steerPastSilentCommand();
+      yield* send({
+        sessionUpdate: "tool_call",
+        toolCallId: "call_build",
+        kind: "execute",
+        title: "npm run build",
+        rawInput: { CommandLine: "npm run build" },
+        status: "in_progress",
+      });
+      yield* TestClock.adjust("46 minutes");
+      assert.isUndefined(
+        terminal.pollUnsafe(),
+        "with nothing after it, the agent may still be blocked on the later command",
+      );
+      yield* reply;
+      yield* TestClock.adjust("29 minutes");
+      assert.isUndefined(terminal.pollUnsafe(), "the reply restarts the silence");
+      yield* TestClock.adjust("2 minutes");
+      assert.isDefined(
+        terminal.pollUnsafe(),
+        "a command the agent moved past must not hold the open prompt forever",
+      );
+      const run = [...started, ...(yield* Fiber.join(terminal))];
+      const ended = run.at(-1);
+      assert.equal(ended?.type === "turn.terminal" && ended.status, "failed");
+      assert.include(ended?.type === "turn.terminal" && ended.failure?.message, "30 minutes");
+      assert.include(JSON.stringify(run), "Here is the full report.");
+      assert.equal(commandStatuses(run).at(-1), "failed");
+      assert.equal(commandStatuses(run, "call_build").at(-1), "failed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("ends the silent command once when its session log records the finished reply", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agy-silent-cmd-" });
+      const conversations = path.join(profile, "antigravity-acp", "conversations");
+      yield* fileSystem.makeDirectory(conversations, { recursive: true });
+      const appendStep = (type: number, status: number) => {
+        const database = new NodeSqlite.DatabaseSync(path.join(conversations, "mock-session-1.db"));
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          database
+            .prepare("INSERT INTO steps (step_type, status, step_payload) VALUES (?, ?, ?)")
+            .run(type, status, Buffer.from(""));
+        } finally {
+          database.close();
+        }
+      };
+      // USER_INPUT before the prompt, then the finished PLANNER_RESPONSE after the reply.
+      appendStep(14, 3);
+      const { started, terminal, reply, commandStatuses } = yield* steerPastSilentCommand(profile);
+      yield* reply;
+      appendStep(15, 3);
+      // Exactly the deadline: a longer jump would also fire the outcome check's own timeout.
+      yield* TestClock.adjust("30 minutes");
+      const run = [...started, ...(yield* Fiber.join(terminal))];
+      const ended = run.at(-1);
+      assert.equal(ended?.type === "turn.terminal" && ended.status, "completed");
+      assert.deepEqual(
+        commandStatuses(run).filter((status) => status !== "running"),
+        ["completed"],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // Command 2 finishes during reply 1; agy dequeues command 2 after reply 1's usage_update and
   // needs >3 s before streaming reply 2. Wait for reply 2 (bounded by the 2-minute quiet limit),
   // but still finalize at 3 s when both commands were batched into reply 1.
