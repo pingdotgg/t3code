@@ -63,10 +63,24 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
   repositories: null,
 });
 
-/** Points the draft at another project; its branch and repository picks belonged to the old one. */
+/**
+ * Points the draft at another project; its branch, repository and pull request picks belonged to
+ * the old one.
+ */
 export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
   if (appAtomRegistry.get(newChatDraftAtom) === null) beginNewChat();
-  updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
+  const current = appAtomRegistry.get(newChatDraftAtom);
+  if (current === null) return;
+  const { pullRequestReference, ...rest } = current;
+  const sameProject = current.environmentId === environmentId && current.projectId === projectId;
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...rest,
+    ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+    environmentId,
+    projectId,
+    baseBranch: null,
+    repositories: null,
+  });
 }
 
 export const newChatDraftAtom = Atom.make<NewChatDraft | null>(null).pipe(

@@ -24,7 +24,12 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import {
+  type NewChatDraft,
+  newChatDraftAtom,
+  selectNewChatProject,
+  updateNewChat,
+} from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -172,12 +177,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const choose = (project: EnvironmentProject) => {
     scratchRequest.current += 1;
     dismissKeyboard();
-    updateNewChat({
-      environmentId: project.environmentId,
-      projectId: project.id,
-      baseBranch: null,
-      repositories: null,
-    });
+    selectNewChatProject(project.environmentId, project.id);
     navigation.goBack();
   };
   const startScratch = async () => {
@@ -202,13 +202,8 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
       }
       return;
     }
-    updateNewChat({
-      environmentId: result.value.environmentId,
-      projectId: result.value.id,
-      workspaceMode: "local",
-      baseBranch: null,
-      repositories: null,
-    });
+    selectNewChatProject(result.value.environmentId, result.value.id);
+    updateNewChat({ workspaceMode: "local" });
     navigation.goBack();
   };
 
