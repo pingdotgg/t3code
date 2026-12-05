@@ -47,6 +47,9 @@ vi.mock(import("~/state/server"), async (original) => {
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "ctrl+tab", command: "thread.recent.next" },
     { key: "ctrl+shift+tab", command: "thread.recent.previous" },
+    { key: "ctrl+j", command: "thread.recent.next" },
+    { key: "ctrl+shift+j", command: "thread.recent.previous" },
+    { key: "ctrl+k", command: "thread.recent.previous" },
     { key: "ctrl+s", command: "composer.stash" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
@@ -136,6 +139,20 @@ it("shows the list on a held second Tab and opens the highlighted thread on rele
 
   await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
   await expect.element(recentThreads()).not.toBeInTheDocument();
+});
+
+it("follows both configured reverse shortcuts while Ctrl stays held", async () => {
+  using _environment = installFakeEnvironment([threadA, threadB, threadC]);
+  const { router, app } = await renderAfterVisitingThreeThreads();
+  await using _app = app;
+
+  await userEvent.keyboard("{Control>}j{Shift>}j{/Shift}");
+  const selected = recentThreads().getByRole("option", { selected: true });
+  await expect.element(selected).toHaveAccessibleName(/Thread thread-c/);
+  await userEvent.keyboard("k");
+  await expect.element(selected).toHaveAccessibleName(/Thread thread-a/);
+  await userEvent.keyboard("{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
 });
 
 it("cancels on Escape, window blur and a press before the list shows", async () => {
