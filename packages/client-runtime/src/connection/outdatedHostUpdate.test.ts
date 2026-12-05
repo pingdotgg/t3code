@@ -50,6 +50,7 @@ const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown
 const encodeDescriptor = Schema.encodeSync(Schema.fromJsonString(ExecutionEnvironmentDescriptor));
 
 type Listener = (event: { readonly type: string; readonly data?: unknown }) => void;
+type WebSocketConstructorOptions = Parameters<Socket.WebSocketConstructor["Service"]>[1];
 
 class OutdatedHostSocket {
   static readonly OPEN = 1;
@@ -58,10 +59,12 @@ class OutdatedHostSocket {
   private readonly listeners = new Map<string, Set<Listener>>();
 
   readonly url: string;
+  readonly options: WebSocketConstructorOptions;
   private readonly onUpdate: () => void;
 
-  constructor(url: string, onUpdate: () => void) {
+  constructor(url: string, options: WebSocketConstructorOptions, onUpdate: () => void) {
     this.url = url;
+    this.options = options;
     this.onUpdate = onUpdate;
     queueMicrotask(() => {
       this.readyState = OutdatedHostSocket.OPEN;
@@ -198,8 +201,8 @@ describe("updateOutdatedHost", () => {
               }),
             ),
             Layer.succeed(HttpClient.HttpClient, httpClient),
-            Layer.succeed(Socket.WebSocketConstructor, (url) => {
-              const socket = new OutdatedHostSocket(url, () => {
+            Layer.succeed(Socket.WebSocketConstructor, (url, options) => {
+              const socket = new OutdatedHostSocket(url, options, () => {
                 served = descriptor(ORCHESTRATION_PROTOCOL_VERSION, "0.0.46");
               });
               sockets.push(socket);
@@ -210,6 +213,7 @@ describe("updateOutdatedHost", () => {
       );
 
       expect(sockets[0]?.url).not.toContain("orchestrationProtocol");
+      expect(sockets[0]?.options).toBeUndefined();
       expect(sockets[0]?.requests.map((request) => request.tag)).toEqual([
         WS_METHODS.serverUpdateServer,
       ]);
@@ -267,6 +271,7 @@ describe("updateOutdatedHost", () => {
                 label: TARGET.label,
                 httpBaseUrl: TARGET.httpBaseUrl,
                 socketUrl: "wss://build.example.test/ws?wsTicket=ticket",
+                socketHeaders: { authorization: "Bearer direct-token" },
                 httpAuthorization: null,
                 target: TARGET,
               },
@@ -304,8 +309,8 @@ describe("updateOutdatedHost", () => {
               }),
             ),
             Layer.succeed(HttpClient.HttpClient, httpClient),
-            Layer.succeed(Socket.WebSocketConstructor, (url) => {
-              const socket = new OutdatedHostSocket(url, () => {
+            Layer.succeed(Socket.WebSocketConstructor, (url, options) => {
+              const socket = new OutdatedHostSocket(url, options, () => {
                 served = descriptor(ORCHESTRATION_PROTOCOL_VERSION, "0.0.46");
               });
               sockets.push(socket);
@@ -316,6 +321,9 @@ describe("updateOutdatedHost", () => {
       );
 
       expect(sockets[0]?.url).not.toContain("orchestrationProtocol");
+      expect(sockets[0]?.options).toEqual({
+        headers: { authorization: "Bearer direct-token" },
+      });
       expect(sockets[0]?.requests.map((request) => request.tag)).toEqual([
         WS_METHODS.serverUpdateServerWithProgress,
       ]);
