@@ -13,6 +13,16 @@ describe("browser prompt response", () => {
     expect(previewPromptText(prompt, { ...prompt, message: "Next name?" }, "Alice")).toBe("Guest");
   });
 
+  it("resets when a new dialog instance has the same message and default value", () => {
+    expect(
+      previewPromptText(
+        { ...prompt, dialogId: "dialog-1" },
+        { ...prompt, dialogId: "dialog-2" },
+        "Alice",
+      ),
+    ).toBe("Guest");
+  });
+
   it("clears a closed dialog and initializes an identical reopened prompt", () => {
     const cleared = previewPromptText(prompt, null, "Alice");
     expect(cleared).toBe("");
