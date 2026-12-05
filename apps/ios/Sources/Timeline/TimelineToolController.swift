@@ -48,11 +48,13 @@ private final class ToolOutputTextView: AccessibleTextView {
     private func scheduleMatchCheck() {
         guard match != nil, !scheduled else { return }
         scheduled = true
-        DispatchQueue.main.async { [weak self] in self?.revealMatch() }
+        DispatchQueue.main.async { [weak self] in
+            self?.scheduled = false
+            self?.revealMatch()
+        }
     }
 
-    private func revealMatch() {
-        scheduled = false
+    func revealMatch() {
         guard let match, window != nil else { return }
         let page = bounds.inset(by: adjustedContentInset)
         guard page.height > 0 else { return }
@@ -236,6 +238,13 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
             find.frame = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: height)
         }
         outputTop.constant = height
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // A shorter pane can clip the match without another text layout.
+        // Move it with the keyboard while UIKit is animating the new bounds.
+        text.revealMatch()
     }
 
     @objc func findInOutput() { find.open() }
