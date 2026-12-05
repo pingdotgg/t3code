@@ -122,6 +122,32 @@ describe("adf", () => {
     expect(hasUnwritableContent(table(cell(broken)))).toBe(true);
   });
 
+  it("keeps a paragraph that starts with a tab or spaces a paragraph", () => {
+    const paragraph = (value: string) => ({
+      type: "paragraph",
+      content: [{ type: "text", text: value }],
+    });
+    const content = [paragraph("\tTabbed"), paragraph("    four spaces"), paragraph("  # two")];
+    expect(markdownToAdf(adfToMarkdown({ type: "doc", content })).content).toEqual(content);
+  });
+
+  it("keeps indentation inside code, after a line break and in a blank paragraph", () => {
+    const text = (value: string, marks?: Array<{ type: string }>) => ({
+      type: "text",
+      text: value,
+      ...(marks === undefined ? {} : { marks }),
+    });
+    const code = [{ type: "code" }];
+    const content = [
+      { type: "paragraph", content: [text("foo\n bar", code)] },
+      { type: "paragraph", content: [text("a"), { type: "hardBreak" }, text("  b")] },
+      { type: "paragraph", content: [text("    ")] },
+    ];
+    const markdown = adfToMarkdown({ type: "doc", content });
+    expect(markdown).not.toContain("&#32;bar");
+    expect(markdownToAdf(markdown).content).toEqual(content);
+  });
+
   it("writes a reference link as the inline link its first definition names", () => {
     const markdown = [
       "See [the log][log] and ![shot][img].",
