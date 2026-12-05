@@ -507,6 +507,36 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("keeps a completed task under its parent while the parent's environment is offline with no cached shell", () => {
+    const { registry, threads, snapshotAtom, connectionPhaseAtom } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    const parent = v2ThreadShell;
+    const task = {
+      ...v2ThreadShell,
+      id: ThreadId.make("remote-task"),
+      creationSource: "mcp" as const,
+      status: "completed" as const,
+      delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
+    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [task] });
+    const dispose = registry.mount(threads.navigationThreadShellsAtom);
+    const listed = () =>
+      registry
+        .get(threads.navigationThreadShellsAtom)
+        .map((thread) => `${thread.environmentId}/${thread.id}`);
+    expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+
+    // The parent's environment goes offline and the client holds no shell for it.
+    registry.set(connectionPhaseAtom(environmentId), "offline");
+    registry.set(snapshotAtom(environmentId), null);
+    expect(listed()).toEqual([]);
+    dispose();
+    registry.dispose();
+  });
+
   it.each([{ reason: "switched-off", state: { enabled: false } }])(
     "leaves $reason environments out of navigation until restored",
     ({ state }) => {
