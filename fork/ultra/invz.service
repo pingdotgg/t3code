@@ -27,6 +27,8 @@ Restart=on-failure
 RestartSec=2
 KillMode=mixed
 TimeoutStopSec=45
+# The server answers SIGTERM by exiting 130, Effect's code for a run it interrupted, so a stop is clean, not a failure.
+SuccessExitStatus=130
 UMask=0027
 OOMPolicy=continue
 NoNewPrivileges=yes
