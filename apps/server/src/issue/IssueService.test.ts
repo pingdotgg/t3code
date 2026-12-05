@@ -292,7 +292,24 @@ describe("IssueService", () => {
       searched.length = 0;
       yield* legacy.list({ state: "open", cursors: first.nextCursors });
       expect(searched).toEqual(["YmSaki/t3codeJP after page-2"]);
+      const restarted = yield* makeService({
+        projects: [project({ id: "legacy", repository: "YmSaki/t3code" })],
+        trackers: [github],
+      });
+      searched.length = 0;
+      const failed = yield* restarted
+        .list({ state: "open", cursors: first.nextCursors })
+        .pipe(Effect.result);
+      expect(failed).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "IssueOperationError", detail: "Repository lookup failed." },
+      });
+      expect(searched).toEqual([]);
       lookupDown = false;
+      const retried = yield* restarted.list({ state: "open", cursors: first.nextCursors });
+      expect(searched).toEqual(["YmSaki/t3codeJP after page-2"]);
+      expect(retried.errors).toEqual([]);
+      expect(retried.nextCursors).toEqual({});
       searchDown = true;
       expect((yield* legacy.list({ state: "open" })).errors).toEqual([
         { projectId: "legacy", projectTitle: "legacy", message: "Search failed." },
