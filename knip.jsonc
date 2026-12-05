@@ -10,6 +10,8 @@
       "project": ["*.{js,mjs,cjs,ts,mts,cts}", ".github/**/*.cjs"],
       "entry": [
         ".github/scripts/thread-transfer-report.cjs",
+        // The disabled upstream release.yml runs this inside a multi-line step knip does not trace.
+        ".github/scripts/mirror-play-apk.cjs",
       ],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },

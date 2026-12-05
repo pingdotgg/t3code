@@ -137,11 +137,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
   },
   { file: "apps/web/src/branding.ts", refs: { "t3.codes": 1 }, reason: HOSTED },
   {
-    file: "apps/web/src/components/settings/MultipleAccountsNote.tsx",
-    refs: { "pingdotgg/t3code": 1 },
-    reason: REPOSITORY,
-  },
-  {
     file: "apps/web/src/legalLinks.ts",
     refs: { "t3.codes": 1 },
     reason: HOSTED,
@@ -160,11 +155,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
   },
   {
     file: "infra/task-cache/scripts/install-ci.ts",
-    refs: { "pingdotgg/t3code": 1 },
-    reason: REPOSITORY,
-  },
-  {
-    file: "packages/contracts/src/environmentHttp.ts",
     refs: { "pingdotgg/t3code": 1 },
     reason: REPOSITORY,
   },

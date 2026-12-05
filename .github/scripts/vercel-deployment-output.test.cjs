@@ -8,12 +8,10 @@ const { test } = require("node:test");
 const release = readFileSync(join(__dirname, "../workflows/release.yml"), "utf8");
 const stepPattern =
   /        name: Build staged deployment\n        shell: bash\n        run: \|\n((?:          .*\n|\n)+)/g;
-const steps = [
-  ...Array.from(release.matchAll(stepPattern), (match, index) => [
-    index === 0 ? "hosted web" : "marketing",
-    match[1],
-  ]),
-];
+const steps = Array.from(release.matchAll(stepPattern), (match, index) => [
+  index === 0 ? "hosted web" : "marketing",
+  match[1],
+]);
 assert.equal(steps.length, 2, "Expected both release steps");
 
 const url = "https://t3code-fixture-pinglabs.vercel.app";
