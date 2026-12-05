@@ -63,7 +63,7 @@ export type RouteOrder = "responsive" | "saved";
 
 /**
  * "saved" waits for each route's check in saved order instead of giving direct
- * routes a shared head start, trading slower relay fallback for saved priority.
+ * routes a shared head start, giving saved priority more time.
  */
 export const ConnectionRouteOrder = Context.Reference<RouteOrder>(
   "@t3tools/client-runtime/connection/driver/ConnectionRouteOrder",
@@ -71,9 +71,7 @@ export const ConnectionRouteOrder = Context.Reference<RouteOrder>(
 );
 
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
-// Preferred direct routes share one head start, so a relay connection does not
-// wait the full probe timeout for a LAN the device has already left. A route
-// that misses it connects over relay, then upgrades with a second reconnect.
+// Preferred routes share one head start so fallback need not wait on each check.
 const ROUTE_CHECK_HEAD_START_MS = 500;
 
 export class ConnectionDriver extends Context.Service<
@@ -103,10 +101,8 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   const routes = usableRoutes(entry);
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
-  // Kept when `transient` is set aside below, so a relay refusal never ends retries.
   let firstTransient: ConnectionAttemptError | undefined;
   let blocked: ConnectionAttemptError | undefined;
-  let relayRefused: ConnectionAttemptError | undefined;
   const refusedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
   const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
@@ -120,11 +116,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       if (result.failure._tag === "ConnectionTransientError") {
         transient ??= result.failure;
         firstTransient ??= result.failure;
-      }
-      // A T3 Connect refusal cannot explain why a direct route failed.
-      else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
-        relayRefused ??= result.failure;
-      else blocked ??= result.failure;
+      } else blocked ??= result.failure;
       if (isHostCredentialRefusal(result.failure))
         refusedRouteIds.push(connectionRouteId(route.target));
     }
@@ -183,13 +175,12 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     if (result._tag === "Success") return { ...result.success, refusedRouteIds };
     if (result.failure.reason === "unsupported") return yield* result.failure;
     // A route that never answered cannot explain why a host that answered refused.
-    if ((blocked ?? relayRefused) !== undefined) transient = undefined;
+    if (blocked !== undefined) transient = undefined;
   }
   return yield* (
     transient ??
     blocked ??
     firstTransient ??
-    relayRefused ??
     new ConnectionTransientError({
       reason: "endpoint-unavailable",
       ...translatableDetail(
@@ -291,23 +282,6 @@ export const make = Effect.gen(function* () {
         const session = yield* sessions.connect(prepared);
         yield* reportProgress({ stage: "synchronizing", prepared, session });
         yield* session.ready;
-        // The server closes a socket when its session expires, unless the same key renewed it.
-        if (prepared.httpAuthorization?._tag === "Dpop") {
-          yield* remote
-            .renewDpopBeforeExpiry({
-              expectedEnvironmentId: prepared.environmentId,
-              expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
-              ...(prepared.httpAuthorization.directConnection
-                ? { directConnection: prepared.httpAuthorization.directConnection }
-                : {}),
-            })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("Could not renew the connection's credential.", { error }),
-              ),
-              Effect.forkScoped,
-            );
-        }
         return { prepared, session } satisfies RouteConnection;
       }),
       routeOrder,
