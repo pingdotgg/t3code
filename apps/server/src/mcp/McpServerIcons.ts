@@ -1,31 +1,25 @@
 /**
- * Icons for MCP servers reached by URL, for Settings → Tools: the icon the server advertises in
- * its `initialize` answer (MCP `serverInfo.icons`), else its site's favicon. Fetched here and sent
- * as small data URLs, so clients never load arbitrary hosts and remote ones still see them.
+ * MCP server icons for Settings → Tools: the configured address's favicon, sent as a data URL so
+ * clients load no arbitrary hosts. Not the `initialize` icon: most servers withhold it until a
+ * sign-in, and following a URL the server picks could aim requests at private addresses.
  */
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { getDomain } from "tldts";
 
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 
 /** Kept small: every icon travels with each listing. */
 const MAX_ICON_BYTES = 24 * 1024;
-const MAX_INITIALIZE_BYTES = 256 * 1024;
-const REQUEST_TIMEOUT = "3 seconds";
+const MAX_REDIRECTS = 2;
+const LOOKUP_TIMEOUT = "4 seconds";
 const FOUND_TTL_MS = 6 * 60 * 60_000;
 const MISSING_TTL_MS = 10 * 60_000;
-
-const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Reads at most `limit` bytes; undefined past it. */
 const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
@@ -52,30 +46,22 @@ const readCapped = <E>(body: Stream.Stream<Uint8Array, E>, limit: number) =>
     );
   });
 
-/** The `serverInfo.icons[].src` of an initialize answer, sent as JSON or as one SSE event. */
-export function advertisedIcon(body: string): string | undefined {
-  const json = body.trimStart().startsWith("{")
-    ? body
-    : body
-        .split("\n")
-        .find((line) => line.startsWith("data:"))
-        ?.slice(5);
-  const message = json === undefined ? Option.none() : decodeJson(json);
-  if (Option.isNone(message) || !isRecord(message.value)) return undefined;
-  const result = message.value.result;
-  const info = isRecord(result) ? result.serverInfo : undefined;
-  const icons = isRecord(info) && Array.isArray(info.icons) ? info.icons : [];
-  for (const icon of icons) {
-    if (isRecord(icon) && typeof icon.src === "string") return icon.src;
-  }
-  return undefined;
+/**
+ * The server's own address, port included, then its registrable domain on the default port:
+ * `mcp.axiom.co` serves no favicon, `axiom.co` does, and `mcp.example.co.uk` falls back to
+ * `example.co.uk`, never `co.uk`.
+ */
+export function faviconCandidates(url: URL): ReadonlyArray<string> {
+  const own = `${url.protocol}//${url.host}/favicon.ico`;
+  const domain = getDomain(url.hostname);
+  return domain === null || domain === url.hostname
+    ? [own]
+    : [own, `${url.protocol}//${domain}/favicon.ico`];
 }
 
-/** The host, then its parent domain: `mcp.axiom.co` serves no favicon, `axiom.co` does. */
-export function faviconCandidates(url: URL): ReadonlyArray<string> {
-  const labels = url.hostname.split(".");
-  const hosts = [url.hostname, ...(labels.length > 2 ? [labels.slice(-2).join(".")] : [])];
-  return hosts.map((host) => `${url.protocol}//${host}/favicon.ico`);
+/** Where a redirect may go: HTTPS, or the same origin it came from (a local server's own). */
+export function redirectAllowed(from: URL, to: URL): boolean {
+  return to.origin === from.origin || to.protocol === "https:";
 }
 
 export class McpServerIcons extends Context.Service<
@@ -87,75 +73,49 @@ export class McpServerIcons extends Context.Service<
 >()("t3/mcp/McpServerIcons") {}
 
 const make = Effect.gen(function* () {
-  const http = (yield* HttpClient.HttpClient).pipe(
-    HttpClient.transformResponse(Effect.provideService(HttpClient.TracerDisabledWhen, () => true)),
-  );
+  const http = yield* HttpClient.HttpClient;
   const cache = new Map<string, { readonly at: number; readonly icon: string | undefined }>();
 
-  const execute = (request: HttpClientRequest.HttpClientRequest) =>
-    http
-      .execute(request)
-      .pipe(
-        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-        Effect.timeout(REQUEST_TIMEOUT),
-      );
+  const get = (url: string) =>
+    http.execute(HttpClientRequest.get(url)).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+    );
 
-  /** An image as a data URL; anything else, or too large, is none. */
-  const image = Effect.fn("McpServerIcons.image")(
-    function* (url: string) {
-      if (url.startsWith("data:image/")) {
-        return url.length <= (MAX_ICON_BYTES * 4) / 3 + 64 ? url : undefined;
+  /** An image at this address as a data URL; anything else, or too large, is none. */
+  const image = Effect.fn("McpServerIcons.image")(function* (address: string) {
+    let url = new URL(address);
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      const response = yield* get(url.toString());
+      const location = response.headers.location;
+      if (response.status >= 300 && response.status < 400 && location !== undefined) {
+        const next = URL.canParse(location, url.href) ? new URL(location, url.href) : undefined;
+        if (next === undefined || !redirectAllowed(url, next)) return undefined;
+        url = next;
+        continue;
       }
-      // Only addresses T3 would contact for the server itself.
-      if (parseCredentialDestination(url) === undefined) return undefined;
-      const response = yield* execute(HttpClientRequest.get(url));
       const type = (response.headers["content-type"] ?? "").split(";")[0]?.trim() ?? "";
-      const ico = new URL(url).pathname.endsWith(".ico");
+      const ico = url.pathname.endsWith(".ico");
       if (response.status !== 200 || !(type.startsWith("image/") || ico)) return undefined;
       const bytes = yield* readCapped(response.stream, MAX_ICON_BYTES);
       if (bytes === undefined || bytes.byteLength === 0) return undefined;
       const mime = type.startsWith("image/") ? type : "image/x-icon";
       return `data:${mime};base64,${Base64.encode(bytes)}`;
-    },
-    Effect.timeout(REQUEST_TIMEOUT),
-    Effect.orElseSucceed(() => undefined),
-  );
+    }
+    return undefined;
+  });
 
-  /** The icon `initialize` advertises; servers that want a sign-in first answer 401 instead. */
-  const advertised = Effect.fn("McpServerIcons.advertised")(
-    function* (url: string) {
-      const response = yield* execute(
-        HttpClientRequest.post(url).pipe(
-          HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
-          HttpClientRequest.bodyJsonUnsafe({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "initialize",
-            params: {
-              protocolVersion: "2025-11-25",
-              capabilities: {},
-              clientInfo: { name: "t3-code", version: "0.0.0" },
-            },
-          }),
-        ),
-      );
-      const session = response.headers["mcp-session-id"];
-      const bytes =
-        response.status === 200
-          ? yield* readCapped(response.stream, MAX_INITIALIZE_BYTES)
-          : undefined;
-      // The session opened only to read the answer ends at once.
-      if (session !== undefined) {
-        yield* execute(
-          HttpClientRequest.delete(url).pipe(
-            HttpClientRequest.setHeader("mcp-session-id", session),
-          ),
-        ).pipe(Effect.ignore);
+  const lookUp = Effect.fn("McpServerIcons.lookUp")(
+    function* (destination: URL) {
+      for (const candidate of faviconCandidates(destination)) {
+        const icon = yield* image(candidate).pipe(Effect.orElseSucceed(() => undefined));
+        if (icon !== undefined) return icon;
       }
-      return bytes === undefined ? undefined : advertisedIcon(new TextDecoder().decode(bytes));
+      return undefined;
     },
-    // Reading the answer is bounded too: an event stream that stays open is abandoned.
-    Effect.timeout(REQUEST_TIMEOUT),
+    // The whole lookup, body reads included: a server that stalls gets no icon, not a hung list.
+    Effect.timeout(LOOKUP_TIMEOUT),
     Effect.orElseSucceed(() => undefined),
   );
 
@@ -168,14 +128,10 @@ const make = Effect.gen(function* () {
     ) {
       return cached.icon;
     }
+    // Only addresses T3 would contact for the server itself.
     const destination = parseCredentialDestination(url);
     if (destination === undefined) return undefined;
-    const source = yield* advertised(url);
-    let icon = source === undefined ? undefined : yield* image(new URL(source, url).toString());
-    for (const candidate of icon === undefined ? faviconCandidates(destination) : []) {
-      icon = yield* image(candidate);
-      if (icon !== undefined) break;
-    }
+    const icon = yield* lookUp(destination);
     cache.set(url, { at: now, icon });
     return icon;
   });

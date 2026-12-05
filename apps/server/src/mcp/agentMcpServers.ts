@@ -140,6 +140,20 @@ const CODEX_ENTRY_KEYS = new Set([
   "enabled",
 ]);
 
+/** One entry per name, the first winning: a value written out beats one passed through. */
+function firstByName<A extends { readonly name: string }>(
+  entries: ReadonlyArray<A>,
+  key: (name: string) => string = (name) => name,
+): ReadonlyArray<A> {
+  const seen = new Set<string>();
+  return entries.filter((entry) => {
+    const name = key(entry.name);
+    if (seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
+}
+
 /** Codex's `config.toml` `[mcp_servers.<name>]` tables. */
 export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
   const file: unknown = parseToml(text);
@@ -152,31 +166,35 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
       dropped: Object.keys(entry).filter((key) => !CODEX_ENTRY_KEYS.has(key)),
       disabled: entry.enabled === false,
     };
-    // Names Codex passes through from its own environment.
+    // Names Codex passes through from its own environment, skipping unset ones: an empty default
+    // keeps T3 from leaving the whole server out over one.
     const passedThrough = (Array.isArray(entry.env_vars) ? entry.env_vars : []).flatMap(
       (variable) =>
-        typeof variable === "string" ? [{ name: variable, value: `\${${variable}}` }] : [],
+        typeof variable === "string" ? [{ name: variable, value: `\${${variable}:-}` }] : [],
     );
     const command = stringOf(entry.command);
     if (command !== undefined) {
       const args = Array.isArray(entry.args)
         ? entry.args.filter((arg) => typeof arg === "string")
         : [];
-      const env = [...variables(entry.env, valuesToEnter), ...passedThrough];
+      const env = firstByName([...variables(entry.env, valuesToEnter), ...passedThrough]);
       return found(name, { type: "stdio", command, args, env }, common) ?? [];
     }
     const url = stringOf(entry.url);
     if (url === undefined) return [];
     const bearer = stringOf(entry.bearer_token_env_var);
-    const headers = [
-      ...(bearer === undefined ? [] : [{ name: "Authorization", value: `Bearer \${${bearer}}` }]),
-      ...variables(entry.http_headers, valuesToEnter, (header) => `${header} header`),
-      ...(isRecord(entry.env_http_headers)
-        ? Object.entries(entry.env_http_headers).flatMap(([header, variable]) =>
-            typeof variable === "string" ? [{ name: header, value: `\${${variable}}` }] : [],
-          )
-        : []),
-    ];
+    const headers = firstByName(
+      [
+        ...variables(entry.http_headers, valuesToEnter, (header) => `${header} header`),
+        ...(bearer === undefined ? [] : [{ name: "Authorization", value: `Bearer \${${bearer}}` }]),
+        ...(isRecord(entry.env_http_headers)
+          ? Object.entries(entry.env_http_headers).flatMap(([header, variable]) =>
+              typeof variable === "string" ? [{ name: header, value: `\${${variable}:-}` }] : [],
+            )
+          : []),
+      ],
+      (header) => header.toLowerCase(),
+    );
     return found(name, { type: "http", url, headers }, common) ?? [];
   });
 }
@@ -263,7 +281,11 @@ export const listAgentMcpServers = Effect.fn("AgentMcpServers.list")(function* (
     file === home || file.startsWith(`${home}/`) ? `~${file.slice(home.length)}` : file;
   const merged = new Map<
     string,
-    { server: AgentMcpServer; sources: Array<AgentMcpServerSource> }
+    {
+      server: AgentMcpServer;
+      sources: Array<AgentMcpServerSource>;
+      dropped: Array<string>;
+    }
   >();
   for (const config of yield* configFiles) {
     const text = yield* fs.readFileString(config.path).pipe(Effect.option);
@@ -285,9 +307,14 @@ export const listAgentMcpServers = Effect.fn("AgentMcpServers.list")(function* (
       const existing = merged.get(key);
       if (existing === undefined) {
         const sources = [source];
-        merged.set(key, { server: { ...server, sources }, sources });
+        const dropped = [...server.dropped];
+        merged.set(key, { server: { ...server, sources, dropped }, sources, dropped });
       } else {
         existing.sources.push(source);
+        // Every file's settings T3 leaves out are named, not just the first's.
+        for (const setting of server.dropped) {
+          if (!existing.dropped.includes(setting)) existing.dropped.push(setting);
+        }
       }
     }
   }

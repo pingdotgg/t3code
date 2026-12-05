@@ -41,8 +41,11 @@ it("reads Codex's passed-through variables and bearer token as references", () =
 [mcp_servers.notes]
 command = "notes-mcp"
 args = ["--stdio"]
-env_vars = ["NOTES_HOME"]
+env_vars = ["NOTES_HOME", "NOTES_TEAM"]
 cwd = "/srv"
+
+[mcp_servers.notes.env]
+NOTES_TEAM = "\${TEAM}"
 
 [mcp_servers.tracker]
 url = "https://tracker.example/mcp"
@@ -63,7 +66,11 @@ enabled = false
           type: "stdio",
           command: "notes-mcp",
           args: ["--stdio"],
-          env: [{ name: "NOTES_HOME", value: "${NOTES_HOME}", sensitive: false }],
+          // The value written out wins over the one passed through; an unset one is skipped.
+          env: [
+            { name: "NOTES_TEAM", value: "${TEAM}", sensitive: false },
+            { name: "NOTES_HOME", value: "${NOTES_HOME:-}", sensitive: false },
+          ],
         },
         dropped: ["cwd"],
         disabled: false,

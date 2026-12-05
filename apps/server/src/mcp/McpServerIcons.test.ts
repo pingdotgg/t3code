@@ -1,24 +1,26 @@
 import { assert, it } from "@effect/vitest";
 
-import { advertisedIcon, faviconCandidates } from "./McpServerIcons.ts";
+import { faviconCandidates, redirectAllowed } from "./McpServerIcons.ts";
 
-it("reads the icon an initialize answer advertises, as JSON or an SSE event", () => {
-  const answer = {
-    jsonrpc: "2.0",
-    id: 1,
-    result: { serverInfo: { name: "notes", icons: [{ src: "/icon.png", sizes: ["48x48"] }] } },
-  };
-  assert.strictEqual(advertisedIcon(JSON.stringify(answer)), "/icon.png");
-  assert.strictEqual(
-    advertisedIcon(`event: message\ndata: ${JSON.stringify(answer)}\n\n`),
-    "/icon.png",
-  );
-  assert.isUndefined(advertisedIcon(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} })));
-});
-
-it("looks for a favicon on the server's host, then its parent domain", () => {
+it("looks for a favicon at the server's own address, then its registrable domain", () => {
   assert.deepStrictEqual(faviconCandidates(new URL("https://mcp.axiom.co/mcp")), [
     "https://mcp.axiom.co/favicon.ico",
     "https://axiom.co/favicon.ico",
   ]);
+  // Never a public suffix such as co.uk.
+  assert.deepStrictEqual(faviconCandidates(new URL("https://mcp.example.co.uk/mcp")), [
+    "https://mcp.example.co.uk/favicon.ico",
+    "https://example.co.uk/favicon.ico",
+  ]);
+  // A local server's own port, not whatever listens on port 80.
+  assert.deepStrictEqual(faviconCandidates(new URL("http://localhost:3000/mcp")), [
+    "http://localhost:3000/favicon.ico",
+  ]);
+});
+
+it("follows a redirect only to HTTPS or the same origin", () => {
+  const local = new URL("http://127.0.0.1:3000/favicon.ico");
+  assert.isTrue(redirectAllowed(local, new URL("http://127.0.0.1:3000/static/icon.png")));
+  assert.isTrue(redirectAllowed(local, new URL("https://cdn.example.com/icon.png")));
+  assert.isFalse(redirectAllowed(local, new URL("http://127.0.0.1:8080/admin")));
 });

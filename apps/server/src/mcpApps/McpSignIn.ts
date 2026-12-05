@@ -447,12 +447,13 @@ const make = Effect.gen(function* () {
             Effect.flatMap((records) =>
               Effect.forEach(
                 records.providerThreads.filter((thread) => thread.providerSessionId != null),
+                // Each on its own: one session that can't reconnect doesn't hold the rest back.
                 (thread) =>
                   connectSignedIn({
                     threadId,
                     providerThreadId: thread.id,
                     server: input.server,
-                  }),
+                  }).pipe(Effect.ignoreCause),
                 { discard: true },
               ),
             ),
