@@ -91,6 +91,7 @@ import {
   composerSubmissionIntentForKey,
   composerStateAtPromptEnd,
   detectComposerTrigger,
+  enterFinishesDictation,
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
@@ -2558,15 +2559,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     enabled: voiceInputActive && !speechInput.preparing,
     formRef: composerFormRef,
     onKeyDown: (event) => {
-      // Finishing a recording sends nothing, so plain Enter does it whatever the send shortcut.
       if (
-        speechInput.state.phase === "recording" &&
-        event.key === "Enter" &&
-        !event.shiftKey &&
-        !event.altKey &&
-        !event.isComposing &&
-        !event.repeat &&
-        !isSoftwareKeyboardOpen
+        enterFinishesDictation({
+          event,
+          phase: speechInput.state.phase,
+          isSoftwareKeyboardOpen,
+        })
       ) {
         event.preventDefault();
         event.stopImmediatePropagation();
