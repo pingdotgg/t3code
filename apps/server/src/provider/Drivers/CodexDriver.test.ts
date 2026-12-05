@@ -108,6 +108,11 @@ const noSpawn = ChildProcessSpawner.make(() =>
   Effect.die("Disabled Codex must not spawn a process"),
 );
 const encodeCredentials = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeRequest = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ id: Schema.optionalKey(Schema.Number), method: Schema.String }),
+  ),
+);
 
 // An adjust waits for the work its timers wake, so an event sent from a timer reaches the
 // debounce within the same adjust, however many fibers the watch pipeline hands it through.
@@ -131,7 +136,10 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 it.layer(layerTest)("CodexDriver", (it) => {
-  const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
+  const checkManagedAccount = (
+    replacementTiming: "unchanged" | "during-probe",
+    stallWorkspaceProbe = false,
+  ) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("restored-managed-account");
       const credentials = new Map<string, Uint8Array>();
@@ -190,6 +198,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
 
         let interruptedChecks = 0;
         let failAcquire = false;
+        let stallSkills = false;
+        let helperClosed = false;
+        const skillsRequested = yield* Deferred.make<void>();
         const startupChecksInterrupted = yield* Deferred.make<void>();
         const acquire = () =>
           Effect.suspend(() => {
@@ -237,6 +248,57 @@ it.layer(layerTest)("CodexDriver", (it) => {
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make(() =>
               Effect.gen(function* () {
+                if (stallSkills) {
+                  const output = yield* Queue.unbounded<Uint8Array>();
+                  yield* Effect.addFinalizer(() =>
+                    Effect.sync(() => {
+                      helperClosed = true;
+                    }),
+                  );
+                  return ChildProcessSpawner.makeHandle({
+                    pid: ChildProcessSpawner.ProcessId(900_000_001),
+                    exitCode: Effect.never,
+                    exitStatus: Effect.never,
+                    isRunning: Effect.succeed(true),
+                    kill: () => Effect.void,
+                    unref: Effect.succeed(Effect.void),
+                    stdin: Sink.forEach((chunk: string | Uint8Array) =>
+                      Effect.forEach(
+                        (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+                          .split("\n")
+                          .filter(Boolean),
+                        (line) => {
+                          const request = decodeRequest(line);
+                          if (request.method === "initialize") {
+                            return Queue.offer(
+                              output,
+                              new TextEncoder().encode(
+                                `${JSON.stringify({
+                                  id: request.id,
+                                  result: {
+                                    codexHome: sharedHome,
+                                    platformFamily: "unix",
+                                    platformOs: "linux",
+                                    userAgent: "codex/0.156.1",
+                                  },
+                                })}\n`,
+                              ),
+                            );
+                          }
+                          return request.method === "skills/list"
+                            ? Deferred.succeed(skillsRequested, undefined)
+                            : Effect.void;
+                        },
+                        { discard: true },
+                      ),
+                    ),
+                    stdout: Stream.fromQueue(output),
+                    stderr: Stream.empty,
+                    all: Stream.empty,
+                    getInputFd: () => Sink.drain,
+                    getOutputFd: () => Stream.empty,
+                  });
+                }
                 if (replacementTiming === "during-probe") {
                   yield* Deferred.succeed(probeEntered, undefined);
                   yield* Deferred.await(resumeProbe);
@@ -278,6 +340,20 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }
         expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
         expect(restored.auth.email).toBe("account@example.test");
+        if (stallWorkspaceProbe) {
+          stallSkills = true;
+          const scanFinished = yield* Deferred.make<void>();
+          yield* instance.snapshotForCwd!(serverConfig.stateDir).pipe(
+            Effect.exit,
+            Effect.ensuring(Deferred.succeed(scanFinished, undefined)),
+            Effect.forkChild,
+          );
+          yield* Deferred.await(skillsRequested);
+          yield* TestClock.adjust("21 seconds");
+          expect(yield* Deferred.isDone(scanFinished)).toBe(true);
+          expect(helperClosed).toBe(true);
+          return;
+        }
         expect(restored.runtimePaths?.homePath).toBe(sharedHome);
         expect(restored.runtimePaths?.shadowHomePath).toContain(
           NodePath.join("providers", "codex", instanceId, "shadow"),
@@ -361,7 +437,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
   // account's catalog with the new identity.
   it.effect.each(["unchanged", "during-probe"] as const)(
     "managed catalog keeps its account label and token together: %s",
-    checkManagedAccount,
+    (timing) => checkManagedAccount(timing),
+  );
+  it.effect("settles a managed workspace scan when Codex stops answering skills/list", () =>
+    checkManagedAccount("unchanged", true),
   );
 
   it.effect.skipIf(windowsHost)(
