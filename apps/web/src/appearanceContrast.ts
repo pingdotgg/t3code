@@ -5,10 +5,6 @@ export function applyAppearanceContrast(root: HTMLElement, contrast: AppearanceC
   root.style.setProperty("--appearance-contrast-boost", `${Math.max(contrast - 100, 0)}%`);
   root.style.setProperty(
     "--appearance-contrast-border-boost",
-    `${Math.max(contrast - 100, 0) / 2}%`,
-  );
-  root.style.setProperty(
-    "--appearance-contrast-surface-boost",
     `${Math.max(contrast - 100, 0) / 4}%`,
   );
 }

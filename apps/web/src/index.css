@@ -100,7 +100,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --appearance-contrast-base: 100%;
   --appearance-contrast-boost: 0%;
   --appearance-contrast-border-boost: 0%;
-  --appearance-contrast-surface-boost: 0%;
   --appearance-contrast-target: black;
   --app-scrollbar-thumb: rgb(217 217 217);
   --app-scrollbar-thumb-hover: rgb(191 191 191);
@@ -208,8 +207,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      by the composer, its context strip and attached banners. */
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
   --shadow-composer-dark: 0 14px 32px -18px rgb(0 0 0 / 75%);
-  --shadow-contrast-highlight: inset 0 0 0 1px var(--contrast-highlight-ring);
-  --shadow-contrast-sidebar-highlight: inset 0 0 0 1px var(--contrast-sidebar-highlight-ring);
   /* Overlap the lower toolbar backdrop by one pixel to cover the composer seam. */
   --spacing-composer-seam: calc(var(--spacing) * 4 - 1px);
   /* Dark-mode shade where an attached surface meets the composer: 10px of
@@ -1682,27 +1679,22 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
   --contrast-accent: color-mix(
     in srgb,
     color-mix(in srgb, var(--accent) var(--appearance-contrast-base), transparent),
-    var(--foreground) var(--appearance-contrast-surface-boost)
+    var(--foreground) var(--appearance-contrast-border-boost)
   );
   --contrast-ring: color-mix(
     in oklab,
     color-mix(in oklab, var(--ring) var(--appearance-contrast-base), var(--background)),
     var(--appearance-contrast-target) var(--appearance-contrast-border-boost)
   );
-  --contrast-highlight-ring: color-mix(
-    in srgb,
-    transparent,
-    var(--foreground) var(--appearance-contrast-border-boost)
-  );
   --contrast-command-selected: color-mix(
     in srgb,
     color-mix(in srgb, var(--contrast-foreground) 6%, transparent),
-    var(--foreground) var(--appearance-contrast-surface-boost)
+    var(--foreground) var(--appearance-contrast-border-boost)
   );
   --contrast-command-highlight: color-mix(
     in srgb,
     color-mix(in srgb, var(--contrast-foreground) 9%, transparent),
-    var(--foreground) var(--appearance-contrast-surface-boost)
+    var(--foreground) var(--appearance-contrast-border-boost)
   );
   --contrast-border: color-mix(
     in srgb,
@@ -1789,21 +1781,16 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
   --contrast-sidebar-row-hover: color-mix(
     in srgb,
     color-mix(in srgb, var(--sidebar-row-hover) var(--appearance-contrast-base), transparent),
-    var(--sidebar-foreground) var(--appearance-contrast-surface-boost)
+    var(--sidebar-foreground) var(--appearance-contrast-border-boost)
   );
   --contrast-sidebar-row-active: color-mix(
     in srgb,
     color-mix(in srgb, var(--sidebar-row-active) var(--appearance-contrast-base), transparent),
-    var(--sidebar-foreground) var(--appearance-contrast-surface-boost)
+    var(--sidebar-foreground) var(--appearance-contrast-border-boost)
   );
   --contrast-sidebar-row-selected: color-mix(
     in srgb,
     color-mix(in srgb, var(--sidebar-row-selected) var(--appearance-contrast-base), transparent),
-    var(--sidebar-foreground) var(--appearance-contrast-surface-boost)
-  );
-  --contrast-sidebar-highlight-ring: color-mix(
-    in srgb,
-    transparent,
     var(--sidebar-foreground) var(--appearance-contrast-border-boost)
   );
 }
