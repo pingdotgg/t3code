@@ -3,16 +3,20 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+    HALO_IOS_BUILD_NUMBER: process.env.HALO_IOS_BUILD_NUMBER,
+  }),
 }));
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function loadConfig(variant: string | undefined) {
+async function loadConfig(variant: string | undefined, iosBuildNumber?: string) {
   vi.resetModules();
   vi.stubEnv("APP_VARIANT", variant);
+  vi.stubEnv("HALO_IOS_BUILD_NUMBER", iosBuildNumber);
   return (await import("./app.config.ts")).default;
 }
 
@@ -46,4 +50,15 @@ it("never pulls upstream OTA updates into Halo", async () => {
   const config = await loadConfig("production");
   expect(config.updates?.enabled).toBe(false);
   expect(config.updates?.url).toBeUndefined();
+});
+
+it("passes the TestFlight build number to Expo's iOS config", async () => {
+  const config = await loadConfig("production", "42");
+  expect(config.ios?.buildNumber).toBe("42");
+});
+
+it.each(["", "0", "1.2"])("rejects an invalid TestFlight build number %j", async (value) => {
+  await expect(loadConfig("production", value)).rejects.toThrow(
+    "HALO_IOS_BUILD_NUMBER must be a positive integer.",
+  );
 });
