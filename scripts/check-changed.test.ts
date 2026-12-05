@@ -156,8 +156,23 @@ describe("check:changed", () => {
         vitestTests: ["apps/server/src/ws.test.ts", "scripts/check-changed.test.ts"],
         nodeTests: [
           ".github/scripts/ci-changes.test.cjs",
-          ".github\\scripts\\thread-transfer-report.test.cjs",
+          ".github/scripts/thread-transfer-report.test.cjs",
         ],
+      },
+    );
+  });
+
+  it("passes each test once when git and the sibling scan spell it with different separators", () => {
+    assert.deepStrictEqual(
+      splitTests([
+        "scripts/check-changed.test.ts",
+        NodePath.win32.join("scripts", "check-changed.test.ts"),
+        ".github/scripts/ci-changes.test.cjs",
+        NodePath.win32.join(".github", "scripts", "ci-changes.test.cjs"),
+      ]),
+      {
+        vitestTests: ["scripts/check-changed.test.ts"],
+        nodeTests: [".github/scripts/ci-changes.test.cjs"],
       },
     );
   });
@@ -169,6 +184,10 @@ describe("check:changed", () => {
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+            exitStatus: Effect.succeed({
+              _tag: "Exited",
+              code: ChildProcessSpawner.ExitCode(exitCode),
+            }),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -385,17 +404,9 @@ function launcherFixture() {
   }
   write(".gitignore", "node_modules/\nrecords/\n");
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
-  write(
-    "package.json",
-    JSON.stringify({
-      type: "module",
-      scripts: {
-        "knip:check:files": "knip --include files",
-        "knip:check:exports": "knip --exports",
-      },
-    }),
-  );
+  write("package.json", JSON.stringify({ type: "module" }));
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
+  write("packages/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
   write(source, "export const value = 1;\n");
   write(
@@ -500,9 +511,21 @@ it("lints an Astro component and runs knip when only it changed", () => {
     "--no-error-on-unmatched-pattern",
     page,
   ]);
-  const commands = calls.map(({ args }) => args);
-  expect(commands).toContainEqual(["exec", "knip", "--include", "files"]);
-  expect(commands).toContainEqual(["exec", "knip", "--exports"]);
+  expect(calls.map(({ args }) => args)).toContainEqual(["run", "knip:check"]);
+});
+
+it("checks the i18n catalogs once a client app is affected", () => {
+  using project = launcherFixture();
+  const i18n = () => project.calls().filter(({ args }) => args.join(" ") === "run i18n:check");
+  project.write(project.source, "export const value = 2;\n");
+  const unrelated = project.run();
+  expect(unrelated.status, unrelated.stdout + unrelated.stderr).toBe(0);
+  expect(i18n()).toEqual([]);
+
+  project.write("packages/web/src/i18n/translations/de.json", "{}\n");
+  const result = project.run("run");
+  expect(i18n()).toEqual([{ args: ["run", "i18n:check"], cwd: project.root }]);
+  expect(result.stdout).toContain("FAIL  i18n");
 });
 
 it.each(["install", "lint"])("reports a failing %s step with its output", (step) => {

@@ -41,7 +41,26 @@ describe("TanStack Source definition", () => {
     expect(definition.checkoutCommandArgument("gh pr checkout 7")).toBeNull();
   });
 
-  it.each(["tanstack/router", "@tanstack/router", "%40tanstack/router"])(
+  it("files a private pull request's companion link under the public repository", () => {
+    expect(
+      parsePullRequestUrl("https://source.tanstack.com/@acme/web.private/pull/42"),
+    ).toMatchObject({
+      host: "source.tanstack.com",
+      repository: "acme/web",
+      number: 42,
+      repositoryUrl: "https://source.tanstack.com/@acme/web",
+    });
+    expect(
+      definition.changeRequestUrl({
+        host: "source.tanstack.com",
+        repository: "acme/web.private",
+        number: 42,
+        webUrl: "https://source.tanstack.com/@acme/web.private",
+      }),
+    ).toBe("https://source.tanstack.com/@acme/web/pull/42");
+  });
+
+  it.each(["tanstack/router", "@tanstack/router", "%40tanstack/router", "tanstack/router.private"])(
     "keys %s as the API's owner/name",
     (repository) => {
       expect(definition.canonicalRepositoryKey?.(`source.tanstack.com/${repository}`)).toBe(
@@ -50,4 +69,31 @@ describe("TanStack Source definition", () => {
       expect(definition.canonicalRepositoryKey?.(`github.com/${repository}`)).toBeNull();
     },
   );
+
+  it("claims repository assets on its own host, so private ones load through the server", () => {
+    const media = (url: string) => definition.mediaUrl?.(new URL(url)) ?? null;
+    const expected = {
+      fetchUrl: "https://source.tanstack.com/acme/app.private/assets/shots/home.png",
+      fileName: "home.png",
+    };
+    expect(media("https://source.tanstack.com/@acme/app.private/assets/shots/home.png")).toEqual(
+      expected,
+    );
+    expect(media("https://SOURCE.tanstack.com/%40acme/app.private/assets/shots/home.png")).toEqual(
+      expected,
+    );
+    expect(media("https://source.tanstack.com/acme/app/assets/hero.png?v=3&x=1")).toEqual({
+      fetchUrl: "https://source.tanstack.com/acme/app/assets/hero.png?v=3",
+      fileName: "hero.png",
+    });
+    for (const url of [
+      "http://source.tanstack.com/acme/app/assets/hero.png",
+      "https://source.tanstack.com:8443/acme/app/assets/hero.png",
+      "https://source.tanstack.com.evil.test/acme/app/assets/hero.png",
+      "https://github.com/acme/app/assets/hero.png",
+      "https://source.tanstack.com/acme/app/blob/main/hero.png",
+      "https://source.tanstack.com/acme/app/assets/",
+    ])
+      expect(media(url), url).toBeNull();
+  });
 });

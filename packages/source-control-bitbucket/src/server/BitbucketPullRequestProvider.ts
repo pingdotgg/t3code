@@ -32,7 +32,7 @@ const CAPABILITIES: PullRequestCapabilities = {
     resolve: true,
     verdicts: ["comment", "approve", "request-changes"],
   },
-  reviewers: { request: true, listCandidates: true, searchCandidates: false },
+  reviewers: { request: true, listCandidates: true, searchCandidates: true },
   edit: { changeRequest: true, comment: true },
   // Bitbucket PR properties are shared, not per-reader viewed marks.
   viewedFiles: "environment",
@@ -320,7 +320,11 @@ export const make = Effect.gen(function* () {
     // Bitbucket supports user reviewers only.
     listReviewerCandidates: (input) =>
       api
-        .listReviewerCandidates({ repository: input.repository, number: input.number })
+        .listReviewerCandidates({
+          repository: input.repository,
+          number: input.number,
+          query: input.query,
+        })
         .pipe(Effect.mapError(fail("listReviewerCandidates"))),
 
     setReviewerRequest: (input) =>

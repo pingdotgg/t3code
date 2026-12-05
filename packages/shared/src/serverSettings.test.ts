@@ -77,16 +77,16 @@ describe("fallbackTextGenerationModelSelection", () => {
       applyServerSettingsPatch(settings, { fallbackModelSelection: null }).fallbackModelSelection,
     ).toBeNull();
   });
-  it("falls back to a configured non-default instance", () => {
-    const configured = ProviderInstanceId.make("codex_work");
+  it.each(["claude_work", "opencode"])("uses the configured driver's text model for %s", (id) => {
+    const configured = ProviderInstanceId.make(id);
     const providerInstances = {
-      [configured]: { driver: ProviderDriverKind.make("codex"), config: {} },
+      [configured]: { driver: ProviderDriverKind.make("claudeAgent"), config: {} },
     };
     const fallback = fallbackTextGenerationModelSelection(
       providerInstances,
       (instanceId) => instanceId === configured,
     );
-    expect(fallback?.instanceId).toBe(configured);
+    expect(fallback).toEqual({ instanceId: configured, model: "claude-haiku-5-5" });
   });
 });
 

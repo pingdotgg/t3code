@@ -8,7 +8,10 @@ import {
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProjection";
+import {
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentResultForRun,
+} from "@t3tools/provider-core/server/subagentProjection";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Digest from "effect/crypto/Digest";
@@ -19,7 +22,9 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
+import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -41,9 +46,21 @@ import { withoutRoutineSpans } from "@t3tools/shared/observability";
 // A turn can run for hours. Each look is bounded so a wait that lost its event is asked again.
 const WAIT_SLICE = Duration.minutes(10);
 
+// A message refused before it was stored says why (such as its length), so the script can fix it.
+const isRejected = Schema.is(OrchestratorCommandRejectedError);
+const isLaunchError = Schema.is(ThreadLaunch.ThreadLaunchError);
+const refusalOf = (cause: unknown): string | undefined =>
+  isRejected(cause)
+    ? typeof cause.cause === "string"
+      ? cause.cause
+      : undefined
+    : isLaunchError(cause)
+      ? refusalOf(cause.cause)
+      : undefined;
+
 const failed = (reason: string) => (cause: unknown) =>
   new WorkflowAgentError({
-    reason: `${reason}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    reason: `${reason}: ${refusalOf(cause) ?? (cause instanceof Error ? cause.message : String(cause))}`,
   });
 
 const make = Effect.gen(function* () {
@@ -80,7 +97,7 @@ const make = Effect.gen(function* () {
           Effect.catch((error) =>
             Effect.logWarning("Could not link a workflow agent's thread to its issue", {
               threadId,
-              reason: error.message,
+              cause: error,
             }),
           ),
         );
@@ -298,7 +315,13 @@ const make = Effect.gen(function* () {
           return { ending, detail: run.status, reply: "" };
         }
         const records = yield* threads
-          .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"])
+          .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {
+            messageRoles: ["assistant"],
+            messageRunIds: [run.id],
+            turnItemRunId: run.id,
+            turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+            providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
+          })
           .pipe(Effect.mapError(failed("Could not read the turn's reply")));
         return {
           ending: "completed" as const,
@@ -308,10 +331,10 @@ const make = Effect.gen(function* () {
         };
       }
     }),
-    interrupt: Effect.fn("WorkflowAgentThreads.interrupt")(function* (target) {
+    interrupt: Effect.fn("WorkflowAgentThreads.interrupt")(function* (target, options) {
       const environment = elsewhere(target.environment);
       if (environment !== undefined)
-        return yield* linked.interrupt(target.threadId, environment, target.turnId);
+        return yield* linked.interrupt(target.threadId, environment, target.turnId, options);
       const thread = target.threadId;
       const threadId = ThreadId.make(thread);
       const shell = yield* threads
@@ -326,7 +349,9 @@ const make = Effect.gen(function* () {
             `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
           ),
           reason: "Its workflow run was cancelled",
-          ...(target.turnId === undefined ? {} : { runId: target.turnId as RunId }),
+          ...(target.turnId === undefined
+            ? {}
+            : { runId: target.turnId as RunId, followRestart: true }),
         })
         .pipe(Effect.mapError(failed("Could not stop the thread")));
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);
@@ -340,8 +365,8 @@ const make = Effect.gen(function* () {
     result: Effect.fnUntraced(function* (turn, options) {
       return yield* withoutRoutineSpans(agents.result(turn, options));
     }),
-    interrupt: Effect.fnUntraced(function* (target) {
-      return yield* withoutRoutineSpans(agents.interrupt(target));
+    interrupt: Effect.fnUntraced(function* (target, options) {
+      return yield* withoutRoutineSpans(agents.interrupt(target, options));
     }),
   });
 });

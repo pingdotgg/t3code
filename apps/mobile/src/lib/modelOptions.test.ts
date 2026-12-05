@@ -24,6 +24,32 @@ import {
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 
 describe("mobile model options", () => {
+  it("reuses options for the same config and rebuilds them for a pushed one", () => {
+    const provider = {
+      instanceId: "codex",
+      driver: "codex",
+      enabled: true,
+      installed: true,
+      auth: { status: "authenticated" },
+      models: [{ slug: "gpt-6", name: "GPT-6", isCustom: false, capabilities: null }],
+    };
+    const config = { providers: [provider] } as unknown as ServerConfig;
+    const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6" };
+
+    const options = buildModelOptions(config, selection, undefined, null);
+    expect(buildModelOptions(config, { ...selection }, undefined, null)).toBe(options);
+    expect(buildModelOptions(config, null, undefined, null)).not.toBe(options);
+
+    const pushed = {
+      providers: [
+        { ...provider, models: [{ ...provider.models[0], slug: "gpt-7", name: "GPT-7" }] },
+      ],
+    } as unknown as ServerConfig;
+    expect(buildModelOptions(pushed, null, undefined, null).map((option) => option.label)).toEqual([
+      "GPT-7",
+    ]);
+  });
+
   it("distinguishes same-name OpenCode models without changing their routing", () => {
     const sources = [
       { id: "anthropic", label: "Anthropic" },
@@ -867,6 +893,25 @@ describe("synchronized mobile model visibility", () => {
     expect(
       buildModelOptions(cleared, null, provider, null).map((option) => option.selection.model),
     ).toEqual(["hidden", "first", "second", "custom"]);
+  });
+
+  it("offers the fallback on an instance named constructor without model preferences", () => {
+    const instanceId = ProviderInstanceId.make("constructor");
+    const named = {
+      ...config,
+      settings: {
+        ...config.settings,
+        providerInstances: {
+          [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        },
+      },
+      providers: [{ ...config.providers[0], instanceId }],
+    } as unknown as ServerConfig;
+    expect(
+      buildModelOptions(named, { instanceId, model: "fallback" }, instanceId, null).map(
+        (option) => option.selection.model,
+      ),
+    ).toContain("fallback");
   });
 
   describe("managed provider policy", () => {

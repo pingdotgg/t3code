@@ -134,11 +134,9 @@ export function renderBootServiceUnit(plan: BootServicePlan): string {
     // Reclaim takes the agents' unprotected pages first. The kernel caps this at the
     // protection of user.slice and user@.service, which only root can grant.
     "MemoryLow=1536M",
-    // A user manager's own score, the lowest it may set: below its other services (200) and agents (800).
+    // A user manager's own score, the lowest it may set: below its other services (200) and agents (300).
     // `t3 service protect` lowers it further through a drop-in.
     "OOMScoreAdjust=100",
-    // systemd-oomd ignores this preference when the watched cgroup is root-owned, as user-1000.slice usually is.
-    "ManagedOOMPreference=avoid",
     `StandardOutput=append:${escapeSystemdSpecifiers(plan.logPath)}`,
     `StandardError=append:${escapeSystemdSpecifiers(plan.logPath)}`,
     "",
@@ -862,9 +860,37 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const host = input.host ?? { execPath: hostExecPath };
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+  const workingDirectory = yield* HostProcess.WorkingDirectory;
+  const isInside = (parent: string, child: string) => {
+    const relative = path.relative(parent, child);
+    return (
+      relative === "" ||
+      (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+    );
+  };
+  const isHomeOrAbove = (directory: string) => homeDir !== "" && isInside(directory, homeDir);
+  // The nearest enclosing repository below home, else the directory itself.
+  const projectRoot = Effect.fn("cloud.boot_service.projectRoot")(function* (directory: string) {
+    if (!path.isAbsolute(directory) || isHomeOrAbove(directory)) return undefined;
+    for (let candidate = directory; ; candidate = path.dirname(candidate)) {
+      if (yield* fs.exists(path.join(candidate, ".git")).pipe(Effect.orElseSucceed(() => false)))
+        return candidate;
+      const parent = path.dirname(candidate);
+      if (parent === candidate || isHomeOrAbove(parent)) return directory;
+    }
+  });
+  // A package runner (npx, pnpm dlx, npm run) or a project shell puts the project's own
+  // executables on PATH; the always-on service must not keep resolving names there. The shell's
+  // PWD keeps the project's path as reached through a symlink.
+  const projectDirectories = [
+    yield* projectRoot(workingDirectory),
+    yield* projectRoot(yield* Config.String("PWD").pipe(Config.withDefault(""))),
+  ].filter((directory) => directory !== undefined);
   const xmlSafeInstallerDirectories = installerPath.split(":").filter(
     (directory) =>
-      directory.length > 0 &&
+      path.isAbsolute(directory) &&
+      !/\/node_modules\/\.bin(\/|$)/.test(directory) &&
+      !projectDirectories.some((project) => isInside(project, directory)) &&
       Array.from(directory).every((character) => {
         const code = character.charCodeAt(0);
         return code >= 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;

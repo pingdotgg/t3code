@@ -26,8 +26,14 @@ describe("terminalOutputCollapseRedraws", () => {
     ["12345\r进度", "进度5"],
     ["a界b\rXY", "XY b"],
     ["e\u0301a\rZ", "Za"],
+    ["e\u0301\rx", "x"],
+    ["a\r\u0301\ra done", "\u0301a done"],
+    ["\u0301\r\u0302ab\rx", "\u0301\u0302xb"],
+    ["\u0301abc\r", "\u0301abc"],
+    ["\u0301abc\r\u0302", "\u0301\u0302abc"],
   ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
     expect(terminalOutputCollapseRedraws(input)).toBe(expected);
+    expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
   });
 });
 
@@ -101,6 +107,18 @@ describe("appendTerminalOutput", () => {
     expect(
       terminalOutputSpans(feed(["\u001b[38:2::12:", "34:56mR"]).text, TERMINAL_PALETTES.dark),
     ).toEqual([{ text: "R", style: { color: "rgb(12,34,56)" } }]);
+  });
+
+  it.each([
+    ["A\u001b\u0000", "[31mB\u001b[0mC"],
+    ["A\u001b[3\u0000", "1mB\u001b[0mC"],
+    ["A\u001b(\u0000", "B\u001b[31mB\u001b[0mC"],
+    [`A\u001b(${"\u0000".repeat(63)}`, "B\u001b[31mB\u001b[0mC"],
+    [`A\u001b[3${"\u0000".repeat(63)}`, "1mB\u001b[0mC"],
+  ])("ignores NUL padding inside a split escape: %j", (first, second) => {
+    const expected = feed(["A\u001b[31mB\u001b[0mC"]).text;
+    expect(feed([first, second]).text).toBe(expected);
+    expect(feed([first + second]).text).toBe(expected);
   });
 
   it.each(["\u001b[3", "\u001b]0;title"])(
@@ -368,6 +386,7 @@ describe("appendTerminalOutput under adversarial output", () => {
       }
     }
     expect(feed(["abcdef", "\rX"], 3).text).toBe(feed(["abcdef\rX"], 3).text);
+    expect(feed(["a\r\u0301", "a"]).text).toBe("\u0301a");
   });
 });
 

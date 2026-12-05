@@ -96,6 +96,14 @@ it("strips the summary after a title that follows a code example", () => {
   ]);
 });
 
+it("keeps trailing spaces on the last code line before the plan title", () => {
+  const code = "Example:\r\n\r\n    value  \r\n\r\n# Rollout";
+  expect(stripDisplayedPlanMarkdown(code)).toBe("Example:\n\n    value  ");
+  expect(stripDisplayedPlanMarkdown(`${code}\r\n\r\nDeploy.`)).toBe(
+    "Example:\n\n    value  \n\n[0]: <>\n\nDeploy.",
+  );
+});
+
 it("keeps the ordered lists on either side of the plan title separate", () => {
   const markdown = "```sh\nnode x\n```\n\n1. Check staging\n\n# Release plan\n\n1. Deploy";
   const body = parseDisplayedPlan(markdown);
@@ -123,4 +131,11 @@ it("reads an underlined heading as the plan title", () => {
   }
   expect(proposedPlanTitle("\u00a0\n\u00a0\n---\n\n# Real")).toBe("Real");
   expect(proposedPlanTitle("Run the checks.\n---\u00a0\n")).toBeNull();
+});
+
+it.each([
+  ["# Release plan\r\n\r\n  sUmMaRy\r\n  ---\r\n\r\n# Deploy\r\n\r\nRun", "# Deploy\n\nRun"],
+  ["Release plan\n============\n\nSummary\n=======", ""],
+])("strips an underlined Summary immediately after the plan title in %j", (plan, body) => {
+  expect(stripDisplayedPlanMarkdown(plan)).toBe(body);
 });

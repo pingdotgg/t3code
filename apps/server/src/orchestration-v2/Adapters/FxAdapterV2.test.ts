@@ -215,7 +215,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
     interactionMode: "default",
     cwd: replayDir,
   });
-  yield* Effect.gen(function* () {
+  const capabilities = yield* Effect.gen(function* () {
     const session = yield* adapter.openSession({
       threadId,
       providerSessionId: ProviderSessionId.make(`provider-session-fx-${input.scenario}`),
@@ -223,7 +223,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
       runtimePolicy,
       ...(input.loadSessionId === undefined ? {} : { initialNativeThreadId: input.loadSessionId }),
     });
-    if (input.turnModel === undefined) return;
+    if (input.turnModel === undefined) return session.providerSession.capabilities;
     const providerThread = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
     const now = yield* DateTime.now;
     const turnSelection = selectionOn(input.turnModel);
@@ -272,8 +272,10 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
       Stream.takeUntil((event) => event.type === "turn.terminal"),
       Stream.runDrain,
     );
+    return session.providerSession.capabilities;
   }).pipe(Effect.scoped);
   yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
+  return capabilities;
 });
 
 describe("FxAdapterV2", () => {
@@ -310,6 +312,38 @@ describe("FxAdapterV2", () => {
         }),
       { discard: true },
     ).pipe(Effect.provide(testLayer)),
+  );
+
+  // fx 0.0.18 advertises native steering: a `session/prompt` with `_meta.fx.steer` joins the
+  // running turn at its next model boundary instead of cancelling it (fx.sh/docs/using-fx/acp).
+  it.effect("steers a running turn natively when fx advertises steering", () =>
+    Effect.gen(function* () {
+      const capabilities = yield* openFxSession({
+        scenario: "native-steering",
+        runtimeMode: "approval-required",
+        frames: [
+          outbound("initialize"),
+          answer("initialize", {
+            protocolVersion: 1,
+            agentCapabilities: {
+              loadSession: true,
+              promptCapabilities: { image: true, audio: false, embeddedContext: true },
+              _meta: { fx: { steering: true } },
+            },
+            agentInfo: { name: "fx", title: "fx", version: "0.0.18" },
+            authMethods: [],
+          }),
+          outbound("session/new", {
+            cwd: "<workspace>",
+            mcpServers: "<any>",
+            _meta: { fx: { profileMcpServers: true } },
+          }),
+          answer("session/new", fxSession({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES })),
+          ...setConfig("mode", "ask", fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES })),
+        ],
+      });
+      assert.isTrue(capabilities.turns.supportsActiveSteering);
+    }).pipe(Effect.provide(testLayer)),
   );
 
   it.effect("keeps supervised sessions in the mode set by their runtime policy", () =>

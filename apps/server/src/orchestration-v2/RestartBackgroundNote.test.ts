@@ -329,3 +329,41 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   // A fresh-context turn on another provider thread never carried the note.
   assert.deepEqual(pending([spawning, run(3, codexThread, { requestedAt: at(2) })]), [stopped]);
 });
+
+// regression: #45603 turn start scanned every attempt for every run after a Stop
+it("reads each attempt once when looking for stopped delegated tasks", () => {
+  const runs = Array.from({ length: 200 }, (_, index) =>
+    run(index + 1, claudeThread, {
+      requestedAt: DateTime.makeUnsafe(1_700_000_000_000 + index),
+      ...(index === 0
+        ? { delegatedCompletion: { disposition: "stopped", nextGeneration: 1, delivery: null } }
+        : {}),
+    }),
+  );
+  let runIdReads = 0;
+  const attempts = runs.map((source) => ({
+    id: source.activeAttemptId!,
+    get runId() {
+      runIdReads += 1;
+      return source.id;
+    },
+  }));
+  pendingStoppedDelegatedTasks({
+    providerThreadId: claudeThread,
+    runs,
+    providerTurns: runs.map(turnFor),
+    attempts,
+    subagents: [
+      {
+        id: NodeId.make("stopped"),
+        runId: runs[0]!.id,
+        origin: "app_owned",
+        status: "interrupted",
+        completionDelivery: { state: "disposed", observedByRunId: null },
+        completedAt: DateTime.makeUnsafe(1_700_000_000_000),
+      } as OrchestrationV2Subagent,
+    ],
+    compactionMessageIds: new Set(),
+  });
+  assert.isAtMost(runIdReads, attempts.length);
+});

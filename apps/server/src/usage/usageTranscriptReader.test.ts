@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - resume coverage writes, appends
 // to, and truncates real transcript files byte-exactly, mirroring the reader's
 // own deliberate node:fs usage.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -8,6 +9,7 @@ import * as NodeZlib from "node:zlib";
 
 import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
 import { totalTokens, type TranscriptUsageFormat } from "@t3tools/provider-core/server/usage";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Schema from "effect/Schema";
 
 import { TEST_FORMATS } from "./usageTestFormats.ts";
@@ -100,6 +102,22 @@ describe("compressed transcripts", () => {
     assert.strictEqual(listed.failedPaths, 0);
     assert.isAbove(listed.files.find((file) => file.path === compressed)?.size ?? 0, 0);
   });
+
+  it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "skips transcript-named entries that are not regular files",
+    async () => {
+      const ordinary = NodePath.join(dir, "ordinary.jsonl");
+      await NodeFSP.writeFile(ordinary, claudeLine(1, 5));
+      // Opening a FIFO without a writer blocks forever, so a queued one hangs the scan.
+      NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "session.jsonl")]);
+
+      const listed = await listTranscriptFiles(dir, 0);
+      assert.deepStrictEqual(
+        listed.files.map((file) => file.path),
+        [ordinary],
+      );
+    },
+  );
 
   it("lists files in directory order when more directories wait than it reads at once", async () => {
     for (let index = 0; index < 40; index += 1) {
@@ -496,6 +514,24 @@ describe("readTranscriptRecords resume", () => {
     assert.deepStrictEqual(
       second.records.map((record) => record.totals.outputTokens),
       [13, 17],
+    );
+  });
+
+  it("re-parses a grown replacement file even when its guard bytes match", async () => {
+    const path = NodePath.join(dir, "claude.jsonl");
+    await NodeFSP.writeFile(path, claudeLine(1, 5) + claudeLine(2, 7));
+    const first = await readTranscriptRecords(path, TEST_FORMATS.claude);
+    assert.isNotNull(first);
+
+    const replacement = NodePath.join(dir, "claude.jsonl.tmp");
+    await NodeFSP.writeFile(replacement, claudeLine(1, 9) + claudeLine(2, 7) + claudeLine(3, 13));
+    await NodeFSP.rename(replacement, path);
+    const second = await readTranscriptRecords(path, TEST_FORMATS.claude, first.position);
+    assert.isNotNull(second);
+    assert.isFalse(second.resumed);
+    assert.deepStrictEqual(
+      second.records.map((record) => record.totals.outputTokens),
+      [9, 7, 13],
     );
   });
 

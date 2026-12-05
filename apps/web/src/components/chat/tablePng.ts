@@ -62,6 +62,11 @@ interface Scope {
 }
 
 const PRESERVED_SPACES = /^(?:pre|pre-wrap|break-spaces)$/;
+// Arabic letters (plus tatweel) that join across soft line breaks, excluding right-joining-only and non-joining letters.
+const ARABIC_JOINS_LEFT =
+  /(?:(?![\u0621-\u0625\u0627\u0629\u062F-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06C0\u06C3-\u06CB\u06CD\u06CF\u06D2\u06D3\u06D5\u06E5\u06E6\u06EE\u06EF])(?=\p{Script=Arabic})\p{L}|\u0640)\p{Mn}*$/u;
+const ARABIC_JOINS_RIGHT =
+  /^\p{Mn}*(?:(?![\u0621\u0674\u06E5\u06E6])(?=\p{Script=Arabic})\p{L}|\u0640)/u;
 
 function isTransparent(color: string): boolean {
   return color === "transparent" || /^rgba\(.*,\s*0\)$/.test(color);
@@ -305,7 +310,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     }
   };
 
-  const pushText = (text: string, rect: DOMRect, scope: Scope) => {
+  const pushText = (text: string, rect: DOMRect, scope: Scope, direction?: CanvasDirection) => {
     const { style } = scope;
     const font = canvasFont(style);
     contentOps.push({
@@ -315,30 +320,46 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       y: baselineIn(rect, font),
       font,
       color: style.color,
-      direction: style.direction === "rtl" ? "rtl" : "ltr",
+      direction: direction ?? (style.direction === "rtl" ? "rtl" : "ltr"),
       letterSpacing: style.letterSpacing === "normal" ? "0px" : style.letterSpacing,
       alpha: scope.alpha,
     });
   };
 
-  /** A word broken across lines is drawn one line at a time. */
+  /** A word broken across lines or bidi runs is drawn one contiguous run at a time. */
   const pushBrokenWord = (node: Text, offset: number, word: string, scope: Scope) => {
     graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
     let run = "";
+    let runStart = offset;
     let runRect: DOMRect | null = null;
+    let runDir: CanvasDirection | undefined;
     for (const { segment, index } of graphemes.segment(word)) {
       range.setStart(node, offset + index);
       range.setEnd(node, offset + index + segment.length);
       const rect = range.getBoundingClientRect();
-      if (runRect && Math.abs(rect.top - runRect.top) < 1) {
-        run += segment;
-        continue;
+      let joined = false;
+      if (runRect) {
+        range.setStart(node, runStart);
+        const rects = range.getClientRects();
+        if (rects.length === 1 && rects[0]) {
+          if (rects[0].left < runRect.left - 0.1) runDir ??= "rtl";
+          else if (rects[0].right > runRect.right + 0.1) runDir ??= "ltr";
+          run += segment;
+          runRect = rects[0];
+          continue;
+        }
+        joined =
+          Math.abs(rect.top - runRect.top) >= 1 &&
+          ARABIC_JOINS_LEFT.test(run) &&
+          ARABIC_JOINS_RIGHT.test(segment);
+        pushText(joined ? `${run}\u200D` : run, runRect, scope, joined ? "rtl" : runDir);
       }
-      if (runRect && run) pushText(run, runRect, scope);
-      run = segment;
+      run = joined ? `\u200D${segment}` : segment;
+      runStart = offset + index;
       runRect = rect;
+      runDir = joined ? "rtl" : undefined;
     }
-    if (runRect && run) pushText(run, runRect, scope);
+    if (runRect && run) pushText(run, runRect, scope, runDir);
   };
 
   /** Draws the longest prefix that fits before the ellipsis, as `text-overflow` does. */
