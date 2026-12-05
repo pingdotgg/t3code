@@ -10,8 +10,41 @@ import {
   type ServerProvider,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { buildSubscriptionUsageSnapshot } from "./subscriptionUsageSnapshot";
+import SubscriptionUsage from "./SubscriptionUsage";
+
+vi.mock("@expo/ui/swift-ui", () => ({
+  HStack: "HStack",
+  ProgressView: "ProgressView",
+  Spacer: "Spacer",
+  Text: "Text",
+  VStack: "VStack",
+}));
+
+vi.mock("@expo/ui/swift-ui/modifiers", () => {
+  const modifier = (value: unknown) => value;
+  return {
+    accessibilityElement: modifier,
+    accessibilityLabel: modifier,
+    containerBackground: modifier,
+    environment: modifier,
+    fixedSize: modifier,
+    font: modifier,
+    foregroundStyle: modifier,
+    frame: modifier,
+    layoutPriority: modifier,
+    lineLimit: modifier,
+    progressViewStyle: modifier,
+    tint: modifier,
+    widgetURL: modifier,
+  };
+});
+
+// Hand back the layout function so the test can render it as the widget extension does.
+vi.mock("expo-widgets", () => ({
+  createWidget: (_name: string, layout: unknown) => layout,
+}));
 
 const checkedAt = "2026-09-05T12:00:00.000Z";
 const now = Date.parse(checkedAt);
@@ -178,5 +211,25 @@ describe("subscription widget snapshots", () => {
       tenMinutesLaterMs + 15 * 60_000,
       tenMinutesLaterMs + 15 * 60_000,
     ]);
+  });
+});
+
+describe("subscription usage widget layout", () => {
+  it("renders the WidgetKit placeholder, which has no published props", () => {
+    const render = SubscriptionUsage as unknown as (
+      props: undefined,
+      environment: unknown,
+    ) => unknown;
+    const layout = JSON.stringify(
+      render(undefined, {
+        widgetFamily: "systemMedium",
+        widgetRenderingMode: "fullColor",
+        colorScheme: "light",
+        date: new Date("2026-12-03T00:00:00Z"),
+      }),
+    );
+    expect(layout).toContain('"children":"Codex"');
+    expect(layout).toContain('"children":"Claude"');
+    expect(layout).toContain("Tap to connect in T3");
   });
 });
