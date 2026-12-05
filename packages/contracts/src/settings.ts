@@ -1613,6 +1613,10 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   addProjectBaseDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Opens folders, passed as its last argument, on this machine. Empty detects the file manager. */
+  fileManagerCommand: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Runs fileManagerCommand inside this machine's terminal, for terminal file managers. */
+  fileManagerRunsInTerminal: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Clones default to `<addProjectBaseDirectory>/<host>/<owner>/<repo>`, like ghq. */
   ghqCloneLayout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   textGenerationModelSelection: ModelSelection.pipe(
@@ -2035,6 +2039,8 @@ export const ServerSettingsPatch = Schema.Struct({
   newWorktreesStartFromOrigin: Schema.optionalKey(Schema.Boolean),
   worktreeSubmodules: Schema.optionalKey(Schema.NullOr(WorktreeSubmodules)),
   addProjectBaseDirectory: Schema.optionalKey(TrimmedString),
+  fileManagerCommand: Schema.optionalKey(TrimmedString),
+  fileManagerRunsInTerminal: Schema.optionalKey(Schema.Boolean),
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
@@ -2154,8 +2160,10 @@ export function requiredScopesForServerSettingsPatch(
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
     ...(changesAccess ? [AuthAccessWriteScope] : []),
-    // Saving a script is choosing a command for the host to run, wherever the patch carries it.
-    ...(carriesProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
+    // Saving a script or a file manager command is choosing a command for the host to run.
+    ...(carriesProjectScripts(patch) || (patch.fileManagerCommand ?? "") !== ""
+      ? [AuthOrchestrationOperateScope]
+      : []),
   ];
 }
 

@@ -37,6 +37,14 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   hostPressure: true,
   usageLimitsCommand: true,
 });
+/** The app a server opens folders with, when it names one; a string, so config pushes skip renders. */
+export const fileManagerNameAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make(
+    (get): string | null =>
+      get(serverEnvironment.configValueAtom(environmentId))?.fileManager?.name ?? null,
+  ).pipe(Atom.withLabel("web-file-manager-name")),
+);
+
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",
   serverEnvironment.updateStateAtom,

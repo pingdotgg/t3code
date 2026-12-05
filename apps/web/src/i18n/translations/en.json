@@ -22226,5 +22226,27 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "506c0d4a42f9a423": ["Reveal in ", ["app"]],
+  "d9f3b8101a514b3e": "your desktop's keyboard shortcuts",
+  "f081c81a2a508e44": "the system default for folders",
+  "f4bd6e8471155444": "the installed apps",
+  "7df6db6df943e144": [
+    "Opens folders in ",
+    ["app"],
+    ", found in ",
+    ["source"],
+    ". Enter a command to use another app; the folder is passed as its last argument."
+  ],
+  "fb82b7cb72fca45d": "Command that opens folders on this machine, such as nautilus or \"C:\\Tools\\Files.exe\". The folder is passed as its last argument. Leave empty to detect it.",
+  "7af40bebe24febe6": "File manager",
+  "5eb34f385b71c8a5": "Reset file manager to detected",
+  "9e7b9f3f18cb8149": "Detected",
+  "30df07c3ea15a14f": "File manager command",
+  "841d999023f938db": "Open the command above inside this machine's terminal, for terminal file managers such as yazi.",
+  "99ca809d3f9b5796": "Reset runs in a terminal to default",
+  "63d5115b208a9b69": "Runs in a terminal",
+  "6d71f7bdd59b604f": "Open folders with",
+  "3c8ea8e6b44f1d45": "file manager explorer finder nautilus dolphin reveal open folder command hyprland",
+  "8176d26af31417ec": "file manager terminal tui yazi ranger lf nnn"
 }

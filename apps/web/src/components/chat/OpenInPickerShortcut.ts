@@ -5,6 +5,7 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
 import { useEffect } from "react";
 
 import { usePreferredEditor } from "../../editorPreferences";
@@ -14,6 +15,7 @@ import { m } from "../../i18n/messages";
 import { announce } from "../../lib/announce";
 import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from "../../remoteOpen";
 import { registerCommands } from "../../shortcuts/dispatcher";
+import { fileManagerNameAtom } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -58,6 +60,7 @@ export function useOpenFavoriteEditorShortcut({
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
   const remote = useRemoteOpenState(environmentId);
   const remoteCapableEditors = useRemoteCapableEditors();
+  const serverFileManagerName = useAtomValue(fileManagerNameAtom(environmentId));
   // Matches the picker: remote editors run on the viewing machine.
   const [preferredEditor] = usePreferredEditor(
     remote.mode === "local-exec" ? availableEditors : remoteCapableEditors,
@@ -76,7 +79,12 @@ export function useOpenFavoriteEditorShortcut({
       if (!openInCwd || !preferredEditor) return;
 
       event.preventDefault();
-      const label = editorLabelForPlatform(preferredEditor, navigator.platform);
+      const label = editorLabelForPlatform(
+        preferredEditor,
+        navigator.platform,
+        m,
+        remote.mode === "local-exec" ? serverFileManagerName : null,
+      );
       if (remote.mode === "remote-links") {
         const url = buildRemoteOpenUrl({
           editor: preferredEditor,
@@ -109,5 +117,6 @@ export function useOpenFavoriteEditorShortcut({
     openInEditorMutation,
     preferredEditor,
     remote,
+    serverFileManagerName,
   ]);
 }

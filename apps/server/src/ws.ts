@@ -28,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import type * as Cause from "effect/Cause";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -56,6 +57,7 @@ import {
   type EditorId,
   type FileManagerRevealKind,
   type OrchestrationV2Command,
+  type ResolvedFileManager,
   type GitActionProgressEvent,
   type GitManagerServiceError,
   type MessageId,
@@ -335,16 +337,18 @@ const resolveFileManagerRevealKindForConfig = <E, R>(
 
 type EditorDiscovery = Pick<
   ExternalLauncher.ExternalLauncher["Service"],
-  "resolveAvailableEditors" | "resolveFileManagerRevealKind"
+  "resolveAvailableEditors" | "resolveFileManagerRevealKind" | "resolveFileManager"
 >;
 
-const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>(
+const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E1, R1, E2, R2>(
   availableEditors: ReadonlyArray<EditorId>,
-  revealKind: Effect.Effect<FileManagerRevealKind | undefined, E, R>,
+  revealKind: Effect.Effect<FileManagerRevealKind | undefined, E1, R1>,
+  fileManager: Effect.Effect<ResolvedFileManager | undefined, E2, R2>,
 ) {
-  const fileManagerRevealKind = availableEditors.includes("file-manager")
-    ? yield* revealKind
-    : undefined;
+  const hasFileManager = availableEditors.includes("file-manager");
+  const [fileManagerRevealKind, resolvedFileManager] = hasFileManager
+    ? yield* Effect.all([revealKind, fileManager], { concurrency: "unbounded" })
+    : [undefined, undefined];
   return {
     availableEditors,
     ...(fileManagerRevealKind === undefined
@@ -353,8 +357,20 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
           shellRevealInFileManager: true,
           shellRevealInFileManagerKind: fileManagerRevealKind,
         }),
+    ...(resolvedFileManager === undefined ? {} : { fileManager: resolvedFileManager }),
   };
 });
+
+type EditorConfig = Pick<
+  ClientServerConfig,
+  "availableEditors" | "shellRevealInFileManagerKind" | "fileManager"
+>;
+
+const sameEditorConfig = (left: EditorConfig, right: EditorConfig) =>
+  left.availableEditors.join() === right.availableEditors.join() &&
+  left.shellRevealInFileManagerKind === right.shellRevealInFileManagerKind &&
+  left.fileManager?.name === right.fileManager?.name &&
+  left.fileManager?.source === right.fileManager?.source;
 
 export const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
@@ -362,23 +378,20 @@ export const withLateConfigDiscovery = <E, R>(
   launcher: EditorDiscovery,
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
+  /** How late discovery resolves when not `launcher`'s current answer; settings refreshes ask `launcher`. */
+  initialEditorConfig?: Effect.Effect<Effect.Success<ReturnType<typeof resolveEditorConfig>>>,
 ) => {
-  const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
-    Stream.filter(
-      (editors) =>
-        editors.join() !== config.availableEditors.join() ||
-        (editors.includes("file-manager") && config.shellRevealInFileManagerKind === undefined),
+  const resolveEditorConfigNow = Effect.flatMap(launcher.resolveAvailableEditors(), (editors) =>
+    resolveEditorConfig(
+      editors,
+      launcher.resolveFileManagerRevealKind(),
+      launcher.resolveFileManager(),
     ),
-    // Unbounded, unlike the snapshot: this exists to deliver a probe that
-    // outlasts the snapshot's timeout.
-    Stream.mapEffect((editors) =>
-      resolveEditorConfig(editors, launcher.resolveFileManagerRevealKind()),
-    ),
-    Stream.filter(
-      (editorConfig) =>
-        editorConfig.availableEditors.join() !== config.availableEditors.join() ||
-        editorConfig.shellRevealInFileManagerKind !== config.shellRevealInFileManagerKind,
-    ),
+  );
+  // Unbounded, unlike the snapshot: this exists to deliver probes that outlast the snapshot's
+  // timeouts, including one that timed out alone while the editor list made it.
+  const lateEditorConfig = Stream.fromEffect(initialEditorConfig ?? resolveEditorConfigNow).pipe(
+    Stream.filter((editorConfig) => !sameEditorConfig(editorConfig, config)),
     Stream.map((editorConfig) => ({ type: "editorsResolved" as const, editorConfig })),
   );
 
@@ -394,19 +407,41 @@ export const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
-  return Stream.merge(
-    liveUpdates,
-    Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
+  return Stream.unwrap(
+    Effect.gen(function* () {
+      // Live events never wait on discovery. A refresh in flight absorbs later settings
+      // changes into one more refresh, which reads the latest settings.
+      const settingsChanged = yield* Queue.sliding<void, Cause.Done>(1);
+      const live = liveUpdates.pipe(
+        Stream.tap((event) =>
+          event.type === "settingsUpdated" ? Queue.offer(settingsChanged, undefined) : Effect.void,
+        ),
+        Stream.ensuring(Queue.end(settingsChanged)),
+      );
+      const settingsEditorConfig = Stream.fromQueue(settingsChanged).pipe(
+        Stream.mapEffect(() => resolveEditorConfigNow),
+        Stream.map((editorConfig) => ({ type: "editorsResolved" as const, editorConfig })),
+      );
+      return Stream.merge(
+        live,
+        Stream.merge(
+          settingsEditorConfig,
+          Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
+        ),
+      );
+    }),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
         switch (event.type) {
           case "editorsResolved": {
+            if (sameEditorConfig(current, event.editorConfig)) return [current, []];
             const {
               availableEditors: _editors,
               shellRevealInFileManager: _reveal,
               shellRevealInFileManagerKind: _revealKind,
+              fileManager: _fileManager,
               ...rest
             } = current;
             const next = { ...rest, ...event.editorConfig };
@@ -440,9 +475,23 @@ export const withLateConfigDiscovery = <E, R>(
 
 // Discoveries run side by side so the slowest one, not their sum, bounds the
 // server config snapshot. Each degrades on timeout rather than failing it.
-export const resolveOpenDiscoveryForConfig = <T, D, E1, R1, E2, R2, E3, R3, E4, R4>(discovery: {
+export const resolveOpenDiscoveryForConfig = <
+  T,
+  D,
+  E1,
+  R1,
+  E2,
+  R2,
+  E3,
+  R3,
+  E4,
+  R4,
+  E5,
+  R5,
+>(discovery: {
   readonly editors: Effect.Effect<ReadonlyArray<EditorId>, E1, R1>;
   readonly fileManagerRevealKind: Effect.Effect<FileManagerRevealKind | undefined, E2, R2>;
+  readonly fileManager: Effect.Effect<ResolvedFileManager | undefined, E5, R5>;
   readonly remoteOpenTargets: Effect.Effect<ReadonlyArray<T>, E3, R3>;
   readonly directEndpoints: Effect.Effect<ReadonlyArray<D>, E4, R4>;
 }) =>
@@ -453,6 +502,7 @@ export const resolveOpenDiscoveryForConfig = <T, D, E1, R1, E2, R2, E3, R3, E4, 
           resolveEditorConfig(
             availableEditors,
             resolveFileManagerRevealKindForConfig(discovery.fileManagerRevealKind),
+            resolveDiscoveryForConfig(discovery.fileManager, () => undefined),
           ),
         ),
       ),
@@ -1953,6 +2003,7 @@ export const layerWsRpc = (
             ? Effect.succeed([])
             : externalLauncher.resolveAvailableEditors(),
           fileManagerRevealKind: externalLauncher.resolveFileManagerRevealKind(),
+          fileManager: externalLauncher.resolveFileManager(),
           remoteOpenTargets: options.deferOpenDiscovery
             ? Effect.succeed([])
             : remoteOpenTargets.resolveTargets(),
@@ -3749,7 +3800,11 @@ export const layerWsRpc = (
               );
               const editorResult = yield* externalLauncher.resolveAvailableEditors().pipe(
                 Effect.flatMap((editors) =>
-                  resolveEditorConfig(editors, externalLauncher.resolveFileManagerRevealKind()),
+                  resolveEditorConfig(
+                    editors,
+                    externalLauncher.resolveFileManagerRevealKind(),
+                    externalLauncher.resolveFileManager(),
+                  ),
                 ),
                 Effect.forkScoped({ startImmediately: true }),
               );
@@ -3880,16 +3935,23 @@ export const layerWsRpc = (
               const updates = withLateConfigDiscovery(
                 initialConfig,
                 liveUpdates,
-                {
-                  // The snapshot may hold stale editors from an expired cache; deliver its refresh.
-                  resolveAvailableEditors: () => externalLauncher.resolveSettledAvailableEditors(),
-                  resolveFileManagerRevealKind: () =>
-                    externalLauncher.resolveSettledFileManagerRevealKind(),
-                },
+                externalLauncher,
                 {
                   resolveTargets: () => Fiber.join(remoteTargets),
                 },
                 { resolve: () => Fiber.join(directResult) },
+                // The snapshot may hold stale editors from an expired cache; deliver its refresh.
+                externalLauncher
+                  .resolveSettledAvailableEditors()
+                  .pipe(
+                    Effect.flatMap((editors) =>
+                      resolveEditorConfig(
+                        editors,
+                        externalLauncher.resolveSettledFileManagerRevealKind(),
+                        externalLauncher.resolveFileManager(),
+                      ),
+                    ),
+                  ),
               );
               return Stream.concat(
                 rpcInitialItems([

@@ -22585,5 +22585,27 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "506c0d4a42f9a423": ["In ", ["app"], " zeigen"],
+  "d9f3b8101a514b3e": "den Tastenkürzeln deines Desktops",
+  "f081c81a2a508e44": "dem Systemstandard für Ordner",
+  "f4bd6e8471155444": "den installierten Apps",
+  "7df6db6df943e144": [
+    "Öffnet Ordner in ",
+    ["app"],
+    ", gefunden in ",
+    ["source"],
+    ". Gib einen Befehl ein, um eine andere App zu nutzen; der Ordner wird als letztes Argument übergeben."
+  ],
+  "fb82b7cb72fca45d": "Befehl, der Ordner auf diesem Rechner öffnet, etwa nautilus oder \"C:\\Tools\\Files.exe\". Der Ordner wird als letztes Argument übergeben. Leer lassen, um ihn zu erkennen.",
+  "7af40bebe24febe6": "Dateimanager",
+  "5eb34f385b71c8a5": "Dateimanager auf den erkannten zurücksetzen",
+  "9e7b9f3f18cb8149": "Erkannt",
+  "30df07c3ea15a14f": "Dateimanager-Befehl",
+  "841d999023f938db": "Den Befehl oben im Terminal dieses Rechners öffnen, für Terminal-Dateimanager wie yazi.",
+  "99ca809d3f9b5796": "Im Terminal ausführen auf Standard zurücksetzen",
+  "63d5115b208a9b69": "Im Terminal ausführen",
+  "6d71f7bdd59b604f": "Ordner öffnen mit",
+  "3c8ea8e6b44f1d45": "dateimanager explorer finder nautilus dolphin zeigen ordner öffnen befehl hyprland",
+  "8176d26af31417ec": "dateimanager terminal tui yazi ranger lf nnn"
 }

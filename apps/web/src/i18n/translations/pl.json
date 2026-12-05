@@ -24139,5 +24139,27 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "506c0d4a42f9a423": ["Pokaż w ", ["app"]],
+  "d9f3b8101a514b3e": "skrótach klawiszowych pulpitu",
+  "f081c81a2a508e44": "domyślnej aplikacji systemu dla folderów",
+  "f4bd6e8471155444": "zainstalowanych aplikacjach",
+  "7df6db6df943e144": [
+    "Otwiera foldery w ",
+    ["app"],
+    ", wykrytym w ",
+    ["source"],
+    ". Wpisz polecenie, aby użyć innej aplikacji; folder jest przekazywany jako ostatni argument."
+  ],
+  "fb82b7cb72fca45d": "Polecenie, które otwiera foldery na tym komputerze, np. nautilus lub \"C:\\Tools\\Files.exe\". Folder jest przekazywany jako ostatni argument. Zostaw puste, aby go wykryć.",
+  "7af40bebe24febe6": "Menedżer plików",
+  "5eb34f385b71c8a5": "Przywróć wykryty menedżer plików",
+  "9e7b9f3f18cb8149": "Wykryty",
+  "30df07c3ea15a14f": "Polecenie menedżera plików",
+  "841d999023f938db": "Otwiera powyższe polecenie w terminalu tego komputera, dla terminalowych menedżerów plików, takich jak yazi.",
+  "99ca809d3f9b5796": "Przywróć domyślne uruchamianie w terminalu",
+  "63d5115b208a9b69": "Uruchamiaj w terminalu",
+  "6d71f7bdd59b604f": "Otwieraj foldery w",
+  "3c8ea8e6b44f1d45": "menedżer plików eksplorator finder nautilus dolphin pokaż otwórz folder polecenie hyprland",
+  "8176d26af31417ec": "menedżer plików terminal tui yazi ranger lf nnn"
 }

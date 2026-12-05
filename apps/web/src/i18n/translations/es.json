@@ -22518,5 +22518,27 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "506c0d4a42f9a423": ["Mostrar en ", ["app"]],
+  "d9f3b8101a514b3e": "los atajos de teclado de tu escritorio",
+  "f081c81a2a508e44": "el predeterminado del sistema para carpetas",
+  "f4bd6e8471155444": "las apps instaladas",
+  "7df6db6df943e144": [
+    "Abre las carpetas en ",
+    ["app"],
+    ", encontrado en ",
+    ["source"],
+    ". Escribe un comando para usar otra app; la carpeta se pasa como último argumento."
+  ],
+  "fb82b7cb72fca45d": "Comando que abre carpetas en esta máquina, como nautilus o \"C:\\Tools\\Files.exe\". La carpeta se pasa como último argumento. Déjalo vacío para detectarlo.",
+  "7af40bebe24febe6": "Gestor de archivos",
+  "5eb34f385b71c8a5": "Restablecer el gestor de archivos al detectado",
+  "9e7b9f3f18cb8149": "Detectado",
+  "30df07c3ea15a14f": "Comando del gestor de archivos",
+  "841d999023f938db": "Abre el comando anterior dentro del terminal de esta máquina, para gestores de archivos de terminal como yazi.",
+  "99ca809d3f9b5796": "Restablecer ejecutar en un terminal al valor predeterminado",
+  "63d5115b208a9b69": "Se ejecuta en un terminal",
+  "6d71f7bdd59b604f": "Abrir carpetas con",
+  "3c8ea8e6b44f1d45": "gestor de archivos explorador finder nautilus dolphin mostrar abrir carpeta comando hyprland",
+  "8176d26af31417ec": "gestor de archivos terminal tui yazi ranger lf nnn"
 }

@@ -22371,5 +22371,27 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "506c0d4a42f9a423": ["Visa i ", ["app"]],
+  "d9f3b8101a514b3e": "skrivbordets kortkommandon",
+  "f081c81a2a508e44": "systemets standardapp för mappar",
+  "f4bd6e8471155444": "de installerade apparna",
+  "7df6db6df943e144": [
+    "Öppnar mappar i ",
+    ["app"],
+    ", hittad i ",
+    ["source"],
+    ". Ange ett kommando för att använda en annan app; mappen skickas som sista argument."
+  ],
+  "fb82b7cb72fca45d": "Kommando som öppnar mappar på den här datorn, till exempel nautilus eller \"C:\\Tools\\Files.exe\". Mappen skickas som sista argument. Lämna tomt för att hitta den automatiskt.",
+  "7af40bebe24febe6": "Filhanterare",
+  "5eb34f385b71c8a5": "Återställ filhanteraren till den hittade",
+  "9e7b9f3f18cb8149": "Hittad",
+  "30df07c3ea15a14f": "Filhanterarkommando",
+  "841d999023f938db": "Öppna kommandot ovan i den här datorns terminal, för terminalfilhanterare som yazi.",
+  "99ca809d3f9b5796": "Återställ körs i en terminal till standard",
+  "63d5115b208a9b69": "Körs i en terminal",
+  "6d71f7bdd59b604f": "Öppna mappar med",
+  "3c8ea8e6b44f1d45": "filhanterare utforskaren finder nautilus dolphin visa öppna mapp kommando hyprland",
+  "8176d26af31417ec": "filhanterare terminal tui yazi ranger lf nnn"
 }

@@ -22629,5 +22629,27 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "506c0d4a42f9a423": ["Afficher dans ", ["app"]],
+  "d9f3b8101a514b3e": "les raccourcis clavier de ton bureau",
+  "f081c81a2a508e44": "l’application par défaut du système pour les dossiers",
+  "f4bd6e8471155444": "les apps installées",
+  "7df6db6df943e144": [
+    "Ouvre les dossiers dans ",
+    ["app"],
+    ", trouvé dans ",
+    ["source"],
+    ". Saisis une commande pour utiliser une autre app ; le dossier est passé en dernier argument."
+  ],
+  "fb82b7cb72fca45d": "Commande qui ouvre les dossiers sur cette machine, comme nautilus ou \"C:\\Tools\\Files.exe\". Le dossier est passé en dernier argument. Laisse vide pour le détecter.",
+  "7af40bebe24febe6": "Gestionnaire de fichiers",
+  "5eb34f385b71c8a5": "Rétablir le gestionnaire de fichiers détecté",
+  "9e7b9f3f18cb8149": "Détecté",
+  "30df07c3ea15a14f": "Commande du gestionnaire de fichiers",
+  "841d999023f938db": "Ouvre la commande ci-dessus dans le terminal de cette machine, pour les gestionnaires de fichiers en terminal comme yazi.",
+  "99ca809d3f9b5796": "Rétablir s’exécute dans un terminal par défaut",
+  "63d5115b208a9b69": "S’exécute dans un terminal",
+  "6d71f7bdd59b604f": "Ouvrir les dossiers avec",
+  "3c8ea8e6b44f1d45": "gestionnaire de fichiers explorateur finder nautilus dolphin afficher ouvrir dossier commande hyprland",
+  "8176d26af31417ec": "gestionnaire de fichiers terminal tui yazi ranger lf nnn"
 }
