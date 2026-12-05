@@ -25,6 +25,7 @@ import { HttpRouter } from "effect/http";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as McpSignInNotices from "./McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
@@ -292,8 +293,9 @@ const handlerFor = (
           Layer.provide(Layer.succeedContext(services)),
           Layer.provide(registry),
           Layer.provide(projections),
-          Layer.provide(eventSink),
-          Layer.provide(ids),
+          Layer.provide(
+            McpSignInNotices.layer.pipe(Layer.provide(Layer.mergeAll(projections, eventSink, ids))),
+          ),
           Layer.provide(
             ServerSettings.ServerSettingsService.layerTest({
               mcpGatewayEnabled: options.enabled,

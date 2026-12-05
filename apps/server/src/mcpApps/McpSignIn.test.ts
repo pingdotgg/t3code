@@ -7,14 +7,13 @@ import {
   ProviderThreadId,
   ThreadId,
 } from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -52,7 +51,7 @@ const harness = (options: {
     reconnected: [] as Array<string>,
   };
   const layer = McpSignIn.layer.pipe(
-    Layer.provide(Layer.merge(Layer.mock(EventSink.EventSinkV2)({}), IdAllocator.layer)),
+    Layer.provide(Layer.mock(McpSignInNotices.McpSignInNotices)({})),
     Layer.provide(
       Layer.mock(McpGateway.McpGateway)({
         routes: () => Effect.succeed(options.routed === true),
@@ -263,21 +262,10 @@ const toolsHarness = (
   const calls = { serverChanged: [] as Array<string>, notices: [] as Array<string> };
   const layer = McpSignIn.layer.pipe(
     Layer.provide(
-      Layer.merge(
-        Layer.mock(EventSink.EventSinkV2)({
-          write: (input) =>
-            Effect.sync(() => {
-              for (const event of input.events) {
-                if (event.type === "turn-item.updated" && event.payload.type === "system_notice") {
-                  const signIn = event.payload.mcpSignIn;
-                  calls.notices.push(`${signIn?.server}${signIn?.requested ? " (requested)" : ""}`);
-                }
-              }
-              return [] as never;
-            }),
-        }),
-        IdAllocator.layer,
-      ),
+      Layer.mock(McpSignInNotices.McpSignInNotices)({
+        announce: (_thread, server, requested) =>
+          Effect.sync(() => void calls.notices.push(`${server}${requested ? " (requested)" : ""}`)),
+      }),
     ),
     Layer.provide(
       Layer.mock(McpGateway.McpGateway)({
@@ -457,35 +445,30 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
   Effect.gen(function* () {
     const { calls, signIn } = toolsHarness(true);
     const service = yield* signIn;
-    const logs = {
+    const name = McpServerName.make("added");
+    const added = {
       enabled: true,
-      transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
+      transport: { type: "http" as const, url: "https://added.example/mcp", headers: [] },
     };
-    yield* service.serverSaved({ threadId, name: "logs", previous: undefined, next: logs });
-    // `docs` takes no sign-in, so its thread is asked nothing.
-    yield* service.serverSaved({
+    yield* service.saveServer({ threadId, name, config: added });
+    // `docs` takes no sign-in, so saving it again asks its thread nothing.
+    yield* service.saveServer({
       threadId,
-      name: "docs",
-      previous: undefined,
-      next: {
+      name: McpServerName.make("docs"),
+      config: {
         enabled: true,
         transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
       },
     });
-    assert.deepStrictEqual(calls.notices, ["logs (requested)"]);
+    assert.deepStrictEqual(calls.notices, ["added (requested)"]);
 
-    yield* service.gatewaySignInStart({ server: McpServerName.make("logs") });
-    yield* service.gatewaySignInComplete({ server: McpServerName.make("logs"), callbackUrl });
-    yield* service.serverSaved({ threadId, name: "logs", previous: logs, next: null });
-    assert.deepStrictEqual(calls.serverChanged, ["logs"]);
-    const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
-    assert.strictEqual(listed?.signIn, "signed-out");
-
-    // A grant left over from before is cleared when the same server is added again.
-    yield* service.gatewaySignInStart({ server: McpServerName.make("logs") });
-    yield* service.gatewaySignInComplete({ server: McpServerName.make("logs"), callbackUrl });
-    yield* service.beforeServerSaved({ name: "logs", previous: undefined, next: logs });
-    const readded = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
+    yield* service.gatewaySignInStart({ server: name });
+    yield* service.gatewaySignInComplete({ server: name, callbackUrl });
+    yield* service.saveServer({ threadId, name, config: null });
+    assert.deepStrictEqual(calls.serverChanged, ["added"]);
+    // Added back, it starts signed out: no grant outlives its server.
+    yield* service.saveServer({ threadId: undefined, name, config: added });
+    const readded = (yield* service.gatewayServers).servers.find((s) => s.name === "added");
     assert.strictEqual(readded?.signIn, "signed-out");
   }),
 );

@@ -42,13 +42,15 @@ const layerEnvironment = (overrides: {
   readonly updateProjectMcpServer?: Settings.ServerSettingsService["Service"]["updateProjectMcpServer"];
   readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
   readonly settings?: typeof DEFAULT_SERVER_SETTINGS;
-  readonly serverSaved?: McpSignIn.McpSignIn["Service"]["serverSaved"];
 }) =>
   Layer.mergeAll(
     ThreadCommandExecutor.layer,
     Layer.mock(McpSignIn.McpSignIn)({
-      beforeServerSaved: () => Effect.void,
-      serverSaved: overrides.serverSaved ?? (() => Effect.void),
+      // Saves as settings would; sign-in cleanup is McpSignIn's own concern, tested there.
+      saveServer: ({ name, config }) =>
+        overrides.updateSettings === undefined
+          ? Effect.die("updateSettings not mocked")
+          : overrides.updateSettings({ mcpServers: { [name]: config } }),
     }),
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId,

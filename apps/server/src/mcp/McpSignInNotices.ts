@@ -1,24 +1,35 @@
 import { CommandId, type ThreadId } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 
-export const makeAnnounceSignIn = (deps: {
-  readonly projections: ProjectionStore.ProjectionStoreV2["Service"];
-  readonly eventSink: EventSink.EventSinkV2["Service"];
-  readonly ids: IdAllocator.IdAllocatorV2["Service"];
-}) => {
-  const { projections, eventSink, ids } = deps;
-  /**
-   * Shows the thread a Sign in notice for a server T3 holds no usable grant for. The agent's
-   * own client never sees the upstream, so only T3 can ask; once per run. `requested` marks
-   * the sign-in that finishes a server an agent just added for the user.
-   */
-  return Effect.fn("McpGateway.announceSignIn")(
+export class McpSignInNotices extends Context.Service<
+  McpSignInNotices,
+  {
+    /**
+     * Shows the thread a Sign in notice for a server T3 holds no usable grant for. The agent's
+     * own client never sees the upstream, so only T3 can ask; once per run. `requested` marks
+     * the sign-in that finishes a server an agent just added for the user.
+     */
+    readonly announce: (
+      threadId: ThreadId,
+      server: string,
+      requested?: boolean,
+    ) => Effect.Effect<void>;
+  }
+>()("t3/mcp/McpSignInNotices") {}
+
+const make = Effect.gen(function* () {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const ids = yield* IdAllocator.IdAllocatorV2;
+  const announce = Effect.fn("McpSignInNotices.announce")(
     function* (threadId: ThreadId, server: string, requested?: boolean) {
       const records = yield* projections.getThreadRecords(threadId, ["runs"]);
       const run = records.runs.findLast(
@@ -80,4 +91,7 @@ export const makeAnnounceSignIn = (deps: {
         ),
       ),
   );
-};
+  return McpSignInNotices.of({ announce });
+});
+
+export const layer = Layer.effect(McpSignInNotices, make);

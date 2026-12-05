@@ -5,6 +5,8 @@ import {
   type McpGatewaySignInCompleteInput,
   type McpGatewaySignInStartResult,
   type McpServerConfig,
+  type McpServerName,
+  type ServerSettings as ServerSettingsValue,
   mcpServerTransportSummary,
   mcpServerVariableRecord,
   ProviderMcpSignInError,
@@ -16,7 +18,6 @@ import {
   type ServerSettingsError,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
@@ -36,8 +37,7 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
-import { makeAnnounceSignIn } from "../mcp/mcpGatewaySignInNotice.ts";
-import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
@@ -78,17 +78,17 @@ export class McpSignIn extends Context.Service<
      * After an agent saves one of the environment's servers: a grant for an address it no longer
      * has goes, and one that signs in with OAuth asks the agent's thread for a sign-in.
      */
-    readonly beforeServerSaved: (input: {
-      readonly name: string;
-      readonly previous: McpServerConfig | undefined;
-      readonly next: McpServerConfig | null;
-    }) => Effect.Effect<void, ProviderMcpSignInError>;
-    readonly serverSaved: (input: {
+    /**
+     * Saves one of the environment's servers for an agent, `null` removing it. A grant left at an
+     * address it newly takes goes first, so a failure stops the save; a removed or changed
+     * address is signed out after it, and a server that signs in with OAuth asks the agent's
+     * thread for a sign-in. A save settings refuse, such as under a policy lock, changes nothing.
+     */
+    readonly saveServer: (input: {
       readonly threadId: ThreadId | undefined;
-      readonly name: string;
-      readonly previous: McpServerConfig | undefined;
-      readonly next: McpServerConfig | null;
-    }) => Effect.Effect<void, ProviderMcpSignInError>;
+      readonly name: McpServerName;
+      readonly config: McpServerConfig | null;
+    }) => Effect.Effect<ServerSettingsValue, ServerSettingsError | ProviderMcpSignInError>;
   }
 >()("t3/mcpApps/McpSignIn") {}
 
@@ -135,11 +135,7 @@ const make = Effect.gen(function* () {
     return servers.map((server) => byName.get(server.name) ?? server);
   });
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const announceSignIn = makeAnnounceSignIn({
-    projections,
-    eventSink: yield* EventSink.EventSinkV2,
-    ids: yield* IdAllocator.IdAllocatorV2,
-  });
+  const notices = yield* McpSignInNotices.McpSignInNotices;
   const gatewayEnabled = Option.isNone(settings)
     ? Effect.succeed(false)
     : settings.value.getSettings.pipe(
@@ -706,7 +702,32 @@ const make = Effect.gen(function* () {
     const status = yield* oauth.value
       .status(server)
       .pipe(Effect.timeoutOption(GATEWAY_STATUS_WAIT), Effect.map(Option.getOrUndefined));
-    if (status === "signedOut") yield* announceSignIn(input.threadId, input.name, true);
+    if (status === "signedOut") yield* notices.announce(input.threadId, input.name, true);
+  });
+
+  const saveServer = Effect.fn("McpSignIn.saveServer")(function* (input: {
+    readonly threadId: ThreadId | undefined;
+    readonly name: McpServerName;
+    readonly config: McpServerConfig | null;
+  }) {
+    if (Option.isNone(settings)) {
+      return yield* fail(input.name, "This environment's settings aren't available.");
+    }
+    const current = yield* settings.value.getSettings;
+    const previous = Object.hasOwn(current.mcpServers, input.name)
+      ? current.mcpServers[input.name]
+      : undefined;
+    yield* beforeServerSaved({ name: input.name, previous, next: input.config });
+    const saved = yield* settings.value.updateSettings({
+      mcpServers: { [input.name]: input.config },
+    });
+    yield* serverSaved({
+      threadId: input.threadId,
+      name: input.name,
+      previous,
+      next: input.config,
+    });
+    return saved;
   });
 
   return McpSignIn.of({
@@ -717,8 +738,7 @@ const make = Effect.gen(function* () {
     gatewaySignInStart,
     gatewaySignInComplete,
     gatewaySignOut,
-    beforeServerSaved,
-    serverSaved,
+    saveServer,
   });
 });
 

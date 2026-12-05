@@ -4,9 +4,11 @@ import { ProviderDriverKind } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import { listAgentMcpServers, parseClaudeJson, parseCodexToml } from "./agentMcpServers.ts";
+import * as AgentMcpServers from "./AgentMcpServers.ts";
+import { parseClaudeJson, parseCodexToml } from "./AgentMcpServers.ts";
 
 it("brings references along and leaves written secrets for the user", () => {
   const [server] = parseClaudeJson(
@@ -105,7 +107,8 @@ it.effect("lists a server several agents share once, with each file", () =>
       path.join(home, ".cursor", "mcp.json"),
       `{ // mine\n "mcpServers": ${JSON.stringify({ notes })} }`,
     );
-    const { servers } = yield* listAgentMcpServers().pipe(
+    const agentServers = yield* AgentMcpServers.AgentMcpServers;
+    const { servers } = yield* agentServers.list.pipe(
       Effect.provideService(HostProcess.HomeDirectory, home),
       Effect.provideService(HostProcess.Environment, {}),
     );
@@ -141,5 +144,8 @@ it.effect("lists a server several agents share once, with each file", () =>
         },
       ],
     );
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(AgentMcpServers.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+  ),
 );

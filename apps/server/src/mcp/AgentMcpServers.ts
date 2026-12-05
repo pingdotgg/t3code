@@ -9,8 +9,10 @@ import {
   McpServerTransport,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -270,12 +272,33 @@ function sameServerKey({ name, transport, unsupported }: Omit<FoundMcpServer, "d
     .join("");
 }
 
-/**
- * Every server the agents' config files name. The same server in several files is listed once,
- * with each file it came from; a missing or unreadable file names none.
- */
-export const listAgentMcpServers = Effect.fn("AgentMcpServers.list")(function* () {
+export class AgentMcpServers extends Context.Service<
+  AgentMcpServers,
+  {
+    /**
+     * Every server the agents' config files name. The same server in several files is listed
+     * once, with each file it came from; a missing or unreadable file names none.
+     */
+    readonly list: Effect.Effect<{ readonly servers: ReadonlyArray<AgentMcpServer> }>;
+  }
+>()("t3/mcp/AgentMcpServers") {}
+
+const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
+  const list = Effect.fn("AgentMcpServers.list")(function* () {
+    return yield* listFrom(fs, icons).pipe(Effect.provideService(Path.Path, path));
+  });
+  return AgentMcpServers.of({ list: list() });
+});
+
+export const layer = Layer.effect(AgentMcpServers, make);
+
+const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
+  fs: FileSystem.FileSystem,
+  icons: Option.Option<McpServerIcons.McpServerIcons["Service"]>,
+) {
   const home = yield* HostProcess.HomeDirectory;
   const tilde = (file: string) =>
     file === home || file.startsWith(`${home}/`) ? `~${file.slice(home.length)}` : file;
@@ -319,7 +342,6 @@ export const listAgentMcpServers = Effect.fn("AgentMcpServers.list")(function* (
     }
   }
   const servers = [...merged.values()].map(({ server }) => server);
-  const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
   if (Option.isNone(icons)) return { servers };
   return {
     servers: yield* Effect.forEach(

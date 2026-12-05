@@ -1,6 +1,5 @@
 import {
   type McpServerConfig,
-  type McpServerName,
   type McpServerProjectOverride,
   type McpServerVariable,
   OrchestratorMcpFailure,
@@ -351,25 +350,15 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           server === null
             ? null
             : yield* mcpServerConfig(server, current.mcpServers[name], caller?.projectId);
-        const patch: { readonly [key in McpServerName]: McpServerConfig | null } = {
-          [name]: config,
-        };
-        const signIn = yield* McpSignIn.McpSignIn;
-        const previous = Object.hasOwn(current.mcpServers, name)
-          ? current.mcpServers[name]
-          : undefined;
-        const signInFailure = Effect.mapError(
-          (error: { readonly detail: string }) =>
-            new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail }),
-        );
-        yield* signIn.beforeServerSaved({ name, previous, next: config }).pipe(signInFailure);
-        const saved = yield* settings
-          .updateSettings({ mcpServers: patch })
-          .pipe(Effect.mapError(unavailable));
-        // After the save, so a refused write (a policy lock) leaves the sign-in alone.
-        yield* signIn
-          .serverSaved({ threadId: scope.thread?.threadId, name, previous, next: config })
-          .pipe(signInFailure);
+        const saved = yield* (yield* McpSignIn.McpSignIn)
+          .saveServer({ threadId: scope.thread?.threadId, name, config })
+          .pipe(
+            Effect.mapError((error) =>
+              error._tag === "ProviderMcpSignInError"
+                ? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail })
+                : unavailable(),
+            ),
+          );
         return mcpServersView(saved.mcpServers);
       });
       return yield* scope.thread === undefined
