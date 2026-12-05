@@ -34,6 +34,16 @@ const PRIVATE_PULL = {
   changedLines: null,
 };
 
+const CLOSED_PULL = { ...PRIVATE_PULL, number: 43, state: "closed" };
+const MERGED_PULL = {
+  ...PRIVATE_PULL,
+  number: 44,
+  state: "merged",
+  mergeCommitSha: "d".repeat(40),
+  mergedAt: 2_000,
+  mergedBy: "alice",
+};
+
 const FILES = {
   baseSha: "b".repeat(40),
   headSha: "c".repeat(40),
@@ -68,6 +78,9 @@ const RESPONSES: Record<string, unknown> = {
     available: true,
     commits: [],
   },
+  "/repos/acme/web/pulls?state=closed": { items: [MERGED_PULL, CLOSED_PULL], next: null },
+  "/repos/acme/web/pulls/43": CLOSED_PULL,
+  "/repos/acme/web/pulls/44": MERGED_PULL,
   "/user": { username: "alice" },
 };
 
@@ -117,6 +130,26 @@ describe("TanStackSourcePullRequestProvider.getChangeRequest", () => {
           [2, 7, 1],
         );
       }),
+  );
+});
+
+describe("TanStackSourcePullRequestProvider.listChangeRequests", () => {
+  it.effect("lists closed pull requests without the merged ones", () =>
+    Effect.gen(function* () {
+      const listed = yield* (yield* provider).listChangeRequests({
+        host: HOST,
+        repository: "acme/web",
+        cwd: "/repo",
+        state: "closed",
+        involvement: "all",
+        viewer: "alice",
+        limit: 10,
+      });
+      assert.deepStrictEqual(
+        listed.items.map((item) => [item.number, item.state]),
+        [[43, "closed"]],
+      );
+    }),
   );
 });
 
