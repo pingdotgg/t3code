@@ -11,13 +11,61 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
-    "./settings": {
-      "types": "./src/settings.ts",
-      "import": "./src/settings.ts"
+    "./auth": {
+      "types": "./src/auth.ts",
+      "import": "./src/auth.ts"
+    },
+    "./baseSchemas": {
+      "types": "./src/baseSchemas.ts",
+      "import": "./src/baseSchemas.ts"
+    },
+    "./clientRpcPermissions": {
+      "types": "./src/clientRpcPermissions.ts",
+      "import": "./src/clientRpcPermissions.ts"
+    },
+    "./environment": {
+      "types": "./src/environment.ts",
+      "import": "./src/environment.ts"
+    },
+    "./environmentHttp": {
+      "types": "./src/environmentHttp.ts",
+      "import": "./src/environmentHttp.ts"
+    },
+    "./git": {
+      "types": "./src/git.ts",
+      "import": "./src/git.ts"
+    },
+    "./ipc": {
+      "types": "./src/ipc.ts",
+      "import": "./src/ipc.ts"
+    },
+    "./orchestrationV2": {
+      "types": "./src/orchestrationV2.ts",
+      "import": "./src/orchestrationV2.ts"
     },
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./resourceTelemetry": {
+      "types": "./src/resourceTelemetry.ts",
+      "import": "./src/resourceTelemetry.ts"
+    },
+    "./rpc": {
+      "types": "./src/rpc.ts",
+      "import": "./src/rpc.ts"
+    },
+    "./server": {
+      "types": "./src/server.ts",
+      "import": "./src/server.ts"
+    },
+    "./settings": {
+      "types": "./src/settings.ts",
+      "import": "./src/settings.ts"
+    },
+    "./threadPullRequest": {
+      "types": "./src/threadPullRequest.ts",
+      "import": "./src/threadPullRequest.ts"
     }
   },
   "scripts": {

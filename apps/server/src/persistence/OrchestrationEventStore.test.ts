@@ -628,3 +628,101 @@ it.effect.each(["high-water", "replay"] as const)(
       }),
     ).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
+
+it.effect(
+  "uses idx_orchestration_events_agent_stream_sequence for thread replay queries and memoizes prunedThroughSequence",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:index-and-prune-cache");
+      const now = "2026-10-13T00:00:00.000Z";
+
+      const replayPlan = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT sequence, event_id
+        FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
+        WHERE sequence > 0
+          AND sequence <= 100
+          AND (application_event_version = 2 AND aggregate_kind = 'thread')
+          AND stream_id = ${threadId}
+        ORDER BY sequence ASC
+        LIMIT 500
+      `;
+      assert.isTrue(
+        replayPlan.some((row) =>
+          row.detail.includes("idx_orchestration_events_agent_stream_sequence"),
+        ),
+      );
+      assert.isFalse(replayPlan.some((row) => row.detail.includes("TEMP B-TREE")));
+
+      const statsPlan = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT COUNT(*)
+        FROM (
+          SELECT payload_json, event_type
+          FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
+          WHERE aggregate_kind = 'thread'
+            AND stream_id = ${threadId}
+            AND application_event_version = 2
+            AND sequence > 0
+            AND sequence <= 100
+          ORDER BY sequence ASC
+          LIMIT 129
+        )
+      `;
+      assert.isTrue(
+        statsPlan.some((row) =>
+          row.detail.includes("idx_orchestration_events_agent_stream_sequence"),
+        ),
+      );
+
+      // Exercise the real store methods with the INDEXED BY hints.
+      const stats = yield* store.getAgentReplayStats({
+        threadId,
+        afterSequence: 0,
+        throughSequence: 100,
+        maxEvents: 128,
+      });
+      assert.deepEqual(stats, { eventCount: 0, rawPayloadBytes: 0, hasCreateEvent: false });
+      const rows = yield* store
+        .readAgentEvents({ threadId, afterSequence: 0, throughSequence: 100 })
+        .pipe(Stream.runCollect);
+      assert.equal(rows.length, 0);
+
+      // Memoizes prunedThroughSequence (only one SQLite read until invalidatePrunedThrough).
+      let metadataQueries = 0;
+      const countMetadataQueries: Statement.Transformer = (statement) => {
+        const [query] = statement.compile();
+        if (query.includes("orchestration_v2_projection_metadata")) {
+          metadataQueries += 1;
+        }
+        return Effect.succeed(statement);
+      };
+      const first = yield* store.prunedThroughSequence.pipe(
+        Effect.provideService(Statement.CurrentTransformer, countMetadataQueries),
+      );
+      const second = yield* store.prunedThroughSequence.pipe(
+        Effect.provideService(Statement.CurrentTransformer, countMetadataQueries),
+      );
+      assert.equal(first, 0);
+      assert.equal(second, 0);
+      assert.equal(metadataQueries, 1);
+
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_metadata (
+          projection_name, schema_version, last_sequence, updated_at
+        ) VALUES (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 2, 42, ${now})
+      `;
+      yield* store.invalidatePrunedThrough;
+      const refreshed = yield* store.prunedThroughSequence.pipe(
+        Effect.provideService(Statement.CurrentTransformer, countMetadataQueries),
+      );
+      const cachedAgain = yield* store.prunedThroughSequence.pipe(
+        Effect.provideService(Statement.CurrentTransformer, countMetadataQueries),
+      );
+      assert.equal(refreshed, 42);
+      assert.equal(cachedAgain, 42);
+      assert.equal(metadataQueries, 2);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);

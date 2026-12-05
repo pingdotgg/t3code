@@ -49,3 +49,52 @@ it("saves the scope from every update made in one event", async () => {
   expect(controls!.options.selectedProjectKey).toBe("env-1:project-1");
   act(() => root.unmount());
 });
+
+it("takes saved filters that load after mount until the user picks a scope", async () => {
+  harness.saved = [];
+  let controls: ReturnType<typeof useHomeListOptions> | undefined;
+  function Probe() {
+    const result = useHomeListOptions(AVAILABLE);
+    useLayoutEffect(() => {
+      controls = result;
+    });
+    return null;
+  }
+  const savedFilters = { environmentId: ENVIRONMENT, projectKey: "env-1:project-1" };
+
+  const root = createRoot(document.createElement("div"));
+  // A cold launch mounts from the boot snapshot, before the saved filters are read.
+  await act(async () =>
+    root.render(
+      <HomeListOptionsProvider projectGroupingMode="repository">
+        <Probe />
+      </HomeListOptionsProvider>,
+    ),
+  );
+  expect(controls!.options.selectedEnvironmentId).toBeNull();
+
+  await act(async () =>
+    root.render(
+      <HomeListOptionsProvider projectGroupingMode="repository" savedFilters={savedFilters}>
+        <Probe />
+      </HomeListOptionsProvider>,
+    ),
+  );
+  expect(controls!.options.selectedEnvironmentId).toBe(ENVIRONMENT);
+  expect(controls!.options.selectedProjectKey).toBe("env-1:project-1");
+  expect(harness.saved).toEqual([]);
+
+  act(() => controls!.setSelectedProjectKey(null));
+  await act(async () =>
+    root.render(
+      <HomeListOptionsProvider projectGroupingMode="repository" savedFilters={savedFilters}>
+        <Probe />
+      </HomeListOptionsProvider>,
+    ),
+  );
+  expect(controls!.options.selectedProjectKey).toBeNull();
+  expect(harness.saved.at(-1)).toEqual({
+    threadListFilters: { environmentId: ENVIRONMENT, projectKey: null },
+  });
+  act(() => root.unmount());
+});

@@ -1,5 +1,6 @@
 import {
   createContext,
+  isValidElement,
   useContext,
   useLayoutEffect,
   useState,
@@ -37,6 +38,47 @@ function createThreadScreenStore() {
     return stable;
   };
   const listeners = new Set<() => void>();
+  const resolveNext = (content: ThreadScreenContent): ThreadScreenContent | null => {
+    if ("props" in content) {
+      const latest = content.props as unknown as Record<string, unknown>;
+      const thread = threadKey(content.props);
+      if (thread !== handlers.thread) handlers = { thread, latest, stable: new Map() };
+      else handlers.latest = latest;
+      const shown = current !== null && "props" in current ? current : null;
+      const shownProps = (shown?.props ?? {}) as Record<string, unknown>;
+      // Controllers rebuild arrays and records with the same contents on most renders; the
+      // screen keeps the ones it has, so its memoized feed and composer skip the update.
+      const props = Object.fromEntries(
+        Object.entries(latest).map(([key, value]) => [
+          key,
+          typeof value === "function"
+            ? handler(key)
+            : sameContents(shownProps[key], value)
+              ? shownProps[key]
+              : value,
+        ]),
+      ) as unknown as ThreadDetailScreenProps;
+      const sameProps = shown !== null && shallowEqual(shown.props, props);
+      const sameHeader = shown !== null && sameElement(shown.header, content.header);
+      // Unchanged props or headers keep their identity, avoiding redundant screen or nav-bar updates.
+      if (sameProps && sameHeader) return null;
+      return {
+        props: sameProps ? shown.props : props,
+        header: sameHeader ? shown.header : content.header,
+      };
+    }
+    const shownFallback = current !== null && "fallback" in current ? current : null;
+    if (shownFallback !== null) {
+      const sameFallback = sameElement(shownFallback.fallback, content.fallback);
+      const sameHeader = sameElement(shownFallback.header, content.header);
+      if (sameFallback && sameHeader) return null;
+      return {
+        fallback: sameFallback ? shownFallback.fallback : content.fallback,
+        header: sameHeader ? shownFallback.header : content.header,
+      };
+    }
+    return content;
+  };
   return {
     getSnapshot: () => current,
     subscribe: (listener: () => void) => {
@@ -45,32 +87,16 @@ function createThreadScreenStore() {
         listeners.delete(listener);
       };
     },
+    // Before the outlet mounts and subscribes, seed the snapshot inline so the first paint lands
+    // in one commit instead of rendering an empty outlet and re-committing in useLayoutEffect.
+    seed: (content: ThreadScreenContent) => {
+      if (listeners.size > 0) return;
+      const next = resolveNext(content);
+      if (next !== null) current = next;
+    },
     publish: (content: ThreadScreenContent) => {
-      let next = content;
-      if ("props" in content) {
-        const latest = content.props as unknown as Record<string, unknown>;
-        const thread = threadKey(content.props);
-        if (thread !== handlers.thread) handlers = { thread, latest, stable: new Map() };
-        else handlers.latest = latest;
-        const shown = current !== null && "props" in current ? current : null;
-        const shownProps = (shown?.props ?? {}) as Record<string, unknown>;
-        // Controllers rebuild arrays and records with the same contents on most renders; the
-        // screen keeps the ones it has, so its memoized feed and composer skip the update.
-        const props = Object.fromEntries(
-          Object.entries(latest).map(([key, value]) => [
-            key,
-            typeof value === "function"
-              ? handler(key)
-              : sameContents(shownProps[key], value)
-                ? shownProps[key]
-                : value,
-          ]),
-        ) as unknown as ThreadDetailScreenProps;
-        const sameProps = shown !== null && shallowEqual(shown.props, props);
-        // Unchanged props keep their identity, so only the header re-renders when it alone changed.
-        if (sameProps && shown.header === content.header) return;
-        next = { props: sameProps ? shown.props : props, header: content.header };
-      }
+      const next = resolveNext(content);
+      if (next === null) return;
       current = next;
       for (const listener of listeners) listener();
     },
@@ -88,6 +114,27 @@ function sameContents(previous: unknown, next: unknown): boolean {
     return previous.length === next.length && previous.every((item, index) => item === next[index]);
   }
   return isPlainRecord(previous) && isPlainRecord(next) && shallowEqual(previous, next);
+}
+
+function sameRecordContents(
+  previous: Record<string, unknown>,
+  next: Record<string, unknown>,
+): boolean {
+  const keys = Object.keys(next);
+  return (
+    keys.length === Object.keys(previous).length &&
+    keys.every((key) => Object.hasOwn(previous, key) && sameContents(previous[key], next[key]))
+  );
+}
+
+function sameElement(previous: ReactNode, next: ReactNode): boolean {
+  if (Object.is(previous, next)) return true;
+  if (!isValidElement(previous) || !isValidElement(next)) return false;
+  if (previous.type !== next.type || previous.key !== next.key) return false;
+  return sameRecordContents(
+    previous.props as Record<string, unknown>,
+    next.props as Record<string, unknown>,
+  );
 }
 
 function isPlainRecord(value: unknown): value is object {
@@ -147,6 +194,7 @@ export function ThreadScreenBinding({
   ...props
 }: ThreadDetailScreenProps & { readonly header?: ReactNode }) {
   const store = useContext(ThreadScreenContext)!;
+  store.seed({ props, header });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the route's thread screen props to the external store the outlet reads
   useLayoutEffect(() => {
     store.publish({ props, header });
@@ -162,6 +210,7 @@ export function ThreadScreenFallback({
   readonly header?: ReactNode;
 }) {
   const store = useContext(ThreadScreenContext)!;
+  store.seed({ fallback: children, header });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the fallback content and header to the external store the outlet reads
   useLayoutEffect(() => {
     store.publish({ fallback: children, header });

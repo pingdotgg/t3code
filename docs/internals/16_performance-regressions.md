@@ -160,6 +160,18 @@ thread's rows, composer keys, and JS and UI frames.
   React's dev debug stacks.
 - `settled` is the last commit before a second of quiet. Any streaming thread keeps Home
   committing, so only `switch-working` streams, and it stops its thread when done.
+- `reopen-cold` and `reopen-cold-thread` end the app's process in the background and time the
+  next launch from the probe's timeline, since no harness call can open a window before a cold
+  start's first frame. Cold metrics count from `bundleStart` (the JS bundle's first statement),
+  while `nativePreJsMs` records `bundleStart - nativeStart`; work started before JS (such as an
+  early native socket) shifts elapsed time out of the post-JS window, so compare cold totals with
+  `nativePreJsMs` included when reporting tap-to-ready wins. Only a column layout (an iPad, an open
+  iPhone Duo) reopens the last chat, so `reopen-cold-thread` needs one. Seed the server with
+  `--seed-database` (a pruned snapshot from `migrate-dev-db --base-dir <dir>`, never the live
+  database) and name a thread in it with `--reopen-thread`. `--latency-ms` puts a delay on the
+  route the app pairs over; `--https` pairs over `https://` like relay users via a loopback TLS 1.3
+  proxy that adds `X-Forwarded-Proto` for DPoP checks (trust `mobile:metrics https-ca` first).
+  `--profile` saves a CPU profile of each launch.
 
 ## Persistence and background work invariants
 

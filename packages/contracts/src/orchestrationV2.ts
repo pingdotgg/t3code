@@ -2725,6 +2725,7 @@ export const OrchestrationV2ShellStreamItem = Schema.Union([
     kind: Schema.Literal("snapshot"),
     snapshot: OrchestrationV2ShellSnapshot,
     resolvedRepositoryIdentityRoots: Schema.optionalKey(Schema.Array(Schema.String)),
+    projectIdentities: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     kind: Schema.Literal("project.updated"),

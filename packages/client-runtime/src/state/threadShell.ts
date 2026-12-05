@@ -17,7 +17,12 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
-import { delegatedChildIsWorking, presentThreadShell, threadRuntimeIsActive } from "./models.ts";
+import {
+  delegatedChildIsWorking,
+  presentThreadShell,
+  threadRuntimeIsActive,
+  threadStatusFollowsConnection,
+} from "./models.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -370,19 +375,26 @@ export function createEnvironmentThreadShellAtoms(input: {
     }
     const request = subagentRequests.get(thread.id) ?? null;
     const remote = remoteWork?.has(threadKey({ environmentId, threadId: thread.id })) === true;
-    const key = `${environmentId}:${request ?? ""}:${connectionPhase ?? ""}:${remote}`;
-    let value = byEnvironment.get(key);
-    if (value === undefined) {
-      const shell = presentThreadShell(environmentId, thread, request);
+    const key = `${environmentId}:${request ?? ""}:${remote}`;
+    let shell = byEnvironment.get(key);
+    if (shell === undefined) {
+      const presented = presentThreadShell(environmentId, thread, request);
       // Its own run, background wait or failure outranks work it delegated elsewhere.
       const ownState =
-        threadRuntimeIsActive(shell.runtime) ||
-        shell.runtime?.status === "idle" ||
-        shell.runtime?.status === "failed";
-      value = { ...shell, connectionPhase, remoteWorking: remote && !ownState };
-      byEnvironment.set(key, value);
+        threadRuntimeIsActive(presented.runtime) ||
+        presented.runtime?.status === "idle" ||
+        presented.runtime?.status === "failed";
+      shell = { ...presented, remoteWorking: remote && !ownState };
+      byEnvironment.set(key, shell);
     }
-    return value;
+    if (!threadStatusFollowsConnection(shell)) return shell;
+    const phaseKey = `${key}:${connectionPhase ?? ""}`;
+    let withPhase = byEnvironment.get(phaseKey);
+    if (withPhase === undefined) {
+      withPhase = { ...shell, connectionPhase };
+      byEnvironment.set(phaseKey, withPhase);
+    }
+    return withPhase;
   };
 
   const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>

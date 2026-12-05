@@ -6,8 +6,10 @@ import {
   deriveThreadArrangementSizing,
   deriveThreadWorkLogSizing,
   deriveWorkspacePaneLayout,
+  estimateSplitDetailViewport,
   nativeInspectorColumnWidth,
   isPrimarySidebarPinned,
+  windowHasColumnsBeforeMetrics,
 } from "./layout";
 
 describe("thread arrangement text sizing", () => {
@@ -241,5 +243,62 @@ describe("alignListPaneToHinge", () => {
     };
     expect(alignListPaneToHinge(narrowList)).toBe(layout);
     expect(alignListPaneToHinge(narrowDetail)).toBe(layout);
+  });
+});
+
+describe("estimateSplitDetailViewport", () => {
+  it("subtracts the sidebar width for expanded split views and keeps full width otherwise", () => {
+    expect(
+      estimateSplitDetailViewport({
+        windowWidth: 1194,
+        windowHeight: 834,
+        layoutVariant: "expanded",
+      }),
+    ).toEqual({ width: 1194 - 380, height: 834 });
+
+    expect(
+      estimateSplitDetailViewport({
+        windowWidth: 1194,
+        windowHeight: 834,
+        layoutVariant: "expanded",
+        sidebarVisible: false,
+      }),
+    ).toEqual({ width: 1194, height: 834 });
+
+    expect(
+      estimateSplitDetailViewport({
+        windowWidth: 393,
+        windowHeight: 852,
+        layoutVariant: "compact",
+      }),
+    ).toEqual({ width: 393, height: 852 });
+  });
+});
+
+describe("windowHasColumnsBeforeMetrics", () => {
+  it("resolves narrow windows and full-screen expanded iPads without waiting for metrics", () => {
+    expect(
+      windowHasColumnsBeforeMetrics({
+        isPad: false,
+        window: { width: 393, height: 852 },
+        screen: { width: 393, height: 852 },
+      }),
+    ).toBe(false);
+
+    expect(
+      windowHasColumnsBeforeMetrics({
+        isPad: true,
+        window: { width: 1194, height: 834 },
+        screen: { width: 834, height: 1194 },
+      }),
+    ).toBe(true);
+
+    expect(
+      windowHasColumnsBeforeMetrics({
+        isPad: false,
+        window: { width: 800, height: 800 },
+        screen: { width: 800, height: 800 },
+      }),
+    ).toBeUndefined();
   });
 });

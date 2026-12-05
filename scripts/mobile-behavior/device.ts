@@ -196,6 +196,87 @@ export function makeDevice(options: DeviceOptions) {
     ),
   );
 
+  /**
+   * A CPU profile of the app from the moment its JS runtime answers the inspector until
+   * `expression` gives a value `done` accepts. One socket does both: a second inspector
+   * connection can end the first, and the profile with it. Call it before the app starts to
+   * catch a launch.
+   */
+  const profileUntil = Effect.fn("device.profileUntil")(
+    function* (expression: string, done: (value: unknown) => boolean, timeoutMs: number) {
+      const deadline = (yield* Clock.currentTimeMillis) + timeoutMs;
+      const expired = Effect.map(Clock.currentTimeMillis, (now) => now > deadline);
+      let url: string | undefined;
+      while (url === undefined) {
+        if (yield* expired)
+          return yield* new DeviceError({ message: "No app attached to Metro to profile." });
+        url = yield* HttpClient.get(`${options.metro}/json/list`).pipe(
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(InspectorTargets)),
+          Effect.provide(FetchHttpClient.layer),
+          Effect.map(
+            (targets) =>
+              targets.findLast(
+                (entry) =>
+                  entry.appId === APP_ID &&
+                  (!options.deviceName || entry.deviceName === options.deviceName),
+              )?.webSocketDebuggerUrl,
+          ),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (url === undefined) yield* Effect.sleep("50 millis");
+      }
+      const socket = yield* Socket.makeWebSocket(url, {
+        headers: { origin: new URL(options.metro).origin },
+        openTimeout: "10 seconds",
+      });
+      const writer = yield* socket.writer;
+      const reader = yield* socket.reader;
+      let id = 0;
+      const call = Effect.fnUntraced(function* (method: string, params: object = {}) {
+        const sent = ++id;
+        yield* writer.write(JSON.stringify({ id: sent, method, params }));
+        while (true) {
+          for (const frame of yield* reader.pull) {
+            const reply = JSON.parse(
+              typeof frame === "string" ? frame : new TextDecoder().decode(frame),
+            ) as { id?: number; error?: unknown; result?: Record<string, unknown> };
+            if (reply.id === sent) return reply;
+          }
+        }
+      });
+      yield* call("Profiler.enable");
+      const started = yield* call("Profiler.start");
+      if (started.error)
+        return yield* new DeviceError({
+          message: `Profiler.start: ${JSON.stringify(started.error).slice(0, 300)}`,
+        });
+      let value: unknown;
+      while (!(yield* expired)) {
+        const reply = yield* call("Runtime.evaluate", { expression, returnByValue: true });
+        value = (reply.result?.result as { value?: unknown } | undefined)?.value;
+        if (done(value)) break;
+        yield* Effect.sleep("200 millis");
+      }
+      const stopped = yield* call("Profiler.stop");
+      return { value, profile: stopped.result?.profile ?? null };
+    },
+    Effect.scoped,
+    Effect.provide(NodeWS.layerWebSocketConstructor),
+    // An inspector that stays connected but stops answering would hold a pull past the deadline.
+    (profile, _expression: string, _done: (value: unknown) => boolean, timeoutMs: number) =>
+      profile.pipe(
+        Effect.timeoutOrElse({
+          duration: timeoutMs + 5_000,
+          orElse: () => Effect.fail(new DeviceError({ message: "The profiler did not answer." })),
+        }),
+      ),
+    Effect.mapError((error) =>
+      error._tag === "DeviceError"
+        ? error
+        : new DeviceError({ message: `Profiler: ${error.message}` }),
+    ),
+  );
+
   const state = evaluate("__t3Behavior.state()").pipe(
     Effect.flatMap((value) =>
       Effect.try({
@@ -248,6 +329,7 @@ export function makeDevice(options: DeviceOptions) {
     options,
     run,
     evaluate,
+    profileUntil,
     state,
     waitFor,
     nodes,

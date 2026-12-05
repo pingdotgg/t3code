@@ -33,15 +33,24 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 
 const database = SqlitePersistence.layerMemory;
-const eventStoreProvided = EventStore.layer.pipe(Layer.provideMerge(database));
+const orchestrationEventStoreProvided = OrchestrationEventStore.layer.pipe(
+  Layer.provideMerge(database),
+);
+const eventStoreProvided = EventStore.layerFromOrchestrationEventStore.pipe(
+  Layer.provideMerge(orchestrationEventStoreProvided),
+);
 const projectionStoreProvided = ProjectionStore.layer.pipe(
   Layer.provide(NodeCrypto.layerDigest),
   Layer.provideMerge(database),
 );
-const stores = Layer.mergeAll(database, eventStoreProvided, projectionStoreProvided);
+const stores = Layer.mergeAll(
+  database,
+  orchestrationEventStoreProvided,
+  eventStoreProvided,
+  projectionStoreProvided,
+);
 const layerTest = Layer.mergeAll(
   stores,
-  OrchestrationEventStore.layer.pipe(Layer.provide(database)),
   EventSink.layer.pipe(Layer.provide(stores)),
   ProjectionMaintenance.layer.pipe(Layer.provide(stores)),
 );
@@ -267,6 +276,9 @@ it.effect("prunes events the projections cover once the retained day has passed"
     yield* sink.write({ events: subagentEvents(threadId, now, 0) });
     yield* insertRunningRunUpdate(threadId);
     yield* sink.write({ events: [itemEvent(threadId, now, itemSpecs[1], 0)] });
+
+    // Prime the memoized prunedThroughSequence cache before pruning to verify invalidation.
+    assert.equal(yield* events.prunedThroughSequence, 0);
 
     // The first pass only marks the head; nothing is a day old yet.
     assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 0);

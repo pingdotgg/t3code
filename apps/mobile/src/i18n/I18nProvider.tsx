@@ -2,11 +2,13 @@ import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getNativeLocales, GTProvider, initializeGT, useLocale } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { View } from "react-native";
 
+import { readBootSnapshotSync } from "../persistence/boot-snapshot";
 import { mobilePreferencesAtom } from "../state/preferences";
 import { FormattingLocaleContext } from "./formattingLocale";
+import { ensurePluralRulesLocaleData } from "./intl-polyfills";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 
 // Committed catalogs, so forks and offline installs never reach GT's CDN. English is the source.
@@ -25,28 +27,44 @@ const CATALOGS: Readonly<Record<string, () => unknown>> = {
   sv: () => require("./translations/sv.json"),
 };
 
+type TranslationCatalog = Record<string, unknown>;
+/** Loads the bundled catalog and matching FormatJS plural rules synchronously. */
+export function loadBundledCatalogSync(locale: string): TranslationCatalog {
+  ensurePluralRulesLocaleData(locale);
+  const loader = CATALOGS[locale];
+  if (!loader) return {};
+  const loaded = loader();
+  return loaded && typeof loaded === "object" ? (loaded as TranslationCatalog) : {};
+}
+
 initializeGT({
   defaultLocale: DEFAULT_LOCALE,
   locales: [...SUPPORTED_LOCALES],
-  loadTranslations: async (locale: string) => CATALOGS[locale]?.() ?? {},
+  loadTranslations: async (locale: string) => loadBundledCatalogSync(locale),
 });
 
 export function useLanguagePreference(): string {
   const preferences = useAtomValue(mobilePreferencesAtom);
-  return AsyncResult.isSuccess(preferences)
-    ? (preferences.value.language ?? DEFAULT_LOCALE)
-    : DEFAULT_LOCALE;
+  if (AsyncResult.isSuccess(preferences)) {
+    return preferences.value.language ?? DEFAULT_LOCALE;
+  }
+  return readBootSnapshotSync()?.preferences?.language ?? DEFAULT_LOCALE;
 }
 
 /** Translates the app into the saved language; "system" follows the device. Mounted once in App. */
 export function I18nProvider(props: { readonly children: ReactNode }) {
-  const { catalogLocale, formattingLocale } = resolveLocaleSelection(
-    useLanguagePreference(),
-    // The device languages, not GT's getLocale(): that answers with the language on screen.
-    getNativeLocales(),
-    SUPPORTED_LOCALES,
-    DEFAULT_LOCALE,
-  );
+  const language = useLanguagePreference();
+  const { catalogLocale, formattingLocale } = useMemo(() => {
+    const resolved = resolveLocaleSelection(
+      language,
+      // The device languages, not GT's getLocale(): that answers with the language on screen.
+      getNativeLocales(),
+      SUPPORTED_LOCALES,
+      DEFAULT_LOCALE,
+    );
+    ensurePluralRulesLocaleData(resolved.catalogLocale);
+    return resolved;
+  }, [language]);
   return (
     <GTProvider locale={catalogLocale} fallback={<View className="flex-1 bg-screen" />}>
       <DisplayedLocale catalogLocale={catalogLocale} formattingLocale={formattingLocale}>

@@ -57,6 +57,7 @@ import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as DatabaseStorage from "../persistence/DatabaseStorage.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { LIVE_STREAM_MAX_ITEMS, LiveStreamBufferError } from "./LiveStreamBudget.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -119,6 +120,7 @@ const layerCommandReceiptStoreProvided = CommandReceiptStore.layer.pipe(
 );
 const layerIsolatedOutbox = Layer.fresh(EffectOutbox.layer.pipe(Layer.provideMerge(layerDatabase)));
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
+  Layer.provide(OrchestrationEventStore.layer),
   Layer.provide(layerDatabase),
 );
 const layerProjectionReplayProvided = ProjectionReplay.layer.pipe(
@@ -240,6 +242,7 @@ it.effect("discovers on the reader worker and deletes on the writer", () =>
     }).pipe(
       Effect.provide(
         ProjectionMaintenance.layer.pipe(
+          Layer.provide(OrchestrationEventStore.layer),
           Layer.provideMerge(SqlitePersistence.layerFromPath(filename)),
         ),
       ),
@@ -273,6 +276,7 @@ it.effect("does not reread receipts an earlier pass found nothing to prune in", 
     }).pipe(
       Effect.provide(
         ProjectionMaintenance.layer.pipe(
+          Layer.provide(OrchestrationEventStore.layer),
           Layer.provideMerge(SqlitePersistence.layerFromPath(filename)),
         ),
       ),
@@ -4446,7 +4450,10 @@ it.effect.each(["events", "receipts"] as const)(
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "compaction-reader-" });
       const database = SqlitePersistence.layerFromPath(path.join(directory, "statev2.sqlite"));
-      const maintenanceLayer = ProjectionMaintenance.layer.pipe(Layer.provideMerge(database));
+      const maintenanceLayer = ProjectionMaintenance.layer.pipe(
+        Layer.provide(OrchestrationEventStore.layer),
+        Layer.provideMerge(database),
+      );
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;

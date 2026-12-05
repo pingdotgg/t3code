@@ -41,11 +41,17 @@ function deferred<A>() {
 }
 
 function makePreferencesState(
-  service: Omit<MobilePreferences.MobilePreferencesStore["Service"], "update"> &
-    Partial<Pick<MobilePreferences.MobilePreferencesStore["Service"], "update">>,
+  service: Omit<
+    MobilePreferences.MobilePreferencesStore["Service"],
+    "update" | "reconcileFallback"
+  > &
+    Partial<
+      Pick<MobilePreferences.MobilePreferencesStore["Service"], "update" | "reconcileFallback">
+    >,
 ) {
   const completeService = MobilePreferences.MobilePreferencesStore.of({
     ...service,
+    reconcileFallback: service.reconcileFallback ?? Effect.succeedNone,
     update:
       service.update ??
       ((transform) =>
@@ -193,6 +199,7 @@ describe("mobile preferences state", () => {
               MobilePreferences.MobilePreferencesStore,
               MobilePreferences.MobilePreferencesStore.of({
                 ...store,
+                reconcileFallback: Effect.succeedNone,
                 update: () => Effect.die("unexpected"),
               }),
             ),

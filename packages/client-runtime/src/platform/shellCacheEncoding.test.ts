@@ -16,6 +16,7 @@ import {
   StoredOrchestrationShellSnapshot,
 } from "./orchestrationCache.ts";
 import { makeStoredShellSnapshotEncoder } from "./shellCacheEncoding.ts";
+import { decodeStoredShellSnapshot } from "../state/shellPullRequests.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -247,5 +248,31 @@ describe("cooperative shell cache encoding", () => {
       // Valid rows from the failed save still encode correctly afterwards.
       expect(yield* encode(stored)).toBe(yield* encodeOriginal(stored));
     }),
+  );
+
+  it.effect(
+    "trusted shell fast-decode matches Effect Schema output and falls back cleanly on malformed dates",
+    () =>
+      Effect.gen(function* () {
+        const decodeSchema = Schema.decodeUnknownEffect(
+          Schema.fromJsonString(StoredOrchestrationShellSnapshot),
+        );
+        const encoded = yield* encodeStoredShellSnapshot(stored);
+        const expected = yield* decodeSchema(encoded);
+        const actual = yield* decodeStoredShellSnapshot(encoded);
+
+        expect(actual.environmentId).toBe(expected.environmentId);
+        expect(actual.snapshot.snapshotSequence).toBe(expected.snapshot.snapshotSequence);
+        expect(actual.snapshot.threads).toEqual(expected.snapshot.threads);
+        expect(actual.snapshot.archivedThreads).toEqual(expected.snapshot.archivedThreads);
+        expect(DateTime.isDateTime(actual.snapshot.threads[0]!.createdAt)).toBe(true);
+        expect(DateTime.isDateTime(actual.snapshot.threads[0]!.titleRegeneration!.startedAt)).toBe(
+          true,
+        );
+
+        // Malformed date rejects instead of leaking raw strings or invalid dates.
+        const corrupted = encoded.replace(DateTime.formatIso(NOW), "not-a-date");
+        expect(yield* Effect.isFailure(decodeStoredShellSnapshot(corrupted))).toBe(true);
+      }),
   );
 });

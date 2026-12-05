@@ -237,6 +237,7 @@ import {
   undoComposerDraftMergeState,
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
+import { resolveComposerDraftEnvironment } from "./new-task-draft-key";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 
 const DRAFT: ComposerDraft = {
@@ -3068,5 +3069,25 @@ describe("mobile composer drafts", () => {
       },
     });
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+  });
+
+  it("tracks composer draft ownership across creation, retargeting, and environment removal", async () => {
+    const envA = EnvironmentId.make("environment-a");
+    const envB = EnvironmentId.make("environment-b");
+    const projectA = ProjectId.make("project-a");
+    const projectB = ProjectId.make("project-b");
+
+    const draftKey = createNewTaskDraft({ environmentId: envA, projectId: projectA });
+    expect(resolveComposerDraftEnvironment(draftKey)).toBe(envA);
+
+    retargetNewTaskDraft(draftKey, { environmentId: envB, projectId: projectB });
+    expect(resolveComposerDraftEnvironment(draftKey)).toBe(envB);
+
+    await clearComposerDraftsEnvironment(envA);
+    expect(resolveComposerDraftEnvironment(draftKey)).toBe(envB);
+
+    await clearComposerDraftsEnvironment(envB);
+    expect(getComposerDraftSnapshot(draftKey).project).toBeUndefined();
+    expect(resolveComposerDraftEnvironment(draftKey)).toBe(envB);
   });
 });

@@ -1,9 +1,11 @@
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import * as MobilePreferences from "../persistence/mobile-preferences";
 import * as Runtime from "../lib/runtime";
+import { appAtomRegistry } from "./atom-registry";
 
 interface OptimisticPreferences {
   readonly values: Partial<MobilePreferences.Preferences>;
@@ -43,14 +45,19 @@ export function createMobilePreferencesState(
     Atom.keepAlive,
     Atom.withLabel("mobile:preferences:confirmed"),
   );
+  const reconciledPreferencesAtom = Atom.make<MobilePreferences.Preferences | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel("mobile:preferences:reconciled"),
+  );
   let nextPatchVersion = 0;
 
   const preferencesAtom = Atom.make((get) => {
     const stored = get(storedPreferencesAtom);
+    const reconciled = get(reconciledPreferencesAtom);
     const confirmed = get(confirmedPreferencesAtom);
     const optimistic = get(optimisticPatchAtom);
     return AsyncResult.map(stored, (preferences) => ({
-      ...preferences,
+      ...(reconciled ?? preferences),
       ...confirmed,
       ...optimistic.values,
     }));
@@ -115,7 +122,28 @@ export function createMobilePreferencesState(
     execute: save,
   });
 
-  return { preferencesAtom, save, savePreferences } as const;
+  const reconcileFallback = createRuntimeCommand(runtime, {
+    label: "mobile:preferences:reconcile-fallback",
+    execute: Effect.fn("MobilePreferencesState.reconcileFallback")(function* (
+      _input: void,
+      registry: AtomRegistry.AtomRegistry,
+    ) {
+      const store = yield* MobilePreferences.MobilePreferencesStore;
+      const reconciled = yield* store.reconcileFallback.pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not reconcile mobile preferences fallback.", error).pipe(
+            Effect.as(Option.none<MobilePreferences.Preferences>()),
+          ),
+        ),
+      );
+      if (Option.isSome(reconciled)) {
+        registry.set(reconciledPreferencesAtom, reconciled.value);
+      }
+      return reconciled;
+    }),
+  });
+
+  return { preferencesAtom, save, savePreferences, reconcileFallback } as const;
 }
 
 const mobilePreferencesRuntime = Atom.runtime(Runtime.layer);
@@ -123,3 +151,7 @@ const mobilePreferencesState = createMobilePreferencesState(mobilePreferencesRun
 
 export const mobilePreferencesAtom = mobilePreferencesState.preferencesAtom;
 export const saveMobilePreferences = mobilePreferencesState.savePreferences;
+export const reconcileMobilePreferencesFallback = () =>
+  Effect.runPromise(
+    mobilePreferencesState.reconcileFallback.run(appAtomRegistry, undefined).pipe(Effect.ignore),
+  );

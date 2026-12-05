@@ -125,7 +125,12 @@ vi.mock("../../state/use-worktree-repository-choices", () => ({
   useWorktreeRepositoryChoices: () => mocks.repositoryChoices(),
 }));
 
-import { NewTaskFlowProvider, useNewTaskFlow } from "./new-task-flow-provider";
+import { useActiveNewTask } from "../../state/active-new-task";
+import {
+  NewTaskFlowProvider,
+  useNewTaskFlow,
+  useOptionalNewTaskFlow,
+} from "./new-task-flow-provider";
 
 function project(environment: string, id: string): EnvironmentProject {
   return {
@@ -499,6 +504,107 @@ it.each([
     expect(screen.current.selectedProject).toEqual(screen.projects[expectedProject]);
   },
 );
+
+it("skips flow hooks when disabled and keeps children mounted across enabled transitions", async () => {
+  using _screen = setup();
+  const registry = mocks.registry();
+  const root = createRoot(document.createElement("div"));
+  let childMounts = 0;
+  let childUnmounts = 0;
+  let observedOptionalFlow: ReturnType<typeof useOptionalNewTaskFlow> = null;
+  let observedRequiredFlow: ReturnType<typeof useOptionalNewTaskFlow> = null;
+  let observedActive: ReturnType<typeof useActiveNewTask> = null;
+
+  function StableChild() {
+    observedOptionalFlow = useOptionalNewTaskFlow();
+    observedActive = useActiveNewTask();
+    useEffect(() => {
+      childMounts += 1;
+      return () => {
+        childUnmounts += 1;
+      };
+    }, []);
+    return null;
+  }
+
+  function RequiredFlowProbe() {
+    observedRequiredFlow = useNewTaskFlow();
+    return null;
+  }
+
+  try {
+    mocks.projects.mockClear();
+    await act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider enabled={false} active={false}>
+            <StableChild />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      ),
+    );
+
+    expect(mocks.projects).not.toHaveBeenCalled();
+    expect(observedOptionalFlow).toBeNull();
+    expect(observedActive).toBeNull();
+    expect(childMounts).toBe(1);
+    expect(childUnmounts).toBe(0);
+
+    await act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider enabled={true} active={true} flowKey="lazy-flow">
+            <StableChild />
+            <RequiredFlowProbe />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      ),
+    );
+
+    expect(mocks.projects).toHaveBeenCalled();
+    expect(observedOptionalFlow).not.toBeNull();
+    expect(observedRequiredFlow).not.toBeNull();
+    expect(observedActive).toEqual({ pendingKey: null });
+    expect(childMounts).toBe(1);
+    expect(childUnmounts).toBe(0);
+
+    await act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider enabled={false} active={false}>
+            <StableChild />
+            <RequiredFlowProbe />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      ),
+    );
+
+    // Optional subscribers immediately observe null while a closing screen finishing its exit
+    // animation still renders cleanly without throwing from useNewTaskFlow().
+    expect(observedOptionalFlow).toBeNull();
+    expect(observedRequiredFlow).not.toBeNull();
+    expect(observedActive).toBeNull();
+    expect(childMounts).toBe(1);
+    expect(childUnmounts).toBe(0);
+
+    await act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider enabled={false} active={false}>
+            <StableChild />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      ),
+    );
+
+    expect(observedOptionalFlow).toBeNull();
+    expect(observedActive).toBeNull();
+    expect(childMounts).toBe(1);
+    expect(childUnmounts).toBe(0);
+  } finally {
+    act(() => root.unmount());
+  }
+});
 
 it("saves the effort chosen in the picker over the previously remembered effort", async () => {
   using screen = setup();
