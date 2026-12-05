@@ -37,7 +37,6 @@
     ["organization"],
     " erlaubt keine Verbindungen von anderen Geräten."
   ],
-  "9f63780fba436eaf": ["Die Richtlinie von ", ["organization"], " erlaubt T3 Connect nicht."],
   "ce3cd163937e0408": ["Die Richtlinie von ", ["organization"], " erlaubt keine Webhook-Aufgaben."],
   "dd55ffa14363ed2b": [
     "Die Richtlinie von ",
@@ -2666,7 +2665,6 @@
   "0a923bdf389555ac": "Die Zugangsdaten der Umgebung gewähren nicht den erforderlichen Zugriff.",
   "b554ce38015db36b": "Die Umgebung hat die Authentifizierungsanfrage abgelehnt.",
   "db50d2b507e02eee": "Der Endpunkt der Umgebung wurde nicht gefunden.",
-  "4ae4eca99dafb0dc": "Dieses Gerät wartet auf die Genehmigung auf dem Host.",
   "c168c9fffdde7ad8": "Die Umgebung konnte die Verbindung nicht autorisieren.",
   "306dc7a7b3d1ea18": [["host"], " war ", ["seconds"], " s lang eingefroren"],
   "3fefb8cc98706b0e": [
@@ -5283,12 +5281,6 @@
   "bff56e91e88129a9": "Kopplungslinks und autorisierte Clients prüfen.",
   "95379b7aea5e3958": "Zugriff verwalten",
   "b8133cbddabf812f": "Zugangsdaten für andere Clients ausstellen und widerrufen.",
-  "db5c97ba37b447fc": "Relay ansehen",
-  "ab1791be94df42b5": "Die Konnektivität des verwalteten Relays prüfen.",
-  "c4753af3e09f2b90": "Relay verwalten",
-  "33b60e0f1fb5dd0a": "Relay-Einstellungen ändern oder T3 Connect trennen.",
-  "131302c65dab486f": "Relay konfigurieren (Admin)",
-  "e1b7c11173f4c01a": "T3 Connect einrichten oder ersetzen, einschließlich der vertrauenswürdigen Stelle, die Kopplungsdaten ausstellt.",
   "b71c623f6b725126": "Verbinde dich mit dieser Umgebung, um die Berechtigungen dieser Sitzung zu sehen.",
   "e15223b5e89cdd51": "Diese Umgebung hat deine Sitzung nicht akzeptiert. Verbinde dich erneut, um es noch einmal zu versuchen.",
   "599f8a0035749616": "Deine Berechtigungen konnten nicht überprüft werden. Wird automatisch erneut versucht.",
@@ -14678,7 +14670,6 @@
   "7a561a33e7334fdb": "z. B. iPad im Wohnzimmer",
   "d8b7199edb364a4e": "Standard",
   "b9a29a7513949379": "Terminalbefehle können Dateien im Rahmen der Berechtigungen des Serverkontos lesen oder ändern.",
-  "cd904b1454c70227": "Dieser Client kann ändern, wer Kopplungsdaten ausstellen darf.",
   "83415d81aad5dbb9": "Wird erstellt…",
   "d15bc134303f23f2": "Standard",
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",
@@ -16273,16 +16264,7 @@
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "c883c4e2a030429c": "Die ausgewählten Rechner verwenden unterschiedliche Modi für Agenten-Feedback.",
   "81db114dcfa23e26": "Agenten-Feedback",
-  "ec7623deed751c05": [
-    "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Erfordert T3 Connect: Melde dich an und verknüpfe diesen Rechner unter",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Freigabe & Zugriff"
-    },
-    ". Beim Ausschalten werden alle Gastlinks beendet."
-  ],
+  "2c6c065ff33cd75e": "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und dir Nachrichten zur Freigabe sendet. Gäste müssen diesen Server erreichen können. Wenn du die Funktion deaktivierst, werden alle Gastlinks ungültig.",
   "bff0033ea41eb38e": [
     "Lass Agenten hier auf deinen anderen Rechnern arbeiten und deren Agenten hier. Schalte es für jeden Rechner ein und verknüpfe sie dann unter",
     " ",

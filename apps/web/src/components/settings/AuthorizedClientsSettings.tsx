@@ -10,7 +10,6 @@ import {
   AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
   AuthFilesystemReadScope,
-  AuthRelayConfigureScope,
   AuthStandardClientScopes,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
@@ -593,7 +592,6 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   ]);
   const selectedScopes = pairingScopes.filter((scope) => delegatableScopes.includes(scope));
   const terminalSelected = selectedScopes.includes(AuthTerminalOperateScope);
-  const relayAdminSelected = selectedScopes.includes(AuthRelayConfigureScope);
   const [isCreatingPairingLink, setIsCreatingPairingLink] = useState(false);
 
   const handlePairingDialogOpenChange = (open: boolean) => {
@@ -777,11 +775,6 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                         {terminalSelected && scope === AuthTerminalOperateScope ? (
                           <span className="block text-xs text-warning">
                             {gt`Terminal commands can read or change files within the server account’s permissions.`}
-                          </span>
-                        ) : null}
-                        {relayAdminSelected && scope === AuthRelayConfigureScope ? (
-                          <span className="block text-xs text-warning">
-                            {gt`This client can change who can issue pairing credentials.`}
                           </span>
                         ) : null}
                       </span>

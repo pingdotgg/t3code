@@ -37,7 +37,6 @@
     ["organization"],
     " nie zezwala na łączenie z innych urządzeń."
   ],
-  "9f63780fba436eaf": ["Polityka ", ["organization"], " nie zezwala na T3 Connect."],
   "ce3cd163937e0408": ["Polityka ", ["organization"], " nie zezwala na zadania webhooków."],
   "dd55ffa14363ed2b": [
     "Polityka ",
@@ -3234,7 +3233,6 @@
   "0a923bdf389555ac": "Poświadczenie środowiska nie przyznaje wymaganego dostępu.",
   "b554ce38015db36b": "Środowisko odrzuciło żądanie uwierzytelnienia.",
   "db50d2b507e02eee": "Nie udało się znaleźć punktu końcowego środowiska.",
-  "4ae4eca99dafb0dc": "To urządzenie czeka na zatwierdzenie na hoście.",
   "c168c9fffdde7ad8": "Środowisko nie mogło autoryzować połączenia.",
   "306dc7a7b3d1ea18": [["host"], " zawiśł na ", ["seconds"], " s"],
   "3fefb8cc98706b0e": [
@@ -5883,12 +5881,6 @@
   "bff56e91e88129a9": "Sprawdzanie linków parowania i autoryzowanych klientów.",
   "95379b7aea5e3958": "Zarządzanie dostępem",
   "b8133cbddabf812f": "Wystawianie i cofanie poświadczeń dla innych klientów.",
-  "db5c97ba37b447fc": "Wyświetlanie relay",
-  "ab1791be94df42b5": "Sprawdzanie łączności zarządzanego relay.",
-  "c4753af3e09f2b90": "Zarządzanie relay",
-  "33b60e0f1fb5dd0a": "Aktualizowanie preferencji relay lub odłączanie T3 Connect.",
-  "131302c65dab486f": "Konfigurowanie relay (admin)",
-  "e1b7c11173f4c01a": "Konfigurowanie lub zastępowanie T3 Connect, włącznie z jego zaufanym wystawcą poświadczeń parowania.",
   "b71c623f6b725126": "Połącz się z tym środowiskiem, aby wyświetlić uprawnienia tej sesji.",
   "e15223b5e89cdd51": "To środowisko nie przyjęło Twojej sesji. Połącz się ponownie, aby spróbować jeszcze raz.",
   "599f8a0035749616": "Nie udało się zweryfikować Twoich uprawnień. Ponawianie automatyczne.",

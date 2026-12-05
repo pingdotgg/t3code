@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import * as Struct from "effect/Struct";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { CliArgsString, isNonBlank, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
@@ -47,20 +47,7 @@ export type ManagedProviderLimits = typeof ManagedProviderLimits.Type;
 export const ManagedUpdatesMode = Schema.Literals(["auto", "off"]);
 export type ManagedUpdatesMode = typeof ManagedUpdatesMode.Type;
 
-const HttpsUrl = TrimmedNonEmptyString.check(
-  Schema.makeFilter((value: string) => /^https:\/\/[^\s/]+/i.test(value.trim()), {
-    expected: "an https URL",
-  }),
-);
-
-export const ManagedUpdatesPolicy = Schema.Struct({
-  mode: ManagedUpdatesMode,
-  /** A generic electron-updater feed the desktop app updates from instead of GitHub. */
-  feedUrl: Schema.optionalKey(HttpsUrl),
-  /** `false` makes the nightly channel unavailable. */
-  allowNightly: Schema.optionalKey(Schema.Boolean),
-});
-export type ManagedUpdatesPolicy = typeof ManagedUpdatesPolicy.Type;
+const ManagedUpdatesPolicy = Schema.Struct({ mode: ManagedUpdatesMode });
 
 /** A kind of client the server may accept, mapped onto `ServerAuthPolicy`. */
 export const ManagedPolicyClient = Schema.Literals(["desktop", "local-browser", "remote"]);
@@ -70,16 +57,12 @@ export type ManagedPolicyClient = typeof ManagedPolicyClient.Type;
  * Restrictions that are not settings: users cannot opt out of them anywhere. For the boolean
  * capabilities, omitted means allowed and only `false` restricts.
  */
-export const ManagedPolicyLimits = Schema.Struct({
+const ManagedPolicyLimits = Schema.Struct({
   /** The broadest runtime mode any thread may be created in, switched to, or run turns in. */
   maxRuntimeMode: Schema.optionalKey(RuntimeMode),
   /** Clients the server accepts. Without `remote`, nothing off this machine can pair. */
   clients: Schema.optionalKey(Schema.NonEmptyArray(ManagedPolicyClient)),
-  /** `false` turns T3 Connect off and unlinks this machine. */
-  connect: Schema.optionalKey(Schema.Boolean),
   webhookTasks: Schema.optionalKey(Schema.Boolean),
-  /** Can only turn product analytics off, never force it on. */
-  telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
   /** `false` turns the preview tunnel off: no client reaches this machine's loopback ports. */
   previewTunnel: Schema.optionalKey(Schema.Boolean),
@@ -90,14 +73,41 @@ export const ManagedPolicyLimits = Schema.Struct({
 });
 export type ManagedPolicyLimits = typeof ManagedPolicyLimits.Type;
 
+// Managed files reject unknown restrictions. These retired keys are known and have no active service.
+const ManagedPolicyFileLimits = Schema.Struct({
+  ...ManagedPolicyLimits.fields,
+  connect: Schema.optionalKey(Schema.Unknown),
+  telemetry: Schema.optionalKey(Schema.Unknown),
+  updates: Schema.optionalKey(
+    Schema.Struct({
+      ...ManagedUpdatesPolicy.fields,
+      feedUrl: Schema.optionalKey(Schema.Unknown),
+      allowNightly: Schema.optionalKey(Schema.Unknown),
+    }),
+  ),
+}).pipe(
+  Schema.decodeTo(
+    Schema.toType(ManagedPolicyLimits),
+    SchemaTransformation.transform({
+      decode: ({
+        connect: _connect,
+        telemetry: _telemetry,
+        updates,
+        ...limits
+      }): ManagedPolicyLimits => ({
+        ...limits,
+        ...(updates ? { updates: { mode: updates.mode } } : {}),
+      }),
+      encode: (limits) => limits,
+    }),
+  ),
+);
+
 /** The limits clients see: what the server enforces, which can be broader than the file says. */
 export const ManagedPolicySummaryLimits = Schema.Struct({
   maxRuntimeMode: Schema.optionalKey(RuntimeMode),
   clients: Schema.optionalKey(Schema.NonEmptyArray(ManagedPolicyClient)),
-  /** `false` also when `clients` leaves out `remote`, since Connect is remote access. */
-  connect: Schema.optionalKey(Schema.Boolean),
   webhookTasks: Schema.optionalKey(Schema.Boolean),
-  telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
@@ -116,8 +126,7 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
       ),
     }),
   ),
-  /** No `feedUrl`: it can carry a token, and only the desktop app, which reads the file, uses it. */
-  updates: Schema.optionalKey(ManagedUpdatesPolicy.mapFields(Struct.omit(["feedUrl"]))),
+  updates: Schema.optionalKey(ManagedUpdatesPolicy),
 });
 export type ManagedPolicySummaryLimits = typeof ManagedPolicySummaryLimits.Type;
 
@@ -132,7 +141,7 @@ export const ManagedPolicyDocument = Schema.Struct({
   organization: TrimmedNonEmptyString,
   supportUrl: Schema.optionalKey(TrimmedNonEmptyString),
   settings: Schema.optionalKey(Schema.Record(Schema.String, ManagedPolicySetting)),
-  limits: Schema.optionalKey(ManagedPolicyLimits),
+  limits: Schema.optionalKey(ManagedPolicyFileLimits),
 });
 export type ManagedPolicyDocument = typeof ManagedPolicyDocument.Type;
 
@@ -150,11 +159,6 @@ export type ManagedPolicySummary = typeof ManagedPolicySummary.Type;
 /** The message every surface shows when the policy stops an update. */
 export function managedUpdatesMessage(organization: string): string {
   return `${organization} manages T3 Code updates.`;
-}
-
-/** The message when the policy allows only stable releases. */
-export function managedNightlyDeniedMessage(organization: string): string {
-  return `${managedUpdatesMessage(organization)} Only stable releases can be installed.`;
 }
 
 /** Whether `path` is locked itself, sits inside a locked setting, or contains one. */
@@ -212,7 +216,6 @@ export function clampManagedRuntimeMode(
 
 const CAPABILITY_LABELS = {
   remoteClients: "connecting from other devices",
-  connect: "T3 Connect",
   webhookTasks: "webhook tasks",
   browserCookieImport: "importing browser cookies",
   previewTunnel: "opening this machine's local servers on other devices",

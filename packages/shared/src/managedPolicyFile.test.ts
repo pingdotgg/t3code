@@ -256,8 +256,7 @@ describe("readManagedPolicy", () => {
           settings: { enableAgentBrowserAccess: { value: false, locked: true } },
           limits: {
             maxRuntimeMode: "auto-accept-edits",
-            telemetry: false,
-            updates: { mode: "off", allowNightly: true },
+            updates: { mode: "off" },
             clients: ["desktop", "local-browser", "remote"],
             providers: { allowedDrivers: ["codex", "claudeAgent", "UnknownDriver"] },
           },
@@ -283,7 +282,7 @@ describe("readManagedPolicy", () => {
             disabledGroups,
           ),
         ),
-        { schemaVersion: 1, organization: "Société 日本 ✓", limits: { telemetry: false } },
+        { schemaVersion: 1, organization: "Société 日本 ✓", limits: {} },
       );
       // With nothing else configured, that is no policy rather than one missing Organization.
       assert.isUndefined(

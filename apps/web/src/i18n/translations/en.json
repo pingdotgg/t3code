@@ -30,7 +30,6 @@
   "ee9ff58cbf4e181d": "This project's Claude settings turn auto mode off.",
   "4066a6fa46581d96": "Claude's settings turn auto mode off.",
   "38a44e5419e8155a": [["organization"], "'s policy does not allow connecting from other devices."],
-  "9f63780fba436eaf": [["organization"], "'s policy does not allow T3 Connect."],
   "ce3cd163937e0408": [["organization"], "'s policy does not allow webhook tasks."],
   "dd55ffa14363ed2b": [["organization"], "'s policy does not allow importing browser cookies."],
   "dd955cc248d3f3c2": [
@@ -2615,7 +2614,6 @@
   "0a923bdf389555ac": "The environment credential does not grant the required access.",
   "b554ce38015db36b": "The environment rejected the authentication request.",
   "db50d2b507e02eee": "The environment endpoint could not be found.",
-  "4ae4eca99dafb0dc": "This device is waiting for approval on the host.",
   "c168c9fffdde7ad8": "The environment could not authorize the connection.",
   "306dc7a7b3d1ea18": [["host"], " froze for ", ["seconds"], "s"],
   "3fefb8cc98706b0e": [
@@ -5160,12 +5158,6 @@
   "bff56e91e88129a9": "Inspect pairing links and authorized clients.",
   "95379b7aea5e3958": "Manage access",
   "b8133cbddabf812f": "Issue and revoke credentials for other clients.",
-  "db5c97ba37b447fc": "View relay",
-  "ab1791be94df42b5": "Inspect managed relay connectivity.",
-  "c4753af3e09f2b90": "Manage relay",
-  "33b60e0f1fb5dd0a": "Update relay preferences or unlink T3 Connect.",
-  "131302c65dab486f": "Configure relay (admin)",
-  "e1b7c11173f4c01a": "Set up or replace T3 Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "Connect to this environment to view this session’s permissions.",
   "e15223b5e89cdd51": "This environment did not accept your session. Reconnect to try again.",
   "599f8a0035749616": "Could not verify your permissions. Retrying automatically.",
@@ -14500,7 +14492,6 @@
   "7a561a33e7334fdb": "e.g. Living room iPad",
   "d8b7199edb364a4e": "Standard",
   "b9a29a7513949379": "Terminal commands can read or change files within the server account’s permissions.",
-  "cd904b1454c70227": "This client can change who can issue pairing credentials.",
   "83415d81aad5dbb9": "Creating…",
   "d15bc134303f23f2": "Default",
   "e0f68c2e11d6a0a1": "Restarting…",
@@ -16061,16 +16052,7 @@
   "eaa192350a5a77de": "Fast worktree checkout",
   "c883c4e2a030429c": "The selected machines use different agent feedback modes.",
   "81db114dcfa23e26": "Agent feedback",
-  "ec7623deed751c05": [
-    "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Sharing & access"
-    },
-    ". Turning it off stops every guest link."
-  ],
+  "2c6c065ff33cd75e": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Guests need to be able to reach this server. Turning it off stops every guest link.",
   "bff0033ea41eb38e": [
     "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in",
     " ",

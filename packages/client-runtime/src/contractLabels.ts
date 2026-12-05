@@ -148,7 +148,6 @@ export function providerRuntimeModeLimitMessage(
 
 export type ManagedCapability =
   | "remoteClients"
-  | "connect"
   | "webhookTasks"
   | "browserCookieImport"
   | "previewTunnel"
@@ -164,8 +163,6 @@ function managedCapabilityDeniedMessage(
       return resolve(
         msg`${{ organization }}'s policy does not allow connecting from other devices.`,
       );
-    case "connect":
-      return resolve(msg`${{ organization }}'s policy does not allow T3 Connect.`);
     case "webhookTasks":
       return resolve(msg`${{ organization }}'s policy does not allow webhook tasks.`);
     case "browserCookieImport":

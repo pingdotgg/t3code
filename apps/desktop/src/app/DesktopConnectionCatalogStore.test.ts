@@ -135,7 +135,7 @@ describe("DesktopConnectionCatalogStore", () => {
   );
 
   it.effect(
-    "migrates legacy SSH, bearer profile, and credential data and drops relay records",
+    "migrates legacy SSH and bearer profiles into the connection catalog and restores credentials",
     () =>
       withStore(
         Effect.gen(function* () {
@@ -143,15 +143,6 @@ describe("DesktopConnectionCatalogStore", () => {
           const environment = yield* DesktopEnvironment.DesktopEnvironment;
           const fileSystem = yield* FileSystem.FileSystem;
           const records: readonly PersistedSavedEnvironmentRecord[] = [
-            {
-              environmentId: EnvironmentId.make("relay-environment"),
-              label: "Relay",
-              httpBaseUrl: "https://relay.example.com/",
-              wsBaseUrl: "wss://relay.example.com/",
-              createdAt: "2026-06-01T00:00:00.000Z",
-              lastConnectedAt: null,
-              relayManaged: { relayUrl: "https://relay-control.example.com/" },
-            },
             {
               environmentId: EnvironmentId.make("ssh-environment"),
               label: "SSH",

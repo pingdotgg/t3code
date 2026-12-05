@@ -25,7 +25,7 @@ import {
   toComposerContextId,
   toKindScopedComposerContextId,
 } from "./composerContextReferences.ts";
-import { hostedThreadLink } from "./threadLinks.ts";
+import { threadLinkUrl } from "./threadLinks.ts";
 
 const ctx = (value: string) => value as ComposerContextId;
 
@@ -691,10 +691,7 @@ describe("threadLinkContextReferences", () => {
     `[${label}](t3-context://v1/thread/${threadContextRecord(thread(environmentId, threadId), label).contextId})`;
 
   it.each([
-    [
-      '<span title="https://app.t3.codes/threads/env/id">Reference</span>',
-      "https://app.t3.codes/threads/env/id",
-    ],
+    ['<span title="t3-thread://v2/env/id">Reference</span>', "t3-thread://v2/env/id"],
     ['<span title="<t3-thread://v2/env/id>">Reference</span>', "<t3-thread://v2/env/id>"],
   ])("keeps pasted thread URLs in HTML attributes literal (%s)", (html, url) => {
     const pasted = threadLinkContextReferences(
@@ -709,7 +706,7 @@ describe("threadLinkContextReferences", () => {
   });
 
   it("still converts bare thread URLs immediately adjacent to a masked HTML tag", () => {
-    const url = "https://app.t3.codes/threads/env/id";
+    const url = "t3-thread://v2/env/id";
     const tag = `<span title="${url}">`;
     const chip = reference("env", "id", "Target");
     const pasted = threadLinkContextReferences(`${url}${tag}${url}</span>`, [], () => "Target");
@@ -722,9 +719,9 @@ describe("threadLinkContextReferences", () => {
   it("makes a chip of a copied link, a v2 link, and a labeled link, titled here", () => {
     const pasted = threadLinkContextReferences(
       [
-        "https://app.t3.codes/threads/env-1/t1",
+        "t3-thread://v2/env-1/t1",
         "<t3-thread://v2/env-1/t2>",
-        "[Written](https://app.t3.codes/threads/env-2/t3)",
+        "[Written](t3-thread://v2/env-2/t3)",
       ].join(" "),
       [],
       ({ threadId }) => (threadId === "t3" ? undefined : `Title ${threadId}`),
@@ -745,7 +742,7 @@ describe("threadLinkContextReferences", () => {
 
   it("makes only a chip from a padded Markdown thread link", () => {
     const paste = (text: string) => threadLinkContextReferences(text, [], () => "Target");
-    const href = hostedThreadLink(thread("env", "id"));
+    const href = threadLinkUrl(thread("env", "id"));
     const expected = {
       text: reference("env", "id", "Target"),
       records: [threadContextRecord(thread("env", "id"), "Target")],
@@ -761,7 +758,7 @@ describe("threadLinkContextReferences", () => {
   });
 
   it("does not consume labeled link markup across a blank line", () => {
-    const href = hostedThreadLink(thread("env", "id"));
+    const href = threadLinkUrl(thread("env", "id"));
     const padding = "\n \t\n";
     for (const destination of [href, `<${href}>`]) {
       for (const [before, after] of [
@@ -781,14 +778,13 @@ describe("threadLinkContextReferences", () => {
   it("prefers the record the copy carried, and names an unknown thread plainly", () => {
     const copied = threadContextRecord(thread("env-1", "t1"), "Copied title");
     const pasted = threadLinkContextReferences(
-      "https://app.t3.codes/threads/env-1/t1 https://app.t3.codes/threads/env-9/t9",
+      "t3-thread://v2/env-1/t1 t3-thread://v2/env-9/t9",
       [copied],
       () => "Here",
     );
     expect(pasted.records).toEqual([copied, threadContextRecord(thread("env-9", "t9"), "Here")]);
     expect(
-      threadLinkContextReferences("https://app.t3.codes/threads/env-9/t9", [], () => undefined)
-        .records,
+      threadLinkContextReferences("t3-thread://v2/env-9/t9", [], () => undefined).records,
     ).toEqual([threadContextRecord(thread("env-9", "t9"), "Thread")]);
   });
 
@@ -796,7 +792,7 @@ describe("threadLinkContextReferences", () => {
     const first = thread("env-1", "import:codex:session-1");
     const second = thread("env-2", first.threadId);
     const pasted = threadLinkContextReferences(
-      [hostedThreadLink(first), hostedThreadLink(second)].join("\n"),
+      [threadLinkUrl(first), threadLinkUrl(second)].join("\n"),
       [],
       ({ environmentId }) => (environmentId === first.environmentId ? "First copy" : "Second copy"),
     );
@@ -811,7 +807,7 @@ describe("threadLinkContextReferences", () => {
 
   it("keeps a chip whose own id is another pasted thread's fallback id", () => {
     const paste = (refs: ReadonlyArray<ReturnType<typeof thread>>) => {
-      const links = refs.map((ref) => hostedThreadLink(ref)).join("\n");
+      const links = refs.map((ref) => threadLinkUrl(ref)).join("\n");
       const { text, records } = threadLinkContextReferences(links, [], () => "Title");
       return collectComposerContextReferences(text).map(({ contextId }) => {
         const record = records.find((record) => record.contextId === contextId)!;
@@ -845,9 +841,9 @@ describe("threadLinkContextReferences", () => {
 
   it("keeps links it may not chip, v1 links, and links in code as written", () => {
     const text = [
-      "https://app.t3.codes/threads/elsewhere/t1",
+      "t3-thread://v2/elsewhere/t1",
       "[Old](t3-thread://v1/t2)",
-      "`https://app.t3.codes/threads/env-1/t3`",
+      "`t3-thread://v2/env-1/t3`",
     ].join(" ");
     const pasted = threadLinkContextReferences(
       text,
