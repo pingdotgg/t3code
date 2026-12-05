@@ -181,20 +181,29 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     // Recovery can follow an external checkout, before the status cache expires.
     yield* gitWorkflow.invalidateLocalStatus(cwd);
     const { refName: currentBranch } = yield* gitWorkflow.localStatus({ cwd });
-    if (currentBranch !== null) {
-      const refName = `refs/heads/${currentBranch}`;
-      return { refName, baseRefName: refName };
+    const localRef = currentBranch === null ? null : `refs/heads/${currentBranch}`;
+    if (remoteName !== null) {
+      const remoteHead = `refs/remotes/${remoteName}/HEAD`;
+      if (yield* gitWorkflow.hasCommit({ cwd, refName: remoteHead })) {
+        // Storage cleanup deletes a removed worktree's branch only once the default branch holds its
+        // commits, and this checkout can lag the default: start from the default unless the
+        // checkout already contains it, so the recreated branch keeps every commit it had.
+        if (
+          localRef === null ||
+          !(yield* gitWorkflow.isAncestor({ cwd, ancestor: remoteHead, descendant: localRef }))
+        ) {
+          const { commitSha } = yield* gitWorkflow.resolveRemoteTrackingCommit({
+            cwd,
+            refName: "HEAD",
+            fallbackRemoteName: remoteName,
+          });
+          // Start from the commit so the thread branch does not track the default branch.
+          return { refName: commitSha, baseRefName: remoteHead };
+        }
+        return { refName: localRef, baseRefName: localRef };
+      }
     }
-    const remoteHead = `refs/remotes/${remoteName}/HEAD`;
-    if (remoteName !== null && (yield* gitWorkflow.hasCommit({ cwd, refName: remoteHead }))) {
-      const { commitSha } = yield* gitWorkflow.resolveRemoteTrackingCommit({
-        cwd,
-        refName: "HEAD",
-        fallbackRemoteName: remoteName,
-      });
-      // Start from the commit so the thread branch does not track the default branch.
-      return { refName: commitSha, baseRefName: remoteHead };
-    }
+    if (localRef !== null) return { refName: localRef, baseRefName: localRef };
     if (yield* gitWorkflow.hasCommit({ cwd, refName: "HEAD" })) {
       return { refName: "HEAD", baseRefName: undefined };
     }

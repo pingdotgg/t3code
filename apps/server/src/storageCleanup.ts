@@ -70,6 +70,7 @@ import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isNetworkPath } from "@t3tools/shared/path";
+import { isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@t3tools/shared/git";
 
 const decodeCleanupThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
@@ -839,6 +840,53 @@ const make = Effect.gen(function* () {
       effect.pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Failed to reconcile worktree branch", { cwd: worktreePath, cause }),
+        ),
+      ),
+  );
+
+  // Resume rebuilds a removed branch from its pushed ref, else from the remote default. Only those
+  // refs survive a checkout switch, so the branch goes only when one of them still reaches its
+  // tip. Git also refuses a branch another worktree holds.
+  const deleteMergedT3Branch = Effect.fn("StorageCleanup.deleteMergedT3Branch")(
+    function* (repository: string, branch: string) {
+      if (!branch.startsWith(`${WORKTREE_BRANCH_PREFIX}/`) && !isTemporaryWorktreeBranch(branch))
+        return;
+      const remote = yield* git
+        .resolvePrimaryRemoteName(repository)
+        .pipe(Effect.orElseSucceed(() => null));
+      // Without a remote the only base left is the checkout's current branch, which can change
+      // before resume, so the branch stays.
+      if (remote === null) return;
+      const hasRef = (refName: string) =>
+        git
+          .execute({
+            operation: "StorageCleanup.deleteMergedT3Branch.hasRef",
+            cwd: repository,
+            args: ["rev-parse", "--verify", "--quiet", `${refName}^{commit}`],
+            allowNonZeroExit: true,
+          })
+          .pipe(Effect.map((result) => result.exitCode === 0));
+      const reachesTip = (refName: string) =>
+        git
+          .execute({
+            operation: "StorageCleanup.deleteMergedT3Branch",
+            cwd: repository,
+            args: ["merge-base", "--is-ancestor", `refs/heads/${branch}`, refName],
+            allowNonZeroExit: true,
+          })
+          .pipe(Effect.map((result) => result.exitCode === 0));
+      const remoteHead = `refs/remotes/${remote}/HEAD`;
+      if (!(yield* hasRef(remoteHead)) || !(yield* reachesTip(remoteHead))) return;
+      // Resume prefers a pushed branch over the default, so keep this one when that ref drifted
+      // away from the tip.
+      const pushedRef = `refs/remotes/${remote}/${branch}`;
+      if ((yield* hasRef(pushedRef)) && !(yield* reachesTip(pushedRef))) return;
+      yield* git.deleteLocalBranch({ cwd: repository, refName: branch, force: true });
+    },
+    (effect, _repository, branch) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("storage cleanup kept a worktree branch", { branch, cause }),
         ),
       ),
   );
@@ -1818,6 +1866,7 @@ const make = Effect.gen(function* () {
           return keep("repository or branch changed");
         }
         const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+        let defaultRef: string | null = null;
         if (!eligible) {
           const repositoryCwd = path.resolve(project.workspaceRoot);
           const remotes = yield* git.execute({
@@ -1830,7 +1879,6 @@ const make = Effect.gen(function* () {
               ? null
               : yield* git.resolvePrimaryRemoteName(repositoryCwd);
           let branch: string | null | undefined;
-          let defaultRef: string;
           if (remote === null) {
             if (!unchangedApplies)
               return keep(
@@ -2017,6 +2065,8 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
+            // Only a branch the remote default holds goes; resume rebuilds it from there.
+            if (thread.branch !== null) yield* deleteMergedT3Branch(repository, thread.branch);
             // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.
             yield* Effect.logInfo("storage cleanup removed worktree", { threadId: thread.id });
           }),

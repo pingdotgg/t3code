@@ -48,6 +48,11 @@ export class GitWorkflowService extends Context.Service<
       readonly cwd: string;
       readonly refName: string;
     }) => Effect.Effect<boolean, GitCommandError>;
+    readonly isAncestor: (input: {
+      readonly cwd: string;
+      readonly ancestor: string;
+      readonly descendant: string;
+    }) => Effect.Effect<boolean, GitCommandError>;
     readonly status: (
       input: VcsStatusInput,
     ) => Effect.Effect<VcsStatusResult, GitManagerServiceError>;
@@ -356,6 +361,36 @@ export const make = Effect.gen(function* () {
             ),
             Effect.map((result) => result.stdout.trim().length > 0),
           );
+    }),
+    isAncestor: Effect.fn("GitWorkflowService.isAncestor")(function (input) {
+      const args = ["merge-base", "--is-ancestor", input.ancestor, input.descendant];
+      return ensureGitCommand("GitWorkflowService.isAncestor", input.cwd).pipe(
+        Effect.andThen(
+          git.execute({
+            operation: "GitWorkflowService.isAncestor",
+            cwd: input.cwd,
+            args,
+            allowNonZeroExit: true,
+          }),
+        ),
+        // 1 is the only status that answers the question; anything else failed to read the refs.
+        Effect.flatMap((result) =>
+          result.exitCode === 0
+            ? Effect.succeed(true)
+            : result.exitCode === 1
+              ? Effect.succeed(false)
+              : Effect.fail(
+                  new GitCommandError({
+                    operation: "GitWorkflowService.isAncestor",
+                    command: "git",
+                    cwd: input.cwd,
+                    argumentCount: args.length,
+                    exitCode: result.exitCode,
+                    detail: "git merge-base failed instead of answering the ancestry check.",
+                  }),
+                ),
+        ),
+      );
     }),
     status: Effect.fn("GitWorkflowService.status")(function (input) {
       return detectGitRepositoryForStatus("GitWorkflowService.status", input.cwd).pipe(
