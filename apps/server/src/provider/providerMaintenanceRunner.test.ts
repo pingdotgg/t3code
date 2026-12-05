@@ -256,7 +256,7 @@ function makeRegistry(
 
 const makeTestRunner = (
   registry: ProviderRegistry.ProviderRegistry["Service"],
-  manifest: ModelManifest.ModelManifestData = {
+  manifest: ModelManifest.ModelManifestData | (() => ModelManifest.ModelManifestData) = {
     version: 1,
     currentModels: {},
     compatibility: [CODEX_DRIVER, OPENCODE_DRIVER].map((driver) => ({
@@ -266,17 +266,18 @@ const makeTestRunner = (
     })),
   },
   latestVersions: Layer.Layer<ProviderLatestVersions.ProviderLatestVersions> = ProviderLatestVersions.layer,
-) =>
-  Layer.build(
+) => {
+  const readManifest = Effect.sync(() => (typeof manifest === "function" ? manifest() : manifest));
+  return Layer.build(
     ProviderMaintenanceRunner.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(ProviderRegistry.ProviderRegistry, registry),
           Layer.succeed(ModelManifest.ModelManifest, {
-            current: Effect.succeed(manifest),
-            refresh: Effect.succeed(manifest),
-            forceRefresh: Effect.succeed(manifest),
-            refreshOnDemand: Effect.succeed(manifest),
+            current: readManifest,
+            refresh: readManifest,
+            forceRefresh: readManifest,
+            refreshOnDemand: readManifest,
             refreshInBackground: Effect.void,
           }),
           latestVersions,
@@ -286,6 +287,7 @@ const makeTestRunner = (
       ),
     ),
   ).pipe(Effect.map(Context.get(ProviderMaintenanceRunner.ProviderMaintenanceRunner)));
+};
 
 function layerFailingLatestLookupAfterFirst() {
   let lookups = 0;
@@ -2144,7 +2146,8 @@ it.effect(
   () => {
     const calls: string[] = [];
     let channelVersion: string | null = "1.5.22";
-    const manifest: ModelManifest.ModelManifestData = {
+    let markLatestBrokenOnLookup = false;
+    const baseManifest: ModelManifest.ModelManifestData = {
       version: 1,
       currentModels: {},
       compatibility: [
@@ -2156,6 +2159,7 @@ it.effect(
         },
       ],
     };
+    let currentManifest = baseManifest;
     return Effect.gen(function* () {
       let waitingForDrain = Deferred.makeUnsafe<void>();
       const { registry } = yield* makeRegistry();
@@ -2168,7 +2172,25 @@ it.effect(
           updateLockKey: "antigravity-path:/home/dev/.local/bin/agy",
           updateCommand: "agy update",
           latestVersion: null,
-          lookupLatestVersion: Effect.sync(() => channelVersion),
+          lookupLatestVersion: Effect.sync(() => {
+            if (markLatestBrokenOnLookup) {
+              currentManifest = {
+                ...baseManifest,
+                compatibility: [
+                  {
+                    driver: CODEX_DRIVER,
+                    t3CodeRange: ">=0.0.42",
+                    recommendedVersion: "1.5.21",
+                    ranges: [
+                      { range: "=1.5.25", status: "broken" },
+                      { range: "=1.5.22", status: "broken" },
+                    ],
+                  },
+                ],
+              };
+            }
+            return channelVersion;
+          }),
         }),
         latestVersionCacheKey: "antigravity-cli-manifest",
         requireVerifiedLatestVersion: true,
@@ -2188,12 +2210,17 @@ it.effect(
                 ),
               ),
         },
-        manifest,
+        () => currentManifest,
       );
       const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
 
-      const runWithPostDrainVersion = (nextVersion: string | null) =>
+      const runWithPostDrainVersion = (
+        nextVersion: string | null,
+        options?: { readonly breakDuringRecheck?: boolean },
+      ) =>
         Effect.gen(function* () {
+          currentManifest = baseManifest;
+          markLatestBrokenOnLookup = false;
           channelVersion = "1.5.22";
           waitingForDrain = Deferred.makeUnsafe<void>();
           const workStarted = Deferred.makeUnsafe<void>();
@@ -2213,6 +2240,7 @@ it.effect(
             .pipe(Effect.forkScoped);
           yield* Deferred.await(waitingForDrain);
           channelVersion = nextVersion;
+          markLatestBrokenOnLookup = options?.breakDuringRecheck ?? false;
           yield* Deferred.succeed(releaseWork, undefined);
           yield* Fiber.join(activeWork);
           return yield* Fiber.join(updateFiber);
@@ -2226,6 +2254,16 @@ it.effect(
       const withdrawn = yield* runWithPostDrainVersion("1.5.25");
       assert.strictEqual(withdrawn.providers[0]?.updateState?.status, "failed");
       assert.match(withdrawn.providers[0]?.updateState?.message ?? "", /incompatible/);
+      assert.deepStrictEqual(calls, []);
+
+      const manifestUpdatedDuringLookup = yield* runWithPostDrainVersion("1.5.22", {
+        breakDuringRecheck: true,
+      });
+      assert.strictEqual(manifestUpdatedDuringLookup.providers[0]?.updateState?.status, "failed");
+      assert.match(
+        manifestUpdatedDuringLookup.providers[0]?.updateState?.message ?? "",
+        /incompatible/,
+      );
       assert.deepStrictEqual(calls, []);
     }).pipe(
       Effect.provide(

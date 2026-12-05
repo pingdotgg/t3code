@@ -551,7 +551,6 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             }
 
             const resolveCandidate = Effect.gen(function* () {
-              const manifest = yield* manifestService.current;
               // Check compatibility against what an unpinned command would install now.
               const candidateVersion =
                 targetVersion ??
@@ -563,6 +562,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                     latestVersions,
                   ),
                 ));
+              const manifest = yield* manifestService.current;
               const advisory = ModelManifest.providerCompatibility(
                 manifest,
                 provider,
