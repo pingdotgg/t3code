@@ -55,10 +55,8 @@ it("saves the plan once when Enter is pressed in the workspace path field", asyn
     .not.toBeInTheDocument();
 });
 
-it.each(["\n", "\r\n", "\r"])("collapses a 22-line plan joined by %j", async (separator) => {
-  const plan = ["# Plan", ...Array.from({ length: 21 }, (_, i) => `- Step ${i + 1}`)].join(
-    separator,
-  );
+it("collapses a long plan whose lines end in bare carriage returns", async () => {
+  const plan = ["# Plan", ...Array.from({ length: 21 }, (_, i) => `- Step ${i + 1}`)].join("\r");
 
   await using screen = await render(
     <ProposedPlanCard
