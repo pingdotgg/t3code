@@ -462,11 +462,15 @@ private constructor(
 
         // Fenced code block
         if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-          val fence = trimmed.substring(0, 3)
-          val langHint = trimmed.substring(3).trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+          val fenceChar = trimmed[0]
+          val fenceLength = trimmed.takeWhile { it == fenceChar }.length
+          val langHint = trimmed.substring(fenceLength).trim().split(Regex("\\s+")).firstOrNull().orEmpty()
           val codeLines = ArrayList<String>()
           i++
-          while (i < lines.size && !lines[i].trim().startsWith(fence)) {
+          // CommonMark: a closing fence has no info string and is at least as long as the opener.
+          fun isClosingFence(candidate: String) =
+            candidate.length >= fenceLength && candidate.all { it == fenceChar }
+          while (i < lines.size && !isClosingFence(lines[i].trim())) {
             codeLines.add(lines[i])
             i++
           }
