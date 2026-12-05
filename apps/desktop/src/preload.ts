@@ -72,23 +72,37 @@ const syncHtmlFullscreen = () => {
 syncHtmlFullscreen();
 document.addEventListener("fullscreenchange", syncHtmlFullscreen);
 
-// The menu runs its Ctrl shortcuts before the page sees them. A composer in vim normal or
-// visual mode marks itself, and the main process then lets those keys reach it.
-let vimKeysActive = false;
+// The menu runs its Ctrl shortcuts before the page sees them. A focused composer in vim mode
+// (or with custom Ctrl mappings) reports which Ctrl keys it claims so the main process lets them through.
+const VIM_NORMAL_MENU_KEYS = ["a", "r", "x", "y"] as const;
+let claimedVimKeysSignature = "";
 const syncVimKeys = () => {
-  const active =
-    document.activeElement?.closest('[data-vim-mode]:not([data-vim-mode="replace"])') != null;
-  if (active === vimKeysActive) return;
-  vimKeysActive = active;
-  void ipcRenderer.invoke(IpcChannels.SET_VIM_KEYS_ACTIVE_CHANNEL, active);
+  const active = document.activeElement;
+  const keys = new Set<string>();
+  if (active?.closest('[data-vim-mode]:not([data-vim-mode="replace"])') != null) {
+    for (const key of VIM_NORMAL_MENU_KEYS) keys.add(key);
+  }
+  const mapped = active?.closest("[data-vim-ctrl]")?.getAttribute("data-vim-ctrl");
+  if (mapped) {
+    for (const key of mapped.split(",")) {
+      if (key.length === 1) keys.add(key.toLowerCase());
+    }
+  }
+  const sorted = [...keys].toSorted();
+  const signature = sorted.join(",");
+  if (signature === claimedVimKeysSignature) return;
+  claimedVimKeysSignature = signature;
+  void ipcRenderer.invoke(IpcChannels.SET_VIM_KEYS_ACTIVE_CHANNEL, sorted);
 };
 // A reload never reports the old document's exit, so each document reports its start.
-void ipcRenderer.invoke(IpcChannels.SET_VIM_KEYS_ACTIVE_CHANNEL, false);
+void ipcRenderer.invoke(IpcChannels.SET_VIM_KEYS_ACTIVE_CHANNEL, []);
 document.addEventListener("focusin", syncVimKeys);
 document.addEventListener("focusout", () => queueMicrotask(syncVimKeys));
+document.addEventListener("pointerdown", () => queueMicrotask(syncVimKeys), true);
+window.addEventListener("blur", syncVimKeys);
 window.addEventListener("DOMContentLoaded", () => {
   new MutationObserver(syncVimKeys).observe(document.documentElement, {
-    attributeFilter: ["data-vim-mode"],
+    attributeFilter: ["data-vim-mode", "data-vim-ctrl"],
     subtree: true,
   });
 });

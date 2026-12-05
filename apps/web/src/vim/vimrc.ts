@@ -22,7 +22,9 @@ type EngineContext = MapMode | "operatorPending";
 export interface AppliedVimrc {
   readonly problems: ReadonlyArray<VimrcProblem>;
   /** First keys of user mappings, by mode, in the engine's notation such as `<C-j>`. */
-  readonly mappedKeys: Readonly<Record<MapMode, ReadonlySet<string>>>;
+  readonly mappedKeys: Readonly<Record<EngineContext, ReadonlySet<string>>>;
+  /** Lowercase single-letter Ctrl keys mapped in any mode (e.g. `r` for `<C-r>`). */
+  readonly mappedCtrlKeys: ReadonlySet<string>;
 }
 
 const MAP_COMMAND = /^([nvxoi]?)(nore)?map(!?)(?:\s+(.*))?$/;
@@ -43,6 +45,8 @@ const KEY_NAMES: Record<string, string> = {
   backspace: "BS",
   del: "Del",
   delete: "Del",
+  ins: "Ins",
+  insert: "Ins",
   up: "Up",
   down: "Down",
   left: "Left",
@@ -61,19 +65,42 @@ function contextsFor(prefix: string, bang: boolean): EngineContext[] {
   return ["normal", "visual", "operatorPending"];
 }
 
-/** The engine's name for a key written in a mapping, such as `<c-J>` for `<C-J>`. */
+const OPTION_ALIASES: Record<string, string> = {
+  ft: "filetype",
+  tw: "textwidth",
+  lmap: "langmap",
+};
+
+/** The engine's name for a key written in a mapping, such as `<C-j>` for `<c-J>`. */
 function canonicalKey(written: string): string {
   if (!written.startsWith("<") || !written.endsWith(">") || written.length < 3) return written;
   const parts = written.slice(1, -1).split("-");
   const name = parts.pop() ?? "";
   const modifiers = parts.map((part) => part.toUpperCase().charAt(0));
-  const key = name.length === 1 ? name : (KEY_NAMES[name.toLowerCase()] ?? name);
+  let key: string;
+  if (name.length === 1) {
+    if (modifiers.includes("S")) key = name.toUpperCase();
+    else if (modifiers.length > 0 && /^[a-zA-Z]$/.test(name)) key = name.toLowerCase();
+    else key = name;
+  } else {
+    key = KEY_NAMES[name.toLowerCase()] ?? name;
+  }
   return modifiers.length === 0 && key.length === 1 ? key : `<${[...modifiers, key].join("-")}>`;
+}
+
+function canonicalizeKeys(text: string): string {
+  return text.replace(/<[^<>\s]+>/g, (token) => canonicalKey(token));
 }
 
 function firstKey(lhs: string): string {
   const named = /^<[^<>\s]+>/.exec(lhs)?.[0];
   return canonicalKey(named ?? Array.from(lhs)[0] ?? "");
+}
+
+function extractMappedCtrlKeys(lhs: string, into: Set<string>): void {
+  for (const match of lhs.matchAll(/<C-([a-z])>/g)) {
+    if (match[1]) into.add(match[1]);
+  }
 }
 
 function unquoteLeader(quote: string, value: string): string {
@@ -88,62 +115,82 @@ function withLeader(text: string, leader: string): string {
 function setOptions(
   argument: string,
   changed: Map<string, unknown>,
-): { kind: VimrcProblemKind; subject: string } | null {
+  dryRun: boolean,
+): Array<{ kind: VimrcProblemKind; subject: string }> {
+  const issues: Array<{ kind: VimrcProblemKind; subject: string }> = [];
   for (const setting of argument.trim().split(/\s+/)) {
     const assignment = /^(\w+)\s*[=:]\s*(.*)$/.exec(setting);
     // `set noignorecase` turns a boolean option off, unless an option is named that way.
     const negated = assignment ? null : /^no(\w+)$/.exec(setting);
     const turnsOff = negated !== null && Vim.getOption(setting) instanceof Error;
-    const name = assignment?.[1] ?? (turnsOff ? negated![1]! : setting);
+    const rawName = assignment?.[1] ?? (turnsOff ? negated![1]! : setting);
+    const name = OPTION_ALIASES[rawName] ?? rawName;
     let value: unknown = assignment ? assignment[2] : !turnsOff;
     const original = Vim.getOption(name);
-    if (original instanceof Error) return { kind: "unknown-option", subject: setting };
-    if (typeof original === "number") {
+    if (original instanceof Error) {
+      issues.push({ kind: "unknown-option", subject: setting });
+      continue;
+    }
+    if (original === undefined) {
+      // Buffer-local options (such as filetype/textwidth) have no global value and are no-ops here.
+      issues.push({ kind: "unsupported", subject: setting });
+      continue;
+    }
+    if (typeof original === "boolean") {
+      if (assignment) {
+        issues.push({ kind: "invalid-option-value", subject: setting });
+        continue;
+      }
+    } else if (typeof original === "number") {
       if (!assignment || assignment[2] === "") {
-        return { kind: "invalid-option-value", subject: setting };
+        issues.push({ kind: "invalid-option-value", subject: setting });
+        continue;
       }
       const parsed = Number(assignment[2]);
-      if (!Number.isFinite(parsed)) return { kind: "invalid-option-value", subject: setting };
+      if (!Number.isFinite(parsed)) {
+        issues.push({ kind: "invalid-option-value", subject: setting });
+        continue;
+      }
       value = parsed;
     } else if (typeof original === "string" && !assignment) {
-      return { kind: "invalid-option-value", subject: setting };
+      issues.push({ kind: "invalid-option-value", subject: setting });
+      continue;
     }
+    if (dryRun) continue;
     if (!changed.has(name)) changed.set(name, original);
     try {
       const result = Vim.setOption(name, value);
-      if (result instanceof Error) return { kind: "invalid-option-value", subject: setting };
+      if (result instanceof Error) issues.push({ kind: "invalid-option-value", subject: setting });
     } catch {
-      return { kind: "invalid-option-value", subject: setting };
+      issues.push({ kind: "invalid-option-value", subject: setting });
     }
   }
-  return null;
+  return issues;
 }
 
 let applied: { readonly source: string; readonly result: AppliedVimrc } | null = null;
 // Options a vimrc set, with the value each had before, so applying another vimrc starts over.
 const changedOptions = new Map<string, unknown>();
 
-/**
- * Applies a vimrc to the shared engine, replacing what the previous one mapped or set. Supports
- * the map family, unmap, mapclear, set, let mapleader, and comments; reports any other line.
- */
-export function applyVimrc(source: string): AppliedVimrc {
-  if (applied?.source === source) return applied.result;
-  Vim.mapclear();
-  for (const [name, value] of changedOptions) {
-    try {
-      Vim.setOption(name, value);
-    } catch {
-      // Ignore options whose engine setter rejects restoration.
+function runVimrc(source: string, dryRun: boolean): AppliedVimrc {
+  if (!dryRun) {
+    Vim.mapclear();
+    for (const [name, value] of changedOptions) {
+      try {
+        Vim.setOption(name, value);
+      } catch {
+        // Ignore options whose engine setter rejects restoration.
+      }
     }
+    changedOptions.clear();
   }
-  changedOptions.clear();
 
   const problems: VimrcProblem[] = [];
-  const mappedLhs: Record<MapMode, Set<string>> = {
+  const mappedLhs: Record<EngineContext, Set<string>> = {
     normal: new Set(),
     visual: new Set(),
     insert: new Set(),
+    operatorPending: new Set(),
   };
   let leader = "\\";
   source.split(/\r?\n/).forEach((raw, index) => {
@@ -171,33 +218,42 @@ export function applyVimrc(source: string): AppliedVimrc {
         report("incomplete-mapping", line);
         return;
       }
-      const lhs = withLeader(split[1]!, leader);
-      const rhs = withLeader(split[2]!.trim(), leader);
-      for (const context of contextsFor(prefix, bang === "!")) {
-        try {
-          if (nore) Vim.noremap(lhs, rhs, context);
-          else Vim.map(lhs, rhs, context);
-        } catch {
-          report("unsupported", lhs);
-          return;
+      const lhs = canonicalizeKeys(withLeader(split[1]!, leader));
+      const rhs = canonicalizeKeys(withLeader(split[2]!.trim(), leader));
+      const contexts = contextsFor(prefix, bang === "!");
+      if (lhs !== ":" && lhs.startsWith(":")) {
+        report("unsupported", lhs);
+        return;
+      }
+      for (const context of contexts) {
+        if (!dryRun) {
+          try {
+            if (nore) Vim.noremap(lhs, rhs, context);
+            else Vim.map(lhs, rhs, context);
+          } catch {
+            report("unsupported", lhs);
+            return;
+          }
         }
-        if (context !== "operatorPending") mappedLhs[context].add(lhs);
+        mappedLhs[context].add(lhs);
       }
       return;
     }
     const unmap = UNMAP_COMMAND.exec(line);
     if (unmap) {
-      const lhs = withLeader(unmap[3]!, leader);
+      const lhs = canonicalizeKeys(withLeader(unmap[3]!, leader));
       let removed = false;
       for (const context of contextsFor(unmap[1] ?? "", unmap[2] === "!")) {
-        try {
-          if (Vim.unmap(lhs, context) === true) {
-            removed = true;
-            if (context !== "operatorPending") mappedLhs[context].delete(lhs);
+        if (!mappedLhs[context].has(lhs)) continue;
+        if (!dryRun) {
+          try {
+            if (Vim.unmap(lhs, context) !== true) continue;
+          } catch {
+            continue;
           }
-        } catch {
-          // Engine rejects unsupported ex unmap forms.
         }
+        removed = true;
+        mappedLhs[context].delete(lhs);
       }
       if (!removed) report("no-such-mapping", lhs);
       return;
@@ -207,28 +263,50 @@ export function applyVimrc(source: string): AppliedVimrc {
       const prefix = mapclear[1] ?? "";
       const contexts =
         !prefix && mapclear[2] !== "!" ? null : contextsFor(prefix, mapclear[2] === "!");
-      if (contexts) for (const context of contexts) Vim.mapclear(context);
-      else Vim.mapclear();
-      for (const mode of ["normal", "visual", "insert"] as const) {
+      if (!dryRun) {
+        if (contexts) for (const context of contexts) Vim.mapclear(context);
+        else Vim.mapclear();
+      }
+      for (const mode of ["normal", "visual", "insert", "operatorPending"] as const) {
         if (!contexts || contexts.includes(mode)) mappedLhs[mode].clear();
       }
       return;
     }
     const set = SET_COMMAND.exec(line);
     if (set) {
-      const problem = setOptions(set[1]!, changedOptions);
-      if (problem) report(problem.kind, problem.subject);
+      for (const problem of setOptions(set[1]!, changedOptions, dryRun)) {
+        report(problem.kind, problem.subject);
+      }
       return;
     }
     report("unsupported", line.split(/\s/)[0] ?? line);
   });
 
-  const mappedKeys: Record<MapMode, Set<string>> = {
+  const mappedKeys: Record<EngineContext, Set<string>> = {
     normal: new Set([...mappedLhs.normal].map(firstKey)),
     visual: new Set([...mappedLhs.visual].map(firstKey)),
     insert: new Set([...mappedLhs.insert].map(firstKey)),
+    operatorPending: new Set([...mappedLhs.operatorPending].map(firstKey)),
   };
-  const result: AppliedVimrc = { problems, mappedKeys };
+  const mappedCtrlKeys = new Set<string>();
+  for (const lhsSet of Object.values(mappedLhs)) {
+    for (const lhs of lhsSet) extractMappedCtrlKeys(lhs, mappedCtrlKeys);
+  }
+  return { problems, mappedKeys, mappedCtrlKeys };
+}
+
+/** Checks a vimrc without mutating the live engine's mappings or options. */
+export function validateVimrc(source: string): ReadonlyArray<VimrcProblem> {
+  return runVimrc(source, true).problems;
+}
+
+/**
+ * Applies a vimrc to the shared engine, replacing what the previous one mapped or set. Supports
+ * the map family, unmap, mapclear, set, let mapleader, and comments; reports any other line.
+ */
+export function applyVimrc(source: string): AppliedVimrc {
+  if (applied?.source === source) return applied.result;
+  const result = runVimrc(source, false);
   applied = { source, result };
   return result;
 }

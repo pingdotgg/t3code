@@ -11,7 +11,7 @@ import {
   type ComposerPromptEditorProps,
 } from "./components/ComposerPromptEditorTiptap";
 import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
-import { readComposerVimMode, whenComposerVimReady } from "./composer-vim";
+import { readComposerVimMode, resetComposerVim, whenComposerVimReady } from "./composer-vim";
 
 vi.mock(import("./state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -160,8 +160,19 @@ it.each([
     expected: "a **bold** c",
   },
   { value: "hi 🚀 there", keys: "0yyp", expected: "hi 🚀 there\nhi 🚀 there" },
+  { value: "a🚀z", keys: "02x", expected: "z" },
+  { value: "ab🚀!", keys: "$X", expected: "ab!" },
+  { value: "ab🚀!", keys: "$dh", expected: "ab!" },
+  { value: "ab🚀!", keys: "0llvd", expected: "ab!" },
   { value: "# Title", keys: "ggOintro{Escape}", expected: "intro\n# Title" },
   { value: "**bold**\n```\ncode\n```", keys: "ggyyGp", expected: "**bold**\n```\ncode\nbold\n```" },
+  { value: "```\na\nb\n```\nafter", keys: "ggjdd", expected: "```\na\n```\nafter" },
+  { value: "- one\n- two\n\npara", keys: "ggjdd", expected: "- one\n\npara" },
+  { value: "a\nb", keys: "Gddp", expected: "a\nb" },
+  { value: "a **bold** c", keys: "gUU", expected: "A **BOLD** C" },
+  { value: "a **bold** c", keys: "0w~", expected: "a **Bold** c" },
+  { value: "a **bold** c", keys: "0wRxy{Escape}", expected: "a **xyld** c" },
+  { value: "**bold**\nplain", keys: "ggyyjVp", expected: "**bold**\n**bold**" },
 ])(
   "edits $value with $keys as shown, keeping its Markdown whole",
   async ({ value, keys, expected }) => {
@@ -255,4 +266,86 @@ it("keeps lifecycle transitions safe with mappings, prefix replay, and bad vimrc
     { line: 5, kind: "unsupported", subject: ":foo" },
     { line: 6, kind: "no-such-mapping", subject: "nonexistent" },
   ]);
+});
+
+it("lands motions on inline chips and edits them without hitting neighbors", async () => {
+  await using screen = await mountVimComposer({ value: "see now" });
+  await act(async () => {
+    screen.editor.commands.insertContentAt(5, [
+      { type: "composer-mention", attrs: { path: "src/app.ts", source: "[app.ts](src/app.ts)" } },
+      { type: "text", text: " " },
+    ]);
+  });
+  expect(screen.chips()).toEqual(["src/app.ts"]);
+  await userEvent.keyboard("{Escape}0wx");
+  expect(screen.chips()).toEqual([]);
+  expect(screen.value()).toBe("see  now");
+});
+
+it("keeps register formatting separate, handles rules, and undoes bulk :%s whole", async () => {
+  await using screen = await mountVimComposer({ value: "# Title\nTitle" });
+  await userEvent.keyboard('{Escape}gg"ayyj"byyG"ap"bp');
+  expect(screen.value()).toBe("# Title\nTitle\n# Title\nTitle");
+
+  await using ruleScreen = await mountVimComposer({ value: "# Title\n---\nsecond" });
+  await userEvent.keyboard("{Escape}ggyyj");
+  expect(ruleScreen.mode()).toBe("normal");
+  await userEvent.keyboard("p");
+  expect(ruleScreen.value()).toBe("# Title\n---\n# Title\nsecond");
+
+  const many = Array.from({ length: 130 }, (_, index) => `a${index}`).join("\n");
+  await using bulkScreen = await mountVimComposer({ value: many });
+  await userEvent.keyboard("{Escape}:%s/a/bb/g{Enter}");
+  expect(bulkScreen.value()).toBe(many.replaceAll("a", "bb"));
+  await userEvent.keyboard("u");
+  expect(bulkScreen.value()).toBe(many);
+  await userEvent.keyboard(":%d{Enter}");
+  expect(bulkScreen.value()).toBe("");
+  expect(bulkScreen.mode()).toBe("normal");
+});
+
+it("protects built-ins from unmap, canonicalizes vimrc keys, and cancels jk on caret move", async () => {
+  const { applyVimrc, validateVimrc } = await import("./vim/vimrc");
+  expect(validateVimrc("nunmap i\nset tw=80")).toEqual([
+    { line: 1, kind: "no-such-mapping", subject: "i" },
+    { line: 2, kind: "unsupported", subject: "tw=80" },
+  ]);
+  applyVimrc("nunmap i");
+  applyVimrc("");
+
+  await using screen = await mountVimComposer({
+    value: "abc",
+    vimrc: "inoremap jk <esc>",
+  });
+  // Built-in commands survive a prior `nunmap i` + `mapclear()`.
+  await userEvent.keyboard("{Escape}0xA");
+  expect(screen.value()).toBe("bc");
+  // Moving the caret between `j` and `k` cancels the pending prefix instead of deleting `c`.
+  await userEvent.keyboard("j{ArrowLeft}k");
+  expect(screen.mode()).toBe("insert");
+  expect(screen.value()).toBe("bckj");
+  // Lowercase `<esc>` still exits insert mode when typed contiguously.
+  await userEvent.keyboard("jk");
+  expect(screen.mode()).toBe("normal");
+  expect(screen.value()).toBe("bckj");
+});
+
+it("resets replace mode, marks, and macro recording on blur and draft swap", async () => {
+  await using screen = await mountVimComposer({ value: "hello" });
+  await userEvent.keyboard("{Escape}0R");
+  expect(screen.mode()).toBe("replace");
+  await act(async () => {
+    screen.editor.view.dom.blur();
+  });
+  expect(screen.mode()).toBe("insert");
+  await act(async () => {
+    screen.editor.view.focus();
+  });
+  await userEvent.keyboard("{Escape}0maqa");
+  await act(async () => {
+    resetComposerVim(screen.editor.view);
+  });
+  expect(screen.mode()).toBe("insert");
+  const { Vim } = await import("./vim/vimEngine");
+  expect((Vim as any).getVimGlobalState_().macroModeState.isRecording).toBe(false);
 });

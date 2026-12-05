@@ -7,6 +7,7 @@ import type { ComposerContextClipboardFragment } from "@t3tools/contracts";
 import {
   composerVimOffset,
   composerVimPosition,
+  isPairedLowSurrogate,
   projectComposerVimDocument,
 } from "./composer-vim-projection";
 import type { VimMode } from "./vim/vimBuffer";
@@ -140,7 +141,7 @@ function cursorDecorations(state: EditorState, vim: ComposerVimState): Decoratio
     ];
   }
   if (after?.isText && $position.parent.inlineContent) {
-    const character = after.text!.codePointAt(0)! > 0xffff ? 2 : 1;
+    const character = after.text!.length >= 2 && isPairedLowSurrogate(after.text!, 1) ? 2 : 1;
     return [Decoration.inline(position, position + character, { class: "composer-vim-cursor" })];
   }
   return [Decoration.widget(position, emptyCursor, { key: "composer-vim-cursor", side: 1 })];
@@ -157,19 +158,29 @@ const searchDecorationCache = new WeakMap<
   { readonly query: RegExp; readonly decorations: Decoration[] }
 >();
 
+const MAX_SEARCH_DECORATIONS = 500;
+const MAX_SEARCH_SCAN_STEPS = 10_000;
+
 function searchDecorations(state: EditorState, query: RegExp): Decoration[] {
   const cached = searchDecorationCache.get(state.doc);
   if (cached?.query === query) return cached.decorations;
   const projection = projectComposerVimDocument(state.doc);
   const flags = `g${query.ignoreCase ? "i" : ""}${query.unicode ? "u" : ""}m`;
-  const pattern = new RegExp(query.source, flags);
+  let pattern: RegExp;
+  try {
+    pattern = new RegExp(query.source, flags);
+  } catch {
+    return [];
+  }
   const decorations: Decoration[] = [];
+  let steps = 0;
   for (const match of projection.text.matchAll(pattern)) {
+    if (++steps > MAX_SEARCH_SCAN_STEPS) break;
     if (match[0].length === 0) continue;
     const from = composerVimPosition(projection, match.index);
     const to = composerVimPosition(projection, match.index + match[0].length);
     if (to > from) decorations.push(Decoration.inline(from, to, { class: "composer-vim-search" }));
-    if (decorations.length > 500) break;
+    if (decorations.length >= MAX_SEARCH_DECORATIONS) break;
   }
   searchDecorationCache.set(state.doc, { query, decorations });
   return decorations;

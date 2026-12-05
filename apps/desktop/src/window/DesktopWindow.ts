@@ -53,7 +53,7 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
-import { isVimKeysActive, setVimKeysActive, VIM_MENU_KEYS } from "./vimKeys.ts";
+import { isVimMenuKeyClaimed, setVimClaimedKeys } from "./vimKeys.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
@@ -1002,9 +1002,7 @@ export const make = Effect.gen(function* () {
       window.webContents.setIgnoreMenuShortcuts(
         plainModifier &&
           (key === "w" ||
-            (environment.platform !== "darwin" &&
-              VIM_MENU_KEYS.has(key) &&
-              isVimKeysActive(window.webContents.id))),
+            (environment.platform !== "darwin" && isVimMenuKeyClaimed(window.webContents.id, key))),
       );
       // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
       if (input.type !== "keyDown" || !input.isAutoRepeat) return;
@@ -1239,7 +1237,7 @@ export const make = Effect.gen(function* () {
 
     const mainWebContentsId = window.webContents.id;
     window.webContents.once("destroyed", () => {
-      setVimKeysActive(mainWebContentsId, false);
+      setVimClaimedKeys(mainWebContentsId, []);
     });
     window.on("closed", () => {
       closeThreadPopouts();

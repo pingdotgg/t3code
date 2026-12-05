@@ -7,10 +7,10 @@ import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
-/** Checks a vimrc against the real engine, which loads only while vim mode is on. */
+/** Checks a vimrc without mutating the live engine, which loads only while vim mode is on. */
 async function checkVimrc(source: string): Promise<ReadonlyArray<VimrcProblem>> {
-  const { applyVimrc } = await import("~/vim/vimrc");
-  return applyVimrc(source).problems;
+  const { validateVimrc } = await import("~/vim/vimrc");
+  return validateVimrc(source);
 }
 
 export function VimrcSettings() {
@@ -19,6 +19,7 @@ export function VimrcSettings() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const edited = useRef(false);
+  const draftRef = useRef(settings.vimrc);
   const [problems, setProblems] = useState<ReadonlyArray<VimrcProblem>>([]);
   const { vimrc } = settings;
   const describe = (kind: VimrcProblemKind, subject: string) => {
@@ -41,6 +42,8 @@ export function VimrcSettings() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the saved vimrc through the lazily loaded vim engine, which alone knows its options
   useEffect(() => {
     let current = true;
+    draftRef.current = vimrc;
+    edited.current = false;
     void checkVimrc(vimrc)
       .then((next) => {
         if (current) setProblems(next);
@@ -48,8 +51,12 @@ export function VimrcSettings() {
       .catch(() => {});
     return () => {
       current = false;
+      if (edited.current && draftRef.current !== vimrc) {
+        updateSettings({ vimrc: draftRef.current });
+        edited.current = false;
+      }
     };
-  }, [vimrc]);
+  }, [vimrc, updateSettings]);
 
   return (
     <SettingsRow
@@ -72,11 +79,13 @@ export function VimrcSettings() {
           maxLength={20_000}
           spellCheck={false}
           defaultValue={vimrc}
-          onChange={() => {
+          onChange={(event) => {
             edited.current = true;
+            draftRef.current = event.target.value;
           }}
           onBlur={(event) => {
             const value = event.target.value;
+            draftRef.current = value;
             if (edited.current && value !== vimrc) updateSettings({ vimrc: value });
             edited.current = false;
           }}
