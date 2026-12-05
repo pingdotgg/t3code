@@ -365,7 +365,7 @@ export const make = Effect.gen(function* () {
                 Json.SourcePulls,
               );
             },
-            keep: (pull) => input.state !== "merged" || pull.state === "merged",
+            keep: (pull) => input.state === "all" || pull.state === input.state,
           });
         // The service ends a listing at a page without rows, so a page a filter emptied reads on.
         let listing = yield* readListing(input.cursor?.resumeAfter);
