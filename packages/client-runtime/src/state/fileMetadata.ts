@@ -4,8 +4,6 @@ import {
   type EnvironmentId,
   type FilesystemEntryMetadata,
   type ProjectEntry,
-  type ScopedThreadRef,
-  type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
@@ -37,7 +35,6 @@ const METADATA_MISS_TTL_MS = 60_000;
 const METADATA_CACHE_LIMIT = 4096;
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
-const EMPTY_RETENTION_ATOM = Atom.make(undefined).pipe(Atom.withLabel("file-metadata-thread:noop"));
 
 interface CachedMetadata {
   readonly value: FilesystemEntryMetadata | null;
@@ -46,7 +43,6 @@ interface CachedMetadata {
 
 interface FileMetadataInput {
   readonly path: string;
-  readonly threadId?: ThreadId;
 }
 
 type FileMetadataError<ER> =
@@ -248,6 +244,20 @@ export function createFileMetadataAtoms<R, E>(
     allPaths: ReadonlyArray<string>,
     context: Context.Context<EnvironmentRegistry.EnvironmentRegistry | R>,
   ) => {
+    const publishFailure = (paths: ReadonlyArray<string>, cause: Cause.Cause<unknown>) => {
+      const result = AsyncResult.failure<FilesystemEntryMetadata | null, FileMetadataError<E>>(
+        cause as Cause.Cause<FileMetadataError<E>>,
+      );
+      const registryFailures = failuresFor(registry);
+      Atom.batch(() => {
+        for (const path of paths) {
+          const key = slotKey(environmentId, path);
+          const token = ++nextSlotToken;
+          registryFailures.set(key, { session, result, token });
+          registry.set(slotFamily(key), { token });
+        }
+      });
+    };
     const flushEffect = Effect.gen(function* () {
       const envRegistry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const runChunk = (chunkPaths: ReadonlyArray<string>) =>
@@ -296,19 +306,7 @@ export function createFileMetadataAtoms<R, E>(
                 ) {
                   return;
                 }
-                const failureResult = AsyncResult.failure<
-                  FilesystemEntryMetadata | null,
-                  FileMetadataError<E>
-                >(batchExit.cause as Cause.Cause<FileMetadataError<E>>);
-                const registryFailures = failuresFor(registry);
-                Atom.batch(() => {
-                  for (const path of pending) {
-                    const key = slotKey(environmentId, path);
-                    const token = ++nextSlotToken;
-                    registryFailures.set(key, { session, result: failureResult, token });
-                    registry.set(slotFamily(key), { token });
-                  }
-                });
+                publishFailure(pending, batchExit.cause);
                 return;
               }
 
@@ -344,9 +342,13 @@ export function createFileMetadataAtoms<R, E>(
         );
 
       for (let offset = 0; offset < allPaths.length; offset += FILESYSTEM_METADATA_BATCH_LIMIT) {
-        yield* runChunk(allPaths.slice(offset, offset + FILESYSTEM_METADATA_BATCH_LIMIT));
+        const chunk = allPaths.slice(offset, offset + FILESYSTEM_METADATA_BATCH_LIMIT);
+        // Failures before the request (e.g. the environment was removed) must still settle reads.
+        yield* runChunk(chunk).pipe(
+          Effect.catchCause((cause) => Effect.sync(() => publishFailure(chunk, cause))),
+        );
       }
-    }).pipe(Effect.ignoreCause);
+    });
 
     Effect.runForkWith(context)(flushEffect);
   };
@@ -379,10 +381,12 @@ export function createFileMetadataAtoms<R, E>(
     state.flushScheduled = true;
     queueMicrotask(() => {
       state.flushScheduled = false;
-      if (state.pending.size === 0 || state.pendingSession !== session) return;
+      // A reconnect may have replaced the session after this flush was scheduled.
+      const pendingSession = state.pendingSession;
+      if (state.pending.size === 0 || pendingSession === null) return;
       const paths = [...state.pending];
       state.pending.clear();
-      runBatch(registry, environmentId, session, paths, context);
+      runBatch(registry, environmentId, pendingSession, paths, context);
     });
   };
 
@@ -586,7 +590,6 @@ export function createFileMetadataAtoms<R, E>(
 
   return {
     metadata,
-    retainThread: (_ref: ScopedThreadRef) => EMPTY_RETENTION_ATOM,
     rememberEntries,
     rememberFile,
     seedAfterRead,

@@ -130,7 +130,6 @@ export function createProjectEnvironmentAtoms<R, E>(
   };
   return {
     fileMetadata: fileMetadata.metadata,
-    fileMetadataThread: fileMetadata.retainThread,
     invalidateFileMetadata: createEnvironmentCommand(runtime, {
       label: "environment-data:filesystem:invalidate-metadata",
       execute: (input: { paths: ReadonlyArray<string> }, registry, environmentId) =>

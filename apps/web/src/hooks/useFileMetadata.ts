@@ -4,7 +4,6 @@ import {
   FILESYSTEM_METADATA_PATH_MAX_LENGTH,
   type EnvironmentId,
   type FilesystemEntryMetadata,
-  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
   joinPath,
@@ -80,7 +79,6 @@ export function getFileMetadataQueryAtom(
   environmentId: EnvironmentId,
   path: string,
   cwd?: string,
-  _threadRef?: ScopedThreadRef | null,
   literal = false,
 ) {
   const uri = /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
@@ -120,9 +118,7 @@ export function useFileMetadata(
 ): FilesystemEntryMetadata | null {
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const query =
-    environmentId && canRead
-      ? getFileMetadataQueryAtom(environmentId, path, cwd, null, true)
-      : null;
+    environmentId && canRead ? getFileMetadataQueryAtom(environmentId, path, cwd, true) : null;
   // Projecting only the fields a chip renders keeps normal file links from re-rendering when
   // stat results settle with the default file kind and no icon-changing MIME type.
   const projected =

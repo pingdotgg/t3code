@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
-  ThreadId,
   AuthFilesystemReadScope,
   EnvironmentAuthorizationError,
   type FilesystemEntryMetadata,
@@ -28,12 +27,14 @@ import { createFileMetadataAtoms } from "./fileMetadata.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("metadata-environment");
 const OTHER_ENVIRONMENT_ID = EnvironmentId.make("metadata-other-environment");
+const isEnvironmentNotRegistered = Schema.is(EnvironmentRegistry.EnvironmentNotRegisteredError);
 
 const makeHarness = Effect.fnUntraced(function* () {
   const batches: string[][] = [];
   const values = new Map<string, FilesystemEntryMetadata | null>();
   const failure = { denied: false };
   const response = { wait: Effect.void as Effect.Effect<void> };
+  const registration = { removed: false };
   const makeSession = () =>
     ({
       client: {
@@ -78,11 +79,13 @@ const makeHarness = Effect.fnUntraced(function* () {
     environmentId === OTHER_ENVIRONMENT_ID ? otherSupervisor : supervisor;
   const environmentRegistry = {
     run: (environmentId, effect) =>
-      Effect.provideService(
-        effect,
-        EnvironmentSupervisor.EnvironmentSupervisor,
-        getSupervisor(environmentId),
-      ),
+      registration.removed
+        ? Effect.fail(new EnvironmentRegistry.EnvironmentNotRegisteredError({ environmentId }))
+        : Effect.provideService(
+            effect,
+            EnvironmentSupervisor.EnvironmentSupervisor,
+            getSupervisor(environmentId),
+          ),
     followStream: (environmentId, stream) =>
       Stream.provideService(
         stream,
@@ -100,10 +103,10 @@ const makeHarness = Effect.fnUntraced(function* () {
   const atoms = createFileMetadataAtoms(runtime);
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-  const atom = (path: string, environmentId = ENVIRONMENT_ID, threadId?: ThreadId) =>
-    atoms.metadata({ environmentId, input: { path, ...(threadId ? { threadId } : {}) } });
-  const read = (path: string, environmentId = ENVIRONMENT_ID, threadId?: ThreadId) =>
-    AtomRegistry.getResult(registry, atom(path, environmentId, threadId), {
+  const atom = (path: string, environmentId = ENVIRONMENT_ID) =>
+    atoms.metadata({ environmentId, input: { path } });
+  const read = (path: string, environmentId = ENVIRONMENT_ID) =>
+    AtomRegistry.getResult(registry, atom(path, environmentId), {
       suspendOnWaiting: true,
     }).pipe(Effect.tap(() => Effect.yieldNow));
   const seed = (path: string, kind: "file" | "directory") =>
@@ -123,6 +126,7 @@ const makeHarness = Effect.fnUntraced(function* () {
     supervisor,
     failure,
     response,
+    registration,
   };
 });
 
@@ -193,33 +197,27 @@ describe("file metadata", () => {
     }),
   );
 
-  it.effect("shares cached metadata across threads and keeps hits warm past 60 seconds", () =>
+  it.effect("keeps hits warm past 60 seconds while misses expire", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();
       h.values.set("/workspace/app.ts", { kind: "file", byteLength: 42 });
-      const threadA = ThreadId.make("thread-a");
-      const threadB = ThreadId.make("thread-b");
 
-      expect(h.atom("/workspace/app.ts", ENVIRONMENT_ID, threadA)).toBe(
-        h.atom("/workspace/app.ts", ENVIRONMENT_ID, threadB),
-      );
-      expect(yield* h.read("/workspace/app.ts", ENVIRONMENT_ID, threadA)).toEqual({
+      expect(yield* h.read("/workspace/app.ts")).toEqual({
         kind: "file",
         byteLength: 42,
       });
-      expect(yield* h.read("/workspace/missing.ts", ENVIRONMENT_ID, threadA)).toBeNull();
+      expect(yield* h.read("/workspace/missing.ts")).toBeNull();
       expect(h.batches).toEqual([["/workspace/app.ts"], ["/workspace/missing.ts"]]);
 
-      // Revisiting after 2 minutes from another thread reuses warm hits while misses expire at 60s.
       yield* TestClock.adjust("2 minutes");
-      expect(yield* h.read("/workspace/app.ts", ENVIRONMENT_ID, threadB)).toEqual({
+      expect(yield* h.read("/workspace/app.ts")).toEqual({
         kind: "file",
         byteLength: 42,
       });
       expect(h.batches).toHaveLength(2);
 
       h.values.set("/workspace/missing.ts", { kind: "file", byteLength: 9 });
-      expect(yield* h.read("/workspace/missing.ts", ENVIRONMENT_ID, threadB)).toEqual({
+      expect(yield* h.read("/workspace/missing.ts")).toEqual({
         kind: "file",
         byteLength: 9,
       });
@@ -248,6 +246,16 @@ describe("file metadata", () => {
 
       expect(yield* Fiber.join(fiber)).toEqual({ kind: "file", byteLength: 20 });
       expect(h.batches).toEqual([["/workspace/file.ts"], ["/workspace/file.ts"]]);
+    }),
+  );
+
+  it.effect("settles reads when the environment is gone before the batch runs", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      h.registration.removed = true;
+      const error = yield* h.read("/workspace/a").pipe(Effect.flip);
+      expect(isEnvironmentNotRegistered(error)).toBe(true);
+      expect(h.batches).toEqual([]);
     }),
   );
 });
