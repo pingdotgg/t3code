@@ -764,6 +764,14 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         }),
       );
 
+      it.effect("--built --host :: targets the IPv6 loopback a v6-only wildcard answers on", () =>
+        Effect.gen(function* () {
+          const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "::" });
+          const serve = tailscaleCalls.find((args) => args.includes("--bg"));
+          assert.equal(serve?.at(-1), `http://[::1]:${env?.T3CODE_PORT}`);
+        }),
+      );
+
       // The server binds 127.0.0.1 for `localhost`; the name could reach another account's ::1.
       it.effect("--built --host localhost targets the backend's numeric loopback", () =>
         Effect.gen(function* () {

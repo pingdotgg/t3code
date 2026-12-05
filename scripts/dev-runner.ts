@@ -69,8 +69,9 @@ export function isProxiableBindHost(host: string): boolean {
  * family, where another account on this machine may be listening.
  */
 function backendLoopbackHost(host: string | undefined): string {
-  const normalized = host?.trim() ?? "";
-  return normalized === "::1" || normalized === "[::1]" ? "[::1]" : "127.0.0.1";
+  const normalized = host?.trim().replace(/^\[|\]$/gu, "") ?? "";
+  // A `::` wildcard can be IPv6-only (bindv6only), but it always answers on ::1.
+  return normalized === "::1" || normalized === "::" ? "[::1]" : "127.0.0.1";
 }
 
 export const DEFAULT_T3_HOME = Effect.map(Effect.service(Path.Path), (path) =>
@@ -194,7 +195,7 @@ export class DevRunnerHostNotProxiableError extends Schema.TaggedError<DevRunner
   },
 ) {
   override get message(): string {
-    return `--host ${this.host} cannot be combined with ${this.mode}: single-origin browser dev proxies the backend at localhost, and a backend bound only to ${this.host} leaves localhost unanswered, so every proxied request fails. Use a wildcard (0.0.0.0 or ::) to serve that interface and loopback together, or --share for remote access.`;
+    return `--host ${this.host} cannot be combined with ${this.mode}: single-origin browser dev proxies the backend over loopback, and a backend bound only to ${this.host} leaves loopback unanswered, so every proxied request fails. Use a wildcard (0.0.0.0 or ::) to serve that interface and loopback together, or --share for remote access.`;
   }
 }
 

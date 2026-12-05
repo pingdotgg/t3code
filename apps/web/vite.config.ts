@@ -186,8 +186,9 @@ function resolveDevProxyTarget(
   const port = Number(backendPort?.trim());
   if (Number.isInteger(port) && port > 0) {
     // Numeric: a `localhost` target can reach another account's listener on the other family.
-    const normalized = backendHost?.trim();
-    const loopback = normalized === "::1" || normalized === "[::1]" ? "[::1]" : "127.0.0.1";
+    const normalized = backendHost?.trim().replace(/^\[|\]$/gu, "");
+    // A `::` wildcard can be IPv6-only (bindv6only), but it always answers on ::1.
+    const loopback = normalized === "::1" || normalized === "::" ? "[::1]" : "127.0.0.1";
     return `http://${loopback}:${port}/`;
   }
 
