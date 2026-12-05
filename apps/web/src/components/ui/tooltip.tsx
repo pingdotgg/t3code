@@ -267,6 +267,20 @@ function TooltipTrigger({
   );
 }
 
+export type TooltipVariant = "default" | "glass" | "code" | "path";
+
+function TooltipPath({ children }: { children: string }) {
+  return (
+    <span dir="ltr" className="whitespace-pre-wrap">
+      {Array.from(children.matchAll(/[^\\/]*[\\/]+|[^\\/]+/gu), (segment) => (
+        <span key={segment.index} className="inline-block max-w-full align-top">
+          {segment[0]}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function TooltipPopup({
   className,
   align = "center",
@@ -280,7 +294,7 @@ function TooltipPopup({
   children,
   ...props
 }: UiSdkProps<typeof TooltipContentPrimitive> & {
-  variant?: "default" | "glass" | "code" | undefined;
+  variant?: TooltipVariant | undefined;
   /** Move to a new anchor at once rather than sliding from the previous one. */
   instantPosition?: boolean | undefined;
 }) {
@@ -306,9 +320,12 @@ function TooltipPopup({
         variant === "glass"
           ? "dropdown-glass shadow-xl shadow-black/25 before:hidden"
           : "border bg-popover not-dark:bg-clip-padding shadow-md/5",
-        variant === "code"
-          ? "max-w-120 wrap-anywhere whitespace-normal text-left font-mono text-[11px] leading-relaxed"
+        variant === "code" || variant === "path"
+          ? "wrap-anywhere whitespace-normal text-left font-mono text-[11px] leading-relaxed"
           : "max-w-80 wrap-anywhere whitespace-normal leading-snug",
+        variant === "code" && "max-w-120",
+        variant === "path" &&
+          "max-w-[min(30rem,var(--available-width))] data-open:pointer-events-auto",
         className,
       )}
       render={(contentProps, state) => {
@@ -327,7 +344,11 @@ function TooltipPopup({
     >
       <div className="contents" data-slot="tooltip-positioner">
         <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">
-          {children}
+          {variant === "path" && typeof children === "string" ? (
+            <TooltipPath>{children}</TooltipPath>
+          ) : (
+            children
+          )}
         </div>
       </div>
     </TooltipContentPrimitive>
@@ -344,6 +365,7 @@ export {
   Tooltip,
   TooltipTrigger,
   TooltipPopup,
+  TooltipPath,
   TooltipScrollDismissArea,
   useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,

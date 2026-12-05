@@ -54,10 +54,7 @@ describe("loadRepoEnv", () => {
 
   it("resolves WorkOS client ID with WRAPPER_ > VITE_ > WORKOS_ precedence and mirrors keys", () => {
     const repoRoot = makeTemporaryDirectory();
-    NodeFS.writeFileSync(
-      NodePath.join(repoRoot, ".env"),
-      "WORKOS_CLIENT_ID=client_workos\n",
-    );
+    NodeFS.writeFileSync(NodePath.join(repoRoot, ".env"), "WORKOS_CLIENT_ID=client_workos\n");
 
     expect(loadRepoEnv({ baseEnv: {}, repoRoot })).toMatchObject({
       WRAPPER_WORKOS_CLIENT_ID: "client_workos",

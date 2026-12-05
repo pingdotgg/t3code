@@ -1,5 +1,9 @@
 import * as Electron from "electron";
-import { toRendererAuthPayload, type AuthResult, type TokenStorage } from "@workos/authkit-electron";
+import {
+  toRendererAuthPayload,
+  type AuthResult,
+  type TokenStorage,
+} from "@workos/authkit-electron";
 import {
   IPC_CHANNELS,
   broadcastAuthChange,
@@ -77,7 +81,13 @@ export function isPermanentAuthRejection(error: unknown): boolean {
           : typeof record.statusCode === "number"
             ? record.statusCode
             : undefined;
-      if (status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+      if (
+        status !== undefined &&
+        status >= 400 &&
+        status < 500 &&
+        status !== 408 &&
+        status !== 429
+      ) {
         return true;
       }
       const code =
@@ -134,7 +144,9 @@ export function resolveWorkosClientId(
     : __WRAPPER_BUILD_WORKOS_CLIENT_ID__,
 ): string | undefined {
   const runtimeOverride = env.WRAPPER_WORKOS_CLIENT_ID;
-  const candidates = isPackaged ? [buildClientId, runtimeOverride] : [runtimeOverride, buildClientId];
+  const candidates = isPackaged
+    ? [buildClientId, runtimeOverride]
+    : [runtimeOverride, buildClientId];
   for (const candidate of candidates) {
     const trimmed = candidate?.trim();
     if (trimmed) {

@@ -123,67 +123,69 @@ describe("DesktopDeepLinks", () => {
     }),
   );
 
-  it.effect("routes buffered WorkOS open-url callbacks to DesktopWorkosAuth and reveals window", () =>
-    Effect.gen(function* () {
-      const listeners = new Map<string, (...args: unknown[]) => void>();
-      const handledCallbacks: string[] = [];
-      const revealedWindows: unknown[] = [];
-      const revealed = yield* Deferred.make<void>();
-      const appReady = yield* Deferred.make<void>();
-      const fakeWindow = { id: "main-window" };
-      const { electronApp, layer } = makeDeepLinksLayer({
-        isDevelopment: true,
-        listeners,
-        whenReady: Deferred.await(appReady),
-      });
+  it.effect(
+    "routes buffered WorkOS open-url callbacks to DesktopWorkosAuth and reveals window",
+    () =>
+      Effect.gen(function* () {
+        const listeners = new Map<string, (...args: unknown[]) => void>();
+        const handledCallbacks: string[] = [];
+        const revealedWindows: unknown[] = [];
+        const revealed = yield* Deferred.make<void>();
+        const appReady = yield* Deferred.make<void>();
+        const fakeWindow = { id: "main-window" };
+        const { electronApp, layer } = makeDeepLinksLayer({
+          isDevelopment: true,
+          listeners,
+          whenReady: Deferred.await(appReady),
+        });
 
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const deepLinks = yield* DesktopDeepLinks.DesktopDeepLinks;
-          const openUrl = listeners.get("open-url");
-          assert.isDefined(openUrl);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const deepLinks = yield* DesktopDeepLinks.DesktopDeepLinks;
+            const openUrl = listeners.get("open-url");
+            assert.isDefined(openUrl);
 
-          let prevented = false;
-          openUrl!(
-            {
-              preventDefault: () => {
-                prevented = true;
+            let prevented = false;
+            openUrl!(
+              {
+                preventDefault: () => {
+                  prevented = true;
+                },
               },
-            },
-            "wrapper-dev://auth/callback?code=test-code&state=test-state",
-          );
-          assert.isTrue(prevented);
+              "wrapper-dev://auth/callback?code=test-code&state=test-state",
+            );
+            assert.isTrue(prevented);
 
-          yield* deepLinks.configure.pipe(
-            Effect.provideService(ElectronApp.ElectronApp, electronApp),
-            Effect.provideService(ElectronWindow.ElectronWindow, {
-              currentMainOrFirst: Effect.succeedSome(fakeWindow),
-              reveal: (win: unknown) =>
-                Effect.sync(() => {
-                  revealedWindows.push(win);
-                }).pipe(Effect.andThen(Deferred.succeed(revealed, undefined)), Effect.asVoid),
-            } as unknown as ElectronWindow.ElectronWindow["Service"]),
-            Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
-            Effect.provideService(DesktopWorkosAuth.DesktopWorkosAuth, {
-              isConfigured: true,
-              handleCallbackUrl: (url: string) =>
-                Effect.sync(() => {
-                  handledCallbacks.push(url);
-                  return true;
-                }),
-            }),
-          );
+            yield* deepLinks.configure.pipe(
+              Effect.provideService(ElectronApp.ElectronApp, electronApp),
+              Effect.provideService(ElectronWindow.ElectronWindow, {
+                currentMainOrFirst: Effect.succeedSome(fakeWindow),
+                reveal: (win: unknown) =>
+                  Effect.sync(() => {
+                    revealedWindows.push(win);
+                  }).pipe(Effect.andThen(Deferred.succeed(revealed, undefined)), Effect.asVoid),
+              } as unknown as ElectronWindow.ElectronWindow["Service"]),
+              Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+              Effect.provideService(DesktopWorkosAuth.DesktopWorkosAuth, {
+                isConfigured: true,
+                handleCallbackUrl: (url: string) =>
+                  Effect.sync(() => {
+                    handledCallbacks.push(url);
+                    return true;
+                  }),
+              }),
+            );
 
-          assert.deepEqual(handledCallbacks, []);
-          yield* Deferred.succeed(appReady, undefined);
-          yield* Deferred.await(revealed);
-        }).pipe(Effect.provide(layer)),
-      ).pipe(Effect.provideService(HostProcess.Arguments, []));
+            assert.deepEqual(handledCallbacks, []);
+            yield* Deferred.succeed(appReady, undefined);
+            yield* Deferred.await(revealed);
+          }).pipe(Effect.provide(layer)),
+        ).pipe(Effect.provideService(HostProcess.Arguments, []));
 
-      assert.deepEqual(handledCallbacks, [
-        "wrapper-dev://auth/callback?code=test-code&state=test-state",
-      ]);
-      assert.deepEqual(revealedWindows, [fakeWindow]);
-    }),
+        assert.deepEqual(handledCallbacks, [
+          "wrapper-dev://auth/callback?code=test-code&state=test-state",
+        ]);
+        assert.deepEqual(revealedWindows, [fakeWindow]);
+      }),
   );
 });
