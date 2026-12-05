@@ -131,6 +131,7 @@ describe("chat canvas layout", () => {
     const density = (result: ReturnType<typeof layout>) => {
       const card = resolveThreadDetailsCardLayout({
         container,
+        width: 280,
         lane: { padding: 48, minChatWidth: 640 },
         frame: result.frame,
         overlapsDetailsCard: result.overlapsDetailsCard,
