@@ -85,8 +85,9 @@ the device grant expires long before someone returns to approve a machine an age
 - **Residual risk: a mistyped address.** Its owner could approve and control the machine. The CLI
   prints the masked address, and the request can be cancelled from the host.
 
-Thread setup tasks bind a request with an invite: the CLI sends only `hostInviteDigest(code)`, the
-relay allows one key per digest, and clients compare digests. It adds no authority.
+A setup invitation only ties a request to the thread that asked for it. The source server keeps the
+code's digest in that thread; the relay stores the digest and allows one request per digest. It
+grants no authority.
 
 ## T3 Chat plan cap link
 

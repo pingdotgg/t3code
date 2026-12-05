@@ -22,8 +22,10 @@ import { copyText } from "../../platform/native.ts";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import {
-  decideHostRequest,
+  approveManagedRelayHostRequestCommand,
   deregisterRelayEnvironment,
+  rejectManagedRelayHostRequestCommand,
+  useManagedRelayHostRequests,
   managedRelayQueries,
   presentCloudAccount,
   relayEnvironmentDiscovery,
@@ -73,24 +75,6 @@ function useManagedRelayEnvironments() {
   };
 }
 
-const EMPTY_HOST_REQUESTS_ATOM = Atom.make(
-  AsyncResult.success<ReadonlyArray<RelayHostRequest>>([]),
-).pipe(Atom.keepAlive, Atom.withLabel("nitro:managed-relay:host-requests:none"));
-
-function useManagedRelayHostRequests() {
-  const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
-  const result = useAtomValue(
-    accountId === null ? EMPTY_HOST_REQUESTS_ATOM : managedRelayQueries.hostRequestsAtom(accountId),
-  );
-  return {
-    ...readManagedRelaySnapshotState(result),
-    accountId,
-    refresh: () => {
-      if (accountId !== null) managedRelayQueries.refreshHostRequests(appAtomRegistry, accountId);
-    },
-  };
-}
-
 function observedLabel(request: RelayHostRequest): string | null {
   const observed = request.observed;
   if (!observed) return null;
@@ -117,12 +101,17 @@ function HostRequestRows() {
     if (accountId === null || pending.current) return;
     pending.current = true;
     setPendingId(request.requestId);
-    const result = await runAtomCommand(appAtomRegistry, decideHostRequest, {
-      accountId,
-      requestId: request.requestId,
-      decision,
-      hostKeyThumbprint: request.hostKeyThumbprint,
-    });
+    const result =
+      decision === "approve"
+        ? await runAtomCommand(appAtomRegistry, approveManagedRelayHostRequestCommand, {
+            accountId,
+            requestId: request.requestId,
+            hostKeyThumbprint: request.hostKeyThumbprint,
+          })
+        : await runAtomCommand(appAtomRegistry, rejectManagedRelayHostRequestCommand, {
+            accountId,
+            requestId: request.requestId,
+          });
     pending.current = false;
     setPendingId(null);
     if (result._tag === "Success") {

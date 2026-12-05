@@ -22,6 +22,7 @@ The command prints four verification words and exits. Nothing has to stay open. 
 
 - The machine never receives your account sign-in. It shows only what it says about itself (name, platform) and where T3 Connect saw it from.
 - A request expires after 7 days. Check or stop it on the machine with `t3 connect request status` or `t3 connect request cancel`. Add `--json` for scripts.
+- If an agent set up the machine, you can also add it from the card in that thread.
 - If you typed the wrong address, cancel the request. Only the owner of that address can see or approve it.
 
 ### Approve new devices

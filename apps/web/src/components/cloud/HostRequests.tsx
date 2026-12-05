@@ -10,7 +10,8 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
 
 import {
-  decideManagedRelayHostRequestCommand,
+  approveManagedRelayHostRequestCommand,
+  rejectManagedRelayHostRequestCommand,
   useManagedRelayHostRequests,
 } from "../../cloud/managedRelayState";
 import { relayFailureReason } from "../../cloud/relayFailureReason";
@@ -134,7 +135,8 @@ function HostRequestRow(props: {
 function useHostRequestDecision(accountId: string | null) {
   const gt = useGT();
   const m = useMessages();
-  const decide = useAtomCommand(decideManagedRelayHostRequestCommand, { reportFailure: false });
+  const approve = useAtomCommand(approveManagedRelayHostRequestCommand, { reportFailure: false });
+  const reject = useAtomCommand(rejectManagedRelayHostRequestCommand, { reportFailure: false });
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
     reportFailure: false,
   });
@@ -148,12 +150,14 @@ function useHostRequestDecision(accountId: string | null) {
     if (!accountId || pendingRef.current) return;
     pendingRef.current = true;
     setPending({ requestId: request.requestId, decision });
-    const result = await decide({
-      accountId,
-      requestId: request.requestId,
-      decision,
-      hostKeyThumbprint: request.hostKeyThumbprint,
-    });
+    const result =
+      decision === "approve"
+        ? await approve({
+            accountId,
+            requestId: request.requestId,
+            hostKeyThumbprint: request.hostKeyThumbprint,
+          })
+        : await reject({ accountId, requestId: request.requestId });
     pendingRef.current = false;
     setPending(null);
     if (result._tag === "Success") {
