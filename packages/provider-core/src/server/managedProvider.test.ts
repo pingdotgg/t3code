@@ -550,8 +550,8 @@ describe("makeManagedServerProvider", () => {
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
-  it.effect.each(["usage refresh", "full probe"] as const)(
-    "keeps the new account when the switch is seen by a %s",
+  it.effect.each(["usage refresh", "full probe", "unverified probe"] as const)(
+    "keeps the correct account across a concurrent %s",
     (switchSource) =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -570,7 +570,7 @@ describe("makeManagedServerProvider", () => {
             credentialFingerprint: "account-b",
             windows: [{ ...windows[0], usedPercent: 65 }],
           };
-          const usageSwitched = switchSource === "usage refresh";
+          const usageSwitched = switchSource !== "full probe";
           const usageProbe = yield* Ref.make<ServerProvider["usageLimits"]>(oldUsage);
           const provider = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
@@ -588,7 +588,12 @@ describe("makeManagedServerProvider", () => {
               Effect.as({
                 ...refreshedSnapshot,
                 auth: { status: "authenticated", label: usageSwitched ? "Old plan" : "New plan" },
-                usageLimits: usageSwitched ? oldUsage : newUsage,
+                usageLimits:
+                  switchSource === "unverified probe"
+                    ? { checkedAt: oldUsage.checkedAt, windows }
+                    : usageSwitched
+                      ? oldUsage
+                      : newUsage,
               }),
             ),
             checkUsageLimits: Ref.get(usageProbe),
@@ -658,7 +663,7 @@ describe("makeManagedServerProvider", () => {
           ),
           refreshOnInterval: false,
         });
-        yield* Stream.runHead(provider.streamChanges);
+        yield* provider.refresh;
         const refresh = yield* provider.refreshUsage!.pipe(
           Effect.forkScoped({ startImmediately: true }),
         );

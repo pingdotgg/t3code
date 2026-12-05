@@ -289,6 +289,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
         const { spawner } = yield* fakeVibeProcess((method, params) => {
           if (method === "session/list") {
             expect(params["includeArchived"]).toBe(true);
+            expect([null, "older"]).toContain(params["cursor"]);
             const session = {
               id: "latest",
               updatedAt: 2000,
@@ -2040,41 +2041,141 @@ describe("Vibe adapter against an in-memory app-server", () => {
     ),
   );
 
-  it.effect("retires the native runtime when it cannot decode an accepted turn start", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const vibe = yield* openFakeVibe((method) => {
-          if (method === "turn/start") return { result: { turn: { id: "unowned-turn" } } };
-          return undefined;
-        });
-        const { runtime, providerThread, threadId, modelSelection, runtimePolicy } = vibe;
-        const outcome = yield* runtime
-          .startTurn({
-            appThread: vibe.appThread,
-            threadId,
-            providerThread,
-            modelSelection,
-            runtimePolicy,
-            runId: RunId.make("start"),
-            attemptId: RunAttemptId.make("start-attempt"),
-            rootNodeId: NodeId.make("start-root"),
-            runOrdinal: 1,
-            providerTurnOrdinal: 1,
-            message: {
-              messageId: MessageId.make("start-message"),
-              text: "Continue the task",
-              attachments: [],
-              createdBy: "user",
-              creationSource: "web",
+  it.effect.each(["malformed", "missing", "observed"] as const)(
+    "reconciles an uncertain turn-start reply (%s)",
+    (mode) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const vibe = yield* openFakeVibe((method) => {
+            if (method === "turn/start") {
+              return mode === "malformed"
+                ? { result: { turn: { id: "unowned-turn" } } }
+                : { noReply: true };
+            }
+            return undefined;
+          });
+          const { runtime, providerThread, threadId, modelSelection, runtimePolicy } = vibe;
+          const start = yield* runtime
+            .startTurn({
+              appThread: vibe.appThread,
+              threadId,
+              providerThread,
+              modelSelection,
+              runtimePolicy,
+              runId: RunId.make("start"),
+              attemptId: RunAttemptId.make("start-attempt"),
+              rootNodeId: NodeId.make("start-root"),
+              runOrdinal: 1,
+              providerTurnOrdinal: 1,
+              message: {
+                messageId: MessageId.make("start-message"),
+                text: "Continue the task",
+                attachments: [],
+                createdBy: "user",
+                creationSource: "web",
+              },
+            })
+            .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+          yield* vibe.takeRequest("turn/start");
+          if (mode === "observed") {
+            const turnId = "accepted-turn";
+            yield* vibe.notify("turn/started", { turn: { id: turnId } });
+            yield* vibe.send({
+              jsonrpc: "2.0",
+              id: 501,
+              method: "callback/call",
+              params: {
+                sessionId: "native-session",
+                turnId,
+                callback: { callbackId: "approval", detail: { kind: "approval" } },
+              },
+            });
+            const { runtimeRequest } = yield* vibe.takeEvent("runtime_request.updated");
+            const respond = yield* runtime
+              .respondToRuntimeRequest({ requestId: runtimeRequest.id, decision: "accept" })
+              .pipe(Effect.forkScoped({ startImmediately: true }));
+            yield* TestClock.adjust("10 seconds");
+            expect((yield* Fiber.join(start))._tag).toBe("Success");
+            yield* Fiber.join(respond);
+            expect(yield* vibe.takeRequest("callback/result")).toMatchObject({
+              result: { callbackId: "approval" },
+            });
+          } else {
+            if (mode === "missing") yield* TestClock.adjust("10 seconds");
+            expect(yield* Fiber.join(start)).toMatchObject({
+              failure: { _tag: "ProviderAdapterProtocolError" },
+            });
+            expect(yield* vibe.takeRequest("session/stop")).toMatchObject({
+              sessionId: "native-session",
+            });
+          }
+        }).pipe(Effect.provide(layerTest)),
+      ),
+  );
+
+  it.effect.each([true, false])(
+    "reconciles a rewind with a lost reply when it applied (%s)",
+    (applied) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const history = [
+            {
+              id: "first",
+              role: "user",
+              turnId: "kept",
+              type: "message",
+              content: [{ type: "text", text: "Keep this" }],
             },
-          })
-          .pipe(Effect.result);
-        expect(outcome).toMatchObject({ failure: { _tag: "ProviderAdapterProtocolError" } });
-        expect(yield* vibe.takeRequest("session/stop")).toMatchObject({
-          sessionId: "native-session",
-        });
-      }).pipe(Effect.provide(layerTest)),
-    ),
+            {
+              id: "anchor",
+              role: "user",
+              turnId: "removed",
+              type: "message",
+              content: [{ type: "text", text: "Remove this" }],
+            },
+          ];
+          let rewinds = 0;
+          const vibe = yield* openFakeVibe((method) => {
+            if (method === "session/history/list") return { result: { items: history } };
+            if (method === "session/rewind") {
+              rewinds++;
+              if (applied) history.pop();
+              return { noReply: true };
+            }
+            return undefined;
+          });
+          const turn = checkpointTurn(vibe.providerThread, "kept", 1);
+          const rewind = yield* vibe.runtime
+            .rollbackThread({
+              providerThread: vibe.providerThread,
+              providerThreadTurns: [turn, checkpointTurn(vibe.providerThread, "removed", 2)],
+              target: {
+                type: "provider_turn",
+                appRunOrdinal: 1,
+                providerTurn: turn,
+                checkpointId: CheckpointId.make("rewind"),
+              },
+            })
+            .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+          expect(yield* vibe.takeRequest("session/rewind")).toMatchObject({
+            entryId: "anchor",
+            inplace: true,
+          });
+          yield* TestClock.adjust("30 seconds");
+          const outcome = yield* Fiber.join(rewind);
+          if (applied) {
+            expect(outcome).toMatchObject({ success: { messages: [{ text: "Keep this" }] } });
+          } else {
+            expect(outcome).toMatchObject({
+              failure: { _tag: "ProviderAdapterRollbackThreadError" },
+            });
+            expect(yield* Effect.flip(Stream.runDrain(vibe.runtime.events))).toMatchObject({
+              detail: "Could not confirm the Vibe rewind after its reply timed out.",
+            });
+          }
+          expect(rewinds).toBe(1);
+        }).pipe(Effect.provide(layerTest)),
+      ),
   );
 
   it.effect.each(["rejected", "malformed", "late malformed", "full access denied"] as const)(

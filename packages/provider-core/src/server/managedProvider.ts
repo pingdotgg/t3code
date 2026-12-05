@@ -387,14 +387,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               probedSnapshot.auth.workspaceId !== previous.workspaceId);
           const concurrentUsage = publishedUsage !== beforeProbe.usageLimits;
           const staleAccountProbe =
-            switchedAccount &&
+            (switchedAccount || !sameAccount) &&
+            probedSnapshot.auth.status !== "unauthenticated" &&
             hasNewAccountEvidence(
               accountEvidence(beforeProbe.auth, beforeProbe.usageLimits),
               currentAccount,
             ) &&
             publishedUsage !== undefined &&
-            probedUsage !== undefined &&
-            Date.parse(publishedUsage.checkedAt) >= Date.parse(probedUsage.checkedAt);
+            (probedUsage === undefined ||
+              Date.parse(publishedUsage.checkedAt) >= Date.parse(probedUsage.checkedAt));
           const keepConcurrentUsage =
             staleAccountProbe ||
             (!switchedAccount &&
