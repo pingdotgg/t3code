@@ -20,6 +20,7 @@ import * as AcpClient from "./client.ts";
 import * as AcpSchema from "./_generated/schema.gen.ts";
 import * as AcpSchemaV1 from "./_generated/schema-v1.gen.ts";
 import * as AcpError from "./errors.ts";
+import type * as AcpCompat from "./compat.ts";
 import type * as AcpProtocol from "./protocol.ts";
 import {
   encodeJsonl,
@@ -968,6 +969,104 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         assert.deepEqual(yield* Fiber.join(deleteFiber), {});
         yield* Scope.close(scope, Exit.void);
       }),
+  );
+
+  it.effect("keeps advertised ACP v2 commands from new, resume and fork replies", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const acp = yield* AcpClient.make(stdio);
+      const notifications = yield* Ref.make<ReadonlyArray<AcpCompat.SessionNotification>>([]);
+      yield* acp.handleSessionUpdate((notification) =>
+        Ref.update(notifications, (current) => [...current, notification]),
+      );
+      const exchange = <A, E, R>(request: Effect.Effect<A, E, R>, result: unknown) =>
+        Effect.gen(function* () {
+          const fiber = yield* request.pipe(Effect.forkScoped);
+          const { id } = yield* Queue.take(output).pipe(
+            Effect.flatMap(
+              Schema.decodeEffect(
+                Schema.fromJsonString(
+                  Schema.Struct({ id: Schema.Union([Schema.Number, Schema.String]) }),
+                ),
+              ),
+            ),
+          );
+          yield* Queue.offer(
+            input,
+            yield* encodeJsonl(jsonRpcResponse(Schema.Unknown), {
+              jsonrpc: "2.0",
+              id,
+              result,
+            }),
+          );
+          return yield* Fiber.join(fiber);
+        });
+
+      yield* exchange(acp.agent.initialize({ protocolVersion: 2 }), {
+        protocolVersion: 2,
+        info: { name: "test-agent", version: "1.0.0" },
+        capabilities: { session: { fork: {} } },
+      });
+      const availableCommands = [
+        { type: "command", name: "help", description: "Show help" },
+        {
+          type: "command",
+          name: "plugin-check",
+          description: "Check plugin",
+          input: { hint: "topic" },
+        },
+        { type: "command", name: "$demo-skill", description: "Apply skill" },
+        { type: "future", name: "unknown", description: "Unsupported command type" },
+      ];
+      const expected = [
+        { name: "help", description: "Show help", input: null },
+        {
+          name: "plugin-check",
+          description: "Check plugin",
+          input: { type: "text", hint: "topic" },
+        },
+        { name: "$demo-skill", description: "Apply skill", input: null },
+      ] satisfies ReadonlyArray<AcpCompat.AvailableCommand>;
+      const cwd = "/workspace";
+      const sessionId = "session-1";
+      assert.deepInclude(
+        yield* exchange(acp.agent.createSession({ cwd, mcpServers: [] }), {
+          sessionId,
+          availableCommands,
+        }),
+        { availableCommands: expected },
+      );
+      assert.deepInclude(
+        yield* exchange(acp.agent.resumeSession({ cwd, sessionId }), {
+          availableCommands: [],
+        }),
+        { availableCommands: [] },
+      );
+      assert.deepInclude(
+        yield* exchange(acp.agent.loadSession({ cwd, sessionId }), { availableCommands }),
+        { availableCommands: expected },
+      );
+      assert.notProperty(
+        yield* exchange(acp.agent.resumeSession({ cwd, sessionId }), {}),
+        "availableCommands",
+      );
+      assert.deepInclude(
+        yield* exchange(acp.agent.forkSession({ cwd, sessionId }), {
+          sessionId: "fork",
+          availableCommands,
+        }),
+        { availableCommands: expected },
+      );
+      assert.deepEqual(
+        (yield* Ref.get(notifications)).map(({ sessionId, update }) => [sessionId, update]),
+        [
+          [sessionId, { sessionUpdate: "available_commands_update", availableCommands: expected }],
+          [sessionId, { sessionUpdate: "available_commands_update", availableCommands: [] }],
+          [sessionId, { sessionUpdate: "available_commands_update", availableCommands: expected }],
+          ["fork", { sessionUpdate: "available_commands_update", availableCommands: expected }],
+        ],
+      );
+    }),
   );
 
   it.effect("preserves exact ids for parallel requests with identical payloads", () =>

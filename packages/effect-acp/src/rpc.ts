@@ -162,14 +162,18 @@ const CompatLogoutV1Rpc = Rpc.make(V1_AGENT_METHODS.logout, {
   error: AcpSchemaV1.Error,
 });
 
+// The pinned ACP schema predates setup-time command advertisements.
+const setupCommandFields = { availableCommands: Schema.optionalKey(Schema.Unknown) };
+
 const CompatNewSessionRpc = Rpc.make(AGENT_METHODS.session_new, {
   payload: Schema.Union([AcpSchema.NewSessionRequest, AcpSchemaV1.NewSessionRequest]),
   success: Schema.Union([
     Schema.Struct({
       ...AcpSchemaV1.NewSessionResponse.fields,
+      ...setupCommandFields,
       models: Schema.optionalKey(Schema.NullOr(AcpCompat.SessionModelState)),
     }),
-    AcpSchema.NewSessionResponse,
+    Schema.Struct({ ...AcpSchema.NewSessionResponse.fields, ...setupCommandFields }),
   ]),
   error: AcpSchema.Error,
 });
@@ -194,9 +198,10 @@ const CompatForkSessionRpc = Rpc.make(AGENT_METHODS.session_fork, {
   success: Schema.Union([
     Schema.Struct({
       ...AcpSchemaV1.ForkSessionResponse.fields,
+      ...setupCommandFields,
       models: Schema.optionalKey(Schema.NullOr(AcpCompat.SessionModelState)),
     }),
-    AcpSchema.ForkSessionResponse,
+    Schema.Struct({ ...AcpSchema.ForkSessionResponse.fields, ...setupCommandFields }),
   ]),
   error: AcpSchema.Error,
 });
@@ -206,9 +211,10 @@ const CompatResumeSessionRpc = Rpc.make(AGENT_METHODS.session_resume, {
   success: Schema.Union([
     Schema.Struct({
       ...AcpSchemaV1.ResumeSessionResponse.fields,
+      ...setupCommandFields,
       models: Schema.optionalKey(Schema.NullOr(AcpCompat.SessionModelState)),
     }),
-    AcpSchema.ResumeSessionResponse,
+    Schema.Struct({ ...AcpSchema.ResumeSessionResponse.fields, ...setupCommandFields }),
   ]),
   error: AcpSchema.Error,
 });

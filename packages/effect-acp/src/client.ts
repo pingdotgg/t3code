@@ -723,16 +723,56 @@ function isV2InitializeResponse(
   return "info" in response;
 }
 
+const decodeSetupCommand = Schema.decodeUnknownOption(
+  Schema.Struct({
+    ...AcpSchemaV2.AvailableCommand.fields,
+    type: Schema.optionalKey(Schema.Literal("command")),
+    input: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+
+const decodeSetupCommandTextInput = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.optionalKey(Schema.Literal("text")),
+    hint: Schema.String,
+  }),
+);
+
+function normalizeV1SessionSetupResponse<A extends { readonly availableCommands?: unknown }>(
+  response: A,
+) {
+  const { availableCommands: _v2Commands, ...rest } = response;
+  return rest;
+}
+
 function normalizeV2SessionSetupResponse(
-  response:
+  response: (
     | AcpSchemaV2.NewSessionResponse
     | AcpSchemaV2.ResumeSessionResponse
-    | AcpSchemaV2.ForkSessionResponse,
+    | AcpSchemaV2.ForkSessionResponse
+  ) & { readonly availableCommands?: unknown },
 ) {
   const configOptions = normalizeConfigOptions(response.configOptions);
+  const availableCommands = Array.isArray(response.availableCommands)
+    ? response.availableCommands.flatMap((entry): ReadonlyArray<AcpSchema.AvailableCommand> => {
+        const decoded = decodeSetupCommand(entry);
+        if (Option.isNone(decoded)) return [];
+        const { name, description, input, _meta } = decoded.value;
+        const textInput = decodeSetupCommandTextInput(input);
+        return [
+          {
+            name,
+            description,
+            input: Option.isSome(textInput) ? { type: "text", hint: textInput.value.hint } : null,
+            ...(_meta === undefined ? {} : { _meta }),
+          },
+        ];
+      })
+    : undefined;
   return {
     ...("sessionId" in response ? { sessionId: response.sessionId } : {}),
     ...(configOptions === undefined ? {} : { configOptions }),
+    ...(availableCommands === undefined ? {} : { availableCommands }),
     ...(response._meta === undefined ? {} : { _meta: response._meta }),
   };
 }
@@ -892,6 +932,22 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
       ? unknownExtRequestHandler(method, params, context)
       : Effect.fail(AcpError.AcpRequestError.methodNotFound(method));
   };
+
+  // Use the existing command update path for both setup replies and later notifications.
+  const publishSetupCommands = (
+    sessionId: string,
+    availableCommands: ReadonlyArray<AcpSchema.AvailableCommand> | undefined,
+  ) =>
+    availableCommands === undefined
+      ? Effect.void
+      : dispatchNotification({
+          _tag: "SessionUpdate",
+          method: "session/update",
+          params: {
+            sessionId,
+            update: { sessionUpdate: "available_commands_update", availableCommands },
+          },
+        });
 
   const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
     stdio: stdio,
@@ -1140,7 +1196,12 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
           ? callRpc(
               AGENT_METHODS.session_new,
               rpc[AGENT_METHODS.session_new](payload as AcpSchemaV1.NewSessionRequest),
-            ).pipe(Effect.map((response) => response as AcpSchema.NewSessionResponse))
+            ).pipe(
+              Effect.map(
+                (response) =>
+                  normalizeV1SessionSetupResponse(response) as AcpSchema.NewSessionResponse,
+              ),
+            )
           : callRpc(
               AGENT_METHODS.session_new,
               rpc[AGENT_METHODS.session_new]({
@@ -1153,6 +1214,9 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                   normalizeV2SessionSetupResponse(
                     response as AcpSchemaV2.NewSessionResponse,
                   ) as AcpSchema.NewSessionResponse,
+              ),
+              Effect.tap(({ sessionId, availableCommands }) =>
+                publishSetupCommands(sessionId, availableCommands),
               ),
             ),
       loadSession: (payload) =>
@@ -1171,6 +1235,9 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                     response as AcpSchemaV2.ResumeSessionResponse,
                   ) as AcpSchema.LoadSessionResponse,
               ),
+              Effect.tap(({ availableCommands }) =>
+                publishSetupCommands(payload.sessionId, availableCommands),
+              ),
             ),
       listSessions: (payload) =>
         callRpc(AGENT_METHODS.session_list, rpc[AGENT_METHODS.session_list](payload)).pipe(
@@ -1181,7 +1248,12 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
           ? callRpc(
               AGENT_METHODS.session_fork,
               rpc[AGENT_METHODS.session_fork](payload as AcpSchemaV1.ForkSessionRequest),
-            ).pipe(Effect.map((response) => response as AcpSchema.ForkSessionResponse))
+            ).pipe(
+              Effect.map(
+                (response) =>
+                  normalizeV1SessionSetupResponse(response) as AcpSchema.ForkSessionResponse,
+              ),
+            )
           : callRpc(
               AGENT_METHODS.session_fork,
               rpc[AGENT_METHODS.session_fork](toV2ForkRequest(payload)),
@@ -1192,13 +1264,21 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                     response as AcpSchemaV2.ForkSessionResponse,
                   ) as AcpSchema.ForkSessionResponse,
               ),
+              Effect.tap(({ sessionId, availableCommands }) =>
+                publishSetupCommands(sessionId, availableCommands),
+              ),
             ),
       resumeSession: (payload) =>
         negotiatedProtocolGeneration === 1
           ? callRpc(
               AGENT_METHODS.session_resume,
               rpc[AGENT_METHODS.session_resume](payload as AcpSchemaV1.ResumeSessionRequest),
-            ).pipe(Effect.map((response) => response as AcpSchema.ResumeSessionResponse))
+            ).pipe(
+              Effect.map(
+                (response) =>
+                  normalizeV1SessionSetupResponse(response) as AcpSchema.ResumeSessionResponse,
+              ),
+            )
           : callRpc(
               AGENT_METHODS.session_resume,
               rpc[AGENT_METHODS.session_resume](
@@ -1210,6 +1290,9 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                   normalizeV2SessionSetupResponse(
                     response as AcpSchemaV2.ResumeSessionResponse,
                   ) as AcpSchema.ResumeSessionResponse,
+              ),
+              Effect.tap(({ availableCommands }) =>
+                publishSetupCommands(payload.sessionId, availableCommands),
               ),
             ),
       closeSession: (payload) =>

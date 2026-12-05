@@ -174,6 +174,7 @@ export interface NewSessionResponse {
   readonly sessionId: string;
   readonly modes?: SessionModeState | null;
   readonly configOptions?: ReadonlyArray<SessionConfigOption> | null;
+  readonly availableCommands?: ReadonlyArray<AvailableCommand>;
   readonly _meta?: Meta;
 }
 
@@ -181,6 +182,7 @@ export interface LoadSessionResponse {
   readonly models?: SessionModelState | null;
   readonly modes?: SessionModeState | null;
   readonly configOptions?: ReadonlyArray<SessionConfigOption> | null;
+  readonly availableCommands?: ReadonlyArray<AvailableCommand>;
   readonly _meta?: Meta;
 }
 
