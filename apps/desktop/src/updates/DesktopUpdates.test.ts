@@ -1,7 +1,11 @@
 import * as NodeModule from "node:module";
 
 import { assert, describe, it } from "@effect/vitest";
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DesktopUpdateStateSchema } from "@t3tools/contracts";
+import {
+  DESKTOP_UPDATE_RESTART_MARKER_FILE,
+  DesktopUpdateStateSchema,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts";
 import { computeReleaseNotes } from "electron-updater/out/providers/GitHubProvider.js";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -24,6 +28,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
+import { makeQuietRelaunchController } from "./QuietRelaunchObserver.ts";
 import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
@@ -1719,6 +1724,183 @@ describe("DesktopUpdates under a managed policy", () => {
           assert.equal(harness.quitAndInstalls(), 1);
         }),
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect(
+    "defers a full quiet install without closing tunnels or writing markers when a tunnel opens after the observer re-read",
+    () => {
+      let activeTunnels = 0;
+      let tunnelReads = 0;
+      let fenceHeld = false;
+      const releasedLeases: string[] = [];
+      const harness = makeHarness({
+        activeTunnelCount: Effect.sync(() => activeTunnels),
+        acquireQuietInstallFence: Effect.sync(() => {
+          if (fenceHeld || activeTunnels > 0) return false;
+          fenceHeld = true;
+          return true;
+        }),
+        releaseQuietInstallFence: Effect.sync(() => {
+          fenceHeld = false;
+        }),
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          harness.emit("update-available", { version: "1.2.4" });
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          const controller = yield* makeQuietRelaunchController({
+            isOccluded: Effect.succeed(true),
+            isScreenLocked: Effect.succeed(false),
+            getActiveTunnelCount: Effect.sync(() => {
+              tunnelReads += 1;
+              const sampled = activeTunnels;
+              // Simulate a tunnel opening right after the observer's post-probe re-read.
+              if (tunnelReads === 2) {
+                activeTunnels = 1;
+              }
+              return sampled;
+            }),
+            hasLocalBackend: Effect.succeed(true),
+            getAutomationMode: Effect.succeed("install-when-idle"),
+            getDownloadedVersion: updates.getState.pipe(
+              Effect.map((state) =>
+                state.status === "downloaded" ? state.downloadedVersion : null,
+              ),
+            ),
+            getDownloadedProtocolVersion: Effect.succeed(ORCHESTRATION_PROTOCOL_VERSION),
+            isManualArmed: Effect.succeed(false),
+            probeServer: ({ requestId }) =>
+              Effect.succeedSome({
+                version: 1,
+                type: "quietRestartProbeResult",
+                requestId,
+                admitted: true,
+                mode: "full",
+                blockers: [],
+                serverVersion: "1.2.3",
+                serverProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                pendingBackendRollover: false,
+              }),
+            releaseServerLease: (requestId) =>
+              Effect.sync(() => {
+                releasedLeases.push(requestId);
+              }),
+            executeQuietInstall: (mode, expectedVersion) =>
+              updates
+                .installQuiet({ mode, expectedVersion })
+                .pipe(Effect.map((result) => result.accepted && !result.failed)),
+            publishStatus: updates.setQuietRelaunchStatus,
+            getDetachedBackendVersion: Effect.succeed(null),
+            rolloverDetachedBackend: Effect.succeed(false),
+          });
+
+          yield* controller.evaluate;
+
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.deepEqual(harness.installSteps, []);
+          assert.equal(harness.updateRestartMarkers.size, 0);
+          assert.isUndefined(harness.updateInProgressMarker());
+          assert.isUndefined(harness.quietRelaunchMarker());
+          assert.equal(harness.installRecords.size, 0);
+          assert.isFalse(fenceHeld);
+          assert.deepEqual(releasedLeases, ["quiet-relaunch-1"]);
+          assert.equal((yield* updates.getState).status, "downloaded");
+
+          // Once the tunnel closes, the full quiet install acquires the fence and proceeds.
+          activeTunnels = 0;
+          yield* controller.evaluate;
+          assert.isTrue(fenceHeld);
+          assert.equal(harness.quitAndInstalls(), 1);
+          assert.deepEqual(harness.installSteps, ["closeSshTunnels", "quitAndInstall"]);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect(
+    "installQuiet in full mode releases the SSH fence on marker failure and install recovery, and ui-only skips it",
+    () => {
+      const markerFailureHarness = makeHarness({ failQuietRelaunchMarkerWrite: true });
+      const installFailureHarness = makeHarness({
+        quitAndInstall: Effect.fail(
+          new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+            channel: "latest",
+            isSilent: true,
+            isForceRunAfter: true,
+            cause: new Error("installer failed"),
+          }),
+        ),
+      });
+      const uiOnlyHarness = makeHarness();
+
+      return Effect.gen(function* () {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            markerFailureHarness.emit("update-available", { version: "1.2.4" });
+            markerFailureHarness.emit("update-downloaded", { version: "1.2.4" });
+            yield* flushCallbacks;
+
+            const result = yield* updates.installQuiet({
+              mode: "full",
+              expectedVersion: "1.2.4",
+            });
+            assert.isFalse(result.accepted);
+            assert.isFalse(result.failed);
+            assert.equal(markerFailureHarness.sshQuietInstallFenceAcquires(), 1);
+            assert.equal(markerFailureHarness.sshQuietInstallFenceReleases(), 1);
+            assert.isFalse(markerFailureHarness.sshQuietInstallFenceHeld());
+            assert.equal(markerFailureHarness.updateRestartMarkers.size, 0);
+            assert.isUndefined(markerFailureHarness.updateInProgressMarker());
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), markerFailureHarness.layer)));
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            installFailureHarness.emit("update-available", { version: "1.2.4" });
+            installFailureHarness.emit("update-downloaded", { version: "1.2.4" });
+            yield* flushCallbacks;
+
+            const result = yield* updates.installQuiet({
+              mode: "full",
+              expectedVersion: "1.2.4",
+            });
+            assert.isTrue(result.accepted);
+            assert.isTrue(result.failed);
+            assert.equal(installFailureHarness.sshQuietInstallFenceAcquires(), 1);
+            assert.equal(installFailureHarness.sshQuietInstallFenceReleases(), 1);
+            assert.isFalse(installFailureHarness.sshQuietInstallFenceHeld());
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), installFailureHarness.layer)));
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            uiOnlyHarness.emit("update-available", { version: "1.2.4" });
+            uiOnlyHarness.emit("update-downloaded", { version: "1.2.4" });
+            yield* flushCallbacks;
+
+            const result = yield* updates.installQuiet({
+              mode: "ui-only",
+              expectedVersion: "1.2.4",
+            });
+            assert.isTrue(result.accepted);
+            assert.equal(uiOnlyHarness.sshQuietInstallFenceAcquires(), 0);
+            assert.equal(uiOnlyHarness.sshQuietInstallFenceReleases(), 0);
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), uiOnlyHarness.layer)));
+      });
     },
   );
 

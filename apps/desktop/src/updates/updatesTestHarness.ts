@@ -50,6 +50,9 @@ export interface UpdatesHarnessOptions {
   readonly wslBackend?: boolean;
   /** Fails writes of the quiet relaunch marker, as on a full or read-only disk. */
   readonly failQuietRelaunchMarkerWrite?: boolean;
+  readonly activeTunnelCount?: Effect.Effect<number>;
+  readonly acquireQuietInstallFence?: Effect.Effect<boolean>;
+  readonly releaseQuietInstallFence?: Effect.Effect<void>;
 }
 
 export function makeHarness(options: UpdatesHarnessOptions = {}) {
@@ -63,6 +66,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const listeners = new Map<string, Set<(...args: readonly unknown[]) => void>>();
   const sentStates: DesktopUpdateState[] = [];
   const installSteps: string[] = [];
+  let sshQuietInstallFenceHeld = false;
+  let sshQuietInstallFenceAcquires = 0;
+  let sshQuietInstallFenceReleases = 0;
 
   const addListener = (eventName: string, listener: (...args: readonly unknown[]) => void) => {
     const eventListeners = listeners.get(eventName) ?? new Set();
@@ -153,7 +159,21 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   } satisfies ElectronWindow.ElectronWindow["Service"]);
 
   const layerSshEnvironment = Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {
-    activeTunnelCount: Effect.succeed(0),
+    activeTunnelCount: options.activeTunnelCount ?? Effect.succeed(0),
+    acquireQuietInstallFence:
+      options.acquireQuietInstallFence ??
+      Effect.sync(() => {
+        sshQuietInstallFenceAcquires += 1;
+        if (sshQuietInstallFenceHeld) return false;
+        sshQuietInstallFenceHeld = true;
+        return true;
+      }),
+    releaseQuietInstallFence:
+      options.releaseQuietInstallFence ??
+      Effect.sync(() => {
+        sshQuietInstallFenceReleases += 1;
+        sshQuietInstallFenceHeld = false;
+      }),
     closeAllTunnels: Effect.sync(() => {
       installSteps.push("closeSshTunnels");
     }),
@@ -347,6 +367,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     checkCount: () => checkCount,
     quitAndInstalls: () => quitAndInstallCount,
     installSteps,
+    sshQuietInstallFenceHeld: () => sshQuietInstallFenceHeld,
+    sshQuietInstallFenceAcquires: () => sshQuietInstallFenceAcquires,
+    sshQuietInstallFenceReleases: () => sshQuietInstallFenceReleases,
     updateRestartMarkers,
     updateInProgressMarker: () =>
       [...updateMarkerContents].find(([path]) => path.endsWith("/desktop-update-in-progress"))?.[1],

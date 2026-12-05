@@ -929,8 +929,14 @@ export const make = Effect.gen(function* () {
       })),
     );
 
+  const sshQuietInstallFenceHeldRef = yield* Ref.make(false);
+  const releaseSshQuietInstallFence = Ref.getAndSet(sshQuietInstallFenceHeldRef, false).pipe(
+    Effect.flatMap((held) => (held ? sshEnvironment.releaseQuietInstallFence : Effect.void)),
+  );
+
   const resetInstallAction = Effect.all(
     [
+      releaseSshQuietInstallFence,
       finishUpdateAction("install"),
       Ref.set(desktopState.quitting, false),
       Ref.set(installRunningBackendsRef, []),
@@ -953,6 +959,7 @@ export const make = Effect.gen(function* () {
     );
     if (!ownsRecovery) return;
 
+    yield* releaseSshQuietInstallFence;
     yield* Ref.set(desktopState.quitting, false);
     yield* removeUpdateRestartMarker;
     yield* removeUpdateInProgressMarker;
@@ -1033,6 +1040,24 @@ export const make = Effect.gen(function* () {
         return yield* Effect.gen(function* () {
           const { downloadedVersion } = yield* Ref.get(updateStateRef);
           const isUiOnlySwap = quietOptions?.mode === "ui-only";
+          const isFullQuietInstall = quietOptions?.mode === "full";
+
+          if (isFullQuietInstall) {
+            const fenceAcquired = yield* Effect.uninterruptible(
+              sshEnvironment.acquireQuietInstallFence.pipe(
+                Effect.tap((acquired) =>
+                  acquired ? Ref.set(sshQuietInstallFenceHeldRef, true) : Effect.void,
+                ),
+              ),
+            );
+            if (!fenceAcquired) {
+              yield* logUpdaterWarning("An SSH tunnel is active; deferring the quiet install.", {
+                version: downloadedVersion,
+              });
+              yield* resetInstallAction;
+              return { accepted: false, completed: false, failed: false };
+            }
+          }
 
           if (quietOptions !== undefined && downloadedVersion !== null) {
             const markerWritten = yield* writeQuietRelaunchMarker(
