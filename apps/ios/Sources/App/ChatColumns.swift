@@ -38,24 +38,25 @@ final class ChatColumns: UIViewController {
 
     private func layoutColumns() {
         let bounds = view.bounds
-        guard let width else {
-            (active == .main ? main : second).view.frame = bounds
-            return
-        }
         let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         #if canImport(UIKit, _version: 9127.0.85)
-        // Leave the fold outside both child safe areas. Otherwise the navigation
-        // bars can alternately add and remove the same inset during layout.
+        // The workspace can switch to one column while this view still spans
+        // the inner display. Stretching a nested split over the hinge at that
+        // point can hang UIKit while it computes the new safe area.
         if #available(iOS 27.1, *), let fold = view.reservedRegions(kind: .division).map(\.frame).first(where: {
             $0.height > $0.width && $0.minX > bounds.minX && $0.maxX < bounds.maxX
         }) {
             let left = bounds.divided(atDistance: fold.minX - bounds.minX, from: .minXEdge).slice
             let right = bounds.divided(atDistance: bounds.maxX - fold.maxX, from: .maxXEdge).slice
-            main.view.frame = rtl ? right : left
-            second.view.frame = rtl ? left : right
+            if main.parent === self { main.view.frame = rtl ? right : left }
+            if second.parent === self { second.view.frame = rtl ? left : right }
             return
         }
         #endif
+        guard let width else {
+            (active == .main ? main : second).view.frame = bounds
+            return
+        }
         let edge = rtl ? view.safeAreaInsets.left : view.safeAreaInsets.right
         let split = bounds.divided(atDistance: min(bounds.width, width + edge), from: rtl ? .minXEdge : .maxXEdge)
         main.view.frame = split.remainder
