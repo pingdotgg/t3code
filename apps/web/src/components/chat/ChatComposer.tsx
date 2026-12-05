@@ -2400,6 +2400,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submissionIntent?: ComposerSubmissionIntent,
     options?: { readonly afterDictation?: boolean; readonly fromShortcut?: boolean },
   ) => {
+    // Like Claude and Codex, Enter during voice input only finishes the recording into the
+    // composer; a second Enter sends. The send button still finishes and sends in one go.
+    if (voiceInputActive && options?.fromShortcut) {
+      event?.preventDefault();
+      if (speechInput.state.phase === "recording") void speechInput.stop();
+      return false;
+    }
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -2572,6 +2579,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeTurnDefault: followUpBehavior,
         }),
         intent,
+        { fromShortcut: true },
       );
     },
   });
