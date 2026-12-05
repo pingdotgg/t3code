@@ -1240,6 +1240,7 @@ function RenderedMarkdownSurface({
 }) {
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
+  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const onTaskListChange = readOnly
     ? undefined
     : ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
@@ -1253,7 +1254,7 @@ function RenderedMarkdownSurface({
 
   return (
     <ChunkedMarkdown
-      {...splitMarkdown(contents)}
+      {...splitMarkdown(contents, undefined, { math })}
       cwd={cwd}
       relativePath={relativePath}
       threadRef={threadRef}
