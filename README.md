@@ -14,6 +14,7 @@ A personal, local-first, zero-telemetry fork of [T3 Code](https://github.com/pin
 5. **CLI-first, remotely maintainable providers:** Prefer globally installed CLIs on `PATH` (e.g. `agy`, Codex, Claude) over opaque app-managed runtimes, paired with reusable inline terminals across the UI.
 6. **Low-friction upstream syncing:** Track `upstream/main` cleanly by keeping mTalk additions isolated in fork-only `*/mtalk/` directories and guarded by `check:mtalk` + `sync:upstream`.
 7. **Public-repo hygiene:** Never commit personal machine names, private paths, or account/project IDs.
+8. **On-device dictation on iPhone:** Parakeet v3 runs on the phone itself (FluidAudio / Core ML) after a one-time download, so dictation works without a Mac or a connection, including on iOS 18–25; the mic stays in every text box and explains when voice can't be used.
 
 ## Fork Invariants
 

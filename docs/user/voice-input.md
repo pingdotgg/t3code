@@ -9,6 +9,8 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
   - **A connected environment**: Sends audio over your authenticated connection to transcribe locally on that host and discards the audio. Never silently fails over to another host.
   - **Cloud providers (OpenAI, Grok Voice Transcribe, OpenRouter)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. OpenRouter lets each user pick a model from its live STT catalog and requests zero data retention.
 - **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on**. Keep T3 Code open while dictating on Android.
+  - **Parakeet on iPhone and iPad**: Under **Settings → Voice → Method on this device**, download **Parakeet v3** (about 480 MB, iOS 18+, 25 European languages detected automatically) to transcribe on the device without Apple Speech. Keep the app open until the download finishes; an interrupted download shows **Resume**. Text appears after you finish, and audio never leaves the device. Devices with less than 4 GB of memory can't run it, and some older 4 GB models run it more slowly.
+  - The mic stays in every text box that supports dictation. If the destination you chose can't be used right now (an environment is offline, or Parakeet isn't downloaded), tapping it tells you why instead of switching engines.
 
 ## Set up a local transcription model
 

@@ -16,6 +16,37 @@
       ]
     },
     {
+      "bundles": ["ios"],
+      "includeInBundles": ["mobile"],
+      "license": "Apache-2.0",
+      "name": "FluidAudio",
+      "version": "0.15.8",
+      "sourceUrl": "https://github.com/FluidInference/FluidAudio/tree/v0.15.8",
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0",
+          "preamble": [
+            "mTalk builds the speech recognition (ASR) sources of FluidAudio 0.15.8 by the FluidInference Team, unmodified, for on-device dictation on iOS."
+          ]
+        }
+      ]
+    },
+    {
+      "bundles": ["ios"],
+      "includeInBundles": ["mobile"],
+      "license": "CC-BY-4.0",
+      "name": "Parakeet TDT 0.6B v3 (Core ML)",
+      "sourceUrl": "https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml",
+      "generatedNotices": [
+        {
+          "licenseId": "CC-BY-4.0",
+          "preamble": [
+            "Parakeet TDT 0.6B v3 by NVIDIA (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), converted to Core ML by FluidInference (https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml), is licensed under CC BY 4.0. mTalk downloads it to the device only when you choose to, and does not modify it."
+          ]
+        }
+      ]
+    },
+    {
       "bundles": ["desktop", "mobile", "web"],
       "license": "MIT",
       "name": "GitHub gemoji alias data",
