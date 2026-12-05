@@ -48,10 +48,35 @@ function remarkWithoutAutolinkLiterals(this: Processor) {
   });
 }
 
+function remarkInlineOnly(this: Processor) {
+  (this.data().micromarkExtensions ??= []).push({
+    disable: {
+      null: [
+        "blockQuote",
+        "codeFenced",
+        "codeIndented",
+        "definition",
+        "gfmTable",
+        "headingAtx",
+        "htmlFlow",
+        "list",
+        "setextUnderline",
+        "thematicBreak",
+      ],
+    },
+  });
+}
+
 const literalTildeParser = unified()
   .use(remarkParse)
   .use(remarkGfm, { singleTilde: false })
   .use(remarkWithoutAutolinkLiterals);
+
+const inlineLiteralTildeParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm, { singleTilde: false })
+  .use(remarkWithoutAutolinkLiterals)
+  .use(remarkInlineOnly);
 export type MarkdownNode = Root | RootContent;
 
 // A message usually reaches native unchanged by the HTML pass, so the file link pass after it
@@ -716,79 +741,235 @@ interface OffsetRange {
   readonly end: number;
 }
 
-/** Queries must come in ascending offset order, so each range is read once. */
-function rangesContain(ranges: OffsetRange[]): (offset: number) => boolean {
-  ranges.sort((a, b) => a.start - b.start);
+/** O(1) amortized for ascending queries; resets cleanly if a caller queries an earlier offset. */
+function rangesContain(ranges: readonly OffsetRange[]): (offset: number) => boolean {
+  const sorted = [...ranges].sort((a, b) => a.start - b.start);
   let next = 0;
   let end = 0;
+  let lastOffset = -1;
   return (offset) => {
-    while (ranges[next] && ranges[next]!.start <= offset) {
-      end = Math.max(end, ranges[next]!.end);
+    if (offset < lastOffset) {
+      next = 0;
+      end = 0;
+    }
+    lastOffset = offset;
+    while (sorted[next] && sorted[next]!.start <= offset) {
+      end = Math.max(end, sorted[next]!.end);
       next += 1;
     }
     return offset < end;
   };
 }
 
-function nativeMathContains(source: string, scope: MarkdownNode): (offset: number) => boolean {
-  const marks: Array<OffsetRange & { value: string }> = [];
+const ASCII_PUNCT = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
+const ANGLE_AUTOLINK_START =
+  /^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s\x00-\x1f]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)>/;
+
+function scanCodeSpanEnd(
+  source: string,
+  start: number,
+  limit: number,
+  missingLengths?: Set<number>,
+): { readonly ticks: number; readonly close: number } {
+  let ticks = 1;
+  while (start + ticks < limit && source[start + ticks] === "`") ticks += 1;
+  if (missingLengths?.has(ticks)) return { ticks, close: -1 };
+  let search = start + ticks;
+  while (search < limit) {
+    if (source[search] === "`") {
+      let len = 1;
+      while (search + len < limit && source[search + len] === "`") len += 1;
+      if (len === ticks) return { ticks, close: search + len };
+      search += len;
+    } else {
+      search += 1;
+    }
+  }
+  missingLengths?.add(ticks);
+  return { ticks, close: -1 };
+}
+
+function matchAngleAutolinkEnd(source: string, start: number, limit: number): number {
+  const match = ANGLE_AUTOLINK_START.exec(source.slice(start, limit));
+  return match ? start + match[0].length : -1;
+}
+
+/**
+ * Find md4c Phase-A atomic spans (`md_collect_marks`): bracket math (`\(...\)`, `\[...\]`),
+ * backtick code spans, and angle autolinks. In md4c these resolve left-to-right on raw lines
+ * before brackets, table cell splitting, emphasis, or dollar math.
+ */
+function nativeAtomicSpans(
+  source: string,
+  rangeStart: number,
+  rangeEnd: number,
+  latexMath: boolean,
+): OffsetRange[] {
+  const ranges: OffsetRange[] = [];
+  const missingBackticks = new Set<number>();
+  const missingBracketClosers = new Set<string>();
+  let index = rangeStart;
+  while (index < rangeEnd) {
+    const ch = source[index]!;
+    if (ch === "\\" && index + 1 < rangeEnd) {
+      const next = source[index + 1]!;
+      if (latexMath && (next === "(" || next === "[")) {
+        const closer = next === "(" ? ")" : "]";
+        if (!missingBracketClosers.has(closer)) {
+          let scan = index + 2;
+          let found = -1;
+          while (scan + 1 < rangeEnd) {
+            if (source[scan] === "\\") {
+              const escaped = source[scan + 1]!;
+              if (escaped === closer) {
+                found = scan + 2;
+                break;
+              }
+              scan += escaped === "\r" || escaped === "\n" ? 1 : 2;
+            } else {
+              scan += 1;
+            }
+          }
+          if (found !== -1) {
+            ranges.push({ start: index, end: found });
+            index = found;
+            continue;
+          }
+          missingBracketClosers.add(closer);
+        }
+      }
+      index += ASCII_PUNCT.test(next) ? 2 : 1;
+      continue;
+    }
+    if (ch === "`") {
+      const { ticks, close } = scanCodeSpanEnd(source, index, rangeEnd, missingBackticks);
+      if (close !== -1) {
+        ranges.push({ start: index, end: close });
+        index = close;
+      } else {
+        index += ticks;
+      }
+      continue;
+    }
+    if (ch === "<") {
+      const autolinkEnd = matchAngleAutolinkEnd(source, index, rangeEnd);
+      if (autolinkEnd !== -1) {
+        ranges.push({ start: index, end: autolinkEnd });
+        index = autolinkEnd;
+        continue;
+      }
+    }
+    index += 1;
+  }
+  return ranges;
+}
+
+/**
+ * Resolve md4c dollar math (`$...$` / `$$...$$`) within one inline scope (`md_analyze_link_contents`).
+ * Invalidates pending dollar openers when a nested emphasis, delete, or spoiler span closes
+ * (`md_pop_openers`), and resets at native table cell boundaries (`|`) outside atomic spans.
+ */
+function nativeDollarMathContains(
+  source: string,
+  scope: MarkdownNode,
+  atomicContains?: (offset: number) => boolean,
+): (offset: number) => boolean {
+  const ranges: OffsetRange[] = [];
+  const openers: Array<OffsetRange & { value: string }> = [];
+  let spoilerOpener: number | undefined;
+  const inTableRow = scope.type === "tableRow";
+  const boundary = /[\s\p{P}\p{S}]/u;
+
+  const popAfter = (spanStart: number) => {
+    while (openers.length > 0 && openers.at(-1)!.start >= spanStart) openers.pop();
+    if (spoilerOpener !== undefined && spoilerOpener >= spanStart) spoilerOpener = undefined;
+  };
+
+  const resetCell = () => {
+    openers.length = 0;
+    spoilerOpener = undefined;
+  };
+
+  let cursor = scope.position?.start.offset ?? 0;
+  const checkCellBoundaries = (until: number) => {
+    if (!inTableRow || until <= cursor) return;
+    for (let pos = cursor; pos < until; pos += 1) {
+      if (source[pos] === "|" && !isEscaped(source, pos) && !atomicContains?.(pos)) {
+        resetCell();
+      }
+    }
+    cursor = until;
+  };
+
   const collect = (node: MarkdownNode) => {
     const { position } = node;
-    if (position?.start.offset === undefined) return;
-    const offset = position.start.offset;
-    // md4c resolves explicit links before math and bare autolinks after it.
+    const offset = position?.start.offset;
+    const nodeEnd = position?.end.offset;
+    if (offset === undefined || nodeEnd === undefined) return;
+    checkCellBoundaries(offset);
+    // md4c resolves links and images before dollar math and analyzes their interiors separately.
     if (
       node !== scope &&
       (node.type === "linkReference" ||
+        node.type === "image" ||
+        node.type === "imageReference" ||
         (node.type === "link" && (source[offset] === "[" || source[offset] === "<")))
-    )
+    ) {
+      cursor = Math.max(cursor, nodeEnd);
       return;
-    if ("children" in node) node.children.forEach(collect);
-    if (node.type !== "text") return;
-    const raw = source.slice(offset, position.end.offset);
-    for (const match of raw.matchAll(/\\[\\$()[\]]|\$+/g)) {
-      const value = match[0];
-      if (value === "\\\\" || value === "\\$" || value.length > 2) continue;
-      const start = offset + match.index;
-      marks.push({ start, end: start + value.length, value });
     }
+    if (node.type === "inlineCode" || node.type === "html") {
+      cursor = Math.max(cursor, nodeEnd);
+      return;
+    }
+    if (node.type === "text") {
+      cursor = Math.max(cursor, nodeEnd);
+      const raw = source.slice(offset, nodeEnd);
+      for (const match of raw.matchAll(/\\[\\$|]|\$+|\|+/g)) {
+        const value = match[0];
+        if (value === "\\\\" || value === "\\$" || value === "\\|") continue;
+        const start = offset + match.index;
+        if (atomicContains?.(start)) continue;
+        const end = start + value.length;
+        if (value[0] === "|") {
+          if (inTableRow) {
+            resetCell();
+          } else if (value.length === 2) {
+            if (spoilerOpener !== undefined) {
+              popAfter(spoilerOpener);
+              spoilerOpener = undefined;
+            } else {
+              spoilerOpener = start;
+            }
+          }
+          continue;
+        }
+        if (value.length > 2) continue;
+        // md4c cannot close a formula before a word or digit, as in a second price.
+        const after = source.codePointAt(end);
+        const canClose = after === undefined || boundary.test(String.fromCodePoint(after));
+        if (canClose && openers.length > 0 && openers.at(-1)!.value === value) {
+          const opener = openers.at(-1)!;
+          ranges.push({ start: opener.start, end });
+          popAfter(opener.start);
+          openers.length = 0;
+          continue;
+        }
+        const before = Array.from(source.slice(Math.max(0, start - 2), start)).at(-1);
+        if (before === undefined || boundary.test(before)) {
+          openers.push({ start, end, value });
+        }
+      }
+      return;
+    }
+    if (!("children" in node)) return;
+    const isResolvedSpan =
+      node !== scope &&
+      (node.type === "emphasis" || node.type === "strong" || node.type === "delete");
+    node.children.forEach(collect);
+    if (isResolvedSpan) popAfter(offset);
   };
   collect(scope);
-  const ranges: OffsetRange[] = [];
-  const missingClosers = new Set<string>();
-  const boundary = /[\s\p{P}\p{S}]/u;
-  let opener: (typeof marks)[number] | undefined;
-  for (let index = 0; index < marks.length; index += 1) {
-    const mark = marks[index]!;
-    const { value, start, end } = mark;
-    if (value === "\\(" || value === "\\[") {
-      const closer = value === "\\(" ? "\\)" : "\\]";
-      if (missingClosers.has(closer)) continue;
-      let next = index + 1;
-      while (next < marks.length && marks[next]!.value !== closer) next += 1;
-      if (next === marks.length) {
-        missingClosers.add(closer);
-        continue;
-      }
-      ranges.push({ start, end: marks[next]!.end });
-      index = next;
-      continue;
-    }
-    if (!value.startsWith("$")) continue;
-    // md4c cannot close a formula before a word or digit, as in a second price.
-    const after = source.codePointAt(end);
-    if (
-      opener?.value === value &&
-      (after === undefined || boundary.test(String.fromCodePoint(after)))
-    ) {
-      ranges.push({ start: opener.start, end });
-      opener = undefined;
-    } else {
-      const before = Array.from(source.slice(Math.max(0, start - 2), start)).at(-1);
-      if (before === undefined || boundary.test(before)) opener = mark;
-    }
-  }
-
   return rangesContain(ranges);
 }
 
@@ -853,54 +1034,45 @@ function scanPermissiveSegment(
   return { end: off, components };
 }
 
-function backtickCodeContains(
-  source: string,
-  rangeStart: number,
-  rangeEnd: number,
-): (offset: number) => boolean {
-  const raw = source.slice(rangeStart, rangeEnd);
-  const ranges: OffsetRange[] = [];
-  const missingLengths = new Set<number>();
-  let index = 0;
-  while (index < raw.length) {
-    if (raw[index] === "\\") {
-      index += 2;
+function isBlockquotePrefix(source: string, index: number): boolean {
+  let lineStart = index;
+  while (lineStart > 0 && source[lineStart - 1] !== "\n" && source[lineStart - 1] !== "\r") {
+    lineStart -= 1;
+  }
+  return /^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+|>[ \t]?)*>$/.test(source.slice(lineStart, index));
+}
+
+function findBracketLabelEnd(source: string, openBracket: number, limit: number): number {
+  const missingBackticks = new Set<number>();
+  let depth = 1;
+  let pos = openBracket + 1;
+  while (pos < limit) {
+    const ch = source[pos]!;
+    if (ch === "\\" && pos + 1 < limit) {
+      pos += 2;
       continue;
     }
-    if (raw[index] !== "`") {
-      index += 1;
+    if (ch === "`") {
+      const { ticks, close } = scanCodeSpanEnd(source, pos, limit, missingBackticks);
+      pos = close !== -1 ? close : pos + ticks;
       continue;
     }
-    let ticks = 1;
-    while (index + ticks < raw.length && raw[index + ticks] === "`") ticks += 1;
-    if (missingLengths.has(ticks)) {
-      index += ticks;
-      continue;
-    }
-    let search = index + ticks;
-    let close = -1;
-    while (search < raw.length) {
-      if (raw[search] === "`") {
-        let len = 1;
-        while (search + len < raw.length && raw[search + len] === "`") len += 1;
-        if (len === ticks) {
-          close = search + len;
-          break;
-        }
-        search += len;
-      } else {
-        search += 1;
+    if (ch === "<") {
+      const autolinkEnd = matchAngleAutolinkEnd(source, pos, limit);
+      if (autolinkEnd !== -1) {
+        pos = autolinkEnd;
+        continue;
       }
     }
-    if (close !== -1) {
-      ranges.push({ start: rangeStart + index, end: rangeStart + close });
-      index = close;
-    } else {
-      missingLengths.add(ticks);
-      index += ticks;
+    if (ch === "[") {
+      depth += 1;
+    } else if (ch === "]") {
+      depth -= 1;
+      if (depth === 0) return pos;
     }
+    pos += 1;
   }
-  return rangesContain(ranges);
+  return -1;
 }
 
 /** Find md4c permissive URL/WWW autolinks inside one text node (matching `enrmrkd.c`). */
@@ -908,7 +1080,10 @@ function permissiveUrlAutolinks(
   source: string,
   nodeStart: number,
   nodeEnd: number,
-  insideInlineContainer: boolean,
+  atInlineStart: boolean,
+  atInlineEnd: boolean,
+  inBlockquote: boolean,
+  inTableCell: boolean,
 ): Array<{ start: number; end: number; scheme: boolean; url: string }> {
   const raw = source.slice(nodeStart, nodeEnd);
   if (!raw.includes("://") && !raw.includes("www.")) return [];
@@ -920,12 +1095,17 @@ function permissiveUrlAutolinks(
     if (beg < minStart) continue;
     const scheme = match[0] !== "www.";
     const prev = beg > 0 ? source[beg - 1] : undefined;
+    const afterBlockquoteMarker = inBlockquote && prev === ">" && isBlockquotePrefix(source, beg);
+    const afterTablePipe =
+      inTableCell && beg === nodeStart && prev === "|" && !isEscaped(source, beg - 1);
     const validBefore =
       prev === undefined ||
       prev === "\r" ||
       prev === "\n" ||
       /[\s({[]/u.test(prev) ||
-      (beg === nodeStart && (insideInlineContainer || prev === ">" || prev === "|"));
+      (beg === nodeStart && atInlineStart) ||
+      afterBlockquoteMarker ||
+      afterTablePipe;
     if (!validBefore) continue;
 
     // Limit scan to the current line; advance monotonically so long lines stay linear.
@@ -996,13 +1176,15 @@ function permissiveUrlAutolinks(
 
     const next = end < source.length ? source[end] : undefined;
     const afterAllowed = scheme ? SCHEME_AFTER_CHARS : WWW_AFTER_CHARS;
+    const beforeTablePipe = inTableCell && end === nodeEnd && next === "|";
     const validAfter =
       next === undefined ||
       next === "\r" ||
       next === "\n" ||
       /\s/u.test(next) ||
       afterAllowed.includes(next) ||
-      (end === nodeEnd && (insideInlineContainer || next === "|"));
+      (end === nodeEnd && atInlineEnd) ||
+      beforeTablePipe;
     if (!validAfter) continue;
 
     urls.push({ start: beg, end, scheme, url: source.slice(beg, end) });
@@ -1011,11 +1193,14 @@ function permissiveUrlAutolinks(
   return urls;
 }
 
-/** md4c accepts single-tilde strikethrough. Escape prose after the other native rewrites. */
-export function markdownWithLiteralTildes(markdown: string, latexMath: boolean): string {
-  const firstTilde = markdown.indexOf("~");
-  if (firstTilde === -1 || markdown.indexOf("~", firstTilde + 1) === -1) return markdown;
-  const [, source] = splitLeadingBom(markdown);
+function rewriteLiteralTildes(
+  source: string,
+  latexMath: boolean,
+  tildeParser: typeof literalTildeParser,
+  initialInsideLink: boolean,
+): string {
+  const firstTilde = source.indexOf("~");
+  if (firstTilde === -1 || source.indexOf("~", firstTilde + 1) === -1) return source;
   const edits: MarkdownEdit[] = [];
   const escapeProseRange = (
     rangeStart: number,
@@ -1038,20 +1223,56 @@ export function markdownWithLiteralTildes(markdown: string, latexMath: boolean):
   const visit = (
     node: MarkdownNode,
     skip?: (offset: number) => boolean,
-    insideInlineContainer = false,
-    insideLink = false,
+    atInlineStart = false,
+    atInlineEnd = false,
+    insideLink = initialInsideLink,
+    inBlockquote = false,
+    inTableCell = false,
   ) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start === undefined || end === undefined) return;
     // Angle autolinks render their URI literally without strikethrough or entity decoding.
     if (node.type === "link" && source[start] === "<") return;
+    if (node.type === "image" || node.type === "imageReference") {
+      if (skip?.(start) || source[start] !== "!" || source[start + 1] !== "[") return;
+      const labelStart = start + 2;
+      const labelEnd =
+        node.type === "imageReference" && node.referenceType !== "full"
+          ? end - (node.referenceType === "collapsed" ? 3 : 1)
+          : findBracketLabelEnd(source, start + 1, end);
+      if (labelEnd <= labelStart) return;
+      const altSource = source.slice(labelStart, labelEnd);
+      if (!altSource.includes("~")) return;
+      const altRewritten = rewriteLiteralTildes(
+        altSource,
+        latexMath,
+        inlineLiteralTildeParser,
+        insideLink,
+      );
+      if (altRewritten === altSource) return;
+      if (node.type === "imageReference" && node.referenceType !== "full") {
+        // Promote shortcut/collapsed image references to full so the reference lookup stays intact.
+        edits.push({ start: labelStart, end, content: `${altRewritten}][${altSource}]` });
+      } else {
+        edits.push({ start: labelStart, end: labelEnd, content: altRewritten });
+      }
+      return;
+    }
     if (node.type === "text") {
       const raw = source.slice(start, end);
       if (!raw.includes("~")) return;
       const urls = insideLink
         ? []
-        : permissiveUrlAutolinks(source, start, end, insideInlineContainer);
+        : permissiveUrlAutolinks(
+            source,
+            start,
+            end,
+            atInlineStart,
+            atInlineEnd,
+            inBlockquote,
+            inTableCell,
+          );
       if (urls.length === 0) {
         escapeProseRange(start, end, skip);
         return;
@@ -1085,36 +1306,51 @@ export function markdownWithLiteralTildes(markdown: string, latexMath: boolean):
       return;
     }
     if (!("children" in node)) return;
-    // md4c pairs backticks across table pipes before splitting cells, unlike micromark.
-    if (node.type === "tableRow") {
-      const row = source.slice(start, end);
-      if (row.includes("`") && row.includes("~")) {
-        const insideCode = backtickCodeContains(source, start, end);
-        const outside = skip;
-        skip = (offset) => Boolean(outside?.(offset) || insideCode(offset));
+    const isPhaseAScope =
+      node.type === "paragraph" || node.type === "heading" || node.type === "tableRow";
+    const isMathScope = isPhaseAScope || node.type === "link" || node.type === "linkReference";
+    let atomicRanges: OffsetRange[] | undefined;
+    if (isMathScope) {
+      const slice = source.slice(start, end);
+      if (slice.includes("~")) {
+        const needsAtomicScan =
+          isPhaseAScope &&
+          ((node.type === "tableRow" && (slice.includes("`") || slice.includes("<"))) ||
+            (latexMath && (slice.includes("\\(") || slice.includes("\\["))));
+        if (needsAtomicScan) {
+          atomicRanges = nativeAtomicSpans(source, start, end, latexMath);
+          if (atomicRanges.length > 0) {
+            const insideAtomic = rangesContain(atomicRanges);
+            const outside = skip;
+            skip = (offset) => Boolean(outside?.(offset) || insideAtomic(offset));
+          }
+        }
+        if (latexMath && slice.includes("$")) {
+          const atomicCheck = atomicRanges ? rangesContain(atomicRanges) : skip;
+          const insideDollar = nativeDollarMathContains(source, node, atomicCheck);
+          const outside = skip;
+          skip = (offset) => Boolean(outside?.(offset) || insideDollar(offset));
+        }
       }
     }
-    if (
-      latexMath &&
-      (node.type === "paragraph" ||
-        node.type === "heading" ||
-        node.type === "tableRow" ||
-        node.type === "link" ||
-        node.type === "linkReference") &&
-      source.slice(start, end).includes("~")
-    ) {
-      const inside = nativeMathContains(source, node);
-      const outside = skip;
-      skip = (offset) => Boolean(outside?.(offset) || inside(offset));
-    }
-    const nextInlineContainer =
-      insideInlineContainer ||
-      node.type === "emphasis" ||
-      node.type === "strong" ||
-      node.type === "delete";
+    const isInlineContainer =
+      node.type === "emphasis" || node.type === "strong" || node.type === "delete";
     const nextInsideLink = insideLink || node.type === "link" || node.type === "linkReference";
+    const nextInBlockquote = inBlockquote || node.type === "blockquote";
+    const nextInTableCell = inTableCell || node.type === "tableCell";
     const before = edits.length;
-    node.children.forEach((child) => visit(child, skip, nextInlineContainer, nextInsideLink));
+    const lastIndex = node.children.length - 1;
+    node.children.forEach((child, index) =>
+      visit(
+        child,
+        skip,
+        (isInlineContainer || atInlineStart) && index === 0,
+        (isInlineContainer || atInlineEnd) && index === lastIndex,
+        nextInsideLink,
+        nextInBlockquote,
+        nextInTableCell,
+      ),
+    );
     if (node.type === "linkReference" && node.referenceType !== "full" && edits.length > before) {
       // A shortcut or collapsed reference uses the original label to look up its definition.
       const labelEnd = end - (node.referenceType === "collapsed" ? 3 : 1);
@@ -1125,8 +1361,17 @@ export function markdownWithLiteralTildes(markdown: string, latexMath: boolean):
       });
     }
   };
-  visit(literalTildeParser.parse(markdown));
-  return applyMarkdownEdits(markdown, edits);
+  visit(tildeParser.parse(source));
+  return applyMarkdownEdits(source, edits);
+}
+
+/** md4c accepts single-tilde strikethrough. Escape prose after the other native rewrites. */
+export function markdownWithLiteralTildes(markdown: string, latexMath: boolean): string {
+  const firstTilde = markdown.indexOf("~");
+  if (firstTilde === -1 || markdown.indexOf("~", firstTilde + 1) === -1) return markdown;
+  const [bom, source] = splitLeadingBom(markdown);
+  const rewritten = rewriteLiteralTildes(source, latexMath, literalTildeParser, false);
+  return rewritten === source ? markdown : bom + rewritten;
 }
 
 /** Native media slots only cover standalone images; nested file embeds must become links. */

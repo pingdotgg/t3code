@@ -88,7 +88,11 @@ describe("literal tildes in native Markdown", () => {
       "[10~20]",
       "[10~20][]",
       "[10~20][ref~x]",
-      `![map](${url})`,
+      `![a~b~c](${url})`,
+      "![a `1~2~3` b~c~d](https://example.com/img.png)",
+      "![10~20]",
+      "![10~20][]",
+      "![10~20][ref~x]",
       `\n\n[10~20]: ${url}`,
       `\n[ref~x]: ${url}`,
     ].join(" ");
@@ -111,22 +115,41 @@ describe("literal tildes in native Markdown", () => {
       ...Array.from({ length: 3 }, () => [url, "10~20"]),
     ]);
     expect(
-      [...blocks, ...blocks.flatMap((block) => block.children ?? [])].find(
-        (node) => node.type === "Image",
-      )?.attributes?.url,
-    ).toBe(url);
+      [...blocks, ...blocks.flatMap((block) => block.children ?? [])]
+        .filter((node) => node.type === "Image")
+        .map((node) => [node.attributes?.url, node.children]),
+    ).toEqual([
+      [url, [nativeText("a~b~c")]],
+      [
+        "https://example.com/img.png",
+        [nativeText("a "), { type: "Code", children: [nativeText("1~2~3")] }, nativeText(" b~c~d")],
+      ],
+      ...Array.from({ length: 3 }, () => [url, [nativeText("10~20")]]),
+    ]);
   });
 
   it("keeps md4c autolink boundaries for JSON, CJK, and paragraphs with bracketed URLs or emails", async () => {
-    const bracketedCases = [
-      "[source: https://example.com/docs] Latency is 10~20ms (about 80~90% faster).",
-      'Visit "www.example.com" in about 10~20 minutes (80~90% sure).',
-      "Contact [john@example.com] about the 10~20ms and 80~90% numbers.",
-      "array[0 is at https://example.com/x and takes 10~20ms or 80~90%",
+    const bracketedCases: Array<readonly [source: string, expectedLinks: readonly string[]]> = [
+      [
+        "[source: https://example.com/docs] Latency is 10~20ms (about 80~90% faster).",
+        ["https://example.com/docs"],
+      ],
+      ['Visit "www.example.com" in about 10~20 minutes (80~90% sure).', []],
+      [
+        "Contact [john@example.com] about the 10~20ms and 80~90% numbers.",
+        ["mailto:john@example.com"],
+      ],
+      [
+        "array[0 is at https://example.com/x and takes 10~20ms or 80~90%",
+        ["https://example.com/x"],
+      ],
     ];
-    for (const source of bracketedCases) {
+    for (const [source, expectedLinks] of bracketedCases) {
       const nodes = (await parseNative(render(source))).children?.[0]?.children ?? [];
       expect(nodes.some((node) => node.type === "Strikethrough")).toBe(false);
+      expect(
+        nodes.filter((node) => node.type === "Link").map((node) => node.attributes?.url),
+      ).toEqual(expectedLinks);
       const flatText = nodes
         .map((node) =>
           node.type === "Link" ? (node.children?.[0]?.content ?? "") : (node.content ?? ""),
@@ -237,6 +260,28 @@ describe("literal tildes in native Markdown", () => {
       },
     ]);
 
+    const afterAngleLink = "<https://first.example>https://second.example/~u/a~b";
+    expect((await parseNative(render(afterAngleLink))).children?.[0]?.children).toEqual([
+      {
+        type: "Link",
+        attributes: { url: "https://first.example" },
+        children: [nativeText("https://first.example")],
+      },
+      nativeText("https://second.example/~u/a~b"),
+    ]);
+
+    const quoteAfterAngleLink = "> <https://first.example>https://second.example/~u/a~b";
+    expect(
+      (await parseNative(render(quoteAfterAngleLink))).children?.[0]?.children?.[0]?.children,
+    ).toEqual([
+      {
+        type: "Link",
+        attributes: { url: "https://first.example" },
+        children: [nativeText("https://first.example")],
+      },
+      nativeText("https://second.example/~u/a~b"),
+    ]);
+
     const tightTable = (await parseNative(render("| URL |\n|---|\n|https://example.com/~u/a~b|")))
       .children?.[0];
     expect(JSON.stringify(tightTable)).toContain('"type":"Link"');
@@ -278,13 +323,61 @@ describe("literal tildes in native Markdown", () => {
     expect(
       markdownForNativeRendering("~10\n\n$$\na~b~c\n$$", ENRICHED_INLINE_FILE_LINK_REGEX, true),
     ).toBe("&#126;10\n\n$$\na~b~c\n$$");
-    // md4c pairs bracket math before it splits a table row at pipes.
+    // md4c pairs bracket math before it splits a table row at pipes, but splits cells before dollar math.
     const tableMath = String.raw`| Formula | Note |
 |---|---|
 | \(\left|a~b~c\right|\) | n~m |`;
     expect(markdownForNativeRendering(tableMath, ENRICHED_INLINE_FILE_LINK_REGEX, true)).toBe(
       tableMath.replace("n~m", "n&#126;m"),
     );
+
+    const tableDollarAcross = "| A | B |\n|---|---|\n| $5 | a~b~c $ |";
+    const tableDollarNative = markdownForNativeRendering(
+      tableDollarAcross,
+      ENRICHED_INLINE_FILE_LINK_REGEX,
+      true,
+    );
+    expect(tableDollarNative).toBe(tableDollarAcross.replace("a~b~c", "a&#126;b&#126;c"));
+    expect(JSON.stringify(await parseNative(tableDollarNative, true))).not.toContain(
+      '"Strikethrough"',
+    );
+
+    // Closing emphasis or spoiler pops any pending dollar opener inside it, while matching dollars inside stay math.
+    for (const crossed of ["**$5** and a~b~c $", "*$5* and a~b~c $", "||$5|| and a~b~c $"]) {
+      const renderedCrossed = markdownForNativeRendering(
+        crossed,
+        ENRICHED_INLINE_FILE_LINK_REGEX,
+        true,
+      );
+      expect(renderedCrossed).toBe(crossed.replace("a~b~c", "a&#126;b&#126;c"));
+      expect(JSON.stringify(await parseNative(renderedCrossed, true))).not.toContain(
+        '"Strikethrough"',
+      );
+    }
+    expect(markdownForNativeRendering("**$a~b~c$**", ENRICHED_INLINE_FILE_LINK_REGEX, true)).toBe(
+      "**$a~b~c$**",
+    );
+    expect(
+      markdownForNativeRendering("$1 **$2** a~b~c $", ENRICHED_INLINE_FILE_LINK_REGEX, true),
+    ).toBe("$1 **$2** a~b~c $");
+
+    // md4c scans bracket-math closers before backticks, while a code span before `\(` still wins.
+    const bracketCloserInCode = "\\(a~b~c `\\)` d~e~f";
+    const bracketCloserNative = markdownForNativeRendering(
+      bracketCloserInCode,
+      ENRICHED_INLINE_FILE_LINK_REGEX,
+      true,
+    );
+    expect(bracketCloserNative).toBe(bracketCloserInCode.replace("d~e~f", "d&#126;e&#126;f"));
+    expect((await parseNative(bracketCloserNative, true)).children?.[0]?.children).toEqual([
+      { type: "LatexMathInline", children: [nativeText("a~b~c `")] },
+      nativeText("` d~e~f"),
+    ]);
+
+    const codeBeforeBracket = "`\\(a~b~c` \\) d~e~f";
+    expect(
+      markdownForNativeRendering(codeBeforeBracket, ENRICHED_INLINE_FILE_LINK_REGEX, true),
+    ).toBe(codeBeforeBracket.replace("d~e~f", "d&#126;e&#126;f"));
   });
 
   it("preserves authored Windows paths, cross-emphasis drive paths, and their destinations", async () => {
