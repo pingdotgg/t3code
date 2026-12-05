@@ -589,6 +589,18 @@ describe("project overrides at environment scope", () => {
       entries: [{ environmentId: server.environmentId, projectId }],
     });
   });
+  const environment = (
+    environmentId: EnvironmentId,
+    overrides: ServerSettings["projectSettingsOverrides"],
+  ) => ({
+    environmentId,
+    label: environmentId,
+    connection: { phase: "connected" as const },
+    serverConfig: {
+      settings: { ...DEFAULT_SERVER_SETTINGS, projectSettingsOverrides: overrides },
+      environment: { capabilities: { projectSettingsOverrides: true } },
+    },
+  });
 });
 
 describe("partial object patches at project scope", () => {

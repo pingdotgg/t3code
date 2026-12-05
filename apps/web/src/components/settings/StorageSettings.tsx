@@ -277,7 +277,8 @@ function RetentionControl({
         <InputGroup className="w-24">
           <InputGroupInput
             ref={input}
-            autoFocus
+            // Only a Custom the user just picked takes focus; a saved custom age leaves it where it is.
+            autoFocus={customRequested}
             size="sm"
             type="number"
             min={minimum}
