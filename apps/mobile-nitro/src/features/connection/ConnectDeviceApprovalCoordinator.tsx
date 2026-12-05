@@ -14,7 +14,7 @@ import { Fragment, useEffect, useRef } from "react";
 import { m } from "../../i18n/messages.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { loadPreferences, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
@@ -92,14 +92,8 @@ const announcedHosts = new Map<
   { readonly label: string; readonly devices: ReadonlyArray<AuthConnectDevice> }
 >();
 
-const loadSeenThrough = async (environmentId: EnvironmentId) => {
-  try {
-    await loadPreferences();
-    return { seenThrough: readPreferences().connectDevicesSeenThrough[environmentId] };
-  } catch {
-    return null;
-  }
-};
+const seenThrough = (environmentId: EnvironmentId) =>
+  readPreferences().connectDevicesSeenThrough[environmentId];
 
 const markConnectDevicesSeen = (environmentId: EnvironmentId, newest: number) => {
   const current = readPreferences().connectDevicesSeenThrough;
@@ -113,11 +107,10 @@ const markConnectDevicesSeen = (environmentId: EnvironmentId, newest: number) =>
 
 const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((notice, answer) => {
   void (async () => {
-    const host = announcedHosts.get(notice.environmentId);
-    const seen = host ? await loadSeenThrough(notice.environmentId) : null;
     const current = announcedHosts.get(notice.environmentId);
-    if (!current || seen === null || seen.seenThrough === undefined) return answer("done");
-    const { unseen, newest } = unseenConnectDevices(current.devices, seen.seenThrough);
+    const seen = seenThrough(notice.environmentId);
+    if (!current || seen === undefined) return answer("done");
+    const { unseen, newest } = unseenConnectDevices(current.devices, seen);
     if (unseen.length === 0) return answer("done");
     const [firstDevice = ""] = unseen.map(({ client: device }) => describeConnectDevice(device));
     const choice = await showAlert(
@@ -174,11 +167,10 @@ function NewConnectDeviceWatcher(props: {
     const { environmentId, environmentLabel, announce } = latestRef.current;
     void (async () => {
       announcedHosts.set(environmentId, { label: environmentLabel, devices });
-      const seen = await loadSeenThrough(environmentId);
-      if (seen === null || announcedHosts.get(environmentId)?.devices !== devices) return;
-      const { unseen, newest } = unseenConnectDevices(devices, seen.seenThrough);
+      const seen = seenThrough(environmentId);
+      const { unseen, newest } = unseenConnectDevices(devices, seen);
       if (!announce || unseen.length === 0) {
-        if (seen.seenThrough !== newest) await markConnectDevicesSeen(environmentId, newest);
+        if (seen !== newest) await markConnectDevicesSeen(environmentId, newest);
         return;
       }
       newDeviceNotices.offer([{ pairingLinkId: `${environmentId}:${newest}`, environmentId }]);
