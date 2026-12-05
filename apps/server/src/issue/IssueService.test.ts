@@ -308,6 +308,16 @@ describe("IssueService", () => {
       }
       yield* writer[WS_METHODS.issuesComment]({ ...current, body: "Allowed" });
       expect(writes).toEqual(["YmSaki/t3codeJP"]);
+
+      expect(yield* service.projectScope(current.projectId, { scope: current.scope })).toEqual({
+        projectId: current.projectId,
+        tracker: GITHUB,
+        host: "github.com",
+        scope: "YmSaki/t3codeJP",
+      });
+      expect(
+        yield* service.projectScope(current.projectId, { scope: "YmSaki/other" }).pipe(Effect.flip),
+      ).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
     }).pipe(Effect.scoped),
   );
 
