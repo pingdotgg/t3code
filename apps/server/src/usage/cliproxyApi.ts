@@ -49,6 +49,7 @@ const HubCooldown = Schema.Struct({
   scope: Schema.optional(Schema.NullOr(Schema.String)),
   model_key: Schema.optional(Schema.NullOr(Schema.String)),
   retry_at: Schema.optional(Schema.NullOr(Schema.String)),
+  http_status: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 export type HubCooldown = typeof HubCooldown.Type;
 // Read apart from AuthFiles so a hub that changes this shape cannot break the usage read.

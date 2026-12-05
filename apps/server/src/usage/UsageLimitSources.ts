@@ -301,7 +301,13 @@ export const make = Effect.gen(function* () {
         DateTime.toEpochMillis(yield* DateTime.now),
       );
     },
-    Effect.orElseSucceed(() => null),
+    (effect, endpoint) =>
+      effect.pipe(
+        Effect.tapCause((cause) =>
+          Effect.logDebug("usage limit source cooldown read failed", { endpoint, cause }),
+        ),
+        Effect.orElseSucceed(() => null),
+      ),
   );
 
   yield* settingsService.streamChanges.pipe(
@@ -410,6 +416,8 @@ export function hubPoolCooldownResetAt(
             cooldown.model_key != null &&
             (cooldown.model_key === full || cooldown.model_key === base)),
       );
+      // A refused credential stays refused after its cooldown, so it is not the one that recovers.
+      if (blocking.some((cooldown) => REFUSED_STATUSES.has(cooldown.http_status ?? 0))) continue;
       const retries = blocking.map((cooldown) => Date.parse(cooldown.retry_at ?? ""));
       if (retries.some((retry) => !Number.isFinite(retry))) return null;
       const freeAt = Math.max(...retries);
@@ -426,6 +434,7 @@ export function hubPoolCooldownResetAt(
 }
 
 const COOLDOWN_RESUME_FLOOR_MS = 10_000;
+const REFUSED_STATUSES = new Set([401, 402, 403]);
 
 export class UsageLimitResetFallback extends Context.Reference<{
   readonly resetAt: (

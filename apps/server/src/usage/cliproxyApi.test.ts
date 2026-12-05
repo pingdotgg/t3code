@@ -285,7 +285,12 @@ describe("CLIProxyAPI built-in management API", () => {
           "limited.json",
           [
             { scope: "credential", retry_at: quota.retry_at },
-            { scope: "model", model_key: "claude-fable-5-2", retry_at: model.retry_at },
+            {
+              scope: "model",
+              model_key: "claude-fable-5-2",
+              retry_at: model.retry_at,
+              http_status: 429,
+            },
           ],
         ],
         ["free.json", []],

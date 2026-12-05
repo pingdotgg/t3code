@@ -585,8 +585,21 @@ it.each([
   },
   {
     name: "a cooldown about to end resumes after a short floor",
-    cooldowns: [[cooling(new Date(NOW + 2_000).toISOString())], [cooling(at(1))]],
-    expected: new Date(NOW + 10_000).toISOString(),
+    cooldowns: [[cooling(DateTime.formatIso(DateTime.makeUnsafe(NOW + 2_000)))], [cooling(at(1))]],
+    expected: DateTime.formatIso(DateTime.makeUnsafe(NOW + 10_000)),
+  },
+  {
+    name: "an account refused for payment or permission is not the one that recovers",
+    cooldowns: [[{ ...cooling(at(0.5), "claude-fable-5-2"), http_status: 403 }], [cooling(at(2))]],
+    expected: at(2),
+  },
+  {
+    name: "a pool refused only for payment or permission has no reset",
+    cooldowns: [
+      [{ ...cooling(at(0.5)), http_status: 402 }],
+      [{ ...cooling(at(1)), http_status: 401 }],
+    ],
+    expected: null,
   },
   {
     name: "a hub that nulls an account's cooldowns leaves it free",
