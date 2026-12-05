@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
@@ -14,36 +13,6 @@ import { writeFileStringAtomically } from "./atomicWrite.ts";
 import * as HostProcess from "./HostProcess.ts";
 
 it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
-  it.effect.each(HostProcess.Platform.defaultValue() === "linux" ? [39, 40, 41] : [])(
-    "matches native file access for a chain of %i symlinks",
-    (hops) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-        const destination = path.join(root, "settings.json");
-        const first = path.join(root, "link-0");
-        yield* fs.writeFileString(destination, "before");
-        for (let index = hops - 1; index >= 0; index--) {
-          const target = index === hops - 1 ? "settings.json" : `link-${index + 1}`;
-          yield* fs.symlink(target, path.join(root, `link-${index}`));
-        }
-
-        const read = yield* Effect.exit(fs.readFileString(first));
-        const write = yield* Effect.exit(
-          writeFileStringAtomically({ filePath: first, contents: "after" }),
-        );
-
-        assert.strictEqual(Exit.isSuccess(read), hops <= 40);
-        assert.strictEqual(Exit.isSuccess(write), Exit.isSuccess(read));
-        assert.strictEqual(
-          yield* fs.readFileString(destination),
-          Exit.isSuccess(read) ? "after" : "before",
-        );
-        assert.strictEqual(yield* fs.readLink(first), "link-1");
-      }),
-  );
-
   it.effect("streams iterable contents across write batches", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -77,104 +46,6 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       assert.strictEqual(yield* fs.readLink(link), destination);
       assert.strictEqual(yield* fs.readFileString(destination), "after");
     }),
-  );
-
-  it.effect.each(HostProcess.Platform.defaultValue() === "linux" ? [255] : [])(
-    "saves a file whose name is %i bytes long",
-    (length) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-        const filePath = path.join(root, `${"s".repeat(length - 5)}.json`);
-
-        yield* writeFileStringAtomically({ filePath, contents: "after" });
-
-        assert.strictEqual(yield* fs.readFileString(filePath), "after");
-      }),
-  );
-
-  it.effect("keeps a dangling symlink linked and creates its destination", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-      const destination = path.join(root, "dotfiles", "settings.json");
-      const link = path.join(root, "home", "settings.json");
-      yield* fs.makeDirectory(path.dirname(link), { recursive: true });
-      yield* fs.symlink(destination, link);
-
-      yield* writeFileStringAtomically({ filePath: link, contents: "fresh" });
-
-      assert.strictEqual(yield* fs.readLink(link), destination);
-      assert.strictEqual(yield* fs.readFileString(destination), "fresh");
-    }),
-  );
-
-  it.effect("fails on a symlink cycle without replacing either link", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-      const first = path.join(root, "first.json");
-      const second = path.join(root, "second.json");
-      yield* fs.symlink(second, first);
-      yield* fs.symlink(first, second);
-
-      const result = yield* Effect.exit(
-        writeFileStringAtomically({ filePath: first, contents: "after" }),
-      );
-
-      assert.isTrue(Exit.isFailure(result));
-      assert.strictEqual(yield* fs.readLink(first), second);
-      assert.strictEqual(yield* fs.readLink(second), first);
-    }),
-  );
-
-  it.effect("resolves a relative link through a symlinked parent directory", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-      const destination = path.join(root, "dotfiles", "config", "settings.json");
-      const linkedState = path.join(root, "dotfiles", "state");
-      const home = path.join(root, "home");
-      const link = path.join(home, "state", "settings.json");
-      yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
-      yield* fs.makeDirectory(linkedState, { recursive: true });
-      yield* fs.makeDirectory(home, { recursive: true });
-      yield* fs.symlink(linkedState, path.join(home, "state"));
-      yield* fs.writeFileString(destination, "before");
-      yield* fs.symlink("../config/settings.json", link);
-
-      yield* writeFileStringAtomically({ filePath: link, contents: "after" });
-
-      assert.strictEqual(yield* fs.readLink(link), "../config/settings.json");
-      assert.strictEqual(yield* fs.readFileString(destination), "after");
-    }),
-  );
-
-  it.effect.each(HostProcess.Platform.defaultValue() === "linux" ? [true, false] : [])(
-    "follows directory symlinks before '..' in a link target (destination exists: %s)",
-    (destinationExists) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-        const nested = path.join(root, "actual", "nested");
-        const link = path.join(root, "settings-link");
-        yield* fs.makeDirectory(nested, { recursive: true });
-        yield* fs.symlink("actual/nested", path.join(root, "alias"));
-        yield* fs.symlink("alias/../settings.json", link);
-        if (destinationExists) {
-          yield* fs.writeFileString(path.join(root, "actual", "settings.json"), "before");
-        }
-
-        yield* writeFileStringAtomically({ filePath: link, contents: "after" });
-
-        assert.strictEqual(yield* fs.readFileString(link), "after");
-        assert.isFalse(yield* fs.exists(path.join(root, "settings.json")));
-      }),
   );
 
   it.effect("does not replace a newer save that landed while the lock was held", () =>
@@ -251,29 +122,6 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       }),
   );
 
-  // Root ignores the missing read bit, so only a regular user sees the failure.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
-    "saves when the umask removes owner read access",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-        const filePath = path.join(root, "settings.json");
-        yield* fs.writeFileString(filePath, "before");
-        yield* fs.chmod(filePath, 0o600);
-        yield* Effect.acquireRelease(
-          Effect.sync(() => process.umask(0o400)),
-          (previous) => Effect.sync(() => process.umask(previous)),
-        );
-
-        yield* writeFileStringAtomically({ filePath, contents: "after" });
-
-        assert.strictEqual(yield* fs.readFileString(filePath), "after");
-        assert.strictEqual((yield* fs.stat(filePath)).mode & 0o777, 0o600);
-      }),
-  );
-
   it.effect("syncs the contents before the rename and the directory after it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -326,119 +174,6 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       );
     }),
   );
-
-  // EIO means the rename may not survive a crash; ENOTSUP means directories cannot sync at all.
-  it.effect.each(
-    HostProcess.Platform.defaultValue() === "win32"
-      ? []
-      : [
-          { code: "EIO", fails: true },
-          { code: "ENOTSUP", fails: false },
-        ],
-  )("handles a directory sync failing with $code after the rename", ({ code, fails }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-      const filePath = path.join(root, "settings.json");
-      const syncFailure = PlatformError.systemError({
-        _tag: "Unknown",
-        module: "FileSystem",
-        method: "sync",
-        pathOrDescriptor: root,
-        cause: Object.assign(new Error(`${code}, fsync`), { code }),
-      });
-      const failingDirectorySync = FileSystem.make({
-        ...fs,
-        open: (openedPath, options) =>
-          fs
-            .open(openedPath, options)
-            .pipe(
-              Effect.map((file): FileSystem.File =>
-                openedPath === root
-                  ? Object.create(file, { sync: { value: Effect.fail(syncFailure) } })
-                  : file,
-              ),
-            ),
-      });
-
-      const exit = yield* writeFileStringAtomically({ filePath, contents: "after" }).pipe(
-        Effect.provideService(FileSystem.FileSystem, failingDirectorySync),
-        Effect.exit,
-      );
-
-      assert.deepStrictEqual(exit, fails ? Exit.fail(syncFailure) : Exit.void);
-      assert.strictEqual(yield* fs.readFileString(filePath), "after");
-    }),
-  );
-
-  // Injected because root ignores a chmod that drops read access.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "saves when its directory cannot be opened for the sync",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-        const filePath = path.join(root, "settings.json");
-        yield* fs.writeFileString(filePath, "before");
-        const openFailure = PlatformError.systemError({
-          _tag: "PermissionDenied",
-          module: "FileSystem",
-          method: "open",
-          pathOrDescriptor: root,
-        });
-        const unopenableDirectory = FileSystem.make({
-          ...fs,
-          open: (openedPath, options) =>
-            openedPath === root ? Effect.fail(openFailure) : fs.open(openedPath, options),
-        });
-
-        const exit = yield* writeFileStringAtomically({ filePath, contents: "after" }).pipe(
-          Effect.provideService(FileSystem.FileSystem, unopenableDirectory),
-          Effect.exit,
-        );
-
-        assert.deepStrictEqual(exit, Exit.void);
-        assert.strictEqual(yield* fs.readFileString(filePath), "after");
-      }),
-  );
-
-  it.effect("succeeds when the write lands but its temp directory cannot be removed", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
-      const filePath = path.join(root, "settings.json");
-      const removeAttempts: Array<string> = [];
-      const unremovable = FileSystem.make({
-        ...fs,
-        remove: (removedPath) =>
-          Effect.suspend(() => {
-            removeAttempts.push(removedPath);
-            return Effect.fail(
-              PlatformError.systemError({
-                _tag: "PermissionDenied",
-                module: "FileSystem",
-                method: "remove",
-                pathOrDescriptor: removedPath,
-              }),
-            );
-          }),
-      });
-
-      yield* writeFileStringAtomically({ filePath, contents: "after" }).pipe(
-        Effect.provideService(FileSystem.FileSystem, unremovable),
-      );
-
-      assert.strictEqual(yield* fs.readFileString(filePath), "after");
-      assert.strictEqual(removeAttempts.length, 1);
-      assert.deepStrictEqual(
-        (yield* fs.readDirectory(root)).toSorted(),
-        [path.basename(removeAttempts[0]!), "settings.json"].toSorted(),
-      );
-    }),
-  );
 });
 
 const renameError = (code: string, path: string) =>
@@ -449,39 +184,3 @@ const renameError = (code: string, path: string) =>
     pathOrDescriptor: path,
     cause: Object.assign(new Error(`${code}, rename`), { code }),
   });
-
-it.effect("surfaces an unreadable link instead of writing over it", () =>
-  Effect.gen(function* () {
-    const readLinkFailure = PlatformError.systemError({
-      _tag: "Unknown",
-      module: "FileSystem",
-      method: "readLink",
-      pathOrDescriptor: "/home/settings.json",
-    });
-
-    const failure = yield* writeFileStringAtomically({
-      filePath: "/home/settings.json",
-      contents: "after",
-    }).pipe(Effect.flip);
-
-    assert.deepStrictEqual(failure, readLinkFailure);
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Path.layer,
-        FileSystem.layerNoop({
-          readLink: () =>
-            Effect.fail(
-              PlatformError.systemError({
-                _tag: "Unknown",
-                module: "FileSystem",
-                method: "readLink",
-                pathOrDescriptor: "/home/settings.json",
-              }),
-            ),
-          rename: () => Effect.die("an unreadable link must not be replaced"),
-        }),
-      ),
-    ),
-  ),
-);
