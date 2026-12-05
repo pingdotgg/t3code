@@ -19862,6 +19862,7 @@
     " mogą odczytywać z niej wartości po nazwie. Wartości są odczytywane za pomocą CLI op na tym serwerze przy uruchamianiu dostawcy."
   ],
   "daf8daec701f0863": "Konto",
+  "dec8bec6b79e99da": "Sugerowane są konta znane CLI op na tym serwerze. Wpisz dowolny inny skrót, adres logowania bez https:// lub identyfikator.",
   "c3d6c8494c7d4b8f": "Skrót konta, adres logowania bez https:// lub identyfikator pokazywany przez op account list.",
   "455cb08bf8dff9c6": "Wartość",
   "d80eb0fbe8db13df": ["Źródło ", ["label"]],

@@ -18473,6 +18473,7 @@
     " podem ler valores dele pelo nome. Os valores são lidos com o CLI op nesse servidor quando um provedor inicia."
   ],
   "daf8daec701f0863": "Conta",
+  "dec8bec6b79e99da": "As contas que a CLI op desse servidor conhece são sugeridas. Digite qualquer outro atalho, endereço de login sem https:// ou ID.",
   "c3d6c8494c7d4b8f": "O atalho da conta, o endereço de login sem https:// ou o ID que op account list mostra.",
   "455cb08bf8dff9c6": "Valor",
   "d80eb0fbe8db13df": ["Origem de ", ["label"]],

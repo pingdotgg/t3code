@@ -15,6 +15,8 @@ import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
+export const DRAFT_SECRET_PROVIDER_KIND = SecretProviderKind.make("one_password");
+
 const decodeSecretProviderId = Schema.decodeOption(SecretProviderId);
 const decodeOnePasswordConfig = Schema.decodeUnknownOption(OnePasswordSecretProviderConfig);
 
@@ -123,7 +125,7 @@ export function secretProviderFromDraft(
   return Result.succeed({
     id,
     config: {
-      kind: SecretProviderKind.make("one_password"),
+      kind: DRAFT_SECRET_PROVIDER_KIND,
       label: label.success,
       config: { account: account.success },
     },

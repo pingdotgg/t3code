@@ -18502,6 +18502,7 @@
     " können Werte daraus per Name lesen. Die Werte werden beim Start eines Anbieters mit der op-CLI auf diesem Server gelesen."
   ],
   "daf8daec701f0863": "Konto",
+  "dec8bec6b79e99da": "Konten, die die op-CLI auf diesem Server kennt, werden vorgeschlagen. Gib ein anderes Kürzel, eine Anmeldeadresse ohne https:// oder eine ID ein.",
   "c3d6c8494c7d4b8f": "Das Konto-Kürzel, die Anmeldeadresse ohne https:// oder die ID, die op account list anzeigt.",
   "455cb08bf8dff9c6": "Wert",
   "d80eb0fbe8db13df": ["Quelle für ", ["label"]],
