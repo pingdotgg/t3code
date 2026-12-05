@@ -1010,6 +1010,7 @@ function ThreadSurfaceContent({
             onOpenFile={(relativePath) =>
               useRightPanelStore.getState().openFile(threadRef, relativePath)
             }
+            onAttachFile={bridge?.attachFile}
             onNavigateFolder={(relativePath, folderTrail, keepSource) =>
               useRightPanelStore
                 .getState()

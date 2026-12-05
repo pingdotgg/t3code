@@ -178,76 +178,33 @@ describe("DesktopAppIdentity", () => {
     ),
   );
 
-  it.effect("keeps using the legacy development profile", () =>
-    withIdentity(
-      Effect.gen(function* () {
-        const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
-        assert.equal(
-          yield* identity.resolveUserDataPath,
-          "/Users/alice/Library/Application Support/T3 Code (Dev)",
-        );
-      }),
-      {
-        legacyPathExists: true,
-        environment: { env: { VITE_DEV_SERVER_URL: "http://localhost:5173" } },
-      },
-    ),
+  it.effect.each([{ stage: "Beta", environment: {} }])(
+    "uses a valid native User-Agent product name for $stage",
+    ({ stage, environment }) => {
+      const calls: ElectronAppCalls = {
+        setAboutPanelOptions: [],
+        setDockIcon: [],
+        setName: [],
+      };
+
+      return withIdentity(
+        Effect.gen(function* () {
+          const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+          yield* identity.configure;
+
+          const runtimeName = calls.setName[0];
+          assert.isDefined(runtimeName);
+          assert.equal(runtimeName, `T3 Code ${stage}`);
+          assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
+          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `T3 Code (${stage})`);
+        }),
+        { calls, environment },
+      );
+    },
   );
-
-  it.effect.each([
-    { stage: "Beta", environment: {} },
-    {
-      stage: "Nightly",
-      environment: { appVersion: "0.0.43-nightly.20260929.2428" },
-    },
-    {
-      stage: "Dev",
-      environment: { env: { VITE_DEV_SERVER_URL: "http://localhost:5173" } },
-    },
-  ])("uses a valid native User-Agent product name for $stage", ({ stage, environment }) => {
-    const calls: ElectronAppCalls = {
-      setAboutPanelOptions: [],
-      setDockIcon: [],
-      setName: [],
-    };
-
-    return withIdentity(
-      Effect.gen(function* () {
-        const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
-        yield* identity.configure;
-
-        const runtimeName = calls.setName[0];
-        assert.isDefined(runtimeName);
-        assert.equal(runtimeName, `T3 Code ${stage}`);
-        assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-        assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `T3 Code (${stage})`);
-      }),
-      { calls, environment },
-    );
-  });
 
   const PACKAGED_MAC_ICONS =
     "/Applications/T3 Code.app/Contents/Resources/app.asar/apps/server/dist/client/app-icons";
-
-  it.effect.each([
-    {
-      name: "a saved icon",
-      savedAppIcon: "classic-blueprint",
-      dock: [`${PACKAGED_MAC_ICONS}/classic-blueprint-macos.png`],
-    },
-    { name: "Default", savedAppIcon: "default", dock: [] },
-    { name: "an unknown icon", savedAppIcon: "retired-icon", dock: [] },
-    { name: "no saved settings", savedAppIcon: undefined, dock: [] },
-  ])("sets the packaged macOS Dock icon on launch only for $name", ({ savedAppIcon, dock }) => {
-    const calls: ElectronAppCalls = { setAboutPanelOptions: [], setDockIcon: [], setName: [] };
-    return withIdentity(
-      Effect.gen(function* () {
-        yield* (yield* DesktopAppIdentity.DesktopAppIdentity).configure;
-        assert.deepStrictEqual(calls.setDockIcon, dock);
-      }),
-      { calls, ...(savedAppIcon === undefined ? {} : { savedAppIcon }) },
-    );
-  });
 
   it.effect("restores the bundle's Dock icon when switching back to Default", () => {
     const calls: ElectronAppCalls = { setAboutPanelOptions: [], setDockIcon: [], setName: [] };

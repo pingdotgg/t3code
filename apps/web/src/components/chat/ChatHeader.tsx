@@ -216,6 +216,10 @@ export const ChatHeader = memo(function ChatHeader({
       title: activeThreadTitle,
     });
   };
+  const closeRename = () => {
+    flushSync(() => stopRenaming());
+    titleButtonRef.current?.focus({ preventScroll: true });
+  };
   const commitRename = (title: string) => {
     stopRenaming();
     if (!readEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope)) return;
@@ -311,13 +315,14 @@ export const ChatHeader = memo(function ChatHeader({
   const handleRenameKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
+      event.preventDefault();
       renameCommittedRef.current = true;
       commitRename(event.currentTarget.value);
+      closeRename();
     } else if (event.key === "Escape") {
       event.preventDefault();
       renameCommittedRef.current = true;
-      flushSync(() => stopRenaming());
-      titleButtonRef.current?.focus({ preventScroll: true });
+      closeRename();
     }
   };
   // `parentThreadLink` is set only for a subagent, however its tab was opened.

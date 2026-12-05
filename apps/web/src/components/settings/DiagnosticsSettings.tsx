@@ -89,13 +89,14 @@ function isStaleProcessSignalMessage(message: string | undefined): boolean {
 }
 
 function StatTooltip({ label, children }: { label: string; children: ReactNode }) {
+  const gt = useGT();
   return (
     <SharedTooltipTrigger
       render={
         <button
           type="button"
           className="inline-flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-dim-foreground outline-none hover:text-foreground focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring"
-          aria-label={`${label} details`}
+          aria-label={gt`${{ label }} details`}
         >
           <InfoIcon className="size-3" />
         </button>
@@ -105,7 +106,7 @@ function StatTooltip({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-function StatBlock({
+export function StatBlock({
   label,
   value,
   tooltip,

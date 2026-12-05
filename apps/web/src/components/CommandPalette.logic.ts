@@ -3,6 +3,7 @@ import {
   foldSearchQuery,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
+  projectSearchPathTerm,
   rankSearchGroups,
   scoreSearchTerms,
   scoreThreadSearch,
@@ -10,7 +11,10 @@ import {
   type SearchRange,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
-import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  threadSearchSubject,
+} from "@t3tools/client-runtime/state/thread-search";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
 import {
@@ -32,7 +36,6 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { createElement, type ReactNode } from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -41,7 +44,6 @@ import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 export const RECENT_THREAD_LIMIT = 12;
-const NO_THREAD_KEYS: ReadonlySet<string> = new Set();
 export const ITEM_ICON_CLASS = "size-3.5 text-icon-muted";
 export const ADDON_ICON_CLASS = "size-4";
 
@@ -405,7 +407,8 @@ export function buildCommandPaletteProjectMetadata(
     const label =
       input.locationByEnvironmentId.get(project.environmentId)?.label ??
       resolve(msg({ context: "machine location" })`Remote`);
-    searchTerms.push(project.title, project.workspaceRoot, label);
+    const pathTerm = projectSearchPathTerm(project.workspaceRoot);
+    searchTerms.push(project.title, ...(pathTerm ? [pathTerm] : []), label);
     environmentLabels.add(label);
   }
 
@@ -424,13 +427,14 @@ export function buildProjectActionItems(input: {
 }): CommandPaletteActionItem[] {
   return input.projects.map((project) => {
     const pin = input.pin?.(project) ?? null;
+    const pathTerm = projectSearchPathTerm(project.workspaceRoot);
     return {
       kind: "action",
       value: `${input.valuePrefix}:${project.environmentId}:${project.id}`,
       searchTerms: [
         project.displayName,
         project.title,
-        project.workspaceRoot,
+        ...(pathTerm ? [pathTerm] : []),
         ...(input.searchTerms?.(project) ?? []),
       ],
       title: project.displayName,
@@ -463,7 +467,16 @@ export type BuildThreadActionItemsThread = Pick<
   Partial<
     Pick<
       SidebarThreadSummary,
-      "pullRequests" | "linkedPullRequest" | "branchPullRequest" | "opens" | "latestUserMessageAt"
+      | "pullRequests"
+      | "linkedPullRequest"
+      | "branchPullRequest"
+      | "opens"
+      | "latestUserMessageAt"
+      | "latestUserAuthoredMessageAt"
+      | "delegatedFrom"
+      | "handoff"
+      | "settledOverride"
+      | "pinnedAt"
     >
   > & {
     updatedAt: string;
@@ -473,7 +486,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   input: {
     threads: ReadonlyArray<TThread>;
     activeThread?: Pick<Thread, "environmentId" | "id">;
-    projectByKey: ReadonlyMap<string, Pick<Project, "title">>;
+    projectByKey: ReadonlyMap<string, Pick<Project, "title"> & { readonly isScratch?: boolean }>;
     nowMs?: number;
     icon: ReactNode;
     renderLeadingContent?: (thread: TThread) => ReactNode;
@@ -482,27 +495,16 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     runThread: (thread: TThread) => Promise<void>;
     /** Makes the environment searchable; pass it only with two or more environments. */
     environmentLabelOf?: (thread: TThread) => string | null;
-    /** Tasks linked environments run for a listed thread; they open from under that thread. */
-    delegatedUnderParent?: ReadonlySet<string>;
   },
   resolve: MessageResolver = m,
 ): CommandPaletteActionItem[] {
-  const delegatedUnderParent = input.delegatedUnderParent ?? NO_THREAD_KEYS;
   // Callers order these: recents by last use, search results by rank.
-  const visibleThreads = input.threads.filter(
-    (thread) =>
-      thread.archivedAt === null &&
-      !isShownUnderParent(
-        { environmentId: thread.environmentId, threadId: thread.id },
-        thread.lineage,
-        delegatedUnderParent,
-      ),
-  );
+  const visibleThreads = filterSearchableThreads(input.threads);
 
   return visibleThreads.map((thread) => {
-    const projectTitle = input.projectByKey.get(
-      `${thread.environmentId}:${thread.projectId}`,
-    )?.title;
+    const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
+    const projectTitle = project?.title;
+    const searchableProjectTitle = project?.isScratch ? null : projectTitle;
     const descriptionParts: string[] = [];
 
     if (projectTitle) {
@@ -551,7 +553,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
             latestUserMessageAt: thread.latestUserMessageAt ?? null,
             opens: thread.opens ?? null,
           },
-          projectTitle,
+          searchableProjectTitle,
           input.environmentLabelOf?.(thread),
         ),
         title: thread.title,

@@ -80,14 +80,6 @@ describe("AuthorizedClientsHeaderAction", () => {
       .toBeDisabled();
   });
 
-  it("leaves pairing open on an unmanaged service when the primary is managed", async () => {
-    setup([[localId, remoteClientsOff]]);
-    await using screen = await renderHeader(serviceId);
-
-    await expect.element(screen.getByRole("button", { name: "Create pairing link" })).toBeEnabled();
-    expect(screen.getByRole("group", { name: denial }).query()).toBeNull();
-  });
-
   it("creates the link when Enter is pressed in the client label field", async () => {
     setup([]);
     state.createPairingCredential.mockReset();

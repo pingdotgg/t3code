@@ -64,6 +64,7 @@ import {
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
+import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
 import {
   Minimize2Icon,
@@ -114,6 +115,7 @@ import { commandRunsTests } from "@t3tools/shared/toolOutput";
 import { DiffStatBlocks } from "./DiffStatLabel";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
+import { useMcpServerIcon } from "./McpServerIconsContext";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
@@ -714,6 +716,7 @@ export function LiveWorkEntryTimelineRow({
   row: Extract<TimelineRow, { kind: "work-live" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
   const threadTarget = useThreadReadTarget(
@@ -761,7 +764,7 @@ export function LiveWorkEntryTimelineRow({
             <span className="line-clamp-4">
               <ChatMarkdown
                 inline
-                text={thoughtLine}
+                text={escapeAsterisksOutsideMath(thoughtLine)}
                 cwd={ctx.markdownCwd}
                 parseRawHtml={false}
                 extensions={thoughtPreviewMarkdown(gt`Thought`)}
@@ -798,7 +801,7 @@ export function LiveWorkEntryTimelineRow({
           )
         }
         iconName={workEntryIconName(row.entry)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
+        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
         active={row.active}
       />
@@ -812,11 +815,12 @@ export function WorkGroupToggleTimelineRow({
   row: Extract<TimelineRow, { kind: "work-toggle" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const serverIcon = useMcpServerIcon(row.toolSourceKey);
   return (
     <WorkGroupHeader
       label={row.summary}
       iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
-      toolIcon={row.toolIcon}
+      toolIcon={row.toolIcon ?? serverIcon}
       failed={row.hasFailure}
       expanded={row.expanded}
       onToggle={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
@@ -1587,7 +1591,13 @@ function workingWindowHasActiveCompaction(window: WorkingWindow | undefined): bo
 }
 
 /** A command sent on its own: the action's icon, what happened, and the command as a chip. */
-export function SlashCommandTimelineRow({ command }: { command: TimelineSlashCommand }) {
+export function SlashCommandTimelineRow({
+  command,
+  actions,
+}: {
+  command: TimelineSlashCommand;
+  actions?: ReactNode;
+}) {
   const ctx = use(TimelineRowCtx);
   const { activeTurnStartedAt } = use(TimelineRowActivityCtx);
   const messages = useMessages();
@@ -1628,16 +1638,23 @@ export function SlashCommandTimelineRow({ command }: { command: TimelineSlashCom
         </span>
       }
       trailing={
-        command.skill ? (
-          <SkillChipPopover
-            label={formatProviderSkillDisplayName(skill ?? { name: command.name })}
-            description={skill ? skillPopoverDescription(skill) : null}
-            copyMarkdown={`${command.sigil}${command.name}`}
-            onViewInstructions={skillInstructionsOpener(ctx.threadRef, skill)}
-          />
-        ) : (
-          <SlashCommandChip name={command.name} />
-        )
+        <span className="relative flex shrink-0 items-center">
+          {actions ? (
+            <span className="pointer-events-none absolute end-full top-1/2 me-2 flex w-max shrink-0 -translate-y-1/2 group-focus-within/user-row:pointer-events-auto group-hover/user-row:pointer-events-auto pointer-coarse:pointer-events-auto">
+              {actions}
+            </span>
+          ) : null}
+          {command.skill ? (
+            <SkillChipPopover
+              label={formatProviderSkillDisplayName(skill ?? { name: command.name })}
+              description={skill ? skillPopoverDescription(skill) : null}
+              copyMarkdown={`${command.sigil}${command.name}`}
+              onViewInstructions={skillInstructionsOpener(ctx.threadRef, skill)}
+            />
+          ) : (
+            <SlashCommandChip name={command.name} />
+          )}
+        </span>
       }
     />
   );

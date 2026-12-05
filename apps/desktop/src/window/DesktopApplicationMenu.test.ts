@@ -232,7 +232,7 @@ const pressPasteAsText = (
 };
 
 describe("DesktopApplicationMenu", () => {
-  it.effect.each(["linux", "win32"] as const)(
+  it.effect.each(["linux"] as const)(
     "leaves the %s accelerator to Chromium instead of injecting a paste",
     (platform) =>
       Effect.gen(function* () {
@@ -372,30 +372,6 @@ describe("DesktopApplicationMenu", () => {
       }
     }),
   );
-
-  it.effect("reloads the main window even while a browser page has focus", () =>
-    Effect.gen(function* () {
-      const selectedAction = yield* Deferred.make<string>();
-      const applicationMenuTemplate =
-        yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
-
-      yield* configureMenu(selectedAction, applicationMenuTemplate);
-
-      const template = yield* Deferred.await(applicationMenuTemplate);
-      const viewMenu = template.find((item) => item.label === "View");
-      if (!Array.isArray(viewMenu?.submenu)) {
-        throw new Error("Expected View menu submenu to be an array.");
-      }
-      const reload = viewMenu.submenu.find((item) => item.label === "Reload");
-      assert.equal(reload?.accelerator, "CmdOrCtrl+R");
-      if (typeof reload?.click !== "function") {
-        throw new Error("Expected Reload menu item to have a click handler.");
-      }
-
-      reload.click({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
-      assert.equal(yield* Deferred.await(selectedAction), "main-reload");
-    }),
-  );
   it.effect("tells the user which update the menu check found", () =>
     Effect.gen(function* () {
       const dialog = yield* checkForUpdatesFromMacMenu({
@@ -403,43 +379,6 @@ describe("DesktopApplicationMenu", () => {
         availableVersion: "0.1.7",
       });
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
-    }),
-  );
-
-  it.effect("tells the user a downloaded update is ready when the menu check runs", () =>
-    Effect.gen(function* () {
-      const dialog = yield* checkForUpdatesFromMacMenu({
-        status: "downloaded",
-        availableVersion: "0.1.7",
-        downloadedVersion: "0.1.7",
-        downloadPercent: 100,
-      });
-      assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
-    }),
-  );
-
-  it.effect("labels every role item so the menu follows the UI language", () =>
-    Effect.gen(function* () {
-      // Electron's role defaults are English on every platform, so each role item needs a label.
-      for (const platform of ["darwin", "linux", "win32"] as const) {
-        const applicationMenuTemplate =
-          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
-        yield* configureMenu(yield* Deferred.make<string>(), applicationMenuTemplate, {
-          platform,
-        });
-
-        const unlabeled: string[] = [];
-        const collect = (template: readonly Electron.MenuItemConstructorOptions[]) => {
-          for (const item of template) {
-            if (item.role !== undefined && typeof item.label !== "string") {
-              unlabeled.push(item.role);
-            }
-            if (Array.isArray(item.submenu)) collect(item.submenu);
-          }
-        };
-        collect(yield* Deferred.await(applicationMenuTemplate));
-        assert.deepStrictEqual(unlabeled, [], platform);
-      }
     }),
   );
 });

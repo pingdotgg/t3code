@@ -512,6 +512,9 @@ export function IssueDetailPanel({
         ]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoringScroll = useRef(false);
+  // Returns focus to Edit title once a saved title closes the editor.
+  const closeTitleEditorRef = useRef<(() => void) | null>(null);
+  const titleSaveFocusRef = useRef<Element | null>(null);
   const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
@@ -613,7 +616,13 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
-    if (patch.title !== undefined) setTitleDraft(null);
+    // The disabled input drops focus to body while saving; don't steal it if the user moved on.
+    const active = document.activeElement;
+    const focusHeld = active === document.body || active === titleSaveFocusRef.current;
+    if (patch.title !== undefined) {
+      if (focusHeld && closeTitleEditorRef.current) closeTitleEditorRef.current();
+      else setTitleDraft(null);
+    }
     if (patch.body !== undefined) setEditingBody(false);
   };
 
@@ -766,10 +775,12 @@ export function IssueDetailPanel({
             onDraftChange={setTitleDraft}
             saving={saving}
             label={gt`Issue title`}
-            onSave={(next) => {
+            onSave={(next, closeTitleEditor) => {
               const title = next.trim();
+              closeTitleEditorRef.current = closeTitleEditor;
+              titleSaveFocusRef.current = document.activeElement;
               if (title.length > 0 && title !== detail.title) void save({ title });
-              else setTitleDraft(null);
+              else closeTitleEditor();
             }}
           />
           <div className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">

@@ -390,7 +390,7 @@ export function formatSubagentEffort(input: {
 }
 
 /** The raw saved effort, preferring the option the model marks as its reasoning control. */
-export function readSelectedEffortValue(
+function readSelectedEffortValue(
   selection: ModelSelection | undefined,
   descriptors: ReadonlyArray<ProviderOptionDescriptor> = [],
 ): string | null {

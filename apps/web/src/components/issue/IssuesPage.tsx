@@ -488,15 +488,19 @@ export function IssuesPage() {
   );
 
   // A link into the page names an issue before any row was pressed.
-  const openLinkedIssue = useEffectEvent(() => {
-    if (
-      rightPanelRef === null ||
-      !search.tracker ||
-      !search.scope ||
-      !search.key ||
-      !search.selectedProjectId
-    )
+  const urlNamedIssueRef = useRef(false);
+  const syncLinkedIssue = useEffectEvent((cleared: boolean) => {
+    const wasNamed = urlNamedIssueRef.current;
+    urlNamedIssueRef.current = false;
+    if (rightPanelRef === null) return;
+    if (cleared || !search.tracker || !search.scope || !search.key || !search.selectedProjectId) {
+      // Back past the first selection: hide the issue, keeping its tab and any open pull request.
+      const store = useRightPanelStore.getState();
+      const active = selectActiveRightPanelSurface(store.byThreadKey, rightPanelRef);
+      if (wasNamed && active?.kind === "issue") store.close(rightPanelRef);
       return;
+    }
+    urlNamedIssueRef.current = true;
     useRightPanelStore.getState().openIssue(rightPanelRef, {
       ...(search.selectedEnvironmentId === undefined
         ? {}
@@ -519,10 +523,10 @@ export function IssuesPage() {
           search.key,
         ])
       : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the URL-linked issue in the right panel store
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the URL-linked issue into the right panel store, hiding it when history clears the selection
   useEffect(() => {
-    if (!visible || rightPanelRef === null || linkedSelectionKey === null) return;
-    openLinkedIssue();
+    if (!visible || rightPanelRef === null) return;
+    syncLinkedIssue(linkedSelectionKey === null);
   }, [linkedSelectionKey, rightPanelRef, visible]);
 
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
