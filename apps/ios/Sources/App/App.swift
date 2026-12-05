@@ -200,7 +200,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                     follow(route)
                 }
             } else {
-                window?.rootViewController = UINavigationController(rootViewController: accounts(for: nil))
+                window?.rootViewController = HorizontalNavigation(rootViewController: accounts(for: nil))
             }
             done()
         }
@@ -238,7 +238,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 // Keep the switches available while the user changes several connections.
 // Choose a replacement for a disabled machine after Settings actually closes.
-private final class SettingsNavigation: UINavigationController {
+private final class SettingsNavigation: HorizontalNavigation {
     var onClose: (() -> Void)?
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)

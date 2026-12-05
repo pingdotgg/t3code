@@ -74,14 +74,18 @@ struct WorkspaceGeometry: Equatable {
     }
 }
 
-class WorkspaceColumn: UINavigationController {
+class HorizontalNavigation: UINavigationController {
     #if canImport(UIKit, _version: 9127.0.85)
     // Keep the same controls on both displays.
     @available(iOS 27.1, *)
     override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
     @available(iOS 27.1, *)
     override var childForPreferredVerticalBarBehavior: UIViewController? { nil }
+    #endif
+}
 
+class WorkspaceColumn: HorizontalNavigation {
+    #if canImport(UIKit, _version: 9127.0.85)
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard #available(iOS 27.1, *), view.window != nil else { return }

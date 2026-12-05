@@ -30,7 +30,15 @@ private final class ToolOutputTextView: AccessibleTextView {
         scheduleMatchCheck()
     }
 
-    func scheduleMatchCheck() {
+    // Measuring the newly visible lines can change the document height
+    // after the last layout callback, especially during a keyboard transition.
+    override var contentSize: CGSize {
+        didSet {
+            if oldValue.height != contentSize.height { scheduleMatchCheck() }
+        }
+    }
+
+    private func scheduleMatchCheck() {
         guard match != nil, !scheduled else { return }
         scheduled = true
         DispatchQueue.main.async { [weak self] in self?.revealMatch() }
@@ -44,17 +52,21 @@ private final class ToolOutputTextView: AccessibleTextView {
 
         // Relocating TextKit's viewport can leave it empty when the scroll
         // offset is already at its limit. Let the text view own the viewport.
-        let line = firstRect(for: match)
-        guard !line.isEmpty else { return }
-        if line.minY >= page.minY, line.maxY <= page.maxY {
+        let first = firstRect(for: match)
+        guard !first.isEmpty else { return }
+        // Measure just the two ends. If the result is taller than the pane,
+        // show its start and let the reader scroll through the rest.
+        let span = first.union(caretRect(for: match.end))
+        let target = span.height <= page.height ? span : first
+        if target.minY >= page.minY, target.maxY <= page.maxY {
             checkVisibleMatch()
             return
         }
         let top = -adjustedContentInset.top
         // After rewrapping, the estimated document can end above the last match.
-        let height = max(contentSize.height, line.maxY + textContainerInset.bottom)
+        let height = max(contentSize.height, target.maxY + textContainerInset.bottom)
         let bottom = height - bounds.height + adjustedContentInset.bottom
-        let next = max(top, min(line.midY + top - page.height / 2, bottom))
+        let next = max(top, min(target.midY + top - page.height / 2, bottom))
         if abs(next - contentOffset.y) > 0.5 { contentOffset.y = next }
     }
 
@@ -135,15 +147,15 @@ private final class ToolOutputTextView: AccessibleTextView {
 
     // The other pane can have focus when this view leaves the window. Anchor
     // the visible text before UIKit gives the returning view its new width.
-    override var frame: CGRect {
-        get { super.frame }
+    override var bounds: CGRect {
+        get { super.bounds }
         set {
             if newValue.size != bounds.size { repairedViewport = false }
             guard match == nil, newValue.width != bounds.width, bounds.width > 0, newValue.width > 0 else {
-                super.frame = newValue
+                super.bounds = newValue
                 return
             }
-            preservingReadingPosition { super.frame = newValue }
+            preservingReadingPosition { super.bounds = newValue }
         }
     }
 }
@@ -157,6 +169,7 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
     private let load: ((String) async throws -> JSON)?
     private let text = ToolOutputTextView(frame: .zero, textContainer: nil)
     private lazy var find = ToolFindBar(text: text)
+    private lazy var outputTop = text.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
     private var output: NSAttributedString?
     private lazy var copyOutput = UIBarButtonItem(image: UIImage(systemName: "doc.on.doc"), primaryAction:
         UIAction(title: String(localized: "Copy")) { [weak self] _ in self?.copyText() })
@@ -196,28 +209,27 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         view.addSubview(find)
         text.searchBar = find
         find.onRead = { [weak self] in self?.onRead?() }
-        // The keyboard guide can move after the controller's last layout pass.
-        NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged),
-                                               name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        text.translatesAutoresizingMaskIntoConstraints = false
+        // Before the view joins a window, the keyboard guide has no position.
+        let fill = text.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+        fill.priority = .defaultLow
+        NSLayoutConstraint.activate([
+            outputTop, fill,
+            text.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            text.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            text.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+        ])
     }
 
-    @objc private func keyboardChanged() {
-        if text.window != nil { view.setNeedsLayout() }
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
         let safe = view.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 8, dy: 0)
         guard !safe.isEmpty else { return }
         let height = find.isHidden ? 0 : find.sizeThatFits(safe.size).height
         if !find.isHidden {
             find.frame = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: height)
         }
-        let top = safe.minY + height
-        let bottom = view.bounds.maxY - max(view.safeAreaInsets.bottom, view.keyboardLayoutGuide.layoutFrame.height)
-        text.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: max(0, bottom - top))
-        // The cover keyboard can shrink the pane without another text layout.
-        text.scheduleMatchCheck()
+        outputTop.constant = height
     }
 
     @objc func findInOutput() { find.open() }
@@ -246,7 +258,8 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         ]
         let fetch = item.raw["outputOmitted"].bool == true || item.isStreaming
         if fetch && load != nil {
-            let button = UIBarButtonItem(systemItem: .refresh, primaryAction: UIAction { [weak self] _ in self?.show(fetch: true) })
+            let button = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), primaryAction:
+                UIAction(title: String(localized: "Refresh")) { [weak self] _ in self?.show(fetch: true) })
             refresh = button
             actions.append(button)
         }
@@ -276,13 +289,13 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         copyOutput.isEnabled = false
         if text.text.isEmpty { text.text = item.text }
         refresh?.accessibilityValue = String(localized: "Loading output…")
-        refresh?.addSymbolEffect(.rotate)
+        refresh?.image = UIImage(systemName: "hourglass")
         let item = self.item
         let font = outputFont
         task = Task { [weak self, load] in
             defer {
                 if !Task.isCancelled {
-                    self?.refresh?.removeSymbolEffect(ofType: .rotate)
+                    self?.refresh?.image = UIImage(systemName: "arrow.clockwise")
                     self?.refresh?.accessibilityValue = nil
                 }
             }
