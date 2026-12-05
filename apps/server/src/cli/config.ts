@@ -1,5 +1,5 @@
 import * as NetService from "@l3tools/shared/Net";
-import { dataModeOf } from "@l3tools/shared/dataHome";
+import { IN_PLACE_MODE, dataModeOf } from "@l3tools/shared/dataHome";
 import { isWildcardHost, normalizeHostname } from "@l3tools/shared/hostClassification";
 import {
   OtlpHeadersFromString,
@@ -507,6 +507,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     },
   );
 
+  const dataMode = dataModeOf(baseDir, yield* dataHomeInput());
   const config: ServerConfig.ServerConfig["Service"] = {
     logLevel,
     traceMinLevel: env.traceMinLevel,
@@ -531,7 +532,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     port,
     cwd,
     baseDir,
-    dataMode: dataModeOf(baseDir, yield* dataHomeInput()),
+    ...(dataMode === IN_PLACE_MODE ? { dataMode } : {}),
     ...derivedPaths,
     serverTracePath,
     host,
