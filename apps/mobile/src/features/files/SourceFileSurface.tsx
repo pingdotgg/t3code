@@ -39,11 +39,9 @@ import {
 } from "./nativeSourceFileAdapter";
 import { SourceText } from "@t3tools/mobile-source-text";
 
-import {
-  boundedSelectableSourceTokens,
-  prepareSourceFileDocument,
-  selectableSourceHtml,
-} from "./source-file-document";
+import { selectableSourceHtml } from "@t3tools/client-runtime/file-preview";
+
+import { boundedSelectableSourceTokens, prepareSourceFileDocument } from "./source-file-document";
 import { sourceHighlightAtom } from "./sourceHighlightingState";
 
 interface SourceFileSurfaceProps {
