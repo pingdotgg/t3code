@@ -973,6 +973,8 @@
   "7d57a302bcf7ca5d": "Switching…",
   "b36c9a25b2565d47": "Checkout w innym worktree",
   "63017a5a1c6eb4e8": "Offline",
+  "55393098bd856131": ["Następne ponowne połączenie o ", ["time"]],
+  "25182e5ca205e3b4": "Połącz ponownie",
   "d485924edc843cf7": "Nie udało się uruchomić bez projektu",
   "e899c19bd86a5f78": "Nie udało się utworzyć folderu dla wątków bez projektu.",
   "985e9f1dac7c604e": "Wyszukaj projekty",
@@ -13304,7 +13306,6 @@
   "19074843c7d134dc": "Brak transkrypcji.",
   "49c9b8a07b7e7cf2": ["Ukryj szczegóły połączenia dla ", ["title"]],
   "c13537d20c3ff6a9": ["Pokaż szczegóły połączenia dla ", ["title"]],
-  "25182e5ca205e3b4": "Połącz ponownie",
   "dd4665158847ac53": "Wyczyść wyszukiwanie gałęzi",
   "7428cee66ea1309a": [
     "Następne ponowne połączenie o ",

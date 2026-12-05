@@ -905,6 +905,8 @@
   "7d57a302bcf7ca5d": "Cambiando…",
   "b36c9a25b2565d47": "Con checkout en otro worktree",
   "63017a5a1c6eb4e8": "Sin conexión",
+  "55393098bd856131": ["Próxima reconexión a las ", ["time"]],
+  "25182e5ca205e3b4": "Reconectar ahora",
   "d485924edc843cf7": "No se pudo empezar sin proyecto",
   "e899c19bd86a5f78": "No se pudo crear la carpeta para los hilos sin proyecto.",
   "985e9f1dac7c604e": "Buscar proyectos",
@@ -12322,7 +12324,6 @@
   "19074843c7d134dc": "Aún no hay transcripción.",
   "49c9b8a07b7e7cf2": ["Ocultar los detalles de conexión de ", ["title"]],
   "c13537d20c3ff6a9": ["Mostrar los detalles de conexión de ", ["title"]],
-  "25182e5ca205e3b4": "Reconectar ahora",
   "dd4665158847ac53": "Borrar búsqueda de ramas",
   "7428cee66ea1309a": [
     "Próxima reconexión a las ",

@@ -912,6 +912,8 @@
   "7d57a302bcf7ca5d": "Changement…",
   "b36c9a25b2565d47": "Extraite dans un autre worktree",
   "63017a5a1c6eb4e8": "Hors ligne",
+  "55393098bd856131": ["Prochaine reconnexion à ", ["time"]],
+  "25182e5ca205e3b4": "Se reconnecter maintenant",
   "d485924edc843cf7": "Impossible de démarrer sans projet",
   "e899c19bd86a5f78": "Le dossier des fils sans projet n’a pas pu être créé.",
   "985e9f1dac7c604e": "Rechercher des projets",
@@ -12369,7 +12371,6 @@
   "19074843c7d134dc": "Pas encore de transcription.",
   "49c9b8a07b7e7cf2": ["Masquer les détails de connexion de ", ["title"]],
   "c13537d20c3ff6a9": ["Afficher les détails de connexion de ", ["title"]],
-  "25182e5ca205e3b4": "Se reconnecter maintenant",
   "dd4665158847ac53": "Effacer la recherche de branches",
   "7428cee66ea1309a": [
     "Prochaine reconnexion à ",

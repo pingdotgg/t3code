@@ -900,6 +900,8 @@
   "7d57a302bcf7ca5d": "Switching…",
   "b36c9a25b2565d47": "Checked out in another worktree",
   "63017a5a1c6eb4e8": "Offline",
+  "55393098bd856131": ["Next reconnect at ", ["time"]],
+  "25182e5ca205e3b4": "Reconnect now",
   "d485924edc843cf7": "Could not start without a project",
   "e899c19bd86a5f78": "The folder for threads without a project could not be created.",
   "985e9f1dac7c604e": "Search projects",
@@ -12123,7 +12125,6 @@
   "19074843c7d134dc": "No transcript yet.",
   "49c9b8a07b7e7cf2": ["Hide connection details for ", ["title"]],
   "c13537d20c3ff6a9": ["Show connection details for ", ["title"]],
-  "25182e5ca205e3b4": "Reconnect now",
   "dd4665158847ac53": "Clear branch search",
   "7428cee66ea1309a": [
     "Next reconnect at ",

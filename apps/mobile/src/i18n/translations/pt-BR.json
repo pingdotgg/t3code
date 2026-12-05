@@ -905,6 +905,8 @@
   "7d57a302bcf7ca5d": "Trocando…",
   "b36c9a25b2565d47": "Em checkout em outro worktree",
   "63017a5a1c6eb4e8": "Offline",
+  "55393098bd856131": ["Próxima reconexão às ", ["time"]],
+  "25182e5ca205e3b4": "Reconectar agora",
   "d485924edc843cf7": "Não foi possível começar sem projeto",
   "e899c19bd86a5f78": "Não foi possível criar a pasta das threads sem projeto.",
   "985e9f1dac7c604e": "Pesquisar projetos",
@@ -12302,7 +12304,6 @@
   "19074843c7d134dc": "Nenhuma transcrição ainda.",
   "49c9b8a07b7e7cf2": ["Ocultar detalhes da conexão de ", ["title"]],
   "c13537d20c3ff6a9": ["Mostrar detalhes da conexão de ", ["title"]],
-  "25182e5ca205e3b4": "Reconectar agora",
   "dd4665158847ac53": "Limpar pesquisa de branches",
   "7428cee66ea1309a": [
     "Próxima reconexão às ",

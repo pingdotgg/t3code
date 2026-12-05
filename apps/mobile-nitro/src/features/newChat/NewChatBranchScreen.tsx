@@ -28,7 +28,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
-import { ToggleRow } from "../settings/controls.tsx";
+import { SwitchGlyph } from "../settings/controls.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 
 const PAGE_SIZE = 100;
@@ -128,26 +128,27 @@ function BranchRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 12,
-        minHeight: 48,
-        paddingLeft: 16,
+        gap: 11,
+        paddingLeft: 15,
         paddingRight: 16,
-        paddingTop: 10,
-        paddingBottom: 10,
+        paddingTop: 12,
+        paddingBottom: 12,
       }}
     >
-      <Icon name="arrow.triangle.branch" size={16} color={theme.iconMuted} />
-      <View layout={{ flex: 1, gap: 2 }}>
+      <Icon name="arrow.triangle.branch" size={17} color={theme.iconMuted} />
+      <View layout={{ flex: 1 }}>
         <Text
           fontSize={16}
+          fontWeight="medium"
           color={props.disabled ? theme.tertiary : theme.foreground}
           numberOfLines={1}
           ellipsizeMode="tail"
+          layout={{ height: 24 }}
         >
           {props.branch.name}
         </Text>
         {props.subtitle === undefined ? null : (
-          <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ height: 16 }}>
             {props.subtitle}
           </Text>
         )}
@@ -213,15 +214,32 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
         title={{ text: worktree ? m(msg("Base branch")) : m(msg("Branch")) }}
         search={{ placeholder: m(msg("Find a branch")), onChange: setQuery, debounceMs: 150 }}
       />
-      <ScrollPage paddingTop={12} paddingBottom={24}>
+      <ScrollPage paddingTop={16} paddingBottom={24}>
         {worktree && context.isGitRepo ? (
           <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
             <GroupedSection>
-              <ToggleRow
-                title={m(msg("Start from remote"))}
-                value={context.startFromOrigin}
-                onChange={(startFromOrigin) => updateNewChat({ startFromOrigin })}
-              />
+              <Pressable
+                onPress={() => updateNewChat({ startFromOrigin: !context.startFromOrigin })}
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  height: 49,
+                  paddingLeft: 14,
+                  paddingRight: 14,
+                }}
+              >
+                <Text
+                  fontSize={16}
+                  fontWeight="medium"
+                  color={theme.foreground}
+                  numberOfLines={1}
+                  layout={{ flex: 1 }}
+                >
+                  {m(msg("Start from remote"))}
+                </Text>
+                <SwitchGlyph on={context.startFromOrigin} disabled={false} />
+              </Pressable>
             </GroupedSection>
           </View>
         ) : null}

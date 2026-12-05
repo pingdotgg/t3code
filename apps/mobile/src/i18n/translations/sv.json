@@ -899,6 +899,8 @@
   "7d57a302bcf7ca5d": "Byter…",
   "b36c9a25b2565d47": "Utcheckad i en annan worktree",
   "63017a5a1c6eb4e8": "Offline",
+  "55393098bd856131": ["Nästa återanslutning kl. ", ["time"]],
+  "25182e5ca205e3b4": "Återanslut nu",
   "d485924edc843cf7": "Kunde inte starta utan ett projekt",
   "e899c19bd86a5f78": "Mappen för trådar utan projekt kunde inte skapas.",
   "985e9f1dac7c604e": "Sök projekt",
@@ -12219,7 +12221,6 @@
   "19074843c7d134dc": "Ingen transkription än.",
   "49c9b8a07b7e7cf2": ["Dölj anslutningsdetaljer för ", ["title"]],
   "c13537d20c3ff6a9": ["Visa anslutningsdetaljer för ", ["title"]],
-  "25182e5ca205e3b4": "Återanslut nu",
   "dd4665158847ac53": "Rensa grensökningen",
   "7428cee66ea1309a": [
     "Nästa återanslutning kl. ",

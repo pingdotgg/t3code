@@ -115,7 +115,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
-import { AttachButton, AttachmentStrip } from "./AttachmentStrip.tsx";
+import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import {
   assistantCitationDraftWithinLimit,
   openAssistantCitationSheet,
@@ -1059,13 +1059,15 @@ export function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      <RoundButton
-        icon="mic"
-        onPress={dictation.start}
-        filled={false}
-        large={usesLargeControls}
-        enabled={dictation.isAvailable}
-      />
+      {/* apps/mobile hides dictation where no transcriber is available. */}
+      {dictation.isAvailable ? (
+        <RoundButton
+          icon="mic"
+          onPress={dictation.start}
+          filled={false}
+          large={usesLargeControls}
+        />
+      ) : null}
       {showStop ? (
         <RoundButton
           icon="stop.fill"
@@ -1223,7 +1225,8 @@ export function Composer(props: {
               layout={{ position: "absolute", top: -1, left: -1, right: -1, bottom: -1 }}
             />
           )}
-          {attachments.length > 0 || keptAttachments.length > 0 ? (
+          {/* One-line drafts carry their attachments in the bar, like apps/mobile. */}
+          {(expanded && attachments.length > 0) || keptAttachments.length > 0 ? (
             <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>
               <AttachmentStrip
                 environmentId={environmentId}
@@ -1374,7 +1377,18 @@ export function Composer(props: {
                   />
                 </>
               ) : expanded ? null : (
-                trailingControls
+                <>
+                  {attachments.length > 0 && keptAttachments.length === 0 ? (
+                    <CompactAttachments
+                      attachments={attachments}
+                      limit={splitExpanded ? 3 : 1}
+                      onPreview={(id) => {
+                        if (editable) previewDraftAttachments(attachments, id);
+                      }}
+                    />
+                  ) : null}
+                  {trailingControls}
+                </>
               )}
             </View>
             {expanded && !transcribing ? (

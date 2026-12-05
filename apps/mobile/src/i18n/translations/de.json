@@ -919,6 +919,8 @@
   "7d57a302bcf7ca5d": "Wird gewechselt…",
   "b36c9a25b2565d47": "In einem anderen Worktree ausgecheckt",
   "63017a5a1c6eb4e8": "Offline",
+  "55393098bd856131": ["Nächster Verbindungsversuch um ", ["time"]],
+  "25182e5ca205e3b4": "Jetzt neu verbinden",
   "d485924edc843cf7": "Konnte nicht ohne Projekt starten",
   "e899c19bd86a5f78": "Der Ordner für Threads ohne Projekt konnte nicht erstellt werden.",
   "985e9f1dac7c604e": "Projekte durchsuchen",
@@ -12344,7 +12346,6 @@
   "19074843c7d134dc": "Noch kein Transkript.",
   "49c9b8a07b7e7cf2": ["Verbindungsdetails für ", ["title"], " ausblenden"],
   "c13537d20c3ff6a9": ["Verbindungsdetails für ", ["title"], " anzeigen"],
-  "25182e5ca205e3b4": "Jetzt neu verbinden",
   "dd4665158847ac53": "Branch-Suche leeren",
   "7428cee66ea1309a": [
     "Nächster Verbindungsversuch um ",

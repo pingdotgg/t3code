@@ -63,6 +63,15 @@ function selectionTarget(
   );
 }
 
+// Nitro's label only truncates at the tail, and a path's end is what tells workspaces apart.
+// About what a 12 pt line holds in a phone-width row; wider rows rarely need it.
+const SUBTITLE_MAX_CHARS = 40;
+function middleEllipsis(text: string): string {
+  if (text.length <= SUBTITLE_MAX_CHARS) return text;
+  const head = Math.ceil((SUBTITLE_MAX_CHARS - 1) / 2);
+  return `${text.slice(0, head)}…${text.slice(text.length - (SUBTITLE_MAX_CHARS - 1 - head))}`;
+}
+
 function PickerRow(props: {
   readonly leading: React.ReactNode;
   readonly title: string;
@@ -76,7 +85,7 @@ function PickerRow(props: {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 12,
+        gap: 13,
         paddingLeft: 16,
         paddingRight: 16,
         paddingTop: 14,
@@ -84,7 +93,7 @@ function PickerRow(props: {
       }}
       style={{ opacity: props.disabled === true ? 0.45 : 1 }}
     >
-      <View layout={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}>
+      <View layout={{ width: 20, height: 28, alignItems: "center", justifyContent: "center" }}>
         {props.leading}
       </View>
       <View layout={{ flex: 1, gap: 1 }}>
@@ -92,10 +101,10 @@ function PickerRow(props: {
           {props.title}
         </Text>
         <Text fontSize={12} color={theme.muted} numberOfLines={1} ellipsizeMode="tail">
-          {props.subtitle}
+          {middleEllipsis(props.subtitle)}
         </Text>
       </View>
-      <Icon name="chevron.right" size={14} color={theme.tertiary} />
+      <Icon name="chevron.right" size={12} color={theme.chevron} />
     </View>
   );
   return props.disabled === true ? row : <Pressable onPress={props.onPress}>{row}</Pressable>;

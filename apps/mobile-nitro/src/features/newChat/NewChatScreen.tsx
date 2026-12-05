@@ -49,6 +49,9 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 
 // What RN's heading splits on to underline the project in the middle of its sentence.
 const HEADING_PROJECT_SLOT = "\uE000";
+// The hero sits a third of the way down the space above the composer, like apps/mobile; measured
+// against it, the composer's own top margin adds a little to the third.
+const HERO_RISE = 0.37;
 
 /** apps/mobile's ComposerInlineControl: a quiet icon-and-label control above the draft. */
 function InlineControl(props: {
@@ -391,12 +394,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       </View>
     );
   const headingText = { fontSize: 24, fontWeight: "medium", color: theme.foreground } as const;
-  // What the composer and its controls cover; the hero sits a third of the way down the rest.
-  const composerReserve =
-    (posture === "phone" ? 80 : 64) + (project !== null && !isScratchDraft ? 48 : 0);
-
   return (
-    <KeyboardInset layout={{ flex: 1 }} style={{ background: theme.screen }}>
+    <KeyboardInset
+      contentRise={HERO_RISE}
+      layout={{ flex: 1 }}
+      style={{ background: theme.screen }}
+    >
       <NavigationBar
         {...(project !== null && canReadFiles && project.workspaceRoot !== ""
           ? {
@@ -416,8 +419,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           alignItems: "center",
           paddingLeft: insets.left + 24,
           paddingRight: insets.right + 24,
-          paddingTop: insets.top + 24,
-          paddingBottom: insets.bottom + composerReserve + 24,
+          paddingTop: insets.top + 18,
+          // The native inset raises this as the composer and keyboard cover the screen.
+          paddingBottom: 24,
         }}
       >
         <View layout={{ flexGrow: 1 }} />

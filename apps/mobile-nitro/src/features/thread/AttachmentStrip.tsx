@@ -291,3 +291,67 @@ export function AttachmentStrip(props: {
     </ScrollView>
   );
 }
+
+const COMPACT_TILE = 30;
+
+/**
+ * apps/mobile's compact attachments: while the draft is one line, its first attachments ride the
+ * bar as small thumbnails, with a count for the rest.
+ */
+export function CompactAttachments(props: {
+  readonly attachments: ReadonlyArray<DraftAttachment>;
+  readonly limit: number;
+  readonly onPreview: (id: string) => void;
+}) {
+  const theme = useTheme();
+  const rest = props.attachments.length - props.limit;
+  return (
+    <View
+      layout={{ height: 44, flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 4 }}
+    >
+      {props.attachments.slice(0, props.limit).map((attachment) => {
+        const preview =
+          attachment.thumbnailPath || (attachment.kind === "image" ? attachment.path : "");
+        return (
+          <Pressable
+            key={attachment.id}
+            onPress={() => props.onPreview(attachment.id)}
+            layout={{
+              width: COMPACT_TILE,
+              height: COMPACT_TILE,
+              justifyContent: "center",
+              alignItems: "center",
+              overflow: "hidden",
+            }}
+            style={{ background: theme.subtle, cornerRadius: 8 }}
+          >
+            {preview === "" ? (
+              <Icon name="doc" size={15} color={theme.secondary} />
+            ) : (
+              <Image
+                image={localImageLoader(preview)}
+                resizeMode="cover"
+                layout={{ width: COMPACT_TILE, height: COMPACT_TILE }}
+              />
+            )}
+          </Pressable>
+        );
+      })}
+      {rest > 0 ? (
+        <View
+          layout={{
+            width: COMPACT_TILE,
+            height: COMPACT_TILE,
+            justifyContent: "center",
+            alignItems: "center",
+          }}
+          style={{ background: theme.subtle, cornerRadius: 8 }}
+        >
+          <Text fontSize={11} fontWeight="bold" color={theme.muted}>
+            {`+${rest}`}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
