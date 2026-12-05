@@ -287,6 +287,41 @@ describe("pickFolder", () => {
       );
     }),
   );
+
+  it.effect("translates a Windows drive folder with the distro the target backend runs", () =>
+    pickFolder.handler({ targetEnvironmentId: "wsl:default" }).pipe(
+      Effect.tap((picked) => Effect.sync(() => assert.strictEqual(picked, "/mnt/c/work/demo"))),
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "win32",
+          } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+          Layer.mock(ElectronDialog.ElectronDialog)({
+            pickFolder: () => Effect.succeedSome("C:\\work\\demo"),
+          }),
+          Layer.mock(ElectronWindow.ElectronWindow)({ focusedMainOrFirst: Effect.succeedNone }),
+          DesktopBackendPool.layerTest([defaultWslInstance]),
+          DesktopAppSettings.layerTest({
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            localEnvironmentEnabled: true,
+            wslBackendEnabled: true,
+          }),
+          // wsl:default started on Ubuntu (/mnt), then Debian (/windows) became the Windows default.
+          DesktopWslEnvironment.layerTest({
+            isAvailable: true,
+            distros: [
+              { name: "Ubuntu", isDefault: false, version: 2 },
+              { name: "Debian", isDefault: true, version: 2 },
+            ],
+            windowsToWslPath: (distro, windowsPath) =>
+              windowsPath !== "C:\\work\\demo"
+                ? Option.none()
+                : Option.some(distro === "Ubuntu" ? "/mnt/c/work/demo" : "/windows/c/work/demo"),
+          }),
+        ),
+      ),
+    ),
+  );
 });
 
 describe("toLocalBackendPath", () => {
