@@ -138,7 +138,14 @@ export const MountPromptEditor = Mount.makeStream(
           if (typed.length > 0) {
             emit({ _tag: "Edited", value: typed, cursor: typed.length, textChanged: true });
           }
-          if (wantsFocus) controller.focusAt(typed.length > 0 ? typed.length : latest.cursor);
+          // apps/web keeps focus that moved to a sidebar rename field or the draft's project
+          // picker (where "start without a project" sends it) while the editor loaded.
+          const keepsFocus = host.ownerDocument.activeElement?.matches(
+            "[data-sidebar-row] input, [data-draft-project-trigger]",
+          );
+          if (wantsFocus && keepsFocus !== true) {
+            controller.focusAt(typed.length > 0 ? typed.length : latest.cursor);
+          }
         };
 
         const start = () => {
