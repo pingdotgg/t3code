@@ -232,8 +232,9 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      # Only the newest APK matters, so a burst of pushes cancels the stale builds.
-      group: mobile-nitro-android-apk
+      # Only the newest APK of a branch matters, so a burst of pushes cancels the stale
+      # builds. Per ref: a dispatch on another branch must not cancel main's build.
+      group: mobile-nitro-android-apk-${{ github.ref }}
       cancel-in-progress: true
     env:
       NODE_OPTIONS: --max-old-space-size=8192
