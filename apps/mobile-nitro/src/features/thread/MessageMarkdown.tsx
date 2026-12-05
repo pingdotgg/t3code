@@ -466,8 +466,10 @@ function runLinkMenuAction(
           // The file itself, not its link: a share target wants the document.
           const response = await fetch(url);
           if (!response.ok) return;
-          // The share sheet takes the file through memory, so a large one goes as its link.
-          if (Number(response.headers.get("content-length") ?? 0) > MAX_SHARED_FILE_BYTES) {
+          // The share sheet takes the file through memory, so a large one, or one whose size the
+          // server does not say, goes as its link.
+          const size = Number(response.headers.get("content-length") ?? Number.NaN);
+          if (!(size <= MAX_SHARED_FILE_BYTES)) {
             shareUrl(url);
             return;
           }
