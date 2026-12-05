@@ -62,6 +62,7 @@ import {
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import {
   layerThreadWorktreeRestore,
+  makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -565,82 +566,130 @@ effectIt.effect("restores into a leftover worktree folder that cannot itself be 
   );
 });
 
-effectIt.effect("hands a checkout left by a failed recreate to the next restore for setup", () => {
-  const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
-  let checkedOut = false;
-  const pendingSetupMarkers = new Set<string>();
-  const createWorktree = vi.fn(() => {
-    checkedOut = true;
-    return Effect.fail(
-      new GitCommandError({
-        operation: "GitVcsDriver.createWorktree",
-        command: "git worktree add",
-        cwd: "/tmp/provider-turn-start-project",
-        detail: "git worktree add failed: the post-checkout hook failed",
-      }),
-    );
-  });
-  return Effect.gen(function* () {
-    const { restore, pendingSetup, setupDone } = yield* ThreadWorktreeRestore;
+effectIt.live.each([
+  { retry: "after a server restart", markerWrite: "succeed" },
+  { retry: "in the same process when the marker write fails", markerWrite: "fail" },
+  { retry: "after cancelling during the marker write", markerWrite: "cancel" },
+])("runs setup for a checkout left by a failed hook $retry", ({ markerWrite }) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-failed-hook-restore-" });
+    const workspaceRoot = path.join(root, "project");
+    const worktreePath = path.join(config.worktreesDir, "project", "restore");
+    const branch = "feature/restore";
     const projectId = ProjectId.make("project_failed_hook_restore");
-    const retry = {
+    const thread = {
       id: ThreadId.make("thread_failed_hook_restore"),
       projectId,
       worktreePath,
-      branch: "feature/restore",
+      branch,
     };
-    const failed = yield* restore(retry).pipe(Effect.flip);
-    expect(failed._tag).toBe("WorktreeRecreateError");
-    expect(yield* pendingSetup({ projectId, worktreePath })).toBeUndefined();
-    // The kept checkout is reused, never removed or created again.
-    yield* restore(retry);
-    expect(createWorktree).toHaveBeenCalledTimes(1);
-    expect(yield* pendingSetup({ projectId, worktreePath })).toMatchObject({ worktreePath });
-    yield* setupDone(worktreePath);
-    yield* restore(retry);
-    expect(yield* pendingSetup({ projectId, worktreePath })).toBeUndefined();
-  }).pipe(
-    Effect.provide(
-      layerThreadWorktreeRestore.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            layerNoTaskFolders,
-            Layer.succeed(FileSystem.FileSystem, {
-              exists: (target: string) =>
-                Effect.sync(() =>
-                  target.startsWith(worktreePath) ? checkedOut : pendingSetupMarkers.has(target),
-                ),
-              realPath: (target: string) => Effect.succeed(normalize(target)),
-              readFileString: (target: string) =>
-                Effect.fail(
-                  PlatformError.systemError({
-                    _tag: "NotFound",
-                    module: "FileSystem",
-                    method: "readFileString",
-                    pathOrDescriptor: target,
-                  }),
-                ),
-              makeDirectory: () => Effect.void,
-              writeFileString: (target: string) =>
-                Effect.sync(() => pendingSetupMarkers.add(target)),
-              remove: (target: string) => Effect.sync(() => pendingSetupMarkers.delete(target)),
-            } as never),
-            layerWorktreeLocation(),
-            Layer.mock(GitWorkflow.GitWorkflowService)({
-              pruneWorktrees: () => Effect.void,
-              createWorktree,
-              listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
-            }),
-            Layer.mock(ProjectService.ProjectService)({
-              getById: () =>
-                Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
-            }),
-          ),
+    const git = (cwd: string, args: ReadonlyArray<string>) =>
+      driver.execute({ operation: "test.failedHookRecovery", cwd, args });
+    yield* fileSystem.makeDirectory(workspaceRoot);
+    yield* git(workspaceRoot, ["init", "-b", "main"]);
+    const hooks = path.join(workspaceRoot, ".git", "test-hooks");
+    yield* fileSystem.makeDirectory(hooks);
+    yield* git(workspaceRoot, ["config", "core.hooksPath", hooks]);
+    yield* git(workspaceRoot, [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "base",
+    ]);
+    yield* git(workspaceRoot, ["branch", branch]);
+    const hook = path.join(hooks, "post-checkout");
+    yield* fileSystem.writeFileString(hook, "#!/bin/sh\nexit 1\n");
+    yield* fileSystem.chmod(hook, 0o755);
+
+    const writingMarker = yield* Deferred.make<void>();
+    const releaseMarkerWrite = yield* Deferred.make<void>();
+    const pendingSetupDir = path.join(config.stateDir, "pending-worktree-setup");
+    const layerRestore = layerThreadWorktreeRestore.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          layerNoTaskFolders,
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
+          }),
+          Layer.succeed(FileSystem.FileSystem, {
+            ...fileSystem,
+            writeFileString: (target, contents, options) => {
+              const write = fileSystem.writeFileString(target, contents, options);
+              if (path.dirname(target) !== pendingSetupDir) return write;
+              switch (markerWrite) {
+                case "fail":
+                  return Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "PermissionDenied",
+                      module: "FileSystem",
+                      method: "writeFileString",
+                      pathOrDescriptor: target,
+                    }),
+                  );
+                case "cancel":
+                  return Deferred.succeed(writingMarker, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseMarkerWrite)),
+                    Effect.andThen(write),
+                  );
+                default:
+                  return write;
+              }
+            },
+          }),
         ),
       ),
-    ),
-  );
-});
+    );
+    const setupFile = path.join(worktreePath, "setup-ready");
+    const retry = Effect.gen(function* () {
+      const { restore, pendingSetup, runSetupOnce, setupDone } = yield* ThreadWorktreeRestore;
+      yield* restore(thread);
+      expect(yield* pendingSetup(thread)).toMatchObject({ worktreePath });
+      yield* runSetupOnce(
+        worktreePath,
+        fileSystem
+          .writeFileString(setupFile, "ready")
+          .pipe(Effect.andThen(setupDone(worktreePath))),
+        { recreated: false },
+      );
+      yield* restore(thread);
+      expect(yield* pendingSetup(thread)).toBeUndefined();
+    });
+    yield* Effect.gen(function* () {
+      const { markSetupPending } = yield* ThreadWorktreeRestore;
+      const recreate = yield* makeRestoreMissingWorktree(markSetupPending);
+      if (markerWrite === "cancel") {
+        const restoring = yield* recreate(thread).pipe(Effect.forkChild());
+        yield* Deferred.await(writingMarker);
+        const cancelling = yield* Fiber.interrupt(restoring).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.succeed(releaseMarkerWrite, undefined);
+        yield* Fiber.join(cancelling);
+        const stopped = yield* Fiber.await(restoring);
+        expect(stopped._tag === "Failure" && Cause.hasInterrupts(stopped.cause)).toBe(true);
+      } else {
+        const failed = yield* recreate(thread).pipe(Effect.flip);
+        expect(failed).toMatchObject({
+          _tag: "WorktreeRecreateError",
+          cause: { _tag: "GitCommandError", exitCode: 1 },
+        });
+      }
+      expect((yield* git(worktreePath, ["branch", "--show-current"])).stdout.trim()).toBe(branch);
+      yield* markerWrite === "succeed"
+        ? retry.pipe(Effect.provide(Layer.fresh(layerRestore)))
+        : retry;
+    }).pipe(Effect.provide(layerRestore));
+    expect(yield* fileSystem.readFileString(setupFile)).toBe("ready");
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerRealGit, ServerSettings.layerTest()))),
+);
 
 it.each([
   { label: "directly in the scratch root", folder: "/tmp/t3-home/scratch/notes", recreated: true },
