@@ -474,6 +474,22 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
     }),
   );
 
+  it.effect("reports a backend error Antigravity streams as message text, not invalid output", () =>
+    Effect.gen(function* () {
+      const backendError =
+        '⚠ agent executor error: generating and executing: Error 400, Message: {"error":{"message":"unknown provider for model gemini-test","type":"invalid_request_error","code":"model_not_found","param":"model"}}, Status: 400 Bad Request, Details: []';
+      const fixture = yield* makeFixture({ outputs: [backendError] });
+      const error = yield* fixture.textGeneration
+        .generateThreadTitle(fixture.titleInput)
+        .pipe(Effect.flip);
+      expect(error.detail).not.toContain("invalid structured output");
+      expect(`${error.detail} ${String(error.cause)}`).toContain(
+        "unknown provider for model gemini-test",
+      );
+      yield* fixture.assertCleaned;
+    }),
+  );
+
   it.effect("does not return partial JSON after native cancellation", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture({
