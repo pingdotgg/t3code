@@ -107,7 +107,7 @@ const CLIENT_BOUNDED_OPT_INS = {
 const CLIENT_HISTORY_OPT_INS = { compactIds: "1", deferWork: "1" } satisfies Required<
   Omit<
     typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
-    "cursor" | "throughEntryId" | "view" | "detach"
+    "cursor" | "throughEntryId" | "view" | "detach" | "prompts"
   >
 >;
 const CLIENT_SHELL_OPT_INS = {
@@ -516,6 +516,13 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
             CLIENT_HISTORY_QUERY,
             false,
           );
+          const promptHistory = yield* readHistoryPage(
+            cursor,
+            query({ ...CLIENT_HISTORY_OPT_INS, prompts: "1" }),
+            false,
+          );
+          assert.isBelow(promptHistory.rows, longTurnRunningHistoryPage.rows);
+          assert.isBelow(promptHistory.http.decodedBody.byteLength, 16_384);
 
           // Once it finishes, its work stays on the server until a group is expanded.
           yield* sink.write({ events: finishLongTurn! });
