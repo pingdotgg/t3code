@@ -657,18 +657,24 @@ export function markdownWithNativeAutolinks(markdown: string): string {
   return applyMarkdownEdits(markdown, edits);
 }
 
-export function markdownForNativeParsing(markdown: string): string {
-  return markdownWithLiteralSingleTildes(
-    markdownWithImageParagraphs(markdownWithNativeAutolinks(normalizedMarkdown(markdown))),
+/** `singleTilde` keeps GitHub's `~one~` strikethrough, for forge content; chat reads a lone `~` as text. */
+export function markdownForNativeParsing(markdown: string, singleTilde = false): string {
+  const parsed = markdownWithImageParagraphs(
+    markdownWithNativeAutolinks(normalizedMarkdown(markdown)),
   );
+  return singleTilde ? parsed : markdownWithLiteralSingleTildes(parsed);
 }
 
 export function parseMarkdownDocument(markdown: string): Root {
   return parser.parse(normalizedMarkdown(markdown));
 }
 
-export function markdownForNativeRendering(markdown: string, fileLink: RegExp): string {
-  return transformNativeMarkdown(markdownForNativeParsing(markdown), fileLink, true);
+export function markdownForNativeRendering(
+  markdown: string,
+  fileLink: RegExp,
+  singleTilde = false,
+): string {
+  return transformNativeMarkdown(markdownForNativeParsing(markdown, singleTilde), fileLink, true);
 }
 
 /** Native media slots only cover standalone images; nested file embeds must become links. */

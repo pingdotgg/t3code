@@ -252,6 +252,7 @@ function PullRequestMarkdownContent(props: {
     <FilePreviewGallery value={props.gallery}>
       <SelectableMarkdownText
         markdown={props.markdown}
+        singleTilde
         preserveSoftBreaks={props.lineBreaks ?? hostLineBreaks}
         textStyle={styles.nativeTextStyle}
         onLinkPress={openLink}

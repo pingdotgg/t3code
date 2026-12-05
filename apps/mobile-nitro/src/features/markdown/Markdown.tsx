@@ -17,6 +17,7 @@ import {
   markdownLinksJson,
   markdownParts,
   markdownForNativeView,
+  markdownWithMultilineFileLinks,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson } from "./markdownStyle.ts";
 
@@ -55,12 +56,20 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 
 let prewarmHost: T3MarkdownView | null = null;
 
+/** `singleTilde` keeps GitHub's `~one~` strikethrough, for forge content; chat reads a lone `~` as text. */
+const nativeMarkdown = (text: string, singleTilde: boolean | undefined) =>
+  singleTilde ? markdownWithMultilineFileLinks(text) : markdownForNativeView(text);
+
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
 export function prewarmMarkdown(
   text: string,
   theme: Theme,
   m: MessageResolver,
-  options?: { readonly splitImages?: boolean; readonly width?: number },
+  options?: {
+    readonly splitImages?: boolean;
+    readonly width?: number;
+    readonly singleTilde?: boolean;
+  },
 ): void {
   if (text.trim().length === 0) return;
   prewarmHost ??= new T3MarkdownView();
@@ -72,12 +81,12 @@ export function prewarmMarkdown(
     const parts = markdownParts(text);
     for (const part of parts) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = markdownForNativeView(part.text);
+      const prepared = nativeMarkdown(part.text, options.singleTilde);
       prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
     }
     return;
   }
-  const prepared = markdownForNativeView(text);
+  const prepared = nativeMarkdown(text, options?.singleTilde);
   prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
 }
 
@@ -86,6 +95,8 @@ export type { MarkdownImage };
 export interface MarkdownProps {
   readonly text: string;
   readonly streaming?: boolean;
+  /** GitHub's `~one~` strikethrough, for forge content. */
+  readonly singleTilde?: boolean;
   /** A link tapped or opened from its menu; without it, web links open in Safari. */
   readonly onLinkPress?: (url: string) => void;
   /** An image drawn inside the native renderer tapped; falls back to `onLinkPress`. */
@@ -116,6 +127,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
         onLinkPress={props.onLinkPress}
         onImagePress={props.onImagePress}
         onTaskListItemPress={props.onTaskListItemPress}
+        singleTilde={props.singleTilde}
         blockSlotsJson={props.blockSlotsJson}
         onBlockSlotsLayout={props.onBlockSlotsLayout}
       />
@@ -137,6 +149,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
             onLinkPress={props.onLinkPress}
             onImagePress={props.onImagePress}
             onTaskListItemPress={props.onTaskListItemPress}
+            singleTilde={props.singleTilde}
             blockSlotsJson={props.blockSlotsJson}
             onBlockSlotsLayout={props.onBlockSlotsLayout}
           />
@@ -154,6 +167,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly onTaskListItemPress?:
     | ((index: number, checked: boolean, text: string) => void)
     | undefined;
+  readonly singleTilde?: boolean | undefined;
   readonly blockSlotsJson?: string | undefined;
   readonly onBlockSlotsLayout?: ((layoutJson: string) => void) | undefined;
 }) {
@@ -162,7 +176,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography);
-  const preparedText = markdownForNativeView(props.text);
+  const preparedText = nativeMarkdown(props.text, props.singleTilde);
   const linksJson = markdownLinksJson(preparedText, fileLinkColor(theme));
   const { onLinkPress, onImagePress, onTaskListItemPress, onBlockSlotsLayout } = props;
   const imagePress = onImagePress ?? onLinkPress;

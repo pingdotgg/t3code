@@ -73,6 +73,8 @@ export interface MarkdownLinkCustomization {
 
 export interface SelectableMarkdownTextProps {
   readonly markdown: string;
+  /** GitHub's `~one~` strikethrough, for forge content. Chat reads a lone `~` as text (`1~3月`, `~/a`). */
+  readonly singleTilde?: boolean;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly models?: ReadonlyArray<SelectableMarkdownModel>;
