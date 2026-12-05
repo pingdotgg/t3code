@@ -5,6 +5,7 @@ import {
   type McpGatewaySignInCompleteInput,
   type McpGatewaySignInStartResult,
   type McpServerConfig,
+  type McpServerTransport,
   type McpServerName,
   type ServerSettings as ServerSettingsValue,
   mcpServerTransportSummary,
@@ -127,12 +128,11 @@ const make = Effect.gen(function* () {
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
             Effect.orElseSucceed(() => ({})),
           );
-    const byName = new Map(
-      expandEnvironmentReferences(servers, (name) => environment[name] ?? shell[name]).servers.map(
-        (server) => [server.name, server] as const,
-      ),
+    const lookup = (name: string) => environment[name] ?? shell[name];
+    // One at a time, so each result lines up with its input even when names repeat.
+    return servers.map(
+      (server) => expandEnvironmentReferences([server], lookup).servers[0] ?? server,
     );
-    return servers.map((server) => byName.get(server.name) ?? server);
   });
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const notices = yield* McpSignInNotices.McpSignInNotices;
@@ -635,12 +635,26 @@ const make = Effect.gen(function* () {
    * left over, such as from a removal whose sign-out failed. It goes first, so a failure stops the
    * save rather than letting the server come back already signed in.
    */
-  /** Whether a project's own server of this name sits at this address, sharing T3's grant. */
-  const projectUses = (current: ServerSettingsValue, name: string, url: string) =>
-    Object.values(current.projectSettingsOverrides).some((overrides) => {
-      const transport = overrides.mcpServers?.[name]?.transport;
-      return transport?.type === "http" && transport.url === url;
+  /**
+   * Whether a project's own server of this name sits at this address, sharing T3's grant. Both
+   * sides are compared expanded: `${MCP_URL}` and the address it names are one server.
+   */
+  const projectUses = Effect.fn("McpSignIn.projectUses")(function* (
+    current: ServerSettingsValue,
+    name: string,
+    transport: McpServerTransport,
+  ) {
+    const projects = Object.values(current.projectSettingsOverrides).flatMap((overrides) => {
+      const own = overrides.mcpServers?.[name]?.transport;
+      return own?.type === "http" ? [{ name, transport: own }] : [];
     });
+    if (projects.length === 0 || transport.type !== "http") return false;
+    const [target, ...theirs] = yield* expanded([{ name, transport }, ...projects]);
+    const url = target?.transport.type === "http" ? target.transport.url : undefined;
+    return theirs.some(
+      (server) => server.transport.type === "http" && server.transport.url === url,
+    );
+  });
 
   const beforeServerSaved = Effect.fn("McpSignIn.beforeServerSaved")(function* (input: {
     readonly current: ServerSettingsValue;
@@ -653,7 +667,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(oauth) || after?.type !== "http") return;
     if (before?.type === "http" && before.url === after.url) return;
     // A project's own server there shares the grant, which is then in use, not left over.
-    if (projectUses(input.current, input.name, after.url)) return;
+    if (yield* projectUses(input.current, input.name, after)) return;
     const [added] = yield* expanded([{ name: input.name, transport: after }]);
     if (added === undefined || !(yield* oauth.value.holdsToken(added))) return;
     yield* oauth.value
@@ -678,7 +692,7 @@ const make = Effect.gen(function* () {
     if (before?.type === "http" && (after?.type !== "http" || after.url !== before.url)) {
       const [previous] = yield* expanded([{ name: input.name, transport: before }]);
       // A project's own server at the old address still uses the grant.
-      if (previous !== undefined && !projectUses(input.current, input.name, before.url)) {
+      if (previous !== undefined && !(yield* projectUses(input.current, input.name, before))) {
         yield* oauth.value
           .signOut(previous)
           .pipe(

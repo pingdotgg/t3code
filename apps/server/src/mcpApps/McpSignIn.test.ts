@@ -513,3 +513,34 @@ it.effect("keeps a sign-in a project's own server at the same address still uses
     assert.strictEqual(listed?.signIn, "signed-in");
   }),
 );
+
+it.effect(
+  "keeps a sign-in a project's server shares through a variable naming the same address",
+  () =>
+    Effect.gen(function* () {
+      const url = "https://shared.example/mcp";
+      const shared = { enabled: true, transport: { type: "http" as const, url, headers: [] } };
+      const service = yield* toolsHarness(true, {
+        extraServers: { shared },
+        projectSettingsOverrides: {
+          [ProjectId.make("project-a")]: {
+            mcpServers: {
+              shared: {
+                enabled: true,
+                transport: { type: "http", url: "${T3_TEST_SHARED_URL}", headers: [] },
+              },
+            },
+          },
+        },
+      }).signIn;
+      const name = McpServerName.make("shared");
+      yield* Effect.gen(function* () {
+        yield* service.gatewaySignInStart({ server: name });
+        yield* service.gatewaySignInComplete({ server: name, callbackUrl });
+        yield* service.saveServer({ threadId: undefined, name, config: null });
+        yield* service.saveServer({ threadId: undefined, name, config: shared });
+        const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
+        assert.strictEqual(listed?.signIn, "signed-in");
+      }).pipe(Effect.provideService(HostProcess.Environment, { T3_TEST_SHARED_URL: url }));
+    }),
+);
