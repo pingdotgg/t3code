@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -8,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
@@ -94,6 +96,7 @@ function useWorktreeRepositoryChoices(project: EnvironmentProject | null): {
 export function useNewChatContext(draft: NewChatDraft) {
   const m = useMessages();
   const useLastProject = useAtomValue(preferencesAtom, (p) => p.useLastProjectForNewThreads);
+  const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const targets = useAtomValue(newChatTargetsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const target =
@@ -126,6 +129,23 @@ export function useNewChatContext(draft: NewChatDraft) {
   const project = explicitProject ?? fallbackProject;
   const isScratchDraft =
     project !== null && isScratchProject(project, config?.scratchWorkspaceRoot);
+  // The project's name as the thread list groups it (its repository), like apps/mobile's heading.
+  const scopes = useMemo(
+    () =>
+      buildHomeProjectScopes(
+        { projects: allProjects, environmentId: null, projectGroupingMode },
+        m,
+      ),
+    [allProjects, projectGroupingMode, m],
+  );
+  const projectLabel =
+    project === null
+      ? null
+      : (scopes.find((scope) =>
+          scope.projectRefs.some(
+            (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
+          ),
+        )?.title ?? project.title);
   const scratchOffered = (config?.scratchWorkspaceRoot ?? null) !== null;
   const scratchReady = scratchOffered && target?.connected === true;
 
@@ -133,13 +153,15 @@ export function useNewChatContext(draft: NewChatDraft) {
     environmentId !== null && project !== null && !isScratchDraft && project.workspaceRoot !== ""
       ? vcsEnvironment.listRefs({
           environmentId,
-          input: { cwd: project.workspaceRoot, refKind: "local", limit: 100 },
+          input: { cwd: project.workspaceRoot, limit: 100 },
         })
       : NO_RESULT,
   );
   const branchList = AsyncResult.getOrElse(branchesResult, () => null);
   const isGitRepo = !isScratchDraft && (branchList?.isRepo ?? false);
-  const currentBranch = branchList?.refs.find((branch) => branch.current)?.name ?? null;
+  const currentBranch =
+    branchList?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null;
+  // The default may only exist as origin/<default>, so remote refs count too.
   const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
   // A non-Git project folder can still start a worktree of each tracked repository.
@@ -147,7 +169,8 @@ export function useNewChatContext(draft: NewChatDraft) {
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
     : "local";
-  const baseBranch = draft.baseBranch ?? currentBranch ?? defaultBranch;
+  // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
+  const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;
   const startFromOrigin =
     isGitRepo &&
     (draft.startFromOrigin ?? projectSettingsOf(config, project).newWorktreesStartFromOrigin);
@@ -169,6 +192,7 @@ export function useNewChatContext(draft: NewChatDraft) {
     isScratchDraft,
     fallbackProject,
     project,
+    projectLabel,
     branchesResult,
     branchList,
     isGitRepo,

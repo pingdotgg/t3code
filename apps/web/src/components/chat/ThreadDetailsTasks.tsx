@@ -47,6 +47,7 @@ export function ThreadDetailsTasks({
         headingId="thread-details-tasks-heading"
         title={gt`Tasks`}
         showHeading={false}
+        data-thread-details-compact-rows
       >
         <div className="flex h-6 min-w-0 items-center gap-2 px-2.5 text-xs">
           <span className="shrink-0 text-muted-foreground">{gt`Tasks`}</span>
