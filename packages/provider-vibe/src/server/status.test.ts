@@ -25,11 +25,11 @@ describe("vibeModelsFromConfig", () => {
     expect(models[0]?.isDefault).toBe(true);
     expect(models[0]?.name).toBe("Mistral Large 4");
     expect(models[1]?.isDefault).toBeUndefined();
-    expect(models[0]?.capabilities.optionDescriptors?.[0]).toMatchObject({
+    expect(models[0]?.capabilities?.optionDescriptors?.[0]).toMatchObject({
       type: "select",
       options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
     });
-    expect(models[1]?.capabilities.optionDescriptors).toEqual([]);
+    expect(models[1]?.capabilities?.optionDescriptors).toEqual([]);
   });
 
   it("falls back when the server lists no models", () => {

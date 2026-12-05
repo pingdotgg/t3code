@@ -49,14 +49,13 @@ export type JsonRpcMessage = JsonRpcRequest | JsonRpcNotification | JsonRpcSucce
 export const isJsonRpcRequest = (message: JsonRpcMessage): message is JsonRpcRequest =>
   "method" in message && "id" in message;
 
-export const isJsonRpcNotification = (message: JsonRpcMessage): message is JsonRpcNotification =>
+const isJsonRpcNotification = (message: JsonRpcMessage): message is JsonRpcNotification =>
   "method" in message && !("id" in message);
 
-export const isJsonRpcSuccess = (message: JsonRpcMessage): message is JsonRpcSuccess =>
+const isJsonRpcSuccess = (message: JsonRpcMessage): message is JsonRpcSuccess =>
   "result" in message;
 
-export const isJsonRpcFailure = (message: JsonRpcMessage): message is JsonRpcFailure =>
-  "error" in message;
+const isJsonRpcFailure = (message: JsonRpcMessage): message is JsonRpcFailure => "error" in message;
 
 export interface VibeAppServerProtocolOptions {
   readonly stdio: Stdio.Stdio;

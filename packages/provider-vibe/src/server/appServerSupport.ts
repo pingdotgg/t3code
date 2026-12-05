@@ -19,7 +19,7 @@ import * as VibeAppServer from "@t3tools/vibe-app-server/client";
 import * as VibeError from "@t3tools/vibe-app-server/errors";
 
 export const VIBE_PROVIDER = ProviderDriverKind.make("vibe");
-export const VIBE_DEFAULT_BINARY = "vibe-app-server";
+const VIBE_DEFAULT_BINARY = "vibe-app-server";
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)

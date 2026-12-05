@@ -89,7 +89,7 @@ function authFromAccount(account: AccountView): ServerProviderAuth {
 }
 
 /** Thinking levels advertised by a model become a select option descriptor, like Grok's effort picker. */
-export function buildVibeCapabilities(model: {
+function buildVibeCapabilities(model: {
   thinkingLevels?: ReadonlyArray<string> | undefined;
   thinking?: string | undefined;
 }): ModelCapabilities {
