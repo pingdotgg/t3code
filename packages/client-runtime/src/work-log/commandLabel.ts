@@ -372,7 +372,7 @@ function quotedParamFrame(text: string, braceIndex: number) {
 // Otherwise it is reread as a command substitution or subshell: in place when the arithmetic scan
 // saw no `#` or `<<` (the only syntax read differently), else from that opening, skipping
 // openings already settled inside it so every opening is decided once and the scan stays linear.
-function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | null) {
+function quotedExpansionEnd(text: string, start: number, quote: ShellQuote, joins?: Set<number>) {
   const open = quote === '"' && text[start] === "$" ? text[start + 1] : undefined;
   if (open !== "(" && open !== "{") return open === "$" ? start + 1 : start;
   const stack: string[] = [];
@@ -402,6 +402,7 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
     if (inArithmetic && (ch === "#" || (ch === "<" && text[i + 1] === "<"))) {
       arithmetic.at(-1)!.dirty = true;
     }
+    if (ch === "\\" && top !== "'" && top !== "$'" && text[i + 1] === "\n") joins?.add(i);
     if ((ch === "\\" && top !== "'") || pair === "$") i += 1;
     else if (ch === top.at(-1)) {
       stack.pop();
@@ -457,7 +458,7 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
       if (text[i + 2] === "<") i += 2;
       else {
         const stripTabs = text[i + 2] === "-";
-        const delimiter = readHeredocDelimiter(text, i + (stripTabs ? 3 : 2), stripTabs);
+        const delimiter = readHeredocDelimiter(text, i + (stripTabs ? 3 : 2), stripTabs, joins);
         if (delimiter !== null) {
           heredocFrames.at(-1)!.push(delimiter.heredoc);
           i = delimiter.end - 1;
@@ -467,7 +468,7 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
       }
     } else if (ch === "\n" && inCommand && heredocFrames.at(-1)!.length > 0) {
       const heredocs = heredocFrames.at(-1)!;
-      const end = heredocBodyEnd(text, i + 1, heredocs);
+      const end = heredocBodyEnd(text, i + 1, heredocs, joins);
       if (end === null) return text.length;
       heredocs.length = 0;
       i = end - 1;
@@ -729,11 +730,10 @@ function readHeredocDelimiter(
   command: string,
   start: number,
   stripTabs: boolean,
+  joins?: Set<number>,
 ): { readonly heredoc: Heredoc; readonly end: number } | null {
   let index = start;
-  while (command[index] === " " || command[index] === "\t") index += 1;
-
-  const wordStart = index;
+  let wordStarted = false;
   let delimiter = "";
   let quote: '"' | "'" | null = null;
   let escaping = false;
@@ -746,6 +746,14 @@ function readHeredocDelimiter(
       escaping = false;
       continue;
     }
+    if (joins && character === "\\" && quote !== "'" && command[index + 1] === "\n") {
+      joins.add(index);
+      index += 1;
+      continue;
+    }
+    if (!wordStarted && (character === " " || character === "\t")) continue;
+    if (quote === null && (/\s/u.test(character) || ";&|<>()".includes(character))) break;
+    wordStarted = true;
     if (character === "\\" && quote !== "'") {
       escaping = true;
       quoted = true;
@@ -761,11 +769,10 @@ function readHeredocDelimiter(
       quoted = true;
       continue;
     }
-    if (/\s/u.test(character) || ";&|<>()".includes(character)) break;
     delimiter += character;
   }
 
-  if (index === wordStart || quote !== null || escaping) return null;
+  if (!wordStarted || quote !== null || escaping) return null;
   return { heredoc: { delimiter, stripTabs, quoted }, end: index };
 }
 
@@ -773,6 +780,7 @@ function heredocBodyEnd(
   command: string,
   start: number,
   heredocs: ReadonlyArray<Heredoc>,
+  continuations?: Set<number>,
 ): number | null {
   let cursor = start;
   for (const heredoc of heredocs) {
@@ -789,11 +797,13 @@ function heredocBodyEnd(
       const comparableLine = heredoc.stripTabs ? line.replace(/^\t+/u, "") : line;
       cursor = newlineIndex === -1 ? command.length : newlineIndex + 1;
       if (comparableLine === heredoc.delimiter) {
-        if (continued !== "") return null;
+        if (continued !== "" && !continuations) return null;
         foundDelimiter = true;
         break;
       }
-      continued = !heredoc.quoted && /(?<!\\)(?:\\\\)*\\$/u.test(rawLine) ? line.slice(0, -1) : "";
+      const join = !heredoc.quoted && /(?<!\\)(?:\\\\)*\\$/u.test(rawLine);
+      if (join && newlineIndex !== -1) continuations?.add(newlineIndex - 1);
+      continued = join ? line.slice(0, -1) : "";
       if (newlineIndex === -1) break;
     }
     if (!foundDelimiter) return null;
@@ -1013,6 +1023,7 @@ function commandWithoutLeadingShellComments(command: string): string | null {
 // Bash keeps a backslash before CR, so only labels, not the displayed script,
 // treat backslash-CRLF as a continuation.
 function withoutShellLineContinuations(command: string, joinCrlf = true): string {
+  if (!command.includes("\\\n") && !(joinCrlf && command.includes("\\\r\n"))) return command;
   let normalizedCommand = "";
   let quote: ShellQuote | null = null;
   let escaping = false;
@@ -1044,6 +1055,17 @@ function withoutShellLineContinuations(command: string, joinCrlf = true): string
     }
     if (quote !== null) {
       if (character === (quote === "$'" ? "'" : quote)) quote = null;
+      else if (quote === '"' && character === "$") {
+        const continuations = new Set<number>();
+        const end = quotedExpansionEnd(command, index, quote, continuations);
+        normalizedCommand += command
+          .slice(index, end + 1)
+          .replaceAll(/\\\n/gu, (match, offset: number) =>
+            continuations.has(index + offset) ? "" : match,
+          );
+        index = end;
+        continue;
+      }
     } else if (character === "$" && (command[index + 1] === "$" || command[index + 1] === "'")) {
       if (command[index + 1] === "'") quote = "$'";
       normalizedCommand += command.slice(index, index + 2);
