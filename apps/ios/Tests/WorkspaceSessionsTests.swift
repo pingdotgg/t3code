@@ -91,6 +91,15 @@ final class WorkspaceSessionsTests: XCTestCase {
             await display(window)
             await fulfillment(of: [loaded], timeout: 3)
             await sessions.restoringPair?.value
+            // The first task can open the main chat. Its first appearance starts the side restore.
+            if compact, root.besideMachine == nil {
+                let main = try XCTUnwrap(root.chat)
+                if !main.hasAppeared {
+                    let appearance = AppearanceObserver()
+                    await appearance.waitForAppearance(in: self) { appearance.attach(to: main) }
+                }
+                await sessions.restoringPair?.value
+            }
             await display(window)
             return root
         }
