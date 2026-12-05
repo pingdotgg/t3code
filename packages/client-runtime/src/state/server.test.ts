@@ -1,5 +1,4 @@
 import {
-  AuthProvidersManageScope,
   EnvironmentId,
   ProviderDriverKind,
   ServerSelfUpdateError,
@@ -51,7 +50,6 @@ import { RpcPermissionGuard } from "../rpc/client.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createEnvironmentSessionAtoms } from "./session.ts";
 import {
   applyServerWelcomeEvent,
   createServerEnvironmentAtoms,
@@ -1846,23 +1844,8 @@ describe("provider setup commands", () => {
       const atoms = createServerEnvironmentAtoms(runtime, {
         initialConfigValueAtom: () => Atom.make(CONFIG),
       });
-      const sessionState = createEnvironmentSessionAtoms(runtime).sessionStateAtom(
-        TARGET.environmentId,
-      );
-      const providerGrant = AsyncResult.success({
-        authenticated: true,
-        auth: {
-          policy: "remote-reachable",
-          bootstrapMethods: [],
-          sessionMethods: [],
-          sessionCookieName: "test",
-        },
-        permissions: [AuthProvidersManageScope],
-        scopes: [AuthProvidersManageScope],
-      });
-      const registry = yield* Effect.acquireRelease(
-        Effect.sync(() => AtomRegistry.make({ initialValues: [[sessionState, providerGrant]] })),
-        (registry) => Effect.sync(() => registry.dispose()),
+      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+        Effect.sync(() => registry.dispose()),
       );
       const install = (instanceId: string) =>
         Effect.forkChild(

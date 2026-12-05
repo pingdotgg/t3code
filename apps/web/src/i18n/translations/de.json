@@ -22802,8 +22802,5 @@
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
       }
     ]
-  ],
-  "46f9e9a679a45290": "Vibe-Laufzeit",
-  "a057ea6e79ef7760": "Vibe mit uv in dieser Umgebung installieren.",
-  "b848773fd942cc02": "Installieren"
+  ]
 }

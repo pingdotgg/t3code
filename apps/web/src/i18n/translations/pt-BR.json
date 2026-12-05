@@ -22750,8 +22750,5 @@
         "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
       }
     ]
-  ],
-  "46f9e9a679a45290": "Ambiente de execução do Vibe",
-  "a057ea6e79ef7760": "Instale o Vibe com uv neste ambiente.",
-  "b848773fd942cc02": "Instalar"
+  ]
 }

@@ -21,7 +21,6 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderInstallation from "./providerInstallation.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
-import * as VibeInstallation from "./VibeInstallation.ts";
 
 const instanceId = ProviderInstanceId.make("antigravity");
 const driver = ProviderDriverKind.make("antigravity");
@@ -129,14 +128,6 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
           calls.push("remove");
         }),
     }),
-    Layer.mock(VibeInstallation.VibeInstallation)({
-      start: Effect.sync(() => {
-        calls.push("vibe-start");
-        return { ...state, driver: ProviderDriverKind.make("vibe"), phase: "downloading" };
-      }),
-      cancel: () => Effect.succeed({ ...state, driver: ProviderDriverKind.make("vibe") }),
-      changes: Stream.never,
-    }),
   );
   const context = yield* Layer.build(ProviderInstallation.layer.pipe(Layer.provide(dependencies)));
   const router = yield* Effect.service(ProviderInstallation.ProviderInstallation).pipe(
@@ -159,24 +150,6 @@ const installed = (operationId: string, phase: ProviderInstallState["phase"]) =>
 });
 
 describe("provider installation routing", () => {
-  it.effect("routes a default Vibe instance to uv without allowing removal", () =>
-    Effect.gen(function* () {
-      const vibe = ProviderDriverKind.make("vibe");
-      const vibeId = ProviderInstanceId.make("vibe");
-      const harness = yield* makeHarness({
-        instance: instance(vibe, vibeId),
-        settings: {
-          providerInstances: {
-            [vibeId]: { driver: vibe, config: { binaryPath: "vibe-app-server" } },
-          },
-        },
-      });
-      assert.equal((yield* harness.router.start({ instanceId: vibeId })).phase, "downloading");
-      const remove = yield* Effect.flip(harness.router.remove({ instanceId: vibeId }));
-      assert.include(remove.detail, "uv tool uninstall");
-      assert.deepEqual(harness.calls, ["vibe-start"]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
   it.effect.each([
     { phase: "succeeded", enabled: true, checkFails: false, expectedChecks: 1 },
     { phase: "succeeded", enabled: true, checkFails: true, expectedChecks: 1 },

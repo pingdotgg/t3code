@@ -29,8 +29,6 @@ const setup = vi.hoisted(() => ({
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
-  const { Atom } = await import("effect/reactivity");
-  const permitted = Atom.make(true);
   return {
     ...actual,
     serverEnvironment: {
@@ -42,12 +40,8 @@ vi.mock(import("../../state/server"), async (original) => {
       respondProviderAuth: setup.respondAuth as never,
       cancelProviderAuth: setup.cancelAuth as never,
       logoutProviderAuth: setup.logoutAuth as never,
-      startProviderInstall: Object.assign(setup.startInstall, {
-        permissionAtom: () => permitted,
-      }) as never,
-      cancelProviderInstall: Object.assign(setup.cancelInstall, {
-        permissionAtom: () => permitted,
-      }) as never,
+      startProviderInstall: setup.startInstall as never,
+      cancelProviderInstall: setup.cancelInstall as never,
       removeProviderInstallation: setup.removeInstall as never,
     },
   };
@@ -85,7 +79,6 @@ vi.mock(import("../../localApi"), async (original) => ({
 }));
 
 import { ProviderSetupSection } from "./ProviderSetupSection";
-import { VibeInstallSection } from "./VibeInstallSection";
 
 const environmentId = EnvironmentId.make("remote-google");
 const instanceId = ProviderInstanceId.make("antigravity_work");
@@ -287,28 +280,5 @@ describe("Antigravity setup", () => {
     });
     expect(screen.button("Sign in")?.disabled).toBe(true);
     expect(setup.startAuth).not.toHaveBeenCalled();
-  });
-});
-
-it("starts and cancels Vibe installation on the selected environment", async () => {
-  resetSetup();
-  const vibeId = ProviderInstanceId.make("vibe");
-  await using screen = await render(
-    <VibeInstallSection environmentId={environmentId} instanceId={vibeId} />,
-  );
-  await userEvent.click(screen.getByRole("button", { name: "Install", exact: true }));
-  expect(setup.startInstall).toHaveBeenCalledWith({ environmentId, input: { instanceId: vibeId } });
-  setup.installation = {
-    ...setup.installation!,
-    driver: ProviderDriverKind.make("vibe"),
-    phase: "downloading",
-    operationId: "vibe-install",
-    message: "Installing Vibe with uv.",
-  };
-  await publish();
-  await userEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
-  expect(setup.cancelInstall).toHaveBeenCalledWith({
-    environmentId,
-    input: { instanceId: vibeId, operationId: "vibe-install" },
   });
 });
