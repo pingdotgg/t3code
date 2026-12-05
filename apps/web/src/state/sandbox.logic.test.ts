@@ -17,7 +17,9 @@ import {
   findDeletedSandboxEnvironmentIds,
   findMatchingSandboxEnvironmentIds,
   isSandboxCatalogEntry,
+  parseSandboxImageCommandsText,
   resolvePreferredNewThreadProjectRef,
+  validateSandboxImageCommands,
 } from "./sandbox.logic";
 
 const macEnv = EnvironmentId.make("env-mac");
@@ -388,5 +390,24 @@ describe("sandbox.logic", () => {
         preserveEnvironment: true,
       }),
     ).toEqual({ environmentId: remoteEnv, projectId: remoteProj.id });
+  });
+});
+
+describe("sandbox image commands parsing and validation", () => {
+  it("parses trimmed non-empty Dockerfile instructions and rejects invalid lines", () => {
+    const parsed = parseSandboxImageCommandsText(
+      "\n  RUN apt-get update && apt-get install -y jq  \n\n  ENV FOO=bar \n",
+    );
+    expect(parsed).toEqual(["RUN apt-get update && apt-get install -y jq", "ENV FOO=bar"]);
+    expect(validateSandboxImageCommands(parsed)).toBeNull();
+    expect(validateSandboxImageCommands(["", "   ", "WORKDIR /work", "USER app"])).toBeNull();
+    expect(validateSandboxImageCommands(["RUN echo ok", "FROM alpine:latest", "ENV X=1"])).toEqual({
+      lineIndex: 1,
+      line: "FROM alpine:latest",
+    });
+    expect(validateSandboxImageCommands(["run apt-get update"])).toEqual({
+      lineIndex: 0,
+      line: "run apt-get update",
+    });
   });
 });

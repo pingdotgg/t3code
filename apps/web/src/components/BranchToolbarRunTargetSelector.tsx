@@ -6,10 +6,12 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
+  ProjectId,
   SandboxEntry,
   SandboxStatusInput,
   SandboxStatusResult,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -43,7 +45,7 @@ import {
   sandboxEnvironment,
 } from "../state/sandbox";
 import { isSandboxCatalogEntry } from "../state/sandbox.logic";
-import { primaryServerKeybindingsAtom } from "../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { cn } from "~/lib/utils";
 import type { EnvironmentOption } from "./BranchToolbar.logic";
@@ -77,6 +79,7 @@ type RunTargetPanelView = "targets" | "new";
 export interface BranchToolbarRunTargetSelectorProps {
   readonly environmentId: EnvironmentId;
   readonly sandboxHostEnvironmentId: EnvironmentId;
+  readonly projectId?: ProjectId | undefined;
   readonly availableEnvironments: readonly EnvironmentOption[];
   readonly autoEnvironmentLabel?: string | undefined;
   readonly onAutoEnvironment?: (() => void) | undefined;
@@ -99,6 +102,7 @@ export interface BranchToolbarRunTargetSelectorProps {
 export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTargetSelector({
   environmentId,
   sandboxHostEnvironmentId,
+  projectId,
   availableEnvironments,
   autoEnvironmentLabel,
   onAutoEnvironment,
@@ -155,6 +159,17 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
   const defaultProfile = statusData?.defaultProfile ?? null;
   const effectiveProfile = resolveEffectiveProfile(profiles, defaultProfile, target.profile);
   const selectedProfileInfo = profiles.find((profile) => profile.name === effectiveProfile) ?? null;
+
+  const hostServerConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const resolvedProjectSettings = hostServerConfig
+    ? projectId
+      ? resolveProjectSettings(hostServerConfig.settings, projectId).settings
+      : hostServerConfig.settings
+    : null;
+  const configuredBaseImage = resolvedProjectSettings?.sandboxBaseImage?.trim() || null;
+  const configuredBaseImagePrebuilt = Boolean(
+    configuredBaseImage && resolvedProjectSettings?.sandboxBaseImagePrebuilt,
+  );
 
   const rankedSandboxes = rankSandboxesForProject({
     sandboxes,
@@ -965,6 +980,40 @@ export const BranchToolbarRunTargetSelector = memo(function BranchToolbarRunTarg
                   </span>
                 </label>
               ) : null}
+
+              <div className="flex items-center justify-between gap-2 rounded-md border border-border/50 bg-muted/20 px-2.5 py-1.5 text-xs">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="shrink-0 text-muted-foreground">
+                    <T>Base image:</T>
+                  </span>
+                  {configuredBaseImage ? (
+                    <>
+                      <span className="truncate font-mono text-2xs text-foreground">
+                        {configuredBaseImage}
+                      </span>
+                      {configuredBaseImagePrebuilt ? (
+                        <Badge size="sm" variant="info">
+                          <T>prebuilt</T>
+                        </Badge>
+                      ) : null}
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      <T>Default</T>
+                    </span>
+                  )}
+                </div>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setOpen(false);
+                    void navigate({ to: "/settings/projects", hash: "project-sandbox" });
+                  }}
+                >
+                  <T>Configure</T>
+                </Button>
+              </div>
 
               {onLaunchNow ? (
                 <div className="flex items-center justify-between gap-2 pt-0.5">

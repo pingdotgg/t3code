@@ -141,6 +141,31 @@ export const T3ProjectFile = Schema.Struct({
       T3_PROJECT_FILE_PATH_MAX_LENGTH,
     ),
   ),
+  sandboxBaseImage: Schema.optionalKey(
+    trimmedNonEmpty(
+      {
+        description:
+          "Default base container image or prebuilt image ID for sandboxes created from this project.",
+      },
+      256,
+    ),
+  ),
+  sandboxImageCommands: Schema.optionalKey(
+    Schema.Array(
+      trimmedNonEmpty(
+        {
+          description:
+            "Dockerfile-like build instruction (RUN, ENV, WORKDIR, ARG, SHELL, USER) layered onto sandbox base images for this project.",
+        },
+        1024,
+      ),
+    )
+      .annotate({
+        description:
+          "Additional Dockerfile-like commands run when building a sandbox base image for this project.",
+      })
+      .check(Schema.isMaxLength(64)),
+  ),
   scripts: Schema.optionalKey(
     Schema.Array(T3ProjectFileScript)
       .annotate({

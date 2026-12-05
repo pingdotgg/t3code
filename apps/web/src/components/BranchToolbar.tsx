@@ -789,6 +789,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 displayMode="panel"
                 environmentId={environmentId}
                 sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}
+                projectId={activeProject.id}
                 availableEnvironments={availableEnvironments ?? []}
                 autoEnvironmentLabel={autoEnvironmentLabel}
                 onAutoEnvironment={onAutoEnvironment}
@@ -891,6 +892,7 @@ export const BranchToolbar = memo(function BranchToolbar({
           <BranchToolbarRunTargetSelector
             environmentId={environmentId}
             sandboxHostEnvironmentId={effectiveSandboxHostEnvironmentId}
+            projectId={activeProject.id}
             availableEnvironments={availableEnvironments ?? []}
             autoEnvironmentLabel={autoEnvironmentLabel}
             onAutoEnvironment={onAutoEnvironment}

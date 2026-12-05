@@ -116,6 +116,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.sandboxRemove]: AuthOrchestrationOperateScope,
   [WS_METHODS.sandboxTrustRepo]: AuthTerminalOperateScope,
   [WS_METHODS.sandboxSyncSessions]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sandboxBuildBaseImage]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

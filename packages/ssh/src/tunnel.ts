@@ -632,11 +632,39 @@ if ! t3_runtime_ready; then
       break
     fi
   done
-  if ! t3_runtime_ready && [ -n "\${T3CODE_SHARED_SESSIONS_DIR:-}" ]; then
-    T3_CANDIDATE="$T3CODE_SHARED_SESSIONS_DIR/.t3-runtime/$(uname -s)-$(uname -m)/versions/$T3_ARCHIVE_VERSION"
-    if [ "$T3_CANDIDATE" != "$T3_RUNTIME_DIR" ] && [ -x "$T3_CANDIDATE/t3" ] && [ "$(cat "$T3_CANDIDATE/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]; then
-      T3_RUNTIME_DIR="$T3_CANDIDATE"
-    fi
+  if ! t3_runtime_ready; then
+    T3_ARCH_TAG="$(uname -s)-$(uname -m)"
+    for T3_CACHE_ROOT in "\${SBX_CACHE_DIR:-}" "\${T3CODE_SHARED_SESSIONS_DIR:-}"; do
+      [ -n "$T3_CACHE_ROOT" ] || continue
+      T3_CANDIDATE="$T3_CACHE_ROOT/.t3-runtime/$T3_ARCH_TAG/versions/$T3_ARCHIVE_VERSION"
+      [ "$T3_CANDIDATE" != "$T3_RUNTIME_DIR" ] || continue
+      [ "$(cat "$T3_CANDIDATE/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ] || continue
+      if [ -f "$T3_CANDIDATE/t3.zst" ] && command -v zstd >/dev/null 2>&1; then
+        mkdir -p "$HOME/.t3/runtime/versions"
+        T3_UNPACK_STAGE="$HOME/.t3/runtime/versions/.unpack-$$"
+        rm -rf "$T3_UNPACK_STAGE"
+        mkdir -p "$T3_UNPACK_STAGE"
+        cp -R "$T3_CANDIDATE/." "$T3_UNPACK_STAGE/" 2>/dev/null || true
+        if zstd -dq -T0 "$T3_CANDIDATE/t3.zst" -o "$T3_UNPACK_STAGE/t3" && chmod +x "$T3_UNPACK_STAGE/t3"; then
+          rm -f "$T3_UNPACK_STAGE/t3.zst" "$T3_UNPACK_STAGE/.install-complete"
+          printf "%s\\n" "$T3_ARCHIVE_VERSION" > "$T3_UNPACK_STAGE/.install-complete"
+          if [ ! -e "$T3_RUNTIME_DIR" ] && mv "$T3_UNPACK_STAGE" "$T3_RUNTIME_DIR" 2>/dev/null; then
+            :
+          else
+            rm -rf "$T3_UNPACK_STAGE"
+          fi
+        else
+          rm -rf "$T3_UNPACK_STAGE"
+        fi
+        if t3_runtime_ready; then
+          break
+        fi
+      fi
+      if [ -x "$T3_CANDIDATE/t3" ]; then
+        T3_RUNTIME_DIR="$T3_CANDIDATE"
+        break
+      fi
+    done
   fi
 fi
 if ! t3_runtime_ready; then
@@ -726,29 +754,39 @@ if [ -n "\${T3_LOCK:-}" ]; then
   rm -rf "$T3_LOCK"
   trap - EXIT
 fi
-if [ -n "\${T3CODE_SHARED_SESSIONS_DIR:-}" ] && [ -d "$T3CODE_SHARED_SESSIONS_DIR" ] && [ -w "$T3CODE_SHARED_SESSIONS_DIR" ]; then
-  T3_VOLUME_CACHE_BASE="$T3CODE_SHARED_SESSIONS_DIR/.t3-runtime/$(uname -s)-$(uname -m)/versions"
-  T3_VOLUME_CACHE_DIR="$T3_VOLUME_CACHE_BASE/$T3_ARCHIVE_VERSION"
-  if [ "$T3_RUNTIME_DIR" != "$T3_VOLUME_CACHE_DIR" ] && [ "$(cat "$T3_VOLUME_CACHE_DIR/.install-complete" 2>/dev/null)" != "$T3_ARCHIVE_VERSION" ]; then
-    nohup sh -c '
-      set -eu
-      src="$1"; base="$2"; dst="$3"; ver="$4"
-      mkdir -p "$base" 2>/dev/null || exit 0
-      [ "$(cat "$dst/.install-complete" 2>/dev/null)" = "$ver" ] && exit 0
-      stage="$base/.staging-$$"
-      cleanup_stage() { rm -rf "$stage"; }
-      trap cleanup_stage EXIT
-      mkdir -p "$stage"
-      cp -R "$src/." "$stage/"
-      rm -f "$stage/.install-complete"
-      chmod -R a+rX "$stage" 2>/dev/null || true
-      printf "%s\\n" "$ver" > "$stage/.install-complete"
-      if [ ! -e "$dst" ] && mv "$stage" "$dst" 2>/dev/null; then
-        trap - EXIT
-      fi
-    ' _ "$T3_RUNTIME_DIR" "$T3_VOLUME_CACHE_BASE" "$T3_VOLUME_CACHE_DIR" "$T3_ARCHIVE_VERSION" </dev/null >/dev/null 2>&1 &
+for T3_CACHE_ROOT in "\${SBX_CACHE_DIR:-}" "\${T3CODE_SHARED_SESSIONS_DIR:-}"; do
+  if [ -n "$T3_CACHE_ROOT" ] && [ -d "$T3_CACHE_ROOT" ] && [ -w "$T3_CACHE_ROOT" ]; then
+    T3_VOLUME_CACHE_BASE="$T3_CACHE_ROOT/.t3-runtime/$(uname -s)-$(uname -m)/versions"
+    T3_VOLUME_CACHE_DIR="$T3_VOLUME_CACHE_BASE/$T3_ARCHIVE_VERSION"
+    if [ "$T3_RUNTIME_DIR" != "$T3_VOLUME_CACHE_DIR" ] && [ "$(cat "$T3_VOLUME_CACHE_DIR/.install-complete" 2>/dev/null)" != "$T3_ARCHIVE_VERSION" ]; then
+      nohup sh -c '
+        set -eu
+        src="$1"; base="$2"; dst="$3"; ver="$4"
+        mkdir -p "$base" 2>/dev/null || exit 0
+        [ "$(cat "$dst/.install-complete" 2>/dev/null)" = "$ver" ] && exit 0
+        stage="$base/.staging-$$"
+        cleanup_stage() { rm -rf "$stage"; }
+        trap cleanup_stage EXIT
+        mkdir -p "$stage"
+        cp -R "$src/." "$stage/"
+        if command -v zstd >/dev/null 2>&1 && [ -f "$stage/t3" ]; then
+          if zstd -q -3 -T0 -f "$stage/t3" -o "$stage/t3.zst"; then
+            rm -f "$stage/t3"
+          else
+            rm -f "$stage/t3.zst"
+          fi
+        fi
+        rm -f "$stage/.install-complete"
+        chmod -R a+rX "$stage" 2>/dev/null || true
+        printf "%s\\n" "$ver" > "$stage/.install-complete"
+        if [ ! -e "$dst" ] && mv "$stage" "$dst" 2>/dev/null; then
+          trap - EXIT
+        fi
+      ' _ "$T3_RUNTIME_DIR" "$T3_VOLUME_CACHE_BASE" "$T3_VOLUME_CACHE_DIR" "$T3_ARCHIVE_VERSION" </dev/null >/dev/null 2>&1 &
+    fi
+    break
   fi
-fi
+done
 if [ "\${1:-}" = "--t3-ensure-runtime" ]; then
   exit 0
 fi

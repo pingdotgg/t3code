@@ -160,6 +160,8 @@ import {
 } from "./worktreeSetup.ts";
 import {
   SandboxActionResult,
+  SandboxBuildBaseImageEvent,
+  SandboxBuildBaseImageInput,
   SandboxEnsureEvent,
   SandboxEnsureInput,
   SandboxOperationError,
@@ -778,6 +780,7 @@ export const WS_METHODS = {
   sandboxRemove: "sandbox.remove",
   sandboxTrustRepo: "sandbox.trustRepo",
   sandboxSyncSessions: "sandbox.syncSessions",
+  sandboxBuildBaseImage: "sandbox.buildBaseImage",
   subscribeTerminalMetadata: "subscribeTerminalMetadata",
   subscribePreviewEvents: "subscribePreviewEvents",
   subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
@@ -2042,6 +2045,13 @@ const WsSandboxSyncSessionsRpc = Rpc.make(WS_METHODS.sandboxSyncSessions, {
   error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
 });
 
+const WsSandboxBuildBaseImageRpc = Rpc.make(WS_METHODS.sandboxBuildBaseImage, {
+  payload: SandboxBuildBaseImageInput,
+  success: SandboxBuildBaseImageEvent,
+  error: Schema.Union([SandboxOperationError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
 const WsGitRunStackedActionRpc = Rpc.make(WS_METHODS.gitRunStackedAction, {
   payload: GitRunStackedActionInput,
   success: GitActionProgressEvent,
@@ -2863,6 +2873,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSandboxRemoveRpc,
   WsSandboxTrustRepoRpc,
   WsSandboxSyncSessionsRpc,
+  WsSandboxBuildBaseImageRpc,
   WsVcsPullRpc,
   WsVcsRefreshStatusRpc,
   WsGitRunStackedActionRpc,

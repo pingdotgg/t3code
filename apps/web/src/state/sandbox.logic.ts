@@ -177,6 +177,28 @@ export function collectSandboxEnvironmentIds(input: {
   return result;
 }
 
+const SANDBOX_IMAGE_CMD_RE = /^(RUN|ENV|WORKDIR|ARG|SHELL|USER)\s+\S/;
+
+export function parseSandboxImageCommandsText(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+export function validateSandboxImageCommands(
+  lines: readonly string[],
+): { readonly lineIndex: number; readonly line: string } | null {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!.trim();
+    if (line.length === 0) continue;
+    if (!SANDBOX_IMAGE_CMD_RE.test(line)) {
+      return { lineIndex: index, line };
+    }
+  }
+  return null;
+}
+
 export function resolvePreferredNewThreadProjectRef(input: {
   readonly projectRef: ScopedProjectRef;
   readonly projects: ReadonlyArray<EnvironmentProject>;

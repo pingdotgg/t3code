@@ -335,4 +335,174 @@ exit 1
       assert.isFalse(logged.includes("up awake-box"));
     }),
   );
+
+  it.effect(
+    "forwards --base-image, --image-cmd, and t3.json defaults on ensure(mode: 'new') and uses --prebuilt-image when prebuilt",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs.makeTempDirectoryScoped();
+        const projectDir = path.join(tempDir, "repo");
+        const stateDir = path.join(tempDir, "sbx-state");
+        yield* fs.makeDirectory(projectDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(projectDir, "t3.json"),
+          JSON.stringify({
+            sandboxBaseImage: "ubuntu:24.04",
+            sandboxImageCommands: ["RUN apt-get update && apt-get install -y ripgrep"],
+          }),
+        );
+        const argsLog = path.join(tempDir, "args.log");
+        const fakeSbx = path.join(tempDir, "sbx");
+        yield* fs.writeFileString(
+          fakeSbx,
+          `#!/bin/sh
+for arg in "$@"; do
+  printf '<%s>\n' "$arg" >> "${argsLog}"
+done
+printf '%s\n' '---' >> "${argsLog}"
+if [ "$1" = "profile" ] && [ "$2" = "ls" ]; then
+  printf '{"defaultProfile":"dev","repoConfig":null,"untrusted":null,"profiles":[{"name":"dev","provider":"Modal dev","sandboxCount":0,"plugins":["t3"],"isDefault":true,"source":"~/.config/sbx/config.toml","shared":false}]}\n'
+  exit 0
+fi
+if [ "$1" = "ls" ]; then
+  printf '[]\n'
+  exit 0
+fi
+if [ "$1" = "-p" ]; then
+  echo "WORKDIR:/work/repo"
+  echo "pairing: http://127.0.0.1:4321/pair#token=abc"
+  exit 0
+fi
+echo "unexpected: $*" >&2
+exit 1
+`,
+        );
+        yield* fs.chmod(fakeSbx, 0o755);
+
+        const sandbox = yield* SandboxService;
+        yield* sandbox
+          .ensure({
+            mode: "new",
+            name: "from-project-file",
+            profile: "dev",
+            repo: "acme/repo",
+            projectCwd: projectDir,
+          })
+          .pipe(
+            Stream.runCollect,
+            Effect.provideService(HostProcess.HomeDirectory, tempDir),
+            Effect.provideService(HostProcess.Environment, {
+              PATH: tempDir,
+              SBX_BIN: fakeSbx,
+              SBX_STATE_DIR: stateDir,
+            }),
+          );
+
+        yield* sandbox
+          .ensure({
+            mode: "new",
+            name: "from-prebuilt",
+            profile: "dev",
+            repo: "acme/repo",
+            baseImage: "im-prebuilt123",
+            baseImagePrebuilt: true,
+            imageCommands: ["RUN echo ignored-when-prebuilt"],
+            projectCwd: projectDir,
+          })
+          .pipe(
+            Stream.runCollect,
+            Effect.provideService(HostProcess.HomeDirectory, tempDir),
+            Effect.provideService(HostProcess.Environment, {
+              PATH: tempDir,
+              SBX_BIN: fakeSbx,
+              SBX_STATE_DIR: stateDir,
+            }),
+          );
+
+        const logged = yield* fs.readFileString(argsLog);
+        assert.include(logged, "<--base-image>\n<ubuntu:24.04>");
+        assert.include(logged, "<--image-cmd>\n<RUN apt-get update && apt-get install -y ripgrep>");
+        assert.include(logged, "<--prebuilt-image>\n<im-prebuilt123>");
+        assert.isFalse(logged.includes("<RUN echo ignored-when-prebuilt>"));
+      }),
+  );
+
+  it.effect("streams buildBaseImage progress and parses JSON imageId for build and bake", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped();
+      const projectDir = path.join(tempDir, "repo");
+      yield* fs.makeDirectory(projectDir, { recursive: true });
+      const argsLog = path.join(tempDir, "build-args.log");
+      const fakeSbx = path.join(tempDir, "sbx");
+      yield* fs.writeFileString(
+        fakeSbx,
+        `#!/bin/sh
+for arg in "$@"; do
+  printf '<%s>\n' "$arg" >> "${argsLog}"
+done
+printf '%s\n' '---' >> "${argsLog}"
+echo "sbx: building image layer" >&2
+if echo "$*" | grep -q "bake"; then
+  printf '{"imageId":"im-baked-99","base":"debian:bookworm-slim","repo":"acme/repo","branch":"main","prebuilt":true}\n'
+else
+  printf '{"imageId":"im-built-42","base":"debian:bookworm-slim","steps":["RUN apt-get update"],"prebuilt":true}\n'
+fi
+`,
+      );
+      yield* fs.chmod(fakeSbx, 0o755);
+
+      const sandbox = yield* SandboxService;
+      const buildEvents = yield* sandbox
+        .buildBaseImage({
+          mode: "build",
+          profile: "dev",
+          baseImage: "debian:bookworm-slim",
+          imageCommands: ["RUN apt-get update"],
+          projectCwd: projectDir,
+        })
+        .pipe(
+          Stream.runCollect,
+          Effect.provideService(HostProcess.HomeDirectory, tempDir),
+          Effect.provideService(HostProcess.Environment, {
+            PATH: tempDir,
+            SBX_BIN: fakeSbx,
+          }),
+        );
+
+      const readyBuild = buildEvents.find((event) => event.stage === "ready");
+      assert.equal(readyBuild?.imageId, "im-built-42");
+      assert.equal(readyBuild?.prebuilt, true);
+      assert.isTrue(buildEvents.some((event) => event.logLine === "sbx: building image layer"));
+
+      const bakeEvents = yield* sandbox
+        .buildBaseImage({
+          mode: "bake",
+          profile: "dev",
+          baseImage: "debian:bookworm-slim",
+          repo: "acme/repo",
+          branch: "main",
+          setupCmd: "pnpm install",
+          projectCwd: projectDir,
+        })
+        .pipe(
+          Stream.runCollect,
+          Effect.provideService(HostProcess.HomeDirectory, tempDir),
+          Effect.provideService(HostProcess.Environment, {
+            PATH: tempDir,
+            SBX_BIN: fakeSbx,
+          }),
+        );
+
+      const readyBake = bakeEvents.find((event) => event.stage === "ready");
+      assert.equal(readyBake?.imageId, "im-baked-99");
+      const logged = yield* fs.readFileString(argsLog);
+      assert.include(logged, "<-p>\n<dev>\n<image>\n<build>");
+      assert.include(logged, "<--setup-cmd>\n<pnpm install>");
+      assert.include(logged, "<--json>");
+    }),
+  );
 });

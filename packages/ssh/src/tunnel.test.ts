@@ -617,6 +617,161 @@ describe("ssh tunnel scripts", () => {
     },
   );
 
+  it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "prefers SBX_CACHE_DIR over T3CODE_SHARED_SESSIONS_DIR and compresses/unpacks t3.zst via zstd",
+    async () => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sbx-cache-test-"));
+      try {
+        const home = NodePath.join(root, "home");
+        const binDir = NodePath.join(root, "bin");
+        const sbxCache = NodePath.join(root, "sbx-cache");
+        const sharedSessions = NodePath.join(root, "shared-sessions");
+        const runner = NodePath.join(root, "runner.sh");
+        NodeFS.mkdirSync(home, { recursive: true });
+        NodeFS.mkdirSync(binDir, { recursive: true });
+        NodeFS.mkdirSync(sbxCache, { recursive: true });
+        NodeFS.mkdirSync(sharedSessions, { recursive: true });
+        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+
+        const zstdStub = NodePath.join(binDir, "zstd");
+        NodeFS.writeFileSync(
+          zstdStub,
+          [
+            "#!/bin/sh",
+            "set -eu",
+            'mode="compress"; out=""; src=""',
+            'while [ "$#" -gt 0 ]; do',
+            '  case "$1" in',
+            '    -d*) mode="decompress"; shift ;;',
+            '    -o) out="$2"; shift 2 ;;',
+            "    -*) shift ;;",
+            '    *) src="$1"; shift ;;',
+            "  esac",
+            "done",
+            'if [ "$mode" = "decompress" ]; then',
+            '  awk \'NR==1 && $0 == "FAKEZSTD" { next } { print }\' "$src" > "$out"',
+            "else",
+            '  { printf \'FAKEZSTD\\n\'; cat "$src"; } > "$out"',
+            "fi",
+            "",
+          ].join("\n"),
+        );
+        NodeFS.chmodSync(zstdStub, 0o755);
+
+        const archTag = `${NodeChildProcess.execFileSync("uname", ["-s"], { encoding: "utf8" }).trim()}-${NodeChildProcess.execFileSync("uname", ["-m"], { encoding: "utf8" }).trim()}`;
+        const cachedVersionDir = NodePath.join(
+          sbxCache,
+          ".t3-runtime",
+          archTag,
+          "versions",
+          ARCHIVE.archiveVersion,
+        );
+        NodeFS.mkdirSync(cachedVersionDir, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(cachedVersionDir, "t3.zst"),
+          "FAKEZSTD\n#!/bin/sh\necho from-sbx-zst\n",
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(cachedVersionDir, ".install-complete"),
+          `${ARCHIVE.archiveVersion}\n`,
+        );
+
+        const sharedVersionDir = NodePath.join(
+          sharedSessions,
+          ".t3-runtime",
+          archTag,
+          "versions",
+          ARCHIVE.archiveVersion,
+        );
+        NodeFS.mkdirSync(sharedVersionDir, { recursive: true });
+        const sharedT3 = NodePath.join(sharedVersionDir, "t3");
+        NodeFS.writeFileSync(sharedT3, "#!/bin/sh\necho from-shared-fallback\n");
+        NodeFS.chmodSync(sharedT3, 0o755);
+        NodeFS.writeFileSync(
+          NodePath.join(sharedVersionDir, ".install-complete"),
+          `${ARCHIVE.archiveVersion}\n`,
+        );
+
+        const unpackRes = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
+          encoding: "utf8",
+          env: {
+            HOME: home,
+            PATH: `${binDir}:/usr/bin:/bin`,
+            SBX_CACHE_DIR: sbxCache,
+            T3CODE_SHARED_SESSIONS_DIR: sharedSessions,
+          },
+        });
+        assert.equal(unpackRes.status, 0);
+        assert.equal(unpackRes.stdout.trim(), "from-sbx-zst");
+        assert.equal(
+          NodeFS.existsSync(
+            NodePath.join(home, ".t3/runtime/versions", ARCHIVE.archiveVersion, "t3"),
+          ),
+          true,
+        );
+
+        const homeSeed = NodePath.join(root, "home-seed");
+        const sbxCacheSeed = NodePath.join(root, "sbx-cache-seed");
+        const sharedSeed = NodePath.join(root, "shared-seed");
+        const localSeedDir = NodePath.join(
+          homeSeed,
+          ".t3/runtime/versions",
+          ARCHIVE.archiveVersion,
+        );
+        NodeFS.mkdirSync(localSeedDir, { recursive: true });
+        NodeFS.mkdirSync(sbxCacheSeed, { recursive: true });
+        NodeFS.mkdirSync(sharedSeed, { recursive: true });
+        const localT3 = NodePath.join(localSeedDir, "t3");
+        NodeFS.writeFileSync(localT3, "#!/bin/sh\necho local-for-zst-seed\n");
+        NodeFS.chmodSync(localT3, 0o755);
+        NodeFS.writeFileSync(
+          NodePath.join(localSeedDir, ".install-complete"),
+          `${ARCHIVE.archiveVersion}\n`,
+        );
+
+        const seedRes = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
+          encoding: "utf8",
+          env: {
+            HOME: homeSeed,
+            PATH: `${binDir}:/usr/bin:/bin`,
+            SBX_CACHE_DIR: sbxCacheSeed,
+            T3CODE_SHARED_SESSIONS_DIR: sharedSeed,
+          },
+        });
+        assert.equal(seedRes.status, 0);
+        assert.equal(seedRes.stdout.trim(), "local-for-zst-seed");
+
+        const seededVersionDir = NodePath.join(
+          sbxCacheSeed,
+          ".t3-runtime",
+          archTag,
+          "versions",
+          ARCHIVE.archiveVersion,
+        );
+        const seededSentinel = NodePath.join(seededVersionDir, ".install-complete");
+        await expect.poll(() => NodeFS.existsSync(seededSentinel), { timeout: 5_000 }).toBe(true);
+        assert.equal(NodeFS.readFileSync(seededSentinel, "utf8").trim(), ARCHIVE.archiveVersion);
+        assert.equal(NodeFS.existsSync(NodePath.join(seededVersionDir, "t3.zst")), true);
+        assert.equal(NodeFS.existsSync(NodePath.join(seededVersionDir, "t3")), false);
+        assert.equal(
+          NodeFS.existsSync(
+            NodePath.join(
+              sharedSeed,
+              ".t3-runtime",
+              archTag,
+              "versions",
+              ARCHIVE.archiveVersion,
+              ".install-complete",
+            ),
+          ),
+          false,
+        );
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.effect("accepts launch JSON after remote shell startup noise", () => {
     const target = {
       alias: "devbox",

@@ -107,6 +107,7 @@ async function executeOpenSandboxFlow(input: {
   readonly profile?: string;
   readonly repo?: string;
   readonly branch?: string;
+  readonly baseImage?: string;
   readonly creatingLabel: string;
   readonly startingLabel: string;
   readonly failedLabel: string;
@@ -135,6 +136,7 @@ async function executeOpenSandboxFlow(input: {
         ...(input.profile ? { profile: input.profile } : {}),
         ...(input.repo ? { repo: input.repo } : {}),
         ...(input.branch ? { branch: input.branch } : {}),
+        ...(input.mode === "new" && input.baseImage ? { baseImage: input.baseImage } : {}),
       },
       signal: controller.signal,
       onEvent: (event) => {
@@ -246,6 +248,7 @@ export function SandboxesPage({
   const [createName, setCreateName] = useState("");
   const [createRepo, setCreateRepo] = useState("");
   const [createBranch, setCreateBranch] = useState("");
+  const [createBaseImage, setCreateBaseImage] = useState("");
   const [mutatingSandbox, setMutatingSandbox] = useState<string | null>(null);
   const [syncingSessions, setSyncingSessions] = useState(false);
   const [operation, setOperation] = useState<ActiveSandboxOperation | null>(null);
@@ -290,6 +293,7 @@ export function SandboxesPage({
     readonly profile?: string;
     readonly repo?: string;
     readonly branch?: string;
+    readonly baseImage?: string;
   }) => {
     if (!hostEnvironmentId || isBusyOpening) return;
     await executeOpenSandboxFlow({
@@ -300,6 +304,7 @@ export function SandboxesPage({
       ...(input.profile ? { profile: input.profile } : {}),
       ...(input.repo ? { repo: input.repo } : {}),
       ...(input.branch ? { branch: input.branch } : {}),
+      ...(input.baseImage ? { baseImage: input.baseImage } : {}),
       creatingLabel: gt`Creating sandbox…`,
       startingLabel: gt`Starting and connecting to ${{ sandbox: input.targetLabel }}…`,
       failedLabel: gt`Operation failed`,
@@ -310,6 +315,7 @@ export function SandboxesPage({
         setCreatePanelOpen(false);
         setCreateName("");
         setCreateBranch("");
+        setCreateBaseImage("");
       },
     });
   };
@@ -436,6 +442,7 @@ export function SandboxesPage({
     const trimmedName = createName.trim();
     const trimmedRepo = createRepo.trim();
     const trimmedBranch = createBranch.trim();
+    const trimmedBaseImage = createBaseImage.trim();
     await runOpenFlow({
       targetLabel: trimmedName || effectiveCreateProfile,
       mode: "new",
@@ -443,6 +450,7 @@ export function SandboxesPage({
       profile: effectiveCreateProfile,
       ...(trimmedRepo ? { repo: trimmedRepo } : {}),
       ...(trimmedBranch ? { branch: trimmedBranch } : {}),
+      ...(trimmedBaseImage ? { baseImage: trimmedBaseImage } : {}),
     });
   };
 
@@ -654,6 +662,22 @@ export function SandboxesPage({
                 value={createBranch}
                 placeholder="main"
                 onChange={(event) => setCreateBranch(event.target.value)}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1 sm:col-span-2">
+              <label
+                htmlFor="sandboxes-create-base-image"
+                className="font-medium text-xs text-muted-foreground"
+              >
+                <T>Base image (optional)</T>
+              </label>
+              <Input
+                id="sandboxes-create-base-image"
+                size="compact"
+                value={createBaseImage}
+                placeholder="debian:bookworm-slim"
+                onChange={(event) => setCreateBaseImage(event.target.value)}
               />
             </div>
           </div>

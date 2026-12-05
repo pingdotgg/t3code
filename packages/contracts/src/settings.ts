@@ -85,6 +85,11 @@ export const SidebarProjectSortOrder = Schema.Literals(["updated_at", "created_a
 export type SidebarProjectSortOrder = typeof SidebarProjectSortOrder.Type;
 export const DEFAULT_SIDEBAR_PROJECT_SORT_ORDER: SidebarProjectSortOrder = "updated_at";
 
+const SandboxBaseImage = Schema.String.check(Schema.isMaxLength(256));
+const SandboxImageCommands = Schema.Array(Schema.String.check(Schema.isMaxLength(1024))).check(
+  Schema.isMaxLength(64),
+);
+
 export const SidebarThreadSortOrder = Schema.Literals(["updated_at", "created_at"]);
 export type SidebarThreadSortOrder = typeof SidebarThreadSortOrder.Type;
 const DEFAULT_SIDEBAR_THREAD_SORT_ORDER: SidebarThreadSortOrder = "updated_at";
@@ -1260,6 +1265,9 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "continueThreadsAfterServerUpdate",
   "responseStreamingMode",
   "speechProjectCustomWords",
+  "sandboxBaseImage",
+  "sandboxBaseImagePrebuilt",
+  "sandboxImageCommands",
   "mcpServers",
   "disabledSkills",
 ] as const;
@@ -1300,6 +1308,9 @@ export const ProjectSettingsOverrides = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
+  sandboxBaseImage: Schema.optionalKey(Schema.NullOr(SandboxBaseImage)),
+  sandboxBaseImagePrebuilt: Schema.optionalKey(Schema.Boolean),
+  sandboxImageCommands: Schema.optionalKey(SandboxImageCommands),
   providerInstances: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, ProjectProviderInstanceOverride),
   ),
@@ -1333,6 +1344,7 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   "reviewGuideModelSelection",
   "pullRequestMergeMethod",
   "sidebarAutoSettleAfterDays",
+  "sandboxBaseImage",
 ]);
 
 /** Reclaimable bytes from which the offline `t3 doctor` repair is worth suggesting. */
@@ -1486,6 +1498,11 @@ export const ServerSettings = Schema.Struct({
   ),
   // Vocabulary shared by everyone who dictates in a project; it lives with the project's environment.
   speechProjectCustomWords: SpeechCustomWords.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  sandboxBaseImage: Schema.NullOr(SandboxBaseImage).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  sandboxBaseImagePrebuilt: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  sandboxImageCommands: SandboxImageCommands.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   // Null follows textGenerationModelSelection; a selection pins transcript cleanup to its own model.
   speechPostProcessingModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -1966,6 +1983,9 @@ export const ServerSettingsPatch = Schema.Struct({
   speechAcceleration: Schema.optionalKey(SpeechAcceleration),
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
+  sandboxBaseImage: Schema.optionalKey(Schema.NullOr(SandboxBaseImage)),
+  sandboxBaseImagePrebuilt: Schema.optionalKey(Schema.Boolean),
+  sandboxImageCommands: Schema.optionalKey(SandboxImageCommands),
   speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   projectAgentBrowserAccessOverrides: Schema.optionalKey(
     Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),

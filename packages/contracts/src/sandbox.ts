@@ -65,6 +65,9 @@ export const SandboxEnsureInput = Schema.Struct({
   profile: Schema.optional(Schema.String),
   repo: Schema.optional(Schema.String),
   branch: Schema.optional(Schema.String),
+  baseImage: Schema.optional(Schema.String),
+  baseImagePrebuilt: Schema.optional(Schema.Boolean),
+  imageCommands: Schema.optional(Schema.Array(Schema.String)),
   projectCwd: Schema.optional(Schema.String),
   preferServerSshBridge: Schema.optional(Schema.Boolean),
 });
@@ -162,3 +165,37 @@ export class SandboxOperationError extends Schema.TaggedError<SandboxOperationEr
     message: Schema.String,
   },
 ) {}
+
+export const SandboxBuildBaseImageMode = Schema.Literals(["build", "bake"]);
+export type SandboxBuildBaseImageMode = typeof SandboxBuildBaseImageMode.Type;
+
+export const SandboxBuildBaseImageStage = Schema.Literals([
+  "preparing",
+  "building",
+  "baking",
+  "ready",
+  "error",
+]);
+export type SandboxBuildBaseImageStage = typeof SandboxBuildBaseImageStage.Type;
+
+export const SandboxBuildBaseImageInput = Schema.Struct({
+  mode: SandboxBuildBaseImageMode,
+  profile: Schema.optional(Schema.String),
+  baseImage: Schema.optional(Schema.String),
+  imageCommands: Schema.optional(Schema.Array(Schema.String)),
+  repo: Schema.optional(Schema.String),
+  branch: Schema.optional(Schema.String),
+  setupCmd: Schema.optional(Schema.String),
+  projectCwd: Schema.optional(Schema.String),
+});
+export type SandboxBuildBaseImageInput = typeof SandboxBuildBaseImageInput.Type;
+
+export const SandboxBuildBaseImageEvent = Schema.Struct({
+  stage: SandboxBuildBaseImageStage,
+  message: Schema.String,
+  logLine: Schema.optional(Schema.String),
+  imageId: Schema.optional(Schema.String),
+  prebuilt: Schema.optional(Schema.Boolean),
+  error: Schema.optional(Schema.String),
+});
+export type SandboxBuildBaseImageEvent = typeof SandboxBuildBaseImageEvent.Type;

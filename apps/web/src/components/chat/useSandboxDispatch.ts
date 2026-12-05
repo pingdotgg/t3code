@@ -6,6 +6,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -230,6 +231,21 @@ async function ensureAndPrepareSandbox(input: {
   if (sandboxTarget.mode === "local") {
     throw new Error(m(msg("No sandbox selected.")));
   }
+  const hostServerConfig = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  const resolvedProjectSettings = hostServerConfig
+    ? sourceProject
+      ? resolveProjectSettings(hostServerConfig.settings, sourceProject.id).settings
+      : hostServerConfig.settings
+    : null;
+  const configuredBaseImage = resolvedProjectSettings?.sandboxBaseImage?.trim() || "";
+  const configuredBaseImagePrebuilt = Boolean(
+    configuredBaseImage && resolvedProjectSettings?.sandboxBaseImagePrebuilt,
+  );
+  const configuredImageCommands = configuredBaseImagePrebuilt
+    ? []
+    : (resolvedProjectSettings?.sandboxImageCommands ?? [])
+        .map((cmd) => cmd.trim())
+        .filter((cmd) => cmd.length > 0);
   const ensureEvent = await streamSandboxEnsure({
     environmentId,
     rpcInput: {
@@ -241,6 +257,15 @@ async function ensureAndPrepareSandbox(input: {
         : {}),
       ...(sandboxTarget.mode === "new" && sandboxTarget.useCurrentBranch && currentBranch
         ? { branch: currentBranch }
+        : {}),
+      ...(sandboxTarget.mode === "new" && configuredBaseImage
+        ? { baseImage: configuredBaseImage }
+        : {}),
+      ...(sandboxTarget.mode === "new" && configuredBaseImagePrebuilt
+        ? { baseImagePrebuilt: true }
+        : {}),
+      ...(sandboxTarget.mode === "new" && configuredImageCommands.length > 0
+        ? { imageCommands: configuredImageCommands }
         : {}),
       ...(projectCwd ? { projectCwd } : {}),
     },

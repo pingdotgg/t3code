@@ -23,6 +23,8 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type ProviderDriverKind,
+  type SandboxBuildBaseImageEvent,
+  type SandboxBuildBaseImageInput,
   type SandboxConnectionInfo,
   type SandboxEnsureEvent,
   type SandboxEnsureInput,
@@ -366,6 +368,71 @@ const sandboxEnsureCommand = createEnvironmentRpcStreamCommand(connectionAtomRun
   label: "sandbox:ensure",
   tag: WS_METHODS.sandboxEnsure,
 });
+
+const sandboxBuildBaseImageCommand = createEnvironmentRpcStreamCommand(connectionAtomRuntime, {
+  label: "sandbox:build-base-image",
+  tag: WS_METHODS.sandboxBuildBaseImage,
+});
+
+export async function streamSandboxBuildBaseImage(input: {
+  readonly environmentId: EnvironmentId;
+  readonly rpcInput: SandboxBuildBaseImageInput;
+  readonly onEvent?: (event: SandboxBuildBaseImageEvent) => void;
+  readonly signal?: AbortSignal;
+}): Promise<SandboxBuildBaseImageEvent> {
+  if (input.signal?.aborted) {
+    throw new SandboxCancelledError({});
+  }
+
+  let readyEvent: SandboxBuildBaseImageEvent | null = null;
+  let lastEvent: SandboxBuildBaseImageEvent | null = null;
+
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    sandboxBuildBaseImageCommand,
+    {
+      environmentId: input.environmentId,
+      input: input.rpcInput,
+      ...(input.signal ? { signal: input.signal } : {}),
+      onEvent: (event) => {
+        lastEvent = event;
+        if (event.stage === "ready" && event.imageId) {
+          readyEvent = event;
+        }
+        input.onEvent?.(event);
+      },
+    },
+    {
+      label: sandboxBuildBaseImageCommand.label,
+      reportFailure: false,
+      reportDefect: true,
+    },
+  );
+
+  if (result._tag === "Failure") {
+    if (isAtomCommandInterrupted(result) || input.signal?.aborted) {
+      throw new SandboxCancelledError({});
+    }
+    const cause = squashAtomCommandFailure(result);
+    if (isSandboxCancelledError(cause)) {
+      throw cause;
+    }
+    throw new Error(thrownErrorMessage(cause, m) ?? m(msg("Failed to build sandbox base image.")));
+  }
+
+  const finalEvent = readyEvent ?? Option.getOrUndefined(result.value) ?? lastEvent;
+  if (!finalEvent) {
+    throw new Error(m(msg("Image build finished without returning an image ID.")));
+  }
+  if (finalEvent.stage === "error") {
+    throw new Error(finalEvent.error ?? finalEvent.message);
+  }
+  if (finalEvent.stage !== "ready" || !finalEvent.imageId) {
+    throw new Error(m(msg("Image build completed without returning a built image ID.")));
+  }
+
+  return finalEvent;
+}
 
 function defaultPreferServerSshBridge(): boolean {
   return typeof window === "undefined" ? true : window.desktopBridge === undefined;

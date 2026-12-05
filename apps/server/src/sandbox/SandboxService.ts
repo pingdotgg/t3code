@@ -1,5 +1,8 @@
 import {
   type SandboxActionResult,
+  type SandboxBuildBaseImageEvent,
+  type SandboxBuildBaseImageInput,
+  type SandboxBuildBaseImageStage,
   type SandboxConnectionInfo,
   type SandboxEnsureEvent,
   type SandboxEnsureInput,
@@ -10,10 +13,13 @@ import {
   type SandboxStatusInput,
   type SandboxStatusResult,
   type SandboxTrustRepoInput,
+  T3_PROJECT_FILE_NAME,
+  type T3ProjectFile,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { SshPasswordPrompt } from "@t3tools/ssh/auth";
 import { resolveSshTarget } from "@t3tools/ssh/command";
 import { SshEnvironmentManager } from "@t3tools/ssh/tunnel";
@@ -53,6 +59,9 @@ export interface SandboxServiceShape {
   readonly ensure: (
     input: SandboxEnsureInput,
   ) => Stream.Stream<SandboxEnsureEvent, SandboxOperationError>;
+  readonly buildBaseImage: (
+    input: SandboxBuildBaseImageInput,
+  ) => Stream.Stream<SandboxBuildBaseImageEvent, SandboxOperationError>;
   readonly sleep: (
     input: SandboxSleepInput,
   ) => Effect.Effect<SandboxActionResult, SandboxOperationError>;
@@ -91,6 +100,27 @@ const isSandboxOperationError = Schema.is(SandboxOperationError);
 const decodeSshHostsMap = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
+const decodeBuildImageResult = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      imageId: Schema.String,
+      prebuilt: Schema.optional(Schema.Boolean),
+    }),
+  ),
+);
+
+function parseBuildImageOutput(stdout: string) {
+  const trimmed = stdout.trim();
+  const direct = decodeBuildImageResult(trimmed);
+  if (Option.isSome(direct)) {
+    return direct;
+  }
+  const lastBrace = trimmed.lastIndexOf("{");
+  if (lastBrace >= 0) {
+    return decodeBuildImageResult(trimmed.slice(lastBrace));
+  }
+  return Option.none();
+}
 
 function toOperationError(fallback: string, cause: unknown): SandboxOperationError {
   if (isSandboxOperationError(cause)) return cause;
@@ -134,6 +164,17 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
   };
+
+  const readProjectFileSandboxDefaults = Effect.fn("SandboxService.readProjectFileSandboxDefaults")(
+    function* (cwd: string | undefined): Effect.fn.Return<T3ProjectFile | null> {
+      if (!cwd) return null;
+      const contents = yield* fs
+        .readFileString(path.join(cwd, T3_PROJECT_FILE_NAME))
+        .pipe(Effect.orElseSucceed(() => null));
+      if (contents === null) return null;
+      return parseT3ProjectFile(contents);
+    },
+  );
 
   const hasConfiguredSshHost = Effect.fn("SandboxService.hasConfiguredSshHost")(function* (
     sandboxName: string,
@@ -442,6 +483,28 @@ const make = Effect.gen(function* () {
             if (branch) {
               upArgs.push("--branch", branch);
             }
+            const projectFile = yield* readProjectFileSandboxDefaults(cwd);
+            const explicitBaseImage = input.baseImage?.trim() ?? "";
+            const effectiveBaseImage =
+              explicitBaseImage || projectFile?.sandboxBaseImage?.trim() || "";
+            const isPrebuilt = Boolean(explicitBaseImage && input.baseImagePrebuilt);
+            const effectiveImageCommands = (
+              input.imageCommands && input.imageCommands.length > 0
+                ? input.imageCommands
+                : (projectFile?.sandboxImageCommands ?? [])
+            )
+              .map((cmd) => cmd.trim())
+              .filter((cmd) => cmd.length > 0);
+            if (isPrebuilt) {
+              upArgs.push("--prebuilt-image", effectiveBaseImage);
+            } else {
+              if (effectiveBaseImage) {
+                upArgs.push("--base-image", effectiveBaseImage);
+              }
+              for (const cmd of effectiveImageCommands) {
+                upArgs.push("--image-cmd", cmd);
+              }
+            }
           }
           if (initialProfileInfo?.hasT3Plugin) {
             upArgs.push("--pair");
@@ -658,6 +721,163 @@ const make = Effect.gen(function* () {
       );
     });
 
+  const buildBaseImage = (
+    input: SandboxBuildBaseImageInput,
+  ): Stream.Stream<SandboxBuildBaseImageEvent, SandboxOperationError> =>
+    Stream.callback<SandboxBuildBaseImageEvent, SandboxOperationError>((queue) => {
+      const emit = (event: SandboxBuildBaseImageEvent) =>
+        Queue.offer(queue, event).pipe(Effect.asVoid);
+
+      const program = Effect.gen(function* () {
+        yield* emit({
+          stage: "preparing",
+          message:
+            input.mode === "bake"
+              ? "Preparing repository and dependency image bake…"
+              : "Preparing custom base image build…",
+        });
+
+        const binary = yield* requireBinary;
+        const cwd = yield* resolveExistingCwd(input.projectCwd);
+        const projectFile = yield* readProjectFileSandboxDefaults(cwd);
+
+        const profile = input.profile?.trim();
+        const baseImage = input.baseImage?.trim() || projectFile?.sandboxBaseImage?.trim() || "";
+        const imageCommands = (
+          input.imageCommands && input.imageCommands.length > 0
+            ? input.imageCommands
+            : (projectFile?.sandboxImageCommands ?? [])
+        )
+          .map((cmd) => cmd.trim())
+          .filter((cmd) => cmd.length > 0);
+
+        const args: string[] = [];
+        if (profile) {
+          args.push("-p", profile);
+        }
+        args.push("image", input.mode);
+        if (baseImage) {
+          args.push("--base-image", baseImage);
+        }
+        for (const cmd of imageCommands) {
+          args.push("--image-cmd", cmd);
+        }
+        if (input.mode === "bake") {
+          const repo = input.repo?.trim();
+          const branch = input.branch?.trim();
+          const setupCmd = input.setupCmd?.trim();
+          if (repo) {
+            args.push("--repo", repo);
+          }
+          if (branch) {
+            args.push("--branch", branch);
+          }
+          if (setupCmd) {
+            args.push("--setup-cmd", setupCmd);
+          }
+        }
+        args.push("--json");
+
+        let stdoutBuffer = "";
+        let stderrBuffer = "";
+        const activeStage: SandboxBuildBaseImageStage =
+          input.mode === "bake" ? "baking" : "building";
+
+        yield* emit({
+          stage: activeStage,
+          message:
+            input.mode === "bake"
+              ? "Baking image with repository and setup steps…"
+              : "Building custom base image…",
+        });
+
+        const handleStderrLine = Effect.fn("SandboxService.buildBaseImage.handleStderrLine")(
+          function* (rawLine: string) {
+            const line = rawLine.trimEnd();
+            if (!line.trim()) return;
+            stderrBuffer += `${line}\n`;
+            const stripped = line.replace(/^sbx:\s*/i, "").trim();
+            yield* emit({
+              stage: activeStage,
+              message:
+                stripped || (input.mode === "bake" ? "Baking base image…" : "Building base image…"),
+              logLine: line,
+            });
+          },
+        );
+
+        const exitCode = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const child = yield* spawner
+              .spawn(
+                ChildProcess.make(binary, args, {
+                  ...(cwd ? { cwd } : {}),
+                  extendEnv: true,
+                  forceKillAfter: "1 second",
+                }),
+              )
+              .pipe(
+                Effect.mapError((cause) =>
+                  toOperationError(`Failed to start sbx image ${input.mode}`, cause),
+                ),
+              );
+            const readOut = child.stdout.pipe(
+              Stream.decodeText(),
+              Stream.runForEach((chunk) =>
+                Effect.sync(() => {
+                  stdoutBuffer += chunk;
+                }),
+              ),
+            );
+            const readErr = child.stderr.pipe(
+              Stream.decodeText(),
+              Stream.splitLines,
+              Stream.runForEach(handleStderrLine),
+            );
+            const [code] = yield* Effect.all([child.exitCode, readOut, readErr], {
+              concurrency: "unbounded",
+            }).pipe(
+              Effect.mapError((cause) =>
+                toOperationError(`Failed reading sbx image ${input.mode} output`, cause),
+              ),
+            );
+            return code;
+          }),
+        );
+
+        if (exitCode !== 0) {
+          const detail =
+            lastMeaningfulLines(`${stderrBuffer}\n${stdoutBuffer}`) ||
+            `sbx image ${input.mode} exited with code ${exitCode}.`;
+          return yield* new SandboxOperationError({ message: detail });
+        }
+
+        const parsed = parseBuildImageOutput(stdoutBuffer);
+        if (Option.isNone(parsed) || parsed.value.imageId.trim().length === 0) {
+          return yield* new SandboxOperationError({
+            message:
+              lastMeaningfulLines(`${stderrBuffer}\n${stdoutBuffer}`) ||
+              `sbx image ${input.mode} completed without returning an imageId.`,
+          });
+        }
+
+        yield* emit({
+          stage: "ready",
+          message: `Built image ${parsed.value.imageId}`,
+          imageId: parsed.value.imageId,
+          prebuilt: parsed.value.prebuilt ?? true,
+        });
+      });
+
+      return program.pipe(
+        Effect.provide(runtimeContext),
+        Effect.matchCauseEffect({
+          onFailure: (cause) => Queue.failCause(queue, cause),
+          onSuccess: () => Queue.end(queue).pipe(Effect.asVoid),
+        }),
+      );
+    });
+
   const sleep = Effect.fn("SandboxService.sleep")(function* (
     input: SandboxSleepInput,
   ): Effect.fn.Return<SandboxActionResult, SandboxOperationError> {
@@ -729,6 +949,7 @@ const make = Effect.gen(function* () {
   return SandboxService.of({
     status,
     ensure,
+    buildBaseImage,
     sleep,
     remove,
     trustRepo,

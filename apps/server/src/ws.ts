@@ -3480,6 +3480,7 @@ export const layerWsRpc = (
         [WS_METHODS.sandboxEnsure]: (input) => sandboxService.ensure(input),
         [WS_METHODS.sandboxSleep]: (input) => sandboxService.sleep(input),
         [WS_METHODS.sandboxRemove]: (input) => sandboxService.remove(input),
+        [WS_METHODS.sandboxBuildBaseImage]: (input) => sandboxService.buildBaseImage(input),
         [WS_METHODS.sandboxTrustRepo]: (input) => sandboxService.trustRepo(input),
         [WS_METHODS.sandboxSyncSessions]: (input) =>
           Option.isSome(sharedSessions)
