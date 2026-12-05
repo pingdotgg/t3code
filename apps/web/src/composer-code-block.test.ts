@@ -212,6 +212,15 @@ describe("indentCodeBlock", () => {
     expect(editor.state.selection.from).toBe(from);
   });
 
+  it.each([
+    ["a\n\nb", "  a\n\n  b"],
+    ["a\r\n\r\nb", "  a\r\n\r\n  b"],
+  ])("leaves blank lines in %j empty when indenting", (code, expected) => {
+    const editor = codeEditor(code, { from: 0, to: code.length });
+    indentCodeBlock(editor.state, "in", (tr) => editor.view.dispatch(tr));
+    expect(textOf(editor)).toBe(expected);
+  });
+
   it("reports handled when outdenting can go no further, so Tab never escapes the editor", () => {
     const editor = codeEditor("one\ntwo", { from: 0, to: 7 });
     expect(indentCodeBlock(editor.state, "out", (tr) => editor.view.dispatch(tr))).toBe(true);
