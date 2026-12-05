@@ -1341,6 +1341,7 @@ describe("OrchestratorMcpService", () => {
   const cancelOverRaisedGrandchild = (child: {
     readonly deleted: boolean;
     readonly raisedDuringStop?: boolean;
+    readonly stopParent?: boolean;
   }) =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-cancel-grandchild-parent");
@@ -1466,7 +1467,7 @@ describe("OrchestratorMcpService", () => {
             ),
           dispatch: (command) =>
             Ref.update(dispatched, (commands) => [...commands, command]).pipe(
-              Effect.as({} as never),
+              Effect.as({ storedEvents: [] } as never),
             ),
           cancelDelegatedTask: ({ command, stopDescendants }) =>
             stopDescendants(() => Effect.die("No remote descendants in this test")).pipe(
@@ -1519,9 +1520,18 @@ describe("OrchestratorMcpService", () => {
 
       return yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const error = yield* service
-          .cancelTask(scope, { taskId, clientRequestId: "cancel-grandchild-above-modes" })
-          .pipe(Effect.flip);
+        const error =
+          child.stopParent === true
+            ? yield* service
+                .interruptThread(scope, {
+                  threadId: parentThreadId,
+                  stop: true,
+                  clientRequestId: "stop-grandchild-above-modes",
+                })
+                .pipe(Effect.flip)
+            : yield* service
+                .cancelTask(scope, { taskId, clientRequestId: "cancel-grandchild-above-modes" })
+                .pipe(Effect.flip);
         // No read decodes every task a thread has dispatched.
         for (const filter of yield* Ref.get(subagentReads)) {
           assert.isTrue(
@@ -1551,6 +1561,19 @@ describe("OrchestratorMcpService", () => {
       const outcome = yield* cancelOverRaisedGrandchild({ deleted: false, raisedDuringStop: true });
       assert.equal(outcome.code, "runtime_mode_escalation_denied");
       assert.isFalse(outcome.stoppedBelow);
+    }),
+  );
+
+  it.effect("stops a thread's tasks within the caller's modes", () =>
+    Effect.gen(function* () {
+      const outcome = yield* cancelOverRaisedGrandchild({
+        deleted: false,
+        raisedDuringStop: true,
+        stopParent: true,
+      });
+      assert.equal(outcome.code, "runtime_mode_escalation_denied");
+      assert.isFalse(outcome.stoppedBelow);
+      assert.deepInclude(outcome.dispatched[0], { type: "thread.stop", stopDelegatedTasks: false });
     }),
   );
 

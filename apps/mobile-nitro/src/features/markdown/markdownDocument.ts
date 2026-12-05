@@ -58,7 +58,7 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
       lineEnd += 1;
     }
     const line = markdown.slice(offset, lineEnd);
-    const marker = FENCE.exec(line)?.[1];
+    const marker = fenceMarker(line, fence);
     if (fence !== null) {
       if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
         fencedRanges.push([fenceStart, lineEnd]);
@@ -189,10 +189,15 @@ export type MarkdownPart =
     };
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
 const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
 const HTML_IMG_TAG = /<img\b([^>]*?)\/?>/gi;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+
+function fenceMarker(line: string, fence: string | null) {
+  return (fence === null ? FENCE : CLOSING_FENCE).exec(line)?.[1];
+}
 
 function normalizeRefLabel(label: string): string {
   return label.trim().replace(/\s+/g, " ").toLowerCase();
@@ -414,7 +419,7 @@ function collectReferenceDefinitions(lines: ReadonlyArray<string>): Map<string, 
   const definitions = new Map<string, string>();
   let fence: string | null = null;
   for (const line of lines) {
-    const marker = FENCE.exec(line)?.[1];
+    const marker = fenceMarker(line, fence);
     if (fence !== null) {
       if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
         fence = null;
@@ -555,7 +560,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   };
   for (const [index, line] of rawLines.entries()) {
     if (lines.length === 0) start = index;
-    const marker = FENCE.exec(line)?.[1];
+    const marker = fenceMarker(line, fence);
     if (fence !== null) {
       if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
         fence = null;
@@ -600,7 +605,7 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
   const seen = new Set<string>();
   let fence: string | null = null;
   for (const line of rawLines) {
-    const marker = FENCE.exec(line)?.[1];
+    const marker = fenceMarker(line, fence);
     if (fence !== null) {
       if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
         fence = null;
@@ -639,7 +644,7 @@ export function rewriteInlineMarkdownImageUrls(
   let fence: string | null = null;
   let changed = false;
   const rewritten = rawLines.map((line) => {
-    const marker = FENCE.exec(line)?.[1];
+    const marker = fenceMarker(line, fence);
     if (fence !== null) {
       if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
         fence = null;

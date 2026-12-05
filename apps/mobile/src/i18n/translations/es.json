@@ -29,6 +29,8 @@
   "df7afcdf1b878813": "Elige una issue en la barra lateral para leerla.",
   "419f0d628cf40808": "Rama",
   "0311ad49db915a1c": "Repositorios",
+  "727ca118d2b4c130": "Elegir proyecto",
+  "276c164b589875ce": "Entorno",
   "0b03bc2c5d351a8e": "Archivos cambiados",
   "a979130bd6707a45": ["Cambios de #", ["number"]],
   "6ed5a11175fd54c4": ["Parada ", ["position"]],
@@ -924,7 +926,6 @@
   "1492ec5f1b946150": "No se pudo hacer checkout de la rama.",
   "53bd5713144c647c": "Rama base",
   "2c810fe24aa3cabc": "Buscar una rama",
-  "d29e9f753448b92b": "Hace fetch de la rama base e inicia el worktree desde su remoto.",
   "1e665270ce85b8a5": "Iniciar desde el remoto",
   "dad6d03305812b15": "Esta conexión no puede cambiar de rama.",
   "e2735f656cbb57ce": "Cargando ramas…",
@@ -933,27 +934,58 @@
   "cf7962a96a14d4ef": "No hay ramas disponibles",
   "7d57a302bcf7ca5d": "Cambiando…",
   "b36c9a25b2565d47": "Con checkout en otro worktree",
+  "63017a5a1c6eb4e8": "Sin conexión",
+  "55393098bd856131": ["Próxima reconexión a las ", ["time"]],
+  "25182e5ca205e3b4": "Reconectar ahora",
+  "d485924edc843cf7": "No se pudo empezar sin proyecto",
+  "e899c19bd86a5f78": "No se pudo crear la carpeta para los hilos sin proyecto.",
+  "985e9f1dac7c604e": "Buscar proyectos",
+  "6a34c0d17c259cc9": "Sin proyecto",
+  "b9a1a613925b45ad": "Iniciar una tarea sin proyecto",
+  "784b49560c5d717d": "Aún no hay proyectos",
+  "331454758e2521c6": "Añadir proyecto nuevo",
+  "63c57b7d07576ea9": "Empezar sin proyecto",
+  "fb17f286078b53e1": "No hay proyectos coincidentes",
+  "494dc2579df043ac": "Prueba con otro nombre de proyecto u otra ruta de espacio de trabajo.",
+  "57068f635a61dfa4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " espacio de trabajo"],
+        "other": [["count"], " espacios de trabajo"]
+      }
+    ]
+  ],
   "c06519791743846f": "Cargando repositorios…",
   "93d59b8f1587be26": "Este proyecto no sigue ningún repositorio",
   "327bba2f0381e93b": "Elige los repositorios en los que trabaja este hilo.",
   "d8a076d180a42eeb": "Cada uno obtiene su propio worktree en la rama del hilo.",
   "9dd213c5175c8eca": "Seleccionar todo",
   "7a06c344a44a1337": "No seleccionar nada",
-  "d485924edc843cf7": "No se pudo empezar sin proyecto",
-  "e899c19bd86a5f78": "No se pudo crear la carpeta para los hilos sin proyecto.",
-  "6a34c0d17c259cc9": "Sin proyecto",
-  "ae9e5bc012cf5d72": "Añadir proyecto…",
-  "727ca118d2b4c130": "Elegir proyecto",
-  "276c164b589875ce": "Entorno",
   "92be104537cb5f65": "Iniciando el hilo…",
   "7787148f1b8bc2dd": "Espera a que termine de clonarse el proyecto.",
   "ff8f9123d05a95f9": "Aún se están leyendo las ramas del proyecto.",
   "90f531e74be9f1ea": ["¿Qué construimos en ", ["project"], "?"],
+  "4cea84cc88f5c326": [
+    [
+      "term",
+      "select",
+      {
+        "cr": ["De la solicitud de cambios #", ["number"]],
+        "mr": ["De la MR #", ["number"]],
+        "other": ["De la PR #", ["number"]]
+      }
+    ]
+  ],
+  "d7d9a6b08c864eaf": "Elegir rama",
+  "9b49799013d1999f": ["Desde ", ["branchName"], " (remota)"],
+  "9f1dabe030d1d7d5": ["Desde ", ["branchName"]],
+  "f164c9289b344ca4": ["en ", ["label"]],
   "688481c7d3782a33": "Nuevo worktree",
   "83a00a8b00f571db": "Checkout actual",
-  "9f1dabe030d1d7d5": ["Desde ", ["branchName"]],
-  "8731715f1dd2fde8": "HEAD desacoplado",
-  "e328d0571b97557b": "Cada uno desde su rama predeterminada",
+  "715bb3406a22f84d": "Cada repositorio parte de su propia rama predeterminada",
+  "5f0a36b3db7db055": "Abrir archivos",
   "265adff271fa10c4": "Conecta un entorno en Ajustes para iniciar un hilo.",
   "428b15e099f9b590": "Choose a project to start a new thread.",
   "3d7a303d3e2151e2": "Iniciando…",
@@ -968,6 +1000,17 @@
   "870b48c4ace8376f": ["Se canceló la clonación de ", ["name"]],
   "0d56a11efaf66ce6": ["No se pudo clonar ", ["name"]],
   "006696ad3b4cd3fd": "Quitar proyecto",
+  "a788b88c997a29aa": "Git no disponible",
+  "776aa8e1314f266d": "Este espacio de trabajo no es un repositorio git.",
+  "9ca614fdc51fd59d": "Esta conexión no puede cambiar el control de versiones.",
+  "31e290fc869d43cb": "Falló la acción de git",
+  "cf20397fb465d00d": "Elige una rama de funcionalidad",
+  "94518658fce7d46b": "Cambia de rama antes de publicar cambios desde este borrador.",
+  "36dae310b3c1b364": "Disponible tras el primer mensaje",
+  "71c90c732af1b506": "Controles de git",
+  "8731715f1dd2fde8": "HEAD desacoplado",
+  "4c90a3a03d1720a2": "Esta acción no está disponible.",
+  "40676cb9dd979252": "Más",
   "8d24ceefd60e376d": [["url"], " falló: ", ["detail"]],
   "8644905e6409f91f": ["Falló ", ["url"]],
   "8312a274eac915b3": ["El entorno devolvió HTTP ", ["status"], "."],
@@ -2458,7 +2501,6 @@
   "6fd8b0f580e69288": "Shortcuts",
   "3dd3065dbcc29dd1": "Open command palette",
   "3c5d787d0d7f483a": "Jump to thread",
-  "5f0a36b3db7db055": "Abrir archivos",
   "20651692094c6a10": "Next machine",
   "e98b74aba820f414": "Agrupar por repositorio",
   "ce4805a94237702f": "Los repositorios coincidentes aparecen como un solo proyecto.",
@@ -2558,6 +2600,7 @@
   "e0aa6fd386bfdbbc": "Un hilo nuevo en cada ejecución",
   "8ff45796457632f4": ["Hilo ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "d29e9f753448b92b": "Hace fetch de la rama base e inicia el worktree desde su remoto.",
   "1d682d16a7fd7437": "Este proyecto ya no está disponible.",
   "715e17fded39a77a": "No branches found",
   "1a1bbef01a4c2aaf": "Destino",
@@ -3605,7 +3648,6 @@
   "dbdf2bf688ab29ef": "Detener",
   "82da957e7e4f0b27": "No se pudo detener el flujo de trabajo",
   "00dc6c25d399e444": "No se pudo detener el agente",
-  "f164c9289b344ca4": ["en ", ["label"]],
   "db457aeeb32629cc": "No hay agentes en este turno.",
   "c0ba1ec68e4e3faf": "Comando",
   "56a4f42d7088ad75": "Monitor",
@@ -4195,7 +4237,6 @@
   "63a7449d504a9ef5": "¿Ejecutar la acción en la rama predeterminada?",
   "8194c737edcbe310": "Elige cómo continuar.",
   "35c210355b70166d": "Rama de funcionalidad y continuar",
-  "9ca614fdc51fd59d": "Esta conexión no puede cambiar el control de versiones.",
   "6a502a32df5c6bd4": [
     [
       "count",
@@ -4276,7 +4317,6 @@
   "bdb94d9f79978c6b": "Ver ramas y worktrees",
   "cd3933c4d1740135": "Worktree",
   "37266f9174b14d46": "Ver",
-  "31e290fc869d43cb": "Falló la acción de git",
   "0fa16fcdb2476ac4": "Actualizando el estado del control de versiones",
   "b743103d5dc5c071": "No se pudo actualizar",
   "86d82205f1fe5f7b": "No se pudo actualizar el estado de git.",
@@ -4357,19 +4397,14 @@
       }
     ]
   ],
-  "a788b88c997a29aa": "Git no disponible",
-  "776aa8e1314f266d": "Este espacio de trabajo no es un repositorio git.",
   "02cf4a61e9322e9f": "No se pudo fusionar de vuelta",
   "84d24bf68d37e3e5": "Worktrees de repositorio",
-  "4c90a3a03d1720a2": "Esta acción no está disponible.",
   "724655f2f371ad8d": "Diffs de turnos",
   "6903fa29c0537efd": "Diffs de turnos y cambios del worktree",
   "95f83c7a8fca3def": "Fusionar de vuelta al origen",
   "4cdb2df34a972b7a": "Lleva el último turno de este hilo a su origen",
-  "40676cb9dd979252": "Más",
   "2a91e070e09c10f2": "Commit, ramas, repositorios",
   "0bd50ddaa62021e1": "Commit, archivos, ramas",
-  "71c90c732af1b506": "Controles de git",
   "ee478f4526b4ca8f": "Hilo",
   "e059497cb4d3306a": ["Hilo en ", ["machine"]],
   "921d084f1108785b": "Máquina",
@@ -10399,6 +10434,7 @@
   "aa738d5fa6a52e05": "Esta conexión no puede cambiar los adjuntos.",
   "887ada5ce3e05577": "Quita los adjuntos del cuadro de mensaje antes de editar este mensaje.",
   "47405be6479f2642": "Hilo",
+  "3326a14ee3ac5341": "Añadir al chat",
   "3751256d2cd6d469": "Copiar ruta completa",
   "a8d56811af708de0": "Copiar ruta relativa",
   "e3c66e03f487e479": "Copiar URL",
@@ -10764,6 +10800,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "No se pudo guardar el mensaje en cola",
+  "023ea5007bca3f66": "Espera a que terminen los cambios del borrador antes de guardar.",
   "452f59906fb9d03b": "Añade un mensaje",
   "42e35a6d1296e101": "Demasiados adjuntos",
   "84c79b5ed7054100": "Mensaje en cola no actualizado",
@@ -10774,8 +10812,6 @@
     ["btw"],
     " para guardarlo."
   ],
-  "ee73f305272c8fa9": "No se pudo guardar el mensaje en cola",
-  "023ea5007bca3f66": "Espera a que terminen los cambios del borrador antes de guardar.",
   "bec1ad1f8e0c8823": "Tu edición sigue en el cuadro de mensaje.",
   "6523120a122f473a": "Demasiado contexto",
   "13e193600720c760": "Chat lateral no iniciado",
@@ -11105,7 +11141,6 @@
   ],
   "2677b2dcc81ecb76": "Mostrar el código fuente",
   "c308e920ea5b5be3": "Mostrar vista previa",
-  "3326a14ee3ac5341": "Añadir al chat",
   "875b2caa1031dd9a": "Guardar archivo",
   "6df2107ecf71b549": "Demasiado grande para la vista previa",
   "c2907381c6545c71": "No se pudo leer este archivo",
@@ -12164,7 +12199,6 @@
       "v": "v"
     }
   ],
-  "36dae310b3c1b364": "Disponible tras el primer mensaje",
   "cd33167e7c49cac0": "Esta acción necesita un hilo guardado.",
   "bd011a70a5d3a000": "No se pudo hacer pull",
   "4e0710d19dfc2e7e": "¿Enviar este informe al equipo de T3?",
@@ -12318,10 +12352,8 @@
   "292cccd1075abd6e": "El proveedor no tiene registro de qué subagentes inició esta llamada.",
   "9c1ae7fa9c9b2d0d": "No se muestran los pasos anteriores.",
   "19074843c7d134dc": "Aún no hay transcripción.",
-  "63017a5a1c6eb4e8": "Sin conexión",
   "49c9b8a07b7e7cf2": ["Ocultar los detalles de conexión de ", ["title"]],
   "c13537d20c3ff6a9": ["Mostrar los detalles de conexión de ", ["title"]],
-  "25182e5ca205e3b4": "Reconectar ahora",
   "dd4665158847ac53": "Borrar búsqueda de ramas",
   "7428cee66ea1309a": [
     "Próxima reconexión a las ",
@@ -12370,7 +12402,6 @@
   "3a3930717d8d73b4": "Tu borrador está guardado en este dispositivo. Conéctate a un entorno para elegir su primer modelo.",
   "8110118e77641eb1": "Añade un entorno antes de crear una tarea.",
   "bcac0eb9a240997a": "Cargando proyectos del entorno guardado.",
-  "985e9f1dac7c604e": "Buscar proyectos",
   "ead55509946ea5e7": "Elige un proyecto para lo que compartiste",
   "993aae06fd910ae5": "Elige un proyecto para la imagen que compartiste",
   "220234895929e582": "Elige un proyecto para el archivo que compartiste",
@@ -12398,19 +12429,6 @@
   "c8167d85aa7c6334": "No se pudo cambiar de proyecto",
   "37f13f7bf80e0cb6": "No se pudo actualizar la reserva del contenido compartido.",
   "65981672e5826f72": "No se pudieron cargar los borradores guardados. Inténtalo de nuevo.",
-  "b9a1a613925b45ad": "Iniciar una tarea sin proyecto",
-  "331454758e2521c6": "Añadir proyecto nuevo",
-  "63c57b7d07576ea9": "Empezar sin proyecto",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " espacio de trabajo"],
-        "other": [["count"], " espacios de trabajo"]
-      }
-    ]
-  ],
   "cf13d3cec58613fb": "Sin proyecto",
   "f2114d3e53c54952": "Iniciar una tarea sin proyecto",
   "7299e21472c048ce": "No hay proyectos coincidentes",
@@ -12591,8 +12609,6 @@
   "7635dd64bbbe10ec": "Abrir automatización",
   "36e611becc48c0fc": "No hay scripts del proyecto",
   "e4cc0c9d2dab4b7a": "Este proyecto aún no tiene scripts guardados",
-  "cf20397fb465d00d": "Elige una rama de funcionalidad",
-  "94518658fce7d46b": "Cambia de rama antes de publicar cambios desde este borrador.",
   "ff14af278ec777a8": ["Descartar el mensaje de ", ["guestName"]],
   "8f08cbfce09b2162": ["Enviar el mensaje de ", ["guestName"]],
   "fc276e57fc0e5c99": "No se pudo compartir el enlace",
@@ -12771,19 +12787,6 @@
     ]
   ],
   "3156e97be5954f86": "Worktree actual",
-  "4cea84cc88f5c326": [
-    [
-      "term",
-      "select",
-      {
-        "cr": ["De la solicitud de cambios #", ["number"]],
-        "mr": ["De la MR #", ["number"]],
-        "other": ["De la PR #", ["number"]]
-      }
-    ]
-  ],
-  "d7d9a6b08c864eaf": "Elegir rama",
-  "9b49799013d1999f": ["Desde ", ["branchName"], " (remota)"],
   "f7f2709e6c390635": "No se pudo cambiar de máquina",
   "432b9348e3be0d06": "El servidor no pudo preparar el triaje.",
   "d709f5b9ca38b7d9": "Enviando…",
