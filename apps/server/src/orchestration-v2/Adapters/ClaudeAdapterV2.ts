@@ -417,6 +417,8 @@ const CLAUDE_STDERR_TAIL_LENGTH = 2_048;
 const CLAUDE_STDERR_DRAIN_TIMEOUT = Duration.seconds(1);
 // How often a working CLI's process tree is recorded when no agent scope will stop what it leaves.
 const CLAUDE_DESCENDANT_POLL = "1 second";
+// Names one CLI in the environment of every process it starts, so a detached job is found by it.
+const CLAUDE_CLI_MARKER_ENV = "T3CODE_CLAUDE_CLI";
 const CLAUDE_FORKED_SKILL_TRANSCRIPT_POLL = "1 second";
 // Claude Code's refusal of bypassPermissions as root, which it explains only on stderr.
 const CLAUDE_ROOT_REFUSAL =
@@ -577,9 +579,11 @@ function claudeDescendants(
 /** What one CLI started, validated by pid and start time on every successful read. */
 function makeClaudeDescendantTracker(cliPid: number) {
   const tracked = new Map<number, ClaudeProcessRow>();
+  let cliStartSeconds: number | undefined;
   const record = (table: ClaudeProcessTable, cliRunning: boolean) => {
     // An empty table means the read failed. Keep the previous observations for a later read.
     if (table.byPid.size === 0) return;
+    if (cliRunning) cliStartSeconds ??= table.byPid.get(cliPid)?.startTimeSeconds;
     const roots = cliRunning ? [cliPid] : [];
     for (const [pid, row] of tracked) {
       const current = table.byPid.get(pid);
@@ -601,7 +605,20 @@ function makeClaudeDescendantTracker(cliPid: number) {
     }
     for (const row of claudeDescendants(table, roots)) tracked.set(row.pid, row);
   };
-  return { tracked: tracked as ReadonlyMap<number, ClaudeProcessRow>, record };
+  return {
+    tracked: tracked as ReadonlyMap<number, ClaudeProcessRow>,
+    record,
+    /** Processes the table lists that started no earlier than the CLI, other than its tree. */
+    startedSince: (table: ClaudeProcessTable) =>
+      cliStartSeconds === undefined
+        ? []
+        : [...table.byPid.values()].filter(
+            (row) =>
+              row.pid !== cliPid &&
+              !tracked.has(row.pid) &&
+              row.startTimeSeconds >= cliStartSeconds!,
+          ),
+  };
 }
 
 /**
@@ -654,7 +671,10 @@ export function makeClaudeDescendantPoll(
           live.delete(tracker);
           return exited ? Effect.void : refresh;
         }),
-        /** Reads the table after the CLI exited: what it left that is still the same process. */
+        /**
+         * Reads the table after the CLI exited: what it left that is still the same process, and
+         * what else started since the CLI did, which a job that left its tree may be among.
+         */
         leftovers: Effect.sync(() => {
           exited = true;
           live.delete(tracker);
@@ -662,7 +682,12 @@ export function makeClaudeDescendantPoll(
           Effect.andThen(
             read((rows) => {
               tracker.record(rows, false);
-              return rows.byPid.size === 0 ? [] : [...tracker.tracked.values()];
+              return rows.byPid.size === 0
+                ? { tracked: [], startedSince: [] }
+                : {
+                    tracked: [...tracker.tracked.values()],
+                    startedSince: tracker.startedSince(rows),
+                  };
             }),
           ),
         ),
@@ -1673,6 +1698,7 @@ export const layerQueryRunner: Layer.Layer<
   ClaudeAgentSdkQueryRunner,
   never,
   | ChildProcessSpawner.ChildProcessSpawner
+  | FileSystem.FileSystem
   | SecureRandom.SecureRandom
   | Path.Path
   | PortScanner.PortDiscovery
@@ -1681,6 +1707,7 @@ export const layerQueryRunner: Layer.Layer<
   ClaudeAgentSdkQueryRunner,
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
+    const fileSystem = yield* FileSystem.FileSystem;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const path = yield* Path.Path;
     const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -1748,14 +1775,55 @@ export const layerQueryRunner: Layer.Layer<
         ),
       );
     };
-    const trackDescendants = (cliPid: number) => {
+    /** Which rows still carry `marker` (`NAME=value`) in their launch environment. */
+    const withMarker = (rows: ReadonlyArray<ClaudeProcessRow>, marker: string) => {
+      if (rows.length === 0) return Effect.succeed([]);
+      if (platform === "linux") {
+        return Effect.forEach(
+          rows,
+          (row) =>
+            fileSystem.readFileString(`/proc/${row.pid}/environ`).pipe(
+              Effect.map((environ) => (environ.split("\0").includes(marker) ? [row] : [])),
+              Effect.orElseSucceed(() => []),
+            ),
+          { concurrency: 16 },
+        ).pipe(Effect.map((marked) => marked.flat()));
+      }
+      // macOS `ps -E` appends each process's launch environment to its argv with spaces.
+      return processRunner
+        .run({
+          command: "ps",
+          args: ["-E", "-ww", "-o", "pid=,command=", "-p", rows.map((row) => row.pid).join(",")],
+          timeout: "5 seconds",
+          maxOutputBytes: 8 * 1024 * 1024,
+        })
+        .pipe(
+          Effect.map((result) => {
+            const marked = new Set(
+              result.stdout.split("\n").flatMap((line) => {
+                const [pid, ...words] = line.trim().split(/\s+/);
+                return words.includes(marker) ? [Number(pid)] : [];
+              }),
+            );
+            return rows.filter((row) => marked.has(row.pid));
+          }),
+          Effect.orElseSucceed(() => []),
+        );
+    };
+    const trackDescendants = (cliPid: number, marker: string) => {
       const tracker = descendantPoll.track(cliPid);
       const work = () => {
         tracker.work();
         startPolling();
       };
       work();
+      // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
+      // shell's group, so what started since the CLI is also checked for the CLI's marker.
       const stop = tracker.leftovers.pipe(
+        Effect.flatMap(({ tracked, startedSince }) => {
+          for (const row of tracked) killClaudeDescendant(row);
+          return withMarker(startedSince, marker);
+        }),
         Effect.map((rows) => {
           for (const row of rows) killClaudeDescendant(row);
         }),
@@ -1861,8 +1929,11 @@ export const layerQueryRunner: Layer.Layer<
             // Node can report "exit" before it has read the stderr the CLI wrote.
             let stderrDone = () => {};
             stderrClosed = new Promise((resolve) => (stderrDone = resolve));
+            const cliId = NodeCrypto.randomUUID();
             const child = spawnClaudeProcessGroup(
-              spawnOptions,
+              unit === undefined
+                ? { ...spawnOptions, env: { ...spawnOptions.env, [CLAUDE_CLI_MARKER_ENV]: cliId } }
+                : spawnOptions,
               stopScope,
               appendStderr,
               stderrDone,
@@ -1871,7 +1942,7 @@ export const layerQueryRunner: Layer.Layer<
             );
             if (unit === undefined) {
               const track = (pid: number) => {
-                const tracker = trackDescendants(pid);
+                const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
                 child.once("exit", () => runFork(tracker.stop));
                 descendants = tracker;
               };
