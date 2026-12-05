@@ -29,11 +29,11 @@ Native modules in `Modules/`:
   `apps/mobile`: an `AVAudioRecorder` (16 kHz mono AAC) and Apple's on-device `SpeechTranscriber`
   (iOS 26+), copied from `apps/mobile/modules/t3-voice-transcription`. There is no server
   transcription fallback yet, and pool simulators cannot record (the host has no microphone).
-- `T3Clerk`: clerk-ios 1.7.4, the version `@clerk/expo-native-components` pins, with its native
+- `T3Clerk`: clerk-ios 1.8.0, the version `@clerk/expo-native-components` pins, with its native
   `AuthView`.
 - `T3UIKit`: keyboard avoidance, sheets and scroll edge effects, none of which alpha.17 exposes.
   `presentSheet` wraps a Nitro `ViewController` (a separate `renderRoot`, given the app's atom
-  registry) in a navigation controller page sheet with a native search field and filter menu;
+  registry) in a navigation controller page sheet with a native search field;
   the model picker reuses one such root. alpha.17's stack only pushes, so the routes `apps/mobile`
   presents as sheets or modals go through `src/navigation/createSheetStackNavigator.tsx`: our patch
   exports the library's stack parts, and each presented route, with the cards pushed after it,
@@ -72,6 +72,29 @@ Native modules in `Modules/`:
   x86_64 simulator slice, so the project excludes that architecture for the simulator. Output goes
   through `writeOutput`, never a prop; the view keeps its grid above the keyboard itself, and the
   key bar is the hidden field's `inputAccessoryView`.
+
+## Installing a cached build
+
+A Debug build loads its JavaScript from `nitro-ui start`, so one native build serves every checkout
+whose native inputs match. Install it instead of building:
+
+```sh
+vp run mobile:install ios [simulator-udid] --app nitro
+# Or: vp run mobile:install android [emulator-or-phone-serial] --app nitro
+vp run start   # in apps/mobile-nitro
+xcrun simctl launch <udid> com.t3tools.nitrotrial.dev -NitroUIDevServerURL http://localhost:8081
+```
+
+It works like `apps/mobile`'s `mobile:install` (see that README for the cache, `--session`,
+`--prepare` and the `T3_NATIVE_CLIENT_*` switches), with this app's own fingerprint:
+`node scripts/native-fingerprint.ts <ios|android>` hashes `ios/` or `android/`, `Modules/` with the
+sources it links from `apps/mobile`, the SVGs under `src/` (a Debug app draws them from its own
+resources), `app.json`, the Nitro UI patches and the locked Nitro UI and Hermes versions. Any other
+change under `src/` or in a shared package keeps the fingerprint, and the installed app. On a miss the `Mobile Dev Client` workflow builds it once for everyone; a build on
+this machine goes to `.nitro/build`, so the next one is incremental.
+
+Release builds compile part of the JavaScript into the binary, so they are not shared this way.
+`vp run typecheck` and `vp run test` are cached tasks: they replay when nothing they read changed.
 
 ## Building
 

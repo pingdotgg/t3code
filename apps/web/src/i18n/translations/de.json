@@ -19192,7 +19192,6 @@
   "df39fd80b3b9e7e7": "Suchergebnisse in den Einstellungen",
   "be82bbfef472ab44": "Keine Einstellungen gefunden",
   "6dc60d2bf74253b3": "Alle Navigationseinträge anzeigen",
-  "16e1ad980b8f2122": [["entry"], " in der Navigation anzeigen"],
   "e164e8883d084536": "Wähle die Links für die Seitenleiste. Einstellungen bleibt immer sichtbar. Auf diesem Gerät gespeichert.",
   "f9f538bd9cc68303": "Lege fest, was Thread-Karten in der Seitenleiste zeigen und wo.",
   "333f3ccf5decfe2b": "Thread-Zeilen der Seitenleiste auf Standard zurücksetzen",
@@ -21093,11 +21092,11 @@
   "48fd5559566d388a": "Hinweis ausblenden",
   "8331636ba4228be0": [["agent"], " (geteilt)"],
   "c153f5c952ec25fd": [["count"], " Rechner brauchen Aufmerksamkeit"],
-  "3525064e6cf55976": ["Arbeitsspeicher bremst Agents auf ", ["count"], " Rechnern aus"],
+  "dbf65348c52b51c2": [["count"], " Rechner haben wenig Arbeitsspeicher"],
   "a7bebb258ce00a08": [["count"], " Rechnern geht der Speicherplatz aus"],
   "363c45212a7c270b": [["count"], " Rechner sind überlastet"],
-  "847ec2ad5b53f900": "Arbeitsspeicher bremst Agents aus",
-  "4da3405f90f44f9a": ["Arbeitsspeicher bremst Agents auf ", ["name"], " aus"],
+  "a5f1381358ff85c4": "Wenig Arbeitsspeicher",
+  "17cd422cc04c96ad": [["name"], " hat wenig Arbeitsspeicher"],
   "73c1c19ec2b2398d": "Speicherplatz fast voll",
   "ac73cf5a2fe2e009": [["name"], ": Speicherplatz fast voll"],
   "d931ea4a823c5243": "Rechner überlastet",
@@ -21137,10 +21136,10 @@
   "fb3e47fd490abb12": "Thread-Suche leeren",
   "dc86c8aff6df73a3": ["Neuer Thread im aktuellen Projekt: Shift+Klick (", ["shortcut"], ")"],
   "632c589328065f7f": "Neuer Thread im aktuellen Projekt: Shift+Klick",
-  "d2332b6459392f0d": [
+  "0470729a34dd357e": [
     "Belegt ",
     ["usage"],
-    ", während Arbeitsspeicher Agents ausbremst. Ihn zu stoppen hilft den übrigen."
+    ", während dieser Rechner wenig Arbeitsspeicher hat. Diesen Agenten zu stoppen hilft den übrigen."
   ],
   "1b5ae1eb8c0df5a5": [
     "Belegt ",
@@ -22798,6 +22797,7 @@
       }
     ]
   ],
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
   "8a1f9bbe21d7c3c8": "Zurück",
   "577ddfd313515ee5": "Diese Antwort konnte nicht in die Warteschlange gestellt werden.",
   "a7fdb7f2ece6555d": "Die Antwort konnte nicht in die Warteschlange gestellt werden.",

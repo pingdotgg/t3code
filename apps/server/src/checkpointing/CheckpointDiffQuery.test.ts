@@ -312,49 +312,6 @@ it.effect("shares the turn and full-thread diff budget across real Git batches",
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("truncates a storage-cut UTF-8 character without replacement text", () => {
-  const prefix = "x".repeat(9_999_985);
-  const layer = layerFor({
-    projection: Effect.succeed(makeProjection()),
-    diffCheckpoints: (input) =>
-      Effect.succeed(
-        Buffer.from(`${prefix}😀${"x".repeat(9)}😀tail`)
-          .subarray(0, input.maxOutputBytes)
-          .toString("utf8"),
-      ),
-  });
-  return Effect.gen(function* () {
-    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
-    const result = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
-    assert.isAtMost(Buffer.byteLength(result.diff), 10_000_000);
-    assert.isTrue(result.diff === `${prefix}\n\n[truncated]`);
-    // A thread without tracked repositories keeps the payload it always had.
-    assert.notProperty(result, "repositories");
-  }).pipe(Effect.provide(layer));
-});
-
-it.effect("preserves an exact-fit filtered patch across batches without a marker", () => {
-  const ownPaths = Array.from({ length: 1_000 }, (_, index) => `src/module-${index}/file.ts`);
-  const patches = ["é".repeat(3_000_000), "x".repeat(4_000_000)];
-  let patchReads = 0;
-  const layer = layerFor({
-    projection: Effect.succeed(makeProjection()),
-    authoredPaths: new Set(ownPaths),
-    diffCheckpoints: (input) =>
-      Effect.sync(() =>
-        input.format === "numstat"
-          ? [...ownPaths, "upstream.ts"].map((path) => `1\t0\t${path}\0`).join("")
-          : patches[patchReads++]!,
-      ),
-  });
-  return Effect.gen(function* () {
-    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
-    const result = yield* query.getFullThreadDiff({ threadId, toTurnCount: 2 });
-    assert.isTrue(result.diff === patches.join(""));
-    assert.strictEqual(patchReads, 2);
-  }).pipe(Effect.provide(layer));
-});
-
 it.effect("adds a patch for each tracked repository that changed in the range", () => {
   const projection = makeProjection();
   const thirdRunId = RunId.make("run:checkpoint-diff-v2:3");

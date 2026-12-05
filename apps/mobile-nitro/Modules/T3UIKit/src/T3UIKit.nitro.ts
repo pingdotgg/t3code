@@ -3,13 +3,6 @@ import type { ViewController } from "nitro-ui-renderer/hybrids";
 
 export * from "#nitro/T3UIKit";
 
-/** A toggle in a sheet's filter menu. */
-export interface SheetFilter {
-  readonly id: string;
-  readonly title: string;
-  readonly on: boolean;
-}
-
 /** A row in {@linkcode T3UIKit.chooseOption}. */
 export interface ChoiceOption {
   readonly title: string;
@@ -78,22 +71,17 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Presents `content` (with a React root already rendered into it) as a page sheet inside a
-   * navigation controller: medium and large detents, a close button, a native search field and
-   * a filter menu of `filters`; an empty placeholder or filter list leaves that control out.
+   * navigation controller: medium and large detents, a close button and a native search field;
+   * an empty placeholder leaves the search field out.
    * One sheet at a time; presenting again replaces the callbacks.
    */
   presentSheet(
     content: ViewController,
     title: string,
     searchPlaceholder: string,
-    filters: SheetFilter[],
     onSearchTextChanged: (text: string) => void,
-    onFilterChanged: (id: string, on: boolean) => void,
     onDismiss: () => void,
   ): void;
-
-  /** Replaces the open sheet's filter menu. */
-  setSheetFilters(filters: SheetFilter[]): void;
 
   dismissSheet(): void;
 

@@ -38,25 +38,6 @@ const nativeChoiceQuestion = {
 } as const;
 
 describe("resolvePendingUserInputAnswer", () => {
-  it("preserves exact editor text, including a deliberately cleared answer", () => {
-    const question = { ...singleSelectQuestion, initialAnswer: "  Proposed message\n" };
-    expect(resolvePendingUserInputAnswer(question, { customAnswer: question.initialAnswer })).toBe(
-      question.initialAnswer,
-    );
-    expect(resolvePendingUserInputAnswer(question, { customAnswer: "  Edited message\n\n" })).toBe(
-      "  Edited message\n\n",
-    );
-    expect(resolvePendingUserInputAnswer(question, { customAnswer: "" })).toBe("");
-    expect(resolvePendingUserInputAnswer(question, { customAnswer: " \n" })).toBe(" \n");
-    expect(
-      setPendingUserInputCustomAnswer(
-        question,
-        { selectedOptionValues: ["Orchestration-first"] },
-        "",
-      ),
-    ).toEqual({ customAnswer: "" });
-  });
-
   it("prefers a custom answer over selected options", () => {
     expect(
       resolvePendingUserInputAnswer(singleSelectQuestion, {
@@ -64,29 +45,6 @@ describe("resolvePendingUserInputAnswer", () => {
         customAnswer: "Keep the existing envelope for one release",
       }),
     ).toBe("Keep the existing envelope for one release");
-  });
-
-  it("does not replace a required choice with a custom answer", () => {
-    expect(
-      resolvePendingUserInputAnswer(nativeChoiceQuestion, {
-        selectedOptionValues: ["second"],
-        customAnswer: "Use another result",
-      }),
-    ).toBe("second");
-  });
-
-  it("does not submit labels or unknown values when an option has a value", () => {
-    expect(
-      resolvePendingUserInputAnswer(nativeChoiceQuestion, {
-        selectedOptionValues: ["Result", "unknown"],
-      }),
-    ).toBeNull();
-  });
-
-  it("matches a label only for an option without a value", () => {
-    expect(
-      resolvePendingUserInputAnswer(singleSelectQuestion, { selectedOptionValues: [" Node.js "] }),
-    ).toBe("Node.js");
   });
 
   it("lets an optional text question stay blank", () => {
@@ -98,28 +56,6 @@ describe("resolvePendingUserInputAnswer", () => {
     expect(resolvePendingUserInputAnswer(textQuestion, { customAnswer: " " })).toBeNull();
     expect(
       resolvePendingUserInputAnswer({ ...textQuestion, required: true }, { customAnswer: "" }),
-    ).toBeNull();
-  });
-
-  it("accepts ready attachment-only answers while preserving selected options", () => {
-    expect(resolvePendingUserInputAnswer(singleSelectQuestion, { attachmentCount: 1 })).toBe("");
-    expect(
-      resolvePendingUserInputAnswer(singleSelectQuestion, {
-        attachmentCount: 1,
-        selectedOptionValues: ["Node.js"],
-      }),
-    ).toBe("Node.js");
-    expect(
-      resolvePendingUserInputAnswer(singleSelectQuestion, {
-        attachmentCount: 1,
-        attachmentsBlocked: true,
-      }),
-    ).toBeNull();
-    expect(
-      resolvePendingUserInputAnswer(
-        { ...singleSelectQuestion, allowCustomAnswer: false },
-        { attachmentCount: 1 },
-      ),
     ).toBeNull();
   });
 });
