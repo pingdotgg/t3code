@@ -953,15 +953,23 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     color-mix(in srgb, var(--divider) var(--appearance-contrast-base), transparent),
     var(--foreground) var(--appearance-contrast-border-boost)
   );
+  /* Contrast strengthens a current row through its rim, never its fill: in light the
+     current row is a white lift a foreground overlay would grey. Hover takes a tenth
+     of the boost so it stays under the current row. */
   --color-sidebar-row-hover: color-mix(
     in srgb,
     color-mix(in srgb, var(--sidebar-row-hover) var(--appearance-contrast-base), transparent),
-    var(--sidebar-foreground) var(--appearance-contrast-border-boost)
+    var(--sidebar-foreground) calc(var(--appearance-contrast-border-boost) / 10)
   );
   --color-sidebar-row-active: color-mix(
     in srgb,
-    color-mix(in srgb, var(--sidebar-row-active) var(--appearance-contrast-base), transparent),
-    var(--sidebar-foreground) var(--appearance-contrast-border-boost)
+    var(--sidebar-row-active) var(--appearance-contrast-base),
+    transparent
+  );
+  --color-sidebar-contrast-rim: color-mix(
+    in srgb,
+    var(--sidebar-foreground) var(--appearance-contrast-border-boost),
+    transparent
   );
   --color-sidebar-border: var(--contrast-sidebar-border);
   --radius-sm: calc(var(--radius) - 4px);
@@ -1695,14 +1703,22 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @utility surface-ghost-hover {
   background: var(--ghost-hover-fill);
 }
+/* Styles whose selection is a raised face move the contrast boost from its fill to a rim. */
 @utility surface-selected {
+  --selected-boost: color-mix(
+    in srgb,
+    var(--foreground) var(--appearance-contrast-border-boost),
+    transparent
+  );
   background:
     linear-gradient(
-      color-mix(in srgb, var(--foreground) var(--appearance-contrast-border-boost), transparent),
-      color-mix(in srgb, var(--foreground) var(--appearance-contrast-border-boost), transparent)
+      var(--selected-boost-fill, var(--selected-boost)),
+      var(--selected-boost-fill, var(--selected-boost))
     ),
     var(--selected-fill);
-  box-shadow: var(--selected-shadow, none);
+  box-shadow:
+    inset 0 0 0 1px var(--selected-boost-rim, transparent),
+    var(--selected-shadow, none);
 }
 @utility surface-selected-soft {
   background:
@@ -1724,51 +1740,41 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     linear-gradient(
       color-mix(
         in srgb,
-        var(--sidebar-foreground) var(--appearance-contrast-border-boost),
+        var(--sidebar-foreground) calc(var(--appearance-contrast-border-boost) / 10),
         transparent
       ),
       color-mix(
         in srgb,
-        var(--sidebar-foreground) var(--appearance-contrast-border-boost),
+        var(--sidebar-foreground) calc(var(--appearance-contrast-border-boost) / 10),
         transparent
       )
     ),
     var(--sidebar-style-hover, var(--sidebar-row-hover));
 }
 @utility surface-sidebar-row-selected {
-  background:
-    linear-gradient(
+  background: var(--sidebar-row-selected-fill);
+  box-shadow:
+    inset 0 0 0 1px
       color-mix(
         in srgb,
         var(--sidebar-foreground) var(--appearance-contrast-border-boost),
         transparent
       ),
-      color-mix(
-        in srgb,
-        var(--sidebar-foreground) var(--appearance-contrast-border-boost),
-        transparent
-      )
-    ),
-    var(--sidebar-row-selected-fill);
-  box-shadow: var(
-    --sidebar-selected-shadow,
-    inset 0 0 0 1px
-      color-mix(
-        in srgb,
+    var(
+      --sidebar-selected-shadow,
+      inset 0 0 0 1px
         color-mix(
           in srgb,
           var(--sidebar-row-selected-rim) var(--appearance-contrast-base),
           transparent
-        ),
-        var(--sidebar-foreground) var(--appearance-contrast-border-boost)
-      )
-  );
+        )
+    );
 }
 @utility surface-sidebar-row-active {
   background: color-mix(
     in srgb,
-    color-mix(in srgb, var(--sidebar-row-active) var(--appearance-contrast-base), transparent),
-    var(--sidebar-foreground) var(--appearance-contrast-border-boost)
+    var(--sidebar-row-active) var(--appearance-contrast-base),
+    transparent
   );
 }
 @utility surface-timeline-divider {
@@ -4013,6 +4019,8 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --popover-fill: initial;
   --card-shadow: initial;
   --selected-shadow: initial;
+  --selected-boost-fill: initial;
+  --selected-boost-rim: initial;
   --sidebar-selected-shadow: initial;
   --badge-background: initial;
   --badge-shadow: initial;
@@ -5151,6 +5159,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   ) !important;
   --selected-fill: var(--raised-fill) !important;
   --selected-shadow: var(--raised-shadow);
+  --selected-boost-fill: transparent;
+  --selected-boost-rim: color-mix(
+    in srgb,
+    var(--foreground) var(--appearance-contrast-border-boost),
+    transparent
+  );
   --selected-soft-fill: var(--ghost-hover-fill) !important;
   --sidebar-row-selected-fill: var(--selected-fill) !important;
   --sidebar-selected-shadow: var(--selected-shadow);
@@ -5198,6 +5212,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   ) !important;
   --selected-fill: var(--raised-fill) !important;
   --selected-shadow: var(--raised-shadow);
+  --selected-boost-fill: transparent;
+  --selected-boost-rim: color-mix(
+    in srgb,
+    var(--foreground) var(--appearance-contrast-border-boost),
+    transparent
+  );
   --selected-soft-fill: var(--ghost-hover-fill) !important;
   --sidebar-row-selected-fill: var(--selected-fill) !important;
   --sidebar-selected-shadow: var(--selected-shadow);
@@ -5249,6 +5269,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   ) !important;
   --selected-fill: var(--raised-fill) !important;
   --selected-shadow: var(--raised-shadow);
+  --selected-boost-fill: transparent;
+  --selected-boost-rim: color-mix(
+    in srgb,
+    var(--foreground) var(--appearance-contrast-border-boost),
+    transparent
+  );
   --selected-soft-fill: var(--ghost-hover-fill) !important;
   --sidebar-row-selected-fill: var(--selected-fill) !important;
   --sidebar-selected-shadow: var(--selected-shadow);
@@ -5362,6 +5388,12 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
     inset 0 -1px color-mix(in srgb, var(--foreground) 2%, transparent) !important;
   --selected-fill: var(--raised-fill) !important;
   --selected-shadow: var(--kbd-shadow);
+  --selected-boost-fill: transparent;
+  --selected-boost-rim: color-mix(
+    in srgb,
+    var(--foreground) var(--appearance-contrast-border-boost),
+    transparent
+  );
   --sidebar-row-selected-fill: var(--selected-fill) !important;
   --sidebar-selected-shadow: var(--selected-shadow);
   --sidebar-row-selected-rim: transparent !important;
