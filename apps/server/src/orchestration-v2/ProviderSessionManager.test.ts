@@ -5198,3 +5198,59 @@ it.effect("ProviderSessionManagerV2 withholds device tools while device support 
     );
   }),
 );
+
+// regression: #49432 the four-hour idle pin cap killed background work that dies with its process
+it.effect(
+  "ProviderSessionManagerV2 keeps silent process-bound background work past the pin cap",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const pending = yield* Ref.make(true);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = yield* idAllocator.allocate.thread({
+          fixtureName: "provider-session-manager-process-bound-pin",
+          projectId: yield* idAllocator.allocate.project({
+            fixtureName: "provider-session-manager-process-bound-pin",
+          }),
+        });
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const advanceMinutes = (minutes: number) =>
+          Effect.gen(function* () {
+            for (let minute = 0; minute < minutes; minute += 1) {
+              yield* TestClock.adjust("1 minute");
+              for (let i = 0; i < 20; i += 1) yield* Effect.yieldNow;
+            }
+          });
+
+        yield* advanceMinutes(5 * 60);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+        yield* Ref.set(pending, false);
+        yield* advanceMinutes(5);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            backgroundTasksEndWithProcess: true,
+            hasPendingBackgroundWork: Ref.get(pending),
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
