@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { UsageHostChoice } from "./usage/host.ts";
 
 import { EnvironmentId, NonNegativeInt, TrimmedNonEmptyString } from "../baseSchemas.ts";
 
@@ -9,6 +10,8 @@ export const MTALK_REMOTE_WS_METHODS = {
   mtalkTunnelStatus: "mtalk.tunnel.status",
   mtalkTunnelConfigure: "mtalk.tunnel.configure",
   mtalkTunnelDisconnect: "mtalk.tunnel.disconnect",
+  mtalkUsageHostSet: "mtalk.usage.host.set",
+  mtalkUsageHostClear: "mtalk.usage.host.clear",
   mtalkProfileStatus: "mtalk.profile.status",
   mtalkProfileStartDeviceAuth: "mtalk.profile.startDeviceAuth",
   mtalkProfilePollDeviceAuth: "mtalk.profile.pollDeviceAuth",
@@ -115,6 +118,7 @@ export const MtalkConfigRepoRef = Schema.Struct({
 export type MtalkConfigRepoRef = typeof MtalkConfigRepoRef.Type;
 
 export const MtalkProfileStatus = Schema.Struct({
+  usageHost: Schema.optionalKey(Schema.NullOr(UsageHostChoice)),
   signedIn: Schema.Boolean,
   githubClientId: Schema.NullOr(Schema.String),
   githubAppSlug: Schema.NullOr(Schema.String),

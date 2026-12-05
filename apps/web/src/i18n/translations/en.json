@@ -22150,5 +22150,35 @@
   "c3620fb6a54d6321": [["failures"], " failed"],
   "a860c4345ebe7222": "That hub is already added",
   "1b81b5020415a27d": ["Could not verify who owns the listener on port ", ["port"], "."],
-  "216236e12f4a23e6": "Looking for hubs…"
+  "216236e12f4a23e6": "Looking for hubs…",
+  "4f72af171206c3f1": "Macs in Your Fleet",
+  "cdc7a3a82a76aa69": "Connected from this device",
+  "d9804a767d3ca658": "Not connected from this device",
+  "01fc9b053ea83a67": "Usage host",
+  "bba2028df2049381": "No usage sources configured",
+  "52157f25f5f28f68": "Make usage host",
+  "9bd5e4d1f397b4c6": "No usage host",
+  "2dbfeb94bca6d480": [
+    "Usage host ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is not connected from this device. Showing other connected Macs."
+  ],
+  "3c7d0f3bb7dc0ae7": [
+    "Usage host ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " has no readable hub accounts. Showing other connected Macs."
+  ],
+  "6b89e29009af4218": [
+    "Read by ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ]
 }

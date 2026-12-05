@@ -2079,6 +2079,10 @@ export const layerWsRpc = (
           secretReferences: true,
           secretRequestReferences: true,
           mtalkUsageDetection: true,
+          mtalkUsageHost: yield* withProfile((profile) => profile.status()).pipe(
+            Effect.map((status) => status.usageHost ?? null),
+            Effect.orElseSucceed(() => null),
+          ),
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
             tanstackSource: featureFlags.tanstackSource,
@@ -3018,6 +3022,10 @@ export const layerWsRpc = (
                 : Effect.void,
             ),
           ),
+        [WS_METHODS.mtalkUsageHostSet]: (input) =>
+          withProfile((profile) => profile.setUsageHost(input.environmentId)),
+        [WS_METHODS.mtalkUsageHostClear]: () =>
+          withProfile((profile) => profile.setUsageHost(null)),
         [WS_METHODS.mtalkProfileStatus]: () => withProfile((profile) => profile.status()),
         [WS_METHODS.mtalkProfileStartDeviceAuth]: (input) =>
           withProfile((profile) => profile.startDeviceAuth(input)),
@@ -3957,8 +3965,29 @@ export const layerWsRpc = (
                 })),
               );
 
+              const hostUpdates = Option.match(profileServiceOption, {
+                onNone: () => Stream.empty,
+                onSome: (profile) =>
+                  profile.usageHostChanges.pipe(
+                    Stream.mapEffect((mtalkUsageHost) =>
+                      serverSettings.getSettings.pipe(
+                        Effect.map((settings) => ({
+                          version: 1 as const,
+                          type: "settingsUpdated" as const,
+                          payload: {
+                            settings: ServerSettings.redactServerSettingsForClient(
+                              settings,
+                              settingsClient,
+                            ),
+                            mtalkUsageHost,
+                          },
+                        })),
+                      ),
+                    ),
+                  ),
+              });
               const liveUpdates = Stream.merge(
-                keybindingsUpdates,
+                Stream.merge(keybindingsUpdates, hostUpdates),
                 Stream.merge(
                   providerStatuses,
                   Stream.merge(

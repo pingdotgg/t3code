@@ -1,3 +1,4 @@
+import { FleetUsage } from "./usage/FleetUsage";
 import type {
   EnvironmentId,
   MtalkProfileStartDeviceAuthResult,
@@ -273,12 +274,16 @@ export function RemoteFleetPanel() {
 
   if (!primaryEnvironmentId) return null;
 
-  const connectedIdSet = new Set(connectedEnvironments.map((e) => e.environmentId));
-  const remoteDiscovered = (profile?.environments ?? []).filter(
-    (env) => env.environmentId !== profile?.localEnvironmentId,
+  const connectedIdSet = new Set(
+    connectedEnvironments
+      .filter((e) => e.connection.phase === "connected")
+      .map((e) => e.environmentId),
   );
+  const remoteDiscovered = profile?.environments ?? [];
   const connectedRemoteIds = remoteDiscovered
-    .filter((env) => connectedIdSet.has(env.environmentId))
+    .filter(
+      (env) => env.environmentId !== primaryEnvironmentId && connectedIdSet.has(env.environmentId),
+    )
     .map((env) => env.environmentId);
 
   const step1Done = Boolean(profile?.signedIn && profile?.configRepo);
@@ -1101,7 +1106,7 @@ export function RemoteFleetPanel() {
                 ) : null}
                 <div>
                   <p className="text-xs font-semibold text-foreground">
-                    <T>Other Macs in Your Fleet</T>
+                    <T>Macs in Your Fleet</T>
                   </p>
                   <p className="text-2xs text-muted-foreground">
                     <T>
@@ -1181,6 +1186,10 @@ export function RemoteFleetPanel() {
                             ? ` · ${remoteUpdate.current.releaseTag}`
                             : ""}
                         </p>
+                        <FleetUsage
+                          environmentId={env.environmentId}
+                          writerId={primaryEnvironmentId}
+                        />
                       </div>
 
                       <div className="flex items-center gap-1.5">

@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { environmentPresentations } from "../state/presentation";
+import { FleetUsage } from "./usage/FleetUsage";
 import type { MtalkConfigRepoRef, MtalkPublishedEnvironment } from "@t3tools/contracts";
 import { sortPublishedEndpoints } from "@t3tools/client-runtime/mtalk/remote";
 import {
@@ -45,6 +48,11 @@ export function GitHubFleetSection(props: {
   readonly onConnectedAny?: () => void;
 }) {
   const gt = useGT();
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const connected = [...presentations].filter(
+    ([, presentation]) => presentation.connection.phase === "connected",
+  );
+  const writerId = connected[0]?.[0];
   const isLight = useAppearancePreferences().themeAppearance === "light";
   const primaryBtnBg = isLight ? "#111827" : "#f4f4f5";
   const primaryBtnText = isLight ? "#ffffff" : "#111827";
@@ -518,7 +526,7 @@ export function GitHubFleetSection(props: {
               <View className="gap-2">
                 {profile.environments.map((env) => {
                   const isConnected =
-                    props.connectedEnvironmentIds?.has(env.environmentId) === true;
+                    presentations.get(env.environmentId)?.connection.phase === "connected";
                   return (
                     <View
                       key={env.environmentId}
@@ -529,6 +537,7 @@ export function GitHubFleetSection(props: {
                         <Text numberOfLines={1} className="text-xs text-foreground-muted">
                           {env.endpoints.map((ep) => ep.kind).join(" · ") || gt`No endpoints`}
                         </Text>
+                        <FleetUsage environmentId={env.environmentId} writerId={writerId} />
                       </View>
                       {isConnected ? (
                         <View className="rounded-full border border-border-subtle px-3 py-1.5">
@@ -563,6 +572,18 @@ export function GitHubFleetSection(props: {
           </>
         )}
 
+        {!tokens && writerId ? (
+          <View className="gap-3">
+            {connected.map(([id, presentation], index) => (
+              <View key={id} className="gap-2 rounded-2xl bg-subtle p-3">
+                <Text className="text-sm font-t3-medium text-foreground">
+                  {presentation.entry.target.label}
+                </Text>
+                <FleetUsage environmentId={id} writerId={writerId} allowClear={index === 0} />
+              </View>
+            ))}
+          </View>
+        ) : null}
         {statusError ? <Text className="text-xs text-danger-foreground">{statusError}</Text> : null}
       </View>
     </View>

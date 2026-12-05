@@ -1,3 +1,4 @@
+import { selectUsageHost } from "@t3tools/shared/mtalk/usage/host";
 import { ProviderDriverKind, type UsageHubAccountState } from "@t3tools/contracts";
 import {
   collectLimitAccounts,
@@ -20,7 +21,8 @@ export interface UsageAccountRow {
 }
 
 /** Detailed display rows never enter the shared readings or pooled totals. */
-export function collectUsageAccountRows(presentations: Presentations): readonly UsageAccountRow[] {
+export function collectUsageAccountRows(input: Presentations): readonly UsageAccountRow[] {
+  const presentations = selectUsageHost(input).presentations;
   const readings = collectLimitAccounts(presentations);
   const rows = new Map<string, UsageAccountRow>();
   const resolveKey = limitAccountKeyResolver(presentations);

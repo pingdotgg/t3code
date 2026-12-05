@@ -15105,14 +15105,28 @@
     "+ resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3a11ba8042e776cd": [
     ["results"],
     " resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3f7cc599f76d9a2b": "Kontrollerar filåtkomst…",
   "1dba319be363366f": "Inga resultat hittades.",
@@ -22285,5 +22299,35 @@
     ["port"],
     "."
   ],
-  "216236e12f4a23e6": "Söker efter hubbar…"
+  "216236e12f4a23e6": "Söker efter hubbar…",
+  "4f72af171206c3f1": "Mac-datorer i din flotta",
+  "cdc7a3a82a76aa69": "Ansluten från den här enheten",
+  "d9804a767d3ca658": "Inte ansluten från den här enheten",
+  "01fc9b053ea83a67": "Användningsvärd",
+  "bba2028df2049381": "Inga användningskällor konfigurerade",
+  "52157f25f5f28f68": "Ange som användningsvärd",
+  "9bd5e4d1f397b4c6": "Ingen användningsvärd",
+  "2dbfeb94bca6d480": [
+    "Användningsvärden ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är inte ansluten från den här enheten. Visar andra anslutna Mac-datorer."
+  ],
+  "3c7d0f3bb7dc0ae7": [
+    "Användningsvärden ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " har inga läsbara hubbkonton. Visar andra anslutna Mac-datorer."
+  ],
+  "6b89e29009af4218": [
+    "Läst av ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ]
 }

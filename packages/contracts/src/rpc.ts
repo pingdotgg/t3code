@@ -1,3 +1,4 @@
+import { UsageHostChoice, UsageHostSetInput } from "./mtalk/usage/host.ts";
 import {
   MTALK_USAGE_WS_METHODS,
   UsageHubDetectInput,
@@ -2643,6 +2644,16 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const WsMtalkUsageHostSetRpc = Rpc.make(WS_METHODS.mtalkUsageHostSet, {
+  payload: UsageHostSetInput,
+  success: UsageHostChoice,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+const WsMtalkUsageHostClearRpc = Rpc.make(WS_METHODS.mtalkUsageHostClear, {
+  payload: Schema.Void,
+  success: UsageHostChoice,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
 const WsMtalkUsageDetectRpc = Rpc.make(WS_METHODS.mtalkUsageDetect, {
   payload: UsageHubDetectInput,
   success: UsageHubDetection,
@@ -3048,6 +3059,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsMtalkUsageHostSetRpc,
+  WsMtalkUsageHostClearRpc,
   WsMtalkUsageDetectRpc,
   WsMtalkUsageAddDetectedRpc,
   WsMtalkFleetSearchRpc,

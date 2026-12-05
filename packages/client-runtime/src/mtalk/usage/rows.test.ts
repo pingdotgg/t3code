@@ -442,3 +442,71 @@ it.each(["codex", "claudeAgent"] as const)(
     ).toBe(2);
   },
 );
+
+it("host filtering also removes non-host detailed error rows while keeping the freshest direct reading", () => {
+  const cedar = EnvironmentId.make("cedar");
+  const birch = EnvironmentId.make("birch");
+  const choice = {
+    version: 1 as const,
+    environmentId: cedar,
+    label: "Cedar Mac",
+    savedAt: source.checkedAt,
+  };
+  const direct: ServerProvider = {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated", email: "account@example.com" },
+    checkedAt: source.checkedAt,
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt: "2026-12-04T12:01:00.000Z",
+      windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 80 }],
+    },
+  };
+  const fleet: LimitPresentations = new Map([
+    [
+      cedar,
+      {
+        entry: { target: { label: "Cedar Mac" } },
+        serverConfig: { providers: [], mtalkUsageHost: choice, usageLimitSources: [source] },
+      },
+    ],
+    [
+      birch,
+      {
+        entry: { target: { label: "Birch Mac" } },
+        serverConfig: {
+          providers: [direct],
+          mtalkUsageHost: choice,
+          usageLimitSources: [
+            {
+              ...source,
+              accounts: [],
+              hubAccountStates: [
+                {
+                  id: "off",
+                  email: "off@example.com",
+                  driver: "codex",
+                  priority: 1,
+                  disabled: true,
+                  unavailable: false,
+                  windows: [],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  ]);
+  const rows = collectUsageAccountRows(fleet);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.name).toBe("account@example.com");
+  expect(rows[0]?.account?.limits.windows?.[0]?.usedPercent).toBe(80);
+});

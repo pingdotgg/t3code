@@ -249,6 +249,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.mtalkProfileStartDeviceAuth]: "fleet",
   [WS_METHODS.mtalkProfilePollDeviceAuth]: "fleet",
   [WS_METHODS.mtalkProfileConfigure]: "fleet",
+  [WS_METHODS.mtalkUsageHostSet]: "fleet",
+  [WS_METHODS.mtalkUsageHostClear]: "fleet",
   [WS_METHODS.mtalkProfileSyncNow]: "fleet",
   [WS_METHODS.mtalkProfileSignOut]: "fleet",
   [WS_METHODS.mtalkProfileMintRemotePairing]: "fleet",

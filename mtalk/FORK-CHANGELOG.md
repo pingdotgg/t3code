@@ -183,6 +183,13 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   mutations lock only their own controls. Default fingerprint and ownership checks run concurrently;
   key attempts run in scan order within each call, so accepted keys are tried last. Calls do not
   block one another behind a server-wide lock.
+  The fleet panel includes this Mac, shows connection and sources from this device, and lets access
+  managers choose or clear one usage host. Mobile also exposes the fleet under Connections, with
+  connected Macs available without GitHub sign-in on the phone. Host choices live separately in
+  `usage-host.json`, sync every five minutes, and travel on the existing config stream. Conflicting
+  writes retry once. Limits and the widget use the newest host choice, fall back with a reason if it
+  is disconnected or has no readable hub account, and preserve direct-sign-in precedence. A manual
+  Usage environment selection overrides the host. Thread usage and per-Mac polling remain local.
   Add probes once. Both clients show scan progress; scan and write failures are separate.
   Account rows are compact, with a disclosure only for the full error. Hub per-model header readings
   are not carried or displayed, and undated headers emit no windows. Ownership notices remain keyed
@@ -219,11 +226,24 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
     accessibility text with reset information and the explicit pace verdict, and wraps narrow-screen
     captions. `apps/mobile/src/components/ui/Button.tsx` forwards caller accessibility state so
     content-labelled disclosures expose their expanded state.
-  - Fork-only implementations and tests: `*/src/mtalk/usage/`.
+  - Usage host hooks: `packages/contracts/src/server.ts` (optional config and settings-event field),
+    `rpc.ts`, `clientRpcPermissions.ts`, `index.ts` (host set/clear RPCs and access scope);
+    `apps/server/src/ws.ts` and `observability/RpcInstrumentation.ts` (thin handlers and config stream);
+    `packages/client-runtime/src/state/serverConfigProjection.ts` (apply optional host updates);
+    `packages/shared/src/usageLimits.ts` and `package.json` (host selection in the shared merge and
+    its fork-only export); `apps/web/src/components/usage/UsageLimits.tsx` and
+    `apps/mobile/src/features/usage/UsageLimitsPooled.tsx` (manual override and host notice);
+    `apps/mobile/src/features/connection/ConnectionsRouteScreen.tsx` (fleet panel mount);
+    `apps/mobile/src/widgets/subscriptionUsageSnapshot.test.ts` (widget host and fallback proof).
+    Both apps' `src/i18n/translations/*.json` carry the fleet controls and host/fallback copy.
+  - Fork-only implementations and tests: `*/src/mtalk/usage/`, the existing fleet panels,
+    `FleetProfileService.ts`, and `packages/shared/src/mtalk/githubApp.ts` (reuse file transport).
 - **On conflict:** keep upstream's readings, merge, pooled totals and thread usage behavior. Reapply
   only the optional account-state field and display mounts, detection RPC and default-off agy
   hooks. Detection takes a port only and reads fixed server-side key locations; never add a
-  client-supplied key-file path or expose a discovered key in responses.
+  client-supplied key-file path or expose a discovered key in responses. Keep the host file separate
+  from owner metadata; keep host filtering out of polling and thread-local consumers. Older servers
+  and clients omit or ignore the optional host field.
 - **Still works when:** the fork's usage tests pass, off/error states leave existing readings and
   pools unchanged, adding/removing a detected hub works on both clients, and switching agy off
-  restores the instance's private sign-in.
+  restores the instance's private sign-in. Host merge, file-conflict, access-scope and widget tests pass.

@@ -1,3 +1,5 @@
+import { selectUsageHost } from "@t3tools/shared/mtalk/usage/host";
+import { UsageHostNotice } from "../../mtalk/usage/UsageHostNotice";
 import { filterUsageSource } from "../../mtalk/usage/filterLimits";
 import {
   AuthProvidersManageScope,
@@ -390,8 +392,9 @@ export function UsageLimitsSection({
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
   );
   const isVisible = (driver: string) => !hiddenDrivers.has(driver);
+  const hostView = selectUsageHost(presentations, selectedEnvironmentIds !== null);
   const selected = new Map(
-    [...presentations].flatMap(([id, presentation]) => {
+    [...hostView.presentations].flatMap(([id, presentation]) => {
       if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
       const config = presentation.serverConfig;
       if (hiddenDrivers.size === 0 || config === null) return [[id, presentation] as const];
@@ -413,5 +416,10 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  return (
+    <>
+      <UsageHostNotice choice={hostView.choice} reason={hostView.reason} />
+      <UsageLimitsPooled presentations={selected} now={now} />
+    </>
+  );
 }

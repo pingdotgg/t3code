@@ -172,9 +172,15 @@ export function applyServerConfigProjection(
         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
         return {
           config:
-            settings === projection.config.settings
+            settings === projection.config.settings && event.payload.mtalkUsageHost === undefined
               ? projection.config
-              : { ...projection.config, settings },
+              : {
+                  ...projection.config,
+                  settings,
+                  ...(event.payload.mtalkUsageHost === undefined
+                    ? {}
+                    : { mtalkUsageHost: event.payload.mtalkUsageHost }),
+                },
           latestEvent: event,
           source: "live",
         };

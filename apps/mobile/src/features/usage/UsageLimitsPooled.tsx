@@ -1,3 +1,5 @@
+import { selectUsageHost } from "@t3tools/shared/mtalk/usage/host";
+import { UsageHostNotice } from "../../mtalk/usage/UsageHostNotice";
 import { UsageAccountRows } from "../../mtalk/usage/AccountRows";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -458,10 +460,11 @@ export function UsageLimitsSection({
     environmentPresentations.presentationsWithProvidersAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
+  const hostView = selectUsageHost(presentations, selectedEnvironmentIds !== null);
   const selected =
     selectedEnvironmentIds === null
-      ? presentations
-      : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
+      ? hostView.presentations
+      : new Map([...hostView.presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
@@ -471,6 +474,7 @@ export function UsageLimitsSection({
   const gt = useGT();
   return (
     <View className="gap-6">
+      <UsageHostNotice choice={hostView.choice} reason={hostView.reason} />
       <UsageAccountRows presentations={selected} now={now} />
       {pools.length === 0 &&
       notices.length === 0 &&
@@ -608,10 +612,11 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const now = useNowMinuteMs();
   const selectedIds =
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id)));
+  const hostView = selectUsageHost(presentations, selectedIds !== null);
   const selected =
     selectedIds === null
-      ? presentations
-      : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
+      ? hostView.presentations
+      : new Map([...hostView.presentations].filter(([id]) => selectedIds.has(id)));
   const accounts = collectLimitAccounts(selected);
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitPools(accounts, now)

@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 
 import * as DateTime from "effect/DateTime";
+import { selectUsageHost } from "./mtalk/usage/host.ts";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
@@ -175,8 +176,10 @@ export function providersWithLimits(
 export type LimitPresentations = ReadonlyMap<
   EnvironmentId,
   {
+    readonly connection?: { readonly phase: string };
     readonly entry: { readonly target: { readonly label: string } };
     readonly serverConfig: {
+      readonly mtalkUsageHost?: unknown;
       readonly providers: readonly ServerProvider[];
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
     } | null;
@@ -354,7 +357,8 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   );
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+export function collectLimitAccounts(input: LimitPresentations): readonly LimitAccount[] {
+  const presentations = selectUsageHost(input).presentations;
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();

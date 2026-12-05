@@ -12866,5 +12866,34 @@
   ],
   "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
   "216236e12f4a23e6": "Procurando hubs…",
-  "1642687e3e11a1b4": "Procurando hubs…"
+  "1642687e3e11a1b4": "Procurando hubs…",
+  "bdbedf287b518e53": "Definir como host de uso",
+  "86e4610e4992f0fb": "Sem host de uso",
+  "cdc7a3a82a76aa69": "Conectado deste dispositivo",
+  "d9804a767d3ca658": "Não conectado deste dispositivo",
+  "01fc9b053ea83a67": "Host de uso",
+  "bba2028df2049381": "Nenhuma fonte de uso configurada",
+  "2dbfeb94bca6d480": [
+    "O host de uso ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não está conectado deste dispositivo. Mostrando outros Macs conectados."
+  ],
+  "3c7d0f3bb7dc0ae7": [
+    "O host de uso ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não tem contas de hub legíveis. Mostrando outros Macs conectados."
+  ],
+  "6b89e29009af4218": [
+    "Lido por ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ]
 }
