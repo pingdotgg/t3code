@@ -17600,6 +17600,13 @@
     ["organization"],
     ". Some settings and features follow its policy."
   ],
+  "cb0d652b9dbe7e33": "Unofficial fork",
+  "8ebb730d3ab77dc9": [
+    "L3 Code is an unofficial fork based on the ",
+    ["upstream"],
+    " source code. It is not affiliated with, endorsed by, or sponsored by ",
+    ["company"]
+  ],
   "f21837892a7c1322": "See your agents, import projects, and set up your phone.",
   "4caaafb5bd6e5556": "Legal",
   "2c286d8a36e10daf": "Notices for dependencies, assets, and optional tools used by L3 Code.",

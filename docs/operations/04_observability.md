@@ -41,7 +41,7 @@ vp run dev
 
 ## OTLP configuration and kill switches
 
-- **Endpoints:** `L3CODE_OTLP_{TRACES,METRICS,LOGS}_URL` outrank standard `OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_ENDPOINT` and `OTEL_EXPORTER_OTLP_ENDPOINT`. `L3CODE_OTLP_HEADERS` / `L3CODE_OTLP_PROTOCOL` (`http/json` default) apply only to `L3CODE_OTLP_*` endpoints; `OTEL_EXPORTER_OTLP_*` endpoints read `OTEL_EXPORTER_OTLP_*` headers/protocol (`http/protobuf` default). See [user telemetry](../user/telemetry.md#export-diagnostics-to-your-own-receiver) for Settings precedence.
+- **Endpoints:** `L3CODE_OTLP_{TRACES,METRICS,LOGS}_URL` outrank standard `OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_ENDPOINT` and `OTEL_EXPORTER_OTLP_ENDPOINT`. `L3CODE_OTLP_HEADERS` / `L3CODE_OTLP_PROTOCOL` (`http/json` default) apply only to `L3CODE_OTLP_*` endpoints; `OTEL_EXPORTER_OTLP_*` endpoints read `OTEL_EXPORTER_OTLP_*` headers/protocol (`http/protobuf` default).
 - **Service names are fixed:** `l3code-server` (backend), `l3code-desktop` (Electron main, traces/logs only), and `l3code-web` (UI). `OTEL_SERVICE_NAME` is ignored—distinguish installs with `OTEL_RESOURCE_ATTRIBUTES` (e.g. `deployment.environment.name=staging`).
 - **Kill switches:** `L3CODE_OTEL_SDK_DISABLED` (outranks `OTEL_SDK_DISABLED`, accepts standard boolean spellings; `OTEL_SDK_DISABLED` only accepts `true`) disables all OTLP export in server and desktop while keeping local traces and stdout intact. `OTEL_{TRACES,METRICS,LOGS}_EXPORTER=none` disables a single signal unless overridden by `L3CODE_OTLP_*_URL`.
 - **Trace tuning:** `L3CODE_TRACE_FILE`, `L3CODE_TRACE_MAX_BYTES`, `L3CODE_TRACE_MAX_FILES`, `L3CODE_TRACE_MIN_LEVEL`, `L3CODE_TRACE_TIMING_ENABLED`.

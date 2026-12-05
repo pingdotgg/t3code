@@ -6,75 +6,42 @@ L3 Code runs coding agents on your computer (or server) and lets you control the
 
 You need at least one installed, authenticated coding agent (provider) before starting a thread. You can launch L3 Code first and set up providers from the [Welcome page](./welcome-page.md) or **Settings → Providers**.
 
-## Command line
-
-Install the `l3` command to `~/.local/bin`:
-
-```bash
-# macOS / Linux
-curl -fsSL https://t3.codes/install.sh | sh
-```
-
-```powershell
-# Windows (PowerShell)
-irm https://t3.codes/install.ps1 | iex
-```
-
-Set `L3CODE_CHANNEL=nightly` for nightly builds or `L3CODE_VERSION=<ver>` to pin a version. To try once without installing, run `npx l3@latest` (requires Node.js; always runs the latest stable release).
-
-| Task                          | Command                                                                 |
-| ----------------------------- | ----------------------------------------------------------------------- |
-| Start server and open web app | `l3` (or `l3 ./my-project`)                                             |
-| Start server without browser  | `l3 serve`                                                              |
-| Set up remote access          | `l3 up` ([Remote access](./remote-access.md))                           |
-| Run in the background         | `l3 service install` ([Background service](./background-service.md))    |
-| Update                        | `l3 update`                                                             |
-| Reclaim database space        | `l3 doctor` ([Details](./background-service.md#reclaim-database-space)) |
-| Uninstall                     | `l3 uninstall`                                                          |
-
-If `l3` reports a server is already running, connect with `l3 pair` or pass a separate `--base-dir`. Run `l3 --help` for all commands.
-
-### Intel Macs
-
-There is no standalone `l3` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/luinbytes/l3code/blob/main/docs/operations/00_development.md#first-checkout)):
-
-```bash
-git clone https://github.com/luinbytes/l3code
-cd l3code && vp i && vp run build:desktop
-node apps/server/dist/bin.mjs
-```
-
 ## Desktop app
 
-Download from [GitHub Releases](https://github.com/luinbytes/l3code/releases) or install via a package manager:
+Download from [GitHub Releases](https://github.com/luinbytes/l3code/releases).
 
-| Platform                | Command                                                          |
-| ----------------------- | ---------------------------------------------------------------- |
-| macOS                   | `brew install --cask l3-code`                                    |
-| Windows                 | `winget install L3Tools.L3Code` or `scoop install extras/l3code` |
-| Debian / Ubuntu         | `sudo apt install ./L3-Code-*.deb`                               |
-| Arch Linux              | `yay -S l3code-bin` (or `yay -S l3code-nightly-bin`)             |
-| Nix (flakes, Nix 2.30+) | `nix profile add github:NixOS/nixpkgs/nixos-unstable#l3code`     |
+- **Linux:** Download the AppImage for your machine. Make it executable with `chmod +x ./L3-Code-*.AppImage` and open it. AppImage builds update in place from the fork's releases.
+- **macOS:** Open the unsigned DMG and copy the app to Applications. Download a new DMG to update.
+- **Other platforms:** See [local desktop builds](https://github.com/luinbytes/l3code/blob/main/docs/operations/00_development.md#desktop-artifacts).
 
-- **Linux AppImage**: `chmod +x ./L3-Code-*.AppImage && ./L3-Code-*.AppImage` (x86_64 and ARM64). `.deb` self-updates with a password prompt; update AUR packages via your AUR helper (`yay -Syu`).
-- **NixOS / Home Manager**: Add `pkgs.l3code` to `environment.systemPackages` or `home.packages` (`l3code-desktop` launches the app; `l3` is included). Update via Nix rather than the in-app updater.
+## Existing data
 
-### The `l3` command
+If L3 Code detects an existing T3 Code data directory on first launch, choose one of these options:
 
-The desktop app bundles `l3` and sets it up on first launch (manage anytime under **Settings → About → l3 command**). Use **Add to PATH** if needed, then open a new terminal.
+- **Use in place:** L3 Code opens the existing data directory. Close the upstream app before using this option.
+- **Copy to L3 Code:** L3 Code copies data into `~/.l3` and leaves the original files intact. Existing threads keep their original worktree paths. New worktrees go under `~/.l3/worktrees`.
+- **Start fresh:** L3 Code starts with an empty data directory.
 
-- **Open a folder in the running desktop app**: Run `l3 app` (or `l3 app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
+Desktop profiles are separate. Pair saved remote environments again in L3 Code.
+
+Use `l3 data status` to check the active data source. To change it, stop L3 Code and run `l3 data use-t3`, `l3 data copy-t3`, or `l3 data fresh`. An explicit `L3CODE_HOME` overrides the data choice.
+
+## Command line
+
+The desktop app bundles `l3`. In **Settings → About → l3 command**, choose **Add to PATH**, then open a new terminal. On a headless Linux x64 host, download the CLI archive from [GitHub Releases](https://github.com/luinbytes/l3code/releases), verify its checksum, extract it, and put the executable on your `PATH`.
+
+- Run `l3` to start the server and open its web app, or `l3 serve` to run without a browser.
+- Run `l3 up --lan` to install a background service reachable from your network. See [Background service](./background-service.md).
+- Run `l3 app ../my-project` to open a folder in the running desktop app.
+- Run `l3 --help` for all commands.
 
 ### Windows Subsystem for Linux
 
-Select a WSL distro in **Settings → Sharing & access** to run agents and projects inside WSL (install provider CLIs inside that distro). L3 Code manages its own server runtime inside WSL automatically.
+In a local Windows build with a bundled WSL runtime, select a WSL distro in **Settings → Sharing & access** to run agents and projects there. Install the provider CLIs in that distro.
 
 ## Mobile app
 
-Install from the [App Store](https://apps.apple.com/us/app/l3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.l3tools.l3code) (QR codes are also in **Settings → About → Mobile app**). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
-
-- Store builds work with both Stable and Nightly servers. Optional Android beta APKs are under [Android beta releases](https://github.com/luinbytes/l3code/releases?q=android-beta-).
-- If the mobile app crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.
+Build the iOS or Android app from source. See [mobile development](https://github.com/luinbytes/l3code/blob/main/docs/internals/13_mobile-development.md). On the phone, scan a one-time QR code from your LAN or Tailscale host. See [pair a phone](./remote-access.md#pair-a-phone).
 
 ## Providers
 

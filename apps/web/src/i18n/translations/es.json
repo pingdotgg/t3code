@@ -17784,6 +17784,13 @@
     ["organization"],
     ". Algunos ajustes y funciones siguen su política."
   ],
+  "cb0d652b9dbe7e33": "Bifurcación no oficial",
+  "8ebb730d3ab77dc9": [
+    "L3 Code es una bifurcación no oficial basada en el código fuente de ",
+    ["upstream"],
+    ". No tiene afiliación, respaldo ni patrocinio de ",
+    ["company"]
+  ],
   "f21837892a7c1322": "Consulta tus agentes, importa proyectos y configura tu teléfono.",
   "4caaafb5bd6e5556": "Legal",
   "2c286d8a36e10daf": "Avisos de las dependencias, recursos y herramientas opcionales que usa L3 Code.",

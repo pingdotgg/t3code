@@ -11,10 +11,10 @@ Open the command palette (`Cmd/Ctrl+K`) and run **Triage an issue**. A no-projec
 If the app won't start or in-app triage fails, run:
 
 ```sh
-npx l3 triage
+l3 triage
 # Or choose a specific CLI agent and model:
-npx l3 triage --agent codex --model <model-id>
-npx l3 triage --agent antigravity
+l3 triage --agent codex --model <model-id>
+l3 triage --agent antigravity
 ```
 
 Supports Claude Code, Codex, and standalone Antigravity (`agy` on `PATH` with its own sign-in; L3's managed ACP runtime does not include the standalone terminal CLI).

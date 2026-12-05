@@ -13,11 +13,10 @@ Settings that `l3.json` can declare resolve in this order (first non-inherited v
 
 ## Schema reference
 
-Add `"$schema": "https://t3.codes/schema/l3.json"` for editor autocomplete and validation:
+If you run the marketing site, its `/schema/l3.json` endpoint provides a schema for editor autocomplete and validation.
 
 ```json
 {
-  "$schema": "https://t3.codes/schema/l3.json",
   "iconPath": "assets/logo.svg",
   "defaultThreadEnvMode": "worktree",
   "worktreeSubmodules": "top-level",

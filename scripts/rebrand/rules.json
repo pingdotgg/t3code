@@ -17,6 +17,10 @@
   "protect": [
     { "name": "legal entity", "pattern": "T3 Tools,? Inc\\.?" },
     {
+      "name": "fork notice and existing-data instructions",
+      "pattern": "(?<=based on the )T3 Code(?= source code)|(?<=existing )T3 Code(?= data directory)|(?<=upstream: \")T3 Code(?=\")|(?<=l3 data (?:use|copy)-)t3"
+    },
+    {
       "name": "T3 Chat, another product",
       "pattern": "T3 Chat|t3\\.chat|T3_CHAT\\w*|T3Chat\\w*|t3Chat\\w*|(?<![A-Za-z0-9])t3-chat[\\w-]*"
     },

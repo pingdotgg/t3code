@@ -18,11 +18,11 @@ Install the `l3` CLI first ([Command line](./install.md#command-line)), then run
 | Remove service, launcher, and downloads | `l3 uninstall` (keeps `~/.l3/userdata` and `service.env`) |
 
 - Pairing codes are never written to logs; run `l3 pair` or `l3 up` on the host to connect a device.
-- `l3 update` asks before restarting (pass `--yes` in scripts). Pin a version with `l3 update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
+- `l3 update` asks before restarting (pass `--yes` in scripts). Pin a version with `l3 update 0.0.42` or downgrade with `--allow-downgrade`.
 
 ## Local network access
 
-New services bind to localhost only. Run `l3 up --lan` (sets `L3CODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `l3 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `L3CODE_HOST` overrides `L3CODE_LAN`. Hosted `app.t3.codes` always uses L3 Connect.
+New services bind to localhost only. Run `l3 up --lan` (sets `L3CODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `l3 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `L3CODE_HOST` overrides `L3CODE_LAN`.
 
 ## Configure the service environment
 
@@ -41,8 +41,6 @@ L3CODE_HOST=127.0.0.1
 - **Linux**: Requires systemd user services with lingering enabled so L3 Code starts at boot and survives logout.
 - **macOS**: Starts at login, stops at logout. Keep the Mac logged in and awake for unattended access. If agents can't read Desktop/Documents/Downloads, grant Full Disk Access to the `l3` path in `~/Library/LaunchAgents/com.l3tools.l3code.service.plist`.
 - **Windows**: Runs windowless via Task Scheduler (`l3code-<domain>-<user>`) while signed in and auto-restarts on exit. Lock the screen instead of signing out for unattended access.
-
-> Note: Signing out of L3 Connect does not stop or uninstall the background service.
 
 ## Keep the server responsive under memory pressure (Linux)
 
@@ -83,8 +81,6 @@ Run `l3 service status` on the host to see the log path and health checks:
 | `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                                |
 | `service-disabled` / `service-stopped` | Check the log and `systemctl --user status l3code.service`, then run `l3 service install`.                                                      |
 | `restart-pending`                      | Run `l3 service restart` to switch to the newly installed version.                                                                              |
-
-For L3 Connect issues, see [L3 Connect troubleshooting](./l3-connect-troubleshooting.md).
 
 ## Reclaim database space
 
