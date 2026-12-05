@@ -126,10 +126,13 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
     const [firstHost] = notice.hosts;
     const [firstDevice] = notice.devices;
     if (!firstHost || !firstDevice) return close();
+    const device = describeConnectDeviceClient(firstDevice);
     // The watermark is part of the key: Dismiss and Review save the one they were built with.
+    // So is the device text: a reconnect can change a known device's details.
     const renderedKey = [
       ...notice.hosts.map((host) => `${host.environmentId}:${host.newest}`),
-      ...notice.devices.map((device) => device.proofKeyThumbprint),
+      ...notice.devices.map(({ proofKeyThumbprint }) => proofKeyThumbprint),
+      device,
     ].join(",");
     if (shown.current?.renderedKey === renderedKey) return;
     const options = stackedThreadToast({
@@ -149,7 +152,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
       description:
         notice.devices.length === 1
           ? m(
-              msg`${{ device: describeConnectDeviceClient(firstDevice) }} connected through ${{ product: "T3 Connect" }}. Not you? Review it.`,
+              msg`${{ device }} connected through ${{ product: "T3 Connect" }}. Not you? Review it.`,
             )
           : m(
               msg`${plural(
