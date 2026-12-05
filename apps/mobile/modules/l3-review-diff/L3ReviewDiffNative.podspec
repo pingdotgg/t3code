@@ -7,9 +7,9 @@ Pod::Spec.new do |s|
   s.version = package['version']
   s.summary = 'Native review diff debug surface for L3 Code mobile.'
   s.description = 'Native iOS review diff renderer used to prototype fast mobile review scrolling.'
-  s.homepage = 'https://t3tools.com'
+  s.homepage = 'https://github.com/luinbytes/l3code'
   s.license = { :type => 'UNLICENSED' }
-  s.author = { 'L3 Tools' => 'hello@t3tools.com' }
+  s.author = { 'luinbytes' => '42706009+luinbytes@users.noreply.github.com' }
   s.platforms = { :ios => '16.1' }
   s.source = { :path => '.' }
   s.source_files = 'ios/**/*.{h,m,mm,swift}'

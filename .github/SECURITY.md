@@ -1,8 +1,3 @@
 # Security policy
 
-Report security vulnerabilities affecting L3 Code or L3 Tools-operated infrastructure to
-[security@t3.codes](mailto:security@t3.codes). Please do not disclose them publicly until we have had
-a reasonable opportunity to investigate and remediate them.
-
-See the [full security policy](https://t3.codes/security-policy) for reporting details, scope,
-and safe harbor terms for good-faith research.
+Report privately via GitHub Security Advisories: https://github.com/luinbytes/l3code/security/advisories/new

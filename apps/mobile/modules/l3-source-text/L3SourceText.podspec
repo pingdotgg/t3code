@@ -8,9 +8,9 @@ Pod::Spec.new do |s|
   s.version = package["version"]
   s.summary = "Native selectable source text for L3 Code mobile."
   s.description = "Fabric-backed styled source text with whole-document selection."
-  s.homepage = "https://t3tools.com"
+  s.homepage = "https://github.com/luinbytes/l3code"
   s.license = { :type => "MIT", :file => "LICENSE" }
-  s.author = { "L3 Tools" => "hello@t3tools.com" }
+  s.author = { "luinbytes" => "42706009+luinbytes@users.noreply.github.com" }
   s.platforms = { :ios => min_ios_version_supported }
   s.source = { :path => "." }
   s.source_files = "ios/**/*.{h,m,mm,cpp}"
