@@ -37,6 +37,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { discoverCliproxySessionDirs } from "@t3tools/provider-core/server/cliproxySessionDirs";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import type {
   ProviderUsageInstance,
@@ -90,6 +91,13 @@ const MAX_HOURLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
 const TRANSCRIPT_READ_CONCURRENCY = 4;
+
+const GROK_LEGACY_USAGE_ENV_NAMES: ReadonlySet<string> = new Set([
+  "GROK_HOME",
+  "CLIPROXY_API_AUTH_DIR",
+  "CLIPROXY_AUTH_DIR",
+  "CLIPROXY_HOME",
+]);
 
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
@@ -468,20 +476,33 @@ export const make = Effect.gen(function* () {
       (instance) =>
         Effect.gen(function* () {
           const environment = yield* mergeProviderInstanceEnvironment(
-            instance.environment?.filter(({ name }) => name.toUpperCase() === "GROK_HOME"),
+            instance.environment?.filter(({ name }) =>
+              GROK_LEGACY_USAGE_ENV_NAMES.has(name.toUpperCase()),
+            ),
             hostEnvironment,
           );
           const home = yield* HostProcess.HomeDirectory;
-          return {
-            dir: path.resolve(
-              expandHomePath(environment.GROK_HOME?.trim() || path.join(home, ".grok"), home),
-              "sessions",
-            ),
-            fileName: "updates.jsonl",
-          };
+          const sessionsDir = path.resolve(
+            expandHomePath(environment.GROK_HOME?.trim() || path.join(home, ".grok"), home),
+            "sessions",
+          );
+          const cliproxyDirs = yield* discoverCliproxySessionDirs({
+            environment,
+            leafName: "sessions",
+            filePattern: /^updates\.jsonl$/,
+            exclude: [sessionsDir],
+          });
+          return [
+            { dir: sessionsDir, fileName: "updates.jsonl" },
+            ...cliproxyDirs.map((dir) => ({ dir, fileName: "updates.jsonl" })),
+          ];
         }),
     );
-    sources.push({ provider: "grok", format: grokUsageFormat, directories: grokDirectories });
+    sources.push({
+      provider: "grok",
+      format: grokUsageFormat,
+      directories: grokDirectories.flat(),
+    });
     for (const { provider, format, directories } of sources) {
       for (const { dir: directory, fileName, refreshing } of directories) {
         if (refreshing) {
