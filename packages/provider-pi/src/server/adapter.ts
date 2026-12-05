@@ -397,6 +397,8 @@ interface ActivePiTurn {
   /** Steers Pi queued in send order; it reads them at a step boundary, after running tools return. */
   readonly unreadSteers: Array<MessageId>;
   stopTreeRefs?: PiTurnTreeRefs | null;
+  /** Set once Pi's live sessionFile was read before finalization. */
+  sessionFileVerified?: true;
   /** The provider/model Pi reported on its latest assistant message. */
   reportedModel?: string;
 }
@@ -412,7 +414,8 @@ interface PendingPiPrompt {
   readonly nativeRequestId: string;
   readonly method: "select" | "confirm" | "input" | "editor";
   readonly questionId: string;
-  readonly approvalKey: string;
+  /** Null for dialogs raised by lifecycle hooks; their session may not be the one that continues. */
+  readonly approvalKey: string | null;
   readonly expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
@@ -973,7 +976,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             ready: yield* Deferred.make<void, ProviderAdapter.ProviderAdapterProtocolError>(),
           };
           extensionStatusReset = reset;
+          sessionApprovals.clear();
           return yield* Effect.gen(function* () {
+            // Dialogs from here on carry no grant; earlier ones belong to the session being left.
+            yield* cancelPendingPrompts(yield* DateTime.now);
             // RPC responses bypass the pump. Reset after all earlier native notifications.
             if (
               !(yield* Queue.offer(connection.events, { type: "t3.extension_status_reset", reset }))
@@ -1977,7 +1983,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           nativeRequestId,
           method,
           questionId: nativeRequestId,
-          approvalKey,
+          approvalKey: extensionStatusReset === null ? approvalKey : null,
           expiresAt,
           expirationFiber: null,
           runtimeRequest,
@@ -2118,6 +2124,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }
         }
         yield* cancelPendingPrompts(completedAt);
+        // Native commands can switch sessions unseen; keep grants only when the session was confirmed.
+        if (turn.sessionFileVerified !== true) sessionApprovals.clear();
         // Stop clears Pi's queue, so an unread steer was dropped; otherwise Pi read it before settling.
         for (const messageId of turn.unreadSteers.splice(0)) {
           yield* emitSteerStatus(turn, messageId, interrupted ? "cancelled" : "completed");
@@ -2222,7 +2230,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const adoptLiveSessionFile = (state: PiThreadState, stateData: unknown) => {
         const sessionFile = recordString(stateData, "sessionFile");
         const previousFile = state.providerThread.nativeThreadRef?.nativeId;
+        if (sessionFile !== undefined && state.activeTurn !== null)
+          state.activeTurn.sessionFileVerified = true;
         if (sessionFile === undefined || sessionFile === previousFile) return;
+        // Grants belong to the native session they were given in.
+        sessionApprovals.clear();
         if (previousFile != null) state.supersededSessionFiles.add(previousFile);
         state.supersededSessionFiles.delete(sessionFile);
         state.providerThread = {
@@ -3858,9 +3870,17 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               id: pending.nativeRequestId,
               ...response,
             });
+            // Registration or rollback can cancel this request while send is pending.
+            if (pendingPrompts.get(String(requestInput.requestId)) !== pending) return;
             pendingPrompts.delete(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
-            if (pending.method === "confirm" && requestInput.decision === "acceptForSession") {
+            // A pending lifecycle request may land in another native session; grant nothing during it.
+            if (
+              pending.method === "confirm" &&
+              pending.approvalKey !== null &&
+              requestInput.decision === "acceptForSession" &&
+              extensionStatusReset === null
+            ) {
               sessionApprovals.add(pending.approvalKey);
             }
             const resolvedAt = yield* DateTime.now;
@@ -4029,6 +4049,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     ProviderAdapter.ProviderAdapterProtocolError
                   >();
                   rollbackBarrier = barrier;
+                  sessionApprovals.clear();
+                  yield* cancelPendingPrompts(yield* DateTime.now);
                   return barrier;
                 }),
               ),
