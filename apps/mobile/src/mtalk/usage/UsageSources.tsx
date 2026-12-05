@@ -1,7 +1,7 @@
 import { useStableCallback } from "../../lib/useStableCallback";
 import {
   mergeUsageDetection,
-  usageOwnershipNotice,
+  usageOwnershipNotices,
   usageDetectionView,
   usagePortFeedback,
   usageCommandError,
@@ -33,7 +33,10 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [found, setFound] = useState<UsageHubDetection | null>(null);
   const [port, setPort] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [running, setRunning] = useState<readonly string[]>([]);
+  const start = (action: string) => setRunning((previous) => [...previous, action]);
+  const finish = (action: string) =>
+    setRunning((previous) => previous.filter((entry) => entry !== action));
   const [completedScanKey, setCompletedScanKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
     text: string;
@@ -46,21 +49,19 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
   const [address, setAddress] = useState("");
   const [key, setKey] = useState("");
   const supported = supportsUsageDetection(config);
+  const settingsReady = settings !== undefined && settings !== null;
   const sourceIds = Object.keys(settings?.usageLimitSources ?? {})
     .sort()
     .join(",");
   const commandError = useStableCallback((result: Parameters<typeof usageCommandError>[0]) =>
     usageCommandError(result, m),
   );
-  const ownershipNotice = useStableCallback((result: UsageHubDetection) =>
-    usageOwnershipNotice(result, m),
-  );
   const scanKey = JSON.stringify([environmentId, sourceIds]);
-  const scanning = supported && canManage && completedScanKey !== scanKey;
-  const pending = busy || scanning;
+  const scanning = settingsReady && supported && canManage && completedScanKey !== scanKey;
+  const looking = running.includes("look");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- query the selected Mac's listeners on mount and when its configured source list changes
   useEffect(() => {
-    if (!canManage || !supported) return;
+    if (!settingsReady || !canManage || !supported) return;
     const controller = new AbortController();
     void readUsageDetection({ mtalkUsageDetection: supported }, () =>
       detect({ environmentId, input: {} }, { signal: controller.signal }),
@@ -69,11 +70,11 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
       setCompletedScanKey(scanKey);
       if (result._tag === "Success") {
         setFound((previous) => mergeUsageDetection(previous, result.value));
-        setError(ownershipNotice(result.value));
+        setError(null);
       } else setError(commandError(result));
     });
     return () => controller.abort();
-  }, [environmentId, supported, canManage, detect, scanKey, commandError, ownershipNotice]);
+  }, [environmentId, supported, canManage, detect, scanKey, commandError, settingsReady]);
   if (!settings) return null;
   if (!canManage)
     return (
@@ -99,6 +100,7 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
   const setPortMessage = (text: string | null, error = false) =>
     setFeedback(text === null ? null : { text, sourceIds, error });
   const view = usageDetectionView(found, sources);
+  const ownershipNotices = usageOwnershipNotices(found, m);
   const parsedPort = Number(port);
   const validPort =
     /^\d+$/.test(port) && Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort < 65536;
@@ -110,10 +112,10 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
     !endpoint.password &&
     (manual === "http" || key.trim().length > 0);
   const fieldClass = "min-h-11 rounded-xl border border-border-subtle px-3 text-foreground";
-  const write = async (patch: Parameters<typeof update>[0]["input"]["patch"]) => {
-    setBusy(true);
+  const write = async (patch: Parameters<typeof update>[0]["input"]["patch"], action: string) => {
+    start(action);
     const result = await update({ environmentId, input: { patch } });
-    setBusy(false);
+    finish(action);
     setError(usageCommandError(result, m));
     if (result._tag === "Success") {
       setPortMessage(null);
@@ -131,7 +133,7 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
           text: gt`Remove`,
           style: "destructive",
           onPress: () => {
-            void write({ usageLimitSources: { [id]: null } });
+            void write({ usageLimitSources: { [id]: null } }, `remove:${id}`);
           },
         },
       ],
@@ -141,6 +143,15 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
       <Text className="text-base font-t3-medium text-foreground">
         <T>Usage sources</T>
       </Text>
+      {ownershipNotices.map((notice) => (
+        <Text
+          key={notice.port}
+          accessibilityRole="alert"
+          className="text-xs text-danger-foreground"
+        >
+          {notice.message}
+        </Text>
+      ))}
       {error ? (
         <Text accessibilityRole="alert" className="text-xs text-danger-foreground">
           {error}
@@ -171,9 +182,10 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
                 </View>
                 <Button
                   label={gt`Add`}
-                  disabled={pending}
+                  disabled={running.includes(`add:${hub.port}`)}
+                  loading={running.includes(`add:${hub.port}`)}
                   onPress={async () => {
-                    setBusy(true);
+                    start(`add:${hub.port}`);
                     const result = await addDetected({ environmentId, input: { port: hub.port } });
                     const message = usageCommandError(result, m);
                     setAddError(message ? { port: hub.port, message } : null);
@@ -182,7 +194,7 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
                       setPortMessage(null);
                       setFound((previous) => mergeUsageDetection(previous, result.value, hub.port));
                     }
-                    setBusy(false);
+                    finish(`add:${hub.port}`);
                   }}
                 />
               </View>
@@ -208,21 +220,22 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
             </View>
             <Button
               label={gt`Look`}
-              loading={pending}
-              disabled={pending || !validPort}
+              loading={looking || scanning}
+              disabled={looking || scanning || !validPort}
               onPress={async () => {
-                setBusy(true);
+                start("look");
                 const result = await detect({ environmentId, input: { port: parsedPort } });
                 if (result._tag === "Success") {
                   setPortMessage(
-                    usagePortFeedback(result.value, m),
-                    !!result.value.ownershipUnverifiedPorts?.length,
+                    result.value.ownershipUnverifiedPorts?.length
+                      ? null
+                      : usagePortFeedback(result.value, m),
                   );
                   setError(null);
                   setAddError(null);
                   setFound((previous) => mergeUsageDetection(previous, result.value, parsedPort));
                 } else setPortMessage(usageCommandError(result, m), true);
-                setBusy(false);
+                finish("look");
               }}
             />
           </View>
@@ -244,9 +257,9 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
             <Switch
               accessibilityLabel={gt`Use this Mac's own agy sign-in`}
               value={settings.mtalkUsageOwnAgySignIn}
-              disabled={pending}
+              disabled={running.includes("agy")}
               onValueChange={(value) => {
-                void write({ mtalkUsageOwnAgySignIn: value });
+                void write({ mtalkUsageOwnAgySignIn: value }, "agy");
               }}
             />
           </View>
@@ -268,7 +281,8 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
           <Button
             label={gt`Remove`}
             tone="text"
-            disabled={pending}
+            disabled={running.includes(`remove:${id}`)}
+            loading={running.includes(`remove:${id}`)}
             onPress={() => remove(id as UsageLimitSourceId)}
           />
         </View>
@@ -302,20 +316,24 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
           <View className="flex-row gap-2">
             <Button
               label={gt`Save`}
-              disabled={!canSave || pending}
+              disabled={!canSave || running.includes("save")}
+              loading={running.includes("save")}
               onPress={async () => {
                 const url = address.trim();
                 const id = sourceIdFromUrl(url, sources, manual);
-                const saved = await write({
-                  usageLimitSources: {
-                    [id]: {
-                      kind: manual,
-                      url,
-                      managementKey: key.trim(),
-                      enabled: true,
+                const saved = await write(
+                  {
+                    usageLimitSources: {
+                      [id]: {
+                        kind: manual,
+                        url,
+                        managementKey: key.trim(),
+                        enabled: true,
+                      },
                     },
                   },
-                });
+                  "save",
+                );
                 if (saved) {
                   setManual(null);
                   setKey("");

@@ -2,7 +2,7 @@ import { useNowMinuteMs } from "../../lib/clock";
 import { relativeTime } from "../../lib/time";
 import {
   collectUsageAccountRows,
-  usageRowWindowGroups,
+  usageRowLimits,
   usageRowStatus,
   formatUsageNumber,
   type UsageAccountRow,
@@ -28,13 +28,13 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
   const locale = useLocale();
   const formatTime = useMessageTimeFormatter();
   const [revealed, setRevealed] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [errorOpen, setErrorOpen] = useState(false);
   const clockNow = useNowMinuteMs();
   const rowNow = Math.max(now, clockNow);
   const state = row.state;
   const email = row.driver === "antigravity" ? undefined : (state?.email ?? row.account?.email);
   const plan = row.account?.plan ?? state?.plan;
-  const { accountWindows, modelWindows } = usageRowWindowGroups(row, rowNow);
+  const limits = usageRowLimits(row, rowNow);
   const status = usageRowStatus(row);
   const statusLabel =
     status === "off"
@@ -87,48 +87,28 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
         </Text>
       ) : null}
       <View className="gap-3">
-        {accountWindows.map((window) => (
+        {limits.windows.map((window) => (
           <View key={window.id}>
             <WindowRow window={window} color={null} now={rowNow} />
           </View>
         ))}
       </View>
       <Text className="text-3xs text-foreground-muted">
-        {row.sourceLabel} ·{" "}
-        <ReadingAge
-          checkedAt={row.account?.limits.checkedAt ?? state?.observedAt ?? row.checkedAt}
-        />
+        {row.sourceLabel} · <ReadingAge checkedAt={limits.checkedAt} />
       </Text>
       {state?.cooldownUntil && Date.parse(state.cooldownUntil) > rowNow ? (
         <Text className="text-xs text-danger-foreground">{gt`Cooling down until ${{ time: formatTime(state.cooldownUntil, rowNow) }}`}</Text>
       ) : null}
-      {modelWindows.length || state?.errorText ? (
+      {state?.errorText ? (
         <Button
           tone="text"
-          label={
-            modelWindows.length && state?.errorText
-              ? gt`Details`
-              : modelWindows.length
-                ? gt`Model limits`
-                : gt`Full error`
-          }
-          accessibilityLabel={
-            modelWindows.length && state?.errorText
-              ? gt`Model limits and full error`
-              : modelWindows.length
-                ? gt`Model limits`
-                : gt`Full error`
-          }
-          accessibilityState={{ expanded: detailsOpen }}
-          onPress={() => setDetailsOpen(!detailsOpen)}
+          label={gt`Full error`}
+          accessibilityLabel={gt`Full error`}
+          accessibilityState={{ expanded: errorOpen }}
+          onPress={() => setErrorOpen(!errorOpen)}
         />
       ) : null}
-      {detailsOpen
-        ? modelWindows.map((window) => (
-            <WindowRow key={window.id} window={window} color={null} now={rowNow} />
-          ))
-        : null}
-      {detailsOpen && state?.errorText ? (
+      {errorOpen && state?.errorText ? (
         <Text selectable className="font-mono text-xs text-danger-foreground">
           {state.errorText}
         </Text>

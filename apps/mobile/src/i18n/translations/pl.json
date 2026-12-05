@@ -13878,7 +13878,6 @@
   "921e608e5fef7ef6": "Błąd",
   "15166c1be00d83be": "Niedostępne",
   "969c6dfdfacd5f51": "Wymaga uwagi",
-  "733d0bed09a8c946": "Limity modeli",
   "45fbb45a285eaaf5": "Zmiana źródeł użycia wymaga uprawnień do zarządzania dostawcami i zapisywania ustawień.",
   "5defb8d12d593043": "Pełny błąd",
   "a860c4345ebe7222": "Ten hub jest już dodany",
@@ -13909,6 +13908,5 @@
     ["port"],
     "."
   ],
-  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
-  "2621fefd556657b7": "Limity modeli i pełny błąd"
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]]
 }

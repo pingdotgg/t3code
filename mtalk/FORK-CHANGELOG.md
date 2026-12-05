@@ -170,16 +170,19 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
 ### Full usage rows and local source discovery
 
 - **What it does:** Usage → Limits shows Claude and Codex hub status, request counts, priority order,
-  credits, per-model readings and complete provider error messages. Reading age advances on the
+  credits and complete provider error messages. Row limits reuse main readings; unreadable accounts
+  fall back only to unexpired account-level hub headers and their observed time. Reading age advances on the
   shared minute clock; the existing hidden-provider filter also applies to own-agy sources. Web, desktop and mobile can add
   detected loopback hubs without exposing their keys. Mobile adds manual sources and removal.
   Each Mac can opt into reading the owner's existing agy sign-in for Gemini limits, including
   keychain-backed sign-ins. Discovery requires both management scopes and fingerprints a listener
   and verifies same-user listener ownership before sending a fleet-convention key; accepted keys
   are tried last on subsequent ports so hubs can share one key. Ownership probes allow 10 seconds
-  and distinguish unverifiable ownership from an absent hub; macOS checks each listener address.
-  Account rows are compact, with extra model limits and full errors behind disclosures. Hub window
-  copies compare provider window keys and reset times, preserving separate limits with a shared reset.
+  and distinguish unverifiable or other-user ownership from an absent hub; HTTP probes use the same
+  budget, and macOS checks each listener address. Mobile waits for settings before scanning;
+  mutations lock only their own controls.
+  Account rows are compact, with a disclosure only for the full error. Hub per-model header readings
+  are not carried or displayed. Ownership notices remain keyed by port across scans and Look actions.
 - **Upstream files touched:**
   - Contracts: `packages/contracts/src/providerUsageLimits.ts` (optional sibling account states),
     `settings.ts` (default-off agy setting and scopes), `server.ts` (detection capability),

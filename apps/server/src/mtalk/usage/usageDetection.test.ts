@@ -171,14 +171,11 @@ it.live.each([
     const api = yield* yield* fixture(owners);
     const result = yield* api.detect({ port: hub.port });
     expect(result.hubs).toEqual([]);
-    const unknown = (yield* owners().pipe(Effect.catchCause(() => Effect.undefined))) === undefined;
-    expect(result.ownershipUnverifiedPorts).toEqual(unknown ? [hub.port] : []);
-    if (unknown) {
-      const add = yield* api.addDetected({ port: hub.port }).pipe(Effect.result);
-      expect(add._tag).toBe("Failure");
-      if (add._tag === "Failure")
-        expect(add.failure).toMatchObject({ reason: "ownership-unverified", port: hub.port });
-    }
+    expect(result.ownershipUnverifiedPorts).toEqual([hub.port]);
+    const add = yield* api.addDetected({ port: hub.port }).pipe(Effect.result);
+    expect(add._tag).toBe("Failure");
+    if (add._tag === "Failure")
+      expect(add.failure).toMatchObject({ reason: "ownership-unverified", port: hub.port });
     expect(headers.every((header) => header === undefined)).toBe(true);
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, ServerSettings.layerTest()])),
 );

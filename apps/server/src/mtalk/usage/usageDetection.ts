@@ -53,7 +53,7 @@ export const makeUsageDetection = Effect.gen(function* () {
       return { status: response.status, version: response.headers["x-cpa-version"], body };
     },
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-    Effect.timeout("2 seconds"),
+    Effect.timeout("10 seconds"),
     Effect.orElseSucceed(() => undefined),
   );
   const findHub = Effect.fn("MtalkUsage.findHub")(function* (
@@ -73,8 +73,8 @@ export const makeUsageDetection = Effect.gen(function* () {
     )
       return;
     const owners = yield* ownership.owners(port).pipe(Effect.catchCause(() => Effect.undefined));
-    if (uid === undefined || !owners?.length) return { _tag: "UnverifiedOwner" } as const;
-    if (!owners.every((owner) => owner === uid)) return;
+    if (uid === undefined || !owners?.length || !owners.every((owner) => owner === uid))
+      return { _tag: "UnverifiedOwner" } as const;
     const keys = yield* Effect.forEach(keyPaths, (location) =>
       fs.readFileString(location).pipe(
         Effect.map((key) => key.trim()),

@@ -2,7 +2,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { Spinner } from "../../components/ui/spinner";
 import {
   mergeUsageDetection,
-  usageOwnershipNotice,
+  usageOwnershipNotices,
   usageDetectionView,
   usagePortFeedback,
   usageCommandError,
@@ -57,9 +57,6 @@ export function DetectedUsageSources({
   const commandError = useStableCallback((result: Parameters<typeof usageCommandError>[0]) =>
     usageCommandError(result, m),
   );
-  const ownershipNotice = useStableCallback((result: UsageHubDetection) =>
-    usageOwnershipNotice(result, m),
-  );
   const scanKey = JSON.stringify([environmentId, sourceIds]);
   const scanning = supported && !readOnly && canAdd && completedScanKey !== scanKey;
   const pending = busy || scanning;
@@ -74,16 +71,17 @@ export function DetectedUsageSources({
       setCompletedScanKey(scanKey);
       if (result._tag === "Success") {
         setFound((previous) => mergeUsageDetection(previous, result.value));
-        setError(ownershipNotice(result.value));
+        setError(null);
       } else setError(commandError(result));
     });
     return () => controller.abort();
-  }, [environmentId, supported, detect, readOnly, canAdd, scanKey, commandError, ownershipNotice]);
+  }, [environmentId, supported, detect, readOnly, canAdd, scanKey, commandError]);
   if (!supported || readOnly || !canAdd) return null;
   const portMessage = feedback?.sourceIds === sourceIds ? feedback.text : null;
   const setPortMessage = (text: string | null, error = false) =>
     setFeedback(text === null ? null : { text, sourceIds, error });
   const view = usageDetectionView(found, sources);
+  const ownershipNotices = usageOwnershipNotices(found, m);
   const parsedPort = Number(port);
   const validPort =
     /^\d+$/.test(port) && Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort < 65536;
@@ -93,8 +91,7 @@ export function DetectedUsageSources({
     const result = await detect({ environmentId, input: { port: parsedPort } });
     if (result._tag === "Success") {
       setPortMessage(
-        usagePortFeedback(result.value, m),
-        !!result.value.ownershipUnverifiedPorts?.length,
+        result.value.ownershipUnverifiedPorts?.length ? null : usagePortFeedback(result.value, m),
       );
       setError(null);
       setAddError(null);
@@ -104,6 +101,11 @@ export function DetectedUsageSources({
   };
   return (
     <>
+      {ownershipNotices.map((notice) => (
+        <p key={notice.port} role="alert" className="text-xs text-destructive">
+          {notice.message}
+        </p>
+      ))}
       {error ? (
         <p role="alert" className="text-xs text-destructive">
           {error}

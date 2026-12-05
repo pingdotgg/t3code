@@ -1,4 +1,3 @@
-import { isHubWindowCopy } from "@t3tools/shared/mtalk/usage/sources";
 import { codexPlanLabel } from "../../provider/CodexProvider.ts";
 import type { UsageHubAccountState } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -20,7 +19,6 @@ export const hubAuthFileFields = {
   unavailable: Schema.optional(Schema.Unknown),
   cooldowns: Schema.optional(Schema.Unknown),
   quota: Schema.optional(Schema.Unknown),
-  model_quotas: Schema.optional(Schema.Unknown),
 };
 const StateInput = Schema.Struct({
   id: Schema.String,
@@ -43,7 +41,7 @@ const epoch = (value: string | undefined) => {
     : undefined;
 };
 
-function quotaWindows(quota: typeof Quota.Type, prefix: string, model?: string) {
+function quotaWindows(quota: typeof Quota.Type, prefix: string) {
   const signals = new Map(Object.entries(quota.signals).map(([k, v]) => [k.toLowerCase(), v]));
   const windows: UsageHubAccountState["windows"][number][] = [];
   const add = (
@@ -57,7 +55,7 @@ function quotaWindows(quota: typeof Quota.Type, prefix: string, model?: string) 
     const resetsAt = epoch(reset);
     windows.push({
       id: `${prefix}:${id}`,
-      label: model ? `${model} · ${label}` : label,
+      label,
       kind: label.includes("Weekly") ? "weekly" : label === "5-hour" ? "session" : "other",
       usedPercent: Math.min(100, Math.max(0, Number(raw) * (fraction ? 100 : 1))),
       ...(resetsAt ? { resetsAt } : {}),
@@ -66,7 +64,6 @@ function quotaWindows(quota: typeof Quota.Type, prefix: string, model?: string) 
   for (const [key, label] of [
     ["5h", "5-hour"],
     ["7d", "Weekly"],
-    ["7d_oi", "Weekly · other models"],
   ]) {
     add(
       key!,
@@ -117,13 +114,6 @@ export function hubAccountState(
         : undefined;
   if (!driver) return;
   const quota = Option.getOrUndefined(decodeQuota(account.quota));
-  const modelQuotas =
-    account.model_quotas && typeof account.model_quotas === "object"
-      ? Object.entries(account.model_quotas).flatMap(([model, raw]) => {
-          const decoded = decodeQuota(raw);
-          return Option.isSome(decoded) ? [[model, decoded.value] as const] : [];
-        })
-      : [];
   const signals = quota?.signals;
   const cooldownUntil = cooldownEnd(account.cooldowns);
   const observedAt = DateTime.make(quota?.observed_at ?? "");
@@ -146,10 +136,6 @@ export function hubAccountState(
   const current = (window: UsageHubAccountState["windows"][number]) =>
     !window.resetsAt || Date.parse(window.resetsAt) > now;
   const accountWindows = (quota ? quotaWindows(quota, "quota") : []).filter(current);
-  const models = modelQuotas
-    .flatMap(([model, quota]) => quotaWindows(quota, model, model))
-    .filter(current)
-    .filter((window) => !accountWindows.some((account) => isHubWindowCopy(window, account)));
   return {
     id: account.id,
     driver,
@@ -167,7 +153,7 @@ export function hubAccountState(
     ...(signals?.["X-Codex-Credits-Balance"]
       ? { creditBalance: signals["X-Codex-Credits-Balance"] }
       : {}),
-    windows: [...accountWindows, ...models],
+    windows: accountWindows,
   };
 }
 

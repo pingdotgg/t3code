@@ -2,7 +2,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { ProviderDriverKind, type ServerProviderUsageWindow } from "@t3tools/contracts";
 import {
   collectUsageAccountRows,
-  usageRowWindowGroups,
+  usageRowLimits,
   usageRowStatus,
   formatUsageNumber,
   type UsageAccountRow,
@@ -74,7 +74,7 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
   const state = row.state;
   const email = row.driver === "antigravity" ? undefined : (state?.email ?? row.account?.email);
   const plan = row.account?.plan ?? state?.plan;
-  const { accountWindows, modelWindows } = usageRowWindowGroups(row, rowNow);
+  const limits = usageRowLimits(row, rowNow);
   const status = usageRowStatus(row);
   const statusLabel =
     status === "off"
@@ -127,14 +127,11 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
             </p>
           ) : null}
           <p className="text-3xs text-muted-foreground">
-            {row.sourceLabel} ·{" "}
-            <ReadingAge
-              checkedAt={row.account?.limits.checkedAt ?? state?.observedAt ?? row.checkedAt}
-            />
+            {row.sourceLabel} · <ReadingAge checkedAt={limits.checkedAt} />
           </p>
         </div>
         <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-2">
-          {accountWindows.map((window) => (
+          {limits.windows.map((window) => (
             <CompactWindow key={window.id} window={window} color={color} now={rowNow} />
           ))}
         </div>
@@ -149,20 +146,6 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
       </div>
       {state?.cooldownUntil && Date.parse(state.cooldownUntil) > rowNow ? (
         <p className="mt-1 text-xs text-destructive">{gt`Cooling down until ${{ time: formatUpcomingTimestamp(state.cooldownUntil, timestampFormat, rowNow, undefined, m) }}`}</p>
-      ) : null}
-      {modelWindows.length ? (
-        <Collapsible>
-          <CollapsibleTrigger render={<Button size="micro" variant="ghost" />}>
-            <T>Model limits</T>
-          </CollapsibleTrigger>
-          <CollapsiblePanel>
-            <div className="grid gap-4 py-2 sm:grid-cols-2">
-              {modelWindows.map((window) => (
-                <CompactWindow key={window.id} window={window} color={color} now={rowNow} />
-              ))}
-            </div>
-          </CollapsiblePanel>
-        </Collapsible>
       ) : null}
       {state?.errorText ? (
         <Collapsible>

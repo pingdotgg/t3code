@@ -43,19 +43,16 @@ export function usageDetectionView(
   };
 }
 
-export function usageOwnershipNotice(
-  found: UsageHubDetection,
-  resolve: M = mFallback,
-): string | null {
-  const messages = found.ownershipUnverifiedPorts?.map((port) =>
-    resolve(msg`Could not verify who owns the listener on port ${{ port }}.`),
-  );
-  return messages?.length ? messages.join(" ") : null;
+export function usageOwnershipNotices(found: UsageHubDetection | null, resolve: M = mFallback) {
+  return (found?.ownershipUnverifiedPorts ?? []).map((port) => ({
+    port,
+    message: resolve(msg`Could not verify who owns the listener on port ${{ port }}.`),
+  }));
 }
 
 export function usagePortFeedback(found: UsageHubDetection, resolve: M = mFallback): string | null {
-  const ownership = usageOwnershipNotice(found, resolve);
-  if (ownership) return ownership;
+  const ownership = usageOwnershipNotices(found, resolve);
+  if (ownership.length) return ownership.map((notice) => notice.message).join(" ");
   if (found.hubs.some((hub) => hub.added)) return resolve(msg("That hub is already added"));
   return found.hubs.length === 0
     ? resolve(msg("No hub with a standard management key was found on that port."))

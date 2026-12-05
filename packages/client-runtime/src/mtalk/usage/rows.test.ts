@@ -14,7 +14,7 @@ import {
   type LimitPresentations,
 } from "@t3tools/shared/usageLimits";
 import { expect, it } from "vite-plus/test";
-import { collectUsageAccountRows, usageRowWindowGroups, formatUsageNumber } from "./rows.ts";
+import { collectUsageAccountRows, usageRowLimits, formatUsageNumber } from "./rows.ts";
 
 const source: UsageLimitSourceSnapshot = {
   id: UsageLimitSourceId.make("hub"),
@@ -92,7 +92,7 @@ it("leaves existing readings and pools unchanged when full hub state is present,
     "account@example.com",
     "off@example.com",
   ]);
-  expect(usageRowWindowGroups(rows[2]!, 0)).toEqual({ accountWindows: [], modelWindows: [] });
+  expect(usageRowLimits(rows[2]!, 0).windows).toEqual([]);
   expect(collectUsageAccountRows(before)).toHaveLength(1);
 });
 
@@ -218,55 +218,6 @@ it("formats balances and counts with locale grouping and at most two decimals", 
   expect(formatUsageNumber(12345.678, "de-DE")).toBe("12.345,68");
 });
 
-it("drops stale model copies with the same kind and reset even when the fresh account percent differs", () => {
-  const reset = "2026-12-06T10:00:00.000Z";
-  const snapshot: UsageLimitSourceSnapshot = {
-    ...source,
-    accounts: [
-      {
-        ...source.accounts[0]!,
-        usageLimits: {
-          checkedAt: source.checkedAt,
-          windows: [
-            { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 18, resetsAt: reset },
-          ],
-        },
-      },
-    ],
-    hubAccountStates: [
-      {
-        id: "account.json",
-        driver: "codex",
-        email: "account@example.com",
-        disabled: false,
-        unavailable: false,
-        priority: 1,
-        windows: [
-          {
-            id: "sonnet:weekly",
-            kind: "weekly",
-            label: "Sonnet · Weekly",
-            usedPercent: 16,
-            resetsAt: reset,
-          },
-          {
-            id: "other:weekly",
-            kind: "weekly",
-            label: "Other · Weekly",
-            usedPercent: 16,
-            resetsAt: "2026-12-07T10:00:00.000Z",
-          },
-        ],
-      },
-    ],
-  };
-  const groups = usageRowWindowGroups(
-    collectUsageAccountRows(presentations(snapshot))[0]!,
-    Date.parse(source.checkedAt),
-  );
-  expect(groups.accountWindows[0]?.usedPercent).toBe(18);
-  expect(groups.modelWindows.map((window) => window.id)).toEqual(["other:weekly"]);
-});
 it.each([true, false])(
   "does not claim a hub has no accounts when its state list includes disabled=%s accounts",
   (disabled) => {
@@ -291,33 +242,3 @@ it.each([true, false])(
     ).toEqual([]);
   },
 );
-
-it("retains distinct hub header window keys that share a kind and reset", () => {
-  const row = collectUsageAccountRows(presentations(source))[0]!;
-  const weekly = {
-    id: "quota:7d",
-    label: "Weekly",
-    kind: "weekly" as const,
-    resetsAt: "2026-12-06T10:00:00.000Z",
-    usedPercent: 18,
-  };
-  const state = {
-    id: "account.json",
-    driver: "codex" as const,
-    disabled: false,
-    unavailable: false,
-    priority: 0,
-    windows: [
-      weekly,
-      { ...weekly, id: "model:7d", usedPercent: 16 },
-      { ...weekly, id: "model:7d_oi", label: "Weekly · other models", usedPercent: 49 },
-      { ...weekly, id: "expired:7d_oi", resetsAt: "2026-12-03T10:00:00.000Z" },
-    ],
-  };
-  const groups = usageRowWindowGroups(
-    { ...row, account: undefined, state },
-    Date.parse(source.checkedAt),
-  );
-  expect(groups.accountWindows.map((window) => window.id)).toEqual(["quota:7d"]);
-  expect(groups.modelWindows.map((window) => window.id)).toEqual(["model:7d_oi"]);
-});

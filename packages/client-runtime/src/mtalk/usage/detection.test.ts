@@ -9,6 +9,7 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   mergeUsageDetection,
   usageDetectionView,
+  usageOwnershipNotices,
   usagePortFeedback,
   usageCommandError,
   readUsageDetection,
@@ -81,4 +82,22 @@ it("exposes server failures inline while ignoring interrupted commands", () => {
   ).toBe("Could not verify who owns the listener on port 8317.");
   expect(usageCommandError(AsyncResult.success(found))).toBeNull();
   expect(usageCommandError(AsyncResult.failure(Cause.interrupt(1)))).toBeNull();
+});
+
+it("keeps ownership notices keyed by port when Look succeeds or fails to find a different hub", () => {
+  const previous = { ...found, hubs: [], ownershipUnverifiedPorts: [8317, 8318] };
+  for (const hubs of [[{ ...hub, port: 9000 }], []]) {
+    const next = mergeUsageDetection(
+      previous,
+      { ...found, hubs, scannedPorts: [9000], ownershipUnverifiedPorts: [] },
+      9000,
+    );
+    expect(usageOwnershipNotices(next).map((notice) => notice.port)).toEqual([8317, 8318]);
+  }
+  const recovered = mergeUsageDetection(
+    previous,
+    { ...found, scannedPorts: [8317], ownershipUnverifiedPorts: [] },
+    8317,
+  );
+  expect(usageOwnershipNotices(recovered).map((notice) => notice.port)).toEqual([8318]);
 });

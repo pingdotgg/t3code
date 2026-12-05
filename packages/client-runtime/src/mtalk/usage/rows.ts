@@ -1,4 +1,3 @@
-import { isHubWindowCopy } from "@t3tools/shared/mtalk/usage/sources";
 import type { UsageHubAccountState } from "@t3tools/contracts";
 import {
   collectLimitAccounts,
@@ -91,22 +90,25 @@ export function collectUsageAccountRows(presentations: Presentations): readonly 
   );
 }
 
-export function usageRowWindowGroups(row: UsageAccountRow, now: number) {
-  if (row.state?.disabled) return { accountWindows: [], modelWindows: [] };
-  const current = (window: NonNullable<UsageAccountRow["account"]>["limits"]["windows"][number]) =>
-    !row.state || !window.resetsAt || Date.parse(window.resetsAt) > now;
-  const main = row.account?.limits.windows ?? [];
-  const recorded = row.state?.windows ?? [];
-  const accountWindows = (
-    main.length ? main : recorded.filter((window) => window.id.startsWith("quota:"))
-  ).filter(current);
-  const modelWindows = recorded.filter(
-    (window) =>
-      !window.id.startsWith("quota:") &&
-      current(window) &&
-      !accountWindows.some((account) => isHubWindowCopy(window, account)),
-  );
-  return { accountWindows, modelWindows };
+const ACCOUNT_HEADER_WINDOWS = new Set([
+  "quota:5h",
+  "quota:7d",
+  "quota:weekly",
+  "quota:primary",
+  "quota:secondary",
+]);
+export function usageRowLimits(row: UsageAccountRow, now: number) {
+  if (row.account) return row.account.limits;
+  return {
+    checkedAt: row.state?.observedAt ?? row.checkedAt,
+    windows: row.state?.disabled
+      ? []
+      : (row.state?.windows ?? []).filter(
+          (window) =>
+            ACCOUNT_HEADER_WINDOWS.has(window.id) &&
+            (!window.resetsAt || Date.parse(window.resetsAt) > now),
+        ),
+  };
 }
 
 export function formatUsageNumber(value: string | number, locale: string): string {
