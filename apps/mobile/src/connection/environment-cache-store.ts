@@ -26,8 +26,13 @@ import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
+import { isAppActive, subscribeAppState } from "../lib/appState";
 
-const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
+// Android stops JS timers in the background, where a timer yield would hold a save until the
+// next foreground and finish it as the app resumes. Nothing is on screen there to keep smooth.
+const yieldToScrollIdle = Effect.suspend(() =>
+  isAppActive() ? yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle)) : Effect.void,
+);
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
@@ -321,4 +326,84 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   });
 });
 
-export const layer = Layer.effect(Persistence.EnvironmentCacheStore, make());
+// Both caches only seed the next launch, yet encoding either stalls a mid-range Android phone for
+// hundreds of ms. While the app is in use the latest copies wait; leaving the app writes them at
+// once, before Android can freeze the process.
+type DeferredCache = "shell" | "server-config";
+
+export const deferCacheSaves = Effect.fn("MobileEnvironmentCache.deferCacheSaves")(function* (
+  store: Persistence.EnvironmentCacheStore["Service"],
+) {
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  const pending = new Map<
+    `${DeferredCache}:${EnvironmentId}`,
+    Effect.Effect<void, Persistence.ConnectionPersistenceError>
+  >();
+  const take = (key: `${DeferredCache}:${EnvironmentId}`) => {
+    const write = pending.get(key) ?? Effect.void;
+    pending.delete(key);
+    return write;
+  };
+  const writePending = Effect.fn("MobileEnvironmentCache.writeDeferredCaches")(function* () {
+    for (const key of pending.keys()) {
+      yield* take(key).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not persist environment cache.", { key, cause: error.message }),
+        ),
+      );
+    }
+  });
+  const defer = Effect.fn("MobileEnvironmentCache.deferSave")(function* (
+    key: `${DeferredCache}:${EnvironmentId}`,
+    write: Effect.Effect<void, Persistence.ConnectionPersistenceError>,
+  ) {
+    if (!isAppActive()) {
+      pending.delete(key);
+      return yield* write;
+    }
+    pending.set(key, write);
+  });
+  yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      subscribeAppState(() => {
+        if (!isAppActive()) runFork(writePending());
+      }),
+    ),
+    (unsubscribe) =>
+      Effect.sync(() => {
+        unsubscribe();
+        runFork(writePending());
+      }),
+  );
+  return Persistence.EnvironmentCacheStore.of({
+    ...store,
+    loadShell: Effect.fn("MobileEnvironmentCache.loadDeferredShell")(function* (environmentId) {
+      yield* take(`shell:${environmentId}`);
+      return yield* store.loadShell(environmentId);
+    }),
+    saveShell: Effect.fn("MobileEnvironmentCache.deferShellSave")(
+      (environmentId, snapshot, origin) =>
+        defer(`shell:${environmentId}`, store.saveShell(environmentId, snapshot, origin)),
+    ),
+    loadServerConfig: Effect.fn("MobileEnvironmentCache.loadDeferredServerConfig")(
+      function* (environmentId) {
+        yield* take(`server-config:${environmentId}`);
+        return yield* store.loadServerConfig(environmentId);
+      },
+    ),
+    saveServerConfig: Effect.fn("MobileEnvironmentCache.deferServerConfigSave")(
+      (environmentId, config) =>
+        defer(`server-config:${environmentId}`, store.saveServerConfig(environmentId, config)),
+    ),
+    clear: Effect.fn("MobileEnvironmentCache.clearDeferred")(function* (environmentId) {
+      pending.delete(`shell:${environmentId}`);
+      pending.delete(`server-config:${environmentId}`);
+      return yield* store.clear(environmentId);
+    }),
+  });
+});
+
+export const layer = Layer.effect(
+  Persistence.EnvironmentCacheStore,
+  make().pipe(Effect.flatMap(deferCacheSaves)),
+);
