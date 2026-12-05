@@ -115,6 +115,58 @@ function resolveSidebarProjectScopeKey(input: {
 
 export const sidebarEnvironmentScopeKey = (environmentId: string) => `environment:${environmentId}`;
 
+const isEnvironmentScopeKey = (key: string) => key.startsWith("environment:");
+
+type SidebarScopeGroup = Pick<
+  SidebarProjectSnapshot,
+  "projectKey" | "memberProjectRefs" | "archived"
+>;
+
+export function sidebarProjectMatchesEnvironments(
+  group: Pick<SidebarScopeGroup, "memberProjectRefs">,
+  keys: readonly string[],
+): boolean {
+  const environments = new Set(keys.filter(isEnvironmentScopeKey));
+  return (
+    environments.size === 0 ||
+    group.memberProjectRefs.some((ref) =>
+      environments.has(sidebarEnvironmentScopeKey(ref.environmentId)),
+    )
+  );
+}
+
+export function selectSidebarScopeKeys(input: {
+  groups: readonly SidebarScopeGroup[];
+  keys: readonly string[];
+  key: string;
+  multiple?: boolean;
+}): string[] {
+  const { keys, key } = input;
+  if (key === "all") return [];
+  if (key === "all-projects") return keys.filter(isEnvironmentScopeKey);
+  if (key === "all-environments")
+    return keys.filter((candidate) => !isEnvironmentScopeKey(candidate));
+  const environment = isEnvironmentScopeKey(key);
+  const otherKeys = keys.filter((candidate) => isEnvironmentScopeKey(candidate) !== environment);
+  const sameKeys = keys.filter((candidate) => isEnvironmentScopeKey(candidate) === environment);
+  const selected = input.multiple
+    ? sameKeys.includes(key)
+      ? sameKeys.filter((candidate) => candidate !== key)
+      : [...sameKeys, key]
+    : [key];
+  const next = [...otherKeys, ...selected];
+  return environment
+    ? next.filter(
+        (candidate) =>
+          isEnvironmentScopeKey(candidate) ||
+          input.groups.some(
+            (group) =>
+              group.projectKey === candidate && sidebarProjectMatchesEnvironments(group, next),
+          ),
+      )
+    : next;
+}
+
 export function resolveSidebarScopeProjectKeys(input: {
   groups: ReadonlyArray<
     Pick<SidebarProjectSnapshot, "projectKey" | "memberProjectRefs" | "archived">
@@ -122,12 +174,15 @@ export function resolveSidebarScopeProjectKeys(input: {
   keys: readonly string[];
 }): ReadonlySet<string> | null {
   if (input.keys.length === 0) return null;
-  const selected = new Set(input.keys);
+  const selectedProjects = new Set(input.keys.filter((key) => !isEnvironmentScopeKey(key)));
+  const selectedEnvironments = new Set(input.keys.filter(isEnvironmentScopeKey));
   return new Set(
     input.groups.flatMap((group) =>
       group.memberProjectRefs.flatMap((ref) =>
-        (!group.archived && selected.has(group.projectKey)) ||
-        selected.has(sidebarEnvironmentScopeKey(ref.environmentId))
+        (selectedProjects.size === 0 ||
+          (!group.archived && selectedProjects.has(group.projectKey))) &&
+        (selectedEnvironments.size === 0 ||
+          selectedEnvironments.has(sidebarEnvironmentScopeKey(ref.environmentId)))
           ? [`${ref.environmentId}:${ref.projectId}`]
           : [],
       ),
@@ -291,15 +346,19 @@ export function buildSidebarProjectSnapshots(
 export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;
+  scopedProjectKeys?: ReadonlySet<string> | null;
 }) {
   const preferredProjectRef = input.preferredProjectRef;
+  const scopedProjectKeys = input.scopedProjectKeys ?? null;
   const entries = input.groups.flatMap((group): SidebarProjectPickerEntry[] => {
-    const members = group.memberProjects.filter(isPickableProjectMember);
+    const members = group.memberProjects.filter((project) => isPickableProjectMember(project) && (scopedProjectKeys === null || scopedProjectKeys.has(`${project.environmentId}:${project.id}`)));
     const isPreferred = preferredProjectRef
       ? group.memberProjectRefs.some(
           (projectRef) =>
             projectRef.environmentId === preferredProjectRef.environmentId &&
-            projectRef.projectId === preferredProjectRef.projectId,
+            projectRef.projectId === preferredProjectRef.projectId &&
+            (scopedProjectKeys === null ||
+              scopedProjectKeys.has(`${projectRef.environmentId}:${projectRef.projectId}`)),
         )
       : false;
     const preferredProject = preferredProjectRef

@@ -126,6 +126,8 @@ import {
   resolveSidebarProjectScope,
   resolveSidebarScopeProjectKeys,
   sidebarEnvironmentScopeKey,
+  sidebarProjectMatchesEnvironments,
+  selectSidebarScopeKeys,
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
@@ -1262,13 +1264,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
   const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
-  const toggleProjectScopeKey = useStableCallback((key: string) =>
-    setProjectScopeKeys(
-      projectScopeKeys.includes(key)
-        ? projectScopeKeys.filter((candidate) => candidate !== key)
-        : [...projectScopeKeys, key],
-    ),
-  );
+  const selectProjectScopeKey = useStableCallback((key: string, multiple = false) => {
+    setProjectScopeKeys(selectSidebarScopeKeys({ groups: projectGroups, keys: projectScopeKeys, key, multiple }));
+  });
+  const toggleProjectScopeKey = useStableCallback((key: string) => selectProjectScopeKey(key, true));
   // The widened scope outlives the reveal, so it is written back to the persisted
   // scope. Route changes arrive from history, links and the palette, and only this
   // component holds the project groups that decide a widening, so no single
@@ -3392,6 +3391,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "filter-by-project":
+            if (threadProjectGroup) {
+              selectProjectScopeKey(
+                projectScopeKeys.includes(threadProjectGroup.projectKey)
+                  ? "all-projects"
+                  : threadProjectGroup.projectKey,
+              );
+            }
+            break;
           case "group":
             openThreadGroupDialog({ kind: "add", threads: [thread] });
             return;
@@ -3694,20 +3702,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={
-                <SidebarProjectScopeMenu
-                  environments={environments}
-                  scopeGroups={scopeGroups}
-                  scopedProjectGroups={scopedProjectGroups}
-                  projectScopeKeys={projectScopeKeys}
-                  showProjectEnvironments={showProjectEnvironments}
-                  primaryEnvironmentId={primaryEnvironmentId}
-                  environmentMachineById={environmentMachineById}
-                  keybindings={keybindings}
-                  onSetProjectScopeKeys={setProjectScopeKeys}
-                  onToggleProjectScopeKey={toggleProjectScopeKey}
-                  onOpenProjectSettings={openProjectSettings}
-                  onOpenAddProject={openAddProjectCommandPalette}
-                />
+  const selectProjectScopeKey = useStableCallback((key: string, multiple = false) => {
+    setProjectScopeKeys(selectSidebarScopeKeys({ groups: projectGroups, keys: projectScopeKeys, key, multiple }));
+  });
+  const toggleProjectScopeKey = useStableCallback((key: string) => selectProjectScopeKey(key, true));
               }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}

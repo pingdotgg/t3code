@@ -1,5 +1,7 @@
 import {
   resolveSidebarScopeProjectKeys,
+  selectSidebarScopeKeys,
+  sidebarProjectMatchesEnvironments,
   resolveSidebarProjectScopeKeys,
   sidebarEnvironmentScopeKey,
 } from "../sidebarProjectGrouping";
@@ -1184,13 +1186,35 @@ describe("environment thread scope", () => {
       new Set(["environment-local:local-project", "remote:remote-project"]),
     );
     expect(resolve([sidebarEnvironmentScopeKey(remote), "repo"])).toEqual(
-      new Set([
-        "environment-local:local-project",
-        "remote:remote-project",
-        "remote:archived-project",
-      ]),
+      new Set(["remote:remote-project"]),
     );
     expect(resolve([sidebarEnvironmentScopeKey("empty")])).toEqual(new Set());
+    const environmentKey = sidebarEnvironmentScopeKey(remote);
+    expect(selectSidebarScopeKeys({ groups, keys: [environmentKey], key: "repo" })).toEqual([
+      environmentKey,
+      "repo",
+    ]);
+    expect(
+      selectSidebarScopeKeys({ groups, keys: [environmentKey, "repo"], key: "all-projects" }),
+    ).toEqual([environmentKey]);
+    expect(
+      selectSidebarScopeKeys({ groups, keys: [environmentKey, "repo"], key: "all-environments" }),
+    ).toEqual(["repo"]);
+    expect(selectSidebarScopeKeys({ groups, keys: [environmentKey, "repo"], key: "all" })).toEqual(
+      [],
+    );
+    expect(
+      selectSidebarScopeKeys({
+        groups,
+        keys: [environmentKey, "repo"],
+        key: sidebarEnvironmentScopeKey("empty"),
+      }),
+    ).toEqual([sidebarEnvironmentScopeKey("empty")]);
+    expect(sidebarProjectMatchesEnvironments(groups[0]!, [environmentKey])).toBe(true);
+    expect(
+      sidebarProjectMatchesEnvironments({ memberProjectRefs: [localRef] }, [environmentKey]),
+    ).toBe(false);
+
     const storedKeys = [sidebarEnvironmentScopeKey(remote)];
     expect(
       resolveSidebarProjectScopeKeys({
