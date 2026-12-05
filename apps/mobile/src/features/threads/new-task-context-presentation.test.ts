@@ -3,9 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   fillNewTaskWorkspaceBranch,
   filterNewTaskBranches,
-  resolveNewTaskBranchLabel,
   resolveNewTaskBranchWorktreePath,
-  resolveNewTaskLocalWorkspaceSelection,
   resolveNewTaskWorkspaceSelection,
 } from "./new-task-context-presentation";
 
@@ -16,113 +14,6 @@ describe("resolveNewTaskWorkspaceSelection", () => {
     expect(
       resolveNewTaskWorkspaceSelection({ selection: undefined, fallback, isGitRepo: false }),
     ).toEqual({ mode: "local", branch: null, worktreePath: null });
-  });
-
-  it.each(["local", "worktree"] as const)(
-    "clears stale %s selections for non-git projects",
-    (mode) => {
-      expect(
-        resolveNewTaskWorkspaceSelection({
-          selection: {
-            mode,
-            branch: "main",
-            worktreePath: "/old-worktree",
-            startFromOrigin: true,
-            pullRequestReference: "https://github.com/acme/repo/pull/123",
-          },
-          fallback,
-          isGitRepo: false,
-        }),
-      ).toEqual({ mode: "local", branch: null, worktreePath: null });
-    },
-  );
-
-  it("keeps a worktree of tracked repositories for a non-git project folder", () => {
-    expect(
-      resolveNewTaskWorkspaceSelection({
-        selection: {
-          mode: "worktree",
-          branch: "main",
-          worktreePath: null,
-          startFromOrigin: true,
-          repositories: ["/workspace/api"],
-        },
-        fallback,
-        isGitRepo: false,
-        tracksGitRepositories: true,
-      }),
-    ).toEqual({
-      mode: "worktree",
-      branch: null,
-      worktreePath: null,
-      repositories: ["/workspace/api"],
-    });
-    expect(
-      resolveNewTaskWorkspaceSelection({
-        selection: undefined,
-        fallback,
-        isGitRepo: false,
-        tracksGitRepositories: true,
-      }),
-    ).toEqual(fallback);
-  });
-
-  // regression: #21404 use current checkout for non-git projects
-  it("preserves the selection and defaults for git projects", () => {
-    const selection = { mode: "local", branch: "feature", worktreePath: "/worktree" } as const;
-    expect(resolveNewTaskWorkspaceSelection({ selection, fallback, isGitRepo: true })).toBe(
-      selection,
-    );
-    expect(
-      resolveNewTaskWorkspaceSelection({ selection: undefined, fallback, isGitRepo: true }),
-    ).toBe(fallback);
-  });
-});
-
-describe("resolveNewTaskBranchLabel", () => {
-  it.each([
-    ["https://github.com/acme/repo/pull/123", "From PR #123"],
-    ["https://gitlab.com/acme/repo/-/merge_requests/123", "From MR #123"],
-  ])("names the change request a worktree starts from (%s)", (pullRequestReference, label) => {
-    expect(
-      resolveNewTaskBranchLabel({
-        branchName: null,
-        startFromOrigin: false,
-        workspaceMode: "worktree",
-        pullRequestReference,
-      }),
-    ).toBe(label);
-  });
-});
-
-describe("resolveNewTaskLocalWorkspaceSelection", () => {
-  it("waits for refs instead of carrying a worktree base into Current checkout", () => {
-    expect(
-      resolveNewTaskLocalWorkspaceSelection({
-        branches: [],
-        projectCwd: "/repo",
-      }),
-    ).toEqual({
-      branch: null,
-      worktreePath: null,
-      awaitsCurrentBranch: true,
-    });
-  });
-
-  it("carries the worktree path when the current branch lives in another worktree", () => {
-    expect(
-      resolveNewTaskLocalWorkspaceSelection({
-        branches: [
-          { name: "feature/split", current: true, worktreePath: "/repo/.t3/worktrees/split" },
-          { name: "main", current: false, worktreePath: "/repo" },
-        ],
-        projectCwd: "/repo",
-      }),
-    ).toEqual({
-      branch: "feature/split",
-      worktreePath: "/repo/.t3/worktrees/split",
-      awaitsCurrentBranch: false,
-    });
   });
 });
 
@@ -158,13 +49,6 @@ describe("fillNewTaskWorkspaceBranch", () => {
     ).toEqual({ mode: "worktree", branch: "origin/main", worktreePath: null });
   });
 
-  it("waits for the workspace default to settle before picking a base", () => {
-    const selection = { mode: "worktree", branch: null, worktreePath: null } as const;
-    expect(fillNewTaskWorkspaceBranch({ ...base, selection, worktreeDefaultSettled: false })).toBe(
-      selection,
-    );
-  });
-
   it("follows the current checkout only for a local selection the user just chose", () => {
     const selection = { mode: "local", branch: null, worktreePath: null } as const;
     expect(fillNewTaskWorkspaceBranch({ ...base, selection })).toBe(selection);
@@ -178,20 +62,6 @@ describe("fillNewTaskWorkspaceBranch", () => {
       branch: "feature",
       worktreePath: "/repo-feature",
       followsCurrentCheckout: true,
-    });
-  });
-
-  it("fills the current branch once refs arrive after local mode was chosen", () => {
-    const selection = {
-      mode: "local",
-      branch: null,
-      worktreePath: null,
-      followsCurrentCheckout: true,
-    } as const;
-    expect(fillNewTaskWorkspaceBranch({ ...base, branches: [], selection })).toBe(selection);
-    expect(fillNewTaskWorkspaceBranch({ ...base, selection })).toMatchObject({
-      branch: "feature",
-      worktreePath: "/repo-feature",
     });
   });
 

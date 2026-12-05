@@ -93,7 +93,7 @@ function pendingQuestionAt(shell: ThreadSnoozeShell): string | null {
  * a snoozed long-running thread keeps waking itself for background work and stays hidden
  * until its timer.
  */
-export function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
+function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
   const request = shell.source?.pendingRuntimeRequest;
   if (shell.hasPendingApprovals || (request != null && request.kind !== "user_input")) return true;
   const questionAt = pendingQuestionAt(shell);
@@ -210,7 +210,7 @@ const WEEKDAY_INDEX = {
 } as const;
 
 /** A wake so far out it never comes; the thread stays snoozed until woken by hand. */
-export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
 
 export function isIndefiniteSnooze(snoozedUntil: string): boolean {
   return Date.parse(snoozedUntil) >= Date.parse(INDEFINITE_SNOOZE_UNTIL);
