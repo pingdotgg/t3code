@@ -167,12 +167,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private var editButton: UIBarButtonItem? {
-        if editable != nil {
-            return UIBarButtonItem(systemItem: .edit, primaryAction: UIAction { [weak self] _ in self?.editFile() })
+        // Keep the bar at the same height when Save clears a recovered draft.
+        if hasRecovery {
+            return UIBarButtonItem(primaryAction: UIAction(title: String(localized: "Draft")) { [weak self] _ in self?.editFile() })
         }
-        // A missing or read-only file can still have local edits to copy or discard.
-        guard hasRecovery else { return nil }
-        return UIBarButtonItem(primaryAction: UIAction(title: String(localized: "Draft")) { [weak self] _ in self?.editFile() })
+        guard editable != nil else { return nil }
+        return UIBarButtonItem(systemItem: .edit, primaryAction: UIAction { [weak self] _ in self?.editFile() })
     }
 
     private func preview() {
@@ -220,8 +220,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         var buttons = [UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: actions))]
         if let editButton { buttons.append(editButton) }
         navigationItem.rightBarButtonItems = buttons
-        navigationItem.prompt = document.truncated ? String(localized: "Partial file. Open the full file from the menu.")
-            : hasRecovery ? String(localized: "Draft saved") : nil
+        navigationItem.prompt = document.truncated ? String(localized: "Partial file. Open the full file from the menu.") : nil
         hasRendered = false
         updateFormatting()
     }
@@ -249,12 +248,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 markdown: markdown, language: language, sizes: sizes,
                 category: category, width: available, line: target)
             guard let self, !Task.isCancelled else { return }
-            if hasRendered {
-                text.preservingReadingPosition { self.text.attributedText = formatted.0 }
-            } else {
-                text.attributedText = formatted.0
-                hasRendered = true
-            }
+            text.preservingReadingPosition { self.text.attributedText = formatted.0 }
+            hasRendered = true
             if let selection = formatted.1 {
                 line = nil
                 text.selectedRange = selection

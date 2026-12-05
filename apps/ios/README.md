@@ -31,7 +31,7 @@ Tap **+/−** beside the message field to review uncommitted changes. A single c
 
 To try code from a reply, copy the code block and open the file link or **Files**. Tap **Edit**, paste the code and check the machine name before you save. On Duo, the editor opens on the file side. Switch to **Terminal** to run the project checks.
 
-The editor keeps a local recovery copy as you type. After an interruption, open the same file in the same checkout and tap **Edit** to recover it. If the server file changed, copy your edits before you discard the draft. Saving, discarding or removing the machine clears the local copy. Save before you quit because the last edit may still be writing.
+The editor keeps a local recovery copy as you type. After an interruption, open the same file in the same checkout and tap **Draft** to recover it. If the server file changed, copy your edits before you discard the draft. Saving, discarding or removing the machine clears the local copy. Save before you quit because the last edit may still be writing.
 
 ## Try the app
 
