@@ -390,6 +390,229 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
+  // Git status and non-forced worktree removal both skip assume-unchanged and skip-worktree files.
+  const hiddenTrackedChange = Effect.fn("StorageCleanup.hiddenTrackedChange")(function* (
+    cwd: string,
+  ) {
+    const inspect = (args: string[], stdin?: string) =>
+      git.execute({
+        operation: "StorageCleanup.hiddenTrackedChanges",
+        cwd,
+        args,
+        ...(stdin === undefined ? {} : { stdin }),
+        maxOutputBytes: 1024 * 1024,
+      });
+    const sparse = yield* inspect([
+      "config",
+      "--type=bool",
+      "--default=false",
+      "core.sparseCheckout",
+    ]);
+    // Sparse checkouts flag every file outside the cone; Git 2.37+ unflags those it finds on disk.
+    const hiddenTag = sparse.stdout.trim() === "true" ? /^[a-z]$/ : /^(?:S|[a-z])$/;
+    const flagged: Array<{ readonly mode: string; readonly id: string; readonly file: string }> =
+      [];
+    let overflow = false;
+    yield* git.execute({
+      operation: "StorageCleanup.hiddenTrackedChanges",
+      cwd,
+      args: ["-c", "core.quotePath=false", "ls-files", "-s", "-v"],
+      maxOutputBytes: 64 * 1024,
+      appendTruncationMarker: true,
+      keepLineCallbacksAfterTruncation: true,
+      progress: {
+        onStdoutLine: (line) =>
+          Effect.sync(() => {
+            const match = /^(\S) (\d+) ([0-9a-f]+) \d\t(.*)$/s.exec(line);
+            if (match === null || !hiddenTag.test(match[1]!) || match[2] === "160000") return;
+            if (flagged.length < 10_000)
+              flagged.push({ mode: match[2]!, id: match[3]!, file: match[4]! });
+            else overflow = true;
+          }),
+      },
+    });
+    if (overflow) return "hidden tracked files exceed the inspection limit";
+    const reason = (file: string) => `has uncommitted changes hidden from git status (${file})`;
+    // Quoted names (control characters, quotes, backslashes) and names that are not valid UTF-8
+    // decode to text that is not the path on disk.
+    const unreadable = flagged.find(({ file }) => file.startsWith('"') || file.includes("\uFFFD"));
+    if (unreadable !== undefined) return reason(unreadable.file);
+    const onDisk = yield* Effect.forEach(
+      flagged,
+      (entry) => {
+        const file = path.join(cwd, entry.file);
+        return fs.readLink(file).pipe(
+          Effect.map((target) => ({ ...entry, type: "SymbolicLink", target })),
+          Effect.catchIf(
+            (error) => errorCode(error) === "EINVAL",
+            () =>
+              fs.stat(file).pipe(
+                Effect.map((info) => ({
+                  ...entry,
+                  type: info.type,
+                  executable: (info.mode & 0o100) !== 0,
+                })),
+              ),
+          ),
+          Effect.catchIf(
+            (error) => errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR",
+            () => Effect.succeed(null),
+          ),
+        );
+      },
+      { concurrency: 16 },
+    );
+    const files: Array<{ readonly id: string; readonly file: string }> = [];
+    // Without core.symlinks a tracked link is a regular file holding its target, compared unfiltered.
+    const linkFiles: typeof files = [];
+    for (const entry of onDisk) {
+      if (entry === null) continue;
+      if (entry.type === "File") {
+        // Hashing compares contents only. A changed executable bit is a change too where the
+        // filesystem has one, even with core.fileMode off: keeping is the safe answer.
+        if (
+          !isWindows &&
+          "executable" in entry &&
+          entry.mode !== "120000" &&
+          entry.executable !== (entry.mode === "100755")
+        )
+          return reason(entry.file);
+        (entry.mode === "120000" ? linkFiles : files).push(entry);
+      } else if (!("target" in entry) || entry.mode !== "120000") return reason(entry.file);
+      // Hashing a link's path would hash the file it points to.
+      else if (
+        (yield* inspect(["hash-object", "--stdin"], entry.target)).stdout.trim() !== entry.id
+      )
+        return reason(entry.file);
+    }
+    const hashPaths = (entries: ReadonlyArray<{ readonly file: string }>, flags: string[]) =>
+      entries.length === 0
+        ? Effect.succeed([])
+        : inspect(
+            ["hash-object", ...flags, "--stdin-paths"],
+            entries.map(({ file }) => `${file}\n`).join(""),
+          ).pipe(Effect.map((result) => result.stdout.split("\n")));
+    const worktreeIds = yield* hashPaths(files, []);
+    const linkIds = yield* hashPaths(linkFiles, ["--no-filters"]);
+    const changed =
+      files.find(({ id }, i) => worktreeIds[i] !== id) ??
+      linkFiles.find(({ id }, i) => linkIds[i] !== id);
+    return changed === undefined ? null : reason(changed.file);
+  });
+
+  // Clones in an ignored folder are regenerable when clean and every commit, reflog included, is
+  // reached by a remote-tracking ref or a remote that is a local repository (SwiftPM checks out
+  // from an in-tree mirror). A network remote cannot be read offline, so a fetch mirror's own refs
+  // and local tags prove nothing.
+  const regenerableClone = Effect.fn("storageCleanup.regenerableClone")(
+    function* (root: string, target: string) {
+      const relative = path.relative(root, target);
+      if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return false;
+      const inspect = (operation: string, cwd: string, args: string[]) =>
+        git.execute({
+          operation: `StorageCleanup.${operation}`,
+          cwd,
+          args,
+          allowNonZeroExit: true,
+          maxOutputBytes: 64 * 1024,
+        });
+      const ignored = yield* inspect("ignoredPath", root, [
+        "check-ignore",
+        "-q",
+        "--no-index",
+        "--",
+        relative.split(path.sep).join("/"),
+      ]);
+      if (ignored.exitCode !== 0) return false;
+      // Git skips a marker it does not recognize (`.GIT` on a case-sensitive disk) and would
+      // otherwise answer for the enclosing worktree.
+      const toplevel = yield* inspect("nestedRepositoryToplevel", target, [
+        "rev-parse",
+        "--show-toplevel",
+      ]);
+      const unpushedCommits = Effect.fnUntraced(function* (gitDir: string[]) {
+        const remotes = yield* inspect("nestedRepositoryRemotes", target, [
+          ...gitDir,
+          "config",
+          "--get-regexp",
+          "^remote\\..*\\.url$",
+        ]);
+        const published: string[] = [];
+        for (const line of remotes.stdout.split("\n")) {
+          const url = line.slice(line.indexOf(" ") + 1).replace(/^file:\/\//, "");
+          // Statting a network path makes Windows sign in to its host with the user's credentials.
+          if (!line.includes(" ") || !path.isAbsolute(url) || isNetworkPath(url)) continue;
+          if (!(yield* fs.exists(url))) continue;
+          const refs = yield* git.execute({
+            operation: "StorageCleanup.nestedRepositoryRemoteRefs",
+            cwd: target,
+            args: [...gitDir, "ls-remote", "--", url],
+            allowNonZeroExit: true,
+            maxOutputBytes: 4 * 1024 * 1024,
+          });
+          if (refs.exitCode !== 0 || refs.stdoutTruncated) continue;
+          for (const ref of refs.stdout.split("\n"))
+            if (ref !== "") published.push(`^${ref.split("\t")[0]}\n`);
+        }
+        const result = yield* git.execute({
+          operation: "StorageCleanup.nestedRepositoryUnpushed",
+          cwd: target,
+          args: [
+            ...gitDir,
+            "rev-list",
+            "--all",
+            "--reflog",
+            "--not",
+            "--remotes",
+            "--not",
+            "--ignore-missing",
+            "--stdin",
+            "--count",
+          ],
+          stdin: published.join(""),
+          allowNonZeroExit: true,
+          maxOutputBytes: 1024,
+        });
+        return result.exitCode !== 0 || result.stdout.trim() !== "0";
+      });
+      if (toplevel.exitCode !== 0) {
+        // Named explicitly: a bare repository has no work tree, and safe.bareRepository can refuse
+        // to discover one.
+        const gitDir = [`--git-dir=${target}`];
+        const bare = yield* inspect("nestedRepositoryBare", target, [
+          ...gitDir,
+          "rev-parse",
+          "--is-bare-repository",
+        ]);
+        if (bare.exitCode !== 0 || bare.stdout.trim() !== "true") return false;
+        return !(yield* unpushedCommits(gitDir));
+      }
+      if (pathKey(toplevel.stdout.trim()) !== pathKey(target)) return false;
+      const status = yield* inspect("nestedRepositoryStatus", target, [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+      ]);
+      if (status.exitCode !== 0 || status.stdoutTruncated || status.stdout.length > 0) return false;
+      if ((yield* hiddenTrackedChange(target)) !== null) return false;
+      // A paused rebase or merge can hold an autostash that no ref or reflog reaches.
+      const operations = yield* inspect("nestedRepositoryOperations", target, [
+        "rev-parse",
+        ...["rebase-merge", "rebase-apply", "MERGE_HEAD", "MERGE_AUTOSTASH"].flatMap((state) => [
+          "--git-path",
+          state,
+        ]),
+      ]);
+      if (operations.exitCode !== 0) return false;
+      for (const state of operations.stdout.trim().split(/\r?\n/))
+        if (yield* fs.exists(path.resolve(target, state))) return false;
+      return !(yield* unpushedCommits([]));
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const measureWorktree = Effect.fn("storageCleanup.measureWorktree")(
     function* (worktreePath: string, inspectRepositories: boolean | "plain-folder" = false) {
       const root = yield* fs.realPath(worktreePath);
@@ -449,6 +672,17 @@ const make = Effect.gen(function* () {
         },
         Effect.orElseSucceed(() => false),
       );
+      // The walk continues through a regenerable clone to count its bytes. Its own `.git` is
+      // covered by the clone's check; any other repository beneath it, including submodule
+      // stores in `.git/modules`, is checked on its own.
+      const clones: string[] = [];
+      const regenerableGitDirs: string[] = [];
+      const insideRegenerableGitDir = (target: string) =>
+        regenerableGitDirs.some(
+          (gitDir) =>
+            (pathKey(target) === pathKey(gitDir) || inside(gitDir, target)) &&
+            !inside(path.join(gitDir, "modules"), target),
+        );
       const pending = [root];
       let entries = 1;
       let bytes = 0;
@@ -492,14 +726,24 @@ const make = Effect.gen(function* () {
         );
         for (const result of inspected) {
           if (result === null) return incomplete;
-          if (inspectRepositories && isNestedRepository(result.target, result.names)) {
+          if (
+            inspectRepositories &&
+            !insideRegenerableGitDir(result.target) &&
+            isNestedRepository(result.target, result.names)
+          ) {
             const names = yield* Effect.filter(result.names, (name) =>
               name.toLowerCase() === ".git"
                 ? Effect.map(isDanglingGitfile(result.target, name), (dangling) => !dangling)
                 : Effect.succeed(true),
             );
-            if (isNestedRepository(result.target, names))
-              return { bytes: null, reason: "contains a nested Git repository" };
+            if (isNestedRepository(result.target, names)) {
+              if (inspectRepositories !== true || !(yield* regenerableClone(root, result.target)))
+                return { bytes: null, reason: "contains a nested Git repository" };
+              clones.push(result.target);
+              for (const name of names)
+                if (name.toLowerCase() === ".git")
+                  regenerableGitDirs.push(path.join(result.target, name));
+            }
           }
           bytes += result.bytes;
           entries += result.names.length;
@@ -511,7 +755,7 @@ const make = Effect.gen(function* () {
           }
         }
       }
-      return { bytes, reason: null };
+      return { bytes, reason: null, root, clones };
     },
     // No time limit: the entry cap bounds the walk, and a removal that timed out would
     // repeat the whole walk on every sweep without ever deleting the worktree.
@@ -842,99 +1086,6 @@ const make = Effect.gen(function* () {
         ),
       ),
   );
-
-  // Git status and non-forced worktree removal both skip assume-unchanged and skip-worktree files.
-  const hiddenTrackedChange = Effect.fn("StorageCleanup.hiddenTrackedChange")(function* (
-    cwd: string,
-  ) {
-    const inspect = (args: string[], stdin?: string) =>
-      git.execute({
-        operation: "StorageCleanup.hiddenTrackedChanges",
-        cwd,
-        args,
-        ...(stdin === undefined ? {} : { stdin }),
-        maxOutputBytes: 1024 * 1024,
-      });
-    const sparse = yield* inspect([
-      "config",
-      "--type=bool",
-      "--default=false",
-      "core.sparseCheckout",
-    ]);
-    // Sparse checkouts flag every file outside the cone; Git 2.37+ unflags those it finds on disk.
-    const hiddenTag = sparse.stdout.trim() === "true" ? /^[a-z]$/ : /^(?:S|[a-z])$/;
-    const flagged: Array<{ readonly mode: string; readonly id: string; readonly file: string }> =
-      [];
-    let overflow = false;
-    yield* git.execute({
-      operation: "StorageCleanup.hiddenTrackedChanges",
-      cwd,
-      args: ["-c", "core.quotePath=false", "ls-files", "-s", "-v"],
-      maxOutputBytes: 64 * 1024,
-      appendTruncationMarker: true,
-      keepLineCallbacksAfterTruncation: true,
-      progress: {
-        onStdoutLine: (line) =>
-          Effect.sync(() => {
-            const match = /^(\S) (\d+) ([0-9a-f]+) \d\t(.*)$/s.exec(line);
-            if (match === null || !hiddenTag.test(match[1]!) || match[2] === "160000") return;
-            if (flagged.length < 10_000)
-              flagged.push({ mode: match[2]!, id: match[3]!, file: match[4]! });
-            else overflow = true;
-          }),
-      },
-    });
-    if (overflow) return "hidden tracked files exceed the inspection limit";
-    const reason = (file: string) => `has uncommitted changes hidden from git status (${file})`;
-    // Quoted names (control characters, quotes, backslashes) and names that are not valid UTF-8
-    // decode to text that is not the path on disk.
-    const unreadable = flagged.find(({ file }) => file.startsWith('"') || file.includes("\uFFFD"));
-    if (unreadable !== undefined) return reason(unreadable.file);
-    const onDisk = yield* Effect.forEach(
-      flagged,
-      (entry) => {
-        const file = path.join(cwd, entry.file);
-        return fs.readLink(file).pipe(
-          Effect.map((target) => ({ ...entry, type: "SymbolicLink", target })),
-          Effect.catchIf(
-            (error) => errorCode(error) === "EINVAL",
-            () => fs.stat(file).pipe(Effect.map((info) => ({ ...entry, type: info.type }))),
-          ),
-          Effect.catchIf(
-            (error) => errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR",
-            () => Effect.succeed(null),
-          ),
-        );
-      },
-      { concurrency: 16 },
-    );
-    const files: Array<{ readonly id: string; readonly file: string }> = [];
-    // Without core.symlinks a tracked link is a regular file holding its target, compared unfiltered.
-    const linkFiles: typeof files = [];
-    for (const entry of onDisk) {
-      if (entry === null) continue;
-      if (entry.type === "File") (entry.mode === "120000" ? linkFiles : files).push(entry);
-      else if (!("target" in entry) || entry.mode !== "120000") return reason(entry.file);
-      // Hashing a link's path would hash the file it points to.
-      else if (
-        (yield* inspect(["hash-object", "--stdin"], entry.target)).stdout.trim() !== entry.id
-      )
-        return reason(entry.file);
-    }
-    const hashPaths = (entries: ReadonlyArray<{ readonly file: string }>, flags: string[]) =>
-      entries.length === 0
-        ? Effect.succeed([])
-        : inspect(
-            ["hash-object", ...flags, "--stdin-paths"],
-            entries.map(({ file }) => `${file}\n`).join(""),
-          ).pipe(Effect.map((result) => result.stdout.split("\n")));
-    const worktreeIds = yield* hashPaths(files, []);
-    const linkIds = yield* hashPaths(linkFiles, ["--no-filters"]);
-    const changed =
-      files.find(({ id }, i) => worktreeIds[i] !== id) ??
-      linkFiles.find(({ id }, i) => linkIds[i] !== id);
-    return changed === undefined ? null : reason(changed.file);
-  });
 
   // A worktree can outlive its project moving to another clone. Git removes a
   // worktree through the repository that registered it, not through the
@@ -1353,8 +1504,9 @@ const make = Effect.gen(function* () {
           (yield* localChangesReason(checkoutPath, rules)) ??
           (yield* unshippedReason);
         if (reason !== null) return { keep: reason, force: false, bytes: null };
-        const { bytes, reason: measureReason } = yield* measureWorktreeBounded(checkoutPath, true);
-        if (measureReason !== null) return { keep: measureReason, force: false, bytes };
+        const inspection = yield* measureWorktreeBounded(checkoutPath, true);
+        const bytes = inspection.bytes;
+        if (inspection.reason !== null) return { keep: inspection.reason, force: false, bytes };
         // Measuring takes time, and what follows deletes ignored files under these rules.
         if (yield* settingsChanged)
           return { keep: "settings changed since check", force: false, bytes };
@@ -1362,6 +1514,10 @@ const make = Effect.gen(function* () {
         const submodules = yield* submoduleRemoval(checkoutPath, rules);
         if (submodules.reason !== null)
           return { keep: submodules.reason, force: submodules.force, bytes };
+        // Status skips ignored folders, so a clone accepted while measuring is checked again.
+        for (const clone of inspection.clones)
+          if (!(yield* regenerableClone(inspection.root, clone)))
+            return { keep: "contains a nested Git repository", force: false, bytes };
         if (rules.worktreeKeepWhen === "tracked-changes" && !submodules.force)
           yield* cleanupGit(checkoutPath, ["clean", "-ffdx"], "git clean");
         return {
@@ -1994,6 +2150,10 @@ const make = Effect.gen(function* () {
               return keep("commit changed since check");
             const finalChanges = yield* localChangesReason(worktreePath, settings);
             if (finalChanges !== null) return keep(finalChanges);
+            // Status above skips ignored folders, so a clone accepted while measuring is checked again.
+            for (const clone of inspection.clones)
+              if (!(yield* regenerableClone(inspection.root, clone)))
+                return keep("contains a nested Git repository");
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
             const submodules = yield* submoduleRemoval(worktreePath, settings);
             if (submodules.reason !== null) return keep(submodules.reason);
