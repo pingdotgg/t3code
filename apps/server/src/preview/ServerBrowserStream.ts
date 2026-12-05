@@ -5,6 +5,7 @@ import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PreviewStreamHostSetup,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -24,6 +25,7 @@ import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.
 import * as SessionStore from "../auth/SessionStore.ts";
 import { assetResponseHeaders } from "../http.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
+import { makePreviewFrameWindow } from "./PreviewFrameWindow.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import { requestUrl } from "../requestUrl.ts";
 
@@ -32,6 +34,7 @@ const TAB_GONE_CODE = 4404;
 
 const DEFAULT_QUALITY = 70;
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
+const LATENCY_PROBE = new Uint8Array(0);
 const textDecoder = new TextDecoder();
 
 const intParam = (params: URLSearchParams, name: string, fallback: number, max: number) => {
@@ -127,36 +130,57 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         return HttpServerResponse.empty();
       }
       const viewer = attached.viewer;
-      // `write` returns once the frame is queued, so Chromium's ack for each
-      // frame waits for the viewer's `ack` message instead. Only one frame
-      // is on the wire and only the newest waits behind it, so replies never
-      // queue behind stale images on a slow link.
-      let inFlight: Effect.Effect<void> | null = null;
+      // `write` returns once the frame is queued, so the viewer's `ack` messages say when
+      // the link is done with it. One frame is on the wire and only the newest waits behind
+      // it, so replies never queue behind stale images on a slow link. Only a link measured
+      // as fast carries several unacked frames.
+      const window = makePreviewFrameWindow();
       let pending: Frame | null = null;
+      // Chromium's ack for each unacked frame, or null once it has been released.
+      const held: Array<Effect.Effect<void> | null> = [];
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
         Effect.andThen(Effect.interrupt),
       );
-      const write = (data: Uint8Array | string) =>
+      const writeAll = (messages: Parameters<typeof writer.writeAll>[0]) =>
         Effect.suspend(() => {
-          const bytes = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength;
-          if (transport.writableLength + bytes + 14 > MAX_SOCKET_BUFFER_BYTES) {
+          let bytes = 0;
+          for (const data of messages) {
+            bytes += (typeof data === "string" ? Buffer.byteLength(data) : data.byteLength) + 14;
+          }
+          if (transport.writableLength + bytes > MAX_SOCKET_BUFFER_BYTES) {
             return disconnectSlowViewer;
           }
-          return writer.write(data);
+          return writer.writeAll(messages);
         });
-      const sendFrame = (frame: Frame) => {
-        inFlight = frame.ack;
-        return write(frame.data);
-      };
-      const sendOutput = Queue.take(viewer.output).pipe(
-        Effect.flatMap((output) => {
+      const write = (data: Uint8Array | string) => writeAll([data]);
+      // Frames are frequent and share the session span.
+      const sendFrame = Effect.fnUntraced(function* (frame: Frame, now: number) {
+        // Viewers ack every binary message and cannot decode an empty one, so it paints
+        // nothing and its ack times the link without an image on it.
+        const probing = window.idle();
+        if (probing) window.sent(now, true);
+        window.sent(now, false);
+        // On a fast link Chromium is released at once: waiting for the viewer would cap
+        // capture at the frames Chromium leaves unacked per round trip.
+        const release = window.fast();
+        held.push(release ? null : frame.ack);
+        // One write, so no other frame can come between the empty message and its image.
+        yield* writeAll(probing ? [LATENCY_PROBE, frame.data] : [frame.data]);
+        if (release) yield* Effect.forkScoped(frame.ack);
+      });
+      const sendOutput = Effect.zip(Queue.take(viewer.output), Clock.currentTimeMillis).pipe(
+        Effect.flatMap(([output, now]) => {
           switch (output._tag) {
             case "frame": {
-              if (inFlight === null) return sendFrame(output);
+              // A waiting frame is older, so a newer one replaces it and never follows it.
               const superseded = pending;
-              pending = output;
+              const sending = window.canSend(now);
+              pending = sending ? null : output;
               // Never sent, but Chromium still waits for its ack.
-              return superseded ? Effect.forkScoped(superseded.ack) : Effect.void;
+              return Effect.andThen(
+                superseded ? Effect.forkScoped(superseded.ack) : Effect.void,
+                sending ? sendFrame(output, now) : Effect.void,
+              );
             }
             case "viewport":
             case "control":
@@ -190,14 +214,14 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           return yield* canOperate
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
-        const ack = inFlight;
-        const next = pending;
-        inFlight = null;
-        pending = null;
+        const now = yield* Clock.currentTimeMillis;
+        const ack = window.acked(now) === "frame" ? held.shift() : null;
+        const next = window.canSend(now) ? pending : null;
+        if (next !== null) pending = null;
         // Forked: Chromium acks are paced and must not hold up input.
         return yield* Effect.andThen(
           ack ? Effect.forkScoped(ack) : Effect.void,
-          next ? sendFrame(next) : Effect.void,
+          next ? sendFrame(next, now) : Effect.void,
         );
       });
       const receiveInput = reader.pull.pipe(
@@ -281,6 +305,8 @@ const receiveUpload = Effect.fnUntraced(
           maxParts: UPLOAD_MAX_FILES,
           maxFileSize: UPLOAD_MAX_FILE_BYTES,
           maxTotalSize: UPLOAD_MAX_FILE_BYTES,
+          // By default a JSON part is read as a field, which would drop an uploaded `.json` file.
+          fieldMimeTypes: [],
         }),
       ),
     );

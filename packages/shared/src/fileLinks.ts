@@ -1,6 +1,8 @@
 import {
   fileBasename,
   isAbsolutePath,
+  isHostPath,
+  isNetworkPath,
   isPosixAbsolutePath,
   isWindowsAbsolutePath,
   stripSlashPrefixedWindowsDrive,
@@ -134,6 +136,45 @@ export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
   return formatFilePathPosition({ ...position, path: resolvedPath });
 }
 
+// A UNC or device share, a drive, or `/`: the part of a folder `..` cannot climb out of.
+const LINK_BASE_ROOT_PATTERN =
+  /^(?:[\\/]{2}(?:[?.][\\/](?:UNC[\\/])?)?[^\\/]+[\\/][^\\/]+(?:[\\/]+|$)|[A-Za-z]:[\\/]+|\/)/i;
+
+/**
+ * Resolves a Markdown link's path against the folder it is read from. Links resolve like URLs, so
+ * a relative target's `.` and `..` collapse textually. Absolute and `~` targets are returned as
+ * written, and terminal paths use `resolvePathLinkTarget`: there a symlinked `link/..` must reach
+ * the filesystem to name the file the author meant.
+ */
+export function resolveMarkdownLinkPath(path: string, baseDir: string): string {
+  if (isHostPath(path)) return path;
+  const isWindows = isWindowsAbsolutePath(baseDir);
+  const separator = isWindows ? "\\" : "/";
+  const joined = joinPath(baseDir, path.replace(/^(?:\.\/)+/, ""), separator);
+  const root = LINK_BASE_ROOT_PATTERN.exec(baseDir)?.[0];
+  if (root === undefined) return joined;
+
+  const separators = isWindows ? /[\\/]+/ : /\/+/;
+  const targetSegments = path.split(separators);
+  if (!targetSegments.some((segment) => segment === "." || segment === "..")) return joined;
+
+  const segments = baseDir
+    .slice(root.length)
+    .split(separators)
+    .filter((segment) => segment !== "" && segment !== ".");
+  for (const segment of targetSegments) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") segments.push(segment);
+    // Above the root, or past a `..` the folder itself carries, there is nothing to collapse.
+    else if (segments.length === 0 || segments.at(-1) === "..") return joined;
+    else segments.pop();
+  }
+  const trailing = segments.length > 0 && targetSegments.at(-1) === "" ? separator : "";
+  const resolved = `${root.replace(/[\\/]+$/, "")}${separator}${segments.join(separator)}${trailing}`;
+  // On POSIX `\` is a file name character, so `../\host\share` at `/` would read as a network path.
+  return isNetworkPath(resolved) === isNetworkPath(baseDir) ? resolved : joined;
+}
+
 function fileLinkPathKey(path: string): string {
   return isPosixAbsolutePath(path) ? path : path.replaceAll("\\", "/");
 }
@@ -150,7 +191,8 @@ export function buildFileLinkParentSuffixByPath(
   for (const filePath of filePaths) {
     const pathKey = fileLinkPathKey(filePath);
     const pathSegments = pathKey.split("/").filter((segment) => segment.length > 0);
-    const basename = pathSegments[pathSegments.length - 1];
+    // Group by the composed name the label shows, so NFC and NFD spellings get suffixes.
+    const basename = pathSegments[pathSegments.length - 1]?.normalize("NFC");
     if (!basename) continue;
     const group = groups.get(basename) ?? new Set<string>();
     group.add(pathKey);
@@ -162,8 +204,9 @@ export function buildFileLinkParentSuffixByPath(
     const uniquePaths = [...group];
     if (uniquePaths.length < 2) continue;
 
+    // Compare folders as displayed so canonically equivalent names reach a deeper suffix.
     const parentSegmentsByPath = new Map(
-      uniquePaths.map((filePath) => [filePath, pathParentSegments(filePath)]),
+      uniquePaths.map((filePath) => [filePath, pathParentSegments(filePath.normalize("NFC"))]),
     );
     const suffixCounts = new Map<string, number>();
     for (const segments of parentSegmentsByPath.values()) {
