@@ -106,4 +106,46 @@ describe("pull request review drafts", () => {
       vi.resetModules();
     }
   });
+
+  it("syncs review drafts across tabs without overwriting another tab's saves", async () => {
+    const storageKey = "t3code:pull-request-review-drafts:v1";
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const thisTab = await import("./pullRequestReviewStore");
+      vi.resetModules();
+      const otherTab = await import("./pullRequestReviewStore");
+
+      otherTab.usePullRequestReviewStore.getState().addComment("review-b", comment("from-b"));
+      otherTab.usePullRequestReviewStore.getState().setSummary("review-b", "Summary B");
+      otherTab.usePullRequestReviewStore.getState().setCommentBody("review-b", "Comment B");
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: storageKey }));
+
+      thisTab.usePullRequestReviewStore.getState().setCommentBody("review-a", "Comment A");
+
+      const saved = JSON.parse(String(sharedStorage.getItem(storageKey))) as {
+        state: unknown;
+      };
+      expect(saved.state).toEqual({
+        drafts: { "review-b": [comment("from-b")] },
+        summaries: { "review-b": "Summary B" },
+        commentBodies: { "review-b": "Comment B", "review-a": "Comment A" },
+      });
+
+      sharedStorage.removeItem(storageKey);
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
+      const cleared = thisTab.usePullRequestReviewStore.getState();
+      expect({
+        drafts: cleared.drafts,
+        summaries: cleared.summaries,
+        commentBodies: cleared.commentBodies,
+      }).toEqual({ drafts: {}, summaries: {}, commentBodies: {} });
+      expect(sharedStorage.getItem(storageKey)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });
