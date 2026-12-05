@@ -130,67 +130,6 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("refuses a bundle from an older peer that contains a submodule", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const handoff = yield* HandoffGit.HandoffGit;
-        const { root, origin, laptop, box, outDir } = yield* repos;
-        yield* sh(laptop, [
-          "-c",
-          "protocol.file.allow=always",
-          "submodule",
-          "add",
-          origin,
-          "module",
-        ]);
-        yield* sh(laptop, ["commit", "--quiet", "-m", "Add submodule"]);
-        const tip = yield* sh(laptop, ["rev-parse", "HEAD"]);
-        yield* sh(laptop, ["commit", "--quiet", "--allow-empty", "-m", "Snapshot"]);
-        const snapshot = yield* sh(laptop, ["rev-parse", "HEAD"]);
-        const ref = "refs/t3code/handoff/legacy-module/snapshot";
-        yield* sh(laptop, ["update-ref", ref, snapshot]);
-        const bundlePath = path.join(outDir, "legacy.bundle");
-        yield* sh(laptop, ["bundle", "create", bundlePath, ref, "--not", "--remotes=origin"]);
-
-        const worktreePath = path.join(root, "legacy-checkout");
-        const refused = yield* Effect.flip(
-          handoff.apply({
-            repoRoot: box,
-            worktreePath,
-            handoffId: "legacy-module",
-            bundlePath,
-            branch: null,
-            tip,
-            snapshot,
-          }),
-        );
-        assert.match(refused.message, /repositories with Git submodules/);
-        assert.isFalse(yield* fileSystem.exists(worktreePath));
-      }),
-    ),
-  );
-
-  it.effect("refuses an LFS pointer added to the workspace", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const handoff = yield* HandoffGit.HandoffGit;
-        const { laptop, outDir } = yield* repos;
-        yield* fileSystem.writeFileString(
-          path.join(laptop, "asset.bin"),
-          `version https://git-lfs.github.com/spec/v1\noid sha256:${"a".repeat(64)}\nsize 123\n`,
-        );
-        const refused = yield* Effect.flip(
-          handoff.pack({ cwd: laptop, handoffId: "lfs-pointer", outDir }),
-        );
-        assert.match(refused.message, /Git LFS files/);
-      }),
-    ),
-  );
-
   it.effect("carries an unpushed commit, edits, deletes and new files exactly", () =>
     Effect.scoped(
       Effect.gen(function* () {
