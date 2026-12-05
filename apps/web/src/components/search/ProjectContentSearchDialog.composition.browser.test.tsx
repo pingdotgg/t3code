@@ -151,12 +151,12 @@ it("does not scroll the results when the pointer lands on a partly hidden row", 
         ),
       },
     });
-    expect(clippedRow.classList.contains("bg-accent")).toBe(true);
+    expect(clippedRow.classList.contains("bg-(--search-hit-fill)")).toBe(true);
     expect(viewport.scrollTop).toBe(0);
 
     await userEvent.hover(page.getByRole("combobox"));
     await userEvent.keyboard("{ArrowDown}");
-    expect(rows[clippedIndex + 1]!.classList.contains("bg-accent")).toBe(true);
+    expect(rows[clippedIndex + 1]!.classList.contains("bg-(--search-hit-fill)")).toBe(true);
     expect(viewport.scrollTop).toBeGreaterThan(0);
   } finally {
     Object.assign(search, previous);
