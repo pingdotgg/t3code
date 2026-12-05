@@ -428,6 +428,9 @@ const make = Effect.gen(function* () {
               projectId: projection.thread.projectId,
               projectCwd,
               worktreePath,
+              canWriteCommand: projectCommandsNow.pipe(
+                Effect.map((policy) => policy === "permitted"),
+              ),
               project: {
                 id: project.id,
                 workspaceRoot: project.workspaceRoot,

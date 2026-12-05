@@ -243,6 +243,12 @@ export class TerminalManager extends Context.Service<
       viewerId?: string,
     ) => Effect.Effect<void, TerminalError>;
 
+    /** Checks permission after any wait. False means the write was refused. */
+    readonly writeAuthorized: (
+      input: Pick<TerminalWriteInput, "threadId" | "terminalId" | "data" | "expectedPid">,
+      canWrite: Effect.Effect<boolean>,
+    ) => Effect.Effect<boolean, TerminalError>;
+
     readonly resize: (
       input: TerminalResizeInput,
       viewerId?: string,
@@ -4128,6 +4134,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     input: TerminalWriteInput,
     viewerId: string | undefined,
     hold: { release?: (written: boolean) => void },
+    canWrite: Effect.Effect<boolean> | undefined,
   ) {
     const terminalId = input.terminalId;
     const phase = input.bracketedPaste ?? input.plainWrite;
@@ -4255,16 +4262,24 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     // A write that waits for a paste belongs to the same PTY even if its session restarts.
-    let active = activePastes.get(process);
-    while (active) {
-      if (phase === "start" && active.owner === viewerId) {
-        return yield* writeError("Split terminal write already active");
+    while (true) {
+      const active = activePastes.get(process);
+      if (active) {
+        if (phase === "start" && active.owner === viewerId) {
+          return yield* writeError("Split terminal write already active");
+        }
+        yield* Deferred.await(active.finished);
+        if (session.process !== process || session.status !== "running") {
+          return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+        }
+        continue;
       }
-      yield* Deferred.await(active.finished);
+      if (canWrite === undefined) break;
+      if (!(yield* canWrite)) return false;
       if (session.process !== process || session.status !== "running") {
-        return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+        return yield* new TerminalProcessChangedError();
       }
-      active = activePastes.get(process);
+      if (!activePastes.has(process)) break;
     }
     if (phase !== "start" || viewerId === undefined) {
       return yield* writeData(input.data, input.binary);
@@ -4308,15 +4323,23 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     );
   });
 
-  const write: TerminalManager["Service"]["write"] = Effect.fn("terminal.write")(
-    function* (input, viewerId) {
-      const hold: { release?: (written: boolean) => void } = {};
-      // A held line lets later input through only once it is written or has failed.
-      return yield* writeInput(input, viewerId, hold).pipe(
-        Effect.onExit((exit) => Effect.sync(() => hold.release?.(Exit.isSuccess(exit)))),
-      );
-    },
-  );
+  const performWrite = Effect.fn("terminal.write")(function* (
+    input: TerminalWriteInput,
+    viewerId?: string,
+    canWrite?: Effect.Effect<boolean>,
+  ) {
+    const hold: { release?: (written: boolean) => void } = {};
+    // A held line lets later input through only once it is written or has failed.
+    return yield* writeInput(input, viewerId, hold, canWrite).pipe(
+      Effect.onExit((exit) =>
+        Effect.sync(() => hold.release?.(Exit.isSuccess(exit) && exit.value !== false)),
+      ),
+    );
+  });
+  const write: TerminalManager["Service"]["write"] = (input, viewerId) =>
+    performWrite(input, viewerId).pipe(Effect.asVoid);
+  const writeAuthorized: TerminalManager["Service"]["writeAuthorized"] = (input, canWrite) =>
+    performWrite(input, undefined, canWrite).pipe(Effect.map((result) => result !== false));
 
   const resizeLocked = Effect.fn("terminal.resize")(function* (
     input: TerminalResizeInput,
@@ -4512,6 +4535,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     observeStream,
     resyncStream,
     write,
+    writeAuthorized,
     resize,
     clear,
     close,
