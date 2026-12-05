@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   type McpServerConfig,
+  ProjectId,
   McpServerName,
   ProviderInstanceId,
   ProviderSessionId,
@@ -155,14 +156,17 @@ const callbackUrl = "http://127.0.0.1:4000/callback?code=c";
 
 it.effect("signs a gateway server in through T3, then reopens the idle agent through it", () =>
   Effect.gen(function* () {
-    const { calls, signIn } = harness({ enabled: true });
-    const service = yield* signIn;
-    const started = yield* service.start(input);
-    assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
-    yield* service.complete({ ...input, callbackUrl });
-    assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
-    assert.deepStrictEqual(calls.native, []);
-    assert.strictEqual(calls.released, 1);
+    // Routed when the session started, or added after it and so not routed yet.
+    for (const unrouted of [false, true]) {
+      const { calls, signIn } = harness({ enabled: true, unrouted });
+      const service = yield* signIn;
+      const started = yield* service.start(input);
+      assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
+      yield* service.complete({ ...input, callbackUrl });
+      assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+      assert.deepStrictEqual(calls.native, []);
+      assert.strictEqual(calls.released, 1);
+    }
   }),
 );
 
@@ -178,19 +182,6 @@ it.effect("keeps the agent's own sign-in when Labs is off or T3 can't sign the s
       assert.deepStrictEqual(calls.t3Completed, []);
       assert.strictEqual(calls.released, 0);
     }
-  }),
-);
-
-it.effect("signs in a server added after the session started, then reopens it", () =>
-  Effect.gen(function* () {
-    const { calls, signIn } = harness({ enabled: true, unrouted: true });
-    const service = yield* signIn;
-    const started = yield* service.start(input);
-    assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
-    yield* service.complete({ ...input, callbackUrl });
-    assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
-    assert.deepStrictEqual(calls.native, []);
-    assert.strictEqual(calls.released, 1);
   }),
 );
 
@@ -255,6 +246,9 @@ const toolsHarness = (
   options: {
     readonly signOutFails?: boolean;
     readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
+    readonly projectSettingsOverrides?: NonNullable<
+      Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
+    >["projectSettingsOverrides"];
   } = {},
 ) => {
   // `old` is switched off in settings but still holds T3's sign-in.
@@ -301,6 +295,9 @@ const toolsHarness = (
     Layer.provide(
       ServerSettings.ServerSettingsService.layerTest({
         mcpGatewayEnabled: enabled,
+        ...(options.projectSettingsOverrides === undefined
+          ? {}
+          : { projectSettingsOverrides: options.projectSettingsOverrides }),
         mcpServers: {
           logs: {
             enabled: true,
@@ -493,5 +490,26 @@ it.effect("lists a server's saved address, never one its variables expanded", ()
     const keyed = listed.servers.find((server) => server.name === "keyed");
     assert.strictEqual(keyed?.summary, "https://keyed.example/mcp?key=${T3_TEST_MCP_KEY}");
     assert.notInclude(JSON.stringify(listed), "key-secret");
+  }),
+);
+
+it.effect("keeps a sign-in a project's own server at the same address still uses", () =>
+  Effect.gen(function* () {
+    const url = "https://shared.example/mcp";
+    const shared = { enabled: true, transport: { type: "http" as const, url, headers: [] } };
+    const service = yield* toolsHarness(true, {
+      extraServers: { shared },
+      projectSettingsOverrides: {
+        [ProjectId.make("project-a")]: { mcpServers: { shared } },
+      },
+    }).signIn;
+    const name = McpServerName.make("shared");
+    yield* service.gatewaySignInStart({ server: name });
+    yield* service.gatewaySignInComplete({ server: name, callbackUrl });
+    yield* service.saveServer({ threadId: undefined, name, config: null });
+    // Added back, the environment's server finds the project's grant still there.
+    yield* service.saveServer({ threadId: undefined, name, config: shared });
+    const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
+    assert.strictEqual(listed?.signIn, "signed-in");
   }),
 );

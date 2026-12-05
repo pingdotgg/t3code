@@ -155,6 +155,11 @@ export function summarizeT3ToolCalls(
       id(asRecord(call.output?.thread)?.threadId) ??
       id(call.input?.threadId),
   );
+  // A name means one server per project: the same name in two projects is two servers.
+  const mcpServerIds = selected.map((call) => {
+    const name = id(call.input?.name);
+    return name === undefined ? undefined : `${id(call.input?.projectId) ?? ""}\n${name}`;
+  });
   let label: string;
   switch (action) {
     case "delegate": {
@@ -1590,7 +1595,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "mcp-server-update": {
-      const count = countEntities(entityIds("name"));
+      const count = countEntities(mcpServerIds);
       label = done
         ? resolve(
             msg`${plural(
@@ -1613,7 +1618,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "mcp-server-remove": {
-      const count = countEntities(entityIds("name"));
+      const count = countEntities(mcpServerIds);
       label = done
         ? resolve(
             msg`${plural(

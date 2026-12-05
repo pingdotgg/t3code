@@ -635,7 +635,15 @@ const make = Effect.gen(function* () {
    * left over, such as from a removal whose sign-out failed. It goes first, so a failure stops the
    * save rather than letting the server come back already signed in.
    */
+  /** Whether a project's own server of this name sits at this address, sharing T3's grant. */
+  const projectUses = (current: ServerSettingsValue, name: string, url: string) =>
+    Object.values(current.projectSettingsOverrides).some((overrides) => {
+      const transport = overrides.mcpServers?.[name]?.transport;
+      return transport?.type === "http" && transport.url === url;
+    });
+
   const beforeServerSaved = Effect.fn("McpSignIn.beforeServerSaved")(function* (input: {
+    readonly current: ServerSettingsValue;
     readonly name: string;
     readonly previous: McpServerConfig | undefined;
     readonly next: McpServerConfig | null;
@@ -644,6 +652,8 @@ const make = Effect.gen(function* () {
     const after = input.next?.transport;
     if (Option.isNone(oauth) || after?.type !== "http") return;
     if (before?.type === "http" && before.url === after.url) return;
+    // A project's own server there shares the grant, which is then in use, not left over.
+    if (projectUses(input.current, input.name, after.url)) return;
     const [added] = yield* expanded([{ name: input.name, transport: after }]);
     if (added === undefined || !(yield* oauth.value.holdsToken(added))) return;
     yield* oauth.value
@@ -656,6 +666,7 @@ const make = Effect.gen(function* () {
   });
 
   const serverSaved = Effect.fn("McpSignIn.serverSaved")(function* (input: {
+    readonly current: ServerSettingsValue;
     readonly threadId: ThreadId | undefined;
     readonly name: string;
     readonly previous: McpServerConfig | undefined;
@@ -666,7 +677,8 @@ const make = Effect.gen(function* () {
     const after = input.next?.transport;
     if (before?.type === "http" && (after?.type !== "http" || after.url !== before.url)) {
       const [previous] = yield* expanded([{ name: input.name, transport: before }]);
-      if (previous !== undefined) {
+      // A project's own server at the old address still uses the grant.
+      if (previous !== undefined && !projectUses(input.current, input.name, before.url)) {
         yield* oauth.value
           .signOut(previous)
           .pipe(
@@ -717,11 +729,12 @@ const make = Effect.gen(function* () {
     const previous = Object.hasOwn(current.mcpServers, input.name)
       ? current.mcpServers[input.name]
       : undefined;
-    yield* beforeServerSaved({ name: input.name, previous, next: input.config });
+    yield* beforeServerSaved({ current, name: input.name, previous, next: input.config });
     const saved = yield* settings.value.updateSettings({
       mcpServers: { [input.name]: input.config },
     });
     yield* serverSaved({
+      current,
       threadId: input.threadId,
       name: input.name,
       previous,
