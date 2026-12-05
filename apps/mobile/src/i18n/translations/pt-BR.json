@@ -9548,7 +9548,6 @@
   "2d305326dda2e5da": "Padrão do sistema",
   "49cdf81a7cacba8c": "Jurídico",
   "594e7e2af13a8e52": "Os celulares mostram as quatro primeiras seções ativadas; as barras laterais dos tablets Android mostram todas as seções ativadas. As seções restantes aparecem no topo de Configurações. As seções ocultas aparecem só aqui. Configurações sempre fica por último. Salvo neste dispositivo.",
-  "da0dc475b7661db3": "A personalização das abas fica disponível quando há seis seções, incluindo Configurações.",
   "55e1dbf06069a49a": "Ordem das abas",
   "2d1af586539c9b77": "Oculta",
   "4679260d9418bfce": ["Aba ", ["position"]],
@@ -9970,13 +9969,10 @@
   "ce2136b36f87b655": "Conecte este ambiente para alterar as configurações dele.",
   "982f001ae8ae0e6c": "Adicionar fluxos de trabalho dinâmicos ao app móvel",
   "13bd2f6aaa42b18b": "Mac do estúdio",
-  "0a1c9427cbd01f9d": "Pergunta rápida sobre a barra lateral",
   "a8c4fb20a2f35c12": "Corrigir a verificação de deploy instável",
   "a13bc493a12e15a3": "Prévia",
-  "c614c08c639817dd": "Threads de exemplo",
   "1b3952af39e1aec8": "Disposição",
   "fd31bcfde2acb452": "Adicionar espaçador",
-  "909dbf92f5234c01": "Toque e segure um item para arrastá-lo para outra linha, ou para Oculto para escondê-lo. Toque no título, Branch ou Ambiente para mudar como ele aparece.",
   "3d34e58fcc4397f3": "Altura da linha",
   "51b6768e2444e508": "Ajustar a cada thread",
   "6229a06c98d4204f": "Mesma altura",
@@ -11618,12 +11614,10 @@
   "e7de49df44a55333": "Descartar",
   "4eee0e126aaba815": "Dispensar notificação de despertar",
   "3b5b5a99c61ce092": "Despertou",
-  "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
   "2901319785f41e37": ["Descartar ", ["title"]],
   "70989c70aca57392": "Não enviadas",
   "6ca37631ec036fbf": "Abre o rascunho no editor de nova tarefa. Deslize para a esquerda para descartar.",
   "2e185af8a72e4ed3": "Envia quando o ambiente se reconectar. Abre a tarefa para edição. Deslize para a esquerda para excluir.",
-  "9391c14f43d2300f": "Aguardando sincronização",
   "9b51a3499fc09585": "Personalizado…",
   "44cce1ae2a0c6181": "Organizar threads…",
   "08a29ac62ed7b44d": "Desafixar",
@@ -12819,5 +12813,55 @@
   "adf5b34fa8c2558e": "Não foi possível salvar o vídeo",
   "803b8be95bc84f86": ["Salvo em ", ["folder"]],
   "bfea4e1c08096661": "Salvando vídeo…",
-  "aaa8d2ef5b9ce1ab": "Salvar vídeo"
+  "aaa8d2ef5b9ce1ab": "Salvar vídeo",
+  "b1b6544a2908aef6": "Issues",
+  "671bbeb40c37e051": "Adicionar fluxos de trabalho dinâmicos ao app móvel",
+  "2e109cbe2e177777": "Pergunta rápida sobre a barra lateral",
+  "d55514f06c3526dd": "Renomear as seções de configurações",
+  "5a71c832489d5820": "Acelerar o cache de build",
+  "b069ded57ef01684": "Revisar os textos de boas-vindas",
+  "01f591cca48d38b4": "Atualizar o editor para a nova API",
+  "10205cfa484b5416": "Descobrir por que a barra lateral pula ao redimensionar a janela na tela dividida",
+  "758c8f730c4e347f": "Threads arquivadas não podem receber mensagens. Desarquive a thread para enviar isto.",
+  "e4ae57e5f7524e2b": "Escolha os links de navegação. Configurações fica sempre visível. Salvo neste dispositivo.",
+  "36c7621ada1896ee": "Itens de navegação",
+  "d5042c871aa6729a": "Ativada",
+  "21a55baa48b25330": "Estação de trabalho",
+  "a5a2854d7f3271de": "Aleatório",
+  "5ad5aa4104cfe16f": "Vários ambientes",
+  "0d53796ea75b937d": "Um ambiente",
+  "68e78f511158f38e": "Toque e segure um item para arrastá-lo para outra linha, ou para Oculto para escondê-lo. Toque no título, Branch ou Ambiente para mudar como ele aparece. O status de uma thread, como Trabalhando ou Pronta, aparece no lugar do tempo. Com o tempo oculto, o status fica no fim da linha de cima.",
+  "3e329da54aafd2e2": "personalizar",
+  "632bb9aa6f51568a": "cartão",
+  "49e19ccac406b144": "máquina",
+  "9bc8966d1eed635d": "pull request",
+  "58482cb7c4347e82": "issues",
+  "951f03c1893551ea": "provedor",
+  "b11b50911cfd025d": "agentes",
+  "517bce632fda3004": "subagentes",
+  "362e364a5e90281f": "espaçador",
+  "543dbea675886ae9": "ocultar",
+  "a7c7e020c4e22e3b": "Configurando",
+  "9d9449dceadb1b2c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar mais ", ["count"]],
+        "other": ["Mostrar mais ", ["count"]]
+      }
+    ]
+  ],
+  "acc03b4574ee55a1": "Pendente",
+  "8006e6f0f5eca085": ["Abrir issue ", ["key"]],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " issue vinculada"],
+        "other": [["count"], " issues vinculadas"]
+      }
+    ]
+  ]
 }

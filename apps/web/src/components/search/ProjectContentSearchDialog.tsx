@@ -110,6 +110,7 @@ function OpenContentSearchDialog(props: {
   const [wholeWord, setWholeWord] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [scrollSelectionIntoView, setScrollSelectionIntoView] = useState(true);
 
   const [visibleCount, setVisibleCount] = useState(VISIBLE_MATCH_WINDOW);
 
@@ -130,6 +131,7 @@ function OpenContentSearchDialog(props: {
   if (resultsFor !== matches) {
     setResultsFor(matches);
     setSelectedIndex(0);
+    setScrollSelectionIntoView(true);
     setVisibleCount(VISIBLE_MATCH_WINDOW);
   }
   if (selectedIndex >= visibleCount) {
@@ -227,9 +229,11 @@ function OpenContentSearchDialog(props: {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "ArrowDown" && matches.length > 0) {
             event.preventDefault();
+            setScrollSelectionIntoView(true);
             setSelectedIndex((current) => (current + 1) % matches.length);
           } else if (event.key === "ArrowUp" && matches.length > 0) {
             event.preventDefault();
+            setScrollSelectionIntoView(true);
             setSelectedIndex((current) => (current - 1 + matches.length) % matches.length);
           } else if (event.key === "Enter") {
             if (!canOpenMatches) {
@@ -305,7 +309,9 @@ function OpenContentSearchDialog(props: {
                     type="button"
                     key={`${match.path}:${match.lineNumber}:${match.resultIndex}`}
                     ref={
-                      match.resultIndex === selectedIndex ? scrollSelectedRowIntoView : undefined
+                      scrollSelectionIntoView && match.resultIndex === selectedIndex
+                        ? scrollSelectedRowIntoView
+                        : undefined
                     }
                     className={cn(
                       "flex h-7 w-full min-w-0 scroll-mt-2 items-center gap-3 px-3 text-left font-mono text-meta rounded-control hover:bg-(--search-hit-fill) disabled:pointer-events-none",
@@ -313,7 +319,10 @@ function OpenContentSearchDialog(props: {
                         "bg-(--search-hit-fill) text-strong-foreground",
                     )}
                     disabled={!canOpenMatches}
-                    onMouseEnter={() => setSelectedIndex(match.resultIndex)}
+                    onMouseEnter={() => {
+                      setScrollSelectionIntoView(false);
+                      setSelectedIndex(match.resultIndex);
+                    }}
                     onClick={() => openMatch(match)}
                   >
                     <span className="w-10 shrink-0 text-right tabular-nums text-(--search-line-number)">
