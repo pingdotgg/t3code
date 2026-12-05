@@ -1,0 +1,52 @@
+name: Upstream T3 Port Scan
+
+on:
+  schedule:
+    - cron: "0 13 * * *"
+  workflow_dispatch:
+    inputs:
+      max_commits:
+        description: "Maximum upstream commits to scan"
+        required: false
+        default: "500"
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout wrapper-run
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter . --filter @t3tools/scripts...
+
+      - name: Configure upstream remote
+        run: |
+          git remote add upstream https://github.com/pingdotgg/t3code.git || git remote set-url upstream https://github.com/pingdotgg/t3code.git
+
+      # Read-only daily triage scan: durable cursor updates (`--record-log`) land through reviewed port PRs per ADR-0053.
+      - name: Run deterministic upstream T3 port scan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MAX_COMMITS: ${{ inputs.max_commits || '500' }}
+        run: |
+          node scripts/upstream-t3-port/scan.ts --markdown --max "$MAX_COMMITS" > upstream-port-report.md
+          cat upstream-port-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload scan report artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upstream-t3-port-report
+          path: upstream-port-report.md
+          retention-days: 14

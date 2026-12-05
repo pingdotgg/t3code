@@ -44,6 +44,7 @@ import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverride
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
+import { makeEnsureQuietGitRepository } from "./quietProjectGit.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
@@ -57,6 +58,8 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  /** Defaults to true; pass false for container folders like Scratch that hold separate thread folders. */
+  readonly initializeGit?: boolean;
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
@@ -207,6 +210,9 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
+    Effect.provide(ProcessRunner.layer),
+  );
+  const ensureQuietGitRepository = yield* makeEnsureQuietGitRepository.pipe(
     Effect.provide(ProcessRunner.layer),
   );
   const scope = yield* Effect.scope;
@@ -620,6 +626,7 @@ export const make = Effect.gen(function* () {
         workspaceRoot,
         input.trackedFolders ?? [],
       );
+      let newlyCommitted = false;
       yield* commit(
         {
           type: "project.create",
@@ -634,10 +641,26 @@ export const make = Effect.gen(function* () {
           trackedFolders,
         },
         undefined,
-        saveProjectSettings(input.projectId, {
-          scripts: input.scripts,
-          defaultModelSelection: input.defaultModelSelection,
-        }),
+        Effect.sync(() => {
+          newlyCommitted = true;
+        }).pipe(
+          Effect.andThen(
+            saveProjectSettings(input.projectId, {
+              scripts: input.scripts,
+              defaultModelSelection: input.defaultModelSelection,
+            }),
+          ),
+        ),
+      ).pipe(
+        Effect.ensuring(
+          Effect.suspend(() =>
+            newlyCommitted &&
+            input.initializeGit !== false &&
+            !trackedFolders.some((folder) => folder.discovered === true)
+              ? ensureQuietGitRepository(workspaceRoot).pipe(Effect.asVoid)
+              : Effect.void,
+          ),
+        ),
       );
       yield* projectEnrichment.invalidate([workspaceRoot]);
       return yield* readCommitted(input.projectId);

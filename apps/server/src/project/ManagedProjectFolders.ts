@@ -27,6 +27,7 @@ import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectService from "./ProjectService.ts";
+import { DEFAULT_HEAVY_MEDIA_GITIGNORE } from "./quietProjectGit.ts";
 
 export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailableError>()(
   "ScratchUnavailableError",
@@ -203,7 +204,7 @@ function namedProjectReadme(name: string): string {
     "",
     `# ${name}`,
     "",
-    "Created in [T3 Code](https://t3.codes).",
+    "Created in [Wrapper](https://github.com/darknightdesigner/wrapper-run).",
     "",
   ].join("\n");
 }
@@ -323,6 +324,7 @@ const make = Effect.gen(function* () {
           projectId: ProjectId.make(id),
           title: "No project",
           workspaceRoot,
+          initializeGit: false,
         })
         .pipe(
           // bootstrap reads before locking; racing creates return the winner in a conflict.
@@ -443,6 +445,7 @@ const make = Effect.gen(function* () {
       timeoutMs: 10_000,
     });
     yield* fileSystem.writeFileString(path.join(cwd, "README.md"), namedProjectReadme(name));
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), DEFAULT_HEAVY_MEDIA_GITIGNORE);
     yield* fileSystem.makeDirectory(path.join(cwd, "assets"));
     yield* fileSystem.writeFileString(
       path.join(cwd, "assets", "icon.svg"),
@@ -453,7 +456,16 @@ const make = Effect.gen(function* () {
     yield* git.execute({
       operation: "ManagedProjectFolders.add",
       cwd,
-      args: ["-c", "core.safecrlf=false", "add", "--force", "--", "README.md", "assets/icon.svg"],
+      args: [
+        "-c",
+        "core.safecrlf=false",
+        "add",
+        "--force",
+        "--",
+        "README.md",
+        ".gitignore",
+        "assets/icon.svg",
+      ],
       timeoutMs: 10_000,
     });
     return yield* git

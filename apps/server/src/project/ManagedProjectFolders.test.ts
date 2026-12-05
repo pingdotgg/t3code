@@ -37,6 +37,7 @@ import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
+import { DEFAULT_HEAVY_MEDIA_GITIGNORE } from "./quietProjectGit.ts";
 
 const layerGitWorkflow = (vcsProcess?: Layer.Layer<VcsProcess.VcsProcess>) =>
   GitWorkflow.layer.pipe(
@@ -457,6 +458,10 @@ it.effect("starts a named project as a committed repository, and suffixes a take
         );
         assert.include(readme, "# Pinball Stats");
         assert.include(readme, `src="assets/icon.svg"`);
+        const gitignore = yield* fileSystem.readFileString(
+          path.join(first.workspaceRoot, ".gitignore"),
+        );
+        assert.equal(gitignore, DEFAULT_HEAVY_MEDIA_GITIGNORE);
         const icon = yield* fileSystem.readFileString(
           path.join(first.workspaceRoot, "assets", "icon.svg"),
         );
