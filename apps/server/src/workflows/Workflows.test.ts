@@ -975,6 +975,7 @@ const asTheServerReads = <A>(answer: () => A) =>
 const fakeForge = () => {
   const open: Array<Issue> = [];
   const openPullRequests: Array<PullRequest> = [];
+  const pullRequestPages = { read: 0 };
   const asked: Array<Parameters<WorkflowForge["Service"]["issues"]["list"]>[0]> = [];
   const comments: Array<string> = [];
   const pullRequest = {
@@ -986,6 +987,7 @@ const fakeForge = () => {
   return {
     open,
     openPullRequests,
+    pullRequestPages,
     asked,
     comments,
     pullRequest,
@@ -996,6 +998,7 @@ const fakeForge = () => {
         // As the hosts list them: most recently updated first, a page at a time.
         listPage: (query) =>
           asTheServerReads(() => {
+            pullRequestPages.read++;
             const from = Number(query.cursors?.["me/app"] ?? 0);
             const to = from + (query.limit ?? 30);
             const sorted = openPullRequests.toSorted(
@@ -2375,19 +2378,20 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+const reviewOpened = workflow(
+  "review",
+  {
+    version: 1,
+    payload: PullRequest,
+    returns: Schema.Number,
+    triggers: [pullRequests.opened({ project: PROJECT })],
+  },
+  (pullRequest) => Effect.succeed(pullRequest.number),
+);
+
 it.effect("a pull request opened behind hundreds of recently updated ones still starts a run", () =>
   Effect.gen(function* () {
     const { boot, forge } = yield* harness();
-    const review = workflow(
-      "review",
-      {
-        version: 1,
-        payload: PullRequest,
-        returns: Schema.Number,
-        triggers: [pullRequests.opened({ project: PROJECT })],
-      },
-      (pullRequest) => Effect.succeed(pullRequest.number),
-    );
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -2412,7 +2416,52 @@ it.effect("a pull request opened behind hundreds of recently updated ones still 
         );
         assert.deepStrictEqual(results.toSorted(), [1000, 2000]);
       }),
-      [review],
+      [reviewOpened],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("pull request looks stop rereading old updates, and still find one listed late", () =>
+  Effect.gen(function* () {
+    const { boot, forge } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        // Updated in one moment, as a bulk change leaves them: none is older than the newest.
+        for (let number = 1; number <= 250; number++) {
+          forge.openPullRequests.push(
+            pullRequestAt(number, "1969-12-01T00:00:00.000Z", "1970-01-01T00:01:25.000Z"),
+          );
+        }
+        // The engine's own sweep looks as the minute passes; the sweep here waits for it.
+        const pagesRead = Effect.gen(function* () {
+          const before = forge.pullRequestPages.read;
+          yield* TestClock.adjust("1 minute");
+          yield* workflows.sweep;
+          return forge.pullRequestPages.read - before;
+        });
+        assert.deepStrictEqual([yield* pagesRead, yield* pagesRead, yield* pagesRead], [3, 3, 1]);
+        const started = Effect.flatMap(workflows.list(), (runs) =>
+          Effect.map(
+            Effect.forEach(runs, (run) => workflows.waitFor(run.runId, status("completed"))),
+            (done) => done.map((run) => run.result).toSorted(),
+          ),
+        );
+        // One opened since the mark and only now in the listing, behind every old one, and a new
+        // one in front: starting the new one must not move the mark past the one not read yet.
+        forge.openPullRequests.push(
+          pullRequestAt(1000, "1970-01-01T00:00:10.000Z", "1970-01-01T00:00:10.000Z"),
+          pullRequestAt(3000, "1970-01-01T00:03:10.000Z", "1970-01-01T00:03:10.000Z"),
+        );
+        assert.strictEqual(yield* pagesRead, 1);
+        assert.deepStrictEqual(yield* started, [3000]);
+        // Five minutes after the first look, one reads back to the mark.
+        assert.strictEqual(yield* pagesRead, 3);
+        assert.deepStrictEqual(yield* started, [1000, 3000]);
+        assert.strictEqual(yield* pagesRead, 1);
+      }),
+      [reviewOpened],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
