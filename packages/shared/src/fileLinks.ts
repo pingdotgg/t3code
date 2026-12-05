@@ -1,6 +1,8 @@
 import {
   fileBasename,
   isAbsolutePath,
+  isHostPath,
+  isNetworkPath,
   isPosixAbsolutePath,
   isWindowsAbsolutePath,
   stripSlashPrefixedWindowsDrive,
@@ -132,6 +134,45 @@ export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
   }
 
   return formatFilePathPosition({ ...position, path: resolvedPath });
+}
+
+// A UNC or device share, a drive, or `/`: the part of a folder `..` cannot climb out of.
+const LINK_BASE_ROOT_PATTERN =
+  /^(?:[\\/]{2}(?:[?.][\\/](?:UNC[\\/])?)?[^\\/]+[\\/][^\\/]+(?:[\\/]+|$)|[A-Za-z]:[\\/]+|\/)/i;
+
+/**
+ * Resolves a Markdown link's path against the folder it is read from. Links resolve like URLs, so
+ * a relative target's `.` and `..` collapse textually. Absolute and `~` targets are returned as
+ * written, and terminal paths use `resolvePathLinkTarget`: there a symlinked `link/..` must reach
+ * the filesystem to name the file the author meant.
+ */
+export function resolveMarkdownLinkPath(path: string, baseDir: string): string {
+  if (isHostPath(path)) return path;
+  const isWindows = isWindowsAbsolutePath(baseDir);
+  const separator = isWindows ? "\\" : "/";
+  const joined = joinPath(baseDir, path.replace(/^(?:\.\/)+/, ""), separator);
+  const root = LINK_BASE_ROOT_PATTERN.exec(baseDir)?.[0];
+  if (root === undefined) return joined;
+
+  const separators = isWindows ? /[\\/]+/ : /\/+/;
+  const targetSegments = path.split(separators);
+  if (!targetSegments.some((segment) => segment === "." || segment === "..")) return joined;
+
+  const segments = baseDir
+    .slice(root.length)
+    .split(separators)
+    .filter((segment) => segment !== "" && segment !== ".");
+  for (const segment of targetSegments) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") segments.push(segment);
+    // Above the root, or past a `..` the folder itself carries, there is nothing to collapse.
+    else if (segments.length === 0 || segments.at(-1) === "..") return joined;
+    else segments.pop();
+  }
+  const trailing = segments.length > 0 && targetSegments.at(-1) === "" ? separator : "";
+  const resolved = `${root.replace(/[\\/]+$/, "")}${separator}${segments.join(separator)}${trailing}`;
+  // On POSIX `\` is a file name character, so `../\host\share` at `/` would read as a network path.
+  return isNetworkPath(resolved) === isNetworkPath(baseDir) ? resolved : joined;
 }
 
 function fileLinkPathKey(path: string): string {
