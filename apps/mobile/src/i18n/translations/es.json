@@ -315,6 +315,17 @@
   "79be67c8885af022": "Volver a conectar",
   "d3525873a1d4f72a": "Nueva pestaña",
   "25ac3bfd75b701a9": ["Nuevo dispositivo conectado a ", ["environment"]],
+  "eafabd7f251f7a5b": [
+    "Nuevo dispositivo conectado a ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " entorno"],
+        "other": [["count"], " entornos"]
+      }
+    ]
+  ],
   "dc169b011b0738a6": [
     ["device"],
     " se conectó a través de ",
@@ -333,6 +344,25 @@
     " a través de ",
     ["product"],
     ". Si no fuiste tú, quítalos en Ajustes → Acceso en T3 Code en ese ordenador."
+  ],
+  "264a434905bff2fe": [
+    ["device"],
+    " se conectó a través de ",
+    ["product"],
+    ". Si no fuiste tú, quítalo en Ajustes → Acceso en T3 Code en cada ordenador."
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dispositivo se conectó"],
+        "other": [["count"], " dispositivos se conectaron"]
+      }
+    ],
+    " a través de ",
+    ["product"],
+    ". Si no fuiste tú, quítalos en Ajustes → Acceso en T3 Code en cada ordenador."
   ],
   "1b724aa461039271": "Denegar",
   "24cb27df6ff1c9fc": "Aprobar",

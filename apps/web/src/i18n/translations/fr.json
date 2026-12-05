@@ -6740,6 +6740,17 @@
   "ba27d9c3929e12cb": "Cette action nécessite votre confirmation.",
   "e74139c17fab1fa1": "Confirmer",
   "4e1e3ca19a39d805": ["Nouvel appareil connecté à ", ["environmentLabel"]],
+  "eafabd7f251f7a5b": [
+    "Nouvel appareil connecté à ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " environnement"],
+        "other": [["count"], " environnements"]
+      }
+    ]
+  ],
   "2e884d1919abbaa9": [
     ["device"],
     " s’est connecté via ",

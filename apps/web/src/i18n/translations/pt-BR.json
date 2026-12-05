@@ -6699,6 +6699,17 @@
   "ba27d9c3929e12cb": "Esta ação exige sua confirmação.",
   "e74139c17fab1fa1": "Confirmar",
   "4e1e3ca19a39d805": ["Novo dispositivo conectado a ", ["environmentLabel"]],
+  "eafabd7f251f7a5b": [
+    "Novo dispositivo conectado a ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ambiente"],
+        "other": [["count"], " ambientes"]
+      }
+    ]
+  ],
   "2e884d1919abbaa9": [["device"], " se conectou pelo ", ["product"], ". Não foi você? Revise."],
   "90cc5d5cf1ea1132": [
     [
