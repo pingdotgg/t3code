@@ -91,6 +91,7 @@ import {
   composerSubmissionIntentForKey,
   composerStateAtPromptEnd,
   detectComposerTrigger,
+  enterFinishesDictation,
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
@@ -2400,6 +2401,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submissionIntent?: ComposerSubmissionIntent,
     options?: { readonly afterDictation?: boolean; readonly fromShortcut?: boolean },
   ) => {
+    // Like Claude and Codex, Enter while recording only finishes the recording into the
+    // composer; a second Enter sends, queued until transcription settles if it is still
+    // running. The send button still finishes and sends in one go.
+    if (voiceInputActive && options?.fromShortcut && speechInput.state.phase === "recording") {
+      event?.preventDefault();
+      void speechInput.stop();
+      return false;
+    }
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -2550,6 +2559,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     enabled: voiceInputActive && !speechInput.preparing,
     formRef: composerFormRef,
     onKeyDown: (event) => {
+      if (
+        enterFinishesDictation({
+          event,
+          phase: speechInput.state.phase,
+          isSoftwareKeyboardOpen,
+        })
+      ) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void speechInput.stop();
+        return;
+      }
       const intent = composerSubmissionIntentForKey({
         event,
         keybindings,
@@ -2572,6 +2593,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeTurnDefault: followUpBehavior,
         }),
         intent,
+        { fromShortcut: true },
       );
     },
   });
