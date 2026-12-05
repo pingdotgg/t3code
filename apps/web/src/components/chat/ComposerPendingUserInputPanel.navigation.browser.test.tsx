@@ -282,6 +282,41 @@ it("sets the custom answer's image aside with its text when an option replaces i
   expect(store.getComposerDraft(questionDraft)?.images ?? []).toEqual([]);
 });
 
+it("sets an image-only custom answer aside when an option replaces it", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("image-only-environment");
+  const projection = questionProjection(threadRef.threadId, ["image-only"]);
+  const threadDraft = { environmentId, threadId: projection.thread.id };
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "image-only",
+    "question-0",
+  );
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+  );
+  useComposerDraftStore.getState().addImages(questionDraft, [
+    {
+      type: "image",
+      id: "shade",
+      name: "shade.png",
+      mimeType: "image/png",
+      sizeBytes: 5,
+      previewUrl: "blob:shade",
+      file: new File(["shade"], "shade.png", { type: "image/png" }),
+    },
+  ]);
+
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+
+  const store = useComposerDraftStore.getState();
+  expect(store.getComposerDraft(threadDraft)?.images).toEqual([
+    expect.objectContaining({ id: "shade" }),
+  ]);
+  expect(store.getComposerDraft(questionDraft)?.images ?? []).toEqual([]);
+});
+
 it("gives the image back to a custom answer restored with undo, which keeps its thread chip", async () => {
   using _timers = fakeTimers();
   const environmentId = EnvironmentId.make("restored-attachments-environment");
