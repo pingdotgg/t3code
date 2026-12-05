@@ -69,6 +69,7 @@ export function PullRequestReviewForm({
   active,
   reference,
   headSha,
+  latestHeadSha,
   completionScope,
   term,
   verdicts,
@@ -85,6 +86,8 @@ export function PullRequestReviewForm({
   reference: PullRequestRef;
   /** The head on screen, which the review is pinned to. */
   headSha: string | undefined;
+  /** The newest head, which line comments are written on and can fall behind. */
+  latestHeadSha: string | undefined;
   completionScope: PullRequestCompletionScope | null;
   term: ChangeRequestTermKind;
   verdicts: ReadonlyArray<PullRequestReviewVerdict>;
@@ -99,7 +102,13 @@ export function PullRequestReviewForm({
   const resolve = useMessages();
   const [requestedVerdict, setRequestedVerdict] = useState<PullRequestReviewVerdict>("comment");
   const comments = usePendingReviewComments(reference);
-  const outdatedComments = comments.filter((comment) => isOutdatedReviewComment(comment, headSha));
+  const outdatedComments = comments.filter((comment) =>
+    isOutdatedReviewComment(comment, latestHeadSha),
+  );
+  // The review is pinned to the head on screen, so comments must point into that head.
+  const awaitsNewCommits =
+    outdatedComments.length === 0 &&
+    comments.some((comment) => isOutdatedReviewComment(comment, headSha));
   const reviewKey = pullRequestReviewKey(reference);
   const body = usePullRequestReviewStore((store) => store.summaries[reviewKey] ?? "");
   const removeComments = usePullRequestReviewStore((store) => store.removeComments);
@@ -230,6 +239,10 @@ export function PullRequestReviewForm({
             {gt`Discard outdated comments`}
           </Button>
         </div>
+      ) : awaitsNewCommits ? (
+        <p className="mt-2 text-xs text-destructive-foreground">
+          {gt`Load the new commits to submit line comments written on them.`}
+        </p>
       ) : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         <TextFieldSpeechControls speech={speech} disabled={pending} />
@@ -265,6 +278,7 @@ export function PullRequestReviewForm({
             speech.preparing ||
             pending ||
             outdatedComments.length > 0 ||
+            awaitsNewCommits ||
             selectedVerdict === undefined ||
             (!canSubmit(selectedVerdict.value, body, comments.length) && !speech.blocksSubmission)
           }

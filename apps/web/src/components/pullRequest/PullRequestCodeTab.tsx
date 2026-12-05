@@ -205,6 +205,8 @@ interface DiffSlice {
   readonly truncated: boolean;
   readonly nextCursor: string | null;
   readonly omittedFileStats: ReadonlyArray<PullRequestOmittedFileStat>;
+  /** The head the pull request reported when this page arrived; review positions point into it. */
+  readonly headSha: string | undefined;
 }
 
 // Show host counts outside the shadow root; hunk totals are zero when hosts withhold hunks.
@@ -586,6 +588,7 @@ function PullRequestCodeTab({
         truncated: data.truncated,
         nextCursor: data.nextCursor,
         omittedFileStats: data.omittedFileStats ?? [],
+        headSha: detail.headSha,
       };
       const index = slices.findIndex((slice) => slice.cursor === cursor);
       if (index === -1) {
@@ -609,7 +612,10 @@ function PullRequestCodeTab({
           );
         })
       ) {
-        return previous;
+        // An unchanged page at a new head keeps its lines, so the kept slices move with it.
+        return slices.every((slice) => slice.headSha === next.headSha)
+          ? previous
+          : { ...previous, slices: slices.map((slice) => ({ ...slice, headSha: next.headSha })) };
       }
       // Drop later slices when replacing a changed page; their cursors target the old diff.
       return { key: scopeKey, cursor, slices: [...slices.slice(0, index), next] };
@@ -707,7 +713,10 @@ function PullRequestCodeTab({
     reply: hostReview.reply && detail.viewerPermissions.comment,
     resolve: hostReview.resolve && detail.viewerPermissions.resolve,
   };
-  const canCommentOnLines = review.inlineComment && commit === null;
+  // Pages fetched across a push mix revisions; their positions cannot be saved as one head.
+  const diffHeadShas = new Set(loadedSlices.map((slice) => slice.headSha));
+  const [diffHeadSha] = diffHeadShas;
+  const canCommentOnLines = review.inlineComment && commit === null && diffHeadShas.size <= 1;
   const rangeComments = hostReview.rangeComment === true;
   // Agent context is local, so it does not require host comment permission.
   const canSelectLines =
@@ -744,6 +753,7 @@ function PullRequestCodeTab({
         truncated: false,
         nextCursor: null,
         omittedFileStats: [],
+        headSha: undefined,
       },
       `pull-request:${scopeKey}:withheld:${path}`,
       // Cut lines can match up to the cut and differ after it; hiding them would drop changes.
@@ -905,7 +915,7 @@ function PullRequestCodeTab({
     }
     if (commit === null) {
       for (const comment of pendingComments) {
-        if (comment.path !== path || isOutdatedReviewComment(comment, detail.headSha)) continue;
+        if (comment.path !== path || isOutdatedReviewComment(comment, diffHeadSha)) continue;
         const anchor = getReviewPositionAnchor(comment.position);
         groupAt(anchor.side, anchor.line).pending.push(comment);
       }
@@ -1438,7 +1448,7 @@ function PullRequestCodeTab({
             }
             addComment(reviewKey, {
               id: nextPendingReviewCommentId(),
-              ...(detail.headSha === undefined ? {} : { headSha: detail.headSha }),
+              ...(diffHeadSha === undefined ? {} : { headSha: diffHeadSha }),
               path: draft.path,
               ...(draft.oldPath === null ? {} : { oldPath: draft.oldPath }),
               ...(draft.startPosition === undefined ? {} : { startPosition: draft.startPosition }),
