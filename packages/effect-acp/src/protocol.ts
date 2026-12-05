@@ -116,6 +116,14 @@ export interface AcpPatchedProtocolOptions {
     error: AcpError.AcpError,
   ) => Effect.Effect<void, never>;
   readonly onOutgoingResponse?: (requestId: string) => Effect.Effect<void, never>;
+  /**
+   * Sees each successful reply to one of `methods` in wire order: before the caller gets it and
+   * before any message read after it.
+   */
+  readonly onRequestSucceeded?: {
+    readonly methods: ReadonlySet<string>;
+    readonly handle: (method: string, payload: unknown, result: unknown) => Effect.Effect<void>;
+  };
   readonly testHooks?: {
     readonly onOutgoingWriteAdmitted?: () => Effect.Effect<void>;
     readonly onOutgoingWriterExit?: (input: {
@@ -357,6 +365,10 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   const terminationHandled = yield* Ref.make(false);
   const terminationFailure = yield* Deferred.make<never, AcpError.AcpError>();
   const extPending = yield* Ref.make(new Map<string, AcpPendingRequest>());
+  const observedRequests = new Map<
+    string,
+    { readonly method: string; readonly payload: unknown }
+  >();
 
   const ensureActive = Ref.get(terminationHandled).pipe(
     Effect.flatMap((terminated) => (terminated ? Deferred.await(terminationFailure) : Effect.void)),
@@ -435,6 +447,12 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       }
       if (options.testHooks?.onOutgoingWriteAdmitted !== undefined) {
         yield* options.testHooks.onOutgoingWriteAdmitted();
+      }
+      if (
+        message._tag === "Request" &&
+        options.onRequestSucceeded?.methods.has(message.tag) === true
+      ) {
+        observedRequests.set(String(message.id), { method: message.tag, payload: message.payload });
       }
       yield* Queue.offer(outgoing, {
         payload: encoded,
@@ -761,12 +779,27 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       ? Queue.offer(clientQueue, message).pipe(Effect.asVoid)
       : Effect.void;
 
+  const observeExit = Effect.fn("observeExit")(function* (message: RpcMessage.ResponseExitEncoded) {
+    if (!isEffectRpcRequestId(message.requestId)) return;
+    const key = String(message.requestId);
+    const observed = observedRequests.get(key);
+    if (observed === undefined) return;
+    observedRequests.delete(key);
+    if (message.exit._tag === "Success" && options.onRequestSucceeded !== undefined) {
+      yield* options.onRequestSucceeded.handle(
+        observed.method,
+        observed.payload,
+        message.exit.value,
+      );
+    }
+  });
+
   const handleExitEncoded = (message: RpcMessage.ResponseExitEncoded) =>
     Ref.get(extPending).pipe(
       Effect.flatMap((pending) => {
         const pendingRequest = pending.get(acpRequestIdentity(message.requestId));
         if (!pendingRequest) {
-          return forwardToRpcClient(message);
+          return observeExit(message).pipe(Effect.andThen(forwardToRpcClient(message)));
         }
         if (message.exit._tag === "Success") {
           return completeExtPendingSuccess(message.requestId, message.exit.value);

@@ -46,9 +46,12 @@ const LogoutRpc = Rpc.make(AGENT_METHODS.auth_logout, {
   error: AcpSchema.Error,
 });
 
+// The pinned ACP schema predates setup-time command advertisements.
+const setupCommandFields = { availableCommands: Schema.optionalKey(Schema.Unknown) };
+
 const NewSessionRpc = Rpc.make(AGENT_METHODS.session_new, {
   payload: AcpSchema.NewSessionRequest,
-  success: AcpSchema.NewSessionResponse,
+  success: Schema.Struct({ ...AcpSchema.NewSessionResponse.fields, ...setupCommandFields }),
   error: AcpSchema.Error,
 });
 
@@ -60,13 +63,13 @@ const ListSessionsRpc = Rpc.make(AGENT_METHODS.session_list, {
 
 const ForkSessionRpc = Rpc.make(AGENT_METHODS.session_fork, {
   payload: AcpSchema.ForkSessionRequest,
-  success: AcpSchema.ForkSessionResponse,
+  success: Schema.Struct({ ...AcpSchema.ForkSessionResponse.fields, ...setupCommandFields }),
   error: AcpSchema.Error,
 });
 
 const ResumeSessionRpc = Rpc.make(AGENT_METHODS.session_resume, {
   payload: AcpSchema.ResumeSessionRequest,
-  success: AcpSchema.ResumeSessionResponse,
+  success: Schema.Struct({ ...AcpSchema.ResumeSessionResponse.fields, ...setupCommandFields }),
   error: AcpSchema.Error,
 });
 
@@ -161,9 +164,6 @@ const CompatLogoutV1Rpc = Rpc.make(V1_AGENT_METHODS.logout, {
   success: AcpSchemaV1.LogoutResponse,
   error: AcpSchemaV1.Error,
 });
-
-// The pinned ACP schema predates setup-time command advertisements.
-const setupCommandFields = { availableCommands: Schema.optionalKey(Schema.Unknown) };
 
 const CompatNewSessionRpc = Rpc.make(AGENT_METHODS.session_new, {
   payload: Schema.Union([AcpSchema.NewSessionRequest, AcpSchemaV1.NewSessionRequest]),

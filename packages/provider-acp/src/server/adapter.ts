@@ -11456,13 +11456,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
               }
             }
-            // Checked after activation: a loaded session advertises its own commands.
+            // Checked after activation: a loaded session advertises its own commands. An empty
+            // list (often the setup reply's) is not final: agents may announce commands after it.
             const compactionSetup = yield* Ref.get(activeSessionSetup);
             const sessionCommandNames =
               flavor.compactViaAdvertisedCommand === true && isCompactionMessage(turnInput.message)
                 ? yield* SubscriptionRef.changes(advertisedCommandNames).pipe(
                     Stream.map((names) => names.get(requestedSessionId)),
-                    Stream.filter((names) => names !== undefined),
+                    Stream.filter(
+                      (names): names is ReadonlySet<string> =>
+                        names !== undefined && names.size > 0,
+                    ),
                     Stream.runHead,
                     Effect.timeoutOption(ACP_LOADED_COMMANDS_WAIT),
                     Effect.map(Option.flatten),

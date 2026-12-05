@@ -382,7 +382,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         assert.equal(streamed.length, 2);
         assert.equal(streamed[0]?._tag, "SessionUpdate");
         assert.equal(streamed[1]?._tag, "ElicitationComplete");
-        assert.equal((yield* Ref.get(updates)).length, 2);
+        assert.equal((yield* Ref.get(updates)).length, 3);
         assert.equal((yield* Ref.get(elicitationCompletions)).length, 1);
         assert.deepEqual(yield* Ref.get(typedRequests), [{ message: "hello from typed request" }]);
         assert.deepEqual(yield* Ref.get(typedNotifications), [{ count: 2 }]);
@@ -510,7 +510,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           Ref.update(elicitationCompletions, (current) => [...current, notification]),
         );
 
-        assert.equal((yield* Ref.get(updates)).length, 2);
+        assert.equal((yield* Ref.get(updates)).length, 3);
         assert.equal((yield* Ref.get(elicitationCompletions)).length, 1);
         assert.deepEqual(yield* Ref.get(typedRequests), [{ message: "hello from typed request" }]);
         assert.deepEqual(yield* Ref.get(typedNotifications), [{ count: 2 }]);
@@ -971,7 +971,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
       }),
   );
 
-  it.effect("keeps advertised ACP v2 commands from new, resume and fork replies", () =>
+  it.effect("publishes ACP v2 setup reply commands, an omitted list as none", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const acp = yield* AcpClient.make(stdio);
@@ -979,7 +979,12 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
       yield* acp.handleSessionUpdate((notification) =>
         Ref.update(notifications, (current) => [...current, notification]),
       );
-      const exchange = <A, E, R>(request: Effect.Effect<A, E, R>, result: unknown) =>
+      // `followedBy` arrives in the same chunk as the reply.
+      const exchange = <A, E, R>(
+        request: Effect.Effect<A, E, R>,
+        result: unknown,
+        followedBy?: unknown,
+      ) =>
         Effect.gen(function* () {
           const fiber = yield* request.pipe(Effect.forkScoped);
           const { id } = yield* Queue.take(output).pipe(
@@ -991,14 +996,20 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
               ),
             ),
           );
-          yield* Queue.offer(
-            input,
-            yield* encodeJsonl(jsonRpcResponse(Schema.Unknown), {
-              jsonrpc: "2.0",
-              id,
-              result,
-            }),
-          );
+          const reply = yield* encodeJsonl(jsonRpcResponse(Schema.Unknown), {
+            jsonrpc: "2.0",
+            id,
+            result,
+          });
+          const update =
+            followedBy === undefined
+              ? new Uint8Array()
+              : yield* encodeJsonl(SessionUpdateNotification, {
+                  jsonrpc: "2.0",
+                  method: "session/update",
+                  params: followedBy,
+                });
+          yield* Queue.offer(input, new Uint8Array([...reply, ...update]));
           return yield* Fiber.join(fiber);
         });
 
@@ -1046,15 +1057,18 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         yield* exchange(acp.agent.loadSession({ cwd, sessionId }), { availableCommands }),
         { availableCommands: expected },
       );
-      assert.notProperty(
-        yield* exchange(acp.agent.resumeSession({ cwd, sessionId }), {}),
-        "availableCommands",
-      );
+      assert.deepInclude(yield* exchange(acp.agent.resumeSession({ cwd, sessionId }), {}), {
+        availableCommands: [],
+      });
       assert.deepInclude(
-        yield* exchange(acp.agent.forkSession({ cwd, sessionId }), {
-          sessionId: "fork",
-          availableCommands,
-        }),
+        yield* exchange(
+          acp.agent.forkSession({ cwd, sessionId }),
+          { sessionId: "fork", availableCommands },
+          {
+            sessionId: "fork",
+            update: { sessionUpdate: "available_commands_update", availableCommands: [] },
+          },
+        ),
         { availableCommands: expected },
       );
       assert.deepEqual(
@@ -1063,7 +1077,9 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           [sessionId, { sessionUpdate: "available_commands_update", availableCommands: expected }],
           [sessionId, { sessionUpdate: "available_commands_update", availableCommands: [] }],
           [sessionId, { sessionUpdate: "available_commands_update", availableCommands: expected }],
+          [sessionId, { sessionUpdate: "available_commands_update", availableCommands: [] }],
           ["fork", { sessionUpdate: "available_commands_update", availableCommands: expected }],
+          ["fork", { sessionUpdate: "available_commands_update", availableCommands: [] }],
         ],
       );
     }),

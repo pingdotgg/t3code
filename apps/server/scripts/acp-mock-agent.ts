@@ -476,17 +476,11 @@ const program = Effect.gen(function* () {
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
   const delayedLoadReplied = yield* Deferred.make<void>();
-  const publishAntigravityCommands = (targetSessionId: string) =>
-    agent.client.sessionUpdate({
-      sessionId: targetSessionId,
-      update: {
-        sessionUpdate: "available_commands_update",
-        availableCommands: [
-          { name: "plan", description: "Plan a task", input: { hint: "task" } },
-          { name: "logout", description: "Sign out" },
-        ],
-      },
-    });
+  // ACP v2 setup replies carry the session's complete command list.
+  const antigravityCommands = [
+    { name: "plan", description: "Plan a task", input: { type: "text" as const, hint: "task" } },
+    { name: "logout", description: "Sign out" },
+  ];
 
   const finishPrompt = (
     targetSessionId: string,
@@ -594,9 +588,6 @@ const program = Effect.gen(function* () {
       if (newSessionErrorData !== undefined) {
         return yield* AcpError.AcpRequestError.internalError("Internal error", newSessionErrorData);
       }
-      if (antigravityProfile) {
-        yield* publishAntigravityCommands(sessionId);
-      }
       if (advertisedCommandNames.length > 0) {
         const publishCommands = agent.client.sessionUpdate({
           sessionId,
@@ -620,6 +611,7 @@ const program = Effect.gen(function* () {
       return {
         sessionId,
         configOptions: configOptions(),
+        ...(antigravityProfile ? { availableCommands: antigravityCommands } : {}),
       };
     }),
   );
@@ -638,12 +630,12 @@ const program = Effect.gen(function* () {
         if (antigravityResumeThoughtLevel) {
           currentAntigravityThoughtLevel = antigravityResumeThoughtLevel;
         }
-        yield* publishAntigravityCommands(request.sessionId);
       }
       return {
         modes: modeState(),
         models: modelState(),
         configOptions: configOptions(),
+        ...(antigravityProfile ? { availableCommands: antigravityCommands } : {}),
         _meta: { nativeResume: true },
       };
     }),

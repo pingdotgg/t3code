@@ -738,6 +738,35 @@ const decodeSetupCommandTextInput = Schema.decodeUnknownOption(
   }),
 );
 
+// A v2 setup reply carries the session's complete command list; omitting it means none.
+function decodeSetupCommands(
+  availableCommands: unknown,
+): ReadonlyArray<AcpSchema.AvailableCommand> {
+  if (!Array.isArray(availableCommands)) return [];
+  return availableCommands.flatMap((entry): ReadonlyArray<AcpSchema.AvailableCommand> => {
+    const decoded = decodeSetupCommand(entry);
+    if (Option.isNone(decoded)) return [];
+    const { name, description, input, _meta } = decoded.value;
+    const textInput = decodeSetupCommandTextInput(input);
+    return [
+      {
+        name,
+        description,
+        input: Option.isSome(textInput) ? { type: "text", hint: textInput.value.hint } : null,
+        ...(_meta === undefined ? {} : { _meta }),
+      },
+    ];
+  });
+}
+
+const readSessionId = (value: unknown) =>
+  Predicate.hasProperty(value, "sessionId") && typeof value.sessionId === "string"
+    ? value.sessionId
+    : undefined;
+
+const readAvailableCommands = (value: unknown) =>
+  Predicate.hasProperty(value, "availableCommands") ? value.availableCommands : undefined;
+
 function normalizeV1SessionSetupResponse<A extends { readonly availableCommands?: unknown }>(
   response: A,
 ) {
@@ -753,26 +782,10 @@ function normalizeV2SessionSetupResponse(
   ) & { readonly availableCommands?: unknown },
 ) {
   const configOptions = normalizeConfigOptions(response.configOptions);
-  const availableCommands = Array.isArray(response.availableCommands)
-    ? response.availableCommands.flatMap((entry): ReadonlyArray<AcpSchema.AvailableCommand> => {
-        const decoded = decodeSetupCommand(entry);
-        if (Option.isNone(decoded)) return [];
-        const { name, description, input, _meta } = decoded.value;
-        const textInput = decodeSetupCommandTextInput(input);
-        return [
-          {
-            name,
-            description,
-            input: Option.isSome(textInput) ? { type: "text", hint: textInput.value.hint } : null,
-            ...(_meta === undefined ? {} : { _meta }),
-          },
-        ];
-      })
-    : undefined;
   return {
     ...("sessionId" in response ? { sessionId: response.sessionId } : {}),
     ...(configOptions === undefined ? {} : { configOptions }),
-    ...(availableCommands === undefined ? {} : { availableCommands }),
+    availableCommands: decodeSetupCommands(response.availableCommands),
     ...(response._meta === undefined ? {} : { _meta: response._meta }),
   };
 }
@@ -933,23 +946,6 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
       : Effect.fail(AcpError.AcpRequestError.methodNotFound(method));
   };
 
-  // An omitted list stays a no-op: agents may announce commands by notification around the reply,
-  // and clearing on omission would drop those.
-  const publishSetupCommands = (
-    sessionId: string,
-    availableCommands: ReadonlyArray<AcpSchema.AvailableCommand> | undefined,
-  ) =>
-    availableCommands === undefined
-      ? Effect.void
-      : dispatchNotification({
-          _tag: "SessionUpdate",
-          method: "session/update",
-          params: {
-            sessionId,
-            update: { sessionUpdate: "available_commands_update", availableCommands },
-          },
-        });
-
   const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
     stdio: stdio,
     ...(terminationError ? { terminationError } : {}),
@@ -990,6 +986,34 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
     },
     onNotification: dispatchNotification,
     onExtRequest: dispatchExtRequest,
+    // A setup reply replaces the session's command list. Publishing it in wire order keeps any
+    // update sent after the reply in force.
+    onRequestSucceeded: {
+      methods: new Set([
+        AGENT_METHODS.session_new,
+        AGENT_METHODS.session_resume,
+        AGENT_METHODS.session_fork,
+      ]),
+      handle: (method, payload, result) => {
+        if (negotiatedProtocolGeneration === 1) return Effect.void;
+        const sessionId =
+          method === AGENT_METHODS.session_resume ? readSessionId(payload) : readSessionId(result);
+        if (sessionId === undefined) return Effect.void;
+        return isolateNotificationHandler(
+          dispatchNotification({
+            _tag: "SessionUpdate",
+            method: "session/update",
+            params: {
+              sessionId,
+              update: {
+                sessionUpdate: "available_commands_update",
+                availableCommands: decodeSetupCommands(readAvailableCommands(result)),
+              },
+            },
+          }),
+        );
+      },
+    },
   });
 
   const requestContext = (
@@ -1216,9 +1240,6 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                     response as AcpSchemaV2.NewSessionResponse,
                   ) as AcpSchema.NewSessionResponse,
               ),
-              Effect.tap(({ sessionId, availableCommands }) =>
-                publishSetupCommands(sessionId, availableCommands),
-              ),
             ),
       loadSession: (payload) =>
         negotiatedProtocolGeneration === 1
@@ -1235,9 +1256,6 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                   normalizeV2SessionSetupResponse(
                     response as AcpSchemaV2.ResumeSessionResponse,
                   ) as AcpSchema.LoadSessionResponse,
-              ),
-              Effect.tap(({ availableCommands }) =>
-                publishSetupCommands(payload.sessionId, availableCommands),
               ),
             ),
       listSessions: (payload) =>
@@ -1265,9 +1283,6 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                     response as AcpSchemaV2.ForkSessionResponse,
                   ) as AcpSchema.ForkSessionResponse,
               ),
-              Effect.tap(({ sessionId, availableCommands }) =>
-                publishSetupCommands(sessionId, availableCommands),
-              ),
             ),
       resumeSession: (payload) =>
         negotiatedProtocolGeneration === 1
@@ -1291,9 +1306,6 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
                   normalizeV2SessionSetupResponse(
                     response as AcpSchemaV2.ResumeSessionResponse,
                   ) as AcpSchema.ResumeSessionResponse,
-              ),
-              Effect.tap(({ availableCommands }) =>
-                publishSetupCommands(payload.sessionId, availableCommands),
               ),
             ),
       closeSession: (payload) =>

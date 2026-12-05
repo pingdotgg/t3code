@@ -22,6 +22,11 @@ import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRunti
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+// Each setup reply publishes the session's command list ahead of the events under test.
+const withoutCommandUpdates = <A extends { readonly _tag: string }, E, R>(
+  events: Stream.Stream<A, E, R>,
+) => events.pipe(Stream.filter((event) => event._tag !== "AvailableCommandsUpdated"));
+
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const mockAgentPath = NodePath.join(__dirname, "../../../scripts/acp-mock-agent.ts");
 const mockAgentCommand = process.execPath;
@@ -236,7 +241,10 @@ describe("AcpSessionRuntime", () => {
       yield* runtime.start();
       expect(yield* Deferred.isDone(stopped)).toBe(false);
       yield* runtime.notify("_test/exit", {});
-      const events = yield* runtime.getEvents().pipe(Stream.take(1), Stream.runCollect);
+      const events = yield* withoutCommandUpdates(runtime.getEvents()).pipe(
+        Stream.take(1),
+        Stream.runCollect,
+      );
       expect(yield* Deferred.await(stopped)).toBe("t3code-acp-test.scope");
       const event = events[0];
       expect(event).toMatchObject({ _tag: "ConnectionTerminated", error: { code: 19 } });
@@ -677,7 +685,9 @@ describe("AcpSessionRuntime", () => {
       });
       expect(promptResult).toMatchObject({ stopReason: "end_turn" });
 
-      const notes = Array.from(yield* Stream.runCollect(Stream.take(runtime.getEvents(), 4)));
+      const notes = Array.from(
+        yield* Stream.runCollect(Stream.take(withoutCommandUpdates(runtime.getEvents()), 4)),
+      );
       expect(notes).toHaveLength(4);
       expect(notes.map((note) => note._tag)).toEqual([
         "PlanUpdated",
@@ -768,7 +778,9 @@ describe("AcpSessionRuntime", () => {
       });
       expect(promptResult).toMatchObject({ stopReason: "end_turn" });
 
-      const notes = Array.from(yield* Stream.runCollect(Stream.take(runtime.getEvents(), 4)));
+      const notes = Array.from(
+        yield* Stream.runCollect(Stream.take(withoutCommandUpdates(runtime.getEvents()), 4)),
+      );
       expect(notes.map((note) => note._tag)).toEqual([
         "AssistantItemStarted",
         "ContentDelta",
@@ -812,7 +824,9 @@ describe("AcpSessionRuntime", () => {
       });
       expect(promptResult).toMatchObject({ stopReason: "end_turn" });
 
-      const notes = Array.from(yield* Stream.runCollect(Stream.take(runtime.getEvents(), 7)));
+      const notes = Array.from(
+        yield* Stream.runCollect(Stream.take(withoutCommandUpdates(runtime.getEvents()), 7)),
+      );
       expect(notes.map((note) => note._tag)).toEqual([
         "AssistantItemStarted",
         "ContentDelta",
@@ -873,7 +887,9 @@ describe("AcpSessionRuntime", () => {
       });
       expect(promptResult).toMatchObject({ stopReason: "end_turn" });
 
-      const notes = Array.from(yield* Stream.runCollect(Stream.take(runtime.getEvents(), 3)));
+      const notes = Array.from(
+        yield* Stream.runCollect(Stream.take(withoutCommandUpdates(runtime.getEvents()), 3)),
+      );
       expect(notes.map((note) => note._tag)).toEqual([
         "ToolCallUpdated",
         "ToolCallUpdated",
@@ -1026,7 +1042,9 @@ describe("AcpSessionRuntime", () => {
       yield* runtime.prompt({
         prompt: [{ type: "text", text: "hi" }],
       });
-      const notes = Array.from(yield* Stream.runCollect(Stream.take(runtime.getEvents(), 4)));
+      const notes = Array.from(
+        yield* Stream.runCollect(Stream.take(withoutCommandUpdates(runtime.getEvents()), 4)),
+      );
       expect(notes.map((note) => note._tag)).toEqual([
         "PlanUpdated",
         "AssistantItemStarted",
