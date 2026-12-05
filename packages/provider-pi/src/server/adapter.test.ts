@@ -70,6 +70,7 @@ const layerTest = Layer.mergeAll(
 const decodeUserInputQuestions = Schema.decodeUnknownSync(
   Schema.Array(OrchestrationV2UserInputQuestion),
 );
+const encodeUserInputQuestions = Schema.encodeSync(Schema.Array(OrchestrationV2UserInputQuestion));
 
 const isProviderProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 const decodeJsonLine = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -5598,47 +5599,50 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("emits a valid empty select option and returns its original value", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const { runtime, takeEvent } = yield* openRuntime(fake);
-      yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      yield* fake.emit({
-        type: "extension_ui_request",
-        id: "ui-select",
-        method: "select",
-        title: "Pick a tag",
-        options: ["stable", ""],
-      });
-      const event = yield* takeEvent(
-        (event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "user_input_request",
-      );
-      if (event.type !== "turn_item.updated" || event.turnItem.type !== "user_input_request") {
-        return assert.fail("expected a user input request");
-      }
-      const questions = decodeUserInputQuestions(event.turnItem.questions);
-      assert.deepEqual(
-        questions[0]?.options.map((option) => [option.label, option.value]),
-        [
-          ["stable", "stable"],
-          ["Empty value", ""],
-        ],
-      );
-      assert.equal(questions[0]?.header, "Question");
-      assert.equal(questions[0]?.question, "Pick a tag");
-      yield* runtime.respondToRuntimeRequest({
-        requestId: event.turnItem.requestId,
-        answers: { "ui-select": "" },
-      });
-      const response = yield* fake.takeRequest("extension_ui_response");
-      assert.equal(response["value"], "");
-      assert.isUndefined(response["cancelled"]);
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  it.effect.each(["", " \t"])(
+    "emits a valid blank select option (%j) and returns its original value",
+    (blankOption) =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "ui-select",
+          method: "select",
+          title: "Pick a tag",
+          options: ["stable", blankOption],
+        });
+        const event = yield* takeEvent(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "user_input_request",
+        );
+        if (event.type !== "turn_item.updated" || event.turnItem.type !== "user_input_request") {
+          return assert.fail("expected a user input request");
+        }
+        const encoded = encodeUserInputQuestions(event.turnItem.questions);
+        const questions = decodeUserInputQuestions(encoded);
+        assert.deepEqual(
+          questions[0]?.options.map((option) => [option.label, option.description, option.value]),
+          [
+            ["stable", "stable", "stable"],
+            ["Empty value", "Empty value", blankOption],
+          ],
+        );
+        assert.equal(questions[0]?.header, "Question");
+        assert.equal(questions[0]?.question, "Pick a tag");
+        yield* runtime.respondToRuntimeRequest({
+          requestId: event.turnItem.requestId,
+          answers: { "ui-select": blankOption },
+        });
+        const response = yield* fake.takeRequest("extension_ui_response");
+        assert.equal(response["value"], blankOption);
+        assert.isUndefined(response["cancelled"]);
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("renders an ask_user_question select from the tool call's structured question", () =>
