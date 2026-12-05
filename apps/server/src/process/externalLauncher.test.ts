@@ -716,6 +716,9 @@ for (const wsl of [false, true]) {
           spawnedCommands.filter((command) => command.command !== "xdg-mime"),
           [reveal],
         );
+        const probe = spawnedCommands.find((command) => command.command === "xdg-mime");
+        assert.ok(probe);
+        assert.deepInclude(probe.options, { env: { DISPLAY: undefined }, extendEnv: true });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 }

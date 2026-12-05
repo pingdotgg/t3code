@@ -301,6 +301,10 @@ const hasUsableLinuxDirectoryHandler = Effect.fn("externalLauncher.hasUsableLinu
     return yield* spawner
       .spawn(
         ChildProcess.make("xdg-mime", ["query", "default", "inode/directory"], {
+          // On desktops xdg-utils does not recognize, it falls back to `xprop -root`,
+          // which makes compositors that start Xwayland on demand launch it on every probe.
+          env: { DISPLAY: undefined },
+          extendEnv: true,
           stdin: "ignore",
           stderr: "ignore",
         }),
