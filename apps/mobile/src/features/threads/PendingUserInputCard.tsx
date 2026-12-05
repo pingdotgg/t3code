@@ -8,7 +8,7 @@ import {
   type TextDirection,
 } from "@t3tools/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
-import { Plural, T, useGT, Var } from "gt-react-native";
+import { Plural, T, useGT, Var, plural, part } from "gt-react-native";
 import { useRef } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
@@ -34,7 +34,7 @@ import {
 import { useLiveThreadLinkLabels } from "../../state/entities";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import type { PendingUserInputDraftAnswer } from "../../state/use-selected-thread-requests";
-import type { PendingUserInput } from "../../lib/threadActivity";
+import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
 
 export interface PendingUserInputCardProps {
   readonly environmentId: EnvironmentId;
@@ -173,7 +173,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
 
   const stopButton = props.onStopThread ? (
     <ControlPill
-      accessibilityLabel={gt("Stop", { $context: "verb, stops the thread" })}
+      accessibilityLabel={gt({ context: "verb, stops the thread" })`Stop`}
       icon="stop.fill"
       variant="danger"
       className="h-9 w-9"
@@ -191,10 +191,13 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt(
-          "{count, plural, one {Expand user input, {count} question} other {Expand user input, {count} questions}}",
+        accessibilityLabel={gt`${plural(
           { count: questionCount },
-        )}
+          {
+            one: part`Expand user input, ${{ count: questionCount }} question`,
+            other: part`Expand user input, ${{ count: questionCount }} questions`,
+          },
+        )}`}
         onPress={props.onToggleCollapsed}
         className="min-h-10 flex-1 flex-row items-center gap-2 active:opacity-70"
       >
@@ -210,12 +213,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                   <Var>{questionCount}</Var> question
                 </>
               }
-              other={
-                <>
-                  <Var>{questionCount}</Var> questions
-                </>
-              }
-            />
+            >
+              <Var>{questionCount}</Var> questions
+            </Plural>
           </T>
         </Text>
         <View className="flex-1" />
@@ -241,7 +241,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       <View className="flex-row items-start gap-2">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Collapse user input")}
+          accessibilityLabel={gt`Collapse user input`}
           onPress={props.onToggleCollapsed}
           className="flex-1 flex-row items-start gap-2"
         >
@@ -379,7 +379,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         })}
       </ScrollView>
       <Button
-        label={gt("Submit answers")}
+        label={gt`Submit answers`}
         fullWidth
         tone={props.answers ? "primary" : "secondary"}
         disabled={!props.canOperateThread || responseDisabled || props.answers === null}
@@ -387,7 +387,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       />
       {props.pendingUserInput.dismissible ? (
         <Button
-          label={gt("Dismiss without answering")}
+          label={gt`Dismiss without answering`}
           tone="text"
           disabled={isResponding}
           onPress={() => void props.onDismiss()}

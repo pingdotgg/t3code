@@ -118,15 +118,12 @@ export function QuestionAttachments(props: {
       .then(({ error, rejected }) => {
         const problems = [
           ...(error ? [error] : []),
-          ...(rejected > 0 ? [gt("Too many attachments.")] : []),
+          ...(rejected > 0 ? [gt`Too many attachments.`] : []),
         ];
-        if (problems.length) Dialog.alert(gt("Could not paste image"), problems.join("\n\n"));
+        if (problems.length) Dialog.alert(gt`Could not paste image`, problems.join("\n\n"));
       })
       .catch((error) =>
-        Dialog.alert(
-          gt("Could not paste image"),
-          errorDisplayMessage(error, m) ?? gt("Try again."),
-        ),
+        Dialog.alert(gt`Could not paste image`, errorDisplayMessage(error, m) ?? gt`Try again.`),
       )
       .finally(preparation.finish);
   });
@@ -152,11 +149,11 @@ export function QuestionAttachments(props: {
         append: (attachments) => append(key, attachments),
       });
       if (result.error || result.rejected > 0)
-        Dialog.alert(gt("Could not attach file"), result.error ?? gt("Too many attachments."));
+        Dialog.alert(gt`Could not attach file`, result.error ?? gt`Too many attachments.`);
     });
     if (AsyncResult.isFailure(picked)) {
       const error = squashAtomCommandFailure(picked);
-      Dialog.alert(gt("Could not attach file"), errorDisplayMessage(error, m) ?? gt("Try again."));
+      Dialog.alert(gt`Could not attach file`, errorDisplayMessage(error, m) ?? gt`Try again.`);
     }
   };
   return (
@@ -209,7 +206,7 @@ export function QuestionAttachments(props: {
             focusedRef.current = false;
             onInputFocusChange?.(false);
           }}
-          placeholder={gt("Or type a custom answer")}
+          placeholder={gt`Or type a custom answer`}
           className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
         />
       </TextInputWrapper>

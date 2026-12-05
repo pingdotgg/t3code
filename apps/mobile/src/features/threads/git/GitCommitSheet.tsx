@@ -157,12 +157,12 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
     <FitSheet
       header={
         <SheetHeader
-          title={gt("Commit changes")}
-          subtitle={[repository?.name, gitStatus.data?.refName ?? gt("(detached HEAD)")]
+          title={gt`Commit changes`}
+          subtitle={[repository?.name, gitStatus.data?.refName ?? gt`(detached HEAD)`]
             .filter(Boolean)
             .join(" · ")}
           onCancel={() => navigation.goBack()}
-          accessibilityLabel={gt("Cancel commit")}
+          accessibilityLabel={gt`Cancel commit`}
         />
       }
       keyboardShouldPersistTaps="handled"
@@ -181,10 +181,10 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
         </Text>
         <TextInput
           multiline
-          accessibilityLabel={gt("Commit message")}
+          accessibilityLabel={gt`Commit message`}
           value={dialogCommitMessage}
           onChangeText={setDialogCommitMessage}
-          placeholder={gt("Describe your changes…")}
+          placeholder={gt`Describe your changes…`}
           textAlignVertical="top"
           className="min-h-24 rounded-xl bg-subtle px-4 py-3 text-base"
         />
@@ -210,8 +210,8 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
             <Button
               label={
                 allSelected
-                  ? gt("Deselect all")
-                  : gt("Select all", { $context: "selects every changed file to commit" })
+                  ? gt`Deselect all`
+                  : gt({ context: "selects every changed file to commit" })`Select all`
               }
               tone="text"
               onPress={() =>
@@ -297,7 +297,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       </View>
       <View className="gap-2">
         <Button
-          label={gt("Commit changes")}
+          label={gt`Commit changes`}
           icon="checkmark"
           tone="primary"
           fullWidth
@@ -305,7 +305,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
           onPress={() => void runCommitAction(false)}
         />
         <Button
-          label={gt("Commit on a new branch")}
+          label={gt`Commit on a new branch`}
           icon="arrow.branch"
           tone="text"
           fullWidth
