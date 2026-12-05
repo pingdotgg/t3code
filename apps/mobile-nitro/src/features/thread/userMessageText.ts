@@ -12,7 +12,23 @@ const LIST_MARKER = /^(\s*)(?:(\d+)([.)])|([-+]))(?=\s)/;
 const FENCE = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[ \t>]*(`{3,}|~{3,})/;
 // Also inside a blockquote, where the indent follows the `>` markers.
 const INDENTED_CODE = /^(?:[ \t]{0,3}>[ \t]?)*(?: {4}|\t)/;
+// A code span: a backtick run that is not escaped, up to the same run within its paragraph.
+const CODE_SPAN = /(?<![\\`])(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g;
+// A `$skill` mention under any currency sign, as apps/mobile recognises them.
+const SKILL_MENTION = /\p{Sc}[A-Za-z0-9]/u;
 const MAX_CACHED = 256;
+
+/** Where the line breaks inside code spans are: an unmatched or escaped backtick opens none. */
+function codeSpanBreaks(text: string): ReadonlySet<number> {
+  const breaks = new Set<number>();
+  if (!text.includes("`")) return breaks;
+  for (const span of text.matchAll(CODE_SPAN)) {
+    for (let at = span[0].indexOf("\n"); at >= 0; at = span[0].indexOf("\n", at + 1)) {
+      breaks.add(span.index + at);
+    }
+  }
+  return breaks;
+}
 
 const cache = new Map<string, string>();
 
@@ -22,12 +38,17 @@ const cache = new Map<string, string>();
  */
 function withHardBreaks(markdown: string): string {
   if (!markdown.includes("\n")) return markdown;
-  const lines = markdown.replaceAll("\r\n", "\n").split("\n");
+  const text = markdown.replaceAll("\r\n", "\n");
+  const lines = text.split("\n");
+  const inCodeSpan = codeSpanBreaks(text);
   let fence: string | null = null;
-  let inCodeSpan = false;
+  let lineEnd = -1;
   for (let index = 0; index < lines.length - 1; index += 1) {
     const line = lines[index]!;
-    const marker = FENCE.exec(line)?.[1];
+    lineEnd += line.length + 1;
+    // Indented code is code even when it reads like a fence.
+    const marker: string | undefined =
+      fence === null && INDENTED_CODE.test(line) ? undefined : FENCE.exec(line)?.[1];
     if (fence !== null) {
       // A closing fence is the marker alone: text after it makes the line code.
       if (
@@ -47,15 +68,9 @@ function withHardBreaks(markdown: string): string {
     }
     // Code keeps its lines as typed: trailing spaces there would become part of the code.
     if (INDENTED_CODE.test(line)) continue;
-    if (line.trim() === "") {
-      inCodeSpan = false;
-      continue;
-    }
-    // A code span left open on a line runs on: its line breaks are part of its text.
-    const wasInCodeSpan = inCodeSpan;
-    if ((line.match(/`+/g)?.length ?? 0) % 2 === 1) inCodeSpan = !inCodeSpan;
-    if (wasInCodeSpan || inCodeSpan) continue;
-    if (lines[index + 1]!.trim() === "" || line.endsWith("\\")) continue;
+    // A line break inside a code span is part of the span's text.
+    if (inCodeSpan.has(lineEnd)) continue;
+    if (line.trim() === "" || lines[index + 1]!.trim() === "" || line.endsWith("\\")) continue;
     lines[index] = `${line}  `;
   }
   return lines.join("\n");
@@ -67,7 +82,7 @@ function withHardBreaks(markdown: string): string {
  * bubble shows as plain text; context references read as their labels in both.
  */
 export function userMessageMarkdown(source: string, shown: string): string | null {
-  if (!MARKDOWN_HINT.test(shown)) return null;
+  if (!MARKDOWN_HINT.test(shown) && !SKILL_MENTION.test(shown)) return null;
   let markdown = cache.get(source);
   if (markdown === undefined) {
     if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!);

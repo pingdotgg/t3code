@@ -464,12 +464,17 @@ function runLinkMenuAction(
         .then(async (url) => {
           if (url === null) return;
           // The file itself, not its link: a share target wants the document.
-          const response = await fetch(url);
-          if (!response.ok) return;
+          const download = new AbortController();
+          const response = await fetch(url, { signal: download.signal });
+          if (!response.ok) {
+            download.abort();
+            return;
+          }
           // The share sheet takes the file through memory, so a large one, or one whose size the
-          // server does not say, goes as its link.
+          // server does not say, goes as its link, and its download stops here.
           const size = Number(response.headers.get("content-length") ?? Number.NaN);
           if (!(size <= MAX_SHARED_FILE_BYTES)) {
+            download.abort();
             shareUrl(url);
             return;
           }
