@@ -11,14 +11,18 @@ import {
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Supervisor from "effect/Supervisor";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -732,7 +736,63 @@ describe("AcpRegistrySupport", () => {
       yield* install("1.2.4").pipe(Effect.scoped);
       expect(yield* fs.exists(lock)).toBe(false);
 
-      const contention = yield* Deferred.make<void>();
+      let retrySleepFiber: Fiber.Fiber<unknown, unknown> | undefined;
+      let retrySleepBlocked = false;
+      let resumeRetrySleepWaiter: (() => void) | undefined;
+      const awaitRetrySleep = Effect.callback<void>((resume) => {
+        if (retrySleepBlocked) {
+          resume(Effect.void);
+          return;
+        }
+        resumeRetrySleepWaiter = () => {
+          resumeRetrySleepWaiter = undefined;
+          resume(Effect.void);
+        };
+        return Effect.sync(() => {
+          resumeRetrySleepWaiter = undefined;
+        });
+      });
+      const testClock = yield* Clock.Clock;
+      const retrySleepClock: Clock.Clock = {
+        ...testClock,
+        sleep: (duration) =>
+          Duration.toMillis(duration) === 500
+            ? Effect.withFiber((fiber) => {
+                retrySleepFiber = fiber;
+                return testClock.sleep(duration).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      if (retrySleepFiber === fiber) {
+                        retrySleepFiber = undefined;
+                        retrySleepBlocked = false;
+                      }
+                    }),
+                  ),
+                );
+              })
+            : testClock.sleep(duration),
+      };
+      const retrySleepSupervisor: Supervisor.Supervisor = {
+        onStart: () => {},
+        onEnd: (fiber) => {
+          if (fiber === retrySleepFiber) {
+            retrySleepFiber = undefined;
+            retrySleepBlocked = false;
+          }
+        },
+        onBlock: (fiber, blockedOn) => {
+          if (fiber === retrySleepFiber && Latch.isLatch(blockedOn)) {
+            retrySleepBlocked = true;
+            const resume = resumeRetrySleepWaiter;
+            if (resume !== undefined) queueMicrotask(resume);
+          }
+        },
+        onUnblock: (fiber) => {
+          if (fiber === retrySleepFiber) {
+            retrySleepBlocked = false;
+          }
+        },
+      };
       const liveOwner = path.join(lock, `${process.pid}-feed`);
       yield* fs.makeDirectory(lock);
       yield* fs.writeFileString(liveOwner, "");
@@ -740,28 +800,22 @@ describe("AcpRegistrySupport", () => {
         cacheDir,
         toolsDir,
         registryUrl,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          readDirectory: (directory) =>
-            fs
-              .readDirectory(directory)
-              .pipe(
-                Effect.tap(() =>
-                  directory === lock ? Deferred.succeed(contention, undefined) : Effect.void,
-                ),
-              ),
-        }),
-      );
+      });
       agent = npmAgent("1.2.3");
       yield* waitingCatalog.refreshIndex();
       const waiting = yield* waitingCatalog
         .resolve(settings(), cacheDir, toolchain.environment)
-        .pipe(Effect.scoped, Effect.forkChild);
-      yield* Deferred.await(contention);
+        .pipe(
+          Effect.scoped,
+          Effect.provideService(Clock.Clock, retrySleepClock),
+          Effect.provide(Supervisor.layer(retrySleepSupervisor)),
+          Effect.forkChild,
+        );
+      yield* awaitRetrySleep;
       yield* TestClock.adjust("31 seconds");
       expect(waiting.pollUnsafe()).toBeUndefined();
       expect(yield* fs.exists(liveOwner)).toBe(true);
+      yield* awaitRetrySleep;
       yield* fs.remove(lock, { recursive: true });
       yield* TestClock.adjust("1 second");
       expect((yield* Fiber.join(waiting)).agent?.version).toBe("1.2.3");
@@ -796,6 +850,10 @@ describe("AcpRegistrySupport", () => {
         yield* otherCatalog.refreshIndex();
         const older = yield* otherCatalog.resolve(settings(), cacheDir, toolchain.environment);
         expect(older.agent?.version).toBe("1.2.4");
+        // Resolving an older cached version must not move the active terminal link backwards.
+        expect(yield* fs.realPath(terminalCommand)).toBe(
+          yield* fs.realPath(selected.spawn.command),
+        );
         yield* install("1.2.6").pipe(Effect.scoped);
         expect(yield* fs.exists(packageAt("1.2.4"))).toBe(true);
       }).pipe(Effect.scoped);
@@ -847,6 +905,119 @@ describe("AcpRegistrySupport", () => {
       const reinstalled = path.join(prefix("1.2.3"), "bin", "example-agent");
       expect((yield* fs.stat(reinstalled)).type).toBe("File");
       yield* fs.readLink(reinstalled).pipe(Effect.flip); // Not a forwarding link.
+
+      // A transient terminal-link failure skips pruning, then retries on validated reuse and discovery.
+      let failTerminalLink = true;
+      const flakyCatalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir,
+        registryUrl,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          symlink: (from, to) => {
+            if (failTerminalLink && to.startsWith(`${terminalPath!}.`)) {
+              failTerminalLink = false;
+              return fs.remove(to, { force: true }).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    Object.assign(new Error("simulated symlink failure"), {
+                      _tag: "PlatformError",
+                      reason: { _tag: "Unknown", cause: new Error("simulated symlink failure") },
+                    }) as never,
+                  ),
+                ),
+              );
+            }
+            return fs.symlink(from, to);
+          },
+        }),
+      );
+      agent = npmAgent("1.2.11");
+      yield* flakyCatalog.refreshIndex();
+      const resolve11 = () =>
+        flakyCatalog.resolve(settings(), cacheDir, {
+          ...toolchain.environment,
+          FAKE_NPM_MANIFEST: encodeUnknownJson({
+            name: "@example/acp",
+            version: "1.2.11",
+            bin: { "example-agent": "dist/cli.js" },
+          }),
+        });
+      yield* resolve11().pipe(Effect.scoped);
+      expect(yield* fs.realPath(terminalCommand)).toBe(
+        yield* fs.realPath(path.join(prefix("1.2.10"), "bin", "example-agent")),
+      );
+      expect(yield* fs.exists(packageAt("1.2.8"))).toBe(true);
+
+      yield* resolve11().pipe(Effect.scoped);
+      expect(yield* fs.realPath(terminalCommand)).toBe(
+        yield* fs.realPath(path.join(prefix("1.2.11"), "bin", "example-agent")),
+      );
+      expect(yield* fs.exists(packageAt("1.2.8"))).toBe(false);
+
+      // Discovery fast path also reconciles an out-of-date terminal link.
+      const receiptsDir = path.join(cacheDir, "acp-registry", "package-installs");
+      for (const receiptFile of yield* fs.readDirectory(receiptsDir)) {
+        yield* fs.remove(path.join(receiptsDir, receiptFile), { force: true });
+      }
+      yield* fs.remove(terminalPath!, { force: true });
+      yield* fs.symlink("1.2.10/npm/bin", terminalPath!);
+      yield* resolve11().pipe(Effect.scoped);
+      expect(yield* fs.realPath(terminalCommand)).toBe(
+        yield* fs.realPath(path.join(prefix("1.2.11"), "bin", "example-agent")),
+      );
+
+      // Linux reads /proc/<pid>/stat without spawning ps; unavailable start times never write an unknown lock.
+      const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const noPsSpawner = ChildProcessSpawner.make((command) =>
+        command._tag === "StandardCommand" && command.command === "/bin/ps"
+          ? realSpawner.spawn(ChildProcess.make("/usr/bin/false"))
+          : realSpawner.spawn(command),
+      );
+      const linuxCatalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir,
+        registryUrl,
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.LinuxLibc, "gnu"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noPsSpawner),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readFileString: (filePath, encoding) => {
+            if (filePath === `/proc/${process.pid}/stat`) {
+              return Effect.succeed(
+                "123 (node) S 1 1 1 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 987654 0 0",
+              );
+            }
+            if (filePath === "/proc/sys/kernel/random/boot_id") {
+              return Effect.succeed("boot-id-1\n");
+            }
+            return fs.readFileString(filePath, encoding);
+          },
+        }),
+      );
+      yield* fs.makeDirectory(lock);
+      yield* fs.writeFileString(path.join(lock, `${process.pid}-${"0".repeat(64)}-dead`), "");
+      yield* linuxCatalog.refreshIndex();
+      yield* linuxCatalog.resolve(settings(), cacheDir, toolchain.environment).pipe(Effect.scoped);
+      expect(yield* fs.exists(lock)).toBe(false);
+
+      const darwinNoPsCatalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir,
+        registryUrl,
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noPsSpawner),
+      );
+      yield* darwinNoPsCatalog.refreshIndex();
+      const missingStart = yield* darwinNoPsCatalog
+        .resolve(settings(), cacheDir, toolchain.environment)
+        .pipe(Effect.scoped, Effect.flip);
+      expect(missingStart.reason).toBe("install_failed");
+      expect(yield* fs.exists(lock)).toBe(false);
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -2391,6 +2562,11 @@ describe("AcpRegistrySupport", () => {
       yield* fileSystem.makeDirectory(`${versionRoot}/linux-x86_64-musl`);
       yield* fileSystem.makeDirectory(`${versionRoot}/npm/bin`, { recursive: true });
       yield* fileSystem.writeFileString(`${versionRoot}/npm/bin/agent`, "package command");
+      yield* fileSystem.writeFileString(`${versionRoot}/npm/bin/linux-x86_64`, "lookalike command");
+      yield* fileSystem.symlink(
+        "1.2.3/npm/bin",
+        `${cacheDir}/tools/example-agent/.npm-terminal-bin`,
+      );
       const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
         cacheDir,
         toolsDir: `${cacheDir}/tools`,
@@ -2405,10 +2581,19 @@ describe("AcpRegistrySupport", () => {
       expect(yield* fileSystem.readFileString(`${versionRoot}/npm/bin/agent`)).toBe(
         "package command",
       );
+      expect(yield* fileSystem.readFileString(`${versionRoot}/npm/bin/linux-x86_64`)).toBe(
+        "lookalike command",
+      );
+      expect(yield* fileSystem.readLink(`${cacheDir}/tools/example-agent/.npm-terminal-bin`)).toBe(
+        "1.2.3/npm/bin",
+      );
       expect(yield* resolver.uninstallManagedBinary({ agentId: "example-agent" })).toEqual({
         agentId: "example-agent",
         removed: false,
       });
+      expect(yield* fileSystem.readFileString(`${versionRoot}/npm/bin/linux-x86_64`)).toBe(
+        "lookalike command",
+      );
     }).pipe(
       Effect.scoped,
       Effect.provide(layerResolver(() => Effect.die("unexpected HTTP request"))),
@@ -2805,6 +2990,27 @@ describe("acpRegistryManagedBinaryDirectories", () => {
       });
       expect(directories).toEqual([
         path.join(cacheDir, "tools", "gemini", ".npm-terminal-bin"),
+        path.join(cacheDir, "tools", "kimi", "1.50.0", "linux-x86_64", "cmd"),
+        path.join(cacheDir, "tools", "kimi", "1.49.0", "linux-x86_64", "bin"),
+      ]);
+
+      // Falls back to the validated receipt bin directory when the terminal link is dangling.
+      yield* fileSystem.remove(path.join(cacheDir, "tools", "gemini", ".npm-terminal-bin"), {
+        force: true,
+      });
+      yield* fileSystem.symlink(
+        "0.55.0/npm/bin",
+        path.join(cacheDir, "tools", "gemini", ".npm-terminal-bin"),
+      );
+      expect(
+        yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+          cacheDir,
+          toolsDir: path.join(cacheDir, "tools"),
+          platform: "linux",
+          architecture: "x64",
+        }),
+      ).toEqual([
+        globalBin,
         path.join(cacheDir, "tools", "kimi", "1.50.0", "linux-x86_64", "cmd"),
         path.join(cacheDir, "tools", "kimi", "1.49.0", "linux-x86_64", "bin"),
       ]);
