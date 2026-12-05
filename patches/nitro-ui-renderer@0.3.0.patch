@@ -1811,7 +1811,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..157ab26571e32602e2df342c3bc813005be0e52d 100644
+index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..ffeaee9ca6392c72f27c0d6ddba4ab794743e559 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,59 @@
@@ -2123,7 +2123,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..157ab26571e32602e2df342c3bc81300
          layoutManager.scrollToPositionWithOffset(anchorPosition, 0)
 +        needsContentLayout = true
 +      }
-+      if (needsContentLayout || hasAnchor) {
++      if (needsContentLayout || hasAnchor || (refreshLayout ?: recyclerView).isLayoutRequested) {
 +        val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
 +        val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
 +        val content = refreshLayout ?: recyclerView
@@ -2236,7 +2236,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..157ab26571e32602e2df342c3bc81300
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -443,8 +648,13 @@ class HybridListView private constructor(
+@@ -443,8 +648,16 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -2244,7 +2244,10 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..157ab26571e32602e2df342c3bc81300
 -      onLayoutRequested?.invoke()
 +      val w = r - l
 +      val h = b - t
-+      if (changed || w != lastWidth || h != lastHeight) {
++      // Only the list's own pass lays out its content. A request left pending there keeps a
++      // recreated Activity from drawing, because it waits for every layout before its first frame.
++      val contentRequested = getChildAt(0)?.isLayoutRequested == true
++      if (changed || w != lastWidth || h != lastHeight || contentRequested) {
 +        lastWidth = w
 +        lastHeight = h
 +        onLayoutRequested?.invoke()
