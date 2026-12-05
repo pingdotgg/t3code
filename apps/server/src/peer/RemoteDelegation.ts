@@ -516,15 +516,16 @@ const make = Effect.gen(function* () {
               cause,
             }),
           ),
-          Effect.mapError(
-            () =>
-              new OrchestratorMcpFailure({
-                code: "orchestration_error",
-                message:
-                  request.clientRequestId === undefined
-                    ? "The message was sent, but its task was not recorded; read the thread for its answer instead of sending it again."
-                    : "The message was sent, but its task was not recorded; send it again with the same clientRequestId to record it.",
-              }),
+          Effect.mapError((error) =>
+            error._tag === "OrchestratorWorkerHistoryPrunedError"
+              ? new OrchestratorMcpFailure({ code: "invalid_request", message: error.message })
+              : new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message:
+                    request.clientRequestId === undefined
+                      ? "The message was sent, but its task was not recorded; read the thread for its answer instead of sending it again."
+                      : "The message was sent, but its task was not recorded; send it again with the same clientRequestId to record it.",
+                }),
           ),
         );
       const taskEvent = recorded.storedEvents.find(

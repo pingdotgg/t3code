@@ -107,6 +107,7 @@ import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import * as ChatProjection from "../fork/chatMode/ChatProjection.ts";
+import { hasPrunedWorkerLedgerTable } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -963,6 +964,28 @@ export const writeThreadTouches = Effect.fnUntraced(function* (
     `;
   }
 });
+
+export const PROJECTION_RECOVERY_PREDICATES = {
+  activeRunStatuses: ["preparing", "starting", "running", "waiting"] as const,
+  terminalRunStatuses: ["completed", "interrupted", "failed", "cancelled", "rolled_back"] as const,
+  unreadSteerRunStatuses: ["completed", "interrupted", "failed", "cancelled"] as const,
+  unreadSteerInputIntents: ["steer", "promoted_queued_to_steer"] as const,
+  activeBackgroundTurnItemTypes: ["command_execution", "dynamic_tool", "subagent"] as const,
+  activeBackgroundTurnItemStatuses: ["pending", "running", "waiting"] as const,
+  liveNodeStatuses: ["pending", "starting", "running", "waiting"] as const,
+  delegatedCompletionDeliverySql:
+    "CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.delegatedCompletion.delivery') = 'object' ELSE 0 END",
+  pendingProviderThreadSql: (alias = "") => {
+    const prefix = alias === "" ? "" : `${alias}.`;
+    return `(${prefix}status = 'active' OR CASE WHEN json_valid(${prefix}payload_json) THEN json_array_length(${prefix}payload_json, '$.pendingBackgroundTasks') > 0 ELSE 0 END)`;
+  },
+  subagentResultChildSql: (alias: string) =>
+    `CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') = 'subagent' AND json_extract(${alias}.payload_json, '$.lineage.parentThreadId') IS NOT NULL AND json_extract(${alias}.payload_json, '$.forkedFrom.type') = 'node' ELSE 0 END`,
+  nonTerminalSessionOrExtensionSql: (alias: string) =>
+    `(${alias}.status NOT IN ('stopped', 'error') OR (${alias}.status = 'error' AND CASE WHEN json_valid(${alias}.payload_json) THEN json_array_length(${alias}.payload_json, '$.extensionStatuses') > 0 ELSE 0 END))`,
+  openRemoteDelegationSql:
+    "origin = 'app_owned' AND child_thread_id IS NULL AND json_type(payload_json, '$.remoteChild') = 'object' AND (json_type(payload_json, '$.result') = 'null' OR (json_extract(payload_json, '$.status') IN ('cancelled', 'interrupted') AND json_type(payload_json, '$.remoteChild.stoppedThere') IS NOT 'true') OR json_type(payload_json, '$.remoteChild.stoppedThere') = 'false')",
+} as const;
 
 export const ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION = 2;
 
@@ -5329,6 +5352,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly exclude?: ReadonlyArray<string>;
         },
       ) {
+        const hasPrunedLedger = kind === "runtime" ? yield* hasPrunedWorkerLedgerTable(sql) : false;
+        const excludePrunedBinding = hasPrunedLedger
+          ? sql`AND NOT EXISTS (SELECT 1 FROM fork_pruned_worker_threads AS pruned WHERE pruned.thread_id = bindings.thread_id)`
+          : sql``;
         const candidates = (() => {
           switch (kind) {
             case "queued-runs":
@@ -5458,6 +5485,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ON threads.thread_id = bindings.thread_id
                   WHERE bindings.provider_session_id = sessions.provider_session_id
                     AND threads.deleted_at IS NULL
+                    ${excludePrunedBinding}
                   ORDER BY bindings.thread_id LIMIT 1
                 )
                 FROM orchestration_v2_projection_provider_sessions AS sessions
@@ -5474,6 +5502,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_provider_session_bindings AS bindings
                     WHERE bindings.provider_session_id = sessions.provider_session_id
+                      ${excludePrunedBinding}
                   )
                 UNION
                 SELECT thread_id FROM pending_provider_threads

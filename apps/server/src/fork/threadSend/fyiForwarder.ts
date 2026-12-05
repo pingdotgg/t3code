@@ -20,8 +20,10 @@ import { McpSchema } from "effect/ai";
 
 import * as ServerConfig from "../../config.ts";
 import type { ThreadManagementSendMode } from "../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
+import { getPrunedWorkerRecordForService } from "../workerThreadPrune/sealedWorkerThreads.ts";
 import { validateThreadSendOptions } from "./threadSend.ts";
 
 const encodeFyiForwardPayloadJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -130,8 +132,10 @@ export const customizeAdvertisedTool = <Options extends { readonly tool: McpSche
 /** Returns true when a thread can accept an external FYI instead of failing on dispatch. */
 function canForwardFyiToThread(
   thread: Pick<OrchestrationV2AppThread, "archivedAt" | "handoff" | "lineage" | "creationSource">,
+  isPrunedWorker = false,
 ): boolean {
   return (
+    !isPrunedWorker &&
     thread.archivedAt === null &&
     thread.handoff?.state !== "departing" &&
     thread.handoff?.state !== "departed" &&
@@ -253,6 +257,9 @@ export const makeFyiForwarder = Effect.gen(function* () {
   const providerRegistry = Option.getOrUndefined(
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
   );
+  const threadManagement = Option.getOrUndefined(
+    yield* Effect.serviceOption(ThreadManagement.ThreadManagementService),
+  );
 
   const resolveDriverKind = (instanceId: ProviderInstanceId) =>
     providerRegistry === undefined
@@ -285,9 +292,13 @@ export const makeFyiForwarder = Effect.gen(function* () {
     }
     const messageId =
       args.input.silent === true ? silentTriggerMessageId(args.messageId) : args.messageId;
+    const isPrunedWorker =
+      requestedMode === "fyi"
+        ? (yield* getPrunedWorkerRecordForService(threadManagement, args.target.id)) !== null
+        : false;
     if (
       requestedMode === "fyi" &&
-      canForwardFyiToThread(args.target) &&
+      canForwardFyiToThread(args.target, isPrunedWorker) &&
       serverConfig !== undefined &&
       processRunner !== undefined &&
       (yield* FyiForwardCommand) !== undefined

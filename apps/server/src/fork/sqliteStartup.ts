@@ -6,6 +6,7 @@ import {
   createMessageSearchTriggers,
   rebuildMessageSearch,
 } from "../orchestration-v2/messageSearchIndex.ts";
+import { ensureSealedWorkerThreadsSchema } from "./workerThreadPrune/sealedWorkerThreads.ts";
 
 const normalizeTriggerSql = (source: string): string =>
   source
@@ -81,4 +82,5 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   yield* sql`DROP TABLE IF EXISTS fork_idle_wake_inflight;`;
   yield* cleanupLegacyFyiIndex(sql);
   yield* syncChatMessageSearchTriggers(sql);
+  yield* ensureSealedWorkerThreadsSchema(sql);
 });

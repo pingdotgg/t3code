@@ -40,6 +40,10 @@ import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
+import {
+  getPrunedWorkerRecordForService,
+  toOrchestratorWorkerHistoryPrunedError,
+} from "../../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
@@ -650,6 +654,13 @@ const make = Effect.gen(function* () {
           message: "Unarchive the thread to move it.",
         });
       }
+      const sealed = yield* getPrunedWorkerRecordForService(threads, thread.id);
+      if (sealed !== null) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: toOrchestratorWorkerHistoryPrunedError(sealed).message,
+        });
+      }
       // Moving on over a broader link would shed the limit this thread arrived with.
       if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
         return yield* new ThreadHandoffError({ reason: "refused", message: STILL_FENCED });
@@ -716,6 +727,13 @@ const make = Effect.gen(function* () {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: "Unarchive the thread to move it.",
+        });
+      }
+      const sealed = yield* getPrunedWorkerRecordForService(threads, thread.id);
+      if (sealed !== null) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: toOrchestratorWorkerHistoryPrunedError(sealed).message,
         });
       }
       // Moving on over a broader link would shed the limit this thread arrived with.

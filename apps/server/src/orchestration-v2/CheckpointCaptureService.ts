@@ -288,6 +288,7 @@ export const layer: Layer.Layer<
             commandType: "checkpoint.capture",
             acceptedAt: capturedAt,
             effects: [],
+            allowedOnSealed: false,
             events: [
               // Root records come last: a client that takes the latest ordinal-0 baseline gets the thread's.
               ...repositoryEvents.flat(),

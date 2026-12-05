@@ -120,6 +120,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
+import { isOrchestratorWorkerHistoryPrunedError } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -3282,7 +3283,7 @@ const make = Effect.gen(function* () {
           stopDelegatedTasks: false,
           reason,
         };
-        yield* threadManagement
+        const childSealed = yield* threadManagement
           .cancelDelegatedTask({
             parentThreadId: scope.thread.threadId,
             taskId: input.taskId,
@@ -3296,6 +3297,10 @@ const make = Effect.gen(function* () {
               }),
           })
           .pipe(
+            Effect.as(false),
+            Effect.catchTags({
+              OrchestratorWorkerHistoryPrunedError: () => Effect.succeed(true),
+            }),
             Effect.mapError((error) =>
               failure(
                 "task_not_cancellable",
@@ -3303,6 +3308,7 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        if (childSealed) return;
         const stopped = yield* threadManagement
           .getThreadRecords(childThreadId, ["runs", "messages"], { messageRoles: ["user"] })
           .pipe(Effect.mapError(threadManagementFailure));
@@ -3917,12 +3923,14 @@ const make = Effect.gen(function* () {
             threadLinkFor(scope, input.threadId, target.thread.title),
           ),
           Effect.mapError((error) =>
-            isThreadManagementError(error)
-              ? threadManagementFailure(error)
-              : failure(
-                  "orchestration_error",
-                  `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                ),
+            isOrchestratorWorkerHistoryPrunedError(error)
+              ? failure("thread_not_sendable", error.message)
+              : isThreadManagementError(error)
+                ? threadManagementFailure(error)
+                : failure(
+                    "orchestration_error",
+                    `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                  ),
           ),
         );
       if (result.delivery === "skipped") return result;

@@ -24,7 +24,12 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ToolFailures from "./ToolFailures.ts";
+import {
+  getPrunedWorkerRecordForService,
+  toOrchestratorWorkerHistoryPrunedError,
+} from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import {
   assertFullAccessNamingLink,
   assertNotLinked,
@@ -484,6 +489,19 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (target === undefined) return yield* here(params);
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
+        if (name === "t3_thread_send" && scope.thread !== undefined) {
+          const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
+          const sealedCaller = yield* getPrunedWorkerRecordForService(
+            Option.getOrUndefined(threads),
+            scope.thread.threadId,
+          ).pipe(Effect.mapError(unavailable));
+          if (sealedCaller !== null) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: toOrchestratorWorkerHistoryPrunedError(sealedCaller).message,
+            });
+          }
+        }
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
         const result = yield* forwarding.value.call(scope, tool, target, {
           ...params,

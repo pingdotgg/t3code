@@ -91,6 +91,7 @@ const GUEST_ACCESS_MESSAGES = {
   too_large: "Attached files can total up to 10 MB per message.",
   unsupported_file: "This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP.",
   files_busy: GUEST_FAILURE.filesBusy,
+  worker_history_pruned: "This worker thread's history was pruned and is sealed.",
 } as const;
 
 /** What a guest is told. The message comes from `reason`, never from a cause. */
@@ -110,6 +111,7 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
       "too_large",
       "unsupported_file",
       "files_busy",
+      "worker_history_pruned",
     ]),
   },
 ) {
@@ -307,7 +309,10 @@ const make = Effect.gen(function* () {
       Effect.mapError(
         (error) =>
           new GuestShareAccessError({
-            reason: guestFailureReason("cause" in error ? error.cause : undefined),
+            reason:
+              error._tag === "OrchestratorWorkerHistoryPrunedError"
+                ? "worker_history_pruned"
+                : guestFailureReason("cause" in error ? error.cause : undefined),
           }),
       ),
     );
@@ -367,7 +372,17 @@ const make = Effect.gen(function* () {
         host,
         expiresAt,
       })
-      .pipe(Effect.mapError(() => new GuestShareCreateError({ reason: "thread_unavailable" })));
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new GuestShareCreateError({
+              reason:
+                error._tag === "OrchestratorWorkerHistoryPrunedError"
+                  ? "worker_history_pruned"
+                  : "thread_unavailable",
+            }),
+        ),
+      );
     const { thread } = yield* orchestrator
       .getThreadRecords(input.threadId, [])
       .pipe(Effect.mapError(() => new GuestShareCreateError({ reason: "read_failed" })));

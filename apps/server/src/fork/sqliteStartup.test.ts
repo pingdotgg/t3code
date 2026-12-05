@@ -467,4 +467,44 @@ describe("fork/sqliteStartup", () => {
         assert.equal(hitsAfter.length, 1);
       }).pipe(Effect.provide(makeLayer())),
   );
+
+  it.effect(
+    "runForkSqliteStartup creates sealed-worker ledger and partial indexes idempotently",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runForkSqliteStartup();
+
+        const [table] = yield* sql<{ readonly sql: string }>`
+        SELECT sql FROM sqlite_schema
+        WHERE type = 'table' AND name = 'fork_pruned_worker_threads'
+      `;
+        assert.isDefined(table);
+        assert.include(table!.sql.toUpperCase(), "WITHOUT ROWID");
+
+        const indexes = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_schema
+        WHERE type = 'index'
+          AND name IN (
+            'fork_threads_parent_idx',
+            'fork_threads_fork_source_idx',
+            'idx_fork_scheduled_tasks_thread',
+            'idx_fork_scheduled_tasks_pending_outcome'
+          )
+        ORDER BY name ASC
+      `;
+        assert.deepEqual(
+          indexes.map((row) => row.name),
+          [
+            "fork_threads_fork_source_idx",
+            "fork_threads_parent_idx",
+            "idx_fork_scheduled_tasks_pending_outcome",
+            "idx_fork_scheduled_tasks_thread",
+          ],
+        );
+
+        // Idempotent second invocation succeeds cleanly.
+        yield* runForkSqliteStartup();
+      }).pipe(Effect.provide(makeLayer())),
+  );
 });

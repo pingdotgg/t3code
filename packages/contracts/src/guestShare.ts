@@ -68,6 +68,7 @@ const GUEST_SHARE_CREATE_MESSAGES = {
   disabled: "Guest links are off. Turn them on in Settings > Labs.",
   connect_unavailable: "Guest links need a running T3 Connect tunnel.",
   thread_unavailable: "This thread cannot be shared.",
+  worker_history_pruned: "This worker thread's history was pruned and cannot be shared.",
   read_failed: "Failed to read the shared thread.",
   changed: "The guest link changed while it was being created.",
 } as const;
@@ -79,6 +80,7 @@ export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateEr
       "disabled",
       "connect_unavailable",
       "thread_unavailable",
+      "worker_history_pruned",
       "read_failed",
       "changed",
     ]),

@@ -782,6 +782,7 @@ export const make = Effect.gen(function* () {
       acceptedAt: now,
       events: plan.events,
       effects: plan.effects,
+      allowedOnSealed: true,
     });
     if (
       committed.receipt.threadId !== command.threadId ||

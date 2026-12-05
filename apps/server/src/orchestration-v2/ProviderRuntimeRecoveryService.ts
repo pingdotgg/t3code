@@ -23,6 +23,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { isTerminalProviderSessionOnlyReconcile } from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   restartContinuationBlocked,
@@ -1081,6 +1082,7 @@ export const make = Effect.gen(function* () {
             acceptedAt: now,
             events,
             effects,
+            allowedOnSealed: isTerminalProviderSessionOnlyReconcile(events),
             cancelUnsettledEffects: {
               effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
               reason: detail,

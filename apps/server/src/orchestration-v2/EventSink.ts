@@ -38,6 +38,16 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import {
+  assertSealedCommandGate,
+  assertSealedRejectedCommandGate,
+  assertSealedWriteAllowed,
+  attachSqlClient,
+  isPrunedWorkerHistoryError,
+  PrunedWorkerHistoryError,
+} from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
+
+export { PrunedWorkerHistoryError };
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -67,7 +77,11 @@ export class EventSinkStreamError extends Schema.TaggedError<EventSinkStreamErro
   }
 }
 
-export const EventSinkV2Error = Schema.Union([EventSinkWriteError, EventSinkStreamError]);
+export const EventSinkV2Error = Schema.Union([
+  EventSinkWriteError,
+  EventSinkStreamError,
+  PrunedWorkerHistoryError,
+]);
 export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 
 interface ProviderBatchPublication {
@@ -214,6 +228,8 @@ export interface EventSinkV2Shape {
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
+    readonly targetThreadIds?: ReadonlyArray<ThreadId>;
+    readonly allowedOnSealed?: boolean;
     readonly cancelUnsettledEffects?: {
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
@@ -235,6 +251,9 @@ export interface EventSinkV2Shape {
     readonly commandType: string;
     readonly rejectedAt: DateTime.Utc;
     readonly error: string;
+    readonly targetThreadIds?: ReadonlyArray<ThreadId>;
+    readonly allowedOnSealed?: boolean;
+    readonly earlierLifecycleRefusal?: boolean;
   }) => Effect.Effect<CommandReceiptStore.CommandReceiptV2, EventSinkV2Error>;
   readonly commitProjectCommand: (input: {
     readonly commandId: CommandId;
@@ -528,6 +547,7 @@ const layerBase: Layer.Layer<
               : events,
             input.moveTurnItemToEnd,
           );
+          yield* assertSealedWriteAllowed(sql, normalized, input.effects);
           const committed = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
@@ -606,6 +626,7 @@ const layerBase: Layer.Layer<
                 ? yield* guardRuntimeRequestCancellations(input.events)
                 : input.events,
             );
+            yield* assertSealedWriteAllowed(sql, normalized, input.effects ?? []);
             const storedEvents = yield* eventStore.append({
               ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
               events: normalized,
@@ -672,6 +693,7 @@ const layerBase: Layer.Layer<
               ? yield* guardRuntimeRequestCancellations(input.events)
               : input.events,
           );
+          yield* assertSealedWriteAllowed(sql, normalized);
           const storedEvents = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
@@ -704,6 +726,7 @@ const layerBase: Layer.Layer<
           }
 
           const normalized = yield* normalizeEvents(events);
+          yield* assertSealedWriteAllowed(sql, normalized);
           const storedEvents = yield* eventStore.append({ events: normalized });
           const outcomes = yield* applyStoredEvents(storedEvents);
           return { committed: true as const, storedEvents, outcomes };
@@ -796,20 +819,6 @@ const layerBase: Layer.Layer<
       const result = yield* commitThenPublish(
         [input.threadId, ...projectedThreadIds(input.events)],
         Effect.gen(function* () {
-          const reserved = yield* commandReceipts.insertIfAbsent({
-            commandId: input.commandId,
-            threadId: input.threadId,
-            commandType: input.commandType,
-            acceptedAt: input.acceptedAt,
-            resultSequence: 0,
-            status: "accepted",
-            error: null,
-          });
-          if (!reserved) {
-            const existing = yield* existingCommandResult(input.commandId);
-            return { ...existing, committed: false as const, cancelledEffectIds: [] };
-          }
-
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {
@@ -822,6 +831,19 @@ const layerBase: Layer.Layer<
                 WHERE thread_id = ${sourceId} AND deleted_at IS NULL
               `;
               if (source.length === 0) {
+                const reserved = yield* commandReceipts.insertIfAbsent({
+                  commandId: input.commandId,
+                  threadId: input.threadId,
+                  commandType: input.commandType,
+                  acceptedAt: input.acceptedAt,
+                  resultSequence: 0,
+                  status: "accepted",
+                  error: null,
+                });
+                if (!reserved) {
+                  const existing = yield* existingCommandResult(input.commandId);
+                  return { ...existing, committed: false as const, cancelledEffectIds: [] };
+                }
                 const receipt: CommandReceiptStore.CommandReceiptV2 = {
                   commandId: input.commandId,
                   threadId: input.threadId,
@@ -842,27 +864,40 @@ const layerBase: Layer.Layer<
             }
           }
 
+          yield* assertSealedCommandGate(
+            sql,
+            input.targetThreadIds ?? [input.threadId],
+            input.allowedOnSealed ?? false,
+          );
+
+          const reserved = yield* commandReceipts.insertIfAbsent({
+            commandId: input.commandId,
+            threadId: input.threadId,
+            commandType: input.commandType,
+            acceptedAt: input.acceptedAt,
+            resultSequence: 0,
+            status: "accepted",
+            error: null,
+          });
+          if (!reserved) {
+            const existing = yield* existingCommandResult(input.commandId);
+            return { ...existing, committed: false as const, cancelledEffectIds: [] };
+          }
+
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
             runId === undefined
               ? input.events
               : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
           );
+          yield* assertSealedWriteAllowed(sql, normalized, input.effects);
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
             events: normalized,
           });
-          // A Stop that changes nothing can still queue the stop of its delegated tasks.
           const sequence =
             storedEvents.at(-1)?.sequence ??
-            (input.effects.length === 0
-              ? undefined
-              : yield* eventStore.latestSequence({ threadId: input.threadId }));
-          if (sequence === undefined) {
-            return yield* Effect.die(
-              new Error(`Command ${input.commandId} produced no orchestration events.`),
-            );
-          }
+            (yield* eventStore.latestSequence({ threadId: input.threadId }));
           const outcomes = yield* applyStoredEvents(storedEvents);
           yield* effectOutbox.enqueue(input.effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
@@ -906,6 +941,12 @@ const layerBase: Layer.Layer<
     )(function* (input: Parameters<EventSinkV2Shape["commitRejectedCommand"]>[0]) {
       return yield* sql.withTransaction(
         Effect.gen(function* () {
+          yield* assertSealedRejectedCommandGate(
+            sql,
+            input.targetThreadIds ?? [input.threadId],
+            input.allowedOnSealed ?? false,
+            input.earlierLifecycleRefusal ?? false,
+          );
           const sequence = yield* eventStore.latestSequence({ threadId: input.threadId });
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
@@ -1187,93 +1228,54 @@ const layerBase: Layer.Layer<
       threadViewers.isViewed,
     );
 
-    return EventSinkV2.of({
+    const mapWriteError =
+      (eventCount: number, commandId?: CommandId) =>
+      (cause: unknown): EventSinkV2Error =>
+        isPrunedWorkerHistoryError(cause)
+          ? cause
+          : new EventSinkWriteError({
+              eventCount,
+              ...(commandId === undefined ? {} : { commandId }),
+              cause,
+            });
+
+    const service = EventSinkV2.of({
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
       write: (input) =>
         writeEffect({ ...input, effects: [] }).pipe(
-          Effect.mapError(
-            (cause) =>
-              new EventSinkWriteError({
-                eventCount: input.events.length,
-                ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                cause,
-              }),
-          ),
+          Effect.mapError(mapWriteError(input.events.length, input.commandId)),
         ),
       writeWithEffects: (input) =>
         writeEffect(input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new EventSinkWriteError({
-                eventCount: input.events.length,
-                ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                cause,
-              }),
-          ),
+          Effect.mapError(mapWriteError(input.events.length, input.commandId)),
         ),
       writeIfRunCurrent: (input) =>
         writeIfRunCurrentEffect(input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new EventSinkWriteError({
-                eventCount: input.events.length,
-                ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                cause,
-              }),
-          ),
+          Effect.mapError(mapWriteError(input.events.length, input.commandId)),
         ),
       writeIfProviderThreadOwner: (input) =>
         writeIfProviderThreadOwnerEffect(input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new EventSinkWriteError({
-                eventCount: input.events.length,
-                ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                cause,
-              }),
-          ),
+          Effect.mapError(mapWriteError(input.events.length, input.commandId)),
         ),
       writeIfProviderThreadUnchanged: (input) =>
         writeIfProviderThreadUnchangedEffect(input).pipe(
-          Effect.mapError(
-            (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
-          ),
+          Effect.mapError(mapWriteError(input.events.length)),
         ),
       writeIfTurnItemUnchanged: (input) =>
         writeIfTurnItemUnchangedEffect(input).pipe(
-          Effect.mapError(
-            (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
-          ),
+          Effect.mapError(mapWriteError(input.events.length)),
         ),
       writeIfSubagentUnchanged: (input) =>
         writeIfSubagentUnchangedEffect(input).pipe(
-          Effect.mapError(
-            (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
-          ),
+          Effect.mapError(mapWriteError(input.events.length)),
         ),
       commitCommand: (input) =>
         commitCommandEffect(input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new EventSinkWriteError({
-                commandId: input.commandId,
-                eventCount: input.events.length,
-                cause,
-              }),
-          ),
+          Effect.mapError(mapWriteError(input.events.length, input.commandId)),
         ),
       commitRejectedCommand: (input) =>
-        commitRejectedCommandEffect(input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new EventSinkWriteError({
-                commandId: input.commandId,
-                eventCount: 0,
-                cause,
-              }),
-          ),
-        ),
+        commitRejectedCommandEffect(input).pipe(Effect.mapError(mapWriteError(0, input.commandId))),
       commitProjectCommand: (input) =>
         commitProjectCommandEffect(input).pipe(
           Effect.mapError(
@@ -1321,6 +1323,7 @@ const layerBase: Layer.Layer<
           ),
         ),
     } satisfies EventSinkV2Shape);
+    return attachSqlClient(service, sql);
   }),
 );
 

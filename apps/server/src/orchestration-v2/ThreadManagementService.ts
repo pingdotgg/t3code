@@ -79,11 +79,19 @@ import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   loadThreadSendTarget,
   resolveThreadSendDispatchMode,
   shouldSkipIdleOnlyWorktreeRestoreEffect,
 } from "../fork/threadSend/threadSend.ts";
+import {
+  assertNotPrunedWorker,
+  attachSqlClient,
+  getAttachedSqlClient,
+  getPrunedWorkerRecord,
+} from "../fork/workerThreadPrune/sealedWorkerThreads.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
@@ -651,6 +659,9 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  const sql =
+    getAttachedSqlClient(orchestrator) ??
+    Option.getOrUndefined(yield* Effect.serviceOption(SqlClient.SqlClient));
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -791,6 +802,15 @@ const make = Effect.gen(function* () {
       Effect.andThen(orchestrator.getThreadSnapshotWindow(threadId, options)),
     );
 
+  const checkSealedIfLive = (thread: {
+    readonly id: ThreadId;
+    readonly deletedAt: DateTime.Utc | null;
+    readonly archivedAt: DateTime.Utc | null;
+  }) =>
+    sql !== undefined && thread.deletedAt === null && thread.archivedAt === null
+      ? assertNotPrunedWorker(sql, thread.id)
+      : Effect.void;
+
   const assertDispatchTargetEnabled = (command: OrchestrationV2ServerCommand) => {
     switch (command.type) {
       case "thread.metadata.update":
@@ -798,32 +818,45 @@ const make = Effect.gen(function* () {
           ? Effect.void
           : orchestrator.getThreadRecords(command.threadId, []).pipe(
               Effect.flatMap((projection) =>
-                assertProviderInstanceEnabled({
-                  projectId: projection.thread.projectId,
-                  commandId: command.commandId,
-                  instanceId: projection.thread.modelSelection.instanceId,
-                }),
+                checkSealedIfLive(projection.thread).pipe(
+                  Effect.andThen(
+                    assertProviderInstanceEnabled({
+                      projectId: projection.thread.projectId,
+                      commandId: command.commandId,
+                      instanceId: projection.thread.modelSelection.instanceId,
+                    }),
+                  ),
+                ),
               ),
             );
       case "message.dispatch":
         if (command.idleOnly === true) return Effect.void;
         return orchestrator.getThreadRecords(command.threadId, []).pipe(
           Effect.flatMap((projection) =>
-            assertProviderInstanceEnabled({
-              projectId: projection.thread.projectId,
-              commandId: command.commandId,
-              instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
-            }),
+            checkSealedIfLive(projection.thread).pipe(
+              Effect.andThen(
+                assertProviderInstanceEnabled({
+                  projectId: projection.thread.projectId,
+                  commandId: command.commandId,
+                  instanceId: (command.modelSelection ?? projection.thread.modelSelection)
+                    .instanceId,
+                }),
+              ),
+            ),
           ),
         );
       case "delegated_task.request":
         return orchestrator.getThreadRecords(command.parentThreadId, []).pipe(
           Effect.flatMap((parent) =>
-            assertProviderInstanceEnabled({
-              projectId: parent.thread.projectId,
-              commandId: command.commandId,
-              instanceId: command.modelSelection.instanceId,
-            }),
+            checkSealedIfLive(parent.thread).pipe(
+              Effect.andThen(
+                assertProviderInstanceEnabled({
+                  projectId: parent.thread.projectId,
+                  commandId: command.commandId,
+                  instanceId: command.modelSelection.instanceId,
+                }),
+              ),
+            ),
           ),
         );
       case "prepared-run.release":
@@ -831,16 +864,22 @@ const make = Effect.gen(function* () {
         return orchestrator
           .getThreadRecords(command.threadId, ["runs"], { runIds: [command.runId] })
           .pipe(
-            Effect.flatMap((projection) => {
-              const run = projection.runs.find((candidate) => candidate.id === command.runId);
-              return run === undefined
-                ? Effect.void
-                : assertProviderInstanceEnabled({
-                    projectId: projection.thread.projectId,
-                    commandId: command.commandId,
-                    instanceId: run.providerInstanceId,
-                  });
-            }),
+            Effect.flatMap((projection) =>
+              checkSealedIfLive(projection.thread).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => {
+                    const run = projection.runs.find((candidate) => candidate.id === command.runId);
+                    return run === undefined
+                      ? Effect.void
+                      : assertProviderInstanceEnabled({
+                          projectId: projection.thread.projectId,
+                          commandId: command.commandId,
+                          instanceId: run.providerInstanceId,
+                        });
+                  }),
+                ),
+              ),
+            ),
           );
       default:
         return Effect.void;
@@ -907,10 +946,18 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.sendToThread",
   )(function* (input) {
     const { target, idleOnlyTarget } = yield* loadThreadSendTarget(input, getProjectThreadRecords);
+    const skipWorktreeRestore = yield* shouldSkipIdleOnlyWorktreeRestoreEffect(
+      input,
+      idleOnlyTarget,
+      serverSettings,
+    );
     if (input.idleOnly !== true && target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
         threadId: input.threadId,
       });
+    }
+    if (sql !== undefined && !skipWorktreeRestore) {
+      yield* assertNotPrunedWorker(sql, input.threadId);
     }
     const schemaProblem =
       input.outputSchema === undefined ? null : outputRequestProblem(input.outputSchema, input);
@@ -956,11 +1003,6 @@ const make = Effect.gen(function* () {
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
     // A live steer and a receipt replay without a target turn need no workspace.
-    const skipWorktreeRestore = yield* shouldSkipIdleOnlyWorktreeRestoreEffect(
-      input,
-      idleOnlyTarget,
-      serverSettings,
-    );
     if (
       !missingSteeringTarget &&
       sendMode.dispatchMode.type !== "steer_active" &&
@@ -1901,11 +1943,13 @@ const make = Effect.gen(function* () {
               },
         ).pipe(
           Effect.catch((error) =>
-            Effect.logWarning("Unable to stop a delegated task", {
-              parentThreadId: input.threadId,
-              taskId: task.id,
-              error,
-            }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
+            error._tag === "OrchestratorWorkerHistoryPrunedError"
+              ? Effect.void
+              : Effect.logWarning("Unable to stop a delegated task", {
+                  parentThreadId: input.threadId,
+                  taskId: task.id,
+                  error,
+                }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
           ),
         );
         continue;
@@ -1914,6 +1958,15 @@ const make = Effect.gen(function* () {
       // Follow-up tasks reuse a child thread; walk its subtree only once.
       if (stoppedChildThreadIds.has(threadId)) continue;
       stoppedChildThreadIds.add(threadId);
+      if (
+        sql !== undefined &&
+        (yield* getPrunedWorkerRecord(sql, threadId).pipe(
+          NodeSqliteClient.readOnly,
+          Effect.orElseSucceed(() => null),
+        )) !== null
+      ) {
+        continue;
+      }
       yield* Effect.gen(function* () {
         let shouldStop = activeChildThreadIds.has(threadId);
         let hasAppOwnedChildren = true;
@@ -1945,18 +1998,20 @@ const make = Effect.gen(function* () {
         }
       }).pipe(
         Effect.catch((error) =>
-          Effect.logWarning("Unable to stop a delegated task", {
-            parentThreadId: input.threadId,
-            threadId,
-            error,
-          }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
+          error._tag === "OrchestratorWorkerHistoryPrunedError"
+            ? Effect.void
+            : Effect.logWarning("Unable to stop a delegated task", {
+                parentThreadId: input.threadId,
+                threadId,
+                error,
+              }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
         ),
       );
     }
     if (failures[0] !== undefined) return yield* failures[0];
   });
 
-  return ThreadManagementService.of({
+  const service = ThreadManagementService.of({
     ensureLegacyTranscript,
     searchThreadStream: (input) =>
       Stream.unwrap(
@@ -2069,6 +2124,7 @@ const make = Effect.gen(function* () {
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
     streamDomainEvents: orchestrator.streamDomainEvents,
   });
+  return attachSqlClient(service, sql);
 });
 
 const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {

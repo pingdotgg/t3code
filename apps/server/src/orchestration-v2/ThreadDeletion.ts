@@ -141,22 +141,24 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     const tasks = current.subagents.filter(
       (task) => task.origin === "app_owned" && task.runId === parentRunId,
     );
-    yield* emitEvent({
-      type: "run.updated",
-      threadId: parentRun.threadId,
-      runId: parentRun.id,
-      ...(parentRun.rootNodeId === null ? {} : { nodeId: parentRun.rootNodeId }),
-      providerInstanceId: parentRun.providerInstanceId,
-      occurredAt: now,
-      payload: {
-        ...parentRun,
-        delegatedCompletion: {
-          disposition: "disposed",
-          nextGeneration: cohort?.nextGeneration ?? 1,
-          delivery: null,
+    if (cohort?.disposition !== "disposed" || cohort.delivery !== null) {
+      yield* emitEvent({
+        type: "run.updated",
+        threadId: parentRun.threadId,
+        runId: parentRun.id,
+        ...(parentRun.rootNodeId === null ? {} : { nodeId: parentRun.rootNodeId }),
+        providerInstanceId: parentRun.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...parentRun,
+          delegatedCompletion: {
+            disposition: "disposed",
+            nextGeneration: cohort?.nextGeneration ?? 1,
+            delivery: null,
+          },
         },
-      },
-    });
+      });
+    }
     for (const task of tasks) {
       if (
         task.completionDelivery?.state === "acknowledged" ||

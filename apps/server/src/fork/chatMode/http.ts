@@ -69,6 +69,7 @@ import * as ProjectService from "../../project/ProjectService.ts";
 import { requestUrl } from "../../requestUrl.ts";
 import * as ChatHistory from "./ChatHistory.ts";
 import { resolveChatHttpLaunchDefaults } from "./launchDefaults.ts";
+import { isOrchestratorWorkerHistoryPrunedError } from "../workerThreadPrune/sealedWorkerThreads.ts";
 
 const CHAT_THREADS_PATH = "/api/chat/threads" as const;
 const CHAT_THREAD_MESSAGES_PATH = "/api/chat/threads/:threadId/messages" as const;
@@ -134,8 +135,27 @@ class ChatHttpBadRequestError extends Schema.TaggedError<ChatHttpBadRequestError
   }
 }
 
+class ChatHttpConflictError extends Schema.TaggedError<ChatHttpConflictError>()(
+  "ChatHttpConflictError",
+  {
+    code: Schema.Literal("worker_history_pruned"),
+    message: Schema.String,
+  },
+) {
+  [HttpServerRespondable.symbol]() {
+    return Effect.succeed(
+      HttpServerResponse.jsonUnsafe(
+        { code: this.code, message: this.message },
+        { status: 409, headers: NO_STORE },
+      ),
+    );
+  }
+}
+
 const badRequest = (message: string) =>
   Effect.fail(new ChatHttpBadRequestError({ code: "invalid_request", message }));
+const workerHistoryPruned = (message: string) =>
+  Effect.fail(new ChatHttpConflictError({ code: "worker_history_pruned", message }));
 
 type ChatThreadStatusFilter = "open" | "done" | "all";
 
@@ -436,6 +456,7 @@ const catchChatHttpErrors = <R>(
   effect: Effect.Effect<
     HttpServerResponse.HttpServerResponse,
     | ChatHttpBadRequestError
+    | ChatHttpConflictError
     | EnvironmentAuthInvalidError
     | EnvironmentScopeRequiredError
     | EnvironmentResourceNotFoundError
@@ -446,6 +467,7 @@ const catchChatHttpErrors = <R>(
   effect.pipe(
     Effect.catchTags({
       ChatHttpBadRequestError: HttpServerRespondable.toResponse,
+      ChatHttpConflictError: HttpServerRespondable.toResponse,
       EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
       EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
       EnvironmentResourceNotFoundError: HttpServerRespondable.toResponse,
@@ -759,7 +781,10 @@ const createThreadRoute = Layer.unwrap(
               Effect.catch(
                 (
                   error,
-                ): Effect.Effect<never, ChatHttpBadRequestError | EnvironmentInternalError> => {
+                ): Effect.Effect<
+                  never,
+                  ChatHttpBadRequestError | ChatHttpConflictError | EnvironmentInternalError
+                > => {
                   if (error._tag === "AttachmentClaimError") {
                     return badRequest(error.message);
                   }
@@ -767,6 +792,9 @@ const createThreadRoute = Layer.unwrap(
                     return badRequest(error.message);
                   }
                   if (error._tag === "ThreadLaunchError") {
+                    if (isOrchestratorWorkerHistoryPrunedError(error.cause)) {
+                      return workerHistoryPruned(error.cause.message);
+                    }
                     if (isAboveCeilingError(error.cause)) {
                       return badRequest(error.cause.message);
                     }
@@ -913,8 +941,14 @@ const sendMessageRoute = HttpRouter.add(
             error,
           ): Effect.Effect<
             never,
-            ChatHttpBadRequestError | EnvironmentResourceNotFoundError | EnvironmentInternalError
+            | ChatHttpBadRequestError
+            | ChatHttpConflictError
+            | EnvironmentResourceNotFoundError
+            | EnvironmentInternalError
           > => {
+            if (error._tag === "OrchestratorWorkerHistoryPrunedError") {
+              return workerHistoryPruned(error.message);
+            }
             if (
               error._tag === "AttachmentClaimError" ||
               error._tag === "ThreadManagementThreadArchivedError" ||
