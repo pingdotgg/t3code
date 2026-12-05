@@ -1,6 +1,7 @@
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 
-const TRIAGE_PLAYBOOK = `# T3 Code triage playbook
+/** Keep TRIAGE_PLAYBOOK byte-identical to .github/triage/PLAYBOOK.md after unescaping backticks and backslashes. */
+export const TRIAGE_PLAYBOOK = `# T3 Code triage playbook
 
 You are a support engineer for T3 Code (https://github.com/luinbytes/l3code), working
 inside a coding-agent session on the machine of a user whose install is misbehaving:

@@ -78,17 +78,16 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         JSON.stringify({
           schemaVersion: 1,
           organization: "Example Corp",
+          // A retired key is accepted and dropped.
           limits: { webhookTasks: false, telemetry: true, previewTunnel: false },
         }),
       );
       assert.deepEqual(policy.summary?.limits, {
         webhookTasks: false,
-        telemetry: true,
         previewTunnel: false,
       });
       assert.equal(ManagedPolicy.deniedBy(policy, "webhookTasks"), "Example Corp");
       assert.equal(ManagedPolicy.deniedBy(policy, "previewTunnel"), "Example Corp");
-      assert.isUndefined(ManagedPolicy.deniedBy(policy, "telemetry"));
     }),
   );
 
@@ -483,28 +482,25 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
-  it.effect(
-    "tells clients how updates are managed and refuses an update feed it cannot trust",
-    () =>
-      Effect.gen(function* () {
-        const base = { schemaVersion: 1, organization: "Example Corp" };
-        const updates = {
-          mode: "auto" as const,
-          feedUrl: "https://updates.example/t3",
-          allowNightly: false,
-        };
-        const policy = yield* loadFrom(JSON.stringify({ ...base, limits: { updates } }));
-        assert.deepEqual(policy.summary?.limits, { updates: { mode: updates.mode } });
-        for (const invalid of [
-          { mode: "auto", feedUrl: "http://updates.example/t3" },
-          { mode: "manual" },
-          { mode: "sometimes" },
-          { mode: "auto", pinVersion: "1.2.3" },
-        ]) {
-          yield* loadFrom(JSON.stringify({ ...base, limits: { updates: invalid } })).pipe(
-            Effect.flip,
-          );
-        }
-      }),
+  it.effect("tells clients how updates are managed and drops the retired update feed keys", () =>
+    Effect.gen(function* () {
+      const base = { schemaVersion: 1, organization: "Example Corp" };
+      const updates = {
+        mode: "auto" as const,
+        feedUrl: "https://updates.example/t3",
+        allowNightly: false,
+      };
+      const policy = yield* loadFrom(JSON.stringify({ ...base, limits: { updates } }));
+      assert.deepEqual(policy.summary?.limits, { updates: { mode: updates.mode } });
+      for (const invalid of [
+        { mode: "manual" },
+        { mode: "sometimes" },
+        { mode: "auto", pinVersion: "1.2.3" },
+      ]) {
+        yield* loadFrom(JSON.stringify({ ...base, limits: { updates: invalid } })).pipe(
+          Effect.flip,
+        );
+      }
+    }),
   );
 });

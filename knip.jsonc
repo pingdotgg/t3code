@@ -101,6 +101,8 @@
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
       "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+      // Unused until the rebrand's release job (U1) runs it against the built app.
+      "ignore": ["scripts/verify-built-boot.ts"],
     },
     "apps/docs": {
       // The blume CLI loads its config by file name.
@@ -127,6 +129,8 @@
         "@t3tools/mobile-review-diff-native",
         "@t3tools/mobile-terminal-native",
       ],
+      // Unused until the rebrand's direct Expo push job (P1) registers the device token.
+      "ignore": ["src/features/agent-awareness/pushToken.ts"],
     },
     "apps/mobile/modules/t3-highlights": {
       // Nitrogen discovers HybridObject specifications by filename.

@@ -35,6 +35,11 @@ function remoteUrl(host: string, repository: string): string {
   return `https://${host.trim().toLowerCase()}/${repository}.git`;
 }
 
+const LOCAL_COMMITTER = [
+  ["user.name", "Stack rebase"],
+  ["user.email", "stack-rebase@localhost"],
+] as const;
+
 export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (input: {
   readonly host: string;
   readonly repository: string;
@@ -67,13 +72,9 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
   const authorization = `AUTHORIZATION: basic ${Base64.encode(`x-access-token:${Redacted.value(token)}`)}`;
   const env = {
     GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: `http.${remote}.extraheader`,
     GIT_CONFIG_VALUE_0: authorization,
-    GIT_CONFIG_KEY_1: "user.name",
-    GIT_CONFIG_VALUE_1: "T3 Code",
-    GIT_CONFIG_KEY_2: "user.email",
-    GIT_CONFIG_VALUE_2: "noreply@t3.codes",
   };
   const git = (args: ReadonlyArray<string>, allowNonZeroExit = false) =>
     process.run({
@@ -89,6 +90,18 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
     new GitHubStackRebaseGitError({ step, number, completed, cause });
 
   yield* git(["init", "--quiet"]).pipe(Effect.mapError(failed("preparing", first.number, 0)));
+  // Rebased commits keep their authors; the committer is the user's git identity, or a
+  // neutral local one when none is configured.
+  for (const [key, fallback] of LOCAL_COMMITTER) {
+    const configured = yield* git(["config", "--get", key], true).pipe(
+      Effect.mapError(failed("preparing", first.number, 0)),
+    );
+    if (configured.exitCode !== 0 || configured.stdout.trim() === "") {
+      yield* git(["config", key, fallback]).pipe(
+        Effect.mapError(failed("preparing", first.number, 0)),
+      );
+    }
+  }
   yield* git(["remote", "add", "origin", remote]).pipe(
     Effect.mapError(failed("preparing", first.number, 0)),
   );
