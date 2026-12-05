@@ -28,6 +28,10 @@ import {
 } from "../../composer-list-continuation";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
+const isImeEvent = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229;
+const hasModOrIme = (event: KeyboardEvent) =>
+  event.altKey || event.metaKey || event.ctrlKey || isImeEvent(event);
+
 /**
  * The composer's key handling inside the editor: send shortcuts, the slash/mention menu,
  * prompt history on ArrowUp/ArrowDown, plan-mode toggle, prompt suggestions on Tab, and list continuation.
@@ -150,7 +154,7 @@ export function composerCommandKeyHandler(input: {
     direction: "backward" | "forward",
     event: KeyboardEvent,
   ): boolean => {
-    if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) {
+    if (event.shiftKey || hasModOrIme(event)) {
       return false;
     }
     const edge = direction === "backward" ? "start" : "end";
@@ -213,7 +217,7 @@ export function composerCommandKeyHandler(input: {
     event: KeyboardEvent,
     listEdit: (value: string, start: number, end: number) => ComposerListEdit | null,
   ): boolean => {
-    if (!composerRichTextEnabled || isLiteralPendingAnswer || event.isComposing) return false;
+    if (!composerRichTextEnabled || isLiteralPendingAnswer || isImeEvent(event)) return false;
     const selection = composerEditorRef.current?.readSelectionRange();
     const snapshot = readComposerSnapshot();
     if (!selection || selection.start !== selection.end || snapshot.value !== promptRef.current) {
@@ -239,7 +243,7 @@ export function composerCommandKeyHandler(input: {
       sendShortcut,
       prompt: promptRef.current,
     });
-    if (key === "Tab" && event.shiftKey && submissionIntent === null) {
+    if (key === "Tab" && event.shiftKey && !hasModOrIme(event) && submissionIntent === null) {
       return applyListEdit(event, listOutdentForTab);
     }
     const { trigger } = resolveActiveComposerTrigger();
@@ -271,7 +275,11 @@ export function composerCommandKeyHandler(input: {
         nudgeComposerMenuHighlight(key);
         return true;
       }
-      if ((key === "Enter" || key === "Tab") && selectedItem) {
+      if (
+        (key === "Enter" || key === "Tab") &&
+        selectedItem &&
+        (submissionIntent === "foreground" || !hasModOrIme(event))
+      ) {
         onSelectComposerItem(selectedItem);
         return true;
       }
@@ -282,11 +290,7 @@ export function composerCommandKeyHandler(input: {
       acceptedSuggestion !== null &&
       !menuIsActive &&
       !event.shiftKey &&
-      !event.altKey &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.isComposing &&
-      event.keyCode !== 229
+      !hasModOrIme(event)
     ) {
       // The typing guard must see this draft, so an approval that lands next is not answered with it.
       return applyPromptReplacement(0, 0, acceptedSuggestion);
@@ -308,7 +312,7 @@ export function composerCommandKeyHandler(input: {
       return true;
     }
     if (key === "Enter" && isTaskItem) return false;
-    if (key === "Enter" || (key === "Tab" && !event.shiftKey)) {
+    if (key === "Enter" || (key === "Tab" && !event.shiftKey && !hasModOrIme(event))) {
       return applyListEdit(event, key === "Enter" ? listContinuationForEnter : listIndentForTab);
     }
     return false;

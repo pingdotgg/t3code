@@ -75,8 +75,15 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
   };
 }
 
-function keyEvent(key: string, shiftKey: boolean) {
-  return { key, shiftKey, ctrlKey: false, metaKey: false, altKey: false } as KeyboardEvent;
+function keyEvent(key: string, shiftKey: boolean, overrides?: Partial<KeyboardEvent>) {
+  return {
+    key,
+    shiftKey,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    ...overrides,
+  } as KeyboardEvent;
 }
 
 describe.each([false, true])("composer list keys (rich text: %s)", (richText) => {
@@ -199,4 +206,82 @@ describe("composer menu arrows", () => {
       expect(nudgeComposerMenuHighlight).not.toHaveBeenCalled();
     },
   );
+});
+
+const SLASH_MODEL_ITEM = {
+  id: "slash:model",
+  type: "slash-command",
+  command: "model",
+  label: "/model",
+  description: "Switch model",
+} as const;
+
+it("ignores IME composition and modifier shortcuts for menu, list, and history keys", () => {
+  const { input } = setup("/", true);
+  const menuHandler = composerCommandKeyHandler({
+    ...input,
+    composerMenuItemsRef: { current: [SLASH_MODEL_ITEM] },
+    resolveActiveComposerTrigger: () => ({
+      trigger: { kind: "slash-command", query: "", rangeStart: 0, rangeEnd: 1 },
+    }),
+  });
+  for (const [key, init] of [
+    ["Enter", { altKey: true }],
+    ["Tab", { altKey: true }],
+    ["Tab", { metaKey: true }],
+    ["Tab", { ctrlKey: true }],
+    ["Enter", { isComposing: true }],
+    ["Tab", { keyCode: 229 }],
+  ] as const) {
+    expect(menuHandler(key, keyEvent(key, false, init))).toBe(false);
+  }
+  expect(input.onSelectComposerItem).not.toHaveBeenCalled();
+  expect(menuHandler("Tab", keyEvent("Tab", false))).toBe(true);
+  expect(input.onSelectComposerItem).toHaveBeenCalledWith(SLASH_MODEL_ITEM);
+
+  for (const [prompt, key, shift, init] of [
+    ["1. item", "Tab", false, { ctrlKey: true }],
+    ["  1. item", "Tab", true, { ctrlKey: true }],
+    ["1. item", "Enter", false, { keyCode: 229 }],
+  ] as const) {
+    const { onKey, applyPromptReplacement } = setup(prompt, true);
+    expect(onKey(key, keyEvent(key, shift, init))).toBe(false);
+    expect(applyPromptReplacement).not.toHaveBeenCalled();
+  }
+
+  const history = setup("", true);
+  const historyHandler = composerCommandKeyHandler({
+    ...history.input,
+    canRecallPromptHistory: () => true,
+    readPromptHistory: () => ({
+      entries: [
+        { id: "1", prompt: "earlier", mentions: { threadContexts: [], environmentContexts: [] } },
+      ],
+      earlier: null,
+    }),
+  });
+  expect(historyHandler("ArrowUp", keyEvent("ArrowUp", false, { keyCode: 229 }))).toBe(false);
+  expect(history.input.setComposerDraftPrompt).not.toHaveBeenCalled();
+});
+
+it("selects the active menu item on foreground mod+Enter instead of submitting", () => {
+  for (const [sendShortcut, init] of [
+    ["mod-enter", { ctrlKey: true }],
+    ["enter", { metaKey: true }],
+  ] as const) {
+    const { input, submitComposer } = setup("/mo", true);
+    const onKey = composerCommandKeyHandler({
+      ...input,
+      routeKind: "server",
+      sendShortcut,
+      composerMenuItemsRef: { current: [SLASH_MODEL_ITEM] },
+      resolveActiveComposerTrigger: () => ({
+        trigger: { kind: "slash-command", query: "mo", rangeStart: 0, rangeEnd: 3 },
+      }),
+    });
+    expect(onKey("Enter", keyEvent("Enter", false, init))).toBe(true);
+    expect(input.onSelectComposerItem).toHaveBeenCalledTimes(1);
+    expect(input.onSelectComposerItem).toHaveBeenCalledWith(SLASH_MODEL_ITEM);
+    expect(submitComposer).not.toHaveBeenCalled();
+  }
 });
