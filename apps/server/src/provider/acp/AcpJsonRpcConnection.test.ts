@@ -643,29 +643,68 @@ describe("AcpSessionRuntime", () => {
     );
   });
 
-  // agy 1.5.22 advertises no mcpCapabilities, yet Antigravity threads must still reach the
-  // user's HTTP MCP servers. Agents that did not opt in keep the strict ACP filter.
+  // agy 1.5.22+ advertises no mcpCapabilities but takes HTTP MCP servers, so Antigravity reaches
+  // T3 over HTTP instead of a stdio bridge process per session. Other agents keep stdio only.
+  const mcpLists = (port: number) => {
+    const userStdio = { name: "linear", command: "/usr/bin/npx", args: ["linear-mcp"], env: [] };
+    const userHttp = {
+      type: "http" as const,
+      name: "better-auth",
+      url: "https://mcp.better-auth.com/mcp",
+      headers: [{ name: "X-Api-Key", value: "user-key" }],
+    };
+    return {
+      mcpServers: [
+        {
+          name: "t3-code",
+          command: "/usr/bin/node",
+          args: ["acp-mcp-bridge"],
+          env: [{ name: "T3_ACP_MCP_ENDPOINT", value: `http://127.0.0.1:${port}/mcp` }],
+        },
+        userStdio,
+        userHttp,
+      ],
+      httpMcpServers: [
+        {
+          type: "http" as const,
+          name: "t3-code",
+          url: `http://127.0.0.1:${port}/mcp`,
+          headers: [
+            { name: "Authorization", value: `Bearer token-${port}` },
+            { name: "t3-tool-exposure", value: "deferred-proxy" },
+          ],
+        },
+        userStdio,
+        userHttp,
+      ],
+    };
+  };
   it.effect.each([
-    { verb: "keeps", acceptsUnadvertisedHttpMcp: true },
-    { verb: "drops", acceptsUnadvertisedHttpMcp: undefined },
+    { label: "HTTP, T3's own included,", acceptsUnadvertisedHttpMcp: true },
+    { label: "only stdio", acceptsUnadvertisedHttpMcp: undefined },
   ])(
-    "$verb a user's HTTP MCP server for an agent that advertises no MCP transports",
+    "sends $label MCP servers to an agent that advertises no MCP transports",
     ({ acceptsUnadvertisedHttpMcp }) => {
       const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+      const expected = (lists: ReturnType<typeof mcpLists>) =>
+        acceptsUnadvertisedHttpMcp ? lists.httpMcpServers : lists.mcpServers.slice(0, 2);
       return Effect.gen(function* () {
         const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
         yield* runtime.start();
+        const activation = mcpLists(2);
+        yield* runtime.loadSession("mock-session-1", activation);
+        yield* runtime.resumeSession("mock-session-1", activation);
+        yield* runtime.forkSession("mock-session-1", activation);
 
-        const created = requestEvents.find(
-          (event) => event.method === "session/new" && event.status === "started",
-        );
-        const names = (
-          (created?.payload as { mcpServers?: ReadonlyArray<{ name: string }> } | undefined)
-            ?.mcpServers ?? []
-        ).map((server) => server.name);
-        expect(names).toEqual(
-          acceptsUnadvertisedHttpMcp ? ["t3-code", "better-auth"] : ["t3-code"],
-        );
+        const sent = (method: string) =>
+          (
+            requestEvents.find((event) => event.method === method && event.status === "started")
+              ?.payload as { mcpServers?: unknown } | undefined
+          )?.mcpServers;
+        expect(sent("session/new")).toEqual(expected(mcpLists(1)));
+        for (const method of ["session/load", "session/resume", "session/fork"]) {
+          expect(sent(method)).toEqual(expected(activation));
+        }
       }).pipe(
         Effect.provide(
           AcpSessionRuntime.layer({
@@ -674,24 +713,7 @@ describe("AcpSessionRuntime", () => {
             clientInfo: { name: "t3-test", version: "0.0.0" },
             authMethodId: "test",
             ...(acceptsUnadvertisedHttpMcp ? { acceptsUnadvertisedHttpMcp } : {}),
-            mcpServers: [
-              { name: "t3-code", command: "/usr/bin/node", args: [], env: [] },
-              {
-                type: "http",
-                name: "better-auth",
-                url: "https://mcp.better-auth.com/mcp",
-                headers: [],
-              },
-            ],
-            httpMcpServers: [
-              { type: "http", name: "t3-code", url: "http://127.0.0.1:1/mcp", headers: [] },
-              {
-                type: "http",
-                name: "better-auth",
-                url: "https://mcp.better-auth.com/mcp",
-                headers: [],
-              },
-            ],
+            ...mcpLists(1),
             requestLogger: (event) =>
               Effect.sync(() => {
                 requestEvents.push(event);

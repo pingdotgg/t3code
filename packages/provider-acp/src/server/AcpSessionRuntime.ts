@@ -162,7 +162,7 @@ export interface AcpSessionRuntimeOptions {
   ) => Effect.Effect<void, never>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
-  /** Only for dedicated first-party flavors whose agent takes HTTP MCP servers without advertising them. */
+  /** Only for dedicated first-party flavors whose agent takes HTTP MCP servers, T3's own included, without advertising them. */
   readonly acceptsUnadvertisedHttpMcp?: boolean;
   readonly requestLogger?: (event: AcpSessionRequestLogEvent) => Effect.Effect<void, never>;
   readonly protocolLogging?: {
@@ -2384,15 +2384,17 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     const mcpCapabilities = initializeResult.agentCapabilities?.mcpCapabilities;
     const acpServers = activationOptions?.acpMcpServers ?? options.acpMcpServers ?? [];
     const httpServers = activationOptions?.httpMcpServers ?? options.httpMcpServers ?? [];
+    const acceptsHttp =
+      mcpCapabilities?.http === true || options.acceptsUnadvertisedHttpMcp === true;
     const selected =
       mcpCapabilities?.acp === true && acpServers.length > 0
         ? acpServers
-        : mcpCapabilities?.http === true && httpServers.length > 0
+        : acceptsHttp && httpServers.length > 0
           ? httpServers
           : (activationOptions?.mcpServers ?? options.mcpServers ?? []);
     // Stdio is the only transport every agent must accept; an agent that
     // does not advertise http rejects the whole session over one entry.
-    return mcpCapabilities?.http === true || options.acceptsUnadvertisedHttpMcp === true
+    return acceptsHttp
       ? selected
       : selected.filter((server) => !("type" in server) || server.type !== "http");
   };
