@@ -781,7 +781,7 @@ private constructor(
             if (!candidate.startsWith(">")) break
             val body = candidate.substring(1).removePrefix(" ")
             // Past this depth the markers are dropped, so a line of them cannot exhaust the stack.
-            quoted.add(if (quoteDepth + 1 >= MAX_QUOTE_DEPTH) body.trimStart('>', ' ') else body)
+            quoted.add(if (quoteDepth + 1 >= MAX_QUOTE_DEPTH) body.trimStart { it == '>' || it.isWhitespace() } else body)
             i++
           }
           appendBlockBreak()
