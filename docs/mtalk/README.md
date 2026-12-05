@@ -13,6 +13,7 @@ Each initiative gets its own folder (`docs/mtalk/<workstream>/`) capturing the p
 | [remote-environments](remote-environments/README.md) | Shipped     | Zero-server mixed-network remote access via per-Mac Cloudflare Tunnels (`cloudflared`), local-first + Private GitHub Config Repo (`<user>/mtalk-config`) sync, and multi-route LAN/Tailscale/HTTPS failover.                |
 | [ios-multi-window](ios-multi-window/README.md)       | In progress | Multiple windows on iPad and the unfolded iPhone Duo: adopt upstream t3code#35363 as the base, plus "Open in New Window" for a thread and per-window restore in v1.                                                         |
 | [fleet-usage](fleet-usage/README.md)                 | In progress | One Limits view of every Claude, Codex and Gemini account on every device: full hub account rows, hub detection, sources on mobile, then a usage host chosen from a fleet panel. First step of the graphical fleet manager. |
+| [ios-parakeet-dictation](ios-parakeet-dictation/README.md) | In progress | On-device Parakeet v3 dictation on iPhone through FluidAudio (CoreML), chosen under Settings → Voice → "Method on this device", plus a mic button that never disappears from the composer and explains itself when voice can't be used. |
 
 ### Recommended Workstream Layout
 
