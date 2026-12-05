@@ -600,6 +600,7 @@
 "Initialize Git repository" = "Initiera Git-arkiv";
 "Initializing…" = "Initierar…";
 "Input" = "Indata";
+"Insert at cursor" = "Infoga vid markören";
 "Insert new line" = "Infoga radbrytning";
 "Installed %@" = "Installerad version %@";
 "Instructions after the move" = "Instruktioner efter flytten";
@@ -971,6 +972,7 @@
 "Replace" = "Ersätt";
 "Replace guest link" = "Ersätt gästlänk";
 "Replace guest link?" = "Ersätta gästlänken?";
+"Replace selection" = "Ersätt markering";
 "Replace the server file with your draft?" = "Ersätta filen på servern med ditt utkast?";
 "Replace the webhook?" = "Ersätta webhooken?";
 "Replace with server version" = "Ersätt med serverversionen";
@@ -1075,13 +1077,13 @@
 "Save backup to Files" = "Spara säkerhetskopia i Filer";
 "Save current view" = "Spara aktuell vy";
 "Save current view…" = "Spara aktuell vy…";
+"Save damaged file to Files" = "Spara skadad fil i Filer";
 "Save draft" = "Spara utkast";
 "Save files from %@?" = "Spara filer från %@?";
 "Save not confirmed. Tap Save to check the file and try again." = "Det gick inte att bekräfta att filen sparades. Tryck på ”Spara” för att kontrollera filen och försöka igen.";
 "Save on this older server?" = "Spara trots att servern kör en äldre version?";
 "Save or share" = "Spara eller dela";
 "Save original HTML to Files" = "Spara ursprunglig HTML i Filer";
-"Save original to Files" = "Spara originalet i Filer";
 "Save plan to workspace" = "Spara planen i arbetsytan";
 "Save to Files" = "Spara i Filer";
 "Save to workspace…" = "Spara i arbetsytan…";

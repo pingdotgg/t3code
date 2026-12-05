@@ -205,6 +205,7 @@ final class InlineSourceTextView: UITextView {
         let tabColumns = 4, maxIndent = 8
         let styles = (0...maxIndent).map { indent in
             let style = NSMutableParagraphStyle()
+            if indent > 0 { style.lineBreakMode = .byCharWrapping }
             style.tabStops = []
             style.defaultTabInterval = CGFloat(tabColumns) * column
             // Leave room for code in a narrow pane at accessibility sizes.
@@ -345,6 +346,10 @@ final class InlineSourceTextView: UITextView {
         guard lineStarts[index] <= textStorage.length,
               let position = position(from: beginningOfDocument, offset: lineStarts[index]) else { return nil }
         return caretRect(for: position)
+    }
+
+    var selectedLine: Int? {
+        lineStarts.isEmpty ? nil : firstLine(after: selectedRange.location)
     }
 
     private func firstLine(after offset: Int) -> Int {

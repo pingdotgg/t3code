@@ -600,6 +600,7 @@
 "Initialize Git repository" = "Inicializar repositorio Git";
 "Initializing…" = "Inicializando…";
 "Input" = "Entrada";
+"Insert at cursor" = "Insertar en la posición del cursor";
 "Insert new line" = "Insertar salto de línea";
 "Installed %@" = "Versión instalada %@";
 "Instructions after the move" = "Instrucciones tras el traslado";
@@ -971,6 +972,7 @@
 "Replace" = "Reemplazar";
 "Replace guest link" = "Sustituir enlace de invitado";
 "Replace guest link?" = "¿Sustituir el enlace de invitado?";
+"Replace selection" = "Reemplazar selección";
 "Replace the server file with your draft?" = "¿Reemplazar el archivo del servidor por tu borrador?";
 "Replace the webhook?" = "¿Sustituir el webhook?";
 "Replace with server version" = "Reemplazar por la versión del servidor";
@@ -1075,13 +1077,13 @@
 "Save backup to Files" = "Guardar copia de seguridad en Archivos";
 "Save current view" = "Guardar vista actual";
 "Save current view…" = "Guardar vista actual…";
+"Save damaged file to Files" = "Guardar archivo dañado en Archivos";
 "Save draft" = "Guardar borrador";
 "Save files from %@?" = "¿Guardar archivos de %@?";
 "Save not confirmed. Tap Save to check the file and try again." = "No se pudo confirmar el guardado. Toca «Guardar» para comprobar el archivo y volver a intentarlo.";
 "Save on this older server?" = "¿Guardar aunque el servidor use una versión anterior?";
 "Save or share" = "Guardar o compartir";
 "Save original HTML to Files" = "Guardar HTML original en Archivos";
-"Save original to Files" = "Guardar el original en Archivos";
 "Save plan to workspace" = "Guardar el plan en el espacio de trabajo";
 "Save to Files" = "Guardar en Archivos";
 "Save to workspace…" = "Guardar en el espacio de trabajo…";

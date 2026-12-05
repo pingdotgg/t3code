@@ -284,6 +284,9 @@ final class ChatController: UIViewController {
         }
         if destination != nil && workspace?.pairedRoot.canShowBesideChat == false {
             leading = showList
+        } else if compact, navigationItem.titleMenuProvider != nil {
+            // The named switch returns to both chats. Close stays in the title menu.
+            leading = nil
         } else {
             let showCompose = canWrite && thread != nil && splitViewController?.isCollapsed == false
                 && (view.bounds.width >= 500 || workspace?.hasHinge == true)

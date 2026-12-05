@@ -87,7 +87,14 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                 }
                 button.addAction(copy, for: .touchUpInside)
-                button.menu = UIMenu(children: [copy, markdown])
+                let insert = UIDeferredMenuElement.uncached { [weak self, weak button] finish in
+                    guard let self, let button else { return finish([]) }
+                    let action = SourceFileViewController.insertionAction(from: self) { [weak self, weak button] in
+                        self?.code(for: button)?.source
+                    }
+                    finish(action.map { [$0] } ?? [])
+                }
+                button.menu = UIMenu(children: [insert, copy, markdown])
                 // Holding Copy opens its menu before UIKit can lift the drag.
                 let handle = UIImageView(image: UIImage(systemName: "line.3.horizontal"))
                 handle.contentMode = .center

@@ -259,7 +259,6 @@ private final class MarkdownRenderer {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 2
         paragraph.paragraphSpacing = 2
-        paragraph.lineBreakMode = .byWordWrapping
         paragraph.defaultTabInterval = mono.pointSize * 2.4
         paragraph.tabStops = []
         paragraph.firstLineHeadIndent = indent + 10
@@ -270,8 +269,9 @@ private final class MarkdownRenderer {
             streamingID: indent == 0 && marker.isEmpty ? streamingID : nil, paragraph: paragraph
         )
         let lastLine = (code as NSString).paragraphRange(for: NSRange(location: content.length - 1, length: 1))
+        let lastStyle = content.attribute(.paragraphStyle, at: lastLine.location, effectiveRange: nil) as? NSParagraphStyle
         let end = NSMutableParagraphStyle()
-        end.setParagraphStyle(paragraph)
+        end.setParagraphStyle(lastStyle ?? paragraph)
         end.paragraphSpacing = 12
         content.addAttribute(.paragraphStyle, value: end, range: lastLine)
         if interactive {

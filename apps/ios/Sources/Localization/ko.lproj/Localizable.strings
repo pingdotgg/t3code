@@ -600,6 +600,7 @@
 "Initialize Git repository" = "Git 저장소 초기화";
 "Initializing…" = "초기화하는 중…";
 "Input" = "입력";
+"Insert at cursor" = "커서 위치에 삽입";
 "Insert new line" = "줄바꿈 삽입";
 "Installed %@" = "설치된 버전 %@";
 "Instructions after the move" = "이동 후 지침";
@@ -971,6 +972,7 @@
 "Replace" = "바꾸기";
 "Replace guest link" = "게스트 링크 교체";
 "Replace guest link?" = "게스트 링크를 교체할까요?";
+"Replace selection" = "선택한 텍스트 바꾸기";
 "Replace the server file with your draft?" = "서버 파일을 초안으로 바꿀까요?";
 "Replace the webhook?" = "웹훅을 교체할까요?";
 "Replace with server version" = "서버 버전으로 교체";
@@ -1075,13 +1077,13 @@
 "Save backup to Files" = "백업을 파일 앱에 저장";
 "Save current view" = "현재 보기 저장";
 "Save current view…" = "현재 보기 저장…";
+"Save damaged file to Files" = "손상된 파일을 파일 앱에 저장";
 "Save draft" = "초안 저장";
 "Save files from %@?" = "%@에서 받은 파일을 저장할까요?";
 "Save not confirmed. Tap Save to check the file and try again." = "저장 여부를 확인하지 못했습니다. ‘저장’을 탭해 파일을 확인하고 다시 시도하세요.";
 "Save on this older server?" = "이전 버전의 서버에 저장할까요?";
 "Save or share" = "저장 또는 공유";
 "Save original HTML to Files" = "원본 HTML을 파일 앱에 저장";
-"Save original to Files" = "원본을 파일 앱에 저장";
 "Save plan to workspace" = "계획을 작업 영역에 저장";
 "Save to Files" = "파일 앱에 저장";
 "Save to workspace…" = "작업 영역에 저장…";

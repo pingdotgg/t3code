@@ -4,7 +4,8 @@ final class FileComparisonViewController: UITableViewController {
     private typealias Choice = FileComparison.Choice
 
     private enum Row: Sendable, Equatable {
-        case instructions, damage, original, result
+        case instructions, damage, result
+        case export(title: String, suffix: String, bytes: Data)
         case choice(Choice)
         case line(Int, Choice?, FileComparison.Line, String)
     }
@@ -13,7 +14,7 @@ final class FileComparisonViewController: UITableViewController {
     enum Mode {
         case inspect
         case merge((FileComparisonViewController, String) -> Void)
-        case repair(DamagedFile, (FileComparisonViewController) -> Void)
+        case repair(DamagedFile, backup: Data?, (FileComparisonViewController) -> Void)
     }
     private let mode: Mode
     private var canResolve: Bool { if case .merge = mode { return true }; return false }
@@ -47,10 +48,17 @@ final class FileComparisonViewController: UITableViewController {
             guard let self, !Task.isCancelled else { return }
             comparison = diff
             self.sections = sections
-            if case .repair = mode {
+            if case let .repair(damage, backup, _) = mode {
                 // A real replacement character in the draft can match the lossy preview.
                 if self.sections.isEmpty { self.sections = [[]] }
-                self.sections[0].insert(contentsOf: [.damage, .original], at: 0)
+                var rows: [Row] = [
+                    .damage,
+                    .export(title: String(localized: "Save damaged file to Files"), suffix: ".damaged", bytes: damage.bytes),
+                ]
+                if let backup {
+                    rows.append(.export(title: String(localized: "Save backup to Files"), suffix: ".backup", bytes: backup))
+                }
+                self.sections[0].insert(contentsOf: rows, at: 0)
             }
             choices = Array(repeating: nil, count: self.sections.count)
             task = nil
@@ -163,7 +171,7 @@ final class FileComparisonViewController: UITableViewController {
     }
 
     @objc private func advance() {
-        if case .repair(_, let confirm) = mode { confirm(self); return }
+        if case .repair(_, _, let confirm) = mode { confirm(self); return }
         guard case .merge(let onApply) = mode else { return }
         if let index = choices.firstIndex(of: nil) {
             tableView.scrollToRow(at: IndexPath(row: 0, section: index), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -256,9 +264,9 @@ final class FileComparisonViewController: UITableViewController {
             content.image = UIImage(systemName: "exclamationmark.triangle")
             content.imageProperties.tintColor = .systemOrange
             content.text = String(localized: "The server file contains invalid UTF-8. This preview shows unreadable bytes as �. Repair replaces the entire file with your draft.")
-        } else if case .original = row {
+        } else if case .export(let title, _, _) = row {
             content.image = UIImage(systemName: "square.and.arrow.down")
-            content.text = String(localized: "Save original to Files")
+            content.text = title
             content.textProperties.color = .systemBlue
             content.directionalLayoutMargins.top = 12
             content.directionalLayoutMargins.bottom = 12
@@ -276,17 +284,17 @@ final class FileComparisonViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
-        if case .original = sections[indexPath.section][indexPath.row] { return indexPath }
+        if case .export = sections[indexPath.section][indexPath.row] { return indexPath }
         guard canResolve, case .choice = sections[indexPath.section][indexPath.row] else { return nil }
         return indexPath
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let index = indexPath.section
-        if case .original = sections[index][indexPath.row], case .repair(let damage, _) = mode {
+        if case let .export(_, suffix, bytes) = sections[index][indexPath.row] {
             tableView.deselectRow(at: indexPath, animated: true)
-            let name = (path as NSString).lastPathComponent + ".original"
-            performAction { try await OutputActions(self).save([(name, damage.bytes)]) }
+            let name = (path as NSString).lastPathComponent + suffix
+            performAction { try await OutputActions(self).save([(name, bytes)]) }
             return
         }
         guard canResolve, task == nil, case .choice(let choice) = sections[index][indexPath.row] else { return }

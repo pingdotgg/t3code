@@ -600,6 +600,7 @@
 "Initialize Git repository" = "Инициализировать репозиторий Git";
 "Initializing…" = "Инициализация…";
 "Input" = "Ввод";
+"Insert at cursor" = "Вставить в позицию курсора";
 "Insert new line" = "Вставить перенос строки";
 "Installed %@" = "Установлена версия %@";
 "Instructions after the move" = "Инструкции после переноса";
@@ -971,6 +972,7 @@
 "Replace" = "Заменить";
 "Replace guest link" = "Заменить гостевую ссылку";
 "Replace guest link?" = "Заменить гостевую ссылку?";
+"Replace selection" = "Заменить выделенное";
 "Replace the server file with your draft?" = "Заменить файл на сервере вашим черновиком?";
 "Replace the webhook?" = "Заменить вебхук?";
 "Replace with server version" = "Заменить версией с сервера";
@@ -1075,13 +1077,13 @@
 "Save backup to Files" = "Сохранить резервную копию в «Файлы»";
 "Save current view" = "Сохранить текущее представление";
 "Save current view…" = "Сохранить текущее представление…";
+"Save damaged file to Files" = "Сохранить повреждённый файл в «Файлы»";
 "Save draft" = "Сохранить черновик";
 "Save files from %@?" = "Сохранить файлы с сервера %@?";
 "Save not confirmed. Tap Save to check the file and try again." = "Не удалось подтвердить сохранение. Нажмите «Сохранить», чтобы проверить файл и повторить попытку.";
 "Save on this older server?" = "Сохранить на сервере со старой версией ПО?";
 "Save or share" = "Сохранить или поделиться";
 "Save original HTML to Files" = "Сохранить исходный HTML в «Файлы»";
-"Save original to Files" = "Сохранить оригинал в «Файлы»";
 "Save plan to workspace" = "Сохранить план в рабочую область";
 "Save to Files" = "Сохранить в «Файлы»";
 "Save to workspace…" = "Сохранить в рабочую область…";

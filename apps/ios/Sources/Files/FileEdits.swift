@@ -7,21 +7,31 @@ actor FileEdits {
 
     struct Key: Sendable {
         let machine: String
-        let file: String
-        fileprivate let path: String
+        var file: String { canonical.file }
+        fileprivate let cwd: String
+        fileprivate let requested: Entry
+        fileprivate let canonical: Entry
+        fileprivate var stored: Entry?
         fileprivate let opened = ContinuousClock.now
 
         init(environment: String, cwd: String, path: String) {
             machine = digest(environment)
-            // A reply can link to ./Sources/file while Files opens Sources/file.
+            self.cwd = cwd
+            // Older drafts removed "." but kept ".." in their names.
             let relative = path.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
-            self.path = WorkspaceFiles.isAbsolute(path) ? path : relative
-            file = digest(cwd + "\0" + relative)
+            let spelling = WorkspaceFiles.isAbsolute(path) || WorkspaceFiles.isAbsolute(relative) ? path : relative
+            requested = Entry(file: digest(cwd + "\0" + spelling), path: spelling)
+            if let resolved = requested.resolved, !resolved.utf8.elementsEqual(spelling.utf8) {
+                canonical = Entry(file: digest(cwd + "\0" + resolved), path: resolved)
+            } else {
+                canonical = requested
+            }
         }
 
         func path(in environment: String, cwd: String) -> String? {
-            guard machine == digest(environment), Entry(file: file, path: path).belongs(to: cwd) else { return nil }
-            return path
+            let entry = stored ?? canonical
+            guard machine == digest(environment), entry.resolved(in: cwd) != nil else { return nil }
+            return entry.path
         }
     }
 
@@ -64,19 +74,29 @@ actor FileEdits {
         }
     }
 
-    private struct Entry {
+    fileprivate struct Entry: Sendable {
         let file: String
         let path: String
 
-        func belongs(to cwd: String) -> Bool {
-            guard !WorkspaceFiles.isAbsolute(path), digest(cwd + "\0" + path) == file else { return false }
-            // Markdown links can go up a directory and still stay inside this checkout.
-            var depth = 0
+        // The host resolves relative paths before it follows links. A backslash
+        // can be a separator or part of a name, so keep mixed paths distinct.
+        var resolved: String? {
+            guard !WorkspaceFiles.isAbsolute(path) else { return nil }
+            var parts: [Substring] = []
             for part in path.split(separator: "/") {
-                depth += part == ".." ? -1 : 1
-                if depth < 0 { return false }
+                if part == ".." {
+                    guard parts.popLast() != nil else { return nil }
+                } else if part != "." {
+                    parts.append(part)
+                }
             }
-            return depth > 0
+            guard !parts.isEmpty else { return nil }
+            let result = parts.joined(separator: "/")
+            return path.contains("\\") || WorkspaceFiles.isAbsolute(result) ? path : result
+        }
+
+        func resolved(in cwd: String) -> String? {
+            digest(cwd + "\0" + path) == file ? resolved : nil
         }
     }
 
@@ -87,18 +107,41 @@ actor FileEdits {
 
     init(root: URL) { self.root = root }
 
-    private func url(_ key: Key) -> URL? {
+    private func folder(_ key: Key) -> URL? {
         if let cutoff = removed[key.machine], key.opened <= cutoff { return nil }
-        return root.appending(path: key.machine).appending(path: key.file)
+        return root.appending(path: key.machine)
+    }
+
+    private func existing(_ key: Key, in folder: URL) -> Entry? {
+        // Prefer the exact old spelling when both paths already have drafts.
+        if key.requested.file != key.file,
+           FileManager.default.fileExists(atPath: folder.appending(path: key.requested.file).path) {
+            return key.requested
+        }
+        if FileManager.default.fileExists(atPath: folder.appending(path: key.file).path) { return key.canonical }
+        return entries(key.machine).first {
+            $0.path.contains("..") && $0.resolved(in: key.cwd)?.utf8.elementsEqual(key.canonical.path.utf8) == true
+        }
     }
 
     func contains(_ key: Key) -> Bool {
-        guard let file = url(key) else { return false }
-        return FileManager.default.fileExists(atPath: file.path)
+        guard let folder = folder(key) else { return false }
+        return existing(key, in: folder) != nil
+    }
+
+    // Pin the editor to one copy. Undo can delete it and typing can recreate it
+    // while another draft for this file still exists.
+    func open(_ key: Key) async throws -> (Key, Draft?) {
+        guard let folder = folder(key) else { throw WorkspaceError.unavailable }
+        var key = key
+        key.stored = existing(key, in: folder) ?? key.canonical
+        return (key, try await read(key))
     }
 
     func read(_ key: Key) async throws -> Draft? {
-        guard let file = url(key) else { return nil }
+        guard let folder = folder(key) else { return nil }
+        let entry = key.stored ?? existing(key, in: folder) ?? key.canonical
+        let file = folder.appending(path: entry.file)
         do {
             let draft = try JSONDecoder().decode(Draft.self, from: Data(contentsOf: file))
             // Older drafts only stored a hash. Opening the file gives us its path again.
@@ -108,7 +151,7 @@ actor FileEdits {
     }
 
     func paths(environment: String, cwd: String) -> [String] {
-        entries(Self.digest(environment)).compactMap { $0.belongs(to: cwd) ? $0.path : nil }
+        entries(Self.digest(environment)).compactMap { $0.resolved(in: cwd) != nil ? $0.path : nil }
     }
 
     // Only the protected drafts contain paths on disk. Keep their names in memory
@@ -141,15 +184,18 @@ actor FileEdits {
 
     func save(_ draft: Draft?, for key: Key) async throws {
         try Task.checkCancellation()
-        guard let file = url(key) else { throw WorkspaceError.unavailable }
+        guard var folder = folder(key) else { throw WorkspaceError.unavailable }
+        let entry = key.stored ?? existing(key, in: folder) ?? key.canonical
+        let file = folder.appending(path: entry.file)
         guard var draft else {
             try delete(file)
-            recent[key.machine]?.removeAll { $0.file == key.file }
+            recent[key.machine]?.removeAll { $0.file == entry.file }
             // The editor can close as soon as save returns. Drop its cached recovery path first.
+            var key = key
+            key.stored = entry
             await Self.changed(removing: key)
             return
         }
-        var folder = file.deletingLastPathComponent()
         if !prepared.contains(key.machine) {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var values = URLResourceValues()
@@ -157,11 +203,11 @@ actor FileEdits {
             try folder.setResourceValues(values)
             prepared.insert(key.machine)
         }
-        draft.path = key.path
+        draft.path = entry.path
         try JSONEncoder().encode(draft).write(to: file, options: [.atomic, .completeFileProtection])
-        guard recent[key.machine]?.first?.file != key.file else { return }
-        recent[key.machine]?.removeAll { $0.file == key.file }
-        recent[key.machine]?.insert(Entry(file: key.file, path: key.path), at: 0)
+        guard recent[key.machine]?.first?.file != entry.file else { return }
+        recent[key.machine]?.removeAll { $0.file == entry.file }
+        recent[key.machine]?.insert(entry, at: 0)
         await Self.changed()
     }
 

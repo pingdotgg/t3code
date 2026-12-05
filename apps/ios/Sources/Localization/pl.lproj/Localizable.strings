@@ -600,6 +600,7 @@
 "Initialize Git repository" = "Zainicjuj repozytorium Git";
 "Initializing…" = "Inicjalizowanie…";
 "Input" = "Wejście";
+"Insert at cursor" = "Wstaw w miejscu kursora";
 "Insert new line" = "Wstaw nowy wiersz";
 "Installed %@" = "Zainstalowana wersja %@";
 "Instructions after the move" = "Instrukcje po przeniesieniu";
@@ -971,6 +972,7 @@
 "Replace" = "Zastąp";
 "Replace guest link" = "Zastąp link dla gościa";
 "Replace guest link?" = "Zastąpić link dla gościa?";
+"Replace selection" = "Zastąp zaznaczenie";
 "Replace the server file with your draft?" = "Zastąpić plik na serwerze szkicem?";
 "Replace the webhook?" = "Zastąpić webhook?";
 "Replace with server version" = "Zastąp wersją z serwera";
@@ -1075,13 +1077,13 @@
 "Save backup to Files" = "Zachowaj kopię zapasową w aplikacji Pliki";
 "Save current view" = "Zapisz bieżący widok";
 "Save current view…" = "Zapisz bieżący widok…";
+"Save damaged file to Files" = "Zachowaj uszkodzony plik w aplikacji Pliki";
 "Save draft" = "Zapisz szkic";
 "Save files from %@?" = "Zapisać pliki z serwera %@?";
 "Save not confirmed. Tap Save to check the file and try again." = "Nie udało się potwierdzić zapisu. Stuknij „Zapisz”, aby sprawdzić plik i spróbować ponownie.";
 "Save on this older server?" = "Zapisać mimo starszej wersji serwera?";
 "Save or share" = "Zapisz lub udostępnij";
 "Save original HTML to Files" = "Zachowaj oryginalny HTML w aplikacji Pliki";
-"Save original to Files" = "Zachowaj oryginał w aplikacji Pliki";
 "Save plan to workspace" = "Zapisz plan w obszarze roboczym";
 "Save to Files" = "Zachowaj w aplikacji Pliki";
 "Save to workspace…" = "Zapisz w obszarze roboczym…";

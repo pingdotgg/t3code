@@ -88,7 +88,11 @@ struct WorkspaceDocument {
         sizes: ReadingSizes, category: UIContentSizeCategory, width: CGFloat
     ) async -> sending (NSAttributedString, [Int]?) {
         if text.utf8.count > formattingLimit {
-            return (NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: UIColor.label]), [])
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byCharWrapping
+            return (NSAttributedString(string: text, attributes: [
+                .font: font, .foregroundColor: UIColor.label, .paragraphStyle: style,
+            ]), [])
         }
         if markdown {
             return (ChatMarkdown.render(text, category: category, width: width, sizes: sizes), [])
@@ -116,7 +120,7 @@ extension WorkspaceFiles {
 final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private let files: WorkspaceFiles
     private let path: String
-    private let editKey: FileEdits.Key
+    private var editKey: FileEdits.Key
     private var line: Int?
     private let text = InlineSourceTextView()
     private var resumeEdit: Bool
@@ -413,8 +417,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     func resumeIfEditing(path: String, cwd: String) -> Bool {
-        let key = FileEdits.Key(environment: files.environment.id, cwd: cwd, path: path)
-        guard edit != nil, key.file == editKey.file else { return false }
+        guard edit != nil, let stored = editKey.path(in: files.environment.id, cwd: cwd),
+              stored.utf8.elementsEqual(path.utf8) else { return false }
         if text.isEditable, viewIfLoaded?.window != nil { text.becomeFirstResponder() }
         else { focusOnReturn = true }
         return true
@@ -451,7 +455,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     if document == nil && request == nil { read() }
                 }
             }
-            let recovered = try await FileEdits.shared.read(editKey)
+            let recovered: FileEdits.Draft?
+            (editKey, recovered) = try await FileEdits.shared.open(editKey)
             guard viewIfLoaded?.window != nil, presentedViewController == nil, request == nil else { return }
             if let recovered {
                 // Make the protected copy usable even if a reconnect stalls.
@@ -531,6 +536,41 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
         updateFormatting()
         notifyEditorChanged()
+    }
+
+    // A reply can stay on screen while the other pane changes machines or files.
+    private static func editor(beside reply: UIView) -> SourceFileViewController? {
+        guard let window = reply.window else { return nil }
+        var responder: UIResponder? = reply
+        while let current = responder {
+            if let timeline = current as? TimelineViewController {
+                guard let chat = timeline.parent as? ChatController, chat.timeline === timeline,
+                      let tools = chat.threadTools, tools.source === chat, tools.isVisible,
+                      let file = tools.visibleViewController as? SourceFileViewController,
+                      file.files.environment.id == chat.environment.id, file.text.window === window,
+                      file.text.isEditable, file.text.markedTextRange == nil, file.text.selectedTextRange != nil
+                else { return nil }
+                return file
+            }
+            responder = current.next
+        }
+        return nil
+    }
+
+    static func insertionAction(from reply: UIView, code: @escaping () -> String?) -> UIAction? {
+        guard let file = editor(beside: reply) else { return nil }
+        let selection = file.text.selectedRange
+        let title = selection.length == 0 ? String(localized: "Insert at cursor") : String(localized: "Replace selection")
+        let action = UIAction(title: title, image: UIImage(systemName: "text.cursor")) { [weak reply, weak file] _ in
+            guard let reply, let file, editor(beside: reply) === file,
+                  file.text.selectedRange == selection, let source = code(), !source.isEmpty else { return }
+            guard file.text.becomeFirstResponder(), file.text.selectedRange == selection else { return }
+            file.text.insertBlock(source)
+            file.text.scrollRangeToVisible(file.text.selectedRange)
+        }
+        let path = file.editKey.path(in: file.files.environment.id, cwd: file.files.cwd) ?? file.path
+        action.subtitle = path + (file.text.selectedLine.map { ":\($0)" } ?? "")
+        return action
     }
 
     private func configureEditorButtons() {
@@ -862,7 +902,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         configureEditorButtons()
         guard canEditDraft, navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
         let page = FileComparisonViewController(path: path, server: damage.preview, draft: draft.text,
-                                                mode: .repair(damage) { [weak self] page in
+                                                mode: .repair(damage, backup: draft.backup) { [weak self] page in
             self?.confirmRepair(damage, draft: draft, from: page)
         })
         navigationController?.pushViewController(page, animated: true)

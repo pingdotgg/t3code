@@ -27,6 +27,8 @@ enum ChatCode {
     private static let slashComment = #"//[^\n]*|"# + blockComment
     private static let hashComment = #"#[^\n]*"#
     private static let diffLines = try! NSRegularExpression(pattern: #"(?m)^(?:[+-]|@@).*"#)
+    // Group adjacent indented lines into one paragraph style run.
+    private static let indentedLines = try! NSRegularExpression(pattern: #"(?ms)^[ \t].*?(?=^[^ \t]|\z)"#)
 
     private static let swiftTokens = tokens(keywords: """
         actor|any|as|associatedtype|async|await|break|case|catch|class|continue|default|defer|deinit|do|else|\
@@ -123,7 +125,8 @@ enum ChatCode {
             base[.chatCodeBlock] = language
             base[.chatCodeSurface] = true
         }
-        guard !["text", "txt", "plain", "plaintext", "log"].contains(language) else {
+        let plain = ["text", "txt", "plain", "plaintext", "log"].contains(language)
+        if plain && paragraph == nil {
             return NSMutableAttributedString(string: source, attributes: base)
         }
 
@@ -137,9 +140,20 @@ enum ChatCode {
 
         // Bound the number of attributes TextKit has to shape on large file previews.
         let end = min(result.length, 128 * 1024)
-        let range = NSRange(location: start, length: end - start)
-        var stable = key == nil ? 0 : text.lineRange(for: NSRange(location: end, length: 0)).location
+        let range = NSRange(location: start, length: max(0, end - start))
+        var stable = key == nil ? 0 : text.lineRange(for: NSRange(location: text.length, length: 0)).location
         result.beginEditing()
+        // Word wrapping can leave the indentation alone on the first row.
+        // A cached multiline token can end the prefix partway through a paragraph.
+        if let paragraph, paragraph.lineBreakMode == .byWordWrapping {
+            let indented = NSMutableParagraphStyle()
+            indented.setParagraphStyle(paragraph)
+            indented.lineBreakMode = .byCharWrapping
+            let first = text.paragraphRange(for: NSRange(location: start, length: 0)).location
+            indentedLines.enumerateMatches(in: source, range: NSRange(first..<text.length)) { match, _, _ in
+                if let match { result.addAttribute(.paragraphStyle, value: indented, range: match.range) }
+            }
+        }
         if language == "diff" || language == "patch" {
             diffLines.enumerateMatches(in: source, range: range) { match, _, _ in
                 guard let range = match?.range else { return }
@@ -150,7 +164,7 @@ enum ChatCode {
                 }
                 result.addAttribute(.foregroundColor, value: color, range: range)
             }
-        } else {
+        } else if !plain {
             let tokens = switch language {
             case "swift": swiftTokens
             case "js", "jsx", "mjs", "cjs", "javascript": javascriptTokens

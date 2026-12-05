@@ -59,16 +59,43 @@ final class FilesTests: XCTestCase {
         try await edits.save(draft, for: .init(environment: "studio", cwd: "/repo", path: "../outside.swift"))
         try await edits.save(draft, for: .init(environment: "studio", cwd: "/repo", path: "Docs/../example.swift"))
         let reopened = await FileEdits(root: root).paths(environment: "studio", cwd: "/repo")
-        XCTAssertEqual(reopened.sorted(), ["Docs/../example.swift", "main.swift"])
+        XCTAssertEqual(reopened.sorted(), ["example.swift", "main.swift"])
+    }
+
+    func testExistingAliasDraftSurvivesUndoInTheOtherEditor() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let edits = FileEdits(root: root)
+        let direct = FileEdits.Key(environment: "studio", cwd: "/repo", path: "main.swift")
+        let link = FileEdits.Key(environment: "studio", cwd: "/repo", path: "./Docs/../main.swift")
+        try await edits.save(.init(original: "old", text: "from Files"), for: direct)
+        // The old filename was SHA256("/repo\0Docs/../main.swift"). This copy predates stored paths.
+        let old = root.appending(path: link.machine)
+            .appending(path: "3b371d67c4f6c80632a9d17cce7fe72510cd99560a198d58cc1e8c8156de9813")
+        try JSONEncoder().encode(FileEdits.Draft(original: "old", text: "from link")).write(to: old)
+        let (linked, recovered) = try await edits.open(link)
+        XCTAssertEqual(recovered?.text, "from link")
+        let paths = await edits.paths(environment: "studio", cwd: "/repo")
+        XCTAssertEqual(paths.sorted(), ["Docs/../main.swift", "main.swift"])
+        try await edits.save(nil, for: linked)
+        try await edits.save(.init(original: "old", text: "typed again"), for: linked)
+        let (opened, original) = try await edits.open(direct)
+        XCTAssertEqual(original?.text, "from Files")
+        try await edits.save(nil, for: opened)
+        let remaining = try await FileEdits(root: root).read(direct)
+        XCTAssertEqual(remaining?.text, "typed again")
     }
 
     func testReopeningAnEditKeepsItsOriginalBytesAndCheckout() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let edits = FileEdits(root: root)
-        let file = FileEdits.Key(environment: "studio", cwd: "/one", path: "./Sources/main.swift")
+        let file = FileEdits.Key(environment: "studio", cwd: "/one", path: "./Docs/../Sources/main.swift")
         let reopened = FileEdits.Key(environment: "studio", cwd: "/one", path: "Sources/main.swift")
         let elsewhere = FileEdits.Key(environment: "studio", cwd: "/two", path: "Sources/main.swift")
+        XCTAssertEqual(file.file, reopened.file)
+        XCTAssertNotEqual(file.file, FileEdits.Key(environment: "studio", cwd: "/one", path: "/Sources/main.swift").file)
+        XCTAssertNotEqual(file.file, FileEdits.Key(environment: "studio", cwd: "/one", path: "../one/Sources/main.swift").file)
         var draft = FileEdits.Draft(original: "café", text: "unsaved")
         draft.position = SourcePosition(selection: NSRange(location: 3, length: 2), anchor: 1, distance: -4)
         try await edits.save(draft, for: file)

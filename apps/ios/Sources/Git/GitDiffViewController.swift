@@ -327,7 +327,6 @@ final class GitLineCell: UITableViewCell {
         gutter.textAlignment = .right
         gutter.setContentCompressionResistancePriority(.required, for: .horizontal)
         code.numberOfLines = 0
-        code.lineBreakMode = .byWordWrapping
         for label in [gutter, code] {
             label.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(label)
@@ -366,8 +365,10 @@ final class GitLineCell: UITableViewCell {
         let preview = line.text.prefix(Self.previewLimit)
         let tail = preview.endIndex == line.text.endIndex ? "" : " …"
         let source = preview.isEmpty ? " " : preview.replacingOccurrences(of: "\t", with: "    ") + tail
+        let paragraph = Self.paragraph(source, font: fonts.code)
+        code.lineBreakMode = paragraph.lineBreakMode
         code.attributedText = NSAttributedString(string: source, attributes: [
-            .font: fonts.code, .foregroundColor: textColor, .paragraphStyle: Self.paragraph(source, font: fonts.code),
+            .font: fonts.code, .foregroundColor: textColor, .paragraphStyle: paragraph,
         ])
         accessibilityLabel = "\(spoken) \(number) \(source)"
     }
@@ -383,6 +384,7 @@ final class GitLineCell: UITableViewCell {
     private nonisolated static func paragraph(_ source: String, font: UIFont) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         let spaces = source.prefix(8).prefix { $0 == " " }.count
+        if spaces > 0 { style.lineBreakMode = .byCharWrapping }
         style.headIndent = CGFloat(spaces + 2) * font.pointSize * 0.6
         return style
     }

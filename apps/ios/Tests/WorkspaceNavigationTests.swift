@@ -198,7 +198,8 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
-    private func withDraft(_ check: (WorkspaceController, UINavigationController, ChatController) async throws -> Void) async throws {
+    private func withDraft(permissions: Set<String> = ["orchestration:operate"],
+                           _ check: (WorkspaceController, UINavigationController, ChatController) async throws -> Void) async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let host = AppearanceObserver()
@@ -213,7 +214,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         }
         let environment = SavedEnvironment(id: UUID().uuidString, name: "Layout test",
                                             baseURL: try XCTUnwrap(URL(string: "https://example.invalid")),
-                                            isCloud: false, permissions: ["orchestration:operate"])
+                                            isCloud: false, permissions: permissions)
         let workspace = WorkspaceController(environment: environment)
         defer {
             window.endEditing(true)
@@ -259,6 +260,42 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         // Duo keeps the split regular on the cover. Only one chat fits.
         await resize(workspace, .regular, viewport: CGSize(width: 466, height: 678))
         XCTAssertFalse(workspace.canShowBesideChat)
+    }
+
+    @MainActor
+    func testReplyInsertionCannotReplaceANewSelectionOrWriteToAHiddenFile() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
+        try await withDraft(permissions: ["orchestration:operate", "filesystem:read", "filesystem:write"]) { workspace, _, chat in
+            let environment = workspace.environment
+            let rpc = RPCClient(environmentID: environment.id)
+            await rpc.close()
+            let files = WorkspaceFiles(rpc: rpc, environment: environment, cwd: "/project")
+            let key = FileEdits.Key(environment: environment.id, cwd: files.cwd, path: "main.swift")
+            try await FileEdits.shared.save(.init(original: "", text: "keep"), for: key)
+            let file = SourceFileViewController(files: files, path: "main.swift", line: nil, resumeEdit: true)
+            let opened = expectation(forNotification: FileRecoveryButton.editorChanged, object: file)
+            workspace.showTool(.files, from: chat) { file }
+            await fulfillment(of: [opened], timeout: 3)
+            let text = try XCTUnwrap(file.view.subviews.compactMap { $0 as? InlineSourceTextView }.first)
+            let reply = chat.timeline.scrollView
+            text.selectedRange = NSRange(location: 0, length: 0)
+            let action = try XCTUnwrap(SourceFileViewController.insertionAction(from: reply) { "one\ntwo" })
+            let button = UIButton(primaryAction: action)
+            text.selectedRange = NSRange(location: 0, length: 4)
+            button.sendActions(for: .primaryActionTriggered)
+            XCTAssertEqual(text.text, "keep")
+            text.selectedRange = NSRange(location: 0, length: 0)
+            button.sendActions(for: .primaryActionTriggered)
+            XCTAssertEqual(text.text, "one\ntwo\nkeep")
+            text.undoManager?.undo()
+            XCTAssertEqual(text.text, "keep")
+            workspace.closeTool(from: chat)
+            await layout(workspace)
+            button.sendActions(for: .primaryActionTriggered)
+            XCTAssertEqual(text.text, "keep")
+            await file.writing?.value
+            try await FileEdits.shared.remove(environment: environment.id)
+        }
     }
 
     @MainActor

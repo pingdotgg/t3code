@@ -89,6 +89,26 @@ final class SourceKeys: UIScrollView {
 }
 
 extension InlineSourceTextView {
+    func insertBlock(_ source: String) {
+        // A closing Markdown fence consumes the last newline. Keep the next
+        // statement on its own line when inserting a block at a line boundary.
+        let range = selectedRange
+        guard range.length == 0, source.contains(where: \.isNewline) else { return insertCode(source) }
+        let file = textStorage.mutableString
+        var start = 0, end = 0, contentsEnd = 0
+        file.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: range)
+        guard contentsEnd > start else { return insertCode(source) }
+        let separator = contentsEnd < end ? file.substring(with: NSRange(contentsEnd..<end))
+            : (start >= 2 && file.character(at: start - 2) == 13 ? "\r\n" : "\n")
+        if range.location == start, source.last?.isNewline == false {
+            insertCode(source + separator)
+        } else if range.location == contentsEnd, source.first?.isNewline == false {
+            insertCode(separator + source)
+        } else {
+            insertCode(source)
+        }
+    }
+
     func insertCode(_ value: String) {
         guard let selection = selectedTextRange else { return }
         replace(selection, withText: value)

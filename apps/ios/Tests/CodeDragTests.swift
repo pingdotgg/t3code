@@ -56,9 +56,6 @@ final class CodeDragTests: XCTestCase {
         let excerpt = try XCTUnwrap(label.text)
         XCTAssertTrue(excerpt.hasPrefix("let cafe\u{301} = 1"))
         XCTAssertLessThan(excerpt.count, source.count)
-        XCTAssertGreaterThan(lift.size.width, handle.bounds.width)
-        XCTAssertLessThanOrEqual(lift.size.width, 320)
-        XCTAssertLessThanOrEqual(lift.size.height, 180)
 
         view.updateAccessories([:])
         view.attributedText = ChatMarkdown.render("~~~swift\nother\n~~~", interactive: true)

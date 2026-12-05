@@ -600,6 +600,7 @@
 "Initialize Git repository" = "初始化 Git 仓库";
 "Initializing…" = "正在初始化…";
 "Input" = "输入";
+"Insert at cursor" = "在光标处插入";
 "Insert new line" = "插入换行";
 "Installed %@" = "已安装 %@";
 "Instructions after the move" = "迁移后的指令";
@@ -971,6 +972,7 @@
 "Replace" = "替换";
 "Replace guest link" = "替换访客链接";
 "Replace guest link?" = "替换访客链接？";
+"Replace selection" = "替换所选内容";
 "Replace the server file with your draft?" = "用你的草稿替换服务器上的文件？";
 "Replace the webhook?" = "替换 Webhook？";
 "Replace with server version" = "替换为服务器版本";
@@ -1075,13 +1077,13 @@
 "Save backup to Files" = "将备份保存到“文件”";
 "Save current view" = "保存当前视图";
 "Save current view…" = "保存当前视图…";
+"Save damaged file to Files" = "将损坏的文件保存到“文件”";
 "Save draft" = "保存草稿";
 "Save files from %@?" = "保存来自 %@ 的文件？";
 "Save not confirmed. Tap Save to check the file and try again." = "无法确认是否已保存。请点按“保存”以检查文件并重试。";
 "Save on this older server?" = "要保存到此旧版本服务器吗？";
 "Save or share" = "保存或分享";
 "Save original HTML to Files" = "将原始 HTML 保存到“文件”";
-"Save original to Files" = "将原文件保存到“文件”";
 "Save plan to workspace" = "将计划保存到工作区";
 "Save to Files" = "保存到“文件”";
 "Save to workspace…" = "保存到工作区…";

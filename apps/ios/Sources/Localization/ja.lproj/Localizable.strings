@@ -600,6 +600,7 @@
 "Initialize Git repository" = "Git リポジトリを初期化";
 "Initializing…" = "初期化しています…";
 "Input" = "入力";
+"Insert at cursor" = "カーソル位置に挿入";
 "Insert new line" = "改行を挿入";
 "Installed %@" = "インストール済み %@";
 "Instructions after the move" = "移動後の指示";
@@ -971,6 +972,7 @@
 "Replace" = "置き換え";
 "Replace guest link" = "ゲストリンクを置換";
 "Replace guest link?" = "ゲストリンクを置き換えますか？";
+"Replace selection" = "選択範囲を置き換え";
 "Replace the server file with your draft?" = "サーバー上のファイルを下書きで置き換えますか？";
 "Replace the webhook?" = "Webhook を置き換えますか？";
 "Replace with server version" = "サーバーの内容に置き換える";
@@ -1075,13 +1077,13 @@
 "Save backup to Files" = "バックアップを「ファイル」に保存";
 "Save current view" = "現在のビューを保存";
 "Save current view…" = "現在のビューを保存…";
+"Save damaged file to Files" = "破損したファイルを「ファイル」に保存";
 "Save draft" = "下書きを保存";
 "Save files from %@?" = "%@ からのファイルを保存しますか？";
 "Save not confirmed. Tap Save to check the file and try again." = "保存を確認できませんでした。「保存」をタップすると、ファイルを確認してから再度保存を試みます。";
 "Save on this older server?" = "古いバージョンのサーバーに保存しますか？";
 "Save or share" = "保存または共有";
 "Save original HTML to Files" = "元の HTML を「ファイル」に保存";
-"Save original to Files" = "元のファイルを「ファイル」に保存";
 "Save plan to workspace" = "プランをワークスペースに保存";
 "Save to Files" = "「ファイル」に保存";
 "Save to workspace…" = "ワークスペースに保存…";
