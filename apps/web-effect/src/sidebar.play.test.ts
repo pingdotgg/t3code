@@ -47,7 +47,7 @@ const shell: ShellState = {
   threads: [
     thread("thread-1", "Try Effect UI", "2026-11-26T03:00:00.000Z"),
     thread("thread-2", "Port the sidebar", "2026-11-26T02:00:00.000Z"),
-    thread("thread-3", "Wire keybindings", "2026-11-26T04:00:00.000Z"),
+    thread("thread-3", "Wire keybindings", "2026-11-26T01:00:00.000Z"),
   ],
 };
 
