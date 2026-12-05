@@ -1,3 +1,4 @@
+import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import {
@@ -116,7 +117,12 @@ export function useMediaActions(source: MediaActionSource) {
   };
   const readAttachmentFile = async () => {
     const blob = await readMediaBlob(await actionUrl());
-    return new File([blob], mediaFileName(source), { type: blob.type.split(";", 1)[0] ?? "" });
+    const reportedType = blob.type.split(";", 1)[0]?.trim() ?? "";
+    const sniffedType =
+      source.kind === "image" && (!reportedType || GENERIC_MIME_TYPES.has(reportedType))
+        ? imageMimeTypeFromBytes(new Uint8Array(await blob.slice(0, 12).arrayBuffer()))
+        : null;
+    return new File([blob], mediaFileName(source), { type: sniffedType ?? reportedType });
   };
   return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
 }

@@ -17,6 +17,7 @@ import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import { OpenMediaLink } from "../media/OpenMediaLink";
 import { MediaActions, type MediaActionSource, useMediaActions } from "../media/MediaActions";
+import type { AttachPreviewFile } from "../media/mediaContent";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import {
@@ -44,15 +45,13 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
   onClose: () => void;
-  onAttachImage?: AttachPreviewImage | undefined;
+  onAttachFile?: AttachPreviewFile | undefined;
 }
 
-type AttachPreviewImage = (readFile: () => Promise<File>) => Promise<void>;
-
-function AttachPreviewImageButton(props: {
+function AttachPreviewFileButton(props: {
   readonly source: MediaActionSource;
   readonly disabled: boolean;
-  readonly onAttach: AttachPreviewImage;
+  readonly onAttach: AttachPreviewFile;
 }) {
   const gt = useGT();
   const { readAttachmentFile, canReadMedia } = useMediaActions(props.source);
@@ -131,7 +130,7 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
 export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
   onClose,
-  onAttachImage,
+  onAttachFile,
 }: ExpandedImageDialogProps) {
   const gt = useGT();
   const [imageOffset, setImageOffset] = useState(0);
@@ -425,11 +424,15 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   <PencilIcon className="size-3" aria-hidden="true" />
                 </SharedTooltipTrigger>
               ) : null}
-              {onAttachImage && !isVideo ? (
-                <AttachPreviewImageButton
+              {onAttachFile ? (
+                <AttachPreviewFileButton
                   source={actionsSource}
-                  disabled={item.src === null || failedImageSrc === item.src || editing}
-                  onAttach={onAttachImage}
+                  disabled={
+                    (item.src === null && actionsSource.asset === undefined) ||
+                    (!isVideo && failedImageSrc === item.src) ||
+                    editing
+                  }
+                  onAttach={onAttachFile}
                 />
               ) : null}
               {item.onCopySnapshot && (
@@ -502,10 +505,10 @@ registerThreadOverlay((threadKey) => {
 
 export function ExpandedImageDialogHost({
   threadKey,
-  onAttachImage,
+  onAttachFile,
 }: {
   readonly threadKey: string;
-  readonly onAttachImage?: AttachPreviewImage | undefined;
+  readonly onAttachFile?: AttachPreviewFile | undefined;
 }) {
   const state = useAtomValue(expandedImagePreviewAtom);
   if (state?.threadKey !== threadKey) return null;
@@ -515,7 +518,7 @@ export function ExpandedImageDialogHost({
       key={expandedImageKey(preview)}
       preview={preview}
       onClose={closeExpandedImagePreview}
-      onAttachImage={fromTimeline ? onAttachImage : undefined}
+      onAttachFile={fromTimeline ? onAttachFile : undefined}
     />
   );
 }

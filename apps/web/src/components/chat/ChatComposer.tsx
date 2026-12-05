@@ -353,6 +353,7 @@ export interface ChatComposerHandle {
     files: File[],
     options?: { readonly focus?: boolean },
   ) => Promise<boolean> | null;
+  getAttachmentTargetKey: () => string;
   /** The largest such file `threadRef`'s composer stages, or why it can't; null for another thread. */
   attachmentLimitFor: (
     threadRef: ScopedThreadRef,
@@ -3574,6 +3575,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           return staged > 0;
         });
       },
+      getAttachmentTargetKey: () => attachmentTargetKeyRef.current,
       attachmentLimitFor: (threadRef, file) => {
         if (!composerBelongsToThread(threadRef)) return null;
         // Images are compressed during intake, so only the app ceiling applies before reading.

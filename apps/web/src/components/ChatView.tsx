@@ -329,6 +329,7 @@ import {
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
+import { pendingDraftWork } from "./chat/pendingDraftWork";
 import {
   BranchRestoreConfirmHost,
   DeviceSetupDialogHost,
@@ -3431,17 +3432,21 @@ export default function ChatView(props: ChatViewProps) {
   const onExpandDraftImage = useStableCallback((preview: ExpandedImagePreview) => {
     openExpandedImagePreview(routeThreadKey, preview);
   });
-  const canAttachPreviewImage =
+  const canAttachPreviewFile =
     canOperateThread &&
     supportsAttachmentUploads &&
     !isProviderSubagent &&
     activeThreadRef !== null;
-  const onAttachPreviewImage = useStableCallback(async (readFile: () => Promise<File>) => {
-    if (!canAttachPreviewImage || !composerRef.current) return;
-    try {
+  const onAttachPreviewFile = useStableCallback(async (readFile: () => Promise<File>) => {
+    const draftKey = composerRef.current?.getAttachmentTargetKey();
+    if (!canAttachPreviewFile || draftKey === undefined) return;
+    // Claims the clicked draft so it cannot be sent or stashed while the file is read.
+    pendingDraftWork.begin(draftKey);
+    const attach = async () => {
       const file = await readFile();
       if (
         currentRouteThreadKeyRef.current !== routeThreadKey ||
+        composerRef.current?.getAttachmentTargetKey() !== draftKey ||
         !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
       )
         return;
@@ -3457,14 +3462,22 @@ export default function ChatView(props: ChatViewProps) {
         title: gt`Unable to add to chat`,
         description: gt`The chat isn't ready to accept input right now.`,
       });
-    } catch (error) {
-      if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
-      toastManager.add({
-        type: "error",
-        title: gt`Unable to add to chat`,
-        description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
-      });
-    }
+    };
+    // A .finally() call, since the React Compiler cannot compile try/finally.
+    await attach()
+      .catch((error: unknown) => {
+        if (
+          currentRouteThreadKeyRef.current !== routeThreadKey ||
+          composerRef.current?.getAttachmentTargetKey() !== draftKey
+        )
+          return;
+        toastManager.add({
+          type: "error",
+          title: gt`Unable to add to chat`,
+          description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+        });
+      })
+      .finally(() => pendingDraftWork.end(draftKey));
   });
   const queuedRunsControl =
     isServerThread && activeThread ? (
@@ -3707,6 +3720,7 @@ export default function ChatView(props: ChatViewProps) {
         availableEditors,
         pendingSurfaceIds: pendingFileSurfaceIds,
         onOpenFile: openFileSurfaceStable,
+        onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
         onPendingChange: handleFilePendingChangeStable,
       }}
     />
@@ -4560,7 +4574,7 @@ export default function ChatView(props: ChatViewProps) {
       <ThreadVisitWatermark threadRef={routeThreadRef} />
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
-        onAttachImage={canAttachPreviewImage ? onAttachPreviewImage : undefined}
+        onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
       />
     </div>
   );
