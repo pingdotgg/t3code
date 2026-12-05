@@ -340,6 +340,8 @@ function makeMockRuntime(input: {
     | Readonly<Record<string, string>>
     | ((runtimeOrdinal: number) => Readonly<Record<string, string>>);
   readonly protocolEvents?: Queue.Queue<EffectAcpProtocol.AcpProtocolLogEvent>;
+  readonly authenticateEagerly?: boolean;
+  readonly requestLogger?: AcpSessionRuntime.AcpSessionRuntimeOptions["requestLogger"];
   readonly cancelBehavior?: AcpSessionRuntime.AcpSessionRuntimeOptions["cancelBehavior"];
   // Also opts into replay-idle readiness, which runtimes leave off by default.
   readonly sessionLoadReplayIdleGap?: Duration.Input;
@@ -424,6 +426,8 @@ function makeMockRuntime(input: {
             },
           },
           authMethodId: "test",
+          authenticateEagerly: input.authenticateEagerly ?? false,
+          ...(input.requestLogger === undefined ? {} : { requestLogger: input.requestLogger }),
           ...(input.wrapOutgoingResponse === undefined ||
           runtimeInput.onOutgoingResponse === undefined
             ? {}
@@ -6850,6 +6854,95 @@ describe("AcpAdapterV2", () => {
       assert.lengthOf(prompts, 2);
       // The mock agent reuses its session id, so only the rollback reset resends these notes.
       assert.include(prompts[1]?.at(-1)?.text ?? "", "<runtime_info>");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("rewinds a released Antigravity session with one startup and continues on it", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("antigravity");
+      const threadId = ThreadId.make("thread-antigravity-cold-rollback");
+      const providerSessionId = ProviderSessionId.make(
+        "provider-session-antigravity-cold-rollback",
+      );
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const requests: string[] = [];
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ProviderDriverKind.make("antigravity"),
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            authenticateEagerly: true,
+            requestLogger: (event) =>
+              Effect.sync(() => {
+                if (event.status === "started") requests.push(event.method);
+              }),
+          }),
+        },
+        selfInvocation: yield* resolveSelfInvocation(),
+      });
+      const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      const previousSessionId = "prior-antigravity-session";
+      const providerThread = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const runtime = yield* adapter.openSession({
+            ...open,
+            initialNativeThreadId: previousSessionId,
+          });
+          return yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+        }),
+      );
+      requests.length = 0;
+
+      const rollback: ProviderAdapter.ProviderAdapterV2RollbackThreadInput = {
+        providerThread,
+        providerThreadTurns: [],
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("checkpoint-antigravity-cold-rollback"),
+          appRunOrdinal: 0,
+        },
+      };
+      const runtime = yield* adapter.openSession({
+        ...open,
+        initialNativeThreadId: previousSessionId,
+        initialRollbackCheckpointId: rollback.target.checkpointId,
+      });
+      const rolledBack = yield* runtime.rollbackThread(rollback);
+      assert.equal(rolledBack.providerThread.id, providerThread.id);
+      assert.notEqual(rolledBack.providerThread.nativeThreadRef?.nativeId, previousSessionId);
+      assert.deepEqual(rolledBack.providerThread.nativeMetadata, { itemIdentityVersion: 2 });
+
+      const terminal = yield* runtime.events.pipe(
+        Stream.filter((event) => event.type === "turn.terminal"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread: rolledBack.providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+      );
+      assert.equal(Option.getOrThrow(yield* Fiber.join(terminal)).status, "completed");
+      assert.deepEqual(
+        requests.filter((method) =>
+          ["initialize", "authenticate", "session/load", "session/resume", "session/new"].includes(
+            method,
+          ),
+        ),
+        ["initialize", "authenticate", "session/new"],
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
