@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
-import { renderWebhookPrompt, type WebhookRequest } from "./webhookTemplate.ts";
+import { redactQuery, renderWebhookPrompt, type WebhookRequest } from "./webhookTemplate.ts";
 
 const githubPullRequest: WebhookRequest = {
   method: "POST",
@@ -221,6 +221,15 @@ describe("renderWebhookPrompt", () => {
     assert.equal(
       named,
       `<webhook-data-id>Bearer h-secret</webhook-data-id> <webhook-data-id>q-secret</webhook-data-id>${NOTE}`,
+    );
+  });
+
+  it("redacts query credentials whose names hold malformed escapes or line breaks", () => {
+    assert.equal(
+      redactQuery(
+        "%74oken%ZZ=a&api_%6bey%2=b&x-t3-relay-a%0Ab%ZZ=c&%78-t3-relay-d%0Ae%ZZ=f&%4Auth=blue&source=github",
+      ),
+      "%74oken%ZZ=[redacted]&api_%6bey%2=[redacted]&x-t3-relay-a%0Ab%ZZ=[redacted]&%78-t3-relay-d%0Ae%ZZ=[redacted]&%4Auth=blue&source=github",
     );
   });
 
