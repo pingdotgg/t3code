@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { selectionAt } from "@betteroffice/xlsx/headless";
+import {
+  selectionAt,
+  selectionKeyReducer,
+  type CellRange,
+  type Selection,
+} from "@betteroffice/xlsx/headless";
 
-import { coverMerges, lastCell, selectCell, settleMerges, skipHidden } from "./sheet-cells";
+import {
+  coverMerges,
+  lastCell,
+  selectCell,
+  settleMerges,
+  skipHidden,
+  type Span,
+} from "./sheet-cells";
 
 describe("coverMerges", () => {
   it.each([false, true])("expands a long merge chain (reversed: %s)", (reversed) => {
@@ -178,5 +190,131 @@ describe("selectCell", () => {
         { rows: [{ start: lastCell.row - 1, end: lastCell.row }], columns: [] },
       ),
     ).toEqual(selectionAt({ row: lastCell.row - 3, col: 2 }));
+  });
+});
+
+describe("settleMerges", () => {
+  const cell = (row: number, col: number) => ({ row, col });
+  const box = (top: number, left: number, bottom: number, right: number) => ({
+    top,
+    bottom,
+    left,
+    right,
+  });
+  const run = (
+    start: Selection,
+    keys: readonly string[],
+    merges: readonly CellRange[],
+    {
+      shiftKey = true,
+      ctrlKey = false,
+      metaKey = false,
+      used,
+      hidden = { rows: [], columns: [] },
+    }: {
+      shiftKey?: boolean;
+      ctrlKey?: boolean;
+      metaKey?: boolean;
+      used?: { bottom: number; right: number };
+      hidden?: { rows: Span[]; columns: Span[] };
+    } = {},
+  ) =>
+    keys.reduce((sel, key) => {
+      const command = ctrlKey || metaKey;
+      const action = selectionKeyReducer(
+        sel,
+        { key, shiftKey, ctrlKey, metaKey },
+        {
+          rows: Math.max((used?.bottom ?? lastCell.row) + 1, sel.focus.row + 1),
+          cols: Math.max((used?.right ?? lastCell.col) + 1, sel.focus.col + 1),
+          rowsPerPage: 10,
+        },
+      );
+      if (action.type !== "move") throw new Error(`expected move for ${key}`);
+      const settled = settleMerges(sel, action.selection, merges, hidden, !command);
+      return skipHidden(sel.focus, settled, hidden, merges);
+    }, start);
+
+  it("extends and shrinks Shift+Arrow ranges across merged cells", () => {
+    const row = [box(0, 0, 0, 2), box(0, 4, 0, 6)];
+    const atD1 = run(selectionAt(cell(0, 0)), ["ArrowRight"], row);
+    expect(atD1).toEqual({ anchor: cell(0, 0), focus: cell(0, 3) });
+    const atE1 = run(atD1, ["ArrowRight"], row);
+    expect(run(atE1, ["ArrowRight"], row, { shiftKey: false })).toEqual(selectionAt(cell(0, 7)));
+    const atH1 = run(atE1, ["ArrowRight"], row);
+    expect(atH1).toEqual({ anchor: cell(0, 0), focus: cell(0, 7) });
+    expect(run(atH1, ["ArrowLeft", "ArrowLeft"], row)).toEqual(atD1);
+    expect(run(atD1, ["ArrowLeft"], row)).toEqual(selectionAt(cell(0, 0)));
+
+    const b2d3 = [box(1, 1, 2, 3)];
+    const b2e4 = run(selectionAt(cell(1, 1)), ["ArrowRight", "ArrowDown"], b2d3);
+    expect(b2e4).toEqual({ anchor: cell(1, 1), focus: cell(3, 4) });
+    expect(run(b2e4, ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowLeft"], b2d3)).toEqual({
+      anchor: cell(1, 1),
+      focus: cell(1, 0),
+    });
+
+    const chain = [box(0, 2, 0, 4), box(1, 3, 1, 5)];
+    expect(run({ anchor: cell(0, 0), focus: cell(1, 5) }, ["ArrowLeft"], chain)).toEqual({
+      anchor: cell(0, 0),
+      focus: cell(1, 1),
+    });
+    const hidden = { rows: [], columns: [{ start: 3, end: 3 }] };
+    expect(run(selectionAt(cell(0, 0)), ["ArrowRight"], [row[0]!], { hidden })).toEqual({
+      anchor: cell(0, 0),
+      focus: cell(0, 4),
+    });
+    const b1c1 = [box(0, 1, 0, 2)];
+    const pastHidden = run(selectionAt(cell(0, 1)), ["ArrowRight"], b1c1, { hidden });
+    expect(pastHidden).toEqual({ anchor: cell(0, 1), focus: cell(0, 4) });
+    const backToB1 = run(pastHidden, ["ArrowLeft"], b1c1, { hidden });
+    expect(backToB1).toEqual(selectionAt(cell(0, 1)));
+    expect(run(backToB1, ["ArrowLeft"], b1c1, { hidden })).toEqual({
+      anchor: cell(0, 1),
+      focus: cell(0, 0),
+    });
+    expect(run(backToB1, ["ArrowDown"], b1c1, { shiftKey: false, hidden })).toEqual(
+      selectionAt(cell(1, 1)),
+    );
+
+    const table = { used: { bottom: 19, right: 4 } };
+    const title = [box(0, 0, 0, 4)];
+    const colA = run(selectionAt(cell(0, 0)), ["ArrowDown"], title, { ...table, ctrlKey: true });
+    expect(colA).toEqual({ anchor: cell(0, 0), focus: cell(19, 0) });
+    expect(run(colA, ["a"], title, { ...table, shiftKey: false, ctrlKey: true })).toEqual({
+      anchor: cell(0, 0),
+      focus: cell(19, 4),
+    });
+    expect(run(colA, ["ArrowRight"], title, { ...table, ctrlKey: true })).toEqual({
+      anchor: cell(0, 0),
+      focus: cell(19, 4),
+    });
+    expect(
+      run(selectionAt(cell(1, 4)), ["ArrowUp"], title, {
+        ...table,
+        shiftKey: false,
+        ctrlKey: true,
+      }),
+    ).toEqual(selectionAt(cell(0, 0)));
+    expect(
+      run(selectionAt(cell(0, 0)), ["a"], [box(0, 0, 0, 1)], {
+        used: { bottom: 0, right: 1 },
+        shiftKey: false,
+        ctrlKey: true,
+      }),
+    ).toEqual({ anchor: cell(0, 0), focus: cell(0, 1) });
+
+    const adjacent = [box(0, 0, 0, 2), box(0, 3, 0, 5)];
+    expect(
+      run({ anchor: cell(0, 0), focus: cell(0, 6) }, ["ArrowLeft", "ArrowLeft"], adjacent),
+    ).toEqual(selectionAt(cell(0, 0)));
+    expect(
+      run({ anchor: cell(0, 1), focus: cell(0, 2) }, ["ArrowLeft"], [box(0, 1, 0, 3)]),
+    ).toEqual(selectionAt(cell(0, 1)));
+
+    const edge = [box(0, lastCell.col - 2, 0, lastCell.col)];
+    expect(run(selectionAt(cell(0, lastCell.col - 2)), ["ArrowRight"], edge)).toEqual(
+      selectionAt(cell(0, lastCell.col - 2)),
+    );
   });
 });

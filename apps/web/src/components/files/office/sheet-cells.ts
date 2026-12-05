@@ -1,6 +1,7 @@
 // Adapted from opencode (MIT). Copyright (c) 2025 opencode. See LICENSE.opencode.
 import type { XlsxAnchor } from "@betteroffice/xlsx";
 import {
+  normalizeRange,
   selectionAt,
   type CellAddr,
   type CellRange,
@@ -115,7 +116,7 @@ export function coverMerges(range: CellRange, merges: readonly CellRange[]): Cel
 }
 
 /**
- * Moves a collapsed selection the way Excel moves its active cell around merged cells: landing in one selects its
+ * Moves a selection around merged cells like Excel: ranges step past merges; a collapsed move into one selects its
  * first cell unless that cell is hidden, and a step that stays inside the merged cell it started from steps past it.
  */
 export function settleMerges(
@@ -123,14 +124,31 @@ export function settleMerges(
   next: Selection,
   merges: readonly CellRange[],
   hidden: HiddenSpans,
+  extend = true,
 ): Selection {
-  if (!collapsed(next)) return next;
+  if (!collapsed(next)) {
+    const { anchor, focus } = next;
+    const [row, col] = [focus.row !== previous.focus.row, focus.col !== previous.focus.col];
+    if (!extend || row === col) return next;
+    const axis = row ? "row" : "col";
+    const at = (n: number) => ({ anchor, focus: { ...focus, [axis]: n } });
+    const cover = (n: number) => coverMerges(normalizeRange(at(n)), merges);
+    const [prev, box] = [previous.focus[axis], cover(previous.focus[axis])];
+    let [lo, hi] = [anchor[axis], focus[axis]];
+    if (!same(box, cover(hi))) return sameMerge(anchor, focus, merges) ? selectionAt(anchor) : next;
+    const edge = past(prev, hi, row ? box.top : box.left, row ? box.bottom : box.right);
+    if ((hi > prev ? hi > lo : hi < lo) || same(box, cover(lo)))
+      return edge < 0 || edge > lastCell[axis] ? previous : at(edge);
+    for (let mid = (lo + hi) >> 1; Math.abs(hi - lo) > 1; mid = (lo + hi) >> 1)
+      [lo, hi] = same(box, cover(mid)) ? [lo, mid] : [mid, hi]; // cover is monotonic from anchor
+    return sameMerge(anchor, at(lo).focus, merges) ? selectionAt(anchor) : at(lo);
+  }
 
   const merge = merges.find((candidate) => contains(candidate, next.focus));
 
   if (!merge) return next;
 
-  if (!collapsed(previous) || !contains(merge, previous.focus))
+  if (collapsed({ anchor: previous.anchor, focus: next.focus }) || !contains(merge, previous.focus))
     return selectionAt(mergeFocus(next.focus, merge, hidden));
 
   const cell = {
@@ -190,6 +208,7 @@ export function skipHidden(
     return selectionAt(mergeFocus(focus, merge, hidden));
   }
 
+  if (sameMerge(selection.anchor, focus, merges)) return selectionAt(selection.anchor);
   return { anchor: selection.anchor, focus };
 }
 
@@ -321,6 +340,8 @@ function mergeFocus(cell: CellAddr, merge: CellRange | undefined, hidden: Hidden
     : cell;
 }
 
+const sameMerge = (a: CellAddr, b: CellAddr, merges: readonly CellRange[]) =>
+  merges.some((merge) => contains(merge, a) && contains(merge, b));
 function collapsed(selection: Selection) {
   return (
     selection.anchor.row === selection.focus.row && selection.anchor.col === selection.focus.col
