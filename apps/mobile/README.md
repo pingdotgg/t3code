@@ -43,8 +43,10 @@ skips the upload and `off` skips the shared cache. Physical iPhones still use `v
 
 `--session <name>` installs into an agent-device session opened elsewhere, such as a device pool
 or a cloud simulator, instead of a local device: `vp run mobile:install android --session pool-1
---metro http://<this-machine>:8081`. It uses only the cached build (x86_64 by default; `--abi`
-for ARM) and fails with the next step when no machine has built this fingerprint yet.
+--metro http://<this-machine>:8081`. It resolves the client in the same order (x86_64 by default;
+`--abi` for ARM), so a cache miss builds on this machine first, which can outlast the session's
+lease. Run `vp run mobile:install <ios|android> --prepare` (with the same `--abi`) before opening
+the session.
 
 For a read-only decision, run `node ../../scripts/mobile-native-client.ts check <ios|android>
 [device]`: exit 0 means compatible, 2 means an install is needed, and 1 means an operational error.

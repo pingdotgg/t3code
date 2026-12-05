@@ -820,7 +820,19 @@ const prune = Effect.fn("nativeClient.prune")(
   (effect) => Effect.ignore(effect),
 );
 
-/** Local artifact, then the shared cache, then a build here that is shared back when credentials allow. */
+/** Local artifact, then the shared cache, then a build on this machine. */
+export const resolveSource = Effect.fn("nativeClient.resolveSource")(function* <E, R>(operations: {
+  local: Effect.Effect<boolean, E, R>;
+  shared: Effect.Effect<boolean, E, R>;
+  build: Effect.Effect<void, E, R>;
+}) {
+  if (yield* operations.local) return "local" as const;
+  if (yield* operations.shared) return "remote" as const;
+  yield* operations.build;
+  return "build" as const;
+});
+
+/** Resolves the client for this fingerprint; a build here is shared back when credentials allow. */
 export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(function* (
   home: string,
   platform: NativePlatform,
@@ -832,42 +844,50 @@ export const resolveArtifact = Effect.fn("nativeClient.resolveArtifact")(functio
   const key = `${platform}/${abi ? `development-${abi}` : "development"}/${fingerprint}`;
   const directory = path.join(home, ".cache/t3code/native-clients/artifacts", key);
   const artifact = { directory, file: path.join(directory, artifactNames[platform]) };
-  if (yield* fs.exists(artifact.file)) {
-    yield* Console.error(`Using cached client ${key}.`);
-    // Pruning keeps the most recently used, so a client another checkout is installing stays.
-    const now = yield* Clock.currentTimeMillis;
-    yield* fs.utimes(directory, now / 1000, now / 1000).pipe(Effect.ignore);
-    return { ...artifact, source: "local" as const, buildMs: yield* readBuildMs(directory) };
-  }
-  yield* fs.makeDirectory(path.dirname(directory), { recursive: true });
   const remote = yield* remoteCache(home);
-  if (remote) {
-    const downloaded = yield* download(remote, platform, key, directory).pipe(
-      Effect.catch((error) =>
-        Console.error(`Shared native client cache unavailable (${describe(error)}).`).pipe(
-          Effect.as(false),
+  const source = yield* resolveSource({
+    local: Effect.gen(function* () {
+      if (!(yield* fs.exists(artifact.file))) return false;
+      yield* Console.error(`Using cached client ${key}.`);
+      // Pruning keeps the most recently used, so a client another checkout is installing stays.
+      const now = yield* Clock.currentTimeMillis;
+      yield* fs.utimes(directory, now / 1000, now / 1000).pipe(Effect.ignore);
+      return true;
+    }),
+    shared: Effect.gen(function* () {
+      yield* fs.makeDirectory(path.dirname(directory), { recursive: true });
+      if (!remote) return false;
+      return yield* download(remote, platform, key, directory).pipe(
+        Effect.catch((error) =>
+          Console.error(`Shared native client cache unavailable (${describe(error)}).`).pipe(
+            Effect.as(false),
+          ),
         ),
-      ),
-    );
-    if (downloaded) {
-      yield* prune(path.dirname(directory), fingerprint);
-      return { ...artifact, source: "remote" as const, buildMs: yield* readBuildMs(directory) };
-    }
-  }
-  const log = yield* BuildLog;
-  yield* Console.error(
-    `No cached client for ${key}. Building it here once for every machine (5-15 min)${log ? `. Log: ${log}` : ""}`,
-  );
-  const started = yield* Clock.currentTimeMillis;
-  yield* build(platform, abi, directory, fingerprint);
-  yield* writeBuildMs(directory, (yield* Clock.currentTimeMillis) - started);
-  yield* prune(path.dirname(directory), fingerprint);
-  if (remote && (yield* HostProcess.Environment).T3_NATIVE_CLIENT_CACHE !== "read") {
-    yield* upload(remote, platform, key, directory).pipe(
-      Effect.catch((error) => Console.error(`Native client was not shared (${describe(error)}).`)),
-    );
-  }
-  return { ...artifact, source: "build" as const, buildMs: 0 };
+      );
+    }),
+    build: Effect.gen(function* () {
+      const log = yield* BuildLog;
+      yield* Console.error(
+        `No cached client for ${key}. Building it here once for every machine (5-15 min)${log ? `. Log: ${log}` : ""}`,
+      );
+      const started = yield* Clock.currentTimeMillis;
+      yield* build(platform, abi, directory, fingerprint);
+      yield* writeBuildMs(directory, (yield* Clock.currentTimeMillis) - started);
+      if (remote && (yield* HostProcess.Environment).T3_NATIVE_CLIENT_CACHE !== "read") {
+        yield* upload(remote, platform, key, directory).pipe(
+          Effect.catch((error) =>
+            Console.error(`Native client was not shared (${describe(error)}).`),
+          ),
+        );
+      }
+    }),
+  });
+  if (source !== "local") yield* prune(path.dirname(directory), fingerprint);
+  return {
+    ...artifact,
+    source,
+    buildMs: source === "build" ? 0 : yield* readBuildMs(directory),
+  };
 });
 
 const describe = (error: unknown) =>

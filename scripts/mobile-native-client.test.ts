@@ -5,7 +5,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { androidSdk, NativeClientError, prebuildAndroid } from "./mobile-native-client.ts";
+import {
+  androidSdk,
+  NativeClientError,
+  prebuildAndroid,
+  resolveSource,
+} from "./mobile-native-client.ts";
 
 const caches = [".gradle/history", "app/.cxx/object"];
 
@@ -84,3 +89,35 @@ it.layer(NodeServices.layer)("androidSdk", (it) => {
     }),
   );
 });
+
+it.effect("resolves the client from the first source that has it, building here last", () =>
+  Effect.gen(function* () {
+    const resolve = Effect.fn(function* (hits: { local: boolean; shared: boolean }) {
+      const calls: Array<string> = [];
+      const step = (name: string, hit: boolean) =>
+        Effect.sync(() => {
+          calls.push(name);
+          return hit;
+        });
+      const source = yield* resolveSource({
+        local: step("local", hits.local),
+        shared: step("shared", hits.shared),
+        build: Effect.sync(() => void calls.push("build")),
+      });
+      return { source, calls };
+    });
+
+    assert.deepStrictEqual(yield* resolve({ local: true, shared: true }), {
+      source: "local",
+      calls: ["local"],
+    });
+    assert.deepStrictEqual(yield* resolve({ local: false, shared: true }), {
+      source: "remote",
+      calls: ["local", "shared"],
+    });
+    assert.deepStrictEqual(yield* resolve({ local: false, shared: false }), {
+      source: "build",
+      calls: ["local", "shared", "build"],
+    });
+  }),
+);
