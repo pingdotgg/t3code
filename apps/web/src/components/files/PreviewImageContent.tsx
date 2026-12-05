@@ -29,6 +29,7 @@ export default function PreviewImageContent(props: {
   const ref = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the image viewport before paint and observe resizes to keep fit-to-view scaling accurate.
   useLayoutEffect(() => {
+    if (error) return;
     const node = ref.current;
     if (!node) return;
     // clientWidth rounds a fractional pane size up, and an image fitted to it overflows the pane.
@@ -42,7 +43,7 @@ export default function PreviewImageContent(props: {
     };
     update();
     return observeResize(node, update);
-  }, []);
+  }, [error]);
   const fit = natural.width
     ? Math.min(
         1,
@@ -167,6 +168,12 @@ export default function PreviewImageContent(props: {
                 src: natural.src,
                 name: props.name,
                 ...(props.mimeType ? { mimeType: props.mimeType } : {}),
+                actionsSource: {
+                  kind: "image",
+                  name: props.name,
+                  src: props.src,
+                  copyImageSrc: natural.src,
+                },
               },
             ],
             index: 0,
