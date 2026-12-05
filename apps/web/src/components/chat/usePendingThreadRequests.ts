@@ -651,27 +651,23 @@ export function usePendingThreadRequests(input: {
     const threadDraft = useComposerDraftStore
       .getState()
       .getComposerDraft({ environmentId, threadId: activeThreadId });
-    const projectedDraftAnswers = Object.fromEntries(
-      activePendingUserInput.questions.map((question) => {
-        const entry = draftAnswers[question.id];
-        if (!entry?.customAnswer) return [question.id, entry];
-        const questionDraft = useComposerDraftStore
-          .getState()
-          .getComposerDraft(
-            questionAttachmentDraftId(environmentId, activeThreadId, requestId, question.id),
-          );
-        const projected = projectPendingUserInputAnswer(
-          entry.customAnswer,
-          answerContextRecords(questionDraft, threadDraft),
+    const projectedDraftAnswers: Record<string, PendingUserInputDraftAnswer> = { ...draftAnswers };
+    for (const question of activePendingUserInput.questions) {
+      const entry = draftAnswers[question.id];
+      if (!entry?.customAnswer) continue;
+      const questionDraft = useComposerDraftStore
+        .getState()
+        .getComposerDraft(
+          questionAttachmentDraftId(environmentId, activeThreadId, requestId, question.id),
         );
-        return [
-          question.id,
-          typeof projected === "string" && projected !== entry.customAnswer
-            ? { ...entry, customAnswer: projected }
-            : entry,
-        ];
-      }),
-    );
+      const projected = projectPendingUserInputAnswer(
+        entry.customAnswer,
+        answerContextRecords(questionDraft, threadDraft),
+      );
+      if (typeof projected === "string" && projected !== entry.customAnswer) {
+        projectedDraftAnswers[question.id] = { ...entry, customAnswer: projected };
+      }
+    }
     const text = formatQueuedQuestionAnswers(
       activePendingUserInput.questions,
       projectedDraftAnswers,
