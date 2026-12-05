@@ -2522,10 +2522,11 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   // background command that never reported back re-armed that watchdog every 15 minutes, which
   // left the run in Working under its finished reply until Stop.
   const steerPastSilentCommand = Effect.fn("steerPastSilentCommand")(function* (
+    commandInput: Record<string, unknown>,
     profileDirectory?: string,
   ) {
     const opened = yield* openSessionWithRunningCommand(
-      { WaitMsBeforeAsync: 10000 },
+      commandInput,
       undefined,
       { agentVersion: "1.5.11", holdsFirstPrompt: true },
       profileDirectory === undefined ? undefined : { profileDirectory },
@@ -2574,38 +2575,45 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     return { started, terminal, reply, commandStatuses, send: opened.send };
   });
 
-  it.effect("retires an open prompt held by a silent command once the agent moved past it", () =>
-    Effect.gen(function* () {
-      const { started, terminal, reply, commandStatuses, send } = yield* steerPastSilentCommand();
-      yield* send({
-        sessionUpdate: "tool_call",
-        toolCallId: "call_build",
-        kind: "execute",
-        title: "npm run build",
-        rawInput: { CommandLine: "npm run build" },
-        status: "in_progress",
-      });
-      yield* TestClock.adjust("46 minutes");
-      assert.isUndefined(
-        terminal.pollUnsafe(),
-        "with nothing after it, the agent may still be blocked on the later command",
-      );
-      yield* reply;
-      yield* TestClock.adjust("29 minutes");
-      assert.isUndefined(terminal.pollUnsafe(), "the reply restarts the silence");
-      yield* TestClock.adjust("2 minutes");
-      assert.isDefined(
-        terminal.pollUnsafe(),
-        "a command the agent moved past must not hold the open prompt forever",
-      );
-      const run = [...started, ...(yield* Fiber.join(terminal))];
-      const ended = run.at(-1);
-      assert.equal(ended?.type === "turn.terminal" && ended.status, "failed");
-      assert.include(ended?.type === "turn.terminal" && ended.failure?.message, "30 minutes");
-      assert.include(JSON.stringify(run), "Here is the full report.");
-      assert.equal(commandStatuses(run).at(-1), "failed");
-      assert.equal(commandStatuses(run, "call_build").at(-1), "failed");
-    }).pipe(Effect.provide(layerSession)),
+  // A daemon never holds a settled turn, but every running tool held an open prompt.
+  it.effect.each([
+    { case: "awaited command", commandInput: { WaitMsBeforeAsync: 10000 } },
+    { case: "daemon", commandInput: { IsDaemon: true, WaitMsBeforeAsync: 500 } },
+  ])(
+    "retires an open prompt held by a silent $case once the agent moved past it",
+    ({ commandInput }) =>
+      Effect.gen(function* () {
+        const { started, terminal, reply, commandStatuses, send } =
+          yield* steerPastSilentCommand(commandInput);
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_build",
+          kind: "execute",
+          title: "npm run build",
+          rawInput: { CommandLine: "npm run build" },
+          status: "in_progress",
+        });
+        yield* TestClock.adjust("46 minutes");
+        assert.isUndefined(
+          terminal.pollUnsafe(),
+          "with nothing after it, the agent may still be blocked on the later command",
+        );
+        yield* reply;
+        yield* TestClock.adjust("29 minutes");
+        assert.isUndefined(terminal.pollUnsafe(), "the reply restarts the silence");
+        yield* TestClock.adjust("2 minutes");
+        assert.isDefined(
+          terminal.pollUnsafe(),
+          "a command the agent moved past must not hold the open prompt forever",
+        );
+        const run = [...started, ...(yield* Fiber.join(terminal))];
+        const ended = run.at(-1);
+        assert.equal(ended?.type === "turn.terminal" && ended.status, "failed");
+        assert.include(ended?.type === "turn.terminal" && ended.failure?.message, "30 minutes");
+        assert.include(JSON.stringify(run), "Here is the full report.");
+        assert.equal(commandStatuses(run).at(-1), "failed");
+        assert.equal(commandStatuses(run, "call_build").at(-1), "failed");
+      }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("ends the silent command once when its session log records the finished reply", () =>
@@ -2630,7 +2638,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       };
       // USER_INPUT before the prompt, then the finished PLANNER_RESPONSE after the reply.
       appendStep(14, 3);
-      const { started, terminal, reply, commandStatuses } = yield* steerPastSilentCommand(profile);
+      const { started, terminal, reply, commandStatuses } = yield* steerPastSilentCommand(
+        { WaitMsBeforeAsync: 10000 },
+        profile,
+      );
       yield* reply;
       appendStep(15, 3);
       // Exactly the deadline: a longer jump would also fire the outcome check's own timeout.

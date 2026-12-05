@@ -802,10 +802,10 @@ export interface AcpAdapterV2Flavor {
    */
   readonly toolOutlivesPrompt?: (toolCall: AcpToolCallState) => boolean;
   /**
-   * Finalize a settled turn held only by running commands once the session is silent for
-   * `timeout`, so a command that never reports back cannot leave the thread in Working forever.
-   * An open prompt stops waiting on a command the agent moved past after the same silence.
-   * Other holds (questions, schedules, subagents) keep the turn open as before.
+   * Finalize a settled turn held only by running commands that outlive the prompt once the session
+   * is silent for `timeout`, so a command that never reports back cannot hold it in Working forever.
+   * An open prompt stops waiting on any command the agent moved past, a daemon too, after that
+   * silence. Other holds (questions, schedules, subagents) keep the turn open as before.
    */
   readonly postSettleCommandHold?: {
     readonly timeout: Duration.Input;
@@ -3462,7 +3462,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const detachedAwaitedToolIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         const isDetachableOpenPromptCommand = (tool: AcpToolCallState) =>
           toolStatus(tool.status) === "running" &&
-          flavor.postSettleCommandHold?.isCommand(tool) === true;
+          flavor.postSettleCommandHold?.isCommand(tool) === true &&
+          flavor.toolOutlivesPrompt?.(tool) !== false;
         const hasRunningDetachedOutlivingCommands = Effect.fnUntraced(function* (
           sessionId: string | null,
         ) {
@@ -11368,7 +11369,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (!context.promptSettled || context.finalized) return;
             const timeoutMillis = Duration.toMillis(hold.timeout);
             const isRunningCommand = (tool: AcpToolCallState) =>
-              toolStatus(tool.status) === "running" && hold.isCommand(tool);
+              toolStatus(tool.status) === "running" &&
+              hold.isCommand(tool) &&
+              flavor.toolOutlivesPrompt?.(tool) !== false;
             let quietSince = yield* Clock.currentTimeMillis;
             // Armed even without a command yet: a pending reply can still start one.
             yield* Effect.gen(function* () {
