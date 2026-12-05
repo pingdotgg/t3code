@@ -159,11 +159,11 @@ Trace ID: ${{ traceId }}`
   return (
     <View collapsable={false} className="gap-2">
       <View className="flex-row items-center justify-between gap-3">
-        <Text className="font-t3-medium text-xs uppercase tracking-wider text-foreground-muted">
+        <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
           {gt`Registered servers`}
         </Text>
         {environments.length > 0 ? (
-          <Text className="font-t3-medium text-xs text-foreground-muted">
+          <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
             {String(environments.length)}
           </Text>
         ) : null}

@@ -5,18 +5,16 @@ import { useNavigation } from "@react-navigation/native";
 import { Image } from "expo-image";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Modal, Platform, Pressable, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
 import { T3_CODE_BRAND_MARK_SOURCE } from "../../components/brandAssets";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import { FitSheet } from "../../components/ui/FitSheet";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { RowPressable } from "../../components/ui/RowPressable";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AuthProviderIcon, type AuthOAuthProvider } from "../cloud/AuthProviderIcons";
 import {
   extractClerkErrorMessage,
@@ -97,12 +95,11 @@ function ConfiguredSettingsAuthRouteScreen() {
 
   if (!isLoaded) {
     return (
-      <View collapsable={false} className="flex-1 bg-sheet">
-        <AppBar title="" onClose={handleClose} hideBottomBorder />
-        <View className="flex-1 items-center justify-center">
+      <FitSheet header={null} contentContainerClassName="px-5 pt-6 pb-8">
+        <View className="min-h-40 items-center justify-center">
           <AppActivityIndicator colorClassName="accent-foreground-muted" />
         </View>
-      </View>
+      </FitSheet>
     );
   }
 
@@ -141,7 +138,6 @@ function AuthActionButton(props: {
 
 function SignInAccountScreen(props: { readonly onClose: () => void }) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
   const { isLoaded: isSignInLoaded, signIn, setActive } = useSignIn();
   const { isLoaded: isSignUpLoaded, signUp } = useSignUp();
@@ -295,260 +291,139 @@ function SignInAccountScreen(props: { readonly onClose: () => void }) {
   };
 
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
-      <AppBar title="" onClose={props.onClose} hideBottomBorder />
-      <KeyboardAvoidingView
-        className="flex-1"
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+    <>
+      <FitSheet
+        header={null}
+        avoidsKeyboard
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerClassName="px-5 pt-5"
       >
-        <ScrollView
-          nestedScrollEnabled
-          alwaysBounceVertical
-          keyboardShouldPersistTaps="handled"
-          contentInsetAdjustmentBehavior="automatic"
-          showsVerticalScrollIndicator={false}
-          className="flex-1"
-          contentContainerStyle={{
-            paddingHorizontal: 20,
-            paddingTop: 8,
-            paddingBottom: Math.max(insets.bottom, 20) + 24,
-          }}
-        >
-          <View collapsable={false} className="w-full max-w-[520px] gap-5 self-center">
-            <View collapsable={false} className="flex-row items-center gap-3.5 py-1">
-              <View className="rounded-[11px] border border-border/70 p-px">
-                <Image
-                  source={T3_CODE_BRAND_MARK_SOURCE}
-                  accessibilityIgnoresInvertColors
-                  style={{ width: 40, height: 40, borderRadius: 10 }}
-                />
-              </View>
-              <View className="min-w-0 flex-1 gap-0.5">
-                <Text className="font-t3-bold text-xl text-foreground">
-                  {gt`${{ account: "T3 Account" }}`}
-                </Text>
-                <Text textRole="footnote" className="text-foreground-muted">
-                  <T>Remote servers and notifications</T>
-                </Text>
-              </View>
+        <View collapsable={false} className="w-full max-w-[520px] gap-4 self-center">
+          <View collapsable={false} className="flex-row items-center gap-3">
+            <View className="rounded-[10px] border border-border/70 p-px">
+              <Image
+                source={T3_CODE_BRAND_MARK_SOURCE}
+                accessibilityIgnoresInvertColors
+                style={{ width: 38, height: 38, borderRadius: 9 }}
+              />
             </View>
+            <View className="min-w-0 flex-1 gap-0.5">
+              <Text className="font-t3-bold text-lg text-foreground">
+                {gt`${{ account: "T3 Account" }}`}
+              </Text>
+              <Text textRole="footnote" className="text-foreground-muted">
+                <T>Remote servers and notifications</T>
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Close`}
+              onPress={props.onClose}
+              className="size-9 items-center justify-center rounded-full active:bg-subtle-strong"
+            >
+              <SymbolView
+                name="xmark"
+                size={16}
+                tintColorClassName="accent-foreground-muted"
+                type="monochrome"
+                weight="semibold"
+              />
+            </Pressable>
+          </View>
 
-            <View className="h-px bg-border/60" />
+          <View className="h-px bg-border/60" />
 
-            {errorMessage ? (
-              <View
-                collapsable={false}
-                className="flex-row items-start gap-2.5 rounded-[10px] border border-danger-border bg-danger px-3.5 py-2.5"
-              >
-                <SymbolView
-                  name="exclamationmark.circle"
-                  size={16}
-                  tintColorClassName="accent-danger-foreground"
-                  type="monochrome"
-                />
-                <Text textRole="footnote" className="min-w-0 flex-1 text-danger-foreground">
-                  {errorMessage}
+          {errorMessage ? (
+            <View
+              collapsable={false}
+              className="flex-row items-start gap-2.5 rounded-[10px] border border-danger-border bg-danger px-3.5 py-2.5"
+            >
+              <SymbolView
+                name="exclamationmark.circle"
+                size={16}
+                tintColorClassName="accent-danger-foreground"
+                type="monochrome"
+              />
+              <Text textRole="footnote" className="min-w-0 flex-1 text-danger-foreground">
+                {errorMessage}
+              </Text>
+            </View>
+          ) : null}
+
+          {step.kind === "start" ? (
+            <>
+              <View collapsable={false}>
+                <Text textRole="footnote" className="mb-1 font-t3-medium text-foreground-muted">
+                  {gt`Continue with`}
                 </Text>
+                {OAUTH_PROVIDERS.map((provider, index) => {
+                  const isLoading = activeOAuth === provider.id;
+                  return (
+                    <View key={provider.id} collapsable={false}>
+                      <RowPressable
+                        accessibilityRole="button"
+                        accessibilityLabel={gt`Continue with ${{ provider: provider.label }}`}
+                        accessibilityState={{ disabled: busy, busy: isLoading }}
+                        disabled={busy || !isSignInLoaded}
+                        onPress={() =>
+                          void handleOAuthPress(provider.id, provider.label, provider.strategy)
+                        }
+                        android_ripple={{ color: rippleStyle.backgroundColor }}
+                        unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
+                      >
+                        <View className="min-h-12.5 flex-row items-center gap-3.5 py-2.5">
+                          <AuthProviderIcon provider={provider.id} size={18} />
+                          <Text className="min-w-0 flex-1 font-t3-medium text-[15px] text-foreground">
+                            {provider.label}
+                          </Text>
+                          {isLoading ? (
+                            <AppActivityIndicator
+                              colorClassName="accent-foreground-muted"
+                              size="small"
+                            />
+                          ) : (
+                            <SymbolView
+                              name="chevron.right"
+                              size={14}
+                              tintColorClassName="accent-chevron"
+                              type="monochrome"
+                              weight="semibold"
+                            />
+                          )}
+                        </View>
+                      </RowPressable>
+                      {index < OAUTH_PROVIDERS.length - 1 ? (
+                        <View className="h-px bg-border/50" />
+                      ) : null}
+                    </View>
+                  );
+                })}
               </View>
-            ) : null}
 
-            {step.kind === "start" ? (
-              <>
-                <View collapsable={false}>
-                  <Text className="mb-1 font-t3-medium text-xs uppercase tracking-wider text-foreground-muted">
-                    {gt`Continue with`}
-                  </Text>
-                  {OAUTH_PROVIDERS.map((provider, index) => {
-                    const isLoading = activeOAuth === provider.id;
-                    return (
-                      <View key={provider.id} collapsable={false}>
-                        <RowPressable
-                          accessibilityRole="button"
-                          accessibilityLabel={gt`Continue with ${{ provider: provider.label }}`}
-                          accessibilityState={{ disabled: busy, busy: isLoading }}
-                          disabled={busy || !isSignInLoaded}
-                          onPress={() =>
-                            void handleOAuthPress(provider.id, provider.label, provider.strategy)
-                          }
-                          android_ripple={{ color: rippleStyle.backgroundColor }}
-                          unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
-                        >
-                          <View className="min-h-13 flex-row items-center gap-3.5 py-3">
-                            <AuthProviderIcon provider={provider.id} size={18} />
-                            <Text className="min-w-0 flex-1 font-t3-medium text-base text-foreground">
-                              {provider.label}
-                            </Text>
-                            {isLoading ? (
-                              <AppActivityIndicator
-                                colorClassName="accent-foreground-muted"
-                                size="small"
-                              />
-                            ) : (
-                              <SymbolView
-                                name="chevron.right"
-                                size={14}
-                                tintColorClassName="accent-chevron"
-                                type="monochrome"
-                                weight="semibold"
-                              />
-                            )}
-                          </View>
-                        </RowPressable>
-                        {index < OAUTH_PROVIDERS.length - 1 ? (
-                          <View className="h-px bg-border/50" />
-                        ) : null}
-                      </View>
-                    );
-                  })}
-                </View>
+              <View className="h-px bg-border/60" />
 
-                <View className="h-px bg-border/60" />
-
-                <View collapsable={false} className="gap-3">
-                  <Text className="font-t3-medium text-xs uppercase tracking-wider text-foreground-muted">
-                    {gt`Email`}
-                  </Text>
-                  <AppTextInput
-                    value={email}
-                    onChangeText={(value) => {
-                      setEmail(value);
-                      if (errorMessage) setErrorMessage(null);
-                    }}
-                    onFocus={() => setIsInputFocused(true)}
-                    onBlur={() => setIsInputFocused(false)}
-                    placeholder={gt`Email address`}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    autoComplete="email"
-                    keyboardType="email-address"
-                    textContentType="emailAddress"
-                    returnKeyType="go"
-                    editable={!busy}
-                    onSubmitEditing={() => void handleEmailContinue()}
-                    className={
-                      isInputFocused
-                        ? "min-h-12 rounded-[10px] border-foreground/45 px-3.5 py-2.5 text-[15px]"
-                        : "min-h-12 rounded-[10px] px-3.5 py-2.5 text-[15px]"
-                    }
-                  />
-                  <AuthActionButton
-                    label={gt`Continue`}
-                    loading={isSubmitting}
-                    disabled={busy || email.trim().length === 0 || !isSignInLoaded}
-                    onPress={() => void handleEmailContinue()}
-                  />
-                </View>
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt`More sign-in options`}
-                  disabled={busy}
-                  onPress={() => setShowNativeAuthModal(true)}
-                  className="flex-row items-center justify-center gap-1 self-center py-2 active:opacity-60 disabled:opacity-50"
-                >
-                  <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                    {gt`More sign-in options`}
-                  </Text>
-                  <SymbolView
-                    name="chevron.right"
-                    size={12}
-                    tintColorClassName="accent-foreground-muted"
-                    type="monochrome"
-                    weight="semibold"
-                  />
-                </Pressable>
-              </>
-            ) : step.kind === "email_code" || step.kind === "second_factor" ? (
-              <View collapsable={false} className="gap-3">
-                <View className="gap-1">
-                  <Text className="font-t3-bold text-base text-foreground">
-                    {step.kind === "second_factor" && step.strategy === "totp"
-                      ? gt`Authenticator code`
-                      : gt`Verification code`}
-                  </Text>
-                  <Text textRole="footnote" className="leading-normal text-foreground-muted">
-                    {step.kind === "second_factor" && step.strategy === "totp"
-                      ? gt`Enter the 6-digit code from your authenticator app.`
-                      : gt`Code sent to ${{ email: step.email }}.`}
-                  </Text>
-                </View>
+              <View collapsable={false} className="gap-2.5">
+                <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+                  {gt`Email`}
+                </Text>
                 <AppTextInput
-                  value={code}
+                  value={email}
                   onChangeText={(value) => {
-                    setCode(value);
+                    setEmail(value);
                     if (errorMessage) setErrorMessage(null);
                   }}
                   onFocus={() => setIsInputFocused(true)}
                   onBlur={() => setIsInputFocused(false)}
-                  placeholder={gt`6-digit code`}
-                  keyboardType="number-pad"
-                  textContentType="oneTimeCode"
-                  autoComplete="one-time-code"
-                  returnKeyType="done"
-                  editable={!busy}
-                  onSubmitEditing={() => void handleVerifyCode()}
-                  className={
-                    isInputFocused
-                      ? "min-h-12 rounded-[10px] border-foreground/45 px-3.5 py-2.5 text-[15px]"
-                      : "min-h-12 rounded-[10px] px-3.5 py-2.5 text-[15px]"
-                  }
-                />
-                <AuthActionButton
-                  label={gt`Verify`}
-                  loading={isSubmitting}
-                  disabled={busy || code.trim().length === 0}
-                  onPress={() => void handleVerifyCode()}
-                />
-                <View className="flex-row flex-wrap items-center justify-between gap-2 pt-1">
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={busy}
-                    onPress={resetToStart}
-                    className="py-1.5 active:opacity-60 disabled:opacity-50"
-                  >
-                    <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                      {gt`Change email`}
-                    </Text>
-                  </Pressable>
-                  {step.kind === "email_code" && step.canUsePassword ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={busy}
-                      onPress={switchToPassword}
-                      className="py-1.5 active:opacity-60 disabled:opacity-50"
-                    >
-                      <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                        {gt`Use password`}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              </View>
-            ) : (
-              <View collapsable={false} className="gap-3">
-                <View className="gap-1">
-                  <Text className="font-t3-bold text-base text-foreground">{gt`Password`}</Text>
-                  <Text textRole="footnote" className="leading-normal text-foreground-muted">
-                    {step.email}
-                  </Text>
-                </View>
-                <AppTextInput
-                  value={password}
-                  onChangeText={(value) => {
-                    setPassword(value);
-                    if (errorMessage) setErrorMessage(null);
-                  }}
-                  onFocus={() => setIsInputFocused(true)}
-                  onBlur={() => setIsInputFocused(false)}
-                  placeholder={gt`Password`}
-                  secureTextEntry
+                  placeholder={gt`Email address`}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  textContentType="password"
-                  autoComplete="password"
+                  autoComplete="email"
+                  keyboardType="email-address"
+                  textContentType="emailAddress"
                   returnKeyType="go"
                   editable={!busy}
-                  onSubmitEditing={() => void handlePasswordSubmit()}
+                  onSubmitEditing={() => void handleEmailContinue()}
                   className={
                     isInputFocused
                       ? "min-h-12 rounded-[10px] border-foreground/45 px-3.5 py-2.5 text-[15px]"
@@ -556,40 +431,163 @@ function SignInAccountScreen(props: { readonly onClose: () => void }) {
                   }
                 />
                 <AuthActionButton
-                  label={gt`Sign in`}
+                  label={gt`Continue`}
                   loading={isSubmitting}
-                  disabled={busy || password.length === 0}
-                  onPress={() => void handlePasswordSubmit()}
+                  disabled={busy || email.trim().length === 0 || !isSignInLoaded}
+                  onPress={() => void handleEmailContinue()}
                 />
-                <View className="flex-row flex-wrap items-center justify-between gap-2 pt-1">
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`More sign-in options`}
+                disabled={busy}
+                onPress={() => setShowNativeAuthModal(true)}
+                className="flex-row items-center justify-center gap-1 self-center py-1.5 active:opacity-60 disabled:opacity-50"
+              >
+                <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+                  {gt`More sign-in options`}
+                </Text>
+                <SymbolView
+                  name="chevron.right"
+                  size={12}
+                  tintColorClassName="accent-foreground-muted"
+                  type="monochrome"
+                  weight="semibold"
+                />
+              </Pressable>
+            </>
+          ) : step.kind === "email_code" || step.kind === "second_factor" ? (
+            <View collapsable={false} className="gap-3">
+              <View className="gap-1">
+                <Text className="font-t3-bold text-base text-foreground">
+                  {step.kind === "second_factor" && step.strategy === "totp"
+                    ? gt`Authenticator code`
+                    : gt`Verification code`}
+                </Text>
+                <Text textRole="footnote" className="leading-normal text-foreground-muted">
+                  {step.kind === "second_factor" && step.strategy === "totp"
+                    ? gt`Enter the 6-digit code from your authenticator app.`
+                    : gt`Code sent to ${{ email: step.email }}.`}
+                </Text>
+              </View>
+              <AppTextInput
+                value={code}
+                onChangeText={(value) => {
+                  setCode(value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                onFocus={() => setIsInputFocused(true)}
+                onBlur={() => setIsInputFocused(false)}
+                placeholder={gt`6-digit code`}
+                keyboardType="number-pad"
+                textContentType="oneTimeCode"
+                autoComplete="one-time-code"
+                returnKeyType="done"
+                editable={!busy}
+                onSubmitEditing={() => void handleVerifyCode()}
+                className={
+                  isInputFocused
+                    ? "min-h-12 rounded-[10px] border-foreground/45 px-3.5 py-2.5 text-[15px]"
+                    : "min-h-12 rounded-[10px] px-3.5 py-2.5 text-[15px]"
+                }
+              />
+              <AuthActionButton
+                label={gt`Verify`}
+                loading={isSubmitting}
+                disabled={busy || code.trim().length === 0}
+                onPress={() => void handleVerifyCode()}
+              />
+              <View className="flex-row flex-wrap items-center justify-between gap-2 pt-1">
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={resetToStart}
+                  className="py-1.5 active:opacity-60 disabled:opacity-50"
+                >
+                  <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+                    {gt`Change email`}
+                  </Text>
+                </Pressable>
+                {step.kind === "email_code" && step.canUsePassword ? (
                   <Pressable
                     accessibilityRole="button"
                     disabled={busy}
-                    onPress={resetToStart}
+                    onPress={switchToPassword}
                     className="py-1.5 active:opacity-60 disabled:opacity-50"
                   >
                     <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                      {gt`Change email`}
+                      {gt`Use password`}
                     </Text>
                   </Pressable>
-                  {step.canUseEmailCode ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={busy}
-                      onPress={() => void switchToEmailCode()}
-                      className="py-1.5 active:opacity-60 disabled:opacity-50"
-                    >
-                      <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                        {gt`Use email code`}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
+                ) : null}
               </View>
-            )}
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+            </View>
+          ) : (
+            <View collapsable={false} className="gap-3">
+              <View className="gap-1">
+                <Text className="font-t3-bold text-base text-foreground">{gt`Password`}</Text>
+                <Text textRole="footnote" className="leading-normal text-foreground-muted">
+                  {step.email}
+                </Text>
+              </View>
+              <AppTextInput
+                value={password}
+                onChangeText={(value) => {
+                  setPassword(value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                onFocus={() => setIsInputFocused(true)}
+                onBlur={() => setIsInputFocused(false)}
+                placeholder={gt`Password`}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                textContentType="password"
+                autoComplete="password"
+                returnKeyType="go"
+                editable={!busy}
+                onSubmitEditing={() => void handlePasswordSubmit()}
+                className={
+                  isInputFocused
+                    ? "min-h-12 rounded-[10px] border-foreground/45 px-3.5 py-2.5 text-[15px]"
+                    : "min-h-12 rounded-[10px] px-3.5 py-2.5 text-[15px]"
+                }
+              />
+              <AuthActionButton
+                label={gt`Sign in`}
+                loading={isSubmitting}
+                disabled={busy || password.length === 0}
+                onPress={() => void handlePasswordSubmit()}
+              />
+              <View className="flex-row flex-wrap items-center justify-between gap-2 pt-1">
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={resetToStart}
+                  className="py-1.5 active:opacity-60 disabled:opacity-50"
+                >
+                  <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+                    {gt`Change email`}
+                  </Text>
+                </Pressable>
+                {step.canUseEmailCode ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => void switchToEmailCode()}
+                    className="py-1.5 active:opacity-60 disabled:opacity-50"
+                  >
+                    <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+                      {gt`Use email code`}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          )}
+        </View>
+      </FitSheet>
 
       <Modal
         visible={showNativeAuthModal}
@@ -607,13 +605,12 @@ function SignInAccountScreen(props: { readonly onClose: () => void }) {
           />
         </View>
       </Modal>
-    </View>
+    </>
   );
 }
 
 function SignedInAccountScreen(props: { readonly onClose: () => void }) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
   const { signOut } = useAuth({ treatPendingAsSignedOut: false });
   const { user } = useUser();
@@ -634,29 +631,11 @@ function SignedInAccountScreen(props: { readonly onClose: () => void }) {
   };
 
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
-      <AppBar
-        title={gt`${{ account: "T3 Account" }}`}
-        onClose={props.onClose}
-        hideBottomBorder
-        refresh={{
-          accessibilityLabel: gt`Refresh environments`,
-          disabled: environmentsState.isPending,
-          onPress: environmentsState.refresh,
-        }}
-      />
-      <ScrollView
-        nestedScrollEnabled
-        alwaysBounceVertical
-        contentInsetAdjustmentBehavior="automatic"
+    <>
+      <FitSheet
+        header={null}
         showsVerticalScrollIndicator={false}
-        className="flex-1"
-        contentContainerStyle={{
-          gap: 24,
-          paddingHorizontal: 20,
-          paddingTop: 12,
-          paddingBottom: Math.max(insets.bottom, 20) + 20,
-        }}
+        contentContainerClassName="px-5 pt-5"
         refreshControl={
           <RefreshControl
             refreshing={environmentsState.isPending && environmentsState.data !== null}
@@ -664,27 +643,27 @@ function SignedInAccountScreen(props: { readonly onClose: () => void }) {
           />
         }
       >
-        <View collapsable={false} className="w-full max-w-[520px] gap-6 self-center">
-          <View collapsable={false} className="flex-row items-center gap-3.5 py-1">
+        <View collapsable={false} className="w-full max-w-[520px] gap-5 self-center">
+          <View collapsable={false} className="flex-row items-center gap-3">
             {user?.hasImage && user.imageUrl ? (
               <View className="rounded-full border border-border/70 p-px">
                 <Image
                   source={{ uri: user.imageUrl }}
                   accessibilityIgnoresInvertColors
-                  style={{ width: 46, height: 46, borderRadius: 23 }}
+                  style={{ width: 42, height: 42, borderRadius: 21 }}
                 />
               </View>
             ) : (
-              <View className="size-12 items-center justify-center rounded-full border border-border bg-card">
-                <Text className="font-t3-bold text-base text-foreground">{initials}</Text>
+              <View className="size-11 items-center justify-center rounded-full border border-border bg-card">
+                <Text className="font-t3-bold text-sm text-foreground">{initials}</Text>
               </View>
             )}
             <View className="min-w-0 flex-1 gap-0.5">
-              <Text className="font-t3-bold text-lg text-foreground" numberOfLines={1}>
+              <Text className="font-t3-bold text-base text-foreground" numberOfLines={1}>
                 {displayName}
               </Text>
               {email && email !== displayName ? (
-                <Text className="text-sm text-foreground-muted" numberOfLines={1}>
+                <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
                   {email}
                 </Text>
               ) : null}
@@ -693,11 +672,25 @@ function SignedInAccountScreen(props: { readonly onClose: () => void }) {
               accessibilityRole="button"
               accessibilityLabel={gt`Edit profile`}
               onPress={() => setShowProfileModal(true)}
-              className="min-h-8.5 items-center justify-center rounded-[9px] border border-border bg-card px-3.5 py-1.5 active:bg-subtle-strong"
+              className="min-h-8 items-center justify-center rounded-[9px] border border-border bg-card px-3 py-1 active:bg-subtle-strong"
             >
               <Text textRole="footnote" className="font-t3-medium text-foreground">
                 {gt`Edit`}
               </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Close`}
+              onPress={props.onClose}
+              className="size-9 items-center justify-center rounded-full active:bg-subtle-strong"
+            >
+              <SymbolView
+                name="xmark"
+                size={16}
+                tintColorClassName="accent-foreground-muted"
+                type="monochrome"
+                weight="semibold"
+              />
             </Pressable>
           </View>
 
@@ -708,7 +701,7 @@ function SignedInAccountScreen(props: { readonly onClose: () => void }) {
           <View className="h-px bg-border/60" />
 
           <View collapsable={false}>
-            <Text className="mb-2 font-t3-medium text-xs uppercase tracking-wider text-foreground-muted">
+            <Text textRole="footnote" className="mb-1 font-t3-medium text-foreground-muted">
               {gt`Account & security`}
             </Text>
             <RowPressable
@@ -718,7 +711,7 @@ function SignedInAccountScreen(props: { readonly onClose: () => void }) {
               android_ripple={{ color: rippleStyle.backgroundColor }}
               unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
             >
-              <View className="min-h-14 flex-row items-center gap-3 py-3.5">
+              <View className="min-h-13.5 flex-row items-center gap-3 py-3">
                 <SymbolView
                   name="person.fill.checkmark"
                   size={18}
@@ -730,7 +723,7 @@ function SignedInAccountScreen(props: { readonly onClose: () => void }) {
                     {gt`Manage security & logins`}
                   </Text>
                   <Text textRole="footnote" className="text-foreground-muted">
-                    <T>Passkeys, logins, sessions</T>
+                    <T>Passkeys, logins, and sessions</T>
                   </Text>
                 </View>
                 <SymbolView
@@ -752,7 +745,7 @@ function SignedInAccountScreen(props: { readonly onClose: () => void }) {
               android_ripple={{ color: rippleStyle.backgroundColor }}
               unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
             >
-              <View className="min-h-13 flex-row items-center gap-3 py-3.5">
+              <View className="min-h-12.5 flex-row items-center gap-3 py-3">
                 <SymbolView
                   name="arrow.right"
                   size={17}
@@ -769,7 +762,7 @@ function SignedInAccountScreen(props: { readonly onClose: () => void }) {
             </RowPressable>
           </View>
         </View>
-      </ScrollView>
+      </FitSheet>
 
       <Modal
         visible={showProfileModal}
@@ -781,6 +774,6 @@ function SignedInAccountScreen(props: { readonly onClose: () => void }) {
           <UserProfileView isDismissible onDismiss={() => setShowProfileModal(false)} />
         </View>
       </Modal>
-    </View>
+    </>
   );
 }
