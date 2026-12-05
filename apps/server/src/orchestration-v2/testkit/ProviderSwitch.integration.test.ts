@@ -2772,6 +2772,19 @@ describe("orchestration v2 provider switching", () => {
       withholds: ["favourite colour is teal", "favourite animal is an otter"],
     },
     {
+      name: "a native rollback of a forked thread to its baseline, then fresh context",
+      instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+      driver: CLAUDE_DRIVER,
+      capabilities: ClaudeProviderCapabilitiesV2,
+      modelSelection: CLAUDE_MODEL_SELECTION,
+      rollback: "replaces_provider_thread",
+      failResumeAfterRollback: false,
+      history: "forked_to_baseline",
+      freshAfterRollback: true,
+      delivers: [],
+      withholds: ["home town is Oslo", "favourite colour is teal", "favourite animal is an otter"],
+    },
+    {
       name: "an ACP rollback in a thread restarted with fresh context",
       instanceId: GROK_MODEL_SELECTION.instanceId,
       driver: GROK_DRIVER,
@@ -2959,7 +2972,12 @@ describe("orchestration v2 provider switching", () => {
               yield* Ref.set(failResumeOnce, true);
             }
             const historyBeforeRun3 = (yield* Ref.get(injectedHistory)).length;
-            yield* runToCompletion(first + 2, "What did I say first?");
+            yield* runToCompletion(
+              first + 2,
+              "What did I say first?",
+              threadId,
+              "freshAfterRollback" in scenario,
+            );
 
             const run3 = (yield* Ref.get(capturedTurns)).at(-1);
             const delivered =
