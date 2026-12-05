@@ -107,6 +107,10 @@ const DISTRIBUTIONS = {
     desktop: ({ platform }) => platform === "win",
     cli: ({ platform }) => platform !== "mac",
   },
+  "windows-mac-arm64": {
+    desktop: ({ platform, id }) => platform === "win" || id === "mac-arm64",
+    cli: ({ platform, id }) => platform !== "mac" || id === "mac-arm64",
+  },
   cli: { desktop: () => false, cli: () => true },
 };
 

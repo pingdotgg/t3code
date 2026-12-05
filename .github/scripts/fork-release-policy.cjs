@@ -268,6 +268,13 @@ async function planForkRelease({
   const track = channel === "nightly" ? "Nightly" : "Preview";
   const draft = channel === "preview";
   const publish = publishEnabled && !validateSigning;
+  // Per-architecture updater manifests merge only for a platform that ships both architectures.
+  const shipsBothArchitectures = (platform) =>
+    ["arm64", "x64"].every((arch) =>
+      targets.desktop.some((target) => target.platform === platform && target.arch === arch),
+    );
+  const mergeMac = shipsBothArchitectures("mac");
+  const mergeWin = shipsBothArchitectures("win");
   return {
     shouldBuild: true,
     distribution,
@@ -286,6 +293,7 @@ async function planForkRelease({
     isPrerelease: channel !== "stable",
     makeLatest: channel === "stable" && !cliOnly,
     hasUpdateFeed: channel !== "preview" && !cliOnly,
+    manifestPlatforms: mergeMac && mergeWin ? "all" : mergeMac ? "mac" : "win",
     // A desktop job also builds its CLI archive; CLI jobs build the archives no desktop job covers.
     desktopTargets: targets.desktop.map((target) => ({
       label: target.desktop.label,
