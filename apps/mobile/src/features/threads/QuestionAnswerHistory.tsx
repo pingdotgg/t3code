@@ -4,8 +4,12 @@ import type {
   UserInputAttachments,
 } from "@t3tools/contracts";
 import { Image } from "expo-image";
-import { Linking, Pressable, View } from "react-native";
-import { getQuestionAnswerText } from "@t3tools/client-runtime/work-log/user-input";
+import { Pressable, View } from "react-native";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import {
+  getQuestionAnswerText,
+  type userInputRequestQuestions,
+} from "@t3tools/client-runtime/work-log/user-input";
 import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { useAssetUrl } from "../../state/assets";
@@ -22,7 +26,7 @@ function AnswerFile(props: {
       accessibilityLabel={props.attachment.name}
       disabled={!url}
       onPress={() => {
-        if (url) void Linking.openURL(url);
+        if (url) void tryOpenExternalUrl(url);
       }}
       className="gap-1"
     >
@@ -42,6 +46,7 @@ function AnswerFile(props: {
 export function QuestionAnswerHistory(props: {
   environmentId: EnvironmentId;
   answer: UserInputAttachmentAnswerPayload;
+  questions: ReturnType<typeof userInputRequestQuestions>;
 }) {
   return (
     <View className="gap-2">
@@ -51,27 +56,31 @@ export function QuestionAnswerHistory(props: {
           ...Object.keys(props.answer.answers),
           ...Object.keys(props.answer.attachmentsByQuestionId),
         ]),
-      ].map((questionId) => (
-        <View key={questionId} className="gap-1">
-          {props.answer.questionTextById?.[questionId] ? (
-            <Text className="text-sm text-foreground-muted">
-              {props.answer.questionTextById[questionId]}
-            </Text>
-          ) : null}
-          {getQuestionAnswerText(props.answer.answers[questionId]) ? (
-            <Text className="ml-3 text-sm text-foreground-muted">
-              {getQuestionAnswerText(props.answer.answers[questionId])}
-            </Text>
-          ) : null}
-          {(props.answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => (
-            <AnswerFile
-              key={attachment.id}
-              environmentId={props.environmentId}
-              attachment={attachment}
-            />
-          ))}
-        </View>
-      ))}
+      ].map((questionId) => {
+        const answerText = getQuestionAnswerText(
+          props.answer.answers[questionId],
+          props.questions?.find((question) => question.id === questionId),
+        );
+        return (
+          <View key={questionId} className="gap-1">
+            {props.answer.questionTextById?.[questionId] ? (
+              <Text className="text-sm text-foreground-muted">
+                {props.answer.questionTextById[questionId]}
+              </Text>
+            ) : null}
+            {answerText ? (
+              <Text className="ml-3 text-sm text-foreground-muted">{answerText}</Text>
+            ) : null}
+            {(props.answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => (
+              <AnswerFile
+                key={attachment.id}
+                environmentId={props.environmentId}
+                attachment={attachment}
+              />
+            ))}
+          </View>
+        );
+      })}
     </View>
   );
 }

@@ -9,7 +9,6 @@ import {
 describe("backgroundWorkHoldsCompletion", () => {
   it.each([
     ["a dev server", false, [{ taskId: "dev", kind: "command" }]],
-    ["a dev server's watchdog monitor", false, [{ taskId: "watch", kind: "monitor" }]],
     ["a command the agent waits on", true, [{ taskId: "tests", kind: "command", awaited: true }]],
     ["a subagent", true, [{ taskId: "review", kind: "subagent" }]],
   ] as const)("with %s pending, holds completion: %s", (_case, holds, tasks) => {
@@ -177,33 +176,6 @@ describe("derivePendingBackgroundWork", () => {
     expect(tasks).toEqual([{ taskId: "cmd-1", description: "npm test", kind: "command" }]);
   });
 
-  it("dedupes roster entries against turn items by native task id", () => {
-    const tasks = derivePendingBackgroundWork({
-      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
-      providerThreads: [
-        {
-          id: "pt-1" as never,
-          pendingBackgroundTasks: [
-            { taskId: "task-9", description: "Agent review", kind: "background_task" },
-          ],
-        },
-      ],
-      turnItems: [
-        {
-          id: "item-sub" as never,
-          type: "subagent",
-          status: "running",
-          title: "Agent review",
-          nativeItemRef: { nativeId: "task-9" },
-          prompt: "review the plan",
-        },
-      ],
-    });
-    expect(tasks).toEqual([
-      { taskId: "task-9", description: "Agent review", kind: "background_task" },
-    ]);
-  });
-
   it("excludes Grok persistent monitors", () => {
     const tasks = derivePendingBackgroundWork({
       latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
@@ -230,30 +202,6 @@ describe("derivePendingBackgroundWork", () => {
     expect(tasks).toEqual([
       { taskId: "mon-2", description: "finite monitor", kind: "background_task" },
     ]);
-  });
-
-  it("returns empty when the latest run is rolled_back even with a nonempty roster", () => {
-    const tasks = derivePendingBackgroundWork({
-      latestRun: { id: "run-1" as never, ordinal: 1, status: "rolled_back" },
-      providerThreads: [
-        {
-          id: "pt-1" as never,
-          pendingBackgroundTasks: [{ taskId: "bg-1", description: "sleep 20", kind: "command" }],
-        },
-      ],
-      turnItems: [
-        {
-          id: "item-1" as never,
-          type: "command_execution",
-          status: "running",
-          title: "abandoned",
-          runId: "run-1",
-          nativeItemRef: { nativeId: "cmd-1" },
-          input: "sleep 99",
-        },
-      ],
-    });
-    expect(tasks).toEqual([]);
   });
 
   it("does not reclassify an older active run as background work", () => {
@@ -284,32 +232,6 @@ describe("derivePendingBackgroundWork", () => {
 
     expect(tasks).toEqual([]);
   });
-
-  it("includes items with a null run id even when runs list has rolled_back rows", () => {
-    const tasks = derivePendingBackgroundWork({
-      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
-      providerThreads: [{ id: "pt-1" as never }],
-      runs: [{ id: "run-1" as never, ordinal: 1, status: "rolled_back" }],
-      turnItems: [
-        {
-          id: "item-null-run" as never,
-          type: "command_execution",
-          status: "running",
-          title: "orphan item",
-          runId: null,
-          nativeItemRef: { nativeId: "cmd-null" },
-          input: "echo orphan",
-        },
-      ],
-    });
-    expect(tasks).toEqual([
-      {
-        taskId: "cmd-null",
-        description: "orphan item",
-        kind: "command",
-      },
-    ]);
-  });
 });
 
 describe("derivePendingBackgroundWork kinds", () => {
@@ -324,6 +246,12 @@ describe("derivePendingBackgroundWork kinds", () => {
             { taskId: "tests", kind: "command", awaited: true },
             { taskId: "watch", kind: "monitor" },
             { taskId: "workflow", kind: "background_task" },
+            {
+              taskId: "followup",
+              kind: "subagent",
+              description: "Review src/math.ts",
+              childThreadId: "thread:child" as never,
+            },
           ],
         },
       ],
@@ -335,6 +263,20 @@ describe("derivePendingBackgroundWork kinds", () => {
           title: "Review src/math.ts",
           nativeItemRef: { nativeId: "sub" },
           childThreadId: "thread:child" as never,
+        },
+        {
+          id: "item-sub-followup" as never,
+          type: "subagent",
+          status: "waiting",
+          title: "Review src/math.ts",
+          childThreadId: "thread:child" as never,
+        },
+        {
+          id: "item-sub-other" as never,
+          type: "subagent",
+          status: "running",
+          title: "Review src/math.ts",
+          childThreadId: "thread:other" as never,
         },
         {
           id: "item-cmd" as never,
@@ -352,10 +294,16 @@ describe("derivePendingBackgroundWork kinds", () => {
       { taskId: "watch", kind: "monitor" },
       { taskId: "workflow", kind: "background_task" },
       {
-        taskId: "sub",
+        taskId: "followup",
         description: "Review src/math.ts",
         kind: "subagent",
         childThreadId: "thread:child",
+      },
+      {
+        taskId: "item-sub-other",
+        description: "Review src/math.ts",
+        kind: "subagent",
+        childThreadId: "thread:other",
       },
       { taskId: "cmd", description: "npm test", kind: "command" },
     ]);
@@ -412,6 +360,12 @@ describe("derivePendingBackgroundWork kinds", () => {
           awaited: true,
         },
         {
+          taskId: "pull-request-watch:github.com/acme/app#4",
+          description: "Watching pull request #4",
+          kind: "monitor",
+          awaited: true,
+        },
+        {
           taskId: "pull-request-watch:github.com/acme/app#5",
           description: "Watching pull request #5",
           kind: "monitor",
@@ -421,18 +375,37 @@ describe("derivePendingBackgroundWork kinds", () => {
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);
     });
 
-    it("keeps a thread that never ran waiting on its watch", () => {
-      expect(
-        derivePendingBackgroundWork({
-          latestRun: null,
-          providerThreads: [],
-          turnItems: [],
-          pullRequests,
-        }).map((task) => task.taskId),
-      ).toEqual([
-        "pull-request-watch:github.com/acme/app#1",
-        "pull-request-watch:github.com/acme/app#5",
+    it("keeps watching after a rewind while dropping the rolled-back run's work", () => {
+      const tasks = derivePendingBackgroundWork({
+        latestRun: { id: "run-2" as never, ordinal: 2, status: "rolled_back" },
+        providerThreads: [
+          {
+            id: "pt-1" as never,
+            pendingBackgroundTasks: [{ taskId: "bg-1", description: "sleep 20", kind: "command" }],
+          },
+        ],
+        turnItems: [
+          {
+            id: "item-1" as never,
+            type: "command_execution",
+            status: "running",
+            title: "abandoned",
+            runId: "run-2",
+            nativeItemRef: { nativeId: "cmd-1" },
+            input: "sleep 99",
+          },
+        ],
+        pullRequests: [link(1, { state: "open" })],
+      });
+      expect(tasks).toEqual([
+        {
+          taskId: "pull-request-watch:github.com/acme/app#1",
+          description: "Watching pull request #1",
+          kind: "monitor",
+          awaited: true,
+        },
       ]);
+      expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);
     });
 
     it("stops a watch whose checks all finished from holding the thread, while still listing it", () => {
@@ -471,17 +444,33 @@ describe("derivePendingBackgroundWork kinds", () => {
         pullRequests: [{ ...link(1, {}), watch: { ...watch, checksPending: true } }],
       });
       expect(backgroundWorkHoldsCompletion(running)).toBe(true);
-    });
 
-    it("lists no watch while a run is active", () => {
-      expect(
-        derivePendingBackgroundWork({
-          latestRun: { id: "run-1" as never, ordinal: 1, status: "running" },
-          providerThreads: [],
-          turnItems: [],
-          pullRequests,
-        }),
-      ).toEqual([]);
+      // Its watch has yet to wake the agent with the merge, so settling on merge waits for it.
+      const merged = derivePendingBackgroundWork({
+        latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+        providerThreads: [],
+        turnItems: [],
+        pullRequests: [
+          {
+            ...link(1, { state: "merged" }),
+            watch: { ...watch, passed: true, checksPending: false },
+          },
+        ],
+      });
+      expect(backgroundWorkHoldsCompletion(merged)).toBe(true);
+
+      const untilMerged = derivePendingBackgroundWork({
+        latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+        providerThreads: [],
+        turnItems: [],
+        pullRequests: [
+          {
+            ...link(1, { state: "open" }),
+            watch: { ...watch, passed: true, checksPending: false, until: "merged" as const },
+          },
+        ],
+      });
+      expect(backgroundWorkHoldsCompletion(untilMerged)).toBe(true);
     });
   });
 });

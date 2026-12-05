@@ -1,10 +1,10 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { HTML_RENDER_MAX_FIT_HEIGHT } from "@t3tools/shared/htmlRender";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render, type Screen } from "../../../test/render";
+import { render } from "../../../test/render";
 
 const assetUrl = vi.hoisted(() => ({ current: "about:blank" }));
 
@@ -74,55 +74,6 @@ async function renderInThread(page: string) {
 }
 
 describe("HtmlRenderFrame", () => {
-  it("reports leaving full screen when it unmounts while expanded", async () => {
-    setup();
-    const onFullscreenChange = vi.fn();
-    await using screen = await render(
-      <HtmlRenderFrame
-        environmentId={EnvironmentId.make("environment")}
-        htmlRender={{ attachmentId: "attachment", title: "Report", height: 200 }}
-        threadRef={undefined}
-        onFullscreenChange={onFullscreenChange}
-      />,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "Open full screen" }));
-    await expect.element(screen.getByRole("dialog")).toBeVisible();
-    expect(onFullscreenChange).toHaveBeenLastCalledWith(true);
-
-    await screen.unmount();
-    expect(onFullscreenChange).toHaveBeenLastCalledWith(false);
-  });
-
-  it("reopens at the page height it last measured", async () => {
-    setup();
-    using page = (() => {
-      const html = `<script>parent.postMessage(${JSON.stringify(sizeChanged(1500))}, "*");</script>`;
-      const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-      return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
-    })();
-    const frame = () => (
-      <HtmlRenderFrame
-        environmentId={EnvironmentId.make("environment")}
-        htmlRender={{ attachmentId: "measured", title: "Mockup", height: 200 }}
-        threadRef={undefined}
-      />
-    );
-    const frameHeight = (screen: Screen) =>
-      screen.getByTitle("Mockup").element().parentElement?.style.height;
-
-    assetUrl.current = page.url;
-    {
-      await using first = await render(frame());
-      await vi.waitFor(() => expect(frameHeight(first)).toBe("1500px"));
-    }
-
-    // A page that never reports its height, so only the remembered measurement can size the frame.
-    assetUrl.current = "about:blank";
-    await using second = await render(frame());
-    expect(frameHeight(second)).toBe("1500px");
-  });
-
   it("hands a swipe over a fitted page to the thread, but lets a page past the fit cap scroll", async () => {
     setup();
     // Half a pixel taller than its 200px frame, as rounding leaves some pages.

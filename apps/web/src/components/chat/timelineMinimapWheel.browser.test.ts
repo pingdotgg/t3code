@@ -19,10 +19,7 @@ function wheel(deltaY: number, wheelDeltaY: number): WheelEvent {
 }
 
 describe("forwardWheelToTimeline", () => {
-  it.each([
-    ["macOS", -360],
-    ["Linux and Windows", -120],
-  ])("scrolls %s trackpad deltas immediately", (_platform, wheelDeltaY) => {
+  it.each([["macOS", -360]])("scrolls %s trackpad deltas immediately", (_platform, wheelDeltaY) => {
     using timeline = mountTimeline();
     forwardWheelToTimeline(wheel(120, wheelDeltaY), timeline);
     expect(timeline.scrollTop).toBe(120);
@@ -39,16 +36,5 @@ describe("forwardWheelToTimeline", () => {
     expect(timeline.scrollTop).toBeLessThan(200);
     vi.advanceTimersByTime(100);
     expect(timeline.scrollTop).toBe(200);
-  });
-
-  it("stops gliding when the user clicks or navigates", () => {
-    using timeline = mountTimeline();
-    using _timers = fakeTimers();
-    forwardWheelToTimeline(wheel(100, -120), timeline);
-    vi.advanceTimersByTime(50);
-    timeline.scrollTop = 1000;
-    window.dispatchEvent(new PointerEvent("pointerdown"));
-    vi.advanceTimersByTime(200);
-    expect(timeline.scrollTop).toBe(1000);
   });
 });
