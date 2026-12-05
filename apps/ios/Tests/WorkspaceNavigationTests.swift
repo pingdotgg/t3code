@@ -623,12 +623,10 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
         try await withDraft { workspace, _, _ in
             let tool = AppearanceObserver()
-            workspace.showInspector(tool)
-            await layout(workspace)
+            await tool.waitForAppearance(in: self) { workspace.showInspector(tool) }
             let nav = try XCTUnwrap(tool.navigationController)
-            let settings = UIViewController()
-            tool.present(settings, animated: false)
-            await layout(workspace)
+            let settings = AppearanceObserver()
+            await settings.waitForAppearance(in: self) { tool.present(settings, animated: false) }
             await resize(workspace, .compact)
             XCTAssertNotNil(settings.viewIfLoaded?.window)
             XCTAssertTrue(tool.navigationController === nav)
