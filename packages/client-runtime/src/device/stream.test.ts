@@ -391,6 +391,7 @@ function recoveryFixture(
     onScreen: vi.fn(),
     onUnauthorized: vi.fn(),
     onMjpegFallback: vi.fn(),
+    onCanvasVideo: vi.fn(),
     onInputConnected: vi.fn(),
   };
   const drawImage = vi.fn();
@@ -547,6 +548,30 @@ describe("shared device stream readiness and recovery", () => {
     expect(events.onStatus).toHaveBeenLastCalledWith("connecting", undefined);
     await vi.advanceTimersByTimeAsync(15_000);
     expect(events.onStatus).toHaveBeenLastCalledWith("error", expect.any(String));
+  });
+
+  it("shows the AVCC canvas again when a restart follows a decoder MJPEG fallback", async () => {
+    const { client, events, videoBodies, decoders, decodedFrame, drawImage } = recoveryFixture(
+      "ios",
+      false,
+    );
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    videoBodies[0]!.enqueue(new Uint8Array(envelope(1, [1, 0x64, 0, 0x1f])));
+    await vi.advanceTimersByTimeAsync(0);
+    decoders[0]!.callbacks.error();
+    expect(events.onMjpegFallback).toHaveBeenCalledOnce();
+    client.stop();
+    events.onCanvasVideo.mockClear();
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    videoBodies.at(-1)!.enqueue(new Uint8Array(envelope(1, [1, 0x64, 0, 0x1f])));
+    await vi.advanceTimersByTimeAsync(0);
+    decodedFrame();
+    expect(drawImage).toHaveBeenCalledOnce();
+    expect(events.onStatus).toHaveBeenLastCalledWith("streaming", undefined);
+    expect(events.onCanvasVideo).toHaveBeenCalledOnce();
+    client.stop();
   });
 
   it("does not repaint a delayed JPEG seed over newer decoded video", async () => {
