@@ -235,10 +235,10 @@ export function parseThemeImport(source: string): ThemeDefinition {
     : parseThemeFile(JSON.parse(source));
 }
 
+// VS Code takes light or dark from the manifest's uiTheme and never reads a theme file's "type".
 function resolveAppearance(value: Record<string, unknown>, canvas: VsCodeRgb): ThemeAppearance {
-  const type = typeof value.type === "string" ? value.type.toLowerCase() : null;
-  if (type === "light" || type === "hc-light") return "light";
-  if (type === "dark" || type === "hc-black") return "dark";
+  if (value.uiTheme === "vs" || value.uiTheme === "hc-light") return "light";
+  if (value.uiTheme === "vs-dark" || value.uiTheme === "hc-black") return "dark";
   return relativeLuminance(canvas) < 0.179 ? "dark" : "light";
 }
 
