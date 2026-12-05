@@ -67,7 +67,7 @@ import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 
 vi.mock("effect/SynchronizedRef", async (importOriginal) => {
   const original = await importOriginal<typeof SynchronizedRef>();
-  return { ...original, make: vi.fn(original.make) };
+  return { ...original, make: vi.fn(original.make), modify: vi.fn(original.modify) };
 });
 
 // The server omits DOM types, which include TypeScript's WebAssembly declarations.
@@ -2558,5 +2558,154 @@ it.layer(
       expect(process.killSignals).toEqual([]);
       expect(missingEvents).toEqual([]);
     }),
+  );
+
+  it.effect("clips read-only observe snapshots to maxHistoryBytes while keeping full history", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const opened = yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      const done = yield* Deferred.make<void>();
+      const unsub = yield* manager.subscribe((event) =>
+        event.type === "output" && event.data.includes("END")
+          ? Deferred.succeed(done, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+      process.emitData(`${"a".repeat(200)}END`);
+      yield* Deferred.await(done);
+      unsub();
+
+      const observed: TerminalAttachStreamEvent[] = [];
+      const stop = yield* manager.observeStream(
+        {
+          threadId: opened.threadId,
+          terminalId: opened.terminalId,
+          maxHistoryBytes: 16,
+          supportsSnapshotSequenceState: true,
+        },
+        (event) =>
+          Effect.sync(() => {
+            observed.push(event);
+          }),
+      );
+      stop();
+
+      expect(observed).toMatchObject([
+        {
+          type: "snapshot",
+          snapshot: {
+            history: `${"a".repeat(13)}END`,
+          },
+        },
+      ]);
+      const full: TerminalAttachStreamEvent[] = [];
+      const stopFull = yield* manager.observeStream(
+        { threadId: opened.threadId, terminalId: opened.terminalId },
+        (event) =>
+          Effect.sync(() => {
+            full.push(event);
+          }),
+      );
+      stopFull();
+      expect(full).toMatchObject([
+        {
+          type: "snapshot",
+          snapshot: {
+            history: `${"a".repeat(200)}END`,
+          },
+        },
+      ]);
+    }),
+  );
+
+  it.effect("drains pending saves of evicted terminals before thread-wide history erase", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, { maxRetainedInactiveSessions: 0 });
+      yield* manager.open(openInput({ terminalId: "term-evicted" }));
+      const firstProcess = ptyAdapter.processes[0]!;
+      const outputSeen = yield* Deferred.make<void>();
+      const unsub = yield* manager.subscribe((event) =>
+        event.type === "output"
+          ? Deferred.succeed(outputSeen, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+      firstProcess.emitData("stale-secret");
+      yield* Deferred.await(outputSeen);
+      unsub();
+
+      const exited = yield* Deferred.make<void>();
+      const unsubExit = yield* manager.subscribe((event) =>
+        event.type === "exited"
+          ? Deferred.succeed(exited, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+      firstProcess.emitExit({ exitCode: 0, signal: 0 });
+      yield* Deferred.await(exited);
+      unsubExit();
+
+      // Opening another thread's terminal evicts the exited session while its debounced save is pending.
+      yield* manager.open(openInput({ threadId: "thread-other", terminalId: "term-other" }));
+
+      // Close thread-1 with deleteHistory; the evicted terminal's pending save must drain before erase.
+      yield* manager.close({ threadId: "thread-1", deleteHistory: true });
+
+      // Reopening term-evicted must not resurrect erased text.
+      const reopened = yield* manager.open(openInput({ terminalId: "term-evicted" }));
+      expect(reopened.history).toBe("");
+    }),
+  );
+
+  it.effect(
+    "keeps persisting terminal output when close is interrupted before removing the session",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        yield* manager.open(openInput());
+        const process = ptyAdapter.processes[0]!;
+        const oldSeen = yield* Deferred.make<void>();
+        const unsubOld = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data.includes("OLD")
+            ? Deferred.succeed(oldSeen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData("OLD");
+        yield* Deferred.await(oldSeen);
+        unsubOld();
+
+        const enteredModify = yield* Deferred.make<void>();
+        const releaseModify = yield* Deferred.make<void>();
+        const originalModify = vi.mocked(SynchronizedRef.modify).getMockImplementation()!;
+        let intercepted = false;
+        using _pauseClose = vi.spyOn(SynchronizedRef, "modify").mockImplementation((ref, f) => {
+          if (!intercepted) {
+            intercepted = true;
+            return Deferred.succeed(enteredModify, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseModify)),
+              Effect.andThen(originalModify(ref, f)),
+            );
+          }
+          return originalModify(ref, f);
+        });
+
+        const closing = yield* manager
+          .close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(enteredModify);
+        yield* Fiber.interrupt(closing);
+
+        const newSeen = yield* Deferred.make<void>();
+        const unsubNew = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data.includes("NEW")
+            ? Deferred.succeed(newSeen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData("NEW");
+        yield* Deferred.await(newSeen);
+        unsubNew();
+
+        yield* manager.close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID });
+        const reopened = yield* manager.open(openInput());
+        expect(reopened.history).toBe("OLDNEW");
+      }),
   );
 });
