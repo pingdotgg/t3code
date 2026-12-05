@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import { afterEach, assert, describe, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 
 import {
   DataHomeError,
@@ -20,9 +21,22 @@ import {
 } from "./dataHome.ts";
 import { LEGACY_HOME_DIR_NAME, LEGACY_HOME_ENV } from "./legacyT3.ts";
 
+const copyHooks = vi.hoisted(() => [] as Array<(source: string) => void>);
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    copyFile: (...args: Parameters<typeof actual.copyFile>) => {
+      for (const hook of copyHooks) hook(String(args[0]));
+      return actual.copyFile(...args);
+    },
+  };
+});
+
 const isRoot = process.getuid?.() === 0;
 const cleanups: Array<() => void> = [];
 afterEach(() => {
+  copyHooks.length = 0;
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
@@ -172,6 +186,20 @@ const assertPrivate = (root: string) => {
   }
   assert.isTrue(stat.isFile(), `${root} is a regular file`);
   assert.equal(stat.mode & 0o777, 0o600, root);
+};
+
+/** `~/.l3` without the choice lock, which stays once any choice has run. */
+const l3Entries = (l3Home: string) =>
+  NodeFS.readdirSync(l3Home)
+    .filter((entry) => entry !== ".data-home.lock")
+    .toSorted();
+
+/** What another process applying a data-home choice holds. */
+const holdChoiceLock = (l3Home: string) => {
+  NodeFS.mkdirSync(l3Home, { recursive: true });
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(l3Home, ".data-home.lock"));
+  db.exec("BEGIN EXCLUSIVE");
+  return () => db.close();
 };
 
 const readPointer = (homeDirectory: string) =>
@@ -353,11 +381,7 @@ describe("copy", () => {
       for (const skipped of ["caches", "runtime", "ssh-launch", "dev", "worktrees"]) {
         assert.isFalse(NodeFS.existsSync(NodePath.join(l3Home, skipped)), skipped);
       }
-      assert.deepEqual(NodeFS.readdirSync(l3Home).toSorted(), [
-        "data-source.json",
-        "userdata",
-        "workflows",
-      ]);
+      assert.deepEqual(l3Entries(l3Home), ["data-source.json", "userdata", "workflows"]);
       assert.deepInclude(resolveDataHome(input), { home: l3Home, mode: "l3", source: "pointer" });
     },
   );
@@ -371,7 +395,7 @@ describe("copy", () => {
     } finally {
       release();
     }
-    assert.isFalse(NodeFS.existsSync(l3Home));
+    assert.deepEqual(l3Entries(l3Home), []);
   });
 
   it("never replaces existing L3 data", async () => {
@@ -394,7 +418,7 @@ describe("copy", () => {
     assert.isFalse(NodeFS.existsSync(NodePath.join(l3Home, "userdata")));
     assert.isFalse(NodeFS.existsSync(NodePath.join(l3Home, "workflows")));
     assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
-    assert.deepEqual(NodeFS.readdirSync(l3Home), []);
+    assert.deepEqual(l3Entries(l3Home), []);
     assert.isTrue(resolveDataHome(input).needsChoice);
   });
 
@@ -406,7 +430,7 @@ describe("copy", () => {
       NodeFS.rmSync(NodePath.join(state, `statev2.sqlite${suffix}`));
     NodeFS.writeFileSync(NodePath.join(state, "statev2.sqlite"), "not a database".repeat(512));
     await expectDataHomeError(() => copyLegacyHome(input), "copy-failed");
-    assert.deepEqual(NodeFS.readdirSync(l3Home), []);
+    assert.deepEqual(l3Entries(l3Home), []);
     assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
   });
 
@@ -415,11 +439,7 @@ describe("copy", () => {
     buildLegacyHome(legacyHome);
     write(NodePath.join(l3Home, ".import-999999999-abcdef", "userdata", "partial"), "x");
     await copyLegacyHome(input);
-    assert.deepEqual(NodeFS.readdirSync(l3Home).toSorted(), [
-      "data-source.json",
-      "userdata",
-      "workflows",
-    ]);
+    assert.deepEqual(l3Entries(l3Home), ["data-source.json", "userdata", "workflows"]);
   });
 
   it.skipIf(isRoot)("makes group- and world-readable upstream files private", async () => {
@@ -429,10 +449,13 @@ describe("copy", () => {
     chmodTree(NodePath.join(legacyState, "secrets"), 0o755, 0o644);
     chmodTree(NodePath.join(legacyState, "attachments"), 0o777, 0o666);
     NodeFS.chmodSync(NodePath.join(legacyState, "settings.json"), 0o644);
+    NodeFS.chmodSync(NodePath.join(legacyState, "attachments", "a", "image.png"), 0o755);
+    NodeFS.chmodSync(NodePath.join(legacyHome, "workflows", "flow.ts"), 0o755);
     const before = snapshot(legacyHome);
     await copyLegacyHome(input);
     assert.deepEqual(snapshot(legacyHome), before);
     assertPrivate(NodePath.join(l3Home, "userdata"));
+    assertPrivate(NodePath.join(l3Home, "workflows"));
   });
 
   it("copies linked files as independent files", async () => {
@@ -468,7 +491,7 @@ describe("copy", () => {
     NodeFS.renameSync(NodePath.join(legacyState, "secrets"), store);
     NodeFS.symlinkSync(store, NodePath.join(legacyState, "secrets"));
     await expectDataHomeError(() => copyLegacyHome(input), "copy-failed");
-    assert.deepEqual(NodeFS.readdirSync(l3Home), []);
+    assert.deepEqual(l3Entries(l3Home), []);
   });
 
   it("refuses while an upstream server from before the ownership lock runs", async () => {
@@ -482,7 +505,7 @@ describe("copy", () => {
     );
     await expectDataHomeError(() => copyLegacyHome(input), "legacy-running");
     await expectDataHomeError(() => useLegacyInPlace(input), "legacy-running");
-    assert.isFalse(NodeFS.existsSync(l3Home));
+    assert.deepEqual(l3Entries(l3Home), []);
 
     // A lock-aware server's leftover record names its owner and is released with the lock.
     write(
@@ -492,12 +515,30 @@ describe("copy", () => {
     await copyLegacyHome(input);
   });
 
+  it("refuses when an upstream server creates database files during the copy", async () => {
+    const { input, legacyHome, l3Home, homeDirectory } = makeHome();
+    buildLegacyHome(legacyHome);
+    const legacyState = NodePath.join(legacyHome, "userdata");
+    for (const suffix of ["-wal", "-shm"]) {
+      NodeFS.rmSync(NodePath.join(legacyState, `statev2.sqlite${suffix}`));
+    }
+    // An older server without the ownership lock starts after the database was copied.
+    copyHooks.push((source) => {
+      if (source.endsWith("settings.json")) {
+        write(NodePath.join(legacyState, "statev2.sqlite-wal"), "new rows");
+      }
+    });
+    await expectDataHomeError(() => copyLegacyHome(input), "copy-failed");
+    assert.deepEqual(l3Entries(l3Home), []);
+    assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
+  });
+
   it("rolls back published data when the pointer cannot be written", async () => {
     const { input, legacyHome, l3Home, homeDirectory } = makeHome();
     buildLegacyHome(legacyHome);
     write(NodePath.join(dataSourcePath(homeDirectory), "blocker"), "x");
     await expectDataHomeError(() => copyLegacyHome(input), "copy-failed");
-    assert.deepEqual(NodeFS.readdirSync(l3Home), ["data-source.json"]);
+    assert.deepEqual(l3Entries(l3Home), ["data-source.json"]);
   });
 
   it("never adopts a copy that stopped while publishing", async () => {
@@ -511,7 +552,7 @@ describe("copy", () => {
     assert.deepInclude(settleDataHome(input), { home: l3Home, needsChoice: true });
 
     useOwnHome(input);
-    assert.deepEqual(NodeFS.readdirSync(l3Home), ["data-source.json"]);
+    assert.deepEqual(l3Entries(l3Home), ["data-source.json"]);
     assert.deepInclude(resolveDataHome(input), { mode: "l3", needsChoice: false });
 
     write(NodePath.join(l3Home, ".import-incomplete"), "");
@@ -530,5 +571,70 @@ describe("dataModeOf", () => {
     const { input, legacyHome, l3Home } = makeHome();
     assert.equal(dataModeOf(`${legacyHome}/`, input), IN_PLACE_MODE);
     assert.equal(dataModeOf(l3Home, input), "l3");
+  });
+
+  it("is in place on a linked upstream home, by either path", () => {
+    const { input, legacyHome, homeDirectory } = makeHome();
+    const real = NodePath.join(homeDirectory, "real-upstream");
+    NodeFS.mkdirSync(real);
+    NodeFS.symlinkSync(real, legacyHome);
+    assert.equal(dataModeOf(real, input), IN_PLACE_MODE);
+    assert.equal(dataModeOf(legacyHome, input), IN_PLACE_MODE);
+  });
+});
+
+describe("concurrent choices", () => {
+  it("lets only one copy publish and never removes the winner's data", async () => {
+    const { input, legacyHome, l3Home, homeDirectory } = makeHome();
+    buildLegacyHome(legacyHome);
+    const results = await Promise.allSettled([copyLegacyHome(input), copyLegacyHome(input)]);
+    const failures = results.flatMap((result) => (result.status === "rejected" ? [result] : []));
+    assert.lengthOf(failures, 1);
+    assert.instanceOf(failures[0]?.reason, DataHomeError);
+    assert.equal(failures[0]?.reason.code, "choice-in-progress");
+    assert.deepEqual(readThreadIds(NodePath.join(l3Home, "userdata", "statev2.sqlite")), [
+      "checkpointed",
+      "wal-1",
+      "wal-2",
+    ]);
+    assert.isTrue(NodeFS.existsSync(NodePath.join(l3Home, "workflows", "flow.ts")));
+    assert.equal(readPointer(homeDirectory).mode, "l3");
+    // The loser retrying later finds the winner's data and leaves it alone.
+    await expectDataHomeError(() => copyLegacyHome(input), "destination-exists");
+    assert.isTrue(NodeFS.existsSync(NodePath.join(l3Home, "userdata", "statev2.sqlite")));
+  });
+
+  it("refuses every choice while another process applies one, changing nothing", async () => {
+    const { input, legacyHome, l3Home, homeDirectory } = makeHome();
+    buildLegacyHome(legacyHome);
+    // A live copy mid-publish.
+    write(NodePath.join(l3Home, ".import-incomplete"), "");
+    write(NodePath.join(l3Home, "userdata", "statev2.sqlite"), "publishing");
+    const release = holdChoiceLock(l3Home);
+    try {
+      await expectDataHomeError(() => useOwnHome(input), "choice-in-progress");
+      await expectDataHomeError(() => useLegacyInPlace(input), "choice-in-progress");
+      await expectDataHomeError(() => copyLegacyHome(input), "choice-in-progress");
+      assert.deepInclude(settleDataHome(input), { needsChoice: true });
+    } finally {
+      release();
+    }
+    assert.equal(
+      NodeFS.readFileSync(NodePath.join(l3Home, "userdata", "statev2.sqlite"), "utf8"),
+      "publishing",
+    );
+    assert.isTrue(NodeFS.existsSync(NodePath.join(l3Home, ".import-incomplete")));
+    assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
+  });
+
+  it("does not record a choice at startup while another process holds the lock", () => {
+    const { input, l3Home, homeDirectory } = makeHome();
+    const release = holdChoiceLock(l3Home);
+    try {
+      assert.deepInclude(settleDataHome(input), { home: l3Home, needsChoice: false });
+    } finally {
+      release();
+    }
+    assert.isFalse(NodeFS.existsSync(dataSourcePath(homeDirectory)));
   });
 });
