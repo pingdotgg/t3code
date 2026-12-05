@@ -937,6 +937,14 @@ export function enterVimNormalMode(host: VimHost) {
   Vim.handleKey(host as any, "<Esc>", "user");
 }
 
+/** The engine's name for a key event, such as `<C-j>`, or undefined for a lone modifier. */
+export function vimKeyName(
+  host: VimHost,
+  event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey">,
+): string | undefined {
+  return Vim.vimKeyFromEvent(event as KeyboardEvent, vimState(host) as any);
+}
+
 /** Runs a key through the engine. Returns whether the engine used it. */
 export function handleVimKey(
   host: VimHost,

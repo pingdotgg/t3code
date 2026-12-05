@@ -232,6 +232,8 @@ export interface ComposerPromptEditorProps {
   richTextEnabled?: boolean;
   /** Edits with vim keys; the engine loads the first time this turns on. */
   vimModeEnabled?: boolean;
+  /** Mappings and options for vim mode. */
+  vimrc?: string;
   literalText?: boolean;
   contextRecords: ComposerDraftContextRecords;
   buildContextClipboardFragment?:
@@ -1379,6 +1381,7 @@ function ComposerPromptEditorTiptapInner(
     cursor,
     richTextEnabled,
     vimModeEnabled = false,
+    vimrc = "",
     literalText = false,
     contextRecords,
     buildContextClipboardFragment,
@@ -2206,8 +2209,9 @@ function ComposerPromptEditorTiptapInner(
           blocks: true,
           isKnownModel,
         }) as JSONContent[],
+      vimrc,
     });
-  }, [vimModeEnabled, editor, richText, skillLabelFor, isKnownModel]);
+  }, [vimModeEnabled, editor, richText, skillLabelFor, isKnownModel, vimrc]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses native caret blinking after 15s idle in the focused editor DOM
   useEffect(() => {

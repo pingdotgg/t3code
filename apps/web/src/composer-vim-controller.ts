@@ -48,7 +48,9 @@ import {
   setVimClipboardCodec,
   type VimChange,
   VimHost,
+  vimKeyName,
 } from "./vim/vimEngine";
+import { applyVimrc } from "./vim/vimrc";
 import { isMacPlatform } from "./lib/utils";
 
 const LIST_ITEMS = new Set(["listItem", "taskItem"]);
@@ -516,6 +518,7 @@ export function createComposerVimController(
   options: ComposerVimOptions,
 ): ComposerVimController & { readonly host: VimHost } {
   const isMac = isMacPlatform(navigator.platform);
+  const { mappedKeys } = applyVimrc(options.vimrc);
   const buffer = new ComposerVimBuffer(editor, options);
   const host = new ComposerVimHost(buffer);
   buffer.host = host;
@@ -626,6 +629,20 @@ export function createComposerVimController(
     if (MODIFIER_KEYS.has(event.key)) return false;
     const mode = readVimMode(host);
     const pending = readVimPendingKeys(host);
+    // A key the user mapped is theirs, even one the composer would otherwise keep.
+    const mapped =
+      mode === "insert" || mode === "replace"
+        ? mappedKeys.insert
+        : mode === "normal"
+          ? mappedKeys.normal
+          : mappedKeys.visual;
+    if (!pending && mapped.size > 0) {
+      const name = vimKeyName(host, event);
+      if (name && name.length > 1 && mapped.has(name)) {
+        run(event);
+        return true;
+      }
+    }
     if (isEscapeKey(event)) {
       if (mode === "insert" || mode === "replace") {
         if (hooks.dismiss(event)) return true;

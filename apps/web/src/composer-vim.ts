@@ -58,6 +58,8 @@ export interface ComposerVimOptions {
   readonly richText: boolean;
   /** Parses prompt Markdown into blocks, the way a paste does. */
   readonly parseMarkdown: (markdown: string) => JSONContent[];
+  /** The user's mappings and options, applied to the shared engine. */
+  readonly vimrc: string;
 }
 
 const controllers = new WeakMap<EditorView, ComposerVimController>();
