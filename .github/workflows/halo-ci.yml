@@ -2,6 +2,7 @@ name: Halo
 on:
   pull_request:
     branches: [columbus/main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
   push:
     branches: [columbus/main]
 
