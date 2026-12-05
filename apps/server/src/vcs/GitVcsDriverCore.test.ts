@@ -4878,6 +4878,88 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect.each([
+      { name: "removes its branch", movedByAnotherWriter: false },
+      { name: "keeps a branch another writer moved", movedByAnotherWriter: true },
+    ])("$name when cancelled while the branch hooks run", ({ movedByAnotherWriter }) =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const connected = Promise.withResolvers<void>();
+        const sockets = new Set<NodeNet.Socket>();
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeNet.createServer((socket) => {
+              sockets.add(socket);
+              connected.resolve();
+            }),
+          ),
+          (server) =>
+            Effect.sync(() => {
+              for (const socket of sockets) socket.destroy();
+              server.close();
+            }),
+        );
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve, reject) => {
+              server.once("error", reject);
+              server.listen(0, "127.0.0.1", resolve);
+            }),
+        );
+        const address = server.address();
+        if (address === null || typeof address === "string") return assert.fail("no port");
+        const gate = path.join(cwd, ".git/branch-gate.cjs");
+        yield* fs.writeFileString(
+          gate,
+          `require('node:net').connect(${address.port}, '127.0.0.1').resume();`,
+        );
+        const hookPath = path.join(cwd, ".git/hooks/reference-transaction");
+        const deletionMarker = path.join(cwd, ".git/branch-deleted-with-hooks");
+        // Records a hooked deletion, so a rollback that runs the hooks fails the test.
+        yield* fs.writeFileString(
+          hookPath,
+          `#!/bin/sh
+[ "$1" = committed ] || exit 0
+updates=$(cat)
+printf '%s\\n' "$updates" | grep -q "^[0-9a-f]* 0* refs/heads/t3/early$" && : > "${deletionMarker.replaceAll("\\", "/")}"
+printf '%s\\n' "$updates" | grep -q "^0* [0-9a-f]*[1-9a-f][0-9a-f]* refs/heads/t3/early$" || exit 0
+exec "${process.execPath.replaceAll("\\", "/")}" "${gate.replaceAll("\\", "/")}"
+`,
+        );
+        yield* fs.chmod(hookPath, 0o755);
+        const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "early");
+
+        const cancelled = yield* driver
+          .createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "t3/early",
+          })
+          .pipe(Effect.forkChild);
+        yield* Effect.promise(() => connected.promise);
+        const movedTo = movedByAnotherWriter
+          ? yield* git(cwd, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "other writer"])
+          : null;
+        // Without an old value the hook would see this move as another creation.
+        if (movedTo !== null) {
+          yield* git(cwd, ["update-ref", "refs/heads/t3/early", movedTo, "HEAD"]);
+        }
+        yield* Fiber.interrupt(cancelled);
+
+        assert.equal(
+          yield* git(cwd, ["for-each-ref", "--format=%(objectname)", "refs/heads/t3/early"]),
+          movedTo ?? "",
+        );
+        assert.isFalse(yield* fs.exists(worktreePath));
+        assert.isFalse(yield* fs.exists(deletionMarker));
+      }),
+    );
+
     it.effect("uses parallel checkout without skipping filters or hooks", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
