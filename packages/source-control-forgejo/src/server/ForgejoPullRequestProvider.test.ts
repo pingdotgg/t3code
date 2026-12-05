@@ -439,6 +439,10 @@ it.effect("re-runs a finished Forgejo Actions job and explains what it cannot re
       checks: [
         { name: "ok", url: "https://forge.example:3000/maria/project/actions/runs/7/jobs/0" },
         { name: "external", url: "https://ci.example/builds/7" },
+        {
+          name: "elsewhere",
+          url: "https://other.example/maria/project/actions/runs/7/jobs/0",
+        },
       ],
     });
     assert.deepStrictEqual(reruns, [
@@ -448,7 +452,13 @@ it.effect("re-runs a finished Forgejo Actions job and explains what it cannot re
         rerun: false,
         detail: "This check is not a Forgejo Actions job, so it cannot be re-run from here.",
       },
+      {
+        name: "elsewhere",
+        rerun: false,
+        detail: "This check is not a Forgejo Actions job, so it cannot be re-run from here.",
+      },
     ]);
+    assert.strictEqual(calls.filter((call) => call.startsWith("POST")).length, 1);
     assert.include(calls, "POST repos/maria/project/actions/jobs/901/rerun");
 
     // Forgejo 16 and earlier have no job re-run endpoint.

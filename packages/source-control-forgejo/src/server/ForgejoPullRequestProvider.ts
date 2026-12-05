@@ -61,11 +61,18 @@ function actionsFailure(error: PullRequestProviderError, operation: "logs" | "re
 }
 
 /** The run number and job index of a check that links to one of this repository's Actions jobs. */
-function actionsJobRef(check: ProviderCheckReference, repository: string) {
-  const path = (check.url === null ? undefined : URL.parse(check.url)?.pathname) ?? "";
+function actionsJobRef(check: ProviderCheckReference, input: ProviderRepositoryRef) {
+  const url = check.url === null ? null : URL.parse(check.url);
+  const path = url?.pathname ?? "";
   const match = /\/actions\/runs\/(\d+)\/jobs\/(\d+)\/?$/.exec(path);
   // A commit status may link anywhere; only this repository's own runs are read.
-  if (match === null || !path.toLowerCase().endsWith(`/${repository.toLowerCase()}${match[0]}`))
+  const host = input.host.toLowerCase();
+  if (
+    url === null ||
+    match === null ||
+    (url.host !== host && url.hostname !== host) ||
+    !path.toLowerCase().endsWith(`/${input.repository.toLowerCase()}${match[0]}`)
+  )
     return null;
   return { run: Number(match[1]), job: Number(match[2]) };
 }
@@ -699,7 +706,7 @@ export const make = Effect.gen(function* () {
         input.checks,
         (check) => {
           const { name, url } = check;
-          const ref = actionsJobRef(check, input.repository);
+          const ref = actionsJobRef(check, input);
           if (ref === null) {
             return Effect.succeed({
               name,
@@ -744,7 +751,7 @@ export const make = Effect.gen(function* () {
       const located = yield* Effect.forEach(
         input.checks,
         (check) => {
-          const ref = actionsJobRef(check, input.repository);
+          const ref = actionsJobRef(check, input);
           if (ref === null) {
             return Effect.succeed({
               check,
