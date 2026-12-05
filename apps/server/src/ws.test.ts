@@ -1951,7 +1951,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     assert.lengthOf(loaded.providers[0]?.workspaceSnapshots ?? [], 1);
     yield* server.write(0, { _tag: "Interrupt", requestId: lightRequest, interruptors: [] });
 
-    // A client that never reads keybindings and takes capability tables gets neither the
+    // A client that never reads keybindings and takes capability profiles gets neither the
     // keybindings nor the repeated option descriptors; an older client's snapshot is unchanged.
     const effort = {
       id: "effort",
@@ -1980,27 +1980,30 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
           headers: Headers.empty,
         });
         const event = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
-        if (event.type !== "snapshot") return yield* Effect.die("Missing snapshot");
+        if (event.type !== "snapshot" && event.type !== "compactSnapshot") {
+          return yield* Effect.die("Missing snapshot");
+        }
         yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
-        return event.config;
+        return event;
       });
     const legacy = yield* snapshotWith("legacy-config", { workspaceSnapshotsOnDemand: true });
     const slim = yield* snapshotWith("slim-config", {
       workspaceSnapshotsOnDemand: true,
       omitKeybindings: true,
-      modelCapabilityTables: true,
+      modelCapabilityProfiles: true,
     });
-    assert.isAbove(legacy.keybindings.length, 0);
-    assert.deepEqual([slim.keybindings, slim.issues], [[], []]);
-    assert.isUndefined(legacy.providers[0]?.capabilityTable);
+    assert.equal(legacy.type, "snapshot");
+    assert.isAbove(legacy.config.keybindings.length, 0);
     assert.deepEqual(
-      legacy.providers[0]?.models.map((model) => model.capabilities),
+      legacy.config.providers[0]?.models.map((model) => model.capabilities),
       [0, 1, 2].map(() => ({ optionDescriptors: [effort] })),
     );
-    assert.deepEqual(slim.providers[0]?.capabilityTable, [{ optionDescriptors: [effort] }]);
+    if (slim.type !== "compactSnapshot") return yield* Effect.die("Expected a compact snapshot");
+    assert.deepEqual([slim.config.keybindings, slim.config.issues], [[], []]);
+    assert.deepEqual(slim.config.modelCapabilityProfiles, { p0: [effort] });
     assert.deepEqual(
-      slim.providers[0]?.models.map((model) => [model.capabilities, model.capabilitiesIndex]),
-      [0, 1, 2].map(() => [null, 0]),
+      slim.config.providers[0]?.models.map((model) => model.capabilities),
+      [0, 1, 2].map(() => ({ optionProfileId: "p0" })),
     );
   }).pipe(
     Effect.provide(
