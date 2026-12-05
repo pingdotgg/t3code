@@ -666,9 +666,9 @@ it.each([
 
     const editor = page.getByTestId("composer-editor");
     await userEvent.click(editor);
-    const url = `https://app.t3.codes/threads/${ENVIRONMENT_ID}/${linked.id}`;
+    const url = `t3-thread://v2/${ENVIRONMENT_ID}/${linked.id}`;
     const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", `See ${url}`);
+    clipboardData.setData("text/plain", `See <${url}>`);
     clipboardData.setData(
       "text/html",
       html === "picture"

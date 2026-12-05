@@ -159,7 +159,6 @@ describe("EnvironmentsMap", () => {
           graph={graph}
           stacks={[stack!]}
           environments={[]}
-          connectProblem={null}
           selection={{ kind: "stack", id: stack!.id }}
           found={null}
           onSelect={onSelect}
