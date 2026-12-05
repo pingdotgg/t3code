@@ -360,7 +360,7 @@ function a2uiSurfacesFromRenderInput(
       surfaceKey: surfaceId,
       surfaceId,
       generation: 0,
-      created: true,
+      created: Predicate.isObject(message) && Predicate.isObject(message.createSurface),
       pending: true,
     });
   }

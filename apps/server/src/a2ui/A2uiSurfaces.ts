@@ -4,6 +4,8 @@ import {
   type A2uiSubmitActionInput,
   A2uiSurfaceError,
   type A2uiSurfaceOrigin,
+  CommandId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type A2uiSurfaceSnapshot,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -37,6 +39,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 // What an action may carry back: its resolved context plus the data model behind it.
@@ -111,7 +114,8 @@ export type A2uiClaim =
       readonly confirm: Effect.Effect<void>;
       /**
        * After a send failed: whether the orchestrator accepted the message anyway, as when only
-       * reading back its result failed. Confirms it if so; otherwise opens the surface again.
+       * reading back its result failed. Confirms it if so, opens the surface again if it did not,
+       * and leaves it pending for the next start when the receipt cannot be read.
        */
       readonly settleFailedSend: Effect.Effect<boolean>;
     };
@@ -233,6 +237,7 @@ export function a2uiDeliveredActionText(delivered: A2uiDeliveredAction): string 
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const receipts = yield* OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository;
   const settings = yield* ServerSettings.ServerSettingsService;
   const lock = yield* Semaphore.make(1);
   const changes = yield* PubSub.unbounded<{
@@ -339,40 +344,54 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const current = yield* load(threadId, surfaceKey);
           if (current?.status !== "submitted" || current.revision !== revision) return;
-          yield* write(threadId, { ...current, status: "open", submission: undefined });
+          // A new revision gives the next answer its own delivery id: a rejected one would replay.
+          yield* write(threadId, {
+            ...current,
+            revision: current.revision + 1,
+            status: "open",
+            submission: undefined,
+          });
           yield* publish(threadId, [surfaceKey]);
         }),
       )
       .pipe(Effect.ignore);
 
+  /** Whether the orchestrator accepted a submission's message; `undefined` when unknowable. */
   const messageAccepted = (deliveryId: string) =>
-    sql<{ readonly accepted: number }>`
-      SELECT 1 AS accepted FROM orchestration_v2_command_receipts
-      WHERE command_id = ${deliveryId} AND status = 'accepted'
-    `.pipe(
-      Effect.map((rows) => rows.length > 0),
-      Effect.orElseSucceed(() => false),
+    receipts.getByCommandId({ commandId: CommandId.make(deliveryId) }).pipe(
+      Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
+      Effect.orElseSucceed(() => undefined),
     );
 
   // A restart settles answers claimed before it: one whose message the orchestrator accepted was
-  // delivered (the id matches `a2uiDeliveryId`), and any other never reached the agent, so it
-  // opens again.
-  yield* sql`
-    UPDATE a2ui_surfaces SET submission_json = json_remove(submission_json, '$.pending')
-    WHERE status = 'submitted'
-      AND json_extract(submission_json, '$.pending') = 1
-      AND json_extract(submission_json, '$.delivery') = 'message'
-      AND EXISTS (
-        SELECT 1 FROM orchestration_v2_command_receipts receipt
-        WHERE receipt.status = 'accepted'
-          AND receipt.command_id = 'a2ui-action:' || thread_id || ':' || surface_key || ':'
-            || generation || ':' || revision
-      )
-  `.pipe(Effect.ignore);
-  yield* sql`
-    UPDATE a2ui_surfaces SET status = 'open', submission_json = NULL
-    WHERE status = 'submitted' AND json_extract(submission_json, '$.pending') = 1
-  `.pipe(Effect.ignore);
+  // delivered, and any other never reached the agent, so it opens again.
+  yield* Effect.gen(function* () {
+    const pending = yield* sql<{
+      readonly thread_id: ThreadId;
+      readonly surface_key: string;
+      readonly generation: number;
+      readonly revision: number;
+      readonly delivery: string | null;
+    }>`
+      SELECT thread_id, surface_key, generation, revision,
+        json_extract(submission_json, '$.delivery') AS delivery
+      FROM a2ui_surfaces
+      WHERE status = 'submitted' AND json_extract(submission_json, '$.pending') = 1
+    `;
+    for (const row of pending) {
+      const delivered =
+        row.delivery === "message"
+          ? yield* messageAccepted(
+              a2uiDeliveryId(row.thread_id, row.surface_key, row.generation, row.revision),
+            )
+          : false;
+      // An unknown outcome stays pending for the next start; reopening could send it twice.
+      if (delivered === undefined) continue;
+      yield* delivered
+        ? confirm(row.thread_id, row.surface_key, row.revision)
+        : reopen(row.thread_id, row.surface_key, row.revision);
+    }
+  }).pipe(Effect.ignore);
 
   const applyLocked = Effect.fn("A2uiSurfaces.apply")(function* (
     input: A2uiApplyInput,
@@ -415,7 +434,18 @@ const make = Effect.gen(function* () {
         // Another server's tool sends its whole surface on every call, so a repeat replaces it.
         const replaces = (message: A2uiAgentMessage) =>
           input.origin.type === "mcp" && "createSurface" in message;
-        const replacedIds = new Set(validated.messages.filter(replaces).map(a2uiMessageSurfaceId));
+        // Only a create that opens the call's messages for a surface replaces it; a later one
+        // follows that call's own deleteSurface.
+        const replacedIds = new Set(
+          validated.messages.flatMap((message, index) =>
+            replaces(message) &&
+            !validated.messages
+              .slice(0, index)
+              .some((earlier) => a2uiMessageSurfaceId(earlier) === a2uiMessageSurfaceId(message))
+              ? [a2uiMessageSurfaceId(message)]
+              : [],
+          ),
+        );
         const result = applyA2uiMessages(
           (surfaceId) =>
             replacedIds.has(surfaceId) ? null : (previous.get(surfaceId)?.state ?? null),
@@ -633,6 +663,10 @@ const make = Effect.gen(function* () {
                   }
                 : {}),
             };
+            // The answer goes out as this text (or its JSON), which must fit one turn's input.
+            if (a2uiDeliveredActionText(delivered).length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
+              return yield* fail("too-large");
+            }
             const registered = waiters.get(waiterKey(input.threadId, input.surfaceKey));
             const waiter =
               registered?.generations.get(input.surfaceKey) === surface.generation
@@ -680,8 +714,13 @@ const make = Effect.gen(function* () {
               confirm: confirmed,
               settleFailedSend: messageAccepted(deliveryId).pipe(
                 Effect.tap((accepted) =>
-                  accepted ? confirmed : reopen(input.threadId, input.surfaceKey, surface.revision),
+                  accepted === undefined
+                    ? Effect.void
+                    : accepted
+                      ? confirmed
+                      : reopen(input.threadId, input.surfaceKey, surface.revision),
                 ),
+                Effect.map((accepted) => accepted === true),
               ),
             } as const;
           }),
@@ -693,4 +732,6 @@ const make = Effect.gen(function* () {
   return A2uiSurfaces.of({ apply, applyAndWait, get, stream, claim });
 });
 
-export const layer = Layer.effect(A2uiSurfaces, make);
+export const layer = Layer.effect(A2uiSurfaces, make).pipe(
+  Layer.provide(OrchestrationCommandReceipts.layer),
+);

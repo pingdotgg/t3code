@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, NonBlankString, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
 
 /**
  * An A2UI surface an agent rendered in a thread. The server stores the current state, so a reload,
@@ -31,9 +31,9 @@ const A2uiJsonRecord = Schema.Record(Schema.String, Schema.Unknown);
 
 /** The renderer→agent `action` message body. */
 export const A2uiActionPayload = Schema.Struct({
-  name: TrimmedNonEmptyString,
+  name: NonBlankString,
   surfaceId: Schema.String,
-  sourceComponentId: TrimmedNonEmptyString,
+  sourceComponentId: NonBlankString,
   timestamp: IsoDateTime,
   userMessage: Schema.optional(Schema.String),
   context: A2uiJsonRecord,
@@ -53,7 +53,7 @@ export type A2uiSubmission = typeof A2uiSubmission.Type;
 
 export const A2uiSurfaceSnapshot = Schema.Struct({
   threadId: ThreadId,
-  surfaceKey: TrimmedNonEmptyString,
+  surfaceKey: NonBlankString,
   surfaceId: Schema.String,
   /** Increments when a deleted surface id is created again, so old tool calls stop showing it. */
   generation: NonNegativeInt,
@@ -72,9 +72,10 @@ export const A2uiSurfaceSnapshot = Schema.Struct({
 });
 export type A2uiSurfaceSnapshot = typeof A2uiSurfaceSnapshot.Type;
 
+// Surface keys and ids are the agent's and match verbatim; trimming would miss `" form "`.
 const A2uiSurfaceTarget = {
   threadId: ThreadId,
-  surfaceKey: TrimmedNonEmptyString,
+  surfaceKey: NonBlankString,
 };
 
 export const A2uiSubscribeSurfaceInput = Schema.Struct(A2uiSurfaceTarget);
@@ -91,8 +92,8 @@ export const A2uiSubmitActionInput = Schema.Struct({
   generation: NonNegativeInt,
   revision: NonNegativeInt,
   action: Schema.Struct({
-    name: TrimmedNonEmptyString,
-    sourceComponentId: TrimmedNonEmptyString,
+    name: NonBlankString,
+    sourceComponentId: NonBlankString,
     timestamp: IsoDateTime,
     userMessage: Schema.optional(Schema.String),
     context: A2uiJsonRecord,

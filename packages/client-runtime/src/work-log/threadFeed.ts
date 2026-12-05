@@ -2869,12 +2869,21 @@ export function buildThreadFeed(
   }
   // Rows cache every reference; which one gets the card depends on the rows before it.
   const showSurfaceCard = a2uiCardFilter(
-    prefix.flatMap((entry) => (entry.type === "a2ui-surface" ? [entry.surface] : [])),
+    prefix.flatMap((entry) =>
+      entry.type === "a2ui-surface"
+        ? [{ surface: entry.surface, owner: entry.sourceThreadId }]
+        : [],
+    ),
   );
   let kept = 0;
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]!;
-    if (entry.type === "a2ui-surface" && !showSurfaceCard(entry.surface)) continue;
+    if (
+      entry.type === "a2ui-surface" &&
+      !showSurfaceCard({ surface: entry.surface, owner: entry.sourceThreadId })
+    ) {
+      continue;
+    }
     entries[kept] = entry;
     entryRows[kept] = entryRows[index]!;
     kept += 1;

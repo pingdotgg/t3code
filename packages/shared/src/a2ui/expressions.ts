@@ -249,7 +249,8 @@ function callA2uiFunction(
       try {
         return numberFormat(options.locale, {
           currency,
-          decimals: optionalNumber("decimals") ?? 2,
+          // Omitted, the currency's own precision applies: 0 for JPY, 3 for KWD.
+          decimals: optionalNumber("decimals"),
           grouping: raw.grouping === undefined ? undefined : coerceA2uiBoolean(arg("grouping")),
         }).format(number);
       } catch {

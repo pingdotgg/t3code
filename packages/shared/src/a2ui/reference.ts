@@ -25,20 +25,30 @@ export const mcpSurfaceKey = (server: string, surfaceId: string) =>
 export const isMcpSurfaceKey = (surfaceKey: string) =>
   surfaceKey.startsWith(MCP_SURFACE_KEY_PREFIX);
 
+/** A reference in timeline order, with the thread that owns its surface. */
+export interface A2uiCardCandidate {
+  readonly surface: A2uiSurfaceReference;
+  readonly owner: string;
+}
+
 /**
- * Which references in timeline order get a card: one per surface generation, at the creating call,
- * or at the first loaded update when the creating call is outside the loaded history.
+ * Which references get a card: one per surface generation, at the creating call, or at the first
+ * loaded update when the creating call is outside the loaded history. A running update, whose
+ * generation is not known yet, gets one only when its surface has no card.
  */
-export function a2uiCardFilter(shownBefore: Iterable<A2uiSurfaceReference> = []) {
-  const shown = new Set<string>();
-  const show = (surface: A2uiSurfaceReference): boolean => {
-    if (surface.pending === true) return true;
-    const key = `${surface.surfaceKey}\u0000${surface.generation}`;
-    if (!surface.created && shown.has(key)) return false;
-    shown.add(key);
+export function a2uiCardFilter(shownBefore: Iterable<A2uiCardCandidate> = []) {
+  const generations = new Set<string>();
+  const surfaces = new Set<string>();
+  const show = ({ surface, owner }: A2uiCardCandidate): boolean => {
+    const surfaceKey = `${owner}\u0000${surface.surfaceKey}`;
+    const key = `${surfaceKey}\u0000${surface.generation}`;
+    const covered = surface.pending === true ? surfaces.has(surfaceKey) : generations.has(key);
+    if (!surface.created && covered) return false;
+    if (surface.pending !== true) generations.add(key);
+    surfaces.add(surfaceKey);
     return true;
   };
-  for (const surface of shownBefore) show(surface);
+  for (const candidate of shownBefore) show(candidate);
   return show;
 }
 

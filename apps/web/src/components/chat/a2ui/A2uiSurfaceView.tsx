@@ -16,7 +16,7 @@ import { parseJsonPointer, setAtPointer, setOwn } from "@t3tools/shared/a2ui/sur
 import { a2uiSurfaceFitsBudget } from "@t3tools/shared/a2ui/tree";
 import { T, useGT, useLocale } from "gt-react";
 import { CheckIcon, HourglassIcon, LayoutPanelTopIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { toastManager } from "~/components/ui/toast";
@@ -80,6 +80,7 @@ export function A2uiSurfaceView(props: {
     readonly dataModel: A2uiDataModel;
   } | null>(null);
   const [sending, setSending] = useState(false);
+  const fieldsRef = useRef<HTMLDivElement>(null);
 
   const surface = query.data?.surface;
   if (surface === undefined) {
@@ -106,7 +107,7 @@ export function A2uiSurfaceView(props: {
       setOwn(components, component.id, component as A2uiComponent);
     }
   }
-  if (!a2uiSurfaceFitsBudget(components, rootA2uiScope(dataModel))) {
+  if (!a2uiSurfaceFitsBudget(components, rootA2uiScope(surface.dataModel as A2uiDataModel))) {
     return <Notice>{gt`This form is too large to show.`}</Notice>;
   }
   const readOnly = !props.interactive || surface.status !== "open" || sending;
@@ -124,6 +125,14 @@ export function A2uiSurfaceView(props: {
       const url =
         isA2uiRecord(effect) && effect.type === "openUrl" ? safeA2uiLinkUrl(effect.url) : undefined;
       if (url !== undefined) void openLink(url).catch(() => undefined);
+      return;
+    }
+    // A date's min and max are native constraints; an answer waits until every date is in range.
+    const outOfRange = Array.from(fieldsRef.current?.querySelectorAll("input") ?? []).find(
+      (input) => input.validity.rangeUnderflow || input.validity.rangeOverflow,
+    );
+    if (outOfRange !== undefined) {
+      outOfRange.reportValidity();
       return;
     }
     let resolved: ReturnType<typeof resolveA2uiActionEvent>;
@@ -216,12 +225,14 @@ export function A2uiSurfaceView(props: {
           onAction: (component, scope) => void runAction(component, scope),
         }}
       >
-        <A2uiNode
-          componentId="root"
-          scope={rootA2uiScope(dataModel)}
-          depth={0}
-          ancestors={ROOT_PATH}
-        />
+        <div ref={fieldsRef} className="contents">
+          <A2uiNode
+            componentId="root"
+            scope={rootA2uiScope(dataModel)}
+            depth={0}
+            ancestors={ROOT_PATH}
+          />
+        </div>
       </A2uiRenderCtx>
       {status}
     </Shell>

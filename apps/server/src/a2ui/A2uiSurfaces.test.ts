@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  CommandId,
   ProjectId,
   ThreadId,
   type A2uiSubmitActionInput,
@@ -12,10 +13,10 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -32,11 +33,30 @@ const layer = it.layer(
   Layer.mergeAll(
     database,
     A2uiSurfaces.layer.pipe(Layer.provide(Layer.merge(database, labOn))),
+    OrchestrationCommandReceipts.layer.pipe(Layer.provide(database)),
     NodeCrypto.layer,
   ),
 );
 
 const threadId = ThreadId.make("thread-a2ui");
+
+/** Records the orchestrator's acceptance of a message, as dispatch does. */
+const acceptMessage = (
+  receipts: OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository["Service"],
+  commandId: string,
+) =>
+  receipts
+    .upsert({
+      commandId: CommandId.make(commandId),
+      aggregateKind: "thread",
+      aggregateId: threadId,
+      commandType: "message.dispatch",
+      acceptedAt: "2026-12-05T00:00:00.000Z",
+      resultSequence: 1,
+      status: "accepted",
+      error: null,
+    })
+    .pipe(Effect.orDie);
 
 const form = (surfaceId: string) => [
   {
@@ -165,7 +185,7 @@ layer("A2uiSurfaces", (it) => {
       yield* surfaces.apply({ threadId, messages: form("message"), origin: { type: "t3" } });
       yield* surfaces.apply({ threadId, messages: form("failing"), origin: { type: "t3" } });
       yield* surfaces.apply({ threadId, messages: form("queued"), origin: { type: "t3" } });
-      const sql = yield* SqlClient.SqlClient;
+      const receipts = yield* OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository;
       const sent = yield* Ref.make<
         ReadonlyArray<ThreadManagementService.ThreadManagementSendInput>
       >([]);
@@ -177,11 +197,9 @@ layer("A2uiSurfaces", (it) => {
             ? Effect.die("provider unavailable")
             : input.text.includes('"queued"')
               ? // The message commits, then reading back its result fails.
-                sql`
-                  INSERT INTO orchestration_v2_command_receipts
-                    (command_id, thread_id, command_type, accepted_at, result_sequence, status)
-                  VALUES (${input.commandId}, ${threadId}, 'message.dispatch', '', 1, 'accepted')
-                `.pipe(Effect.orDie, Effect.andThen(Effect.die("projection read failed")))
+                acceptMessage(receipts, input.commandId).pipe(
+                  Effect.andThen(Effect.die("projection read failed")),
+                )
               : Ref.update(sent, (all) => [...all, input]).pipe(Effect.as({} as never)),
       });
 
@@ -201,7 +219,10 @@ layer("A2uiSurfaces", (it) => {
         submitA2uiAction(submit("failing", 0, "Ada")).pipe(Effect.provide(threadManagement)),
       );
       assert.isTrue(failed._tag === "Failure");
-      assert.strictEqual((yield* surfaces.get(threadId, "failing"))?.status, "open");
+      const reopened = yield* surfaces.get(threadId, "failing");
+      assert.strictEqual(reopened?.status, "open");
+      // A new revision, so the next answer is a new message rather than a replay of this one.
+      assert.strictEqual(reopened?.revision, 1);
 
       // Its message is queued, so the form stays answered instead of inviting a second answer.
       const queued = yield* submitA2uiAction(submit("queued", 0, "Ada")).pipe(
@@ -217,17 +238,13 @@ layer("A2uiSurfaces", (it) => {
     Effect.gen(function* () {
       yield* runMigrations();
       const surfaces = yield* A2uiSurfaces.A2uiSurfaces;
-      const sql = yield* SqlClient.SqlClient;
+      const receipts = yield* OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository;
       for (const surfaceId of ["lost", "landed"]) {
         yield* surfaces.apply({ threadId, messages: form(surfaceId), origin: { type: "t3" } });
         // Claimed, then the server stopped before it confirmed the send.
         yield* surfaces.claim(submit(surfaceId, 0, "Ada"));
       }
-      yield* sql`
-        INSERT INTO orchestration_v2_command_receipts
-          (command_id, thread_id, command_type, accepted_at, result_sequence, status)
-        VALUES ('a2ui-action:thread-a2ui:landed:0:0', ${threadId}, 'message.dispatch', '', 1, 'accepted')
-      `;
+      yield* acceptMessage(receipts, "a2ui-action:thread-a2ui:landed:0:0");
       const restarted = yield* A2uiSurfaces.A2uiSurfaces.pipe(
         Effect.provide(Layer.fresh(A2uiSurfaces.layer).pipe(Layer.provide(labOn))),
       );
@@ -342,6 +359,28 @@ layer("McpA2uiResources", (it) => {
         result,
       });
       assert.strictEqual(replaced?.[0]?.generation, 1);
+      // A server may delete and recreate its surface within one result.
+      const recreated = yield* ingestMcpA2uiSurfaces(surfaces, {
+        threadId,
+        server: "recipes",
+        tool: "get_recipe",
+        callId: "call-4",
+        result: {
+          content: [
+            {
+              type: "resource",
+              resource: {
+                mimeType: "application/a2ui+json",
+                text: JSON.stringify([
+                  { version: "1.0", deleteSurface: { surfaceId: "recipe" } },
+                  ...form("recipe"),
+                ]),
+              },
+            },
+          ],
+        },
+      });
+      assert.strictEqual(recreated?.[0]?.generation, 2);
       const invalid = yield* ingestMcpA2uiSurfaces(surfaces, {
         threadId,
         server: "recipes",

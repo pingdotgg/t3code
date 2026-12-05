@@ -23,7 +23,11 @@ import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/tool
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
-import { a2uiCardFilter, type A2uiSurfaceReference } from "@t3tools/shared/a2ui/reference";
+import {
+  a2uiCardFilter,
+  type A2uiCardCandidate,
+  type A2uiSurfaceReference,
+} from "@t3tools/shared/a2ui/reference";
 import {
   a2uiSurfacesFromToolItem,
   htmlRenderFromToolItem,
@@ -602,7 +606,7 @@ export interface TimelineEntriesProjection {
 
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
-  shownSurfaces: Iterable<A2uiSurfaceReference> = [],
+  shownSurfaces: Iterable<A2uiCardCandidate> = [],
 ): TimelineEntry[] {
   const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
@@ -811,7 +815,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
     const surfaces = item.type === "dynamic_tool" ? a2uiSurfacesFromToolItem(item) : undefined;
     for (const surface of surfaces ?? []) {
-      if (!showSurfaceCard(surface)) continue;
+      if (!showSurfaceCard({ surface, owner: row.sourceThreadId })) continue;
       entries.push({
         id: `a2ui-surface:${item.id}:${surface.surfaceKey}`,
         kind: "a2ui-surface",
@@ -1136,7 +1140,11 @@ function reuseTimelineEntries(
           ...input,
           visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
         },
-        entries.flatMap((entry) => (entry.kind === "a2ui-surface" ? [entry.surface] : [])),
+        entries.flatMap((entry) =>
+          entry.kind === "a2ui-surface"
+            ? [{ surface: entry.surface, owner: entry.sourceThreadId }]
+            : [],
+        ),
       ),
     );
   }

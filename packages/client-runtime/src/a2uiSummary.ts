@@ -126,8 +126,10 @@ export function summarizeA2uiSurface(
         child(component.content);
         return;
       case "Button": {
+        const content = buttonContent(component.child, components, scope, locale, within);
+        if (content.hasInput) hasInputs = true;
         if (!isA2uiRecord(component.action) || !isA2uiRecord(component.action.event)) return;
-        const label = buttonLabel(component.child, components, scope, locale);
+        const label = content.label;
         actions.push({
           key: `${component.id}:${scope.basePath}`,
           label: label || String(component.action.event.name),
@@ -182,25 +184,39 @@ export function summarizeA2uiSurface(
   return { lines, actions, hasInputs };
 }
 
-function buttonLabel(
+/** A button's visible label, and whether its content holds an input a phone cannot edit. */
+function buttonContent(
   id: unknown,
   components: ReadonlyMap<string, A2uiComponent>,
   scope: A2uiScope,
-  locale?: string,
-  depth = 0,
-): string {
-  // A label nests a Row or two at most; a deeper chain is a cycle or not a label.
-  if (depth > 4) return "";
+  locale: string | undefined,
+  ancestors: ReadonlySet<string>,
+): { readonly label: string; readonly hasInput: boolean } {
   const child = typeof id === "string" ? components.get(id) : undefined;
-  if (child?.component === "Text")
-    return a2uiDisplayString(resolve(child.text, scope, locale)).trim();
-  if (child?.component === "Row" && Array.isArray(child.children)) {
-    return child.children
-      .map((nested) => buttonLabel(nested, components, scope, locale, depth + 1))
-      .filter(Boolean)
-      .join(" ");
+  if (child === undefined || ancestors.has(child.id) || ancestors.size > A2UI_MAX_TREE_DEPTH) {
+    return { label: "", hasInput: false };
   }
-  return "";
+  if (INPUTS.has(child.component)) return { label: "", hasInput: true };
+  if (child.component === "Text") {
+    return { label: a2uiDisplayString(resolve(child.text, scope, locale)).trim(), hasInput: false };
+  }
+  const nested =
+    child.component === "Card"
+      ? [{ componentId: child.child, scope }]
+      : child.component === "Row" || child.component === "Column" || child.component === "List"
+        ? resolveA2uiChildren(child.children, scope)
+        : [];
+  const within = new Set(ancestors).add(child.id);
+  const parts = nested.map((entry) =>
+    buttonContent(entry.componentId, components, entry.scope, locale, within),
+  );
+  return {
+    label: parts
+      .map((part) => part.label)
+      .filter(Boolean)
+      .join(" "),
+    hasInput: parts.some((part) => part.hasInput),
+  };
 }
 
 /** What a phone sends when the user taps one of a surface's buttons. */

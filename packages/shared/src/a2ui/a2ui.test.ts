@@ -357,24 +357,50 @@ describe("bounds on agent input", () => {
     );
   });
 
+  it("formats a currency at its own precision unless decimals are given", () => {
+    const currency = (value: number, code: string, decimals?: number) =>
+      evaluateA2ui(
+        {
+          "@call": "formatCurrency",
+          args: { value, currency: code, ...(decimals === undefined ? {} : { decimals }) },
+        },
+        rootA2uiScope({}),
+        { locale: "en-US" },
+      );
+    expect(currency(1234, "JPY")).toBe("¥1,234");
+    expect(currency(1.234, "KWD")).toMatch(/^KWD\s1\.234$/);
+    expect(currency(1.5, "USD", 0)).toBe("$2");
+  });
+
   it("stops nested interpolations at the expression depth limit", () => {
     expect(() => formatA2uiString("${f(a:".repeat(20_000), rootA2uiScope({}))).toThrow(/too deep/);
   });
 
   it("shows an updated surface once, at its creating call when that call is loaded", () => {
-    const ref = (created: boolean, generation = 0) => ({
-      surfaceKey: "form",
-      surfaceId: "form",
-      generation,
-      created,
+    const ref = (created: boolean, options: { generation?: number; pending?: true } = {}) => ({
+      surface: {
+        surfaceKey: "form",
+        surfaceId: "form",
+        generation: options.generation ?? 0,
+        created,
+        ...(options.pending ? { pending: options.pending } : {}),
+      },
+      owner: "thread",
     });
     const loaded = a2uiCardFilter();
-    expect([ref(true), ref(false), ref(false)].map(loaded)).toEqual([true, false, false]);
+    expect([ref(true), ref(false), ref(false, { pending: true })].map(loaded)).toEqual([
+      true,
+      false,
+      false,
+    ]);
     const creatorNotLoaded = a2uiCardFilter();
-    expect([ref(false), ref(false), ref(true, 1)].map(creatorNotLoaded)).toEqual([
+    expect([ref(false), ref(false), ref(true, { generation: 1 })].map(creatorNotLoaded)).toEqual([
       true,
       false,
       true,
     ]);
+    // Keys are per thread: a fork's own surface does not hide behind its source's.
+    const forked = a2uiCardFilter([ref(true)]);
+    expect(forked({ ...ref(false), owner: "fork" })).toBe(true);
   });
 });

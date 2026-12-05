@@ -22818,8 +22818,8 @@
       "count",
       "plural",
       {
-        "one": ["Konnte ", ["count"], " interaktives Formular nicht anzeigen"],
-        "other": ["Konnte ", ["count"], " interaktive Formulare nicht anzeigen"]
+        "one": ["Versuch, ", ["count"], " interaktives Formular anzuzeigen"],
+        "other": ["Versuch, ", ["count"], " interaktive Formulare anzuzeigen"]
       }
     ]
   ],

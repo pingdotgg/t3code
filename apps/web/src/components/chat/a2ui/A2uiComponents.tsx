@@ -230,8 +230,20 @@ function useResolveMedia(scope: A2uiScope) {
     resolveA2uiValue(value, { ...scope, dataModel: serverDataModel }, locale);
 }
 
+/** An id-safe form of the scope's path; `_` only starts an escape, so distinct paths stay distinct. */
 function scopeKey(scope: A2uiScope) {
-  return scope.basePath.replace(/[^\w-]/g, "_");
+  return scope.basePath.replace(/[^A-Za-z0-9-]/g, (char) => `_${char.charCodeAt(0).toString(16)}_`);
+}
+
+/**
+ * Templates expand over the agent's data, never the user's unsent edits: otherwise an edit could
+ * mount a component, such as an Image, whose request reveals the answer before it is submitted.
+ */
+function expandChildren(childList: unknown, scope: A2uiScope, serverDataModel: A2uiDataModel) {
+  return resolveA2uiChildren(childList, { ...scope, dataModel: serverDataModel }).map((child) => ({
+    ...child,
+    scope: { ...child.scope, dataModel: scope.dataModel },
+  }));
 }
 
 /** ARIA from `@accessibility`; explicit attributes win over what the component implies. */
@@ -307,7 +319,8 @@ function Children({
   readonly depth: number;
   readonly ancestors: ReadonlyArray<string>;
 }) {
-  return resolveA2uiChildren(childList, scope).map((child) => (
+  const { serverDataModel } = use(A2uiRenderCtx);
+  return expandChildren(childList, scope, serverDataModel).map((child) => (
     <A2uiNode
       key={child.key}
       componentId={child.componentId}
@@ -329,6 +342,7 @@ function A2uiComponentView({
   readonly depth: number;
   readonly ancestors: ReadonlyArray<string>;
 }) {
+  const { serverDataModel } = use(A2uiRenderCtx);
   const { props: aria, description } = useAccessibility(component, scope);
   const child = (id: unknown): ReactNode =>
     typeof id === "string" ? (
@@ -384,7 +398,7 @@ function A2uiComponentView({
             ALIGN[String(component.align ?? "stretch")],
           )}
         >
-          {resolveA2uiChildren(component.children, scope).map((item) => (
+          {expandChildren(component.children, scope, serverDataModel).map((item) => (
             <div role="listitem" key={item.key} className="min-w-0 shrink-0">
               <A2uiNode
                 componentId={item.componentId}
@@ -424,7 +438,13 @@ function A2uiComponentView({
       break;
     case "Button":
       content = (
-        <A2uiButton component={component} scope={scope} depth={depth} ancestors={ancestors} />
+        <A2uiButton
+          component={component}
+          scope={scope}
+          depth={depth}
+          ancestors={ancestors}
+          aria={aria}
+        />
       );
       break;
     case "TextField":
@@ -446,7 +466,13 @@ function A2uiComponentView({
       return null;
   }
   return (
-    <div className="min-w-0" style={style} data-a2ui-component={component.component} {...aria}>
+    <div
+      className="min-w-0"
+      style={style}
+      data-a2ui-component={component.component}
+      // The control itself carries a button's name; its child is often an aria-hidden icon.
+      {...(component.component === "Button" ? {} : aria)}
+    >
       {content}
       {description}
     </div>
@@ -647,7 +673,13 @@ function A2uiModal({ component, scope, depth, ancestors }: ContainerProps) {
   );
 }
 
-function A2uiButton({ component, scope, depth, ancestors }: ContainerProps) {
+function A2uiButton({
+  component,
+  scope,
+  depth,
+  ancestors,
+  aria,
+}: ContainerProps & { readonly aria: ReturnType<typeof useAccessibility>["props"] }) {
   const state = use(A2uiRenderCtx);
   const openModal = use(ModalTriggerCtx);
   const failures = a2uiChecks(component, scope, state.locale);
@@ -665,7 +697,11 @@ function A2uiButton({ component, scope, depth, ancestors }: ContainerProps) {
         variant={variant}
         size="sm"
         disabled={openModal === null && (state.readOnly || blocked)}
-        aria-describedby={blocked ? messageId : undefined}
+        {...aria}
+        aria-describedby={
+          [aria["aria-describedby"], blocked ? messageId : undefined].filter(Boolean).join(" ") ||
+          undefined
+        }
         onClick={() => (openModal === null ? state.onAction(component, scope) : openModal())}
       >
         <InButtonCtx value={true}>

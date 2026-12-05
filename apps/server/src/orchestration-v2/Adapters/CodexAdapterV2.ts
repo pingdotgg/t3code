@@ -192,6 +192,11 @@ const CODEX_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 export const CODEX_DRIVER_KIND = CODEX_PROVIDER;
 export const CODEX_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CODEX_DRIVER_KIND);
 
+/** What ingesting a call's A2UI resources produced, so a later build reuses it. */
+interface A2uiIngest {
+  readonly references: ReadonlyArray<A2uiSurfaceReference> | undefined;
+}
+
 type CodexFileChangeKinds = Readonly<
   Record<string, CodexSchema.V2ItemStartedNotification__PatchChangeKind>
 >;
@@ -3158,6 +3163,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         interface PendingMcpAppCapture {
           readonly item: Extract<CodexDynamicToolItem, { readonly type: "mcpToolCall" }>;
           readonly fiber: Fiber.Fiber<void>;
+          readonly a2ui: A2uiIngest;
         }
         const pendingMcpAppCaptures = yield* Ref.make(
           new Map<string, ReadonlyMap<string, PendingMcpAppCapture>>(),
@@ -4877,8 +4883,31 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
         );
 
+        /** Stores a completed call's A2UI surfaces; each call is ingested once, in completion order. */
+        const ingestA2ui = (
+          context: ActiveCodexTurnContext,
+          item: CodexDynamicToolItem,
+        ): Effect.Effect<A2uiIngest> =>
+          item.type === "mcpToolCall" &&
+          codexItemStatus(item.status).completed &&
+          item.error == null &&
+          Option.isSome(a2uiSurfaces)
+            ? ingestMcpA2uiSurfaces(a2uiSurfaces.value, {
+                threadId: context.projectionThreadId,
+                server: item.server,
+                tool: item.tool,
+                // A call emitted again carries its id, so its stored surface and answer stay.
+                callId: item.id,
+                result: item.result,
+              }).pipe(Effect.map((references) => ({ references })))
+            : Effect.succeed({ references: undefined });
+
         const buildDynamicToolArtifacts = Effect.fn("CodexAdapterV2.buildDynamicToolArtifacts")(
-          function* (context: ActiveCodexTurnContext, item: CodexDynamicToolItem) {
+          function* (
+            context: ActiveCodexTurnContext,
+            item: CodexDynamicToolItem,
+            ingested?: A2uiIngest,
+          ) {
             const updatedAt = yield* DateTime.now;
             const status = codexItemStatus(item.status);
             const completedAt = status.completed ? updatedAt : null;
@@ -4894,22 +4923,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const projected = yield* projectCodexDynamicToolItem(item).pipe(
               Effect.provideService(Digest.Digest, digest),
             );
-            let references: ReadonlyArray<A2uiSurfaceReference> | undefined;
-            if (
-              item.type === "mcpToolCall" &&
-              status.completed &&
-              item.error == null &&
-              Option.isSome(a2uiSurfaces)
-            ) {
-              // A call emitted again carries its id, so its stored surface and answer stay.
-              references = yield* ingestMcpA2uiSurfaces(a2uiSurfaces.value, {
-                threadId: context.projectionThreadId,
-                server: item.server,
-                tool: item.tool,
-                callId: item.id,
-                result: item.result,
-              });
-            }
+            const { references } = ingested ?? (yield* ingestA2ui(context, item));
             const projection =
               references === undefined
                 ? projected
@@ -5013,17 +5027,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           item: Extract<CodexDynamicToolItem, { readonly type: "mcpToolCall" }>,
           resourceUri: string,
         ) {
+          // Surfaces apply now, in completion order: a later call's form must not be replaced by
+          // this one once its slower resource read finishes.
+          const a2ui = yield* ingestA2ui(context, item);
           // Registered before it can run, so a turn ending right away sees it.
           const started = yield* Deferred.make<void>();
           const fiber = yield* Deferred.await(started).pipe(
-            Effect.andThen(captureMcpAppItem(context, nativeTurnId, item, resourceUri)),
+            Effect.andThen(captureMcpAppItem(context, nativeTurnId, item, resourceUri, a2ui)),
             Effect.forkIn(scope, { startImmediately: true }),
           );
           yield* Ref.update(pendingMcpAppCaptures, (current) => {
             const updated = new Map(current);
             updated.set(
               nativeTurnId,
-              new Map(current.get(nativeTurnId) ?? []).set(item.id, { item, fiber }),
+              new Map(current.get(nativeTurnId) ?? []).set(item.id, { item, fiber, a2ui }),
             );
             return updated;
           });
@@ -5035,6 +5052,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           nativeTurnId: string,
           item: Extract<CodexDynamicToolItem, { readonly type: "mcpToolCall" }>,
           resourceUri: string,
+          a2ui: A2uiIngest,
         ) =>
           // Only reads and storage are cancellable; remove partial writes. Once stored, attach the app or delete it if the item settled.
           Effect.uninterruptibleMask((restore) =>
@@ -5075,7 +5093,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       ),
                     )
                   : undefined;
-              const artifacts = yield* buildDynamicToolArtifacts(context, item);
+              const artifacts = yield* buildDynamicToolArtifacts(context, item, a2ui);
               // Clear before emitting; ingestion rechecks pending work after each event.
               if (!(yield* takePendingMcpAppCapture(nativeTurnId, item.id))) {
                 if (reference !== undefined) {
@@ -5127,10 +5145,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           function* (context: ActiveCodexTurnContext, nativeTurnId: string) {
             const captures = (yield* Ref.get(pendingMcpAppCaptures)).get(nativeTurnId);
             if (captures === undefined) return;
-            for (const { item, fiber } of captures.values()) {
+            for (const { item, fiber, a2ui } of captures.values()) {
               if (!(yield* takePendingMcpAppCapture(nativeTurnId, item.id))) continue;
               yield* Fiber.interrupt(fiber);
-              const artifacts = yield* buildDynamicToolArtifacts(context, item);
+              const artifacts = yield* buildDynamicToolArtifacts(context, item, a2ui);
               yield* emitProviderEvent({
                 type: "node.updated",
                 driver: CODEX_PROVIDER,
