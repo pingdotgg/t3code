@@ -2785,6 +2785,45 @@ describe("orchestration v2 provider switching", () => {
       withholds: ["home town is Oslo", "favourite colour is teal", "favourite animal is an otter"],
     },
     {
+      // The fork could not be native, so the rewind opens an empty session.
+      name: "a native rollback of a side chat to its baseline",
+      instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+      driver: CLAUDE_DRIVER,
+      capabilities: ClaudeProviderCapabilitiesV2,
+      modelSelection: CLAUDE_MODEL_SELECTION,
+      rollback: "replaces_provider_thread",
+      failResumeAfterRollback: false,
+      history: "side_chat_to_baseline",
+      delivers: ["You are in a side chat beside the main thread", "home town is Oslo"],
+      withholds: ["favourite colour is teal", "favourite animal is an otter"],
+    },
+    {
+      // Claude rewinds a native fork to its fork point: same session, without the first prompt.
+      name: "a native rollback of a natively forked side chat to its baseline",
+      instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+      driver: CLAUDE_DRIVER,
+      capabilities: ClaudeProviderCapabilitiesV2,
+      modelSelection: CLAUDE_MODEL_SELECTION,
+      rollback: "truncates",
+      failResumeAfterRollback: false,
+      history: "side_chat_to_baseline",
+      delivers: ["You are in a side chat beside the main thread"],
+      withholds: ["favourite colour is teal", "favourite animal is an otter"],
+    },
+    {
+      name: "a native rollback of a side chat to its baseline, then fresh context",
+      instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+      driver: CLAUDE_DRIVER,
+      capabilities: ClaudeProviderCapabilitiesV2,
+      modelSelection: CLAUDE_MODEL_SELECTION,
+      rollback: "replaces_provider_thread",
+      failResumeAfterRollback: false,
+      history: "side_chat_to_baseline",
+      freshAfterRollback: true,
+      delivers: [],
+      withholds: ["You are in a side chat beside the main thread", "home town is Oslo"],
+    },
+    {
       name: "an ACP rollback in a thread restarted with fresh context",
       instanceId: GROK_MODEL_SELECTION.instanceId,
       driver: GROK_DRIVER,
@@ -2870,7 +2909,10 @@ describe("orchestration v2 provider switching", () => {
                 branch: null,
                 worktreePath: null,
               });
-            if (scenario.history === "forked_to_baseline") {
+            const forked =
+              scenario.history === "forked_to_baseline" ||
+              scenario.history === "side_chat_to_baseline";
+            if (forked) {
               const sourceThreadId = ThreadId.make(`${name}:source`);
               yield* createThread(sourceThreadId);
               yield* runToCompletion(
@@ -2883,10 +2925,15 @@ describe("orchestration v2 provider switching", () => {
                 commandId: CommandId.make(`${name}:fork`),
                 sourceThreadId,
                 targetThreadId: threadId,
-                sourcePoint: {
-                  type: "run",
-                  runId: (yield* orchestrator.getThreadProjection(sourceThreadId)).runs[0]!.id,
-                },
+                ...(scenario.history === "side_chat_to_baseline"
+                  ? { sourcePoint: { type: "latest_stable" as const }, sideChat: true }
+                  : {
+                      sourcePoint: {
+                        type: "run" as const,
+                        runId: (yield* orchestrator.getThreadProjection(sourceThreadId)).runs[0]!
+                          .id,
+                      },
+                    }),
                 createdBy: "user",
                 creationSource: "web",
               });
@@ -2922,10 +2969,13 @@ describe("orchestration v2 provider switching", () => {
                 ),
               });
             }
-            const keptOrdinal = scenario.history === "forked_to_baseline" ? 0 : first;
+            const keptOrdinal = forked ? 0 : first;
             const keptCheckpoint = beforeRollback.checkpoints.find(
               (checkpoint) =>
-                (checkpoint.appRunOrdinal ?? 0) === keptOrdinal && checkpoint.status === "ready",
+                (checkpoint.appRunOrdinal ?? 0) === keptOrdinal &&
+                // Side chats share the parent's worktree, so they record no snapshot.
+                checkpoint.status ===
+                  (scenario.history === "side_chat_to_baseline" ? "missing" : "ready"),
             );
             if (keptCheckpoint === undefined) {
               return yield* Effect.die("Expected a checkpoint after the first turn.");
@@ -2952,7 +3002,7 @@ describe("orchestration v2 provider switching", () => {
             yield* worker.drain();
             assert.deepEqual(
               (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => run.status),
-              scenario.history === "forked_to_baseline"
+              forked
                 ? ["rolled_back", "rolled_back"]
                 : [...(first === 2 ? ["completed"] : []), "completed", "rolled_back"],
             );
@@ -2988,6 +3038,14 @@ describe("orchestration v2 provider switching", () => {
             }
             for (const withheld of scenario.withholds) {
               assert.notInclude(delivered, withheld, "the session holds it or it was rewound");
+            }
+            if (scenario.history === "side_chat_to_baseline" && scenario.delivers.length > 0) {
+              yield* runToCompletion(first + 3, "And what did I say second?");
+              assert.notInclude(
+                (yield* Ref.get(capturedTurns)).at(-1)?.text ?? "",
+                scenario.delivers[0]!,
+                "the session holds the side chat note again, so the next turn does not repeat it",
+              );
             }
             if (scenario.name === "an ACP rollback that starts a fresh agent session") {
               const recoveries = (projection: OrchestrationV2ThreadProjection) =>
