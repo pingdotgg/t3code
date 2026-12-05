@@ -12,7 +12,11 @@ import {
   startDesktopUpdateLaunchNotice,
 } from "./updateEverythingRun";
 
-function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string) {
+function relaunchWhileRestarting(
+  environmentId: EnvironmentId,
+  updateId?: string,
+  trackSwitch = false,
+) {
   const now = 1_800_000_000_000;
   vi.useFakeTimers({ now });
   const store = new Map([
@@ -24,6 +28,7 @@ function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string
         updatedServers: 0,
         updatedProviders: 0,
         failures: [],
+        trackSwitch,
         handedOff: [
           {
             environmentId,
@@ -83,20 +88,25 @@ describe("startDesktopUpdateLaunchNotice", () => {
     }
   });
 
-  it("reports this update's rollback instead of restarting until the timeout", async () => {
+  it("reports a track switch rollback when the old and new tracks share a version core", async () => {
     const environmentId = EnvironmentId.make("rolled-back-machine");
+    using _config = vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(
+      Atom.make({
+        environment: { serverVersion: "9.9.9-nightly.20261201.1" },
+      } as unknown as ServerConfig),
+    );
     const stateAtom = serverEnvironment.updateStateAtom(environmentId);
     const outcomeAtom = Atom.make<AsyncResult.AsyncResult<ServerSelfUpdateOutcome>>(
       AsyncResult.initial(),
     );
     using _outcome = vi.spyOn(serverEnvironment, "updateOutcome").mockReturnValue(outcomeAtom);
     using addToast = vi.spyOn(toastManager, "add");
-    const stop = relaunchWhileRestarting(environmentId, "update-2");
+    const stop = relaunchWhileRestarting(environmentId, "update-2", true);
     const release = appAtomRegistry.mount(stateAtom);
     const outcome = (id: string, reason: string) =>
       AsyncResult.success<ServerSelfUpdateOutcome>({
         id,
-        fromVersion: "9.9.8",
+        fromVersion: "9.9.9-nightly.20261201.1",
         targetVersion: "9.9.9",
         status: "rolled-back",
         reason,
