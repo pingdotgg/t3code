@@ -113,7 +113,7 @@ function isHttpUrl(url: string) {
   if (url.search(ENVIRONMENT_REFERENCE) === 0) return true;
   // A port needs digits, but a numeric last host label (`mcp.0`) is parsed as a bad IPv4.
   const filled = url.replace(ENVIRONMENT_REFERENCE, (_, offset: number) =>
-    /[:\d]/.test(url[offset - 1] ?? "") ? "0" : "x",
+    /:\d*$/.test(url.slice(0, offset)) ? "0" : "x",
   );
   return URL.canParse(filled) && /^https?:$/.test(new URL(filled).protocol);
 }
