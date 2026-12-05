@@ -9,10 +9,15 @@ import * as DateTime from "effect/DateTime";
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import {
   applyHistoryRangeMeta,
+  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
   historyGapSeamsByRow,
+  MAX_AUTO_CONTINUE_HISTORY_BYTES,
+  MAX_AUTO_CONTINUE_HISTORY_ITEMS,
+  MAX_AUTO_CONTINUE_HISTORY_PAGES,
   mergeOlderHistoryIntoProjection,
   mergeOlderSubagentsIntoProjection,
+  nextEarlierHistoryContinuationBudget,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
@@ -796,5 +801,120 @@ describe("threadHistoryMerge", () => {
       { partialTimeline: true },
     );
     expect(hidden?.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual(["item-5"]);
+  });
+
+  it("keeps paging across notifications and agent turns when hasEarlierUserMessage is set, within per-click bounds", () => {
+    const notification = {
+      ...row(1),
+      item: {
+        ...row(1).item,
+        type: "notification" as const,
+        source: { kind: "monitor" as const },
+        outcome: "completed" as const,
+        summary: "Checks finished",
+      },
+    };
+    const next = nextEarlierHistoryContinuationBudget(
+      {
+        items: [notification],
+        hasMoreHistory: true,
+        hasEarlierUserMessage: true,
+      },
+      EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+    );
+    expect(next).toEqual({
+      pages: 1,
+      items: 1,
+      bytes: JSON.stringify([notification]).length,
+    });
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: MAX_AUTO_CONTINUE_HISTORY_PAGES - 2, items: 1, bytes: 1 },
+      ),
+    ).not.toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: MAX_AUTO_CONTINUE_HISTORY_PAGES - 1, items: 1, bytes: 1 },
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: 1, items: MAX_AUTO_CONTINUE_HISTORY_ITEMS - 2, bytes: 1 },
+      ),
+    ).not.toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: 1, items: MAX_AUTO_CONTINUE_HISTORY_ITEMS - 1, bytes: 1 },
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: 1, items: 1, bytes: MAX_AUTO_CONTINUE_HISTORY_BYTES - 1 },
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [row(1)],
+          hasMoreHistory: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).not.toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [row(1)],
+          hasMoreHistory: true,
+          detached: true,
+          hasEarlierUserMessage: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [row(1)],
+          hasMoreHistory: false,
+          hasEarlierUserMessage: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).toBeNull();
   });
 });

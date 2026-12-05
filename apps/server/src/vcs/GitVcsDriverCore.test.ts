@@ -55,7 +55,7 @@ import {
 import { autoPullProjects } from "../serverRuntimeStartup.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
-import { gitConfigEnv } from "./VcsProcess.ts";
+import { gitConfigEnv, unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -4489,6 +4489,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("reviews only the untracked file inside a sparse-index cone", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "included/tracked.ts", "inside\n");
+        yield* writeTextFile(cwd, "excluded/tracked.ts", "outside\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add sparse directories"]);
+        yield* git(cwd, ["sparse-checkout", "set", "--cone", "--sparse-index", "included"]);
+        yield* writeTextFile(cwd, "included/new.ts", "inside the cone\n");
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree")!;
+        assert.deepStrictEqual(source.files, [
+          {
+            path: "included/new.ts",
+            previousPath: null,
+            changeType: "new",
+            additions: 1,
+            deletions: 0,
+          },
+        ]);
+      }),
+    );
+
     it.effect("detects an unstaged rename with edits without mutating a split index", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -7093,6 +7120,55 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("follows a remote that changed its default branch to one that still exists", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-origin-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "main", "main:develop"]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+        yield* git(cwd, ["fetch", "origin"]);
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        assert.equal(yield* driver.resolveDefaultBranchName(cwd, "origin"), "main");
+
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+
+        assert.equal(yield* driver.resolveDefaultBranchName(cwd, "origin"), "develop");
+      }),
+    );
+
+    it.effect("background status fetch moves the default in listed refs", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-origin-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "origin", "main", "main:develop", "main:feature"]);
+        yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+        yield* git(cwd, ["checkout", "-b", "feature", "--track", "origin/feature"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const isDefault = (refs: ReadonlyArray<VcsRef>, name: string) =>
+          refs.find((ref) => ref.name === name)?.isDefault;
+        assert.isTrue(isDefault((yield* driver.listRefs({ cwd })).refs, "main"));
+
+        yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+        yield* driver
+          .statusDetailsRemote(cwd)
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+
+        const refs = (yield* driver.listRefs({ cwd })).refs;
+        assert.isFalse(isDefault(refs, "main"));
+        assert.isTrue(isDefault(refs, "origin/develop"));
+      }),
+    );
+
     it.effect.each(["checkout", "bare-backed worktree"] as const)(
       "uses the only remote's HEAD for default-branch detection without origin in a %s",
       (layout) =>
@@ -7154,6 +7230,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const sshWrapperPath = yield* pathService.fromFileUrl(
           new URL("./testing/GitVcsDriverCore.fixture.sh", import.meta.url),
         );
+        // Git runs GIT_SSH_COMMAND through sh, so the checkout path needs shell quoting.
+        const shellQuotedSshWrapperPath = `'${sshWrapperPath.replaceAll("'", `'\\''`)}'`;
 
         yield* git(cwd, ["remote", "add", "origin", "ssh://example.invalid/repo.git"]);
         yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
@@ -7172,7 +7250,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }).pipe(
           Effect.provideService(HostProcess.Environment, {
             ...(yield* HostProcess.Environment),
-            GIT_SSH: sshWrapperPath,
+            GIT_SSH_COMMAND: shellQuotedSshWrapperPath,
             GCM_INTERACTIVE: "always",
             GIT_ASKPASS: "git-askpass",
             GIT_TERMINAL_PROMPT: "1",
@@ -10101,7 +10179,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const { initialBranch } = yield* initRepoWithCommit(cwd);
         const driver = yield* GitVcsDriver.GitVcsDriver;
         const head = yield* git(cwd, ["rev-parse", "HEAD"]);
-        yield* git(cwd, ["branch", "feature"]);
+        yield* git(cwd, ["switch", "--quiet", "-c", "feature"]);
+        yield* writeTextFile(cwd, "other.txt", "other\n");
+        yield* git(cwd, ["add", "other.txt"]);
+        yield* git(cwd, ["commit", "--quiet", "-m", "Add other"]);
+        const featureHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["switch", "--quiet", initialBranch]);
         yield* git(cwd, ["config", "core.hooksPath", ".git/hooks"]);
         yield* writeTextFile(cwd, "notes.txt", "notes\n");
         // Switch once staging writes the real index, as a concurrent terminal checkout would.
@@ -10120,9 +10203,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.include(error.detail, `${initialBranch} is no longer checked out`);
         assert.equal(yield* git(cwd, ["branch", "--show-current"]), "feature");
-        for (const branch of [initialBranch, "feature"]) {
-          assert.equal(yield* git(cwd, ["rev-parse", branch]), head);
-        }
+        assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), head);
+        assert.equal(yield* git(cwd, ["rev-parse", "feature"]), featureHead);
+        // The rejected commit must keep the switched checkout's index, not restore the old one.
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "A  notes.txt");
       }),
     );
 
@@ -10572,10 +10656,110 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    const commitWithHooks = (hooks: Record<string, string>) =>
+    it.effect.each([
+      { name: "a plain index", config: {} },
+      {
+        name: "a split index whose base expires",
+        config: {
+          "core.splitIndex": "true",
+          "splitIndex.maxPercentChange": "0",
+          "splitIndex.sharedIndexExpire": "now",
+        },
+      },
+    ])(
+      "keeps the staged version of a selected file when a hook rejects the commit with $name",
+      ({ config }) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* writeTextFile(cwd, "a.txt", "committed\n");
+          yield* writeTextFile(cwd, "b.txt", "committed\n");
+          yield* initRepoWithCommit(cwd);
+          for (const [key, value] of Object.entries(config)) {
+            yield* git(cwd, ["config", key, value]);
+          }
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* writeTextFile(cwd, "a.txt", "staged only\n");
+          yield* git(cwd, ["add", "a.txt"]);
+          yield* writeTextFile(cwd, "a.txt", "unstaged only\n");
+          yield* writeTextFile(cwd, "b.txt", "excluded\n");
+          yield* writeTextFile(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+          yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+          yield* driver
+            .commit(cwd, "Rejected", "", { stage: { filePaths: ["a.txt"] } })
+            .pipe(Effect.flip);
+
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+          assert.equal(yield* git(cwd, ["show", ":a.txt"]), "staged only");
+        }),
+    );
+
+    it.effect.each([
+      { name: "the repository root", project: "" },
+      { name: "a subdirectory", project: "nested" },
+    ])(
+      "keeps a file another process stages while a hook rejects a commit of $name",
+      ({ project }) =>
+        Effect.gen(function* () {
+          const root = yield* makeTmpDir();
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = path.join(root, project);
+          const selected = path.join(project, "selected");
+          yield* writeTextFile(root, "notes", "baseline\n");
+          yield* writeTextFile(root, selected, "baseline\n");
+          yield* initRepoWithCommit(root);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* writeTextFile(root, selected, "original staged content\n");
+          yield* git(root, ["add", "--", selected]);
+          yield* writeTextFile(root, selected, "working copy for attempted commit\n");
+          // Git releases the index lock before pre-commit, so a terminal can stage while it runs.
+          yield* writeTextFile(
+            root,
+            ".git/hooks/pre-commit",
+            [
+              "#!/bin/sh",
+              "unset GIT_INDEX_FILE",
+              "echo 'separately staged while checks ran' > notes",
+              "git add -- notes || exit 2",
+              "echo 'still editing' > notes",
+              "exit 1",
+              "",
+            ].join("\n"),
+          );
+          yield* fs.chmod(path.join(root, ".git/hooks/pre-commit"), 0o755);
+          const head = yield* git(root, ["rev-parse", "HEAD"]);
+
+          yield* driver.commit(cwd, "Rejected", "", { stage: {} }).pipe(Effect.flip);
+
+          assert.equal(yield* git(root, ["rev-parse", "HEAD"]), head);
+          assert.equal(yield* git(root, ["show", ":notes"]), "separately staged while checks ran");
+          assert.equal(yield* git(root, ["show", `:${selected}`]), "original staged content");
+        }),
+    );
+
+    const commitWithHooks = (
+      hooks: Record<string, string>,
+      options: {
+        concurrent?: "add" | "commit";
+        splitIndex?: boolean;
+        truncate?: "committed" | "staged";
+      } = {},
+    ) =>
       Effect.gen(function* () {
+        const { concurrent, splitIndex, truncate } = options;
         const cwd = yield* makeTmpDir();
+        yield* writeTextFile(cwd, "format[1].txt", "original\n");
         yield* initRepoWithCommit(cwd);
+        if (splitIndex) {
+          yield* git(cwd, ["config", "core.splitIndex", "true"]);
+          yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
+          yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "never"]);
+        }
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         for (const [name, script] of Object.entries(hooks)) {
@@ -10587,7 +10771,67 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["add", "README.md"]);
         yield* writeTextFile(cwd, "README.md", "working copy\n");
         const events: string[] = [];
-        const result = yield* (yield* GitVcsDriver.GitVcsDriver)
+        const concurrentExit = yield* Ref.make<number | null>(null);
+        const platform = yield* HostProcess.Platform;
+        const env = { ...process.env, ...unsetInheritedRepositoryEnv(process.env, platform) };
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const handle = yield* delegate.spawn(command);
+            if (!ChildProcess.isStandardCommand(command)) return handle;
+            if (
+              truncate &&
+              command.args.includes("--name-only") &&
+              command.args.includes("-z") &&
+              command.args.includes("--cached") === (truncate === "staged")
+            ) {
+              const padding = new Uint8Array(16 * 1024 * 1024 + 1).fill(0x20);
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                stdout: Stream.concat(Stream.make(padding), handle.stdout),
+              });
+            }
+            if (!concurrent) return handle;
+            const after =
+              concurrent === "add"
+                ? ["--cached", "--name-only", head]
+                : ["rev-list", "--parents", "-1"];
+            if (!after.every((arg) => command.args.includes(arg))) return handle;
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap(() =>
+                  Effect.gen(function* () {
+                    const file = concurrent === "add" ? "format[1].txt" : "a.txt";
+                    yield* fs.writeFileString(path.join(cwd, file), "concurrent edit\n");
+                    const args =
+                      concurrent === "add"
+                        ? ["--literal-pathspecs", "add", "--", file]
+                        : [
+                            "-c",
+                            "core.hooksPath=.git/no-hooks",
+                            "commit",
+                            "--only",
+                            "-m",
+                            "Concurrent commit",
+                            "--",
+                            file,
+                          ];
+                    yield* Ref.set(
+                      concurrentExit,
+                      NodeChildProcess.spawnSync("git", args, { cwd, env }).status,
+                    );
+                  }).pipe(Effect.orDie),
+                ),
+              ),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+        const result = yield* driver
           .commit(cwd, "Add a", "", {
             stage: { filePaths: ["a.txt"] },
             progress: {
@@ -10597,14 +10841,139 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             },
           })
           .pipe(Effect.result);
-        return { cwd, events, committed: Result.isSuccess(result) };
+        return {
+          cwd,
+          head,
+          events,
+          committed: Result.isSuccess(result),
+          indexSyncFailed: Result.isSuccess(result) && result.success.indexSyncFailed,
+          concurrentExit: yield* Ref.get(concurrentExit),
+        };
       });
+
+    const formatExcludedFiles =
+      "echo formatted > 'format[1].txt'\necho formatted > README.md\ngit --literal-pathspecs add -- 'format[1].txt' README.md";
+
+    it.effect.each(["committed", "staged"] as const)(
+      "reports incomplete index sync when the %s path list is truncated",
+      (truncate) =>
+        Effect.gen(function* () {
+          const { cwd, committed, indexSyncFailed } = yield* commitWithHooks(
+            { "pre-commit": formatExcludedFiles },
+            { truncate },
+          );
+          assert.isTrue(committed);
+          assert.isTrue(indexSyncFailed);
+          assert.equal(yield* git(cwd, ["show", "HEAD:format[1].txt"]), "formatted");
+          assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "original");
+          assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
+        }),
+    );
+
+    it.effect("keeps the real split-index base through scratch reconciliation", () =>
+      Effect.gen(function* () {
+        const { cwd, committed } = yield* commitWithHooks(
+          {
+            "pre-commit": formatExcludedFiles,
+            "post-commit":
+              "git rev-parse --shared-index-path > .git/original-index-base\ngit config splitIndex.sharedIndexExpire now",
+          },
+          { splitIndex: true },
+        );
+        assert.isTrue(committed);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const base = (yield* fs.readFileString(path.join(cwd, ".git/original-index-base"))).trim();
+        assert.isNotEmpty(base);
+        assert.isTrue(yield* fs.exists(path.resolve(cwd, base)));
+        assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "formatted");
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
+      }),
+    );
+
+    it.effect("holds the index lock while synchronizing hook edits from a partial commit", () =>
+      Effect.gen(function* () {
+        const { cwd, committed, concurrentExit } = yield* commitWithHooks(
+          { "pre-commit": formatExcludedFiles },
+          { concurrent: "add" },
+        );
+        assert.isTrue(committed);
+        assert.equal(concurrentExit, 128);
+        assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "formatted");
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
+        yield* git(cwd, ["--literal-pathspecs", "add", "--", "format[1].txt"]);
+        assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "concurrent edit");
+      }),
+    );
+
+    it.effect("syncs the selected index against the latest HEAD after a concurrent commit", () =>
+      Effect.gen(function* () {
+        const { cwd, committed, concurrentExit } = yield* commitWithHooks(
+          { "pre-commit": formatExcludedFiles },
+          { concurrent: "commit" },
+        );
+        assert.isTrue(committed);
+        assert.equal(concurrentExit, 0);
+        assert.equal(yield* git(cwd, ["show", "HEAD:a.txt"]), "concurrent edit");
+        assert.equal(yield* git(cwd, ["show", ":a.txt"]), "concurrent edit");
+        assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "formatted");
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
+      }),
+    );
+
+    it.effect("uses the partial commit's own parent when a hook moves HEAD", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "README.md", "saved in the index\n");
+        yield* git(cwd, ["add", "README.md"]);
+        const savedTree = yield* git(cwd, ["write-tree"]);
+        const otherParent = yield* git(cwd, [
+          "commit-tree",
+          savedTree,
+          "-p",
+          "HEAD",
+          "-m",
+          "Other parent",
+        ]);
+        yield* writeTextFile(cwd, "README.md", "other commit\n");
+        yield* git(cwd, ["add", "README.md"]);
+        const otherTree = yield* git(cwd, ["write-tree"]);
+        const otherHead = yield* git(cwd, [
+          "commit-tree",
+          otherTree,
+          "-p",
+          otherParent,
+          "-m",
+          "Other commit",
+        ]);
+        yield* git(cwd, ["reset", "--quiet", otherParent, "--", "README.md"]);
+        yield* writeTextFile(cwd, "a.txt", "selected\n");
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/post-commit",
+          `#!/bin/sh\ngit update-ref HEAD ${otherHead}\n`,
+        );
+        yield* fs.chmod(path.join(cwd, ".git/hooks/post-commit"), 0o755);
+
+        const { commitSha } = yield* driver.commit(cwd, "Add a", "", {
+          stage: { filePaths: ["a.txt"] },
+        });
+
+        assert.equal(yield* git(cwd, ["rev-parse", "--verify", "HEAD"]), otherHead);
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
+        assert.equal(yield* git(cwd, ["show", `${commitSha}:a.txt`]), "selected");
+      }),
+    );
 
     it.effect("reports each commit hook finishing with its exit code", () =>
       Effect.gen(function* () {
         // The pre-commit hook runs git, whose own children reuse child_id 0 in the shared trace.
-        const { events, committed } = yield* commitWithHooks({
-          "pre-commit": "git -c alias.noop='!false' noop\nexit 0",
+        const { cwd, events, committed } = yield* commitWithHooks({
+          "pre-commit": `git -c alias.noop='!false' noop\n${formatExcludedFiles}`,
           "commit-msg": "exit 0",
         });
         assert.isTrue(committed);
@@ -10614,14 +10983,28 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "start commit-msg",
           "finish commit-msg 0",
         ]);
+        assert.equal(yield* git(cwd, ["show", "HEAD:format[1].txt"]), "formatted");
+        assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "formatted");
+        assert.equal(yield* git(cwd, ["show", "HEAD:README.md"]), "formatted");
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
       }),
     );
 
     it.effect("reports the exit code of a commit hook that rejects the commit", () =>
       Effect.gen(function* () {
-        const { cwd, events, committed } = yield* commitWithHooks({ "commit-msg": "exit 3" });
+        const { cwd, head, events, committed } = yield* commitWithHooks({
+          "pre-commit": formatExcludedFiles,
+          "commit-msg": "exit 3",
+        });
         assert.isFalse(committed);
-        assert.deepEqual(events, ["start commit-msg", "finish commit-msg 3"]);
+        assert.deepEqual(events, [
+          "start pre-commit",
+          "finish pre-commit 0",
+          "start commit-msg",
+          "finish commit-msg 3",
+        ]);
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+        assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "original");
         assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
       }),
     );

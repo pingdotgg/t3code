@@ -1,5 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { IssueTrackerKind, ProjectId } from "@t3tools/contracts";
+import {
+  IssueOperationError,
+  IssueTrackerKind,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,6 +13,7 @@ import * as IssueService from "../issue/IssueService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { StepReferences } from "./runReferences.ts";
+import { text } from "./workflow.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";
 
@@ -132,3 +138,57 @@ it("a step's pull requests are the ones its thread was linked to while it ran", 
     [['["github.com","me/app",2]', "https://github.com/me/app/pull/2"]],
   );
 });
+
+it.effect("a forge failure keeps what went wrong as its cause, out of its message", () =>
+  Effect.gen(function* () {
+    const tracker = new IssueOperationError({
+      operation: "detail",
+      detail: TrimmedNonEmptyString.make("tracker 503"),
+    });
+    const problem = {
+      projectId,
+      projectTitle: TrimmedNonEmptyString.make("App"),
+      message: TrimmedNonEmptyString.make("tracker rate limited"),
+    };
+    const { issues } = yield* Effect.provide(
+      WorkflowForge.WorkflowForge,
+      WorkflowForge.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(PullRequestService.PullRequestService)({}),
+            Layer.mock(IssueService.IssueService)({
+              detail: () => Effect.fail(tracker),
+              list: () =>
+                Effect.succeed({
+                  viewers: {},
+                  trackers: [],
+                  entries: [],
+                  errors: [problem],
+                  nextCursors: {},
+                }),
+            }),
+          ),
+        ),
+      ),
+    );
+
+    const read = yield* Effect.flip(
+      issues.read({
+        projectId,
+        tracker: IssueTrackerKind.make("github"),
+        host: "github.com",
+        scope: "me/app",
+        key: "3",
+      }),
+    );
+    assert.strictEqual(read.message, "Could not read the issue");
+    assert.strictEqual(read.cause, tracker);
+    assert.strictEqual(text(read), `Could not read the issue: ${tracker.message}`);
+
+    // A listing that read nothing fails with the problem it reported.
+    const list = yield* Effect.flip(issues.list({ project: projectId }));
+    assert.strictEqual(list.cause, problem);
+    assert.strictEqual(text(list), "Could not list issues: tracker rate limited");
+  }),
+);

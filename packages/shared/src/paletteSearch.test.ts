@@ -443,6 +443,41 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(
       scoreThreadSearch(lastWord, { title: "Open Cafe\u0301Tools", activityAt: null }, 0),
     ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
+    const insideWord = foldSearchQuery('"open re\u0301sume\u0301"');
+    const composedTitle = scoreThreadSearch(
+      insideWord,
+      { title: "Open résumé", activityAt: null },
+      0,
+    );
+    expect(composedTitle).toMatchObject({ ranges: [{ start: 0, end: 11 }] });
+    expect(
+      scoreThreadSearch(insideWord, { title: "Open re\u0301sume\u0301", activityAt: null }, 0),
+    ).toEqual({ ...composedTitle, ranges: [{ start: 0, end: 13 }] });
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"re\u0301sume\u0301 open"'),
+        { title: "Re\u0301sume\u0301 open", activityAt: null },
+        0,
+      ),
+    ).toMatchObject({ ranges: [{ start: 0, end: 13 }] });
+    expect(
+      scoreThreadSearch(insideWord, { title: "Open re\u0301sume\u0301s", activityAt: null }, 0),
+    ).toBeNull();
+    // NFC folds the dot below into the query's letter; the acute it keeps must still match.
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"open e\u0323\u0301ko"'),
+        { title: "Open e\u0323\u0301ko", activityAt: null },
+        0,
+      ),
+    ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
+    const acronym = foldSearchQuery('"open api"');
+    expect(
+      scoreThreadSearch(acronym, { title: "Open APIE\u0301diteur", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 8 }] });
+    expect(
+      scoreThreadSearch(acronym, { title: "Open APIE\u0301DITEUR", activityAt: null }, 0),
+    ).toBeNull();
     expect(
       scoreThreadSearch(
         foldSearchQuery('"кафе install"'),
@@ -469,6 +504,13 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(rankTitles('"sidebar lag', threads)).toHaveLength(4);
     // Whitespace runs in a title do not hide the phrase.
     expect(rankTitles('"sidebar lag"', [thread("Fix sidebar  lag")])).toEqual(["Fix sidebar  lag"]);
+    // A vowel sign, or a joiner before a letter, after the last word continues it.
+    expect(rankTitles('"open शक्"', [thread("Open शक्\u200Dति"), thread("Open शक्")])).toEqual([
+      "Open शक्",
+    ]);
+    expect(rankTitles('"open किताब"', [thread("Open किताबें"), thread("Open किताब")])).toEqual([
+      "Open किताब",
+    ]);
     // A long run of quotes inside a query folds at once, and quotes around nothing match nothing.
     const quotes = '"'.repeat(34);
     expect(foldSearchQuery(`a${quotes}x`)).toBe(`a${quotes}x`);
@@ -838,6 +880,7 @@ describe("findSearchTokenRanges", () => {
     expect(
       findSearchTokenRanges("files, then the Missing osprey  files", '"missing osprey files"'),
     ).toEqual([{ start: 16, end: 37 }]);
+    expect(findSearchTokenRanges("Open किताबें", '"open किताब"')).toEqual([]);
     expect(findSearchTokenRanges("models and the model", '"model"')).toEqual([
       { start: 15, end: 20 },
     ]);
@@ -932,6 +975,8 @@ describe("scoreMessageMatch", () => {
       ["🚀 launching, then 🚀 launch", '"🚀 launch"', { quality: 1.25, offset: 19 }],
       ["changed file", '"file"', { quality: 1, offset: 8 }],
       ["changed files", '"file"', null],
+      ["Open किताबें", '"open किताब"', null],
+      ["Open शक्\u200Dति", '"open शक्"', null],
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }
@@ -1053,11 +1098,64 @@ describe("scoreMessageMatch", () => {
     expect(findSearchTokenRanges("Cafe\u0301 resume\u0301", '"cafe resume"')).toEqual([
       { start: 0, end: 13 },
     ]);
+    // A single word ends past its accents too: "cafe" is whole in "Café", not "Caféteria".
+    for (const [text, query, expected] of [
+      ["Cafe\u0301teria", '"cafe"', null],
+      ["Cafe\u0301teria", "cafe", { quality: 0.8, offset: 0 }],
+      ["Cafe\u0301 today", '"cafe"', { quality: 1, offset: 0 }],
+      ["Cafe\u0301Tools", '"cafe"', { quality: 1, offset: 0 }],
+      ["Cafe\u1ab0\u1ab1Tools", '"cafe\u1ab0"', { quality: 1, offset: 0 }],
+      [`${"\u1ab0".repeat(10_000)}a`, '"\u1ab0\u1ab0\u1ab0"', { quality: 1, offset: 0 }],
+    ] as const) {
+      expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
+    }
+    expect(findSearchTokenRanges("Cafe\u0301teria, cafe\u0301", '"cafe"')).toEqual([
+      { start: 12, end: 16 },
+    ]);
+    expect(findSearchTokenRanges("Cafe\u1ab0\u1ab1Tools", '"cafe\u1ab0"')).toEqual([
+      { start: 0, end: 5 },
+    ]);
     // A word after a mark continues the word before it, so no phrase starts there.
     expect(scoreMessageMatch("x\u0301cafe install, then cafe is open", "cafe install")).toEqual({
       quality: 1.1,
       offset: 7,
     });
+    // An acronym ends before a capital whose accent follows it.
+    expect(scoreMessageMatch("Open APIE\u0301diteur", '"open api"')).toEqual({
+      quality: 1.25,
+      offset: 0,
+    });
+    expect(findSearchTokenRanges("Open APIE\u0301diteur", '"open api"')).toEqual([
+      { start: 0, end: 8 },
+    ]);
+    expect(scoreMessageMatch("Open APIE\u0301DITEUR", '"open api"')).toBeNull();
+    // Accents stored inside a word read as its letters, in phrases, single words and highlights.
+    for (const [text, query, expected, ranges] of [
+      ["résumé draft", '"resume draft"', { quality: 1.25, offset: 0 }, [[0, 14]]],
+      ["résumé draft", '"résumé draft"', { quality: 1.25, offset: 0 }, [[0, 14]]],
+      [
+        "résumé draft",
+        "resume draft",
+        { quality: 1.25, offset: 0 },
+        [
+          [0, 7],
+          [9, 14],
+        ],
+      ],
+      ["Open résumé", '"resume"', { quality: 1, offset: 5 }, [[5, 12]]],
+      ["Open résumé", "résumé", { quality: 1, offset: 5 }, [[5, 12]]],
+      ["résumés draft", '"resume draft"', null, []],
+      ["résumés", '"resume"', null, []],
+      ["résumés", "resume", { quality: 0.8, offset: 0 }, [[0, 7]]],
+      ["ré́́́sume draft", '"resume draft"', { quality: 1.25, offset: 0 }, [[0, 16]]],
+      // The server's index keeps this mark, so search does not read through it either.
+      ["a᪰bc draft", '"abc draft"', null, []],
+    ] as const) {
+      expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
+      expect(findSearchTokenRanges(text, query), `${query} in ${text}`).toEqual(
+        ranges.map(([start, end]) => ({ start, end })),
+      );
+    }
     // A word of only a mark matches no phrase across a run of marks.
     expect(
       scoreMessageMatch(`${"\u0301".repeat(64)} unrelated install`, '"\u0301 install"'),
