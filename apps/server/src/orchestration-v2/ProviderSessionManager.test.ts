@@ -5206,6 +5206,8 @@ it.effect(
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const pending = yield* Ref.make(true);
+      const probes = yield* Queue.unbounded<boolean>();
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -5225,20 +5227,25 @@ it.effect(
           events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
         });
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
-        const advanceMinutes = (minutes: number) =>
-          Effect.gen(function* () {
-            for (let minute = 0; minute < minutes; minute += 1) {
-              yield* TestClock.adjust("1 minute");
-              for (let i = 0; i < 20; i += 1) yield* Effect.yieldNow;
-            }
-          });
+        // Each idle check probes once; a release ends the event stream instead.
+        const nextIdleCheck = TestClock.adjust("1 minute").pipe(
+          Effect.andThen(
+            Effect.raceFirst(
+              Queue.take(probes).pipe(Effect.as("probed" as const)),
+              Queue.take(eventStreamsEnded).pipe(Effect.as("released" as const)),
+            ),
+          ),
+        );
 
-        yield* advanceMinutes(5 * 60);
+        for (let minute = 0; minute < 5 * 60; minute += 1) {
+          assert.equal(yield* nextIdleCheck, "probed");
+        }
         assert.isTrue(yield* manager.isLive(providerSessionId));
         assert.equal((yield* Ref.get(state)).closeCount, 0);
 
         yield* Ref.set(pending, false);
-        yield* advanceMinutes(5);
+        assert.equal(yield* nextIdleCheck, "probed");
+        assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
         assert.isFalse(yield* manager.isLive(providerSessionId));
         assert.equal((yield* Ref.get(state)).closeCount, 1);
       }).pipe(
@@ -5247,7 +5254,10 @@ it.effect(
             state,
             idleTimeoutMs: 60_000,
             backgroundTasksEndWithProcess: true,
-            hasPendingBackgroundWork: Ref.get(pending),
+            hasPendingBackgroundWork: Ref.get(pending).pipe(
+              Effect.tap((value) => Queue.offer(probes, value)),
+            ),
+            eventStreamsEnded,
           }),
         ),
         Effect.scoped,
