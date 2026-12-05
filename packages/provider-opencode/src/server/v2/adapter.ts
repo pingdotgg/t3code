@@ -5066,17 +5066,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const active = yield* client.session
             .active()
             .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.option);
-          // The command already finished; a trailing execution end is swallowed and the next turn rechecks.
+          // Its outcome is unknown, so fail it visibly; a trailing execution end is swallowed and the next turn rechecks.
           const settleUnchecked = (message: string) =>
             Effect.logWarning(message).pipe(
               Effect.andThen(
                 lock.withPermit(
                   Effect.suspend(() => {
-                    if (state.active !== turn) return Effect.void;
+                    if (!idle()) return Effect.void;
                     markUnsettled(state);
-                    return finishTurn(state, {
-                      status: turn.interrupted ? "interrupted" : "completed",
-                    });
+                    return finishTurn(
+                      state,
+                      turn.interrupted
+                        ? { status: "interrupted" }
+                        : {
+                            status: "failed",
+                            failure: makeProviderFailure({
+                              message: "T3 Code couldn't confirm how the OpenCode command ended.",
+                              class: "provider_error",
+                            }),
+                          },
+                    );
                   }),
                 ),
               ),
