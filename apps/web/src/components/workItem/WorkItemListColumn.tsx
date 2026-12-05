@@ -1,7 +1,7 @@
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { useRef, type ReactNode, type Ref } from "react";
 
 import { cn } from "~/lib/utils";
-import { useLayoutPaneFocusedRef } from "~/layout/layoutPaneContext";
+import { usePaneCommands } from "~/layout/paneCommands";
 import { Button } from "../ui/button";
 import { PANE_BODY_UNDER_HEADER_CLASS } from "../PaneNotch";
 import { RefreshIcon } from "../ui/refresh-icon";
@@ -55,24 +55,24 @@ export function WorkItemListColumn({
   scrollRef: Ref<HTMLDivElement>;
 }) {
   const contentArea = workspaceAreaProps(area, 1, title);
-  const focusedRef = useLayoutPaneFocusedRef();
   const searchRef = useRef<HTMLDivElement | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener focuses the visible search input on Cmd/Ctrl+F
-  useEffect(() => {
-    if (maximizedAway) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!focusedRef.current || event.defaultPrevented) return;
-      if (event.key.toLowerCase() !== "f" || !(event.metaKey || event.ctrlKey)) return;
-      if (event.altKey || event.shiftKey) return;
-      if (event.target instanceof Element && event.target.closest(FIND_BLOCKER_SELECTOR)) return;
-      event.preventDefault();
-      const input = searchRef.current?.querySelector("input");
-      input?.focus();
-      input?.select();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focusedRef, maximizedAway]);
+  usePaneCommands(
+    {},
+    {
+      enabled: !maximizedAway,
+      onKeyDown: (event) => {
+        if (event.key.toLowerCase() !== "f" || !(event.metaKey || event.ctrlKey)) return false;
+        if (event.altKey || event.shiftKey) return false;
+        if (event.target instanceof Element && event.target.closest(FIND_BLOCKER_SELECTOR)) {
+          return false;
+        }
+        event.preventDefault();
+        const input = searchRef.current?.querySelector("input");
+        input?.focus();
+        input?.select();
+      },
+    },
+  );
 
   return (
     <div
