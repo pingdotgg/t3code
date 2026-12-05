@@ -18,6 +18,7 @@ vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 
@@ -237,4 +238,43 @@ it("isolates drafts by environment, thread and request and discards only resolve
       index === 0 ? undefined : `Answer ${index}`,
     );
   }
+});
+
+it("sets the custom answer's image aside with its text when an option replaces it", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("displaced-attachments-environment");
+  const projection = questionProjection(threadRef.threadId, ["displaced"]);
+  const threadDraft = { environmentId, threadId: projection.thread.id };
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "displaced",
+    "question-0",
+  );
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+  );
+  await act(() =>
+    requests.onChangeActivePendingUserInputCustomAnswer("question-0", "Maybe this shade"),
+  );
+  useComposerDraftStore.getState().addImages(questionDraft, [
+    {
+      type: "image",
+      id: "shade",
+      name: "shade.png",
+      mimeType: "image/png",
+      sizeBytes: 5,
+      previewUrl: "blob:shade",
+      file: new File(["shade"], "shade.png", { type: "image/png" }),
+    },
+  ]);
+
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+
+  const store = useComposerDraftStore.getState();
+  expect(store.getComposerDraft(threadDraft)).toMatchObject({
+    prompt: "Maybe this shade",
+    images: [expect.objectContaining({ id: "shade" })],
+  });
+  expect(store.getComposerDraft(questionDraft)?.images ?? []).toEqual([]);
 });
