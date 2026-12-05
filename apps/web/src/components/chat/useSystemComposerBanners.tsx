@@ -6,7 +6,7 @@ import { type EnvironmentId } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -73,6 +73,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const router = useRouter();
   const retryEnvironment = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
     reportFailure: false,
@@ -120,6 +121,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const [disconnectingEnvironment, setDisconnectingEnvironment] = useState(false);
   const handleDisconnectActiveEnvironment = async (environmentId: EnvironmentId) => {
     setDisconnectingEnvironment(true);
+    const pathname = router.latestLocation.pathname;
     const result = await setEnvironmentEnabled({ environmentId, enabled: false });
     setDisconnectingEnvironment(false);
     if (result._tag === "Failure") {
@@ -135,6 +137,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       }
       return;
     }
+    // The disconnect can outlast the user's stay on this thread; leave wherever they went since.
+    if (router.latestLocation.pathname !== pathname) return;
     void navigate({ to: "/", replace: true });
   };
   const handleDisconnectActiveEnvironmentStable = useStableCallback(

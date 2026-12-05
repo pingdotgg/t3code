@@ -1,4 +1,5 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { CircleCheckIcon, CircleIcon, DownloadIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useSyncExternalStore } from "react";
@@ -54,7 +55,7 @@ function stepMeta(
   resolve: MessageResolver,
 ): string | null {
   if (index === 1 && view.downloadedBytes !== undefined) {
-    return formatAttachmentSize(view.downloadedBytes);
+    return formatAttachmentSize(view.downloadedBytes, undefined, getFormattingLocale());
   }
   if (index === 2 && view.checksumVerified) {
     return resolve(msg("sha256 ok"));

@@ -1,15 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId, type TerminalSummary } from "@t3tools/contracts";
 import { selectRunningSubprocessTerminalIds } from "@t3tools/client-runtime/state/terminal";
-import * as Cause from "effect/Cause";
-import * as Option from "effect/Option";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 
-import {
-  attachedTerminalSessionAtom,
-  knownTerminalSessionsAtom,
-  selectKnownTerminalSessions,
-} from "./terminalSessions";
+import { runningTerminalIdsForThreadAtom, selectKnownTerminalSessions } from "./terminalSessions";
 
 const attachCalls = vi.hoisted(() => [] as unknown[]);
 const metadataAtom = await vi.hoisted(async () => {
@@ -112,51 +106,39 @@ describe("selectKnownTerminalSessions", () => {
   });
 });
 
-describe("knownTerminalSessionsAtom", () => {
-  const metadataResult = (...terminals: ReadonlyArray<TerminalSummary>) =>
-    AsyncResult.success<ReadonlyArray<TerminalSummary>>(terminals);
-
-  it("notifies only when the thread's own terminals change", () => {
+describe("runningTerminalIdsForThreadAtom", () => {
+  it("preserves array identity when another thread's terminals change", () => {
     const registry = AtomRegistry.make();
-    const sessions = knownTerminalSessionsAtom(environmentA, threadA);
-    expect(registry.get(sessions)).toBeNull();
+    const atomA = runningTerminalIdsForThreadAtom(environmentA, threadA);
+    const atomB = runningTerminalIdsForThreadAtom(environmentA, threadB);
+    const first = summary(threadA, "terminal-1", { hasRunningSubprocess: true });
+    const other = summary(threadB, "terminal-2", { hasRunningSubprocess: false });
 
-    const first = summary(threadA, "terminal-1");
-    const other = summary(threadB, "terminal-1");
-    registry.set(metadataAtom, metadataResult(first));
-    const notified: unknown[] = [];
-    const unsubscribe = registry.subscribe(sessions, (value) => notified.push(value));
-    const before = registry.get(sessions);
+    registry.set(metadataAtom, AsyncResult.success([first, other]));
+    const beforeA = registry.get(atomA);
+    expect(beforeA).toEqual(["terminal-1"]);
+    expect(registry.get(atomB)).toEqual([]);
 
-    registry.set(metadataAtom, metadataResult(first, other));
-    registry.set(metadataAtom, metadataResult(first, { ...other, label: "Renamed" }));
-    expect(notified).toEqual([]);
-    expect(registry.get(sessions)).toBe(before);
+    const notifiedA: unknown[] = [];
+    const unsubscribe = registry.subscribe(atomA, (value) => notifiedA.push(value));
 
-    registry.set(metadataAtom, metadataResult({ ...first, label: "Renamed" }, other));
-    expect(notified).toHaveLength(1);
+    registry.set(
+      metadataAtom,
+      AsyncResult.success([first, { ...other, hasRunningSubprocess: true }]),
+    );
+    expect(registry.get(atomB)).toEqual(["terminal-2"]);
+    expect(registry.get(atomA)).toBe(beforeA);
+    expect(notifiedA).toEqual([]);
 
-    const previousSuccess = Option.some(metadataResult(first));
-    registry.set(metadataAtom, AsyncResult.failure(Cause.die("unavailable"), { previousSuccess }));
-    expect(registry.get(sessions)).toBeNull();
+    registry.set(
+      metadataAtom,
+      AsyncResult.success([
+        { ...first, hasRunningSubprocess: false },
+        { ...other, hasRunningSubprocess: true },
+      ]),
+    );
+    expect(registry.get(atomA)).toEqual([]);
+    expect(notifiedA).toHaveLength(1);
     unsubscribe();
-  });
-});
-
-describe("attachedTerminalSessionAtom", () => {
-  it("attaches with the launch input it was keyed by", () => {
-    attachCalls.length = 0;
-    const input = {
-      threadId: threadA,
-      terminalId: "terminal-1",
-      cwd: "/repo",
-      worktreePath: null,
-      env: { T3CODE_PROJECT_ROOT: "/repo" },
-    };
-    const atom = attachedTerminalSessionAtom(environmentA, input);
-    expect(attachedTerminalSessionAtom(environmentA, { ...input })).toBe(atom);
-
-    AtomRegistry.make().get(atom);
-    expect(attachCalls).toEqual([{ environmentId: environmentA, input }]);
   });
 });

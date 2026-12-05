@@ -222,7 +222,7 @@ export function applyDeviceSnapshot(
  * ended has nothing to stream, so it only closes the panel. Before the first
  * device snapshot the tab floats, and that snapshot closes it if needed.
  */
-export function floatDeviceSurface(
+function floatDeviceSurface(
   threadRef: ScopedThreadRef,
   source: Extract<PreviewMiniPlayerSource, { kind: "device" }>,
   state: DeviceServiceState | null,
@@ -232,7 +232,7 @@ export function floatDeviceSurface(
 }
 
 /** Floats a browser panel tab over chat, unless it never navigated. */
-export function floatBrowserSurface(
+function floatBrowserSurface(
   threadRef: ScopedThreadRef,
   tabId: string,
   state: ThreadPreviewState,

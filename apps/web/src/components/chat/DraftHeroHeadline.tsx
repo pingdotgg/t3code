@@ -21,10 +21,13 @@ import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
+import { useClientSettings } from "~/hooks/useSettings";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import {
   groupIconFallbacks,
   pickableProjectGroups,
+  resolveProjectDisplayTitle,
+  selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
@@ -299,6 +302,7 @@ export function DraftHeroHeadline({
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
   const model = useProjectPickerModel(activeProjectRef, draftId);
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const { projects, environments, activeProjectKey, scratchTargetEnvironmentId } = model;
   // A boolean, so typing in a draft does not re-render the hero.
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
@@ -315,6 +319,9 @@ export function DraftHeroHeadline({
             project.environmentId === activeProjectRef.environmentId &&
             project.id === activeProjectRef.projectId,
         ) ?? null);
+  const resolvedProjectTitle = activeProject
+    ? resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
+    : activeProjectTitle;
   const isScratchDraft =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
@@ -336,7 +343,7 @@ export function DraftHeroHeadline({
     }
     pendingScratchRef.current = null;
     if (!moveDraftToProject(draftId, project)) {
-      void openProjectDraft(scopeProjectRef(project.environmentId, project.id));
+      return openProjectDraft(scopeProjectRef(project.environmentId, project.id));
     }
   };
   const startScratch = async (): Promise<boolean> => {
@@ -351,19 +358,19 @@ export function DraftHeroHeadline({
       return false;
     }
     pendingScratchRef.current = null;
-    selectProject(project);
+    await selectProject(project);
     return true;
   };
   const chooseEntry = (entry: ProjectPickerEntry) => {
     if (entry.group.projectKey === activeProjectKey && !isScratchDraft) return;
-    selectProject(entry.targetProject);
+    void selectProject(entry.targetProject);
   };
 
   // The hero used to be a sentence; screen readers still get one.
   const headingLabel = isScratchDraft
     ? gt`What should we work on?`
     : hasResolvedProject
-      ? gt`What should we build in ${{ project: activeProjectTitle }}?`
+      ? gt`What should we build in ${{ project: resolvedProjectTitle }}?`
       : model.canChooseProject
         ? gt`Choose a project to start`
         : gt`Add a project to start`;
@@ -400,7 +407,13 @@ export function DraftHeroHeadline({
               onSelectProject: (project) => selectProject(project),
             })
           }
-          onNoProject={() => void startScratch()}
+          onNoProject={() =>
+            void startScratch().then((started) => {
+              if (started) {
+                document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+              }
+            })
+          }
         />
       </div>
     </div>
@@ -481,6 +494,8 @@ export function DraftProjectRow(props: {
     >
       <DraftProjectRowButton
         aria-current={props.selected ? "true" : undefined}
+        // The selected row stands for the draft's project picker: opening the thread keeps focus here.
+        data-draft-project-trigger={props.selected ? "" : undefined}
         disabled={props.disabled}
         onClick={props.onSelect}
         onFocus={props.onFocus}

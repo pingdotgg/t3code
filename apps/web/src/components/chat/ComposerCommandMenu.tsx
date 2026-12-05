@@ -238,6 +238,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     props.triggerKind === "pull-request" &&
     !groups.some((group) => group.key === "pull-requests");
   const highlightScrollTopRef = useRef<number | null>(null);
+  const pointerHighlightedItemIdRef = useRef<string | null>(null);
   const previousActiveItemIdRef = useRef(props.activeItemId);
   const [descriptionDismissed, setDescriptionDismissed] = useState(false);
   const [highlightedItemId, setHighlightedItemId] = useState(props.activeItemId);
@@ -246,13 +247,22 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     setDescriptionDismissed(false);
   }
 
+  const onPointerHighlight = (itemId: string) => {
+    pointerHighlightedItemIdRef.current = itemId;
+    props.onHighlightedItemChange(itemId);
+  };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the highlighted menu item's DOM node into view
   useLayoutEffect(() => {
+    const pointerHighlightedItemId = pointerHighlightedItemIdRef.current;
+    pointerHighlightedItemIdRef.current = null;
     if (!props.activeItemId || !listRef.current) return;
     const el = listRef.current.querySelector<HTMLElement>(
       `[data-composer-item-id="${CSS.escape(props.activeItemId)}"]`,
     );
-    el?.scrollIntoView({ block: "nearest" });
+    if (pointerHighlightedItemId !== props.activeItemId) {
+      el?.scrollIntoView({ block: "nearest" });
+    }
     highlightScrollTopRef.current =
       el?.closest('[data-slot="scroll-area-viewport"]')?.scrollTop ?? null;
   }, [props.activeItemId]);
@@ -304,10 +314,14 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     <Command
       autoHighlight={false}
       mode="none"
-      onItemHighlighted={(highlightedValue) => {
-        props.onHighlightedItemChange(
-          typeof highlightedValue === "string" ? highlightedValue : null,
-        );
+      onItemHighlighted={(highlightedValue, { reason }) => {
+        const itemId = typeof highlightedValue === "string" ? highlightedValue : null;
+        if (reason === "pointer" && itemId !== null && itemId !== props.activeItemId) {
+          onPointerHighlight(itemId);
+          return;
+        }
+        pointerHighlightedItemIdRef.current = null;
+        props.onHighlightedItemChange(itemId);
       }}
     >
       <ComposerMenuSurface
@@ -360,7 +374,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                     resolvedTheme={props.resolvedTheme}
                     isActive={props.activeItemId === item.id}
                     descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                    onHighlight={props.onHighlightedItemChange}
+                    onDescriptionDismissedChange={setDescriptionDismissed}
+                    onPointerHighlight={onPointerHighlight}
                     onSelect={props.onSelect}
                   />
                 ))}
@@ -527,6 +542,36 @@ function ComposerCommandItemIcon(props: {
   }
 }
 
+const DESCRIPTION_CLASS_NAME =
+  "min-w-0 max-w-full flex-1 truncate text-left font-normal text-dim-foreground text-meta";
+
+function ActiveComposerItemDescription(props: {
+  description: string;
+  environmentLabel: string | undefined;
+  dismissed: boolean;
+}) {
+  const descriptionRef = useRef<HTMLSpanElement>(null);
+  const [descriptionTruncated, setDescriptionTruncated] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
+  useLayoutEffect(() => {
+    const description = descriptionRef.current;
+    setDescriptionTruncated(!!description && description.scrollWidth > description.clientWidth);
+  }, []);
+
+  return (
+    <Tooltip open={descriptionTruncated && !props.dismissed}>
+      <TooltipTrigger
+        tabIndex={-1}
+        render={<span ref={descriptionRef} className={DESCRIPTION_CLASS_NAME} />}
+      >
+        {props.description}
+        {props.environmentLabel ? <span className="block">{props.environmentLabel}</span> : null}
+      </TooltipTrigger>
+      <TooltipPopup>{props.description}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   optionId: string;
   item: ComposerCommandItem;
@@ -534,7 +579,8 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   resolvedTheme: "light" | "dark";
   isActive: boolean;
   descriptionDismissed: boolean;
-  onHighlight: (itemId: string | null) => void;
+  onDescriptionDismissedChange: (dismissed: boolean) => void;
+  onPointerHighlight: (itemId: string) => void;
   onSelect: (item: ComposerCommandItem) => void;
 }) {
   const m = useMessages();
@@ -542,15 +588,6 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
-  const descriptionRef = useRef<HTMLSpanElement>(null);
-  const [descriptionTruncated, setDescriptionTruncated] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
-  useLayoutEffect(() => {
-    const description = descriptionRef.current;
-    setDescriptionTruncated(
-      props.isActive && !!description && description.scrollWidth > description.clientWidth,
-    );
-  }, [props.isActive]);
 
   return (
     <CommandItem
@@ -560,7 +597,13 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       data-composer-item-id={props.item.id}
       active={props.isActive}
       onMouseMove={() => {
-        if (!props.isActive) props.onHighlight(props.item.id);
+        if (!props.isActive) props.onPointerHighlight(props.item.id);
+      }}
+      onMouseEnter={() => {
+        if (props.isActive) props.onDescriptionDismissedChange(false);
+      }}
+      onMouseLeave={() => {
+        if (props.isActive) props.onDescriptionDismissedChange(true);
       }}
       onClick={() => {
         props.onSelect(props.item);
@@ -590,23 +633,20 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             props.item.label
           )}
         </span>
-        <Tooltip open={descriptionTruncated && !props.descriptionDismissed}>
-          <TooltipTrigger
-            tabIndex={-1}
-            render={
-              <span
-                ref={descriptionRef}
-                className="min-w-0 max-w-full flex-1 truncate text-left font-normal text-dim-foreground text-meta"
-              />
-            }
-          >
+        {props.isActive && props.item.description.length > 0 ? (
+          <ActiveComposerItemDescription
+            description={props.item.description}
+            environmentLabel={props.item.environmentLabel}
+            dismissed={props.descriptionDismissed}
+          />
+        ) : (
+          <span className={DESCRIPTION_CLASS_NAME}>
             {props.item.description}
             {props.item.environmentLabel ? (
               <span className="block">{props.item.environmentLabel}</span>
             ) : null}
-          </TooltipTrigger>
-          <TooltipPopup>{props.item.description}</TooltipPopup>
-        </Tooltip>
+          </span>
+        )}
       </span>
 
       {props.item.type === "thread" && props.item.updatedAt ? (

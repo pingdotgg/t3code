@@ -57,6 +57,7 @@ import {
   settlePullRequestOverrides,
   comparePullRequestsByRecency,
   largestPullRequestReadCount,
+  samePullRequestListCursors,
 } from "./pullRequestList.logic";
 import {
   pullRequestListPreferences,
@@ -400,10 +401,20 @@ export function PullRequestsPage() {
     regrown: ReadonlyArray<string>;
     /** The turn refreshes a continuation was read under; a later turn makes its cursors stale. */
     turn: string;
-  }>({ key: filterKey, size: PAGE_SIZE, cursors: null, regrown: [], turn: turnRefreshToken });
+    /** Reads that failed before this page, kept as they were asked so Retry can repeat them. */
+    failed: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>;
+  }>({
+    key: filterKey,
+    size: PAGE_SIZE,
+    cursors: null,
+    regrown: [],
+    turn: turnRefreshToken,
+    failed: [],
+  });
   const pageSize = page.key === filterKey ? page.size : PAGE_SIZE;
   const sentCursors = page.key === filterKey ? page.cursors : null;
   const sentRegrown = page.key === filterKey ? page.regrown : [];
+  const sentFailed = page.key === filterKey ? page.failed : [];
 
   if (page.key !== filterKey) {
     setPage({
@@ -412,6 +423,7 @@ export function PullRequestsPage() {
       cursors: null,
       regrown: [],
       turn: turnRefreshToken,
+      failed: [],
     });
   }
 
@@ -437,7 +449,12 @@ export function PullRequestsPage() {
         },
       ];
     });
-  const listTargets = listTargetsFor(environmentQueries);
+  const pagedTargets = listTargetsFor(environmentQueries);
+  const pagedKeys = new Set(pagedTargets.map((target) => JSON.stringify(target)));
+  const listTargets = [
+    ...pagedTargets,
+    ...sentFailed.filter((target) => !pagedKeys.has(JSON.stringify(target))),
+  ];
   const listQuery = usePullRequestHostList(listTargets);
 
   /**
@@ -660,10 +677,12 @@ export function PullRequestsPage() {
   // A grown page is read by the list and nothing else: the baseline always asks for one page, so
   // a host with no cursor to continue from — where "more" means asking for a longer page — would
   // have its extra rows thrown away for the ninety-nine the baseline keeps answering with.
+  const activeQuery =
+    sentQuery.length === 0 && sentCursors === null && pageSize === PAGE_SIZE
+      ? baselineQuery
+      : listQuery;
   const answered =
-    (sentQuery.length === 0 && sentCursors === null && pageSize === PAGE_SIZE
-      ? baselineQuery.data
-      : listQuery.data) ??
+    activeQuery.data ??
     (loaded?.scope === scopeKey && loaded.query === sentQuery ? loaded.data : null);
   const carried =
     (sentQuery.length === 0 ? baselineQuery.data : undefined) ??
@@ -720,6 +739,14 @@ export function PullRequestsPage() {
   );
   const canContinue = !showingCarried && Object.keys(nextCursors).length > 0;
   const loadMore = () => {
+    if (
+      canContinue &&
+      regrown.length === 0 &&
+      samePullRequestListCursors(nextCursors, sentCursors)
+    ) {
+      listQuery.refresh(listTargets);
+      return;
+    }
     if (canContinue) {
       setPage({
         key: filterKey,
@@ -727,6 +754,8 @@ export function PullRequestsPage() {
         cursors: nextCursors,
         regrown,
         turn: turnRefreshToken,
+        // A failed read has no next cursor; keeping it listed keeps its Retry and its later rows.
+        failed: listQuery.failed,
       });
       return;
     }
@@ -736,6 +765,7 @@ export function PullRequestsPage() {
       cursors: null,
       regrown: [],
       turn: turnRefreshToken,
+      failed: [],
     });
   };
 
@@ -751,6 +781,7 @@ export function PullRequestsPage() {
       ),
       cursors: null,
       turn: turnRefreshToken,
+      failed: [],
     };
   };
   // Every list read refetches itself when a turn completes, but a continuation would refetch only
@@ -1088,7 +1119,7 @@ export function PullRequestsPage() {
     setDetailRefreshToken((token) => token + 1);
   };
   const {
-    hosts,
+    hostEntries,
     displayGroups,
     shownCount,
     hostActionsOf,
@@ -1096,7 +1127,11 @@ export function PullRequestsPage() {
     listedPullRequestsBySurface,
   } = usePullRequestDisplayGroups({
     answered,
+    allHostsAnswered:
+      !sentCursors && !activeQuery.isPending && !activeQuery.error && activeQuery.data !== null,
     host: search.host,
+    hostScopeKey: `${environmentKey}:${scopedProject ? pullRequestProjectKey(scopedProject) : (scopedProjectId ?? "")}`,
+    expectedHosts,
     groups,
     statsByRow,
     sortStatsByRow: nextSortStats.stats,
@@ -1109,7 +1144,7 @@ export function PullRequestsPage() {
     text: typedParsed.text,
     involvement: search.involvement,
   });
-  const showProvider = hosts.length > 1;
+  const showProvider = hostEntries.length > 1;
   const [closeSweepKeys, setCloseSweepKeys] = useState<ReadonlySet<string>>(() => new Set());
   const closeSensorRef = useRef<SidebarPointerSensor | null>(null);
   // A sweep spans many renders; each step reads the rows on screen at that moment.
@@ -1348,8 +1383,7 @@ export function PullRequestsPage() {
     ? `${environmentLabels.get(listQuery.error.environmentId) || gt`Environment`}: ${listQuery.error.message}`
     : null;
   // Said in the empty list, so a list narrowed to nothing names what narrowed it.
-  const hostFilterEntries = hosts.length > 0 ? hosts : expectedHosts;
-  const hostFilterEntry = hostFilterEntries.find((entry) => entry.host === search.host);
+  const hostFilterEntry = hostEntries.find((entry) => entry.host === search.host);
   const filterSummary = describePullRequestListFilters(
     {
       state: search.state,
@@ -1359,7 +1393,7 @@ export function PullRequestsPage() {
         search.host === undefined
           ? undefined
           : hostFilterEntry
-            ? pullRequestHostLabel(hostFilterEntries, hostFilterEntry)
+            ? pullRequestHostLabel(hostEntries, hostFilterEntry)
             : search.host,
       serverLabel:
         capableEnvironments.length > 1 && scopedEnvironmentId !== null
@@ -1392,14 +1426,18 @@ export function PullRequestsPage() {
     search.host !== undefined;
   // Every host signed out (or missing its CLI) leaves an empty list that is no answer at all,
   // so it says which host to sign in to rather than "no pull requests".
-  const signedOutHosts = hosts.filter((host) => !host.configured);
+  // Expected hosts the list has not answered for yet have no sign-in state to read.
+  const answeredHosts = hostEntries.filter(
+    (host): host is PullRequestListResult["providers"][number] => "configured" in host,
+  );
+  const signedOutHosts = answeredHosts.filter((host) => !host.configured);
   const listFormat = new Intl.ListFormat(locale, { type: "conjunction" });
   const firstSignedOut = signedOutHosts[0];
   const signIn =
-    firstSignedOut !== undefined && signedOutHosts.length === hosts.length
+    firstSignedOut !== undefined && signedOutHosts.length === answeredHosts.length
       ? {
           hostLabel: listFormat.format(
-            signedOutHosts.map((host) => pullRequestHostLabel(hosts, host)),
+            signedOutHosts.map((host) => pullRequestHostLabel(hostEntries, host)),
           ),
           changeRequestPlural: listFormat.format([
             ...new Set(
@@ -1551,11 +1589,10 @@ export function PullRequestsPage() {
       ) : null}
     </>
   );
-  const hostEntries = hosts.length > 0 ? hosts : expectedHosts;
   const hostMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
     { value: "", label: gt`All forges`, Icon: Plug2Icon },
     ...hostEntries.map((entry) => {
-      const summary = hosts.find((host) => host.host === entry.host);
+      const summary = "configured" in entry ? entry : undefined;
       return {
         value: entry.host,
         label: pullRequestHostLabel(hostEntries, entry),

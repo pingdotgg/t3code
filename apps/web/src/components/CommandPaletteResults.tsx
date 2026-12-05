@@ -192,8 +192,18 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
   );
 }
 
-export function CommandPaletteTitleIcon(props: { children: ReactNode }) {
-  return <span className="flex h-5 shrink-0 items-center [&_svg]:size-3.5">{props.children}</span>;
+/** `firstLine` pins the icon to the title line of a two-line row instead of centering it on both. */
+export function CommandPaletteTitleIcon(props: { children: ReactNode; firstLine?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "flex h-5 shrink-0 items-center [&_svg]:size-3.5",
+        props.firstLine && "self-start",
+      )}
+    >
+      {props.children}
+    </span>
+  );
 }
 
 function CommandPaletteTitle({
@@ -265,7 +275,13 @@ function CommandPaletteRowContent({ item }: { item: CommandPaletteResultItem }) 
   const stacked = item.threadContentMatch || item.matchHint || item.descriptionBelow;
   return (
     <>
-      <CommandPaletteTitleIcon>{item.icon}</CommandPaletteTitleIcon>
+      <CommandPaletteTitleIcon
+        firstLine={Boolean(
+          item.threadContentMatch || item.matchHint || (stacked && item.description),
+        )}
+      >
+        {item.icon}
+      </CommandPaletteTitleIcon>
       {item.description || item.threadContentMatch || item.matchHint ? (
         <span className={cn("flex min-w-0 flex-1", stacked ? "flex-col" : "items-center gap-2")}>
           <span
