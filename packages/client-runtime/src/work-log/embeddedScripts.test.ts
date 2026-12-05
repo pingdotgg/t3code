@@ -81,6 +81,18 @@ describe("embeddedScripts", () => {
     expect(python).toEqual(["python", `print("$HOME")\n`, `print(\\"\\$HOME\\")\n`]);
   });
 
+  it("maps an ANSI-C quoted Python script with an escaped newline", () => {
+    const command = String.raw`python3 -c $'print(1)\nprint(2)'`;
+    expect(embeddedScripts(command)).toEqual([
+      {
+        language: "python",
+        text: "print(1)\nprint(2)",
+        starts: [13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 27, 28, 29, 30],
+        ends: [14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 27, 28, 29, 30, 31],
+      },
+    ]);
+  });
+
   it("maps attached short inline scripts back to exact source offsets", () => {
     expect(scriptsOf(`bash -lc "python3 -c'print(\\"\\$HOME\\")'"`)).toEqual([
       ["shellscript", `python3 -c'print("$HOME")'`, `python3 -c'print(\\"\\$HOME\\")'`],
