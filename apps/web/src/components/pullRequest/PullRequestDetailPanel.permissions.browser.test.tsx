@@ -667,7 +667,8 @@ it("closes the base-branch freshness popover when scrolling swaps the header", a
   document.head.append(style);
   using _style = { [Symbol.dispose]: () => style.remove() };
   await using screen = await render(
-    <div className="flex h-[600px] flex-col">{panel(false, false, staleDetail)}</div>,
+    // Wide enough that the condensed header shows its branches too.
+    <div className="flex h-[600px] w-[1000px] flex-col">{panel(false, false, staleDetail)}</div>,
   );
   const triggers = screen.getByRole("button", {
     name: "This branch is out-of-date with main by 3 commits.",
@@ -678,6 +679,8 @@ it("closes the base-branch freshness popover when scrolling swaps the header", a
   const expandedButton = expandedTrigger.element();
   const condensedButton = condensedTrigger.element();
   await expect.element(screen.getByText("Line 79")).toBeInTheDocument();
+  // The redesign clips a long description until it is opened.
+  await userEvent.click(screen.getByRole("button", { name: "Read more", exact: true }));
   let scroller = screen.getByText("Line 79").element().parentElement;
   while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
     scroller = scroller.parentElement;
