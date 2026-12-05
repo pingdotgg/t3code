@@ -46,6 +46,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
+import { restoreRemovedQueuedMessage } from "./chatViewSend";
 import { Button, InlineButton } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { m } from "../../i18n/messages";
@@ -103,6 +104,7 @@ export function QueuedRunsControl({
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
+  readonly createAssetUrl: Parameters<typeof restoreRemovedQueuedMessage>[0]["createAssetUrl"];
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
@@ -258,11 +260,18 @@ export function QueuedRunsControl({
 
   if (items.length === 0) return null;
 
-  const remove = async (runId: RunId) => {
+  const remove = async (
+    runId: RunId,
+    message?: Pick<ChatMessage, "text" | "context" | "attachments">,
+  ) => {
     setBusyRunId(runId);
-    await cancel({
-      environmentId: props.environmentId,
-      input: { threadId: props.threadId, runId },
+    const { environmentId, threadId } = props;
+    const target = scopeThreadRef(environmentId, threadId);
+    await restoreRemovedQueuedMessage({
+      target,
+      message,
+      createAssetUrl: props.createAssetUrl,
+      cancel: () => cancel({ environmentId, input: { threadId, runId } }),
     });
     setBusyRunId(null);
   };
@@ -424,7 +433,9 @@ export function QueuedRunsControl({
                           aria-label={gt`Remove queued message`}
                           disabled={item.runId === null || busyRunId !== null}
                           onClick={() => {
-                            if (item.runId !== null) void remove(item.runId);
+                            if (item.runId !== null) {
+                              void remove(item.runId, item.editable ? item.message : undefined);
+                            }
                           }}
                         />
                       }
