@@ -18,7 +18,6 @@ import {
   ComboboxTrigger,
 } from "../ui/combobox";
 import { SelectButton } from "../ui/select";
-import { stackedThreadToast, toastManager } from "../ui/toast";
 
 const DEFAULT_FONT_VALUE = "__default__";
 
@@ -84,6 +83,16 @@ export function useFontEnumeration(): FontEnumerationState {
   return useSyncExternalStore(subscribeToEnumeration, readEnumerationState);
 }
 
+const monospaceFamiliesCache = new WeakMap<readonly string[], readonly string[]>();
+
+function monospaceFamilies(families: readonly string[]): readonly string[] {
+  const cached = monospaceFamiliesCache.get(families);
+  if (cached !== undefined) return cached;
+  const filtered = families.filter(isMonospaceFamily);
+  monospaceFamiliesCache.set(families, filtered);
+  return filtered;
+}
+
 export function FontFamilyPicker({
   ariaLabel,
   defaultFamily,
@@ -124,7 +133,12 @@ export function FontFamilyPicker({
     if (nextOpen) setQuery("");
   };
 
-  const families = enumeration.status === "granted" ? enumeration.families : [];
+  const families =
+    enumeration.status !== "granted"
+      ? []
+      : requireMonospace
+        ? monospaceFamilies(enumeration.families)
+        : enumeration.families;
 
   const items = (() => {
     const trimmedQuery = query.trim().toLowerCase();
@@ -142,16 +156,6 @@ export function FontFamilyPicker({
 
   const handlePick = (value: string) => {
     setOpen(false);
-    if (value !== DEFAULT_FONT_VALUE && requireMonospace && !isMonospaceFamily(value)) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`"${{ font: value }}" isn't monospace`,
-          description: gt`Code and terminal need a fixed-width font, so the current font was kept.`,
-        }),
-      );
-      return;
-    }
     onSelect(value === DEFAULT_FONT_VALUE ? "" : value);
   };
 
