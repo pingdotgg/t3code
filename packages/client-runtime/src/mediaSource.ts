@@ -12,7 +12,10 @@ import {
 } from "./markdownImages.ts";
 import { fileBasename } from "@t3tools/shared/path";
 import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
-import { splitMarkdownLinkSearchAndHash } from "@t3tools/shared/markdownLinks";
+import {
+  normalizeMarkdownLinkDestination,
+  splitMarkdownLinkSearchAndHash,
+} from "@t3tools/shared/markdownLinks";
 import {
   mediaFileReference,
   mediaReferenceFileName,
@@ -51,9 +54,16 @@ export interface ResolveMediaSourceInput {
 }
 
 function classify(source: string, input: ResolveMediaSourceInput): MarkdownImageSource {
-  return input.resolvedFilePath === undefined
-    ? classifyMarkdownImageSource(source, input.workspaceRoot)
-    : { _tag: "WorkspaceFile", path: input.resolvedFilePath };
+  if (input.resolvedFilePath === undefined) {
+    return classifyMarkdownImageSource(source, input.workspaceRoot);
+  }
+  const { path } = splitMarkdownLinkSearchAndHash(normalizeMarkdownLinkDestination(source));
+  const authored = classifyMarkdownImageSource(splitFilePathPosition(path).path, ".");
+  return {
+    _tag: "WorkspaceFile",
+    path: input.resolvedFilePath,
+    ...(authored._tag === "WorkspaceFile" && authored.relative ? { relative: true } : {}),
+  };
 }
 
 export function resolveMediaSource(
