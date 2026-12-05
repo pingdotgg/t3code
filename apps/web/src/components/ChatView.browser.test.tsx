@@ -1352,6 +1352,11 @@ it("shows rewind progress until the original message returns to the composer", a
   });
   await expect.element(progress).not.toBeInTheDocument();
   await expect.element(editor).toHaveTextContent(question);
+  await editor.click();
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  await insertText("Revised prompt");
+  await expect.element(editor).toHaveTextContent("Revised prompt");
 });
 
 it("/feedback with a pending reply runs as feedback and keeps the reply when the upload fails", async () => {

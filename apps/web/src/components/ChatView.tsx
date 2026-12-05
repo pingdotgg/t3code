@@ -3966,7 +3966,7 @@ export default function ChatView(props: ChatViewProps) {
 
               <TimelineRewindStatus
                 label={isRevertingCheckpoint ? rewindStatusLabel : null}
-                bottom={scrollToEndClearance + 4}
+                bottom={composerTimelineInset + 4}
               />
               {showScrollToBottom && !isThreadFindActive && !isRevertingCheckpoint && (
                 <ScrollToEndButton
