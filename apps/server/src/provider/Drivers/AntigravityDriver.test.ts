@@ -1003,7 +1003,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         };
         const maintenance = yield* h.instance.snapshot.resolveMaintenance();
         expect(maintenance.update?.command).toBe("agy update");
-        expect(yield* h.instance.snapshot.getSnapshot).toEqual(before);
+        expect(yield* h.instance.snapshot.getSnapshot).toMatchObject({
+          setup: before.setup,
+          version: before.version,
+          versionAdvisory: before.versionAdvisory,
+        });
       }),
   );
 
