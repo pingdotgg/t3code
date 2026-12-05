@@ -231,7 +231,8 @@ export function AttachmentFilePreview(props: {
       revoke?.();
       setLocalUrl(null);
     };
-  }, [props.file, props.name]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must read the local file again.
+  }, [props.file, props.name, revision]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
   useEffect(() => {
     if (props.file) return;
