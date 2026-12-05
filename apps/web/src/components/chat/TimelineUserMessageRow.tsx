@@ -6,6 +6,8 @@ import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { type TimelineRow, TimelineRowActivityCtx, TimelineRowCtx } from "./timelineRowContext";
+import { SlashCommandTimelineRow } from "./TimelineWorkGroupRows";
+import type { TimelineSlashCommand } from "./MessagesTimeline.logic";
 import {
   MESSAGE_HEADING_LEVEL,
   MessageAuthorHeading,
@@ -324,29 +326,29 @@ function UserVideoAttachment({
 
 export function UserMessageRow({
   row,
-  compactContent,
+  compactCommand,
 }: {
   row: Extract<TimelineRow, { kind: "message" }>;
-  compactContent?: ReactNode;
+  compactCommand?: TimelineSlashCommand | undefined;
 }) {
   const item = row.projectedItem?.item;
   return (
     <>
       {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
-      <UserMessageContent row={row} compactContent={compactContent} />
+      <UserMessageContent row={row} compactCommand={compactCommand} />
     </>
   );
 }
 
 function UserMessageContent({
   row,
-  compactContent,
+  compactCommand,
 }: {
   row: Extract<TimelineRow, { kind: "message" }>;
-  compactContent?: ReactNode;
+  compactCommand?: TimelineSlashCommand | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
-  if (compactContent) return <UserTimelineRow row={row} compactContent={compactContent} />;
+  if (compactCommand) return <UserTimelineRow row={row} compactCommand={compactCommand} />;
   return ctx.workflowOpening?.messageId === row.message.id ? (
     <>
       <WorkflowOpeningBlock
@@ -594,10 +596,10 @@ const USER_MESSAGE_ATTRIBUTION_CLASS_NAME = "text-2xs text-dim-foreground";
 
 function UserTimelineRow({
   row,
-  compactContent,
+  compactCommand,
 }: {
   row: Extract<TimelineRow, { kind: "message" }>;
-  compactContent?: ReactNode;
+  compactCommand?: TimelineSlashCommand | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -1069,15 +1071,15 @@ function UserTimelineRow({
       </div>
     </div>
   );
-  if (compactContent) {
+  if (compactCommand) {
     return (
       <div className="group/user-row flex min-w-0 flex-col gap-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <div className="min-w-0 flex-1 basis-48">{compactContent}</div>
-          <div className={cn("ms-auto flex shrink-0", ACTIONS_REVEAL_CLASS_NAME)}>
-            {messageActions}
-          </div>
-        </div>
+        <SlashCommandTimelineRow
+          command={compactCommand}
+          actions={
+            <div className={cn("flex shrink-0", ACTIONS_REVEAL_CLASS_NAME)}>{messageActions}</div>
+          }
+        />
         {userMessageMeta ? (
           <UserMessageMeta
             unread={row.projectedItem?.item.status === "pending"}

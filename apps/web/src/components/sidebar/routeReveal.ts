@@ -19,7 +19,7 @@ export interface SidebarRouteReveal {
   quietKey?: string | null;
 }
 
-export function pendingSidebarRouteReveal(
+function pendingSidebarRouteReveal(
   reveal: SidebarRouteReveal,
   routeKey: string | null,
   inPlace = false,
@@ -44,7 +44,7 @@ export function observeSidebarDraftPromotion(
   reveal.quietKey = routeKey;
 }
 
-export function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {
+function completeSidebarRouteReveal(reveal: SidebarRouteReveal): void {
   reveal.pendingKey = null;
   reveal.quietKey = null;
 }

@@ -43,7 +43,6 @@ import {
 import {
   BackgroundActivityTimelineRow,
   LiveWorkEntryTimelineRow,
-  SlashCommandTimelineRow,
   ThinkingTimelineRow,
   WorkGroupSection,
   WorkGroupToggleTimelineRow,
@@ -190,6 +189,7 @@ import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { SideChatContextLine } from "./SideChatContextLine";
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
+import { McpServerIconsProvider } from "./McpServerIconsContext";
 import {
   attachTimelineViewport,
   nextListOpening,
@@ -427,11 +427,13 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
   return (
-    <ConversationTimeline
-      {...props}
-      {...find}
-      liveFollowEnabled={!findOpen && props.liveFollowEnabled}
-    />
+    <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
+      <ConversationTimeline
+        {...props}
+        {...find}
+        liveFollowEnabled={!findOpen && props.liveFollowEnabled}
+      />
+    </McpServerIconsProvider>
   );
 }
 
@@ -2315,10 +2317,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
           {row.kind === "work-toggle" ? <WorkGroupToggleTimelineRow row={row} /> : null}
           {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
           {command && row.kind === "message" ? (
-            <UserMessageRow
-              row={row}
-              compactContent={<SlashCommandTimelineRow command={command} />}
-            />
+            <UserMessageRow row={row} compactCommand={command} />
           ) : null}
         </WorkLogBlock>
       ) : null}

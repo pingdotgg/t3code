@@ -224,6 +224,7 @@ export function FetchedToolOutput(props: {
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly source?: TurnItemSource | undefined;
   readonly showImages?: boolean;
+  readonly showsViewedImage?: boolean;
 }) {
   const { output } = useFetchedTurnItem(props.projectedItem, props.environmentId, props.source);
   return (
@@ -231,7 +232,11 @@ export function FetchedToolOutput(props: {
       {props.showImages !== false ? (
         <ToolOutputImages {...output} onImageExpand={props.onImageExpand} />
       ) : null}
-      <ToolOutput {...output} onImageExpand={props.onImageExpand} />
+      <ToolOutput
+        {...output}
+        empty={output.empty && !props.showsViewedImage}
+        onImageExpand={props.onImageExpand}
+      />
     </div>
   );
 }

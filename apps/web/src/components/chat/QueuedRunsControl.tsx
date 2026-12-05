@@ -240,8 +240,13 @@ export function QueuedRunsControl({
     steerNext(repeat) {
       const next = queued[0];
       if (!next || !canSendRun(next.run.freshContext === true)) return false;
-      // Keep the chord while Stop settles, or the composer takes it as a line break.
-      if (!canSendRun(next.run.freshContext === true, next.stopBlocksPromotion)) return true;
+      // Keep the chord while Stop settles or the message is being edited, or the composer takes it as a line break.
+      if (
+        next.run.id === props.editingRunId ||
+        !canSendRun(next.run.freshContext === true, next.stopBlocksPromotion)
+      ) {
+        return true;
+      }
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
       return true;
     },
@@ -355,7 +360,11 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
-      <ol ref={queueListRef} className="flex flex-col" id={queueListId}>
+      <ol
+        ref={queueListRef}
+        className="flex max-h-[min(24rem,40dvh)] flex-col overflow-y-auto"
+        id={queueListId}
+      >
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
@@ -375,7 +384,7 @@ export function QueuedRunsControl({
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
               className={cn(
-                "group/queued grid min-h-7 w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 rounded-control px-1 text-dim-foreground hover:bg-foreground/5 hover:text-muted-foreground focus-within:text-muted-foreground",
+                "group/queued grid min-h-7 w-full min-w-0 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 rounded-control px-1 text-dim-foreground hover:bg-foreground/5 hover:text-muted-foreground focus-within:text-muted-foreground",
                 draggedRunId !== null && draggedRunId === item.runId && "bg-foreground/8 shadow-md",
               )}
               onDragOver={(event) => {
@@ -718,7 +727,8 @@ function QueuedMessage(props: {
     <>
       <div
         className={cn(
-          "col-start-2 flex min-w-0 items-center gap-1.5 py-1",
+          "col-start-2 flex min-w-0 gap-1.5 py-1",
+          expanded ? "items-start" : "items-center",
           props.isEditing ? "text-foreground" : "text-muted-foreground",
         )}
       >
@@ -782,13 +792,49 @@ function QueuedMessage(props: {
             {props.previewText ? (
               <QueuedMessageText
                 text={props.previewText}
-                className="truncate max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:wrap-anywhere"
+                className={
+                  expanded
+                    ? "min-w-0 whitespace-pre-wrap wrap-anywhere"
+                    : "truncate max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:wrap-anywhere"
+                }
               />
             ) : null}
           </>
         )}
       </div>
       <div className="col-start-3 flex shrink-0 items-center gap-0.5 text-meta text-dim-foreground">
+        {!fold && props.previewText ? (
+          <SharedTooltipTrigger
+            render={
+              <span
+                className={cn(
+                  "flex shrink-0 transition-opacity",
+                  expanded
+                    ? "opacity-100"
+                    : "opacity-0 group-hover/queued:opacity-100 group-focus-within/queued:opacity-100 [@media(hover:none)]:opacity-100",
+                )}
+              />
+            }
+            label={expanded ? gt`Show less` : gt`Show more`}
+          >
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-expanded={expanded}
+              aria-label={expanded ? gt`Show less` : gt`Show more`}
+              data-scroll-anchor-ignore
+              onClick={() => setExpanded((value) => !value)}
+            >
+              <ChevronDownIcon
+                aria-hidden
+                className={cn(
+                  "transition-transform duration-150 motion-reduce:transition-none",
+                  expanded && "rotate-180",
+                )}
+              />
+            </Button>
+          </SharedTooltipTrigger>
+        ) : null}
         {canOpenSender && senderRef ? (
           <SharedTooltipTrigger
             render={
