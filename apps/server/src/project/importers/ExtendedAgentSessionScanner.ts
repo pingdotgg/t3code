@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { CODEX_STATE_DATABASE, readCodexDesktopThreadNames } from "../CodexThreadNames.ts";
 import { parseAntigravitySession } from "./antigravityImport.core.ts";
 import { parseCursorStateDb, type CursorKvEntry } from "./cursorImport.core.ts";
 import {
@@ -335,6 +336,11 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
         codexIndexText !== null
           ? parseCodexSessionIndex(codexIndexText)
           : new Map<string, string>();
+      const desktopNames =
+        source === "codex"
+          ? yield* readCodexDesktopThreadNames(path.join(rootDir, CODEX_STATE_DATABASE))
+          : [];
+      const savedCodexNames = new Map([...codexNames, ...desktopNames]);
 
       const files = yield* listFilesRecursive(rootDir, (filePath) => {
         const base = path.basename(filePath).toLowerCase();
@@ -354,10 +360,6 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
           jsonl: contents,
           fallbackSessionId: fallbackId,
           fallbackTimestamp: nowIso,
-          // Codex names rollouts `rollout-<time>-<uuid>.jsonl`; the index keys by the uuid.
-          codexThreadName:
-            codexNames.get(fallbackId) ??
-            codexNames.get(CODEX_ROLLOUT_ID_PATTERN.exec(fallbackId)?.[1] ?? ""),
         });
 
         for (const diag of parsed.diagnostics) {
@@ -383,12 +385,19 @@ export const makeWithRoots = Effect.fn("ExtendedAgentSessionScanner.make")(funct
 
         if (normalized.messages.length === 0) continue;
 
+        // A rewound rollout filename can end in the rollout ID instead of the chat ID.
+        const sessionId = parsed.thread.sessionId;
+        const savedName =
+          savedCodexNames.get(sessionId) ??
+          (source === "codex" && sessionId === fallbackId
+            ? savedCodexNames.get(CODEX_ROLLOUT_ID_PATTERN.exec(fallbackId)?.[1] ?? "")
+            : undefined);
         threads.push({
           source,
-          sessionId: parsed.thread.sessionId,
+          sessionId,
           workspacePath,
           normalizedWorkspacePath: importPathComparisonKey(workspacePath),
-          title: parsed.thread.title,
+          title: savedName ?? parsed.thread.title,
           model: parsed.thread.model,
           createdAt: normalized.messages[0]?.createdAt ?? parsed.thread.createdAt,
           updatedAt: normalized.messages.at(-1)?.createdAt ?? parsed.thread.updatedAt,
