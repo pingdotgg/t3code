@@ -1,8 +1,8 @@
 name: Mobile Nitro CD
 
-# Builds and uploads the Nitro UI iOS app (com.t3tools.nitrotrial) to TestFlight
-# on pushes to main that affect apps/mobile-nitro, and supports manual dispatch for
-# iOS TestFlight and/or Android release APK artifacts.
+# On pushes to main that affect apps/mobile-nitro, uploads the Nitro UI iOS app
+# (com.t3tools.nitrotrial) to TestFlight and builds the Android release APK as a
+# workflow artifact. A manual dispatch builds either platform or both.
 on:
   push:
     branches: [main]
@@ -226,14 +226,16 @@ jobs:
 
   android-apk:
     name: Android Release APK
-    if: github.repository == 'pingdotgg/t3code' && github.event_name == 'workflow_dispatch' && (inputs.platform == 'android' || inputs.platform == 'all')
+    if: github.repository == 'pingdotgg/t3code' && (github.event_name == 'push' || inputs.platform == 'android' || inputs.platform == 'all')
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 45
     permissions:
       contents: read
     concurrency:
-      group: mobile-nitro-android-apk
-      cancel-in-progress: false
+      # Only the newest APK of a branch matters, so a burst of pushes cancels the stale
+      # builds. Per ref: a dispatch on another branch must not cancel main's build.
+      group: mobile-nitro-android-apk-${{ github.ref }}
+      cancel-in-progress: true
     env:
       NODE_OPTIONS: --max-old-space-size=8192
     steps:
@@ -298,10 +300,14 @@ jobs:
         working-directory: apps/mobile-nitro/android
         run: ./gradlew :app:assembleRelease --no-daemon
 
+      - name: Name the APK artifact
+        id: artifact
+        run: echo "name=mobile-nitro-android-release-apk-${GITHUB_SHA::7}-run${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
       - name: Upload Android release APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mobile-nitro-android-release-apk-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.artifact.outputs.name }}
           path: apps/mobile-nitro/android/app/build/outputs/apk/release/*.apk
           retention-days: 14
           if-no-files-found: error
