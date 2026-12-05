@@ -16617,6 +16617,7 @@
   "72a07b3f7c9cb16d": "Subproceso",
   "a87be252d4ce5239": "Agente",
   "ac786bcaa3edca41": "Proceso",
+  "a12ba629b93d7100": ["Detalles de ", ["label"]],
   "a8f05727e4d69325": "ID de traza copiado",
   "2cf70b56d2730517": "Copiar ID de traza completo",
   "9af1bc483925f286": ["Contraer ", ["name"]],
@@ -19300,8 +19301,20 @@
   "df39fd80b3b9e7e7": "Resultados de búsqueda de ajustes",
   "be82bbfef472ab44": "No se encontraron ajustes",
   "6dc60d2bf74253b3": "Mostrar todos los elementos de navegación",
-  "16e1ad980b8f2122": ["Mostrar ", ["entry"], " en la navegación"],
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
   "e164e8883d084536": "Elige qué enlaces aparecen en la barra lateral. Ajustes siempre permanece visible. Se guarda en este dispositivo.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " activados"
+  ],
   "f9f538bd9cc68303": "Elige qué muestran las tarjetas de hilos de la barra lateral y dónde.",
   "333f3ccf5decfe2b": "Restablecer las filas de hilos de la barra lateral",
   "5493cf82a84deb83": ["Se quitó ", ["item"], "."],
@@ -20474,18 +20487,6 @@
   "fa7d4ad3c25e571f": "Elige qué muestra la tarjeta de detalles del hilo. En la tarjeta, haz clic derecho para ver esta lista o arrastra un elemento para moverlo.",
   "924e03e2b25540c1": "Restablecer los detalles del hilo al valor predeterminado",
   "6376ba05eace0f70": ["Detalles del hilo: ", ["enabled"], " de ", ["total"], " activados"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " activados"
-  ],
   "101fae6e491fcc9e": "Se añade al prompt de los títulos de hilos nuevos y regenerados.",
   "c8d5543577ecec87": "Restablecer las instrucciones de títulos de hilos al valor predeterminado",
   "4a1a459e284d0d3e": "Limita los títulos a unas pocas palabras. Empieza por el tema principal.",

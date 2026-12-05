@@ -1192,6 +1192,11 @@ it.effect("only starts one background folder scan per root while discovery is bl
       updated_at: "2026-10-01T00:00:00.000Z",
     }));
     yield* sql`INSERT INTO projection_projects ${sql.insert(rows)}`;
+    // Discovery reads only a regular t3.json, so each one exists for the gated read below.
+    for (const { workspace_root } of rows) {
+      yield* fs.makeDirectory(workspace_root, { recursive: true });
+      yield* fs.writeFileString(path.join(workspace_root, "t3.json"), "{}");
+    }
     const entered = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const healthyScan = yield* Deferred.make<void>();

@@ -5,6 +5,7 @@ import {
   injectMcpAppCsp,
   injectMcpAppThemeBootstrap,
   injectMcpAppCookieBootstrap,
+  injectMcpAppDocumentBootstrap,
   MCP_APP_COLOR_SCHEME_PARAM,
   mcpAppContentSecurityPolicy,
   mcpAppToolCallableByApp,
@@ -47,6 +48,60 @@ describe("injectMcpAppCsp", () => {
     );
     expect(injected.indexOf("connect-src 'none'")).toBeLessThan(injected.indexOf("<script>"));
     expect(injectMcpAppCsp("<p>hi</p>", undefined).startsWith("<!doctype html><meta")).toBe(true);
+  });
+});
+
+describe("injectMcpAppDocumentBootstrap", () => {
+  it("stops processing port messages once the document's listeners are cleared", () => {
+    const html = injectMcpAppDocumentBootstrap("<p>App</p>", "document-proof");
+    const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
+    const listeners = new Map<string, (event: Event) => void>();
+    const delivered: Array<unknown> = [];
+    const replies: Array<unknown> = [];
+    let closes = 0;
+    const port = {
+      onmessage: undefined as ((event: { data: unknown }) => void) | undefined,
+      postMessage: (data: unknown) => replies.push(data),
+      close: () => {
+        closes += 1;
+      },
+    };
+    NodeVM.runInNewContext(script, {
+      Event,
+      MessageEvent: class {
+        readonly data: unknown;
+        constructor(_type: string, init: { data: unknown }) {
+          this.data = init.data;
+        }
+      },
+      MessageChannel: class {
+        port1 = port;
+        port2 = {};
+      },
+      window: {
+        parent: { postMessage: () => {} },
+        addEventListener: () => {},
+        dispatchEvent: (event: { data: unknown }) => delivered.push(event.data),
+      },
+      document: {
+        currentScript: { remove: () => {} },
+        addEventListener: (type: string, listener: (event: Event) => void) =>
+          listeners.set(type, listener),
+        dispatchEvent: (event: Event) => listeners.get(event.type)?.(event),
+      },
+    });
+    const receive = (data: unknown) => port.onmessage!({ data });
+    receive({ alive: 1 });
+    receive({ message: "hello" });
+    expect(replies).toEqual([{ alive: 1 }]);
+    expect(delivered).toEqual(["hello"]);
+
+    listeners.clear();
+    receive({ alive: 2 });
+    receive({ message: "goodbye" });
+    expect(replies).toEqual([{ alive: 1 }, { closed: true }]);
+    expect(delivered).toEqual(["hello"]);
+    expect(closes).toBe(1);
   });
 });
 

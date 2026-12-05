@@ -175,6 +175,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     dangerBackground: v["--color-danger"],
     dangerBorder: v["--color-danger-border"],
     primary: v["--color-primary"],
+    switchActiveTrack: v["--color-switch-active-track"],
     primaryForeground: v["--color-primary-foreground"],
     prominentAction: v["--color-prominent-action"],
     prominentActionForeground: v["--color-prominent-action-foreground"],

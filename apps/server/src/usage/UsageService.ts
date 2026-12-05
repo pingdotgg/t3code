@@ -928,12 +928,15 @@ export const make = Effect.gen(function* () {
             : undefined;
         const normalizeEnvName = (name: string) =>
           hostPlatform === "win32" ? name.toUpperCase() : name;
-        const safeEnvMap = new Map<string, string>();
+        const safeEnvMap = new Map<string, string | null>();
         for (const variable of instance.environment ?? []) {
-          // Match mergeProviderInstanceEnvironment: skip unresolved non-string secret references.
-          if (typeof variable.value !== "string") continue;
           const normalizedName = normalizeEnvName(variable.name);
           if (!SAFE_USAGE_ENV_KEYS.has(normalizedName)) continue;
+          // Like mergeProviderInstanceEnvironment, an unresolved secret reference unsets the name.
+          if (typeof variable.value !== "string") {
+            safeEnvMap.set(normalizedName, null);
+            continue;
+          }
           const encodedValue = variable.sensitive
             ? `sha256:${hashCacheDiscriminator(variable.value)}`
             : variable.value;
@@ -947,15 +950,17 @@ export const make = Effect.gen(function* () {
         const cursorKeyVar =
           instance.driver === "cursor"
             ? instance.environment?.findLast(
-                (variable): variable is typeof variable & { readonly value: string } =>
-                  typeof variable.value === "string" &&
-                  normalizeEnvName(variable.name) === "CURSOR_API_KEY",
+                (variable) => normalizeEnvName(variable.name) === "CURSOR_API_KEY",
               )
             : undefined;
+        const cursorKey = typeof cursorKeyVar?.value === "string" ? cursorKeyVar.value.trim() : "";
+        // An unresolved secret unsets the name instead of inheriting it, so it needs its own key.
         const cursorAccountDiscriminator =
-          cursorKeyVar !== undefined && cursorKeyVar.value.trim().length > 0
-            ? `sha256:${hashCacheDiscriminator(cursorKeyVar.value.trim())}`
-            : null;
+          cursorKeyVar !== undefined && typeof cursorKeyVar.value !== "string"
+            ? "unresolved"
+            : cursorKey.length > 0
+              ? `sha256:${hashCacheDiscriminator(cursorKey)}`
+              : null;
         return [
           id,
           instance.driver,

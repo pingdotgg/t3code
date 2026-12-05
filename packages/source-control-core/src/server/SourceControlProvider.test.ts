@@ -43,6 +43,12 @@ it.each([
   ["https://github.com/T3Tools/t3code.git", "T3Tools/t3code"],
   ["https://github.com/T3Tools/t3code.git?view=compact", "T3Tools/t3code"],
   ["https://github.com/T3Tools/t3code.git#section", "T3Tools/t3code"],
+  ["https://dev.azure.com/Acme/My Project/_git/My Repo", "Acme/My Project/_git/My Repo"],
+  ["git@ssh.dev.azure.com:v3/Acme/My Project/My Repo", "v3/Acme/My Project/My Repo"],
+  ["ssh://git@git.example.test/Team Repos/My App.git", "Team Repos/My App"],
+  ["https://dev azure.com/Acme/Repo", null],
+  ["https://dev.azure.com/Acme/My\tProject/_git/My Repo", null],
+  ["https://dev.azure.com/Acme/ /My Repo", null],
   ["C:/repos/t3code", null],
   ["file:///tmp/T3Tools/t3code.git", null],
 ])("reads the repository path of %s", (remoteUrl, expected) => {
