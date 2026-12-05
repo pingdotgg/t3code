@@ -407,7 +407,13 @@ export function DraftHeroHeadline({
               onSelectProject: (project) => selectProject(project),
             })
           }
-          onNoProject={() => void startScratch()}
+          onNoProject={() =>
+            void startScratch().then((started) => {
+              if (started) {
+                document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+              }
+            })
+          }
         />
       </div>
     </div>
@@ -488,6 +494,8 @@ export function DraftProjectRow(props: {
     >
       <DraftProjectRowButton
         aria-current={props.selected ? "true" : undefined}
+        // The selected row stands for the draft's project picker: opening the thread keeps focus here.
+        data-draft-project-trigger={props.selected ? "" : undefined}
         disabled={props.disabled}
         onClick={props.onSelect}
         onFocus={props.onFocus}
