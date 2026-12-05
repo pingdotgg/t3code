@@ -316,10 +316,15 @@ export function sortDesktopPairingLinks(links: ReadonlyArray<ServerPairingLinkRe
 }
 
 export function summarizeAuthorizedClients(
-  sessions: ReadonlyArray<ServerClientSessionRecord>,
-  links: ReadonlyArray<ServerPairingLinkRecord>,
+  access: {
+    readonly sessions: ReadonlyArray<ServerClientSessionRecord>;
+    readonly links: ReadonlyArray<ServerPairingLinkRecord>;
+  } | null,
+  isLoading: boolean,
   resolve: MessageResolver = m,
-): string {
+): string | null {
+  if (access === null) return isLoading ? resolve(msg("Loading…")) : null;
+  const { sessions, links } = access;
   const parts = [
     resolve(
       msg`${plural(

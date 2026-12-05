@@ -1,4 +1,4 @@
-import { type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
+import { AuthSessionId, type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
 import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -11,6 +11,7 @@ import {
   resolveCurrentOriginPairingUrl,
   resolveTailscaleServeBaseUrl,
   selectQrEndpointOption,
+  summarizeAuthorizedClients,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
 import { formatDesktopSshTarget } from "./EnvironmentRow";
@@ -286,5 +287,42 @@ describe("isServerNetworkAccessible", () => {
     { authPolicy: null, directEndpoints: served, expected: false },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
+  });
+});
+
+describe("summarizeAuthorizedClients", () => {
+  const session = {
+    sessionId: AuthSessionId.make("session-1"),
+    subject: "client",
+    scopes: [],
+    method: "bearer-access-token",
+    client: { deviceType: "desktop" },
+    issuedAt: "2026-12-01T00:00:00.000Z",
+    expiresAt: "2026-12-31T00:00:00.000Z",
+    lastConnectedAt: null,
+    connected: true,
+    current: false,
+  } as const;
+  const link = {
+    id: "link-1",
+    scopes: [],
+    subject: "pairing",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    expiresAt: "2026-12-02T00:00:00.000Z",
+  } as const;
+
+  it("shows no count while the first access snapshot is pending", () => {
+    expect(summarizeAuthorizedClients(null, true)).toBe("Loading…");
+  });
+
+  it("shows nothing when access failed or cannot be read", () => {
+    expect(summarizeAuthorizedClients(null, false)).toBeNull();
+  });
+
+  it("counts clients and pairing links once a snapshot arrives", () => {
+    expect(summarizeAuthorizedClients({ sessions: [], links: [] }, false)).toBe("0 clients");
+    expect(summarizeAuthorizedClients({ sessions: [session], links: [link] }, false)).toBe(
+      "1 client · 1 pairing link",
+    );
   });
 });
