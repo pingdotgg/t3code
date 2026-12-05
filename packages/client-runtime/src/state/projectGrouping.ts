@@ -499,12 +499,14 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
   const preferredEnvironmentId = input.preferredEnvironmentId ?? null;
   return Array.from(groupedMembers, ([key, members]) => {
     const projects = members.map((member) => member.project);
+    const pickableProjects = projects.filter(isPickableProjectMember);
+    const candidates = pickableProjects.length > 0 ? pickableProjects : projects;
     const representative =
       (preferredEnvironmentId
         ? selectGroupDefaultProject(
-            projects.filter((project) => project.environmentId === preferredEnvironmentId),
+            candidates.filter((project) => project.environmentId === preferredEnvironmentId),
           )
-        : undefined) ?? selectGroupDefaultProject(projects)!;
+        : undefined) ?? selectGroupDefaultProject(candidates)!;
     return {
       key,
       label:
@@ -522,7 +524,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       members,
       memberProjectRefs: projectRefsByLogicalKey.get(key) ?? [],
       pinned: members.some((member) => member.project.pinnedAt != null),
-      archived: !members.some(({ project }) => isPickableProjectMember(project)),
+      archived: pickableProjects.length === 0,
     };
   });
 }
