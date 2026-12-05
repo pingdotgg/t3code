@@ -79,7 +79,10 @@ describe("subscription widget snapshots", () => {
           accentColor: "#4c6ef5",
           usageLimits: {
             checkedAt,
-            windows: [{ ...window, usedPercent: 29, windowDurationMins: 300 }],
+            windows: [
+              { ...window, usedPercent: 29, windowDurationMins: 300 },
+              { ...window, id: "seven_day", kind: "weekly", label: "Weekly" },
+            ],
           },
         }),
         claude("relay", {
