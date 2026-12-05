@@ -253,7 +253,8 @@ const applyKiroModel = Effect.fn("KiroAdapterV2.applyKiroModel")(function* (
 
 /**
  * Bound on waiting for Kiro to advertise the model T3 just wrote. Kiro 2.27.0
- * sent it 40-90 ms after the write's result.
+ * sent it 40-90 ms after the write's result; 3.7.1 sent its full catalog up to
+ * 350 ms after an incomplete first advert.
  */
 const KIRO_MODEL_ADVERT_BOUND = "2 seconds";
 
@@ -275,7 +276,9 @@ const applyKiroEffort = Effect.fn("KiroAdapterV2.applyKiroEffort")(function* (
       const modelOption = findKiroModelOption(configOptions);
       return (
         appliedModel === undefined ||
-        (modelOption?.type === "select" && modelOption.currentValue === appliedModel)
+        (modelOption?.type === "select" &&
+          modelOption.currentValue === appliedModel &&
+          listsKiroModelCatalog(modelOption))
       );
     }),
     Stream.runHead,
@@ -343,6 +346,20 @@ function selectValues(
 ): ReadonlyArray<string> {
   return option.options.flatMap((entry) =>
     "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
+  );
+}
+
+/**
+ * kiro-cli 3.7 can first advertise a written model on its own, with no
+ * `_meta.kiro` and no effort option, and send its full catalog later.
+ */
+function listsKiroModelCatalog(
+  option: Extract<EffectAcpSchema.SessionConfigOption, { readonly type: "select" }>,
+): boolean {
+  return option.options.some((entry) =>
+    "value" in entry
+      ? entry._meta?.["kiro"] !== undefined
+      : entry.options.some((choice) => choice._meta?.["kiro"] !== undefined),
   );
 }
 
