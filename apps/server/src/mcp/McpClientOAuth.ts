@@ -730,9 +730,12 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** Whether anything answers at the server's address, whatever the status. */
+  /**
+   * Whether anything answers at the server's address, whatever the status. HEAD, since a GET to
+   * an MCP endpoint may open an event stream nobody reads; even a 405 is an answer.
+   */
   const answers = (url: string) =>
-    http.execute(HttpClientRequest.get(url)).pipe(
+    http.execute(HttpClientRequest.head(url)).pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(HttpClient.TracerPropagationEnabled, false),
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),

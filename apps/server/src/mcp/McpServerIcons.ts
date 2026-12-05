@@ -117,6 +117,7 @@ const make = Effect.gen(function* () {
       const mime = type.startsWith("image/") ? type : "image/x-icon";
       return `data:${mime};base64,${Base64.encode(bytes)}`;
     },
+    Effect.timeout(REQUEST_TIMEOUT),
     Effect.orElseSucceed(() => undefined),
   );
 
@@ -153,6 +154,8 @@ const make = Effect.gen(function* () {
       }
       return bytes === undefined ? undefined : advertisedIcon(new TextDecoder().decode(bytes));
     },
+    // Reading the answer is bounded too: an event stream that stays open is abandoned.
+    Effect.timeout(REQUEST_TIMEOUT),
     Effect.orElseSucceed(() => undefined),
   );
 
