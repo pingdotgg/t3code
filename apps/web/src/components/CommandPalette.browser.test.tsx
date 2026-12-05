@@ -1,4 +1,3 @@
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -16,7 +15,6 @@ const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
   activeThread: undefined as Thread | undefined,
-  delegatedUnderParent: new Set<string>() as ReadonlySet<string>,
   handleNewThread: vi.fn(async () => undefined),
 }));
 vi.mock("../state/server", async (original) => {
@@ -48,7 +46,6 @@ vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
   useVisibleThreadShells: () => entities.threads,
-  useDelegatedUnderParent: () => entities.delegatedUnderParent,
 }));
 
 function setup(state: Partial<typeof entities> = {}) {
@@ -59,7 +56,6 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.projects = state.projects ?? [];
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
-  entities.delegatedUnderParent = state.delegatedUnderParent ?? new Set();
   entities.handleNewThread.mockClear();
 }
 
@@ -189,7 +185,6 @@ describe("CommandPalette open intents", () => {
     const parentId = ThreadId.make("parent");
     const delegatedId = ThreadId.make("delegated");
     setup({
-      delegatedUnderParent: new Set([threadKey({ environmentId, threadId: delegatedId })]),
       projects: [
         {
           id: projectId,
@@ -226,6 +221,11 @@ describe("CommandPalette open intents", () => {
           environmentId,
           projectId,
           latestUserMessageAt: "2026-03-04T00:00:00.000Z",
+          delegatedFrom: {
+            environmentId,
+            threadId: parentId,
+            title: "Parent",
+          },
         }),
         makeThreadFixture({
           id: ThreadId.make("settled"),
@@ -383,5 +383,28 @@ describe("CommandPalette open intents", () => {
 
     await userEvent.keyboard("{Escape}");
     await expect.element(palette).not.toBeInTheDocument();
+  });
+
+  it("shows the environment label on scratch threads without a project", async () => {
+    const environmentId = EnvironmentId.make("remote");
+    setup({
+      projects: [],
+      threads: [
+        makeThreadFixture({
+          id: ThreadId.make("scratch-thread"),
+          environmentId,
+          projectId: ProjectId.make("missing-scratch-project"),
+          title: "Scratchpad investigation",
+          branch: null,
+        }),
+      ],
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "Scratchpad" });
+
+    const option = page.getByRole("option", { name: /Scratchpad investigation/ });
+    await expect.element(option).toBeVisible();
+    await expect.element(option.getByText("Remote")).toBeVisible();
   });
 });

@@ -5,12 +5,17 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
+
 import { render } from "../../../test/render";
+import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
+import { ProviderModelPicker } from "./ProviderModelPicker";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -145,4 +150,76 @@ it("focuses a reasoning level by its first letter without selecting it", async (
   await expect
     .element(screen.getByRole("radio", { name: "High" }))
     .toHaveAttribute("aria-checked", "true");
+});
+
+it("closes an open option side menu when a model jump shortcut moves focus to effort", async () => {
+  const instanceId = ProviderInstanceId.make("devin");
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "Devin",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models,
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  const modelOptions = new Map(entries.map((entry) => [entry.instanceId, entry.models]));
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "ctrl+1", command: "modelPicker.jump.1", when: "modelPickerOpen" },
+  ]);
+
+  function Picker() {
+    const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+    const traits = traitsInput(options, (next) => setOptions(next ?? []));
+    return (
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={instanceId}
+        model="fusion"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={modelOptions}
+        keybindings={keybindings}
+        triggerAriaLabel="Choose model"
+        onInstanceModelChange={() => {}}
+        effortColumn={<ComposerEffortColumn traits={traits} />}
+      />
+    );
+  }
+
+  await using screen = await render(<Picker />);
+  await userEvent.click(screen.getByRole("button", { name: "Choose model" }));
+  await expect.element(page.getByPlaceholder("Search models...")).toHaveFocus();
+
+  const sessionMode = page.getByRole("button", { name: "Session Mode: Bypass Permissions" });
+  await userEvent.click(sessionMode);
+  const bypass = page.getByRole("menuitemradio", { name: "Bypass Permissions" });
+  await expect.element(bypass).toHaveFocus();
+
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(page.getByRole("menuitemradio", { name: "Plan" })).toHaveFocus();
+
+  await userEvent.click(sessionMode);
+  await expect.element(bypass).not.toBeInTheDocument();
+
+  await userEvent.click(sessionMode);
+  await expect.element(bypass).toHaveFocus();
+
+  await userEvent.tab();
+  await expect.element(bypass).not.toBeInTheDocument();
+  await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
+
+  await userEvent.click(sessionMode);
+  await expect.element(bypass).toHaveFocus();
+
+  await userEvent.keyboard("{Control>}1{/Control}");
+  await expect.element(bypass).not.toBeInTheDocument();
+  await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
 });

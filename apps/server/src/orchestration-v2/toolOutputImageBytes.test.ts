@@ -32,13 +32,18 @@ const itemBase = {
   updatedAt: now,
 } as const;
 
-function toolItem(output: unknown, toolName = "Read"): OrchestrationV2TurnItem {
+function toolItem(
+  output: unknown,
+  toolName = "Read",
+  viewedImagePath?: string,
+): OrchestrationV2TurnItem {
   return {
     ...itemBase,
     type: "dynamic_tool",
     toolName,
     input: { file_path: "/tmp/shot.png" },
     output,
+    ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
   };
 }
 
@@ -119,6 +124,62 @@ describe("stripUnservedToolOutputImageBytes", () => {
       { mimeType: "image/png", data: PNG_BASE64 },
       { mimeType: "image/jpeg", data: PADDED_BASE64 },
     ]);
+  });
+
+  it("strips every image body when viewedImagePath previews Claude's Read result", () => {
+    const item = toolItem(
+      {
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", data: PNG_BASE64 } },
+        ],
+        structuredContent: {
+          type: "image",
+          file: { base64: PADDED_BASE64, type: "image/png", originalSize: PNG_BYTES + 1 },
+        },
+      },
+      "Read",
+      "/repo/shot.png",
+    );
+
+    expect(outputOf(stripUnservedToolOutputImageBytes(item))).toEqual({
+      content: [
+        {
+          type: "image",
+          source: { type: "base64", media_type: "image/png", sizeBytes: PNG_BYTES },
+        },
+      ],
+      structuredContent: {
+        type: "image",
+        file: { type: "image/png", originalSize: PNG_BYTES + 1, sizeBytes: PNG_BYTES + 1 },
+      },
+    });
+  });
+
+  it("strips an ACP or Pi Read image when viewedImagePath previews it", () => {
+    const note = { type: "text", text: "Read image file [image/png]" };
+    const item = toolItem(
+      { content: [note, { type: "image", data: PNG_BASE64, mimeType: "image/png" }] },
+      "read",
+      " /repo/shot.PNG ",
+    );
+
+    expect(outputOf(stripUnservedToolOutputImageBytes(item))).toEqual({
+      content: [note, { type: "image", mimeType: "image/png", sizeBytes: PNG_BYTES }],
+    });
+  });
+
+  it.each([
+    ["a non-image path", "/repo/notes.txt"],
+    ["a line break", "/repo/sh\not.png"],
+    ["a remote URL", "https://example.com/shot.png"],
+  ])("keeps served images when viewedImagePath is %s", (_, viewedImagePath) => {
+    const item = toolItem(
+      { content: [{ type: "image", data: PNG_BASE64, mimeType: "image/png" }] },
+      "Read",
+      viewedImagePath,
+    );
+
+    expect(stripUnservedToolOutputImageBytes(item)).toBe(item);
   });
 
   it("strips only the images past the last one an asset can serve", () => {

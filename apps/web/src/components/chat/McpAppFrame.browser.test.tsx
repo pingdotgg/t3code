@@ -139,7 +139,7 @@ describe("McpAppFrame", () => {
     const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
     const row = frame.parentElement!.parentElement!;
     // The app resizes only after the host's answer reached it, so the bridge works both ways.
-    await expect.element(row).toHaveStyle({ height: "321px" });
+    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "0px" });
 
     // A tool update hands the row an equal app in a new object, which re-attaches the host.
     await screen.rerender(element());
@@ -185,6 +185,35 @@ describe("McpAppFrame", () => {
       .toBeInTheDocument();
     expect(screen.getByTitle("Demo app").query()).toBeNull();
     expect(commands.labels).toEqual([]);
+  });
+
+  it("frames an app that requests a border without shrinking its height", async () => {
+    setup(NAVIGATING_APP_HTML);
+    const renderFrame = (prefersBorder: boolean) => (
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+          prefersBorder,
+        }}
+        onSendMessage={undefined}
+      />
+    );
+    await using screen = await render(renderFrame(true));
+    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    const row = frame.parentElement!.parentElement!;
+    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "1px" });
+    expect(frame.clientHeight).toBe(321);
+
+    await screen.rerender(renderFrame(false));
+    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "0px" });
   });
 
   it("answers an app whose document carries the bootstrap", async () => {

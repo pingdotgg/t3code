@@ -1237,6 +1237,7 @@ describe("EnvironmentThreads", () => {
       request: Parameters<typeof HttpClientResponse.fromWeb>[0],
       items: ReadonlyArray<ReturnType<typeof localRow>>,
       nextCursor: string | null,
+      hasEarlierUserMessage = false,
     ) =>
       HttpClientResponse.fromWeb(
         request,
@@ -1245,6 +1246,7 @@ describe("EnvironmentThreads", () => {
           items,
           nextCursor,
           hasMoreHistory: nextCursor !== null,
+          ...(hasEarlierUserMessage ? { hasEarlierUserMessage: true } : {}),
         }),
       );
     it.effect("loads a long unwrapped turn through its user message and resumes failed pages", () =>
@@ -1335,7 +1337,7 @@ describe("EnvironmentThreads", () => {
         ordinal,
       );
     it.effect.each([
-      ["an agent-started turn", message("turn_start", "agent"), ["3"]],
+      ["an agent-started turn", message("turn_start", "agent"), false, ["3"]],
       [
         "a notification",
         boundary({
@@ -1344,15 +1346,17 @@ describe("EnvironmentThreads", () => {
           outcome: "completed",
           summary: "Checks finished",
         }),
+        false,
         ["3"],
       ],
-      ["a steer, paging on to its turn", message("steer", "user"), ["3", "2", "1"]],
-    ] as const)("stops paging earlier history at %s", ([, item, expected]) =>
+      ["a lone human steer", message("steer", "user"), false, ["3"]],
+      ["the human turn before a steer", message("steer", "user"), true, ["3", "2", "1"]],
+    ] as const)("stops paging earlier history at %s", ([, item, hasEarlierHumanTurn, expected]) =>
       Effect.gen(function* () {
         const pages: Record<string, ReadonlyArray<unknown>> = {
           "3": [item],
           "2": [command("work-1", "completed", 0, 1)],
-          "1": [message("turn_start", "user", "opener", 0)],
+          "1": [message("turn_start", hasEarlierHumanTurn ? "user" : "agent", "opener", 0)],
         };
         const requests: string[] = [];
         const harness = yield* makeHarness({
@@ -1363,7 +1367,12 @@ describe("EnvironmentThreads", () => {
             requests.push(cursor);
             const items = (pages[cursor] ?? []) as ReadonlyArray<OrchestrationV2TurnItem>;
             return Effect.succeed(
-              historyPage(request, items.map(localRow), String(Number(cursor) - 1)),
+              historyPage(
+                request,
+                items.map(localRow),
+                String(Number(cursor) - 1),
+                hasEarlierHumanTurn && cursor !== "1",
+              ),
             );
           }),
         });

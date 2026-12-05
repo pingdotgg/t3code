@@ -1,7 +1,7 @@
 import { render } from "../../../test/render";
 import { DEFAULT_SERVER_SETTINGS, type ServerObservability } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const { state, updateSettings, checkOtlpEndpoint, checkOtlpEndpointCommand } = vi.hoisted(() => ({
   state: {
@@ -59,6 +59,7 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
   useScopedSettings: ((select: (settings: typeof state) => unknown) => select(state)) as never,
 }));
 
+import { StatBlock } from "./DiagnosticsSettings";
 import { TelemetryExportSettings } from "./TelemetryExportSettings";
 
 function setup() {
@@ -174,4 +175,15 @@ describe("TelemetryExportSettings", () => {
 
     await expect.element(screen.getByText("Connected · 33 ms")).toBeInTheDocument();
   });
+});
+
+it("names diagnostics stat details buttons in the selected language", async () => {
+  await using _screen = await render(
+    <StatBlock label="Arbeitsspeicher" value="1 GB" tooltip="Gesamter Arbeitsspeicher" />,
+    { locale: "de" },
+  );
+
+  await expect
+    .element(page.getByRole("button", { name: /Arbeitsspeicher/ }))
+    .toHaveAccessibleName("Details zu Arbeitsspeicher");
 });

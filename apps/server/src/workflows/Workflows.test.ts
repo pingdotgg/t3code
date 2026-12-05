@@ -2462,6 +2462,130 @@ it.effect("a watcher is sent the runs again when one changes", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a list sends a large run result as its first line; the run has all of it", () =>
+  Effect.gen(function* () {
+    const exposed = exposedStore();
+    const { boot } = yield* harness(exposed.layer);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const store = yield* exposed.store;
+        const report = { summary: "Shipped\nwith notes", log: "x".repeat(5_000) };
+        yield* store.runStarted({
+          runId: "big",
+          workflow: "inbound",
+          version: 1,
+          engineTag: "inbound@1",
+          idempotencyKey: "big",
+          input: {},
+        });
+        yield* store.runEnded("big", "completed", null, report);
+        const listed = Option.getOrThrow(yield* Stream.runHead(workflows.watch));
+        assert.deepStrictEqual(listed.runs.find((run) => run.runId === "big")?.result, {
+          summary: "Shipped",
+        });
+        assert.deepStrictEqual((yield* workflows.get("big")).run.result, report);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a watcher keeps a waiting run newer ones push out of the list, until it is done", () =>
+  Effect.gen(function* () {
+    const exposed = exposedStore();
+    const { boot, clock } = yield* harness(exposed.layer);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const store = yield* exposed.store;
+        const pause = Effect.fnUntraced(function* (runId: string, later = true) {
+          if (later) yield* TestClock.adjust("1 second");
+          yield* store.runStarted({
+            runId,
+            workflow: "inbound",
+            version: 1,
+            engineTag: "inbound@1",
+            idempotencyKey: runId,
+            input: {},
+          });
+          yield* store.runPaused(runId, "gave up", true);
+        });
+        yield* pause("old");
+        yield* store.waitOpened({
+          runId: "old",
+          name: "approve",
+          workflow: "inbound",
+          key: undefined,
+          token: "t",
+          schemaJson: "{}",
+          requestJson: '{"title":"Ship it?"}',
+          watchJson: null,
+          deadline: null,
+        });
+        for (let index = 1; index < WorkflowStore.WAITING_LISTED; index++) {
+          yield* pause(`paused-${index}`);
+        }
+        const pull = yield* Stream.toPull(workflows.watch);
+        const first = yield* pull;
+        assert.isTrue(
+          first.some((update) => update.questions.some((question) => question.runId === "old")),
+        );
+        yield* pause("new");
+        const removed: Array<string> = [];
+        const closed: Array<string> = [];
+        while (true) {
+          const updates = yield* pull;
+          for (const update of updates) {
+            if (!("_tag" in update)) continue;
+            removed.push(...update.removed);
+            closed.push(...update.closed.map((question) => question.runId));
+          }
+          if (updates.some((update) => update.runs.some((run) => run.runId === "new"))) break;
+        }
+        assert.deepStrictEqual([removed, closed], [[], []]);
+        // A new watcher is sent only the newest, and told what is left out.
+        const fresh = Option.getOrThrow(yield* Stream.runHead(workflows.watch));
+        assert.isFalse(fresh.runs.some((run) => run.runId === "old"));
+        assert.deepStrictEqual(fresh.unlisted, { runs: 1, questions: 1 });
+        // Read on its own, the run left out still has its question.
+        assert.deepStrictEqual(
+          (yield* workflows.get("old")).questions.map((question) => question.name),
+          ["approve"],
+        );
+        // Once a newer one is done, the one left out is listed again.
+        yield* store.runEnded("new", "cancelled", null, null);
+        const after = Option.getOrThrow(yield* Stream.runHead(workflows.watch));
+        assert.isTrue(after.questions.some((question) => question.runId === "old"));
+        assert.isUndefined(after.unlisted);
+        // Kept past the limit again, the watcher starts over on a whole list rather than grow.
+        // One more the watcher is sent, then a batch that pushes it and the rest out of the list,
+        // held still so the watcher reads the list once for them all.
+        yield* pause("sent");
+        while (!(yield* pull).some((update) => update.runs.some((run) => run.runId === "sent"))) {
+          // Until the watcher has it.
+        }
+        yield* clock.close;
+        yield* TestClock.adjust("1 second");
+        for (let index = 0; index < WorkflowStore.WAITING_LISTED; index++) {
+          yield* pause(`newer-${index}`, false);
+        }
+        yield* clock.open;
+        while (true) {
+          const updates = yield* pull;
+          const whole = updates.find((update) => !("_tag" in update));
+          if (whole === undefined) {
+            assert.isFalse(updates.some((update) => "_tag" in update && update.closed.length > 0));
+            continue;
+          }
+          assert.isFalse(whole.runs.some((run) => run.runId === "old"));
+          assert.isAtMost(whole.runs.length, 3 * WorkflowStore.WAITING_LISTED);
+          break;
+        }
+      }).pipe(Effect.scoped),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "a schedule starts one run when it is due, and one for all the times a restart missed",
   () =>
@@ -3402,13 +3526,20 @@ it.effect("questions carry their kind and runs their tags, and both can be filte
             { kind: "intended", label: "Bug or intended?" },
           ],
         );
+        // Their order is when each was asked, which these runs race for.
+        const byRun = (left: readonly [string, unknown], right: readonly [string, unknown]) =>
+          left[0] < right[0] ? -1 : 1;
         assert.deepStrictEqual(
-          snapshot.questions.map((question) => [question.runId, question.kind]),
-          [
-            [feature.runId, "feature"],
-            [intended.runId, "intended"],
-            [plain.runId, undefined],
-          ],
+          snapshot.questions
+            .map((question) => [question.runId, question.kind] as const)
+            .toSorted(byRun),
+          (
+            [
+              [feature.runId, "feature"],
+              [intended.runId, "intended"],
+              [plain.runId, undefined],
+            ] as const
+          ).toSorted(byRun),
         );
         assert.deepStrictEqual(
           [feature, intended, plain].map(
@@ -4492,6 +4623,84 @@ it.effect("two paused runs with different limits in one pool both go on once res
         assert.deepStrictEqual(entered.slice(2), ["b"]);
         assert.deepStrictEqual(yield* places, ["held 1"]);
       }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a watcher refreshes progress only for runs that change", () =>
+  Effect.gen(function* () {
+    const made = yield* Deferred.make<WorkflowStore.WorkflowStore["Service"]>();
+    const reads: Array<ReadonlyArray<string>> = [];
+    const layer = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      WorkflowStore.make.pipe(
+        Effect.tap((store) => Deferred.succeed(made, store)),
+        Effect.map((store) =>
+          WorkflowStore.WorkflowStore.of({
+            ...store,
+            progress: (runIds) =>
+              Effect.tap(store.progress(runIds), () => Effect.sync(() => reads.push(runIds))),
+          }),
+        ),
+      ),
+    );
+    const { boot } = yield* harness(layer);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const store = yield* Deferred.await(made);
+        for (const runId of ["finished", "first", "second"]) {
+          yield* store.runStarted({
+            runId,
+            workflow: "review",
+            version: 1,
+            engineTag: "review@1",
+            idempotencyKey: runId,
+            input: null,
+          });
+        }
+        yield* store.stepStarted("finished", "review", "step");
+        yield* store.stepEnded("finished", "review", "completed", null);
+        yield* store.runEnded("finished", "completed", null, null);
+        yield* store.stepStarted("first", "review", "step");
+
+        const pull = yield* Stream.toPull(Workflows.wholeLists(workflows.watch));
+        const [initial] = yield* pull;
+        assert.equal(initial.runs.find((run) => run.runId === "finished")?.progress?.done, 1);
+        assert.isUndefined(initial.runs.find((run) => run.runId === "second")?.progress);
+
+        yield* store.stepStarted("first", "checks", "step");
+        yield* store.stepEnded("first", "checks", "completed", null);
+        yield* store.stepStarted("second", "review", "step");
+        const [parallel] = yield* pull;
+        const first = parallel.runs.find((run) => run.runId === "first");
+        assert.equal(first?.progress?.done, 1);
+        assert.equal(first?.progress?.step?.name, "review");
+        assert.equal(
+          parallel.runs.find((run) => run.runId === "second")?.progress?.step?.status,
+          "running",
+        );
+
+        yield* store.stepEnded("first", "review", "failed", null);
+        const [failed] = yield* pull;
+        assert.equal(failed.runs.find((run) => run.runId === "first")?.progress?.failed, 1);
+
+        yield* store.stepStarted("first", "review", "step");
+        yield* store.stepStarted("finished", "cleanup", "step");
+        const [reopened] = yield* pull;
+        const retried = reopened.runs.find((run) => run.runId === "first")?.progress;
+        assert.equal(retried?.failed, 0);
+        assert.equal(retried?.step?.status, "running");
+        assert.equal(
+          reopened.runs.find((run) => run.runId === "finished")?.progress?.step?.name,
+          "cleanup",
+        );
+        assert.deepEqual(
+          reads.map((ids) => ids.toSorted()),
+          [["finished", "first", "second"], ["first", "second"], ["first"], ["finished", "first"]],
+        );
+      }).pipe(Effect.scoped),
+      [],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
