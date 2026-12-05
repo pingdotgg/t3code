@@ -1,5 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- builds a real Git worktree to observe the branch.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -165,58 +163,29 @@ describe("assertCheckoutIdle", () => {
     }),
   );
 
-  it.effect("refuses a switch in a running multi-repository thread's worktree", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-busy-task-" });
-      const workspaceRoot = path.join(tempRoot, "shop");
-      const repository = path.join(workspaceRoot, "api");
-      const taskFolder = path.join(tempRoot, "tasks", "a", "shop");
-      const checkout = path.join(taskFolder, "api");
-      const git = (cwd: string, args: ReadonlyArray<string>) =>
-        Effect.sync(() =>
-          NodeChildProcess.execFileSync("git", args, {
-            cwd,
-            encoding: "utf8",
-            stdio: ["ignore", "pipe", "pipe"],
-          }).trim(),
+  it.effect(
+    "refuses a switch in a repository of a running multi-repository thread's task folder",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* assertCheckoutIdle("test", "/tasks/a/shop/api").pipe(
+          Effect.flip,
+          Effect.provide(
+            guardLayer({
+              repositoryRoot: "/tasks/a/shop/api",
+              projects: [
+                {
+                  id: projectId,
+                  workspaceRoot: "/shop",
+                  trackedFolders: [{ path: "/shop/api", name: "api" }],
+                },
+              ],
+              threads: [thread("working on api", { worktreePath: "/tasks/a/shop" })],
+              taskFolder: { root: "/tasks/a", projectPath: "/tasks/a/shop" },
+            }),
+          ),
         );
-      yield* fileSystem.makeDirectory(repository, { recursive: true });
-      yield* fileSystem.makeDirectory(taskFolder, { recursive: true });
-      yield* git(repository, ["init", "-b", "main"]);
-      yield* git(repository, [
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.test",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "Initial",
-      ]);
-      yield* git(repository, ["worktree", "add", "-b", "task-work", checkout]);
-
-      yield* assertCheckoutIdle("GitWorkflowService.runStackedAction", checkout).pipe(
-        Effect.andThen(git(checkout, ["switch", "-c", "new-branch"])),
-        Effect.ignore,
-        Effect.provide(
-          guardLayer({
-            repositoryRoot: checkout,
-            projects: [
-              {
-                id: projectId,
-                workspaceRoot,
-                trackedFolders: [{ path: repository, name: "api" }],
-              },
-            ],
-            threads: [thread("working on api", { worktreePath: taskFolder })],
-            taskFolder: { root: path.dirname(taskFolder), projectPath: taskFolder },
-          }),
-        ),
-      );
-      expect(yield* git(checkout, ["branch", "--show-current"])).toBe("task-work");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        expect(error.detail).toContain("'working on api'");
+      }),
   );
 
   it.effect("refuses a switch while a nested project or archived thread is working", () =>
