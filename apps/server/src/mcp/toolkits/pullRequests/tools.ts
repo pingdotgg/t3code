@@ -18,6 +18,7 @@ import {
   PullRequestUnavailableError,
   PullRequestVisibility,
   PullRequestWatchUntil,
+  SourceControlFailureReason,
   ThreadPullRequestLinkSource,
   TrimmedNonEmptyString,
   ThreadId,
@@ -28,6 +29,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as ToolFailures from "../../ToolFailures.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as GitManager from "../../../git/GitManager.ts";
@@ -139,12 +141,31 @@ export class PullRequestGuideFailedError extends Schema.TaggedError<PullRequestG
   }
 }
 
+/** The codes analytics reports for a host's refusal, by the reason the forge layer gave. */
+const FORGE_FAILURE_CODES = {
+  "missing-tool": "PullRequestForgeToolMissing",
+  unauthenticated: "PullRequestForgeUnauthenticated",
+  forbidden: "PullRequestForgeForbidden",
+  "rate-limited": "PullRequestForgeRateLimited",
+  "not-found": "PullRequestForgeNotFound",
+  unreachable: "PullRequestForgeUnreachable",
+  invalid: "PullRequestForgeInvalid",
+} as const satisfies Record<SourceControlFailureReason, string>;
+
 export class PullRequestForgeError extends Schema.TaggedError<PullRequestForgeError>()(
   "PullRequestForgeError",
-  { detail: Schema.optional(Schema.String), cause: Schema.optional(Schema.Defect()) },
+  {
+    detail: Schema.optional(Schema.String),
+    reason: Schema.optional(SourceControlFailureReason),
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {
   override get message(): string {
     return this.detail ?? "Could not read this thread's project.";
+  }
+
+  get [ToolFailures.FailureCode](): string {
+    return this.reason === undefined ? this._tag : FORGE_FAILURE_CODES[this.reason];
   }
 }
 
@@ -312,7 +333,7 @@ export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.T
 
 const LinkPullRequestTool = Tool.make("link_pull_request", {
   description:
-    "Link a PR to this thread. T3 shows its status and settles the thread on merge. For several PRs, use `link_pull_requests`.",
+    "Link a PR to this thread. T3 shows its status. For several PRs, use `link_pull_requests`.",
   parameters: PullRequestTargetInput,
   success: LinkPullRequestResult,
   failure: PullRequestToolError,
@@ -611,6 +632,7 @@ export type ListPullRequestsResult = typeof ListPullRequestsResult.Type;
 
 export const CreatePullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
+  headBranch: Schema.String,
   created: Schema.Boolean.annotate({
     description: "False when the branch already had an open PR.",
   }),
@@ -628,9 +650,11 @@ export type RespondToPullRequestResult = typeof RespondToPullRequestResult.Type;
 
 export const MergePullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
-  state: PullRequestState.annotate({
-    description: "open while auto-merge or a merge queue waits for checks.",
+  state: Schema.NullOr(PullRequestState).annotate({
+    description:
+      "open while auto-merge or a merge queue waits for checks. null: done, but not read back.",
   }),
+  note: Schema.optional(Schema.String),
 });
 export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
@@ -678,10 +702,17 @@ const ListPullRequestsTool = Tool.make("pull_request_list", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
+const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(25),
+);
+
 const CreatePullRequestTool = Tool.make("pull_request_create", {
-  description: "Push this thread's branch, then open its PR and link it, or return its open PR.",
+  description:
+    "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),
@@ -690,6 +721,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
       description:
         "Visible to writers only; the branch never reaches origin. Fails on a host without private PRs.",
     }),
+    labels: Schema.optional(UpdateNames),
   }),
   success: CreatePullRequestResult,
   failure: PullRequestToolError,
@@ -701,11 +733,6 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
-
-const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
-  Schema.isMinLength(1),
-  Schema.isMaxLength(25),
-);
 
 const UpdatePullRequestTool = Tool.make("pull_request_update", {
   description:

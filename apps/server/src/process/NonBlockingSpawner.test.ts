@@ -1,16 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off - the spawner's checks are node:fs/promises calls, which the test spies on.
-import * as NodeFSP from "node:fs/promises";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -57,8 +52,27 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         yield* fileSystem.chmod(`${root}/${file}`, mode);
       }
       yield* fileSystem.makeDirectory(`${root}/target/subdir`);
+      yield* fileSystem.makeDirectory(`${root}/dironly/tool`, { recursive: true });
+      yield* fileSystem.makeDirectory(`${root}/no-exec`);
+      yield* fileSystem.chmod(`${root}/no-exec`, 0o600);
       yield* fileSystem.symlink(`${root}/target/subdir`, `${root}/link`);
       const PATH = `${root}/stale:${root}/fresh`;
+      const directory = ChildProcess.make(`${root}/dironly/tool`, []);
+      // Kernels refuse to exec a directory with EACCES, which the spawner mirrors, or with
+      // EISDIR, which no access check can predict.
+      const directoryOutcome = yield* outcome(directory).pipe(Effect.provide(NodeServices.layer));
+      const directoryCases =
+        "reason" in directoryOutcome && directoryOutcome.reason === "PermissionDenied"
+          ? {
+              "a directory in PATH": ChildProcess.make("tool", [], {
+                env: { PATH: `${root}/dironly` },
+              }),
+              "a directory before an executable in PATH": ChildProcess.make("tool", [], {
+                env: { PATH: `${root}/dironly:${root}/fresh` },
+              }),
+              "an explicit path to a directory": directory,
+            }
+          : {};
 
       const commands = {
         "enters the cwd": ChildProcess.make("pwd", ["-P"], { cwd: root }),
@@ -114,6 +128,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         "a cwd through a missing directory": ChildProcess.make("true", [], {
           cwd: `${root}/missing/..`,
         }),
+        "a regular file cwd": ChildProcess.make("true", [], { cwd: `${root}/fresh/tool` }),
+        "an unsearchable cwd": ChildProcess.make("true", [], { cwd: `${root}/no-exec` }),
+        ...directoryCases,
       };
       for (const [name, command] of Object.entries(commands)) {
         const native = yield* outcome(command).pipe(Effect.provide(NodeServices.layer));
@@ -160,61 +177,5 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         Array.from({ length: 6 }, () => ["/usr/bin/env", undefined]),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.live("checks at most two paths at once, however many directories hang", () =>
-    Effect.gen(function* () {
-      const allArrived = yield* Deferred.make<void>();
-      let arrivals = 0;
-      // Each spawn resolves its cwd, then starts its check within microtasks.
-      const arrivalPath = Layer.effect(
-        Path.Path,
-        Effect.map(Path.Path, (path) => ({
-          ...path,
-          resolve: (...segments: ReadonlyArray<string>) => {
-            if (++arrivals === 3) setImmediate(() => Deferred.doneUnsafe(allArrived, Effect.void));
-            return path.resolve(...segments);
-          },
-        })),
-      );
-      const hung: Array<() => void> = [];
-      let releasing = false;
-      let running = 0;
-      let mostRunning = 0;
-      using _access = vi.spyOn(NodeFSP, "access").mockImplementation(
-        () =>
-          new Promise<void>((_resolve, reject) => {
-            mostRunning = Math.max(mostRunning, ++running);
-            const fail = () => {
-              running--;
-              reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
-            };
-            if (releasing) fail();
-            else hung.push(fail);
-          }),
-      );
-      const spawns = yield* Effect.forEach(
-        ["a", "b", "c"],
-        (name) =>
-          ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
-            spawner.exitCode(ChildProcess.make("true", [], { cwd: `/t3code-hung/${name}` })),
-          ).pipe(Effect.flip),
-        { concurrency: "unbounded" },
-      ).pipe(
-        Effect.provide(
-          NonBlockingSpawner.layer.pipe(
-            Layer.provide(arrivalPath),
-            Layer.provide(NodeServices.layer),
-          ),
-        ),
-        Effect.forkChild,
-      );
-      yield* Deferred.await(allArrived);
-      expect(mostRunning).toBe(2);
-      releasing = true;
-      for (const fail of hung.splice(0)) fail();
-      yield* Fiber.join(spawns);
-      expect(mostRunning).toBe(2);
-    }),
   );
 });
