@@ -450,7 +450,7 @@ function createPaneStrip(role?: "panel"): PaneStrip {
     "scroll",
     () => {
       if (!entry.restoreScroll) entry.scrollLeft = strip.scrollLeft;
-      markStripOverflow(strip);
+      markStripOverflow(strip, false);
     },
     { passive: true },
   );
@@ -495,8 +495,8 @@ function createPaneStrip(role?: "panel"): PaneStrip {
     if (entries.some((resized) => resized.target === strip) && activeTabInView(entry)) {
       pendingReveals.add(strip);
     }
-    stripPlacers.get(strip)?.(0);
     markStripOverflow(strip);
+    stripPlacers.get(strip)?.(0);
   });
   resize.observe(strip, { box: "border-box" });
   new MutationObserver(() => {
@@ -515,13 +515,13 @@ function stripScrollLeft(entry: PaneStrip): number {
 }
 
 /** How much of the strip is scrolled out at each end, for its edge fade. */
-function markStripOverflow(strip: HTMLElement): void {
+function markStripOverflow(strip: HTMLElement, measureEdge = true): void {
   const row = strip.closest<HTMLElement>("[data-pane-header]");
   const entry = stripEntries.get(strip);
   const { scrollWidth, clientWidth } = strip;
   const scrollLeft = entry ? stripScrollLeft(entry) : strip.scrollLeft;
   if (entry) {
-    entry.atPaneEdge = stripAtPaneEdge(strip, row);
+    if (measureEdge) entry.atPaneEdge = stripAtPaneEdge(strip, row);
     entry.width = clientWidth;
     entry.scrollWidth = scrollWidth;
   }
@@ -1665,7 +1665,7 @@ export const LAYOUT_TAB_SLOT_CLASS =
 export const LAYOUT_TAB_ICON_CLASS = "contents [visibility:var(--tab-icon-visibility)]";
 
 /**
- * A notch tab's close button: a 12px x over the tab's icon, shown while the
+ * A notch tab's close button: a 12px x in a 24px target over the tab's icon, shown while the
  * pointer is on the tab or the button has keyboard focus. Render it after
  * the tab inside `LAYOUT_TAB_SLOT_CLASS`, with the tab's icon wrapped in
  * `LAYOUT_TAB_ICON_CLASS`.
@@ -1682,7 +1682,7 @@ export function LayoutTabCloseButton({ tabId, title }: { tabId: string; title: s
             variant="tab-close"
             type="button"
             aria-label={gt`Close ${{ title }}`}
-            className="absolute start-2.25 top-1/2 -translate-y-1/2"
+            className="absolute start-1.25 top-1/2 -translate-y-1/2"
             data-tab-close=""
             onClick={() => closeLayoutTabOrSelectionByUser(tabId)}
           />

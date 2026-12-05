@@ -470,12 +470,66 @@ describe("workspace area focus", () => {
     expect([rows[17], rows[19]]).toContain(document.activeElement);
   });
 
+  it("recovers inside a pane's content, never to its tab strip, and leaves a page's hidden list to the page", async () => {
+    using fixture = setup();
+    const page = fixture.area("workflows", 20);
+    page.element.insertAdjacentHTML(
+      "afterbegin",
+      '<header data-pane-header=""><span data-layout-tab-strip-slot="" class="contents"><button>New thread</button></span><button data-layout-new-tab="" aria-label="New tab"></button></header>',
+    );
+    // Entering the page, as Pull Requests and Issues request, lands in it too.
+    expect(fixture.controller.focus("workflows")).toBe(true);
+    expect(document.activeElement).toBe(page.button);
+    const answer = document.createElement("button");
+    answer.textContent = "Answer";
+    page.element.append(answer);
+    answer.focus();
+    answer.remove();
+    await vi.waitFor(() => expect(document.activeElement).toBe(page.button));
+
+    // A narrow page hides its list while the detail shows and reads its keys on the body.
+    const section = document.createElement("section");
+    const list = document.createElement("div");
+    list.setAttribute("role", "listbox");
+    list.tabIndex = 0;
+    list.dataset.workspaceFocusDefault = "";
+    section.append(list);
+    page.element.append(section);
+    list.focus();
+    const frames: FrameRequestCallback[] = [];
+    using _frames = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => frames.push(callback));
+    section.hidden = true;
+    // The browser's focus fixup for the hidden list, without waiting for its next frame.
+    list.blur();
+    for (const frame of frames.splice(0)) frame(0);
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("falls back to the main content when the whole area disappears", async () => {
     using fixture = setup();
     const composer = fixture.area("composer", 2);
     const details = fixture.area("details", 3);
     details.button.focus();
     details.element.hidden = true;
+    await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
+  });
+
+  it("keeps focus inside an open dialog when a focused button disables", async () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const dialog = fixture.append('<div role="dialog" tabindex="-1"><button>Save</button></div>');
+    const button = dialog.querySelector("button")!;
+    button.focus();
+    button.disabled = true;
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog));
+
+    // A dialog that cannot take focus falls back to the workspace instead of the body.
+    dialog.removeAttribute("tabindex");
+    button.disabled = false;
+    button.focus();
+    button.disabled = true;
     await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
   });
 

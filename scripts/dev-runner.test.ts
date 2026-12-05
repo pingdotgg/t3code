@@ -41,12 +41,14 @@ const netServiceLayer = Layer.succeed(NetService.NetService, {
 });
 
 function mockProcess(exit: number | PlatformError.PlatformError) {
+  const exitCode =
+    typeof exit === "number"
+      ? Effect.succeed(ChildProcessSpawner.ExitCode(exit))
+      : Effect.fail(exit);
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
-    exitCode:
-      typeof exit === "number"
-        ? Effect.succeed(ChildProcessSpawner.ExitCode(exit))
-        : Effect.fail(exit),
+    exitCode,
+    exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -683,6 +685,10 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
                 ChildProcessSpawner.makeHandle({
                   pid: ChildProcessSpawner.ProcessId(2),
                   exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(0),
+                  }),
                   isRunning: Effect.succeed(false),
                   kill: () => Effect.void,
                   unref: Effect.succeed(Effect.void),

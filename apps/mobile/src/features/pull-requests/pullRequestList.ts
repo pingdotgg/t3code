@@ -2,7 +2,11 @@ import {
   pullRequestFilterProjects,
   type PullRequestProjectFilterGroup,
 } from "@t3tools/client-runtime/pull-request-project-filter";
-import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
+import {
+  boundPullRequestFilters,
+  combinePullRequestFilters,
+  parsePullRequestQuery,
+} from "@t3tools/client-runtime/pull-request-query";
 import {
   ProjectId,
   resolvePullRequestAuthorFilter,
@@ -16,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-react-native";
 import type { PullRequestListControls } from "../../persistence/mobile-preferences";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { compareTimestamps } from "../../lib/time";
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -104,8 +109,18 @@ export const scopedPullRequestListKey = (entry: EnvironmentPullRequestListEntry)
   `${entry.environmentId}:${pullRequestListKey(entry)}`;
 
 export const pullRequestStatKey = (
-  row: Pick<PullRequestDiffStat, "projectId" | "repository" | "number">,
-) => `${row.projectId}:${row.repository}:${row.number}`;
+  row: Pick<PullRequestDiffStat, "projectId" | "host" | "repository" | "number">,
+) =>
+  `${row.projectId}:${row.host?.toLowerCase() ?? ""}:${row.repository.toLowerCase()}:${row.number}`;
+
+/** Older servers send counts without a host; those stand for the repository on any host. */
+export const readPullRequestStat = <Stat>(
+  stats: ReadonlyMap<string, Stat>,
+  row: Parameters<typeof pullRequestStatKey>[0],
+  prefix = "",
+) =>
+  stats.get(prefix + pullRequestStatKey(row)) ??
+  stats.get(prefix + pullRequestStatKey({ ...row, host: undefined }));
 
 /**
  * Diff stats an environment has answered, the stats query that answered each, and each row's
@@ -133,7 +148,7 @@ export function withListedPullRequests(
   cache: PullRequestStatsCache,
   entries: readonly Pick<
     PullRequestListEntry,
-    "projectId" | "repository" | "number" | "updatedAt"
+    "projectId" | "host" | "repository" | "number" | "updatedAt"
   >[],
 ): {
   readonly cache: PullRequestStatsCache;
@@ -149,10 +164,13 @@ export function withListedPullRequests(
   const refresh = new Set<PullRequestListStatsInput>();
   for (const entry of moved) {
     const key = pullRequestStatKey(entry);
-    const query = answeredBy.get(key);
+    const legacy = pullRequestStatKey({ ...entry, host: undefined });
+    const query = readPullRequestStat(answeredBy, entry);
     if (query) refresh.add(query);
     stats.delete(key);
+    stats.delete(legacy);
     answeredBy.delete(key);
+    answeredBy.delete(legacy);
     updatedAt.set(key, entry.updatedAt);
   }
   return { cache: { stats, answeredBy, updatedAt }, refresh: [...refresh] };
@@ -191,7 +209,7 @@ export function withShownPullRequestStats(
   if (!shown.size) return entries;
   let changed = false;
   const next = entries.map((entry) => {
-    const stat = shown.get(`${entry.environmentId}:${pullRequestStatKey(entry)}`);
+    const stat = readPullRequestStat(shown, entry, `${entry.environmentId}:`);
     if (!stat || entry.additions + entry.deletions !== 0) return entry;
     if (stat.additions + stat.deletions === 0) return entry;
     changed = true;
@@ -335,7 +353,7 @@ export function pullRequestListInput(
   return {
     state: controls.state,
     involvement: controls.involvement,
-    filters: { ...controls.filters, ...parsed.filters },
+    filters: boundPullRequestFilters(combinePullRequestFilters(controls.filters, parsed.filters)),
     limit: PR_LIST_PAGE_SIZE,
     ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
     ...(parsed.text ? { query: parsed.text } : {}),
@@ -381,8 +399,14 @@ export function pullRequestFilterChoices(input: {
   readonly hosted: readonly string[];
   readonly query: string;
 }): readonly string[] {
-  const needle = input.query.trim().toLowerCase();
-  const loaded = input.suggestions.filter((value) => value.toLowerCase().includes(needle));
+  const plain = input.query.trim().toLowerCase();
+  const folded = foldPullRequestCompletionSearch(input.query.trim());
+  // Folding alone composes a stored "cafe\u0301" into "café", which "cafe" no longer reaches.
+  const loaded = input.suggestions.filter(
+    (value) =>
+      value.toLowerCase().includes(plain) ||
+      foldPullRequestCompletionSearch(value).includes(folded),
+  );
   return distinctIgnoringCase([
     ...input.selected,
     // Loaded matches alone could fill the list, so the host's answers get room after the first half.
@@ -452,7 +476,7 @@ export function filterPullRequestList<
   const normalize = (value: string) => value.toLowerCase();
   const parsed = parsePullRequestQuery(query);
   const words = parsed.text.normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
-  const filters = { ...controls.filters, ...parsed.filters };
+  const filters = combinePullRequestFilters(controls.filters, parsed.filters);
   const filtered = entries.filter((entry) => {
     if (controls.state !== "all" && entry.state !== controls.state) return false;
     if (projectRefs !== undefined) {

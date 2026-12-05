@@ -199,6 +199,23 @@ function RetentionControl({
         if (edited.current) commit();
         else if (value === null && pending.current === null) setCustomRequested(false);
       }}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          menuOpen.current ||
+          (!edited.current && !(custom && value === null))
+        ) {
+          return;
+        }
+        // An unhandled Escape closes the settings page; anywhere in the row it discards the edit.
+        event.preventDefault();
+        event.stopPropagation();
+        edited.current = false;
+        setDraft(String(value ?? DEFAULT_RETENTION_DAYS));
+        if (value === null) setCustomRequested(false);
+      }}
     >
       <Select
         value={selected}
@@ -270,14 +287,8 @@ function RetentionControl({
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Enter") {
-                commit();
-                event.currentTarget.blur();
-              } else if (event.key === "Escape") {
                 event.preventDefault();
-                event.stopPropagation();
-                edited.current = false;
-                setDraft(String(value ?? DEFAULT_RETENTION_DAYS));
-                if (value === null) setCustomRequested(false);
+                commit();
               }
             }}
           />

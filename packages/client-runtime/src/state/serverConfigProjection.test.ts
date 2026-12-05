@@ -162,6 +162,9 @@ describe("applyServerConfigProjection hostPressureUpdated", () => {
       applyServerConfigProjection(Option.none(), snapshot),
       pressure("severe"),
     );
+    expect(Option.getOrThrow(applyServerConfigProjection(severe, pressure("severe")))).toBe(
+      Option.getOrThrow(severe),
+    );
     const reconnected = applyServerConfigProjection(severe, snapshot);
     expect(Option.getOrThrow(reconnected).config.hostPressure?.memory).toBe("severe");
     const olderServer = applyServerConfigProjection(severe, snapshotFrom(false));

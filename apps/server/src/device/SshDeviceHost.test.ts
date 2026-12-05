@@ -97,6 +97,9 @@ it.effect("preserves installed status after probes and cleans failed agent activ
           exitCode: forwarding
             ? Effect.never
             : Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+          exitStatus: forwarding
+            ? Effect.never
+            : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(exitCode) }),
           isRunning: Effect.succeed(forwarding),
           kill: () => Effect.void,
           stdin: Sink.drain,
@@ -232,6 +235,9 @@ it.effect("releases the forward of a bootstrap interrupted before its hub answer
           stderr: Stream.empty,
           all: Stream.empty,
           exitCode: forwarding ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: forwarding
+            ? Effect.never
+            : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
           isRunning: Effect.succeed(forwarding),
           kill: () => Effect.void,
           stdin: Sink.drain,
@@ -336,6 +342,9 @@ it.effect("lists Android devices without probing the host again once it reports 
           stderr: Stream.empty,
           all: Stream.empty,
           exitCode: forwarding ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: forwarding
+            ? Effect.never
+            : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
           isRunning: Effect.succeed(forwarding),
           kill: () => Effect.void,
           stdin: Sink.drain,
@@ -434,6 +443,9 @@ it.effect(
             stderr: Stream.empty,
             all: Stream.empty,
             exitCode: forwarding ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: forwarding
+              ? Effect.never
+              : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
             isRunning: Effect.succeed(forwarding),
             kill: () => Effect.void,
             stdin: Sink.drain,
@@ -634,6 +646,12 @@ it.effect.each([
                 shellCheck ? 0 : platformCheck ? (nodePlatform === null ? 1 : 0) : exitCode,
               ),
             ),
+            exitStatus: Effect.succeed({
+              _tag: "Exited",
+              code: ChildProcessSpawner.ExitCode(
+                shellCheck ? 0 : platformCheck ? (nodePlatform === null ? 1 : 0) : exitCode,
+              ),
+            }),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,

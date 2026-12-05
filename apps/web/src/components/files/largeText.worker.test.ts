@@ -188,3 +188,16 @@ it("replaces a page sent as UTF-8 once a later chunk shows the file is GBK", asy
     vi.unstubAllGlobals();
   }
 });
+
+it("reports a Windows-1252 CSV as not UTF-8 text", async () => {
+  // Excel on Western Windows saves "Café" as 43 61 66 E9, which is neither UTF-8 nor GB18030.
+  const bytes = new Uint8Array([...new TextEncoder().encode("Name,Place\nAnna,Caf"), 0xe9, 0x0a]);
+  vi.stubGlobal("fetch", async () => new Response(new Blob([bytes])));
+  try {
+    await expect(openWorker({ src: "/export.csv", delimiter: "," })).rejects.toThrow(
+      "text-not-utf8",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

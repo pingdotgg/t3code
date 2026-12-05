@@ -838,6 +838,7 @@ export function IssueDetailPanel({
 
         <PullRequestSection
           key={`description:${detail.url}`}
+          openKey={`${scrollKey}:description`}
           title={gt`Description`}
           keepMounted
           // With none yet, the description's reaction control waits in its heading instead of
@@ -967,6 +968,7 @@ export function IssueDetailPanel({
         {detail.linkedPullRequests.length > 0 ? (
           <PullRequestSection
             key={`linked:${detail.url}`}
+            openKey={`${scrollKey}:linked`}
             title={gt`Linked pull requests`}
             count={detail.linkedPullRequests.length}
           >
@@ -995,6 +997,7 @@ export function IssueDetailPanel({
 
         <PullRequestSection
           key={`activity:${detail.url}`}
+          openKey={`${scrollKey}:activity`}
           title={gt`Activity`}
           {...(detail.commentCount > 0 ? { count: detail.commentCount } : {})}
         >

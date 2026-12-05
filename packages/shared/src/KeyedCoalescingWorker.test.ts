@@ -2,6 +2,7 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 
 import { makeKeyedCoalescingWorker } from "./KeyedCoalescingWorker.ts";
 
@@ -91,6 +92,134 @@ describe("makeKeyedCoalescingWorker", () => {
       yield* worker.drainKey("quiet");
 
       expect(processed).toEqual(["busy:first", "quiet:quiet", "busy:a+b+c"]);
+    }),
+  );
+
+  it.effect("flushes a key only after its in-flight batch finishes", () =>
+    Effect.gen(function* () {
+      const processed: string[] = [];
+      const firstStarted = yield* Deferred.make<void>();
+      const releaseFirst = yield* Deferred.make<void>();
+
+      const worker = yield* makeKeyedCoalescingWorker<string, string, never, never>({
+        merge: (current, next) => `${current}+${next}`,
+        process: (key, value) =>
+          Effect.gen(function* () {
+            processed.push(`${key}:${value}`);
+            if (value === "first") {
+              yield* Deferred.succeed(firstStarted, undefined);
+              yield* Deferred.await(releaseFirst);
+            }
+          }),
+      });
+
+      yield* worker.enqueue("terminal-1", "first");
+      yield* Deferred.await(firstStarted);
+      yield* worker.enqueue("terminal-1", "a");
+      yield* worker.enqueue("terminal-1", "b");
+      const flushed = yield* worker
+        .flushKey("terminal-1")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      expect(processed).toEqual(["terminal-1:first"]);
+
+      yield* Deferred.succeed(releaseFirst, undefined);
+      yield* Fiber.join(flushed);
+      expect(processed).toEqual(["terminal-1:first", "terminal-1:a+b"]);
+    }),
+  );
+
+  it.effect("queues a flushed key's later output behind keys queued after the flush", () =>
+    Effect.gen(function* () {
+      const processed: string[] = [];
+      const busyStarted = yield* Deferred.make<void>();
+      const releaseBusy = yield* Deferred.make<void>();
+      const reopenedStarted = yield* Deferred.make<void>();
+      const releaseReopened = yield* Deferred.make<void>();
+
+      const worker = yield* makeKeyedCoalescingWorker<string, string, never, never>({
+        merge: (_current, next) => next,
+        process: (key, value) =>
+          Effect.gen(function* () {
+            processed.push(`${key}:${value}`);
+            if (key === "busy") {
+              yield* Deferred.succeed(busyStarted, undefined);
+              yield* Deferred.await(releaseBusy);
+            } else if (value === "reopened") {
+              yield* Deferred.succeed(reopenedStarted, undefined);
+              yield* Deferred.await(releaseReopened);
+            }
+          }),
+      });
+
+      yield* worker.enqueue("busy", "output");
+      yield* Deferred.await(busyStarted);
+      yield* worker.enqueue("terminal-0", "output");
+      yield* worker.enqueue("terminal-1", "close");
+      // The flush returns while the worker is still busy, ahead of terminal-0's queued batch.
+      yield* worker.flushKey("terminal-1");
+      expect(processed).toEqual(["busy:output", "terminal-1:close"]);
+      yield* worker.enqueue("terminal-2", "output");
+      yield* worker.enqueue("terminal-1", "reopened");
+      yield* worker.enqueue("terminal-3", "output");
+      yield* Deferred.succeed(releaseBusy, undefined);
+      yield* Deferred.await(reopenedStarted);
+      yield* worker.enqueue("terminal-1", "more output");
+      yield* Deferred.succeed(releaseReopened, undefined);
+      yield* worker.drainKey("terminal-1");
+
+      expect(processed).toEqual([
+        "busy:output",
+        "terminal-1:close",
+        "terminal-0:output",
+        "terminal-2:output",
+        "terminal-1:reopened",
+        "terminal-3:output",
+        "terminal-1:more output",
+      ]);
+    }),
+  );
+
+  it.effect("finishes a claimed flush and releases its key when the caller is interrupted", () =>
+    Effect.gen(function* () {
+      const processed: string[] = [];
+      const busyStarted = yield* Deferred.make<void>();
+      const releaseBusy = yield* Deferred.make<void>();
+      const flushStarted = yield* Deferred.make<void>();
+      const releaseFlush = yield* Deferred.make<void>();
+
+      const worker = yield* makeKeyedCoalescingWorker<string, string, never, never>({
+        merge: (_current, next) => next,
+        process: (key, value) =>
+          Effect.gen(function* () {
+            if (key === "busy") {
+              yield* Deferred.succeed(busyStarted, undefined);
+              yield* Deferred.await(releaseBusy);
+            } else if (value === "close") {
+              yield* Deferred.succeed(flushStarted, undefined);
+              yield* Deferred.await(releaseFlush);
+            }
+            processed.push(`${key}:${value}`);
+          }),
+      });
+
+      yield* worker.enqueue("busy", "output");
+      yield* Deferred.await(busyStarted);
+      yield* worker.enqueue("terminal-1", "close");
+      const flushed = yield* worker
+        .flushKey("terminal-1")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(flushStarted);
+      const interrupted = yield* Fiber.interrupt(flushed).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(releaseFlush, undefined);
+      yield* Fiber.join(interrupted);
+      expect(processed).toEqual(["terminal-1:close"]);
+
+      yield* Deferred.succeed(releaseBusy, undefined);
+      yield* worker.enqueue("terminal-1", "reopened");
+      yield* worker.drainKey("terminal-1");
+      expect(processed).toEqual(["terminal-1:close", "busy:output", "terminal-1:reopened"]);
     }),
   );
 

@@ -3,10 +3,13 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { act, render, stubGlobal } from "../../../test/render";
 import { SidebarProvider } from "../ui/sidebar";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
+
+vi.mock("../../hooks/useNowMinute", { spy: true });
 
 const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
@@ -149,6 +152,36 @@ describe("SidebarUpdatePill release notes", () => {
     await expect.element(page.getByText("One-time tasks.", { exact: true })).toBeVisible();
     await expect.element(page.getByText("Plus 2 more bug fixes.")).toBeVisible();
   });
+
+  it("names the app update and its age while other machines have updates", async () => {
+    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T22:30:00Z"));
+    // The redesign reads release ages off the shared minute clock.
+    vi.mocked(useNowMinute).mockReturnValue("2026-12-01T22:30");
+    try {
+      setup(
+        {
+          ...nightlyUpdate([{ ...RELEASE_NOTES[0]!, releasedAt: "2026-12-01T17:25:38.754Z" }]),
+          status: "downloaded",
+          downloadedVersion: "0.0.50-nightly.2",
+        },
+        { hasUpdates: true },
+      );
+      await using _screen = await render(
+        <SidebarProvider>
+          <SidebarUpdatePill />
+        </SidebarProvider>,
+      );
+      await userEvent.tab();
+
+      await expect.element(page.getByText("Update ready to install")).toBeVisible();
+      // The redesign stacks the version over its age.
+      await expect.element(page.getByText("0.0.50-nightly.2", { exact: true })).toBeVisible();
+      await expect.element(page.getByText("5h ago", { exact: true })).toBeVisible();
+      expect(releaseNotes()?.textContent).not.toContain("Update everything");
+    } finally {
+      vi.mocked(useNowMinute).mockReset();
+    }
+  });
 });
 
 describe("SidebarUpdatePill update everything", () => {
@@ -182,6 +215,26 @@ describe("SidebarUpdatePill update everything", () => {
 
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(document.activeElement).toBe(button.element()));
+  });
+
+  it("checks this app too when it has no update on offer", async () => {
+    const upToDate: DesktopUpdateState = {
+      ...nightlyUpdate([]),
+      status: "up-to-date",
+      availableVersion: null,
+    };
+    const checkForUpdate = vi.fn(async () => ({ checked: true, state: upToDate }));
+    using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
+    setup(upToDate, { hasUpdates: true });
+    await using screen = await render(
+      <SidebarProvider>
+        <SidebarUpdatePill />
+      </SidebarProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+
+    await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+    expect(checkForUpdate).toHaveBeenCalledOnce();
   });
 
   it("exposes the machines as a table with each value in its column", async () => {
@@ -231,6 +284,39 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByText("Update 0 machines?")).not.toBeInTheDocument();
     await expect.element(page.getByRole("table")).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
+  });
+
+  it("shows skipped remote servers before a desktop update when every remote is skipped", async () => {
+    // useUpdateEverything reports no updates when every outdated remote lands in `skipped`.
+    setup(nightlyUpdate([]), {
+      hasUpdates: false,
+      rows: [
+        {
+          environmentId: null,
+          label: "This Mac",
+          app: "this-app",
+          skipped: null,
+          providers: [],
+        },
+        {
+          environmentId: null,
+          label: "codespaces-123ad6",
+          app: null,
+          skipped: "on the stable channel",
+          providers: [],
+        },
+      ],
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <SidebarUpdatePill />
+      </SidebarProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /0\.0\.50-nightly\.2/ }));
+
+    await userEvent.click(page.getByRole("button", { name: "1 skipped" }));
+    await expect.element(page.getByText("codespaces-123ad6")).toBeVisible();
+    await expect.element(page.getByText("on the stable channel")).toBeVisible();
   });
 
   it("keeps the dialog mounted without losing state on web when updates clear while it is open", async () => {

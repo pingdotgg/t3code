@@ -56,7 +56,11 @@ async function read(start: number, end: number, as = encoding) {
     parts.push(part.blob.slice(Math.max(0, start - part.start), end - part.start));
   }
   const bytes = await new Blob(parts).arrayBuffer();
-  return new TextDecoder(as, { fatal: true, ignoreBOM: start > 0 }).decode(bytes);
+  try {
+    return new TextDecoder(as, { fatal: true, ignoreBOM: start > 0 }).decode(bytes);
+  } catch {
+    throw new PreviewError({ code: "text-not-utf8" });
+  }
 }
 async function page(index: number) {
   const start = index * PREVIEW_PAGE_ROWS;

@@ -5,6 +5,7 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { cn } from "../../lib/utils";
 import { observeResize } from "../../lib/observeResize";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
@@ -192,9 +193,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
+  const [hiddenEntries] = useHiddenNavigationEntries();
   const pageAvailable: Record<WorkspaceTabPageKind, boolean> = {
-    "pull-requests": usePullRequestsSupported(),
-    issues: useIssuesSupported(),
+    "pull-requests": usePullRequestsSupported() && !hiddenEntries.includes("pullRequests"),
+    issues: useIssuesSupported() && !hiddenEntries.includes("issues"),
     workflows: useWorkflowEnvironmentIds().length > 0,
   };
   const closeMobileSidebar = () => {
@@ -255,11 +257,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                 />
               );
             })}
-            <SidebarUtilityItem
-              icon={<WORKSPACE_PAGE_REGISTRY.usage.Icon className="size-4" />}
-              label={messages(WORKSPACE_PAGE_REGISTRY.usage.label)}
-              onClick={handleUsageClick}
-            />
+            {!hiddenEntries.includes("usage") ? (
+              <SidebarUtilityItem
+                icon={<WORKSPACE_PAGE_REGISTRY.usage.Icon className="size-4" />}
+                label={messages(WORKSPACE_PAGE_REGISTRY.usage.label)}
+                onClick={handleUsageClick}
+              />
+            ) : null}
           </div>
         </SidebarMenuItem>
       )}

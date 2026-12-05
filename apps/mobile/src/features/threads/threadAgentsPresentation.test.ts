@@ -14,6 +14,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   nextWorkflowSelection,
+  orderAgentsSheetRows,
   resolveSubagentRowPresentation,
   resolveSubagentStopTarget,
   workflowMemberDetail,
@@ -28,6 +29,23 @@ const base = {
   result: null,
   childThreadId: "thread-child" as never,
 };
+
+it("shows active work above finished rows while keeping the order within each group", () => {
+  const rows = [
+    { id: "old-workflow", status: "completed" },
+    { id: "running-workflow", status: "running" },
+    { id: "failed-agent", status: "failed" },
+    { id: "waiting-agent", status: "waiting" },
+    { id: "pending-agent", status: "pending" },
+  ] as const;
+  expect(orderAgentsSheetRows(rows).map(({ id }) => id)).toEqual([
+    "running-workflow",
+    "waiting-agent",
+    "pending-agent",
+    "old-workflow",
+    "failed-agent",
+  ]);
+});
 
 describe("resolveSubagentRowPresentation", () => {
   it("leads with progress while the agent is working", () => {

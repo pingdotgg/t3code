@@ -138,6 +138,56 @@ describe("buildNativeReviewDiffData languages", () => {
 });
 
 describe("getCachedNativeReviewDiffData", () => {
+  it.each([
+    {
+      scenario: "regular file to symlink",
+      blocks: [["-old 1", "-old 2"], ["+target"]],
+      comment: { startIndex: 0, endIndex: 0, diff: "@@ -0,0 +1 @@\n+target" },
+      anchor: "target",
+    },
+    {
+      scenario: "symlink to file that lost a selected line",
+      blocks: [["-target"], ["+new 1", "+new 2"]],
+      comment: { startIndex: 0, endIndex: 2, diff: "@@ -0,0 +1,3 @@\n+new 1\n+new 2\n+new 3" },
+      anchor: "new 2",
+    },
+    {
+      scenario: "excerpt matching neither block",
+      blocks: [["-old 1", "-old 2"], ["+target"]],
+      comment: { startIndex: 0, endIndex: 0, diff: "" },
+      anchor: "old 1",
+    },
+    {
+      scenario: "excerpt matching neither block, past the first block's end",
+      blocks: [["-target"], ["+new 1", "+new 2"]],
+      comment: { startIndex: 1, endIndex: 1, diff: "" },
+      anchor: "new 2",
+    },
+  ])("shows a note on one block of a git type change: $scenario", ({ blocks, comment, anchor }) => {
+    const patch = blocks
+      .map((lines) =>
+        [
+          "diff --git a/entry b/entry",
+          lines[0]!.startsWith("-") ? "--- a/entry\n+++ /dev/null" : "--- /dev/null\n+++ b/entry",
+          lines[0]!.startsWith("-")
+            ? `@@ -1,${lines.length} +0,0 @@`
+            : `@@ -0,0 +1,${lines.length} @@`,
+          ...lines,
+        ].join("\n"),
+      )
+      .join("\n");
+    const { rows } = getCachedNativeReviewDiffData({
+      parsedDiff: buildReviewParsedDiff(patch, "git:working-tree"),
+      comments: [{ ...makeComment("On the link"), filePath: "entry", ...comment }],
+    });
+
+    expect(
+      rows.flatMap((row, index) =>
+        row.kind === "comment" ? [[row.commentText, rows[index - 1]?.content]] : [],
+      ),
+    ).toEqual([["On the link", anchor]]);
+  });
+
   it("keeps compact identities aligned through page append, filtering, comments, and source lookup", async () => {
     const scope = JSON.stringify({ remote: 'long-target\\"'.repeat(100) });
     const cache = new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();

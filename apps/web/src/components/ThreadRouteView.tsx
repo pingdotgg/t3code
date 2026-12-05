@@ -8,7 +8,7 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Link, Navigate, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T } from "gt-react";
 import { useEffect, useState } from "react";
 
@@ -72,6 +72,11 @@ export function ThreadRouteView({
   const scrolledOff = useLayoutStore(
     (state) => tabId !== null && state.scrolledOffTabIds.has(tabId),
   );
+  // Matches still name the thread being left while a navigation away from it loads. Only the
+  // view that redirects reads it, so tabs and background views do not re-render on navigations.
+  const navigating = useRouterState({
+    select: (state) => tabId === null && !background && state.isLoading,
+  });
   const draftId = target.kind === "draft" ? target.draftId : null;
   const draftSession = useComposerDraftStore((store) =>
     draftId === null ? null : store.getDraftSession(draftId),
@@ -175,11 +180,21 @@ export function ThreadRouteView({
         closeLayoutThread(target.threadRef);
         return;
       }
-      if (!background && environmentHasAnyThreads) {
+      // A navigation under way, such as archive opening the project's draft, is not replaced.
+      if (!background && environmentHasAnyThreads && !navigating) {
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, environmentHasAnyThreads, navigate, renderState, shellLive, tabId, target]);
+  }, [
+    background,
+    environmentHasAnyThreads,
+    navigate,
+    navigating,
+    renderState,
+    shellLive,
+    tabId,
+    target,
+  ]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;

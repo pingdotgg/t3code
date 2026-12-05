@@ -1,7 +1,10 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import {
+  boundPullRequestFilters,
+  combinePullRequestFilters,
+  parsePullRequestQuery,
+} from "@t3tools/client-runtime/pull-request-query";
 import {
   EnvironmentId,
   ProjectId,
@@ -26,6 +29,7 @@ import {
   pullRequestEntryViewer,
   pullRequestEnvironmentSetKey,
   pullRequestHostActions,
+  pullRequestProjectRefKey,
   resolveProjectScope,
   resolveSelectedEnvironmentId,
   type EnvironmentPullRequestEntry,
@@ -35,7 +39,11 @@ import {
   type PullRequestListOverride,
 } from "./pullRequestList.logic";
 import type { PullRequestExpectedHost } from "./PullRequestListFilters";
-import type { PullRequestListPreferences, PullRequestListSort } from "./pullRequestListPreferences";
+import {
+  boundPullRequestFilterText,
+  type PullRequestListPreferences,
+  type PullRequestListSort,
+} from "./pullRequestListPreferences";
 import {
   pullRequestProjectQueries,
   type PullRequestHostAvailability,
@@ -193,12 +201,14 @@ export function usePullRequestScope(
         }
       : null;
   const expectedHosts = (() => {
-    const byHost = new Map<string, PullRequestExpectedHost>();
-    for (const project of projects) {
+    const byHost = new Map<string, PullRequestExpectedHost & { projectKeys: string[] }>();
+    for (const project of scopedProject ? [scopedProject] : scopedProjectId ? [] : projects) {
       const kind = project.repositoryIdentity?.provider;
       if (kind === undefined) continue;
       const host = sourceControlClients.changeRequestHost(project.repositoryIdentity, kind);
-      if (!byHost.has(host)) byHost.set(host, { host, kind });
+      const entry = byHost.get(host) ?? { host, kind, projectKeys: [] };
+      entry.projectKeys.push(pullRequestProjectRefKey(project.environmentId, project.id));
+      byHost.set(host, entry);
     }
     return [...byHost.values()];
   })();
@@ -243,9 +253,11 @@ export function usePullRequestQueryFilters(search: PullRequestsSearch, typedQuer
     ...(search.labels ? { labels: search.labels.map((label) => [label]) } : {}),
   };
   const menuFiltered = Object.keys(menuFilters).length > 0;
-  const filters = { ...menuFilters, ...sentParsed.filters };
+  const filters = boundPullRequestFilters(
+    combinePullRequestFilters(menuFilters, sentParsed.filters),
+  );
   const hasFilters = Object.keys(filters).length > 0;
-  const localFilters = { ...menuFilters, ...typedParsed.filters };
+  const localFilters = combinePullRequestFilters(menuFilters, typedParsed.filters);
   const hasLocalFilters = Object.keys(localFilters).length > 0;
   return {
     sentQuery,
@@ -262,13 +274,35 @@ export function usePullRequestQueryFilters(search: PullRequestsSearch, typedQuer
   };
 }
 
+function mergePullRequestHosts<
+  Host extends PullRequestExpectedHost & { readonly projectKeys?: ReadonlyArray<string> },
+>(
+  base: ReadonlyArray<Host>,
+  incoming: PullRequestListResult["providers"],
+  refined?: ReadonlySet<string>,
+) {
+  const byHost = new Map(incoming.map((e) => [e.host.toLowerCase(), e] as const));
+  const seen = new Set(base.map((e) => e.host.toLowerCase()));
+  return [
+    ...base.flatMap(
+      (e) =>
+        byHost.get(e.host.toLowerCase()) ??
+        (e.projectKeys?.length && e.projectKeys.every((k) => refined?.has(k)) ? [] : e),
+    ),
+    ...[...byHost.values()].filter((e) => !seen.has(e.host.toLowerCase())),
+  ];
+}
+
 /**
  * The hosts the list has answered for (kept while a host filter narrows the answer), and the
  * groups as shown with measured sizes, optimistic actions, and the reader's sort.
  */
 export function usePullRequestDisplayGroups({
   answered,
+  allHostsAnswered,
   host,
+  hostScopeKey,
+  expectedHosts,
   groups,
   statsByRow,
   sortStatsByRow,
@@ -282,7 +316,10 @@ export function usePullRequestDisplayGroups({
   involvement,
 }: {
   answered: MergedPullRequestList | null;
+  allHostsAnswered: boolean;
   host: string | undefined;
+  hostScopeKey: string;
+  expectedHosts: ReturnType<typeof usePullRequestScope>["expectedHosts"];
   groups: ReadonlyArray<PullRequestGroup<EnvironmentPullRequestEntry>>;
   statsByRow: PullRequestDiffStats;
   sortStatsByRow: PullRequestDiffStats;
@@ -296,19 +333,32 @@ export function usePullRequestDisplayGroups({
   involvement: PullRequestInvolvement;
 }) {
   const [hostsState, setHostsState] = useState<{
+    readonly scope: string;
     readonly source: MergedPullRequestList | null;
-    readonly host: string | undefined;
+    readonly complete: boolean;
     readonly hosts: PullRequestListResult["providers"];
-  }>({ source: null, host: undefined, hosts: [] });
-  if (answered !== null && (hostsState.source !== answered || hostsState.host !== host)) {
+    readonly refined?: ReadonlySet<string> | undefined;
+  }>({ scope: hostScopeKey, source: null, complete: false, hosts: [] });
+  const sameScope = hostsState.scope === hostScopeKey;
+  const complete = !host && allHostsAnswered && !!answered?.providers.length;
+  const nextComplete = (sameScope && hostsState.complete) || complete;
+  const dirty =
+    answered && (hostsState.source !== answered || hostsState.complete !== nextComplete);
+  if (!sameScope || dirty) {
+    const reset = !sameScope || complete;
+    const providers = answered?.providers ?? [];
+    const prevRefined = reset ? [] : (hostsState.refined ?? []);
     setHostsState({
+      scope: hostScopeKey,
       source: answered,
-      host,
-      hosts:
-        host === undefined || hostsState.hosts.length === 0 ? answered.providers : hostsState.hosts,
+      complete: nextComplete,
+      hosts: reset ? providers : mergePullRequestHosts(hostsState.hosts, providers),
+      refined: new Set([...prevRefined, ...(answered?.refinedProjectKeys ?? [])]),
     });
   }
-  const hosts = hostsState.hosts;
+  const { hosts, refined } = sameScope ? hostsState : { hosts: [], refined: undefined };
+  const hostEntries =
+    sameScope && hostsState.complete ? hosts : mergePullRequestHosts(expectedHosts, hosts, refined);
   const displayGroups = (() => {
     const enriched = groups.map((group) => {
       const overridden = applyPullRequestOverrides(
@@ -351,7 +401,7 @@ export function usePullRequestDisplayGroups({
   );
 
   return {
-    hosts,
+    hostEntries,
     displayGroups,
     shownCount,
     hostActionsOf,
@@ -362,10 +412,6 @@ export function usePullRequestDisplayGroups({
 
 const MAX_SEARCH_LABEL_CANDIDATES = 100;
 
-function sliceSearchText(value: string) {
-  return value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
-}
-
 function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
   const values = (Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : []).slice(
     0,
@@ -375,7 +421,7 @@ function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
   const seen = new Set<string>();
   for (const rawValue of values) {
     if (typeof rawValue !== "string") continue;
-    const value = sliceSearchText(rawValue.trim());
+    const value = boundPullRequestFilterText(rawValue.trim());
     const key = value.toLowerCase();
     if (value.length === 0 || seen.has(key)) continue;
     labels.push(value);
@@ -415,14 +461,18 @@ export function validatePullRequestsSearch(raw: Record<string, unknown>): PullRe
     projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
     environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)),
     ...(projectEnvironmentId ? { projectEnvironmentId } : {}),
-    host: searchString(raw.host, 200),
+    host:
+      typeof raw.host === "string"
+        ? boundPullRequestFilterText(raw.host.trim()) || undefined
+        : undefined,
     selectedProjectId: Option.getOrUndefined(decodeProjectId(raw.selectedProjectId)),
     selectedHost: searchString(raw.selectedHost, 200),
     selectedEnvironmentId: Option.getOrUndefined(decodeEnvironmentId(raw.selectedEnvironmentId)),
     // Keep every query as text so a numeric or structured value still searches.
     q:
       raw.q !== undefined && raw.q !== null && raw.q !== ""
-        ? sliceSearchText(typeof raw.q === "string" ? raw.q : JSON.stringify(raw.q))
+        ? boundPullRequestFilterText(typeof raw.q === "string" ? raw.q : JSON.stringify(raw.q)) ||
+          undefined
         : undefined,
     draft: raw.draft === "only" || raw.draft === "hide" ? raw.draft : undefined,
     review:
@@ -434,7 +484,9 @@ export function validatePullRequestsSearch(raw: Record<string, unknown>): PullRe
         : undefined,
     checks: raw.checks === "passing" || raw.checks === "failing" ? raw.checks : undefined,
     author:
-      typeof raw.author === "string" ? sliceSearchText(raw.author.trim()) || undefined : undefined,
+      typeof raw.author === "string"
+        ? boundPullRequestFilterText(raw.author.trim()) || undefined
+        : undefined,
     labels: pullRequestSearchLabels(raw.labels),
   };
 }
