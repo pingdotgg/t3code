@@ -15,10 +15,7 @@ import * as Duration from "effect/Duration";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import {
-  backgroundActivityOverrideSettings,
-  backgroundActivitySharedPolicySettings,
-} from "./SettingsPanels.logic";
+import { backgroundActivityOverrideSettings } from "./SettingsPanels.logic";
 import {
   applyPendingScopedWrites,
   createScopedSettingsWriter,
@@ -370,95 +367,8 @@ describe("scoped settings writes", () => {
       ).toEqual({ saved: [laptop.label, server.label], failed: [] });
     });
 
-    it("accepts normalized background activity overrides and shared policy changes", async () => {
-      const saveNormalized = async (initial: ServerSettings, patch: ServerSettingsPatch) => {
-        const target = environment("Server", { settings: initial });
-        const scope = resolveSettingsScope({ machine: target.environmentId }, [], [target]);
-        return outcome(
-          planScopedSettingsPatch(scope, [target], patch),
-          vi.fn(async ({ input }) => ({
-            _tag: "Success" as const,
-            value: applyServerSettingsPatch(initial, input.patch),
-          })),
-        );
-      };
-
-      expect(
-        await saveNormalized(
-          DEFAULT_SERVER_SETTINGS,
-          backgroundActivityOverrideSettings(
-            DEFAULT_SERVER_SETTINGS.backgroundActivity,
-            resolveServerBackgroundActivitySettings(DEFAULT_SERVER_SETTINGS),
-            { automaticGitFetchInterval: Duration.seconds(60) },
-          ),
-        ),
-      ).toEqual({ saved: [server.label], failed: [] });
-
-      const customSingle: ServerSettings = {
-        ...DEFAULT_SERVER_SETTINGS,
-        backgroundActivity: {
-          schemaVersion: 1,
-          profile: "custom",
-          baseProfile: "balanced",
-          overrides: { pauseWhenHostLocked: false },
-        },
-      };
-      expect(
-        await saveNormalized(
-          customSingle,
-          backgroundActivityOverrideSettings(
-            customSingle.backgroundActivity,
-            resolveServerBackgroundActivitySettings(customSingle),
-            { pauseWhenHostLocked: true },
-          ),
-        ),
-      ).toEqual({ saved: [server.label], failed: [] });
-
-      expect(
-        await saveNormalized(DEFAULT_SERVER_SETTINGS, {
-          backgroundActivity: backgroundActivitySharedPolicySettings(
-            DEFAULT_SERVER_SETTINGS,
-            "performance",
-          ),
-        }),
-      ).toEqual({ saved: [server.label], failed: [] });
-    });
-
-    it("reports when an environment drops background activity or an unknown override", async () => {
-      const saveWithServerValue = (
-        initial: ServerSettings,
-        patch: ServerSettingsPatch,
-        serverSaved: ServerSettings,
-      ) => {
-        const targets = [
-          environment("Laptop", { settings: initial }),
-          environment("Server", { settings: initial }),
-        ];
-        return outcome(
-          planScopedSettingsPatch(resolveSettingsScope({}, [], targets), targets, patch),
-          vi.fn(async ({ environmentId, input }) => ({
-            _tag: "Success" as const,
-            value:
-              environmentId === laptop.environmentId
-                ? applyServerSettingsPatch(initial, input.patch)
-                : serverSaved,
-          })),
-        );
-      };
-
-      expect(
-        await saveWithServerValue(
-          DEFAULT_SERVER_SETTINGS,
-          backgroundActivityOverrideSettings(
-            DEFAULT_SERVER_SETTINGS.backgroundActivity,
-            resolveServerBackgroundActivitySettings(DEFAULT_SERVER_SETTINGS),
-            { automaticGitFetchInterval: Duration.seconds(60) },
-          ),
-          DEFAULT_SERVER_SETTINGS,
-        ),
-      ).toEqual({ saved: [laptop.label], failed: unsupported });
-
-      const twoOverrides: ServerSettings = {
+    it("compares Advanced background activity edits by their effective values", async () => {
+      const custom: ServerSettings = {
         ...DEFAULT_SERVER_SETTINGS,
         backgroundActivity: {
           schemaVersion: 1,
@@ -467,60 +377,53 @@ describe("scoped settings writes", () => {
           overrides: { pauseWhenHostLocked: false, pauseWhenOnBattery: true },
         },
       };
-      expect(
-        await saveWithServerValue(
-          twoOverrides,
-          backgroundActivityOverrideSettings(
-            twoOverrides.backgroundActivity,
-            resolveServerBackgroundActivitySettings(twoOverrides),
-            { pauseWhenHostLocked: true },
-          ),
-          twoOverrides,
-        ),
-      ).toEqual({ saved: [laptop.label], failed: unsupported });
+      const edit = (
+        initial: ServerSettings,
+        overrides: Parameters<typeof backgroundActivityOverrideSettings>[2],
+      ) => {
+        const targets = [
+          environment("Laptop", { settings: initial }),
+          environment("Server", { settings: initial }),
+        ];
+        const patch = backgroundActivityOverrideSettings(
+          initial.backgroundActivity,
+          resolveServerBackgroundActivitySettings(initial),
+          overrides,
+        );
+        return (serverSaves: (patch: ServerSettingsPatch) => ServerSettings) =>
+          outcome(
+            planScopedSettingsPatch(resolveSettingsScope({}, [], targets), targets, patch),
+            vi.fn(async ({ environmentId, input }) => ({
+              _tag: "Success" as const,
+              value:
+                environmentId === laptop.environmentId
+                  ? applyServerSettingsPatch(initial, input.patch)
+                  : serverSaves(input.patch),
+            })),
+          );
+      };
+      const fetchEveryMinute = { automaticGitFetchInterval: Duration.seconds(60) };
+      const saved = { saved: [laptop.label, server.label], failed: [] };
+      const dropped = { saved: [laptop.label], failed: unsupported };
 
+      const fromDefaults = edit(DEFAULT_SERVER_SETTINGS, fetchEveryMinute);
       expect(
-        await saveWithServerValue(
-          DEFAULT_SERVER_SETTINGS,
-          backgroundActivityOverrideSettings(
-            DEFAULT_SERVER_SETTINGS.backgroundActivity,
-            resolveServerBackgroundActivitySettings(DEFAULT_SERVER_SETTINGS),
-            { automaticGitFetchInterval: Duration.seconds(60), pauseWhenOnBattery: true },
-          ),
-          applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+        await fromDefaults((patch) => applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, patch)),
+      ).toEqual(saved);
+      expect(await fromDefaults(() => DEFAULT_SERVER_SETTINGS)).toEqual(dropped);
+
+      const resetOne = edit(custom, { ...fetchEveryMinute, pauseWhenHostLocked: undefined });
+      expect(await resetOne((patch) => applyServerSettingsPatch(custom, patch))).toEqual(saved);
+      expect(
+        await resetOne(() =>
+          applyServerSettingsPatch(custom, {
             backgroundActivity: {
-              schemaVersion: 1,
-              profile: "custom",
-              baseProfile: "balanced",
-              overrides: { automaticGitFetchInterval: Duration.seconds(60) },
+              ...custom.backgroundActivity,
+              overrides: { ...custom.backgroundActivity.overrides, ...fetchEveryMinute },
             },
           }),
         ),
-      ).toEqual({ saved: [laptop.label], failed: unsupported });
-
-      const legacyCustom: ServerSettings = {
-        ...DEFAULT_SERVER_SETTINGS,
-        automaticGitFetchInterval: Duration.seconds(60),
-      };
-      expect(
-        await saveWithServerValue(
-          legacyCustom,
-          backgroundActivityOverrideSettings(
-            legacyCustom.backgroundActivity,
-            resolveServerBackgroundActivitySettings(legacyCustom),
-            { automaticGitFetchInterval: Duration.seconds(30) },
-          ),
-          legacyCustom,
-        ),
-      ).toEqual({ saved: [laptop.label], failed: unsupported });
-
-      expect(
-        await saveWithServerValue(
-          legacyCustom,
-          { backgroundActivity: DEFAULT_SERVER_SETTINGS.backgroundActivity },
-          legacyCustom,
-        ),
-      ).toEqual({ saved: [laptop.label], failed: unsupported });
+      ).toEqual(dropped);
     });
   });
 

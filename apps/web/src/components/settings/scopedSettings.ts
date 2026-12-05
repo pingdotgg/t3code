@@ -16,7 +16,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { normalizeServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
@@ -535,13 +535,20 @@ function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | un
   if (saved === undefined) return [];
   return Object.entries(write.patch).flatMap(([key, value]) => {
     if (key === "backgroundActivity" && write.patch.backgroundActivity !== undefined) {
-      const before = normalizeServerBackgroundActivitySettings(write.previous);
-      const expected = applyServerSettingsPatch(write.previous, {
-        backgroundActivity: write.patch.backgroundActivity,
-      }).backgroundActivity;
-      const after = normalizeServerBackgroundActivitySettings(saved);
-      return (!Equal.equals(expected, before) && Equal.equals(after, before)) ||
-        writeWasDropped(expected, before, after)
+      // Servers normalize this object, so compare effective values rather than the raw patch.
+      const before = resolveServerBackgroundActivitySettings(write.previous);
+      const expected = resolveServerBackgroundActivitySettings(
+        applyServerSettingsPatch(write.previous, {
+          backgroundActivity: write.patch.backgroundActivity,
+        }),
+      );
+      const after = resolveServerBackgroundActivitySettings(saved);
+      const fields = Object.keys(before) as Array<keyof typeof before>;
+      return fields.some(
+        (field) =>
+          !Equal.equals(expected[field], before[field]) &&
+          Equal.equals(after[field], before[field]),
+      )
         ? [key]
         : [];
     }
