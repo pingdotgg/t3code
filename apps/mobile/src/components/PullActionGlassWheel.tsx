@@ -7,7 +7,6 @@ import {
   Text,
   VStack,
   ZStack,
-  useNativeState,
 } from "@expo/ui/swift-ui";
 import {
   Animation,
@@ -19,14 +18,9 @@ import {
   glassEffectId,
   offset,
   opacity,
-  symbolEffect,
 } from "@expo/ui/swift-ui/modifiers";
 import { useId, type ComponentProps } from "react";
-import Animated, {
-  interpolate,
-  useAnimatedReaction,
-  useAnimatedStyle,
-} from "react-native-reanimated";
+import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 import { useResolveClassNames } from "uniwind";
 
 import { PULL_THRESHOLD as THRESHOLD } from "./pull-action-wheel";
@@ -46,10 +40,12 @@ const ITEM = 68;
 const BAR_HEIGHT = 56;
 const BAR_PADDING = 4;
 const LENS_GROW = 8;
+const LENS_READY_SWELL = 6;
 const LENS_HIDDEN_SHRINK = 16;
 const LENS_SYMBOL = 19;
 const HOST_WIDTH = 280;
-const HOST_HEIGHT = BAR_HEIGHT + LENS_GROW + 16;
+const STACK_HEIGHT = BAR_HEIGHT + LENS_GROW + LENS_READY_SWELL;
+const HOST_HEIGHT = STACK_HEIGHT + 16;
 
 const DISABLED_OPACITY = 0.35;
 
@@ -61,18 +57,6 @@ function systemName(action: PullAction) {
 
 function slotX(index: number, count: number) {
   return (index - (count - 1) / 2) * ITEM;
-}
-
-function useReadyBounce(wheel: PullActionWheelState, index: number) {
-  const { ready, selected } = wheel;
-  const trigger = useNativeState(0);
-  useAnimatedReaction(
-    () => ready.get() && selected.get() === index,
-    (lit, previous) => {
-      if (lit && previous === false) trigger.set(trigger.get() + 1);
-    },
-  );
-  return trigger;
 }
 
 function useGlassPalette(screenColor: string) {
@@ -145,9 +129,16 @@ function LensWheel(props: {
   const lensTint =
     lensVisible && view.ready && shownAction?.enabled ? palette.tone[shownAction.tone] : null;
   const lensShrink = lensVisible ? 0 : LENS_HIDDEN_SHRINK;
+  const lensSwell = lensTint ? LENS_READY_SWELL : 0;
   return (
     <Namespace id={namespaceId}>
-      <ZStack modifiers={[animation(SPRING, view.selected), animation(SPRING, view.ready)]}>
+      <ZStack
+        modifiers={[
+          frame({ height: STACK_HEIGHT }),
+          animation(SPRING, view.selected),
+          animation(SPRING, view.ready),
+        ]}
+      >
         <Capsule
           modifiers={[
             foregroundStyle("clear"),
@@ -160,8 +151,8 @@ function LensWheel(props: {
             modifiers={[
               foregroundStyle("clear"),
               frame({
-                width: ITEM + LENS_GROW - lensShrink,
-                height: BAR_HEIGHT + LENS_GROW - lensShrink,
+                width: ITEM + LENS_GROW + lensSwell - lensShrink,
+                height: BAR_HEIGHT + LENS_GROW + lensSwell - lensShrink,
               }),
               glassEffect({
                 glass: lensTint ? { variant: "regular", tint: lensTint } : { variant: "clear" },
@@ -175,14 +166,7 @@ function LensWheel(props: {
         </GlassEffectContainer>
         <HStack spacing={0}>
           {actions.map((action, index) => (
-            <LensItem
-              key={action.id}
-              wheel={props.wheel}
-              view={view}
-              palette={palette}
-              action={action}
-              index={index}
-            />
+            <LensItem key={action.id} view={view} palette={palette} action={action} index={index} />
           ))}
         </HStack>
       </ZStack>
@@ -191,14 +175,12 @@ function LensWheel(props: {
 }
 
 function LensItem(props: {
-  readonly wheel: PullActionWheelState;
   readonly view: PullWheelView;
   readonly palette: GlassPalette;
   readonly action: PullAction;
   readonly index: number;
 }) {
   const { view, palette, action, index } = props;
-  const bounce = useReadyBounce(props.wheel, index);
   const picked = view.selected === index;
   const ready = picked && view.ready && action.enabled;
   const tone = palette.tone[action.tone];
@@ -214,11 +196,7 @@ function LensItem(props: {
     >
       <Image
         systemName={systemName(action)}
-        modifiers={[
-          font({ size: LENS_SYMBOL, weight: "semibold" }),
-          foregroundStyle(symbolColor),
-          symbolEffect({ effect: "bounce" }, { value: bounce }),
-        ]}
+        modifiers={[font({ size: LENS_SYMBOL, weight: "semibold" }), foregroundStyle(symbolColor)]}
       />
       <Text modifiers={[font({ size: 10, weight: "semibold" }), foregroundStyle(labelColor)]}>
         {action.label}
