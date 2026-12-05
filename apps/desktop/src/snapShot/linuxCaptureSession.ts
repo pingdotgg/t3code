@@ -2,11 +2,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import * as NodeWorkerThreads from "node:worker_threads";
 import type { SnapShotKeyChord } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { nativeImage } from "electron";
-import type { LinuxCaptureResizeRequest } from "./LinuxCaptureResizeWorker.ts";
+import { BrowserWindow, nativeImage } from "electron";
+
+import { LINUX_CAPTURE_RESIZE_CHANNEL } from "../ipc/channels.ts";
+import { linuxCaptureTargetSize } from "./linuxCaptureSize.ts";
 
 // Keep dbus-next out of desktop detection and PNG reads in the main process.
 
@@ -123,28 +124,37 @@ export function portalShortcutTrigger(shortcut: SnapShotKeyChord): string {
 const PNG_HEADER = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const MAX_PNG_BYTES = 32 * 1024 * 1024;
 
-const MAX_WIDTH = 2_560;
-const MAX_HEIGHT = 1_600;
-
-function shrinkInWorker(png: Buffer): Promise<Buffer | undefined> {
-  return new Promise((resolve) => {
-    const worker = new NodeWorkerThreads.Worker(
-      NodePath.join(__dirname, "snapShot", "LinuxCaptureResizeWorker.cjs"),
-    );
-    const finish = (result: Buffer | undefined) => {
-      resolve(result);
-      void worker.terminate();
+/**
+ * Shrinks a capture with nativeImage in a hidden sandboxed renderer, so the decode, resize and
+ * encode of a 4K+ capture do not block the main loop. Resolves to the preload's reply; rejects
+ * when the renderer itself fails.
+ */
+function resizeInRenderer(png: Buffer): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const window = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        preload: NodePath.join(__dirname, "linux-capture-resize-preload.cjs"),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    const { webContents } = window;
+    const finish = (settle: () => void) => {
+      settle();
+      if (!window.isDestroyed()) window.destroy();
     };
-    worker.once("message", (result: ArrayBuffer | undefined) =>
-      finish(result ? Buffer.from(result) : undefined),
-    );
-    worker.once("error", () => finish(undefined));
-    worker.once("exit", () => finish(undefined));
-    const copy = new Uint8Array(png).buffer;
-    worker.postMessage(
-      { png: copy, maxWidth: MAX_WIDTH, maxHeight: MAX_HEIGHT } satisfies LinuxCaptureResizeRequest,
-      [copy],
-    );
+    let sent = false;
+    webContents.ipc.on(LINUX_CAPTURE_RESIZE_CHANNEL, (_event, reply?: string | null) => {
+      if (sent) return finish(() => resolve(reply ?? null));
+      sent = true;
+      webContents.send(LINUX_CAPTURE_RESIZE_CHANNEL, png);
+    });
+    const fail = () => finish(() => reject(new Error("The capture resize renderer failed.")));
+    webContents.once("render-process-gone", fail);
+    webContents.once("preload-error", fail);
+    window.loadURL("about:blank").catch(fail);
   });
 }
 
@@ -152,27 +162,18 @@ export async function resizeLinuxCapture(png: Buffer): Promise<Buffer> {
   if (png.length > MAX_PNG_BYTES || !png.subarray(0, 8).equals(PNG_HEADER)) {
     throw new Error("Invalid or oversized window screenshot.");
   }
-  // Decoding, resizing and encoding a 4K+ capture blocks the main loop for hundreds of ms.
-  // The worker covers plain 8-bit RGB(A); anything else, or any worker failure, uses nativeImage.
   const oversized =
     png.length >= 24 &&
     png.toString("latin1", 12, 16) === "IHDR" &&
-    (png.readUInt32BE(16) > MAX_WIDTH || png.readUInt32BE(20) > MAX_HEIGHT);
-  const shrunk = oversized ? await shrinkInWorker(png).catch(() => undefined) : undefined;
-  if (shrunk) return shrunk;
+    linuxCaptureTargetSize({ width: png.readUInt32BE(16), height: png.readUInt32BE(20) });
+  const reply = oversized ? await resizeInRenderer(png).catch(() => undefined) : undefined;
+  if (reply === "") throw new Error("The window screenshot is empty.");
+  if (reply === null) return png;
+  if (reply !== undefined) return Buffer.from(reply.slice(reply.indexOf(",") + 1), "base64");
   const image = nativeImage.createFromBuffer(png);
   if (image.isEmpty()) throw new Error("The window screenshot is empty.");
-  const { width, height } = image.getSize();
-  const scale = Math.min(MAX_WIDTH / width, MAX_HEIGHT / height, 1);
-  return scale < 1
-    ? image
-        .resize({
-          width: Math.max(1, Math.round(width * scale)),
-          height: Math.max(1, Math.round(height * scale)),
-          quality: "best",
-        })
-        .toPNG()
-    : png;
+  const size = linuxCaptureTargetSize(image.getSize());
+  return size ? image.resize({ ...size, quality: "best" }).toPNG() : png;
 }
 
 export async function readPortalPng(uri: string): Promise<Buffer> {
