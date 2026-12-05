@@ -67,9 +67,6 @@ export function savedBackendStatus(
     case "connecting":
       return { text: resolve(msg("Connecting")), tone: "muted" };
     case "reconnecting":
-      if (connection.awaitingApproval) {
-        return { text: error ?? resolve(msg("Waiting for approval")), tone: "muted" };
-      }
       return {
         text: error ? resolve(msg`Reconnecting: ${{ error }}`) : resolve(msg("Reconnecting")),
         tone: "error",
@@ -162,7 +159,7 @@ export function SavedBackendListRow({
   const status = savedBackendStatus(environment, messages);
   const serverVersion = environment.serverConfig?.environment.serverVersion ?? null;
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
-  const { diagnosis, state: connectionState, relayOnly } = useConnectionDiagnosis(environment);
+  const { diagnosis, state: connectionState } = useConnectionDiagnosis(environment);
   const prepared = usePreparedConnection(environmentId);
   const connectedTarget = isConnected && prepared._tag === "Some" ? prepared.value.target : null;
   const mcpUrl = environmentMcpUrl({
@@ -283,7 +280,6 @@ export function SavedBackendListRow({
               hostLabel={environment.label}
               diagnosis={diagnosis}
               onRetry={() => void retryNow(environmentId)}
-              onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
             />
           ) : null}
           {routesOpen && (
@@ -342,12 +338,10 @@ export function SavedBackendListRow({
             environmentId={environmentId}
             serverConfig={environment.serverConfig}
           />
-          {environment.relayManaged ? null : (
-            <MenuItem onClick={() => setRenameOpen(true)}>
-              <PencilIcon />
-              <T>Rename…</T>
-            </MenuItem>
-          )}
+          <MenuItem onClick={() => setRenameOpen(true)}>
+            <PencilIcon />
+            <T>Rename…</T>
+          </MenuItem>
           <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
             <RouteIcon />
             {routesOpen ? gt`Hide routes` : gt`Routes`}

@@ -1,6 +1,5 @@
 /**
- * `<img>`, `EventSource`, and `WebSocket` cannot set bearer or DPoP headers, so bearer and DPoP
- * connections mint a short-lived WebSocket ticket and pass it as `wsTicket`, the same way the
+ * Bearer connections mint a short-lived WebSocket ticket and pass it as `wsTicket`, the same way the
  * app's own `/ws` upgrade authenticates. Callers fetch a fresh one each time they (re)connect a
  * stream.
  */
@@ -9,10 +8,8 @@ import * as Redacted from "effect/Redacted";
 import type { HttpClient } from "effect/http";
 
 import { issueWebSocketTicketWithFallback } from "../authorization/remote.ts";
-import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
-import * as ManagedRelay from "../relay/managedRelay.ts";
 import type { RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import type { DeviceHubAccess } from "../device/hubAccess.ts";
@@ -25,18 +22,10 @@ const TICKET_TIMEOUT_MS = 8_000;
 export const mintMediaTicket = Effect.fn("clientRuntime.state.mintMediaTicket")(function* (
   prepared: PreparedConnection,
 ) {
-  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(
-    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
-  );
-  // Each attempt signs its own URL, so the bare-path fallback carries a matching DPoP proof.
   return yield* issueWebSocketTicketWithFallback("media", (use) =>
     executeAuthenticatedEnvironmentHttpRequest({
       prepared,
-      signer,
-      remoteAuthorization,
       group: "auth",
-      method: "POST",
       url: (urls) =>
         use === undefined ? urls.webSocketTicket() : urls.webSocketTicketFor({ params: { use } }),
       timeoutMs: TICKET_TIMEOUT_MS,

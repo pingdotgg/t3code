@@ -24,7 +24,6 @@ vi.mock(import("../../state/environments"), async (original) => ({
         environmentId: EnvironmentId.make("desk"),
         label: "Desk",
         displayUrl: "http://localhost:12345",
-        relayManaged: false,
         entry: {
           target: new PrimaryConnectionTarget({
             environmentId: EnvironmentId.make("desk"),
@@ -76,11 +75,7 @@ const hub: FleetEnvironmentInput = {
 const renderSettingsMap = () =>
   render(
     <AppRouteModal label="Settings">
-      <EnvironmentsMap
-        onAddEnvironment={() => {}}
-        renderSavedEnvironment={() => null}
-        renderConnectMachine={() => null}
-      />
+      <EnvironmentsMap onAddEnvironment={() => {}} renderSavedEnvironment={() => null} />
     </AppRouteModal>,
     { router: "/settings/connections" },
   );
@@ -148,7 +143,6 @@ describe("EnvironmentsMap", () => {
     const graph = buildFleetGraph({
       clientLabel: "This browser",
       environments: [hub],
-      connectMachines: [],
       now: linkedAt,
     });
     const [stack] = fleetStacks(graph, new Set());
@@ -166,7 +160,6 @@ describe("EnvironmentsMap", () => {
           onLinkBack={() => {}}
           onToggleStack={() => {}}
           renderSavedEnvironment={() => null}
-          renderConnectMachine={() => null}
           onAddEnvironment={() => {}}
         />
       </AppRouteModal>,

@@ -3,8 +3,6 @@ import {
   AVAILABLE_CONNECTION_STATE,
   type ConnectionDiagnosis,
   connectionDiagnosisText,
-  connectionRoutes,
-  hasRelayRoute,
   presentConnectionDiagnosis,
 } from "@t3tools/client-runtime/connection";
 import { AsyncResult } from "effect/reactivity";
@@ -33,8 +31,6 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
     () => AVAILABLE_CONNECTION_STATE,
   );
-  const routes = connectionRoutes(environment.entry);
-  const relayOnly = routes.length === 1 && hasRelayRoute(environment.entry);
   const phase = environment.connection.phase;
   const diagnosis =
     environment.entry.enabled && phase !== "connected" && phase !== "unsupported"
@@ -42,15 +38,13 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
           {
             hostLabel: environment.label,
             state,
-            via: relayOnly ? "relay" : "direct",
-            relayStatus: null,
             clientVersion: APP_VERSION,
             serverVersion: environment.serverConfig?.environment.serverVersion,
           },
           m,
         )
       : null;
-  return { diagnosis, state, relayOnly };
+  return { diagnosis, state };
 }
 
 /** The failure headline alone, for banners outside Settings. */
@@ -134,12 +128,10 @@ export function ConnectionDiagnosisPanel({
   hostLabel,
   diagnosis,
   onRetry,
-  onAddRoute,
 }: {
   readonly hostLabel: string;
   readonly diagnosis: ConnectionDiagnosis;
   readonly onRetry: () => void;
-  readonly onAddRoute: (() => void) | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -186,16 +178,6 @@ export function ConnectionDiagnosisPanel({
             <li key={step}>{step}</li>
           ))}
         </ol>
-        {diagnosis.moreInfoUrl ? (
-          <a
-            href={diagnosis.moreInfoUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
-          >
-            <T>More info</T>
-          </a>
-        ) : null}
       </div>
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 font-mono text-muted-foreground">
         {diagnosis.facts.map(([label, value]) => (
@@ -220,11 +202,6 @@ export function ConnectionDiagnosisPanel({
         >
           <T>Copy diagnostics</T>
         </Button>
-        {onAddRoute ? (
-          <Button type="button" size="xs" variant="outline" onClick={onAddRoute}>
-            <T>Add direct route</T>
-          </Button>
-        ) : null}
       </div>
     </div>
   );
