@@ -569,7 +569,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
   );
 
   it.effect.skipIf(!symlinksSupported)(
-    "replaces an old link from the profile's plugins folder to the user's",
+    "replaces an old link from the profile's plugins folder to the user's, except on Windows",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -591,6 +591,8 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.makeDirectory(path.dirname(profilePlugins), { recursive: true });
         yield* fs.symlink(userPlugins, profilePlugins);
 
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, platform: "win32" });
+        expect(yield* fs.readLink(profilePlugins)).toBe(userPlugins);
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readDirectory(profilePlugins)).toEqual(["on"]);
         expect(yield* fs.readLink(path.join(profilePlugins, "on"))).toBe(
