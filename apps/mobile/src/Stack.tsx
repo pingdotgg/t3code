@@ -141,6 +141,7 @@ import { SettingsProjectGroupingRouteScreen } from "./features/settings/Settings
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { AgentActivityRouteScreen } from "./features/agent-awareness/AgentActivityRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
@@ -148,7 +149,11 @@ import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNo
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
 import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
-import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
+import {
+  isSettingsRoute,
+  openSettings,
+  settingsOpenIn,
+} from "./features/settings/settings-navigation";
 import { DEFAULT_SETTINGS_PAGE } from "./features/layout/workspace/workspace-tab-navigation";
 import {
   isWorkspaceOverlayRoute,
@@ -197,7 +202,8 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsVoice: msg("Voice"),
   SettingsFollowUp: msg("Chat", { $context: "noun, settings page title" }),
   SettingsModelSwitcher: msg("Model Switcher"),
-  SettingsScheduledTasks: msg("Scheduled tasks"),
+  SettingsScheduledTasks: msg("Automations"),
+  AgentActivity: msg("Agent activity"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
@@ -479,11 +485,18 @@ function RootStackLayout(props: {
 }) {
   const pathname = rootPathnameFromState(props.state);
   const workspaceLocation = workspaceLocationFromState(props.state);
-  const settingsOpen = settingsOpenIn(
-    props.state.routes
-      .slice(0, props.state.index + 1)
-      .filter((route) => !isWorkspaceOverlayRoute(route.name)),
-  );
+  const workspaceRoutes = props.state.routes
+    .slice(0, props.state.index + 1)
+    .filter((route) => !isWorkspaceOverlayRoute(route.name));
+  const settingsFilterOpen =
+    settingsOpenIn(workspaceRoutes) ||
+    (isSettingsRoute(workspaceLocation.routeName ?? "") &&
+      workspaceRoutes.some(
+        ({ name }) =>
+          name === "SettingsProjectOverview" ||
+          name === "SettingsScheduledTasks" ||
+          name === "SettingsEnvironments",
+      ));
   // The flow follows the draft route even while a pushed Thread covers it, so
   // its state lives exactly as long as the route.
   const draftRoute = props.state.routes.findLast(isDraftThreadRoute);
@@ -505,7 +518,7 @@ function RootStackLayout(props: {
     >
       <HardwareKeyboardCommandProvider pathname={pathname}>
         <ShowcaseReadyMarker />
-        <SettingsEnvironmentFilterProvider open={settingsOpen}>
+        <SettingsEnvironmentFilterProvider open={settingsFilterOpen}>
           <WorkspaceConnectionStatusProvider>
             <AndroidWorkspaceTabsProvider state={props.state}>
               <AdaptiveWorkspaceLayout
@@ -593,6 +606,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
         contentStyle: { backgroundColor: "transparent" },
         ...compactBrandHeaderOptions,
       },
+    }),
+    AgentActivity: createNativeStackScreen({
+      screen: AgentActivityRouteScreen,
+      linking: "activity",
+      options: pageRoute(),
     }),
     PullRequest: createNativeStackScreen({
       screen: PullRequestRouteScreen,

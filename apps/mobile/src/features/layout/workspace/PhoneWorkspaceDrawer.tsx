@@ -1,4 +1,4 @@
-import { useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
@@ -17,7 +17,6 @@ import { AppText, AppTextInput } from "../../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../../components/ui/AppSymbol";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
-import { openSettings } from "../../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
@@ -92,12 +91,17 @@ export function PhoneWorkspaceDrawer(props: {
     {
       label: gt("Projects"),
       icon: "folder",
-      onPress: () => openSettings(navigation, "SettingsProjectOverview"),
+      onPress: () => navigation.dispatch(StackActions.push("SettingsProjectOverview")),
     },
     {
-      label: gt("Scheduled tasks"),
+      label: gt("Agent activity"),
+      icon: "bolt.circle",
+      onPress: () => navigation.dispatch(StackActions.push("AgentActivity")),
+    },
+    {
+      label: gt("Automations"),
       icon: "clock",
-      onPress: () => openSettings(navigation, "SettingsScheduledTasks"),
+      onPress: () => navigation.dispatch(StackActions.push("SettingsScheduledTasks")),
     },
     {
       label: gt("Pull requests"),
@@ -110,6 +114,11 @@ export function PhoneWorkspaceDrawer(props: {
       onPress: () => selectTab("issues"),
     },
     { label: gt("Usage"), icon: "chart.bar.xaxis", onPress: () => selectTab("usage") },
+    {
+      label: gt("Environments"),
+      icon: "desktopcomputer",
+      onPress: () => navigation.dispatch(StackActions.push("SettingsEnvironments")),
+    },
     { label: gt("Settings"), icon: "gearshape", onPress: () => selectTab("settings") },
   ];
 

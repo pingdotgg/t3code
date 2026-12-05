@@ -22,6 +22,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { Fragment, type ReactNode, useId, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useNowMinuteMs } from "../../lib/clock";
+import { relativeTime } from "../../lib/time";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Defs, Path, Pattern, Rect, Svg } from "react-native-svg";
@@ -34,7 +35,16 @@ import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
-import { usageProviderKind, useProviderColors } from "./usageProviders";
+import { usageProviderKind, useQuotaColors } from "./usageProviders";
+import { QuotaWindow } from "./QuotaWindow";
+import {
+  antigravityQuotaWindow,
+  isAntigravitySource,
+  quotaReadingOutdated,
+  quotaReserve,
+  quotaResetExpired,
+  quotaSourceRefreshFailed,
+} from "./quotaPace";
 
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),
@@ -178,6 +188,7 @@ function PoolWindowCard({
   label,
   description,
   wide,
+  failedEnvironmentIds,
 }: {
   readonly pool: LimitPoolWindow;
   readonly color: string;
@@ -186,6 +197,7 @@ function PoolWindowCard({
   readonly label?: string | null;
   readonly description?: string;
   readonly wide: boolean;
+  readonly failedEnvironmentIds: ReadonlySet<EnvironmentId>;
 }) {
   const navigation = useNavigation();
   const gt = useGT();
@@ -197,6 +209,19 @@ function PoolWindowCard({
   const inlineReset = wide && segmentWidth >= 150;
   const inlineName = wide && segmentWidth >= 220;
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+  const memberFailed = (account: LimitAccount) =>
+    account.limits.unavailable?.reason === "probeFailed" ||
+    account.environments.some((environment) => failedEnvironmentIds.has(environment.environmentId));
+  const allFresh = pool.members.every(
+    ({ account, window }) =>
+      quotaReserve(window, account.limits.checkedAt, now, memberFailed(account)) !== null,
+  );
+  const outdated = pool.members.some(({ account, window }) =>
+    quotaReadingOutdated(window, account.limits.checkedAt, now, memberFailed(account)),
+  );
+  const oldestCheck = Math.min(
+    ...pool.members.map(({ account }) => Date.parse(account.limits.checkedAt)),
+  );
   const openAccount = (account: LimitAccount) =>
     navigation.navigate("SettingsUsageAccount", {
       accountKey: account.key,
@@ -204,6 +229,55 @@ function PoolWindowCard({
       windowKind: pool.kind,
       environmentIds,
     });
+  const singleMember = pool.columns.length === 1 ? pool.members[0] : undefined;
+  if (singleMember && !wide) {
+    const { account, window } = singleMember;
+    const checkedAt = account.limits.checkedAt;
+    const checked = Date.parse(checkedAt);
+    const failed = memberFailed(account);
+    const credits = account.limits.resetCredits?.availableCount ?? 0;
+    const windowColor = normalizeProviderAccentColor(account.accentColor) ?? color;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint={gt("Show account details")}
+        onPress={() => openAccount(account)}
+        className="overflow-hidden rounded-[24px] bg-grouped-card active:opacity-80"
+      >
+        <View
+          pointerEvents="none"
+          className="absolute inset-0"
+          style={{ backgroundColor: windowColor, opacity: 0.06 }}
+        />
+        <View className="gap-3 p-4">
+          {Number.isFinite(checked) ? (
+            <Text className="text-xs text-foreground-tertiary">
+              {gt("Updated {time} ago", { time: relativeTime(checkedAt, now, m) })}
+            </Text>
+          ) : null}
+          <QuotaWindow
+            window={window}
+            label={label}
+            color={windowColor}
+            checkedAt={checkedAt}
+            now={now}
+            failed={failed}
+          />
+          {description ? (
+            <Text className="text-xs text-foreground-muted">{description}</Text>
+          ) : null}
+          {credits > 0 ? (
+            <Text className="text-xs text-foreground-muted">
+              {gt(
+                "{count, plural, one {{count} reset credit banked} other {{count} reset credits banked}}",
+                { count: credits },
+              )}
+            </Text>
+          ) : null}
+        </View>
+      </Pressable>
+    );
+  }
   const summary = (
     <>
       <View className={wide ? "gap-1" : "flex-row items-start justify-between gap-3"}>
@@ -222,10 +296,20 @@ function PoolWindowCard({
             </Text>
           </View>
         </View>
-        {pool.pace ? (
+        {pool.pace && allFresh ? (
           <Text className="text-xs text-foreground-tertiary">{m(PACE_LABEL[pool.pace])}</Text>
         ) : null}
       </View>
+      {Number.isFinite(oldestCheck) ? (
+        <Text className="text-xs text-foreground-tertiary">
+          {gt("Updated {time} ago", {
+            time: relativeTime(new Date(oldestCheck).toISOString(), now, m),
+          })}
+        </Text>
+      ) : null}
+      {outdated ? (
+        <Text className="text-xs font-t3-medium text-warning-foreground">{gt("Outdated")}</Text>
+      ) : null}
       {description ? <Text className="text-xs text-foreground-muted">{description}</Text> : null}
       {nextRefill ? (
         <Text className="text-xs tabular-nums text-foreground-muted">
@@ -248,9 +332,14 @@ function PoolWindowCard({
             />
           );
         const { account, window } = member;
-        const timeLeft = paceRemainingPercent(window, now);
+        const timeLeft =
+          quotaReserve(window, account.limits.checkedAt, now, memberFailed(account)) === null
+            ? null
+            : paceRemainingPercent(window, now);
         const credits = account.limits.resetCredits?.availableCount ?? 0;
-        const resetsIn = resetLabels(window, now, m)?.compact;
+        const resetsIn = quotaResetExpired(window, now)
+          ? undefined
+          : resetLabels(window, now, m)?.compact;
         return (
           <Pressable
             key={account.key}
@@ -354,7 +443,7 @@ function PoolWindowCard({
         if (!window) return null;
         const segmentColor = normalizeProviderAccentColor(account.accentColor) ?? color;
         const credits = account.limits.resetCredits?.availableCount ?? 0;
-        const reset = resetLabels(window, now, m);
+        const reset = quotaResetExpired(window, now) ? null : resetLabels(window, now, m);
         const resetsIn = reset?.full;
         return (
           <Pressable
@@ -469,11 +558,13 @@ function PoolWindowCard({
 export function UsageLimitsSection({
   now,
   failedLabels,
+  failedEnvironmentIds,
   selectedEnvironmentIds,
   wide = false,
 }: {
   readonly now: number;
   readonly failedLabels: readonly string[];
+  readonly failedEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly wide?: boolean;
 }) {
@@ -487,7 +578,7 @@ export function UsageLimitsSection({
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
-  const colors = useProviderColors();
+  const colors = useQuotaColors();
   const gt = useGT();
   return (
     <View className="gap-6">
@@ -502,28 +593,53 @@ export function UsageLimitsSection({
             : gt("No provider on the selected environments reports subscription limits.")}
         </Text>
       ) : null}
-      {quotaSources.map((source) => (
-        <View key={source.key} className="gap-3 rounded-[24px] bg-grouped-card p-4">
-          <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
-          {source.quotaAccounts?.map((account) => (
-            <View key={account.id} className="gap-1">
-              <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
-              {account.windows.map((window) => {
-                const reset = resetLabels(window, now, m);
-                return (
-                  <View key={window.id} className="flex-row justify-between gap-3">
-                    <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
-                    <Text className="text-sm text-foreground-muted">
-                      {gt("{remaining}% left", { remaining: remainingPercent(window) })}
-                      {reset ? ` · ${reset.compact}` : ""}
-                    </Text>
-                  </View>
-                );
-              })}
+      {quotaSources.map((source) => {
+        const isAntigravity = isAntigravitySource(source.id, source.label);
+        const color = isAntigravity ? colors.antigravity : colors.codex;
+        const checked = Date.parse(source.checkedAt);
+        return (
+          <View key={source.key} className="gap-3">
+            <View className="flex-row items-center gap-2 px-1">
+              {isAntigravity ? <ProviderIcon provider="antigravity" size={20} /> : null}
+              <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
             </View>
-          ))}
-        </View>
-      ))}
+            {source.quotaAccounts?.map((account) => (
+              <View key={account.id} className="overflow-hidden rounded-[24px] bg-grouped-card">
+                <View
+                  pointerEvents="none"
+                  className="absolute inset-0"
+                  style={{ backgroundColor: color, opacity: 0.06 }}
+                />
+                <View className="gap-4 p-4">
+                  <View className="gap-1">
+                    <Text className="text-base font-t3-medium text-foreground">
+                      {account.label}
+                    </Text>
+                    {Number.isFinite(checked) ? (
+                      <Text className="text-xs text-foreground-tertiary">
+                        {gt("Updated {time} ago", { time: relativeTime(source.checkedAt, now, m) })}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {account.windows.map((window) => (
+                    <QuotaWindow
+                      key={window.id}
+                      window={antigravityQuotaWindow(window, isAntigravity)}
+                      color={color}
+                      checkedAt={source.checkedAt}
+                      now={now}
+                      failed={
+                        Boolean(source.error) ||
+                        quotaSourceRefreshFailed(source.key, source.id, failedEnvironmentIds)
+                      }
+                    />
+                  ))}
+                </View>
+              </View>
+            ))}
+          </View>
+        );
+      })}
       {pools.map((pool) => {
         const windows = displayLimitWindows(pool);
         return (
@@ -552,6 +668,7 @@ export function UsageLimitsSection({
                     label={details?.label}
                     description={details?.description}
                     wide={wide}
+                    failedEnvironmentIds={failedEnvironmentIds}
                   />
                 );
               })}
@@ -634,7 +751,17 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
-  const evenPace = window ? paceRemainingPercent(window, now) : null;
+  const evenPace =
+    window &&
+    account &&
+    quotaReserve(
+      window,
+      account.limits.checkedAt,
+      now,
+      account.limits.unavailable?.reason === "probeFailed",
+    ) !== null
+      ? paceRemainingPercent(window, now)
+      : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
@@ -687,7 +814,17 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   <Var>{remainingPercent(window)}</Var>% left
                 </T>
               </Text>
-              {window.resetsAt ? (
+              {quotaReadingOutdated(
+                window,
+                account.limits.checkedAt,
+                now,
+                account.limits.unavailable?.reason === "probeFailed",
+              ) ? (
+                <Text className="text-sm font-t3-medium text-warning-foreground">
+                  {gt("Outdated")}
+                </Text>
+              ) : null}
+              {window.resetsAt && !quotaResetExpired(window, now) ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   <T>
                     Resets{" "}
@@ -707,7 +844,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   </T>
                 </Text>
               ) : null}
-              {reset && reset.restoresPercent > 0 ? (
+              {reset && reset.at > now && reset.restoresPercent > 0 ? (
                 <Text className="text-sm text-foreground-muted">
                   <T>
                     Restores <Var>{reset.restoresPercent}</Var>% of the pool

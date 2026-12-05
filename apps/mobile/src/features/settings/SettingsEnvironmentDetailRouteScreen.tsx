@@ -1,4 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import { hasSavedBearerRoute } from "@t3tools/client-runtime/connection";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -27,6 +29,9 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
+import { useProjects, useThreadShells } from "../../state/entities";
+import { useEnvironmentShellReadiness } from "../../state/shell";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -63,6 +68,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const connections = useRemoteConnections();
+  const projects = useProjects();
+  const threads = useThreadShells();
+  const shell = useEnvironmentShellReadiness(environmentId);
+  const selectDetail = useSelectWorkspaceDetail();
   const environment = connections.connectedEnvironments.find(
     (entry) => entry.environmentId === environmentId,
   );
@@ -70,9 +79,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const session = useAtomValue(environmentSession.sessionStateValueAtom(environmentId));
   const sessionResult = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const updateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
-  const outdated =
-    useAtomValue(environmentPresentations.presentationAtom(environmentId))?.entry
-      .serverUpdateRequired === true;
+  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const outdated = presentation?.entry.serverUpdateRequired === true;
   const updateServer = useAtomCommand(serverEnvironment.updateServer);
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders);
@@ -106,6 +114,16 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const supportUrl = managedPolicy?.supportUrl;
   // The server refuses checks and installs; say so instead of offering them.
   const updatesDenial = managedUpdatesDenial(managedPolicy, messages);
+  const environmentProjects = projects.filter((project) => project.environmentId === environmentId);
+  const activeThreads = threads.filter(
+    (thread) =>
+      thread.environmentId === environmentId &&
+      thread.archivedAt === null &&
+      (threadRuntimeIsActive(thread.runtime) ||
+        thread.hasPendingApprovals ||
+        thread.hasPendingUserInput ||
+        thread.pendingSubagentRequest != null),
+  );
 
   async function run(label: string, action: () => Promise<void>) {
     if (pendingRef.current) return;
@@ -214,7 +232,75 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onSetEnabled={connections.onSetEnvironmentEnabled}
                 onUpdate={connections.onUpdateEnvironment}
               />
+              {!connected &&
+              environment.isEnabled &&
+              presentation !== null &&
+              hasSavedBearerRoute(presentation.entry) ? (
+                <SettingsActionRow
+                  icon="arrow.clockwise"
+                  label={gt("Reconnect environment")}
+                  onPress={() => connections.onReconnectEnvironment(environmentId)}
+                />
+              ) : null}
             </SettingsSection>
+            {connected && canRead && shell.status === "live" ? (
+              <>
+                <SettingsSection title={gt("Projects")}>
+                  {environmentProjects.length > 0 ? (
+                    environmentProjects.map((project) => (
+                      <View key={project.id} className="flex-row items-center gap-3 px-4 py-3">
+                        <Text className="min-w-0 flex-1 text-base text-foreground">
+                          {project.title}
+                        </Text>
+                      </View>
+                    ))
+                  ) : (
+                    <Text className="px-4 py-3 text-sm text-foreground-muted">
+                      {gt("No projects found")}
+                    </Text>
+                  )}
+                </SettingsSection>
+                <SettingsSection title={gt("Active agents")}>
+                  {activeThreads.length > 0 ? (
+                    activeThreads.map((thread) => (
+                      <SettingsActionRow
+                        key={thread.id}
+                        icon="text.bubble"
+                        label={thread.title}
+                        description={
+                          thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval"
+                            ? gt("Waiting for approval")
+                            : thread.hasPendingUserInput ||
+                                thread.pendingSubagentRequest === "user_input"
+                              ? gt("Waiting for input")
+                              : thread.runtime?.status === "queued"
+                                ? gt("Queued")
+                                : thread.runtime?.status === "waiting"
+                                  ? gt("Waiting")
+                                  : thread.runtime?.status === "preparing" ||
+                                      thread.runtime?.status === "starting"
+                                    ? gt("Starting")
+                                    : gt("Running")
+                        }
+                        onPress={() =>
+                          selectDetail({
+                            name: "Thread",
+                            params: {
+                              environmentId: String(environmentId),
+                              threadId: String(thread.id),
+                            },
+                          })
+                        }
+                      />
+                    ))
+                  ) : (
+                    <Text className="px-4 py-3 text-sm text-foreground-muted">
+                      {gt("No active agents")}
+                    </Text>
+                  )}
+                </SettingsSection>
+              </>
+            ) : null}
             <EnvironmentRoutesSection
               environmentId={environmentId}
               connected={connected}
@@ -252,7 +338,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               </Text>
             ) : null}
             {notice ? <Text className="px-2 text-sm text-foreground-muted">{notice}</Text> : null}
-            {config && !outdated ? (
+            {config && connected && !outdated ? (
               <>
                 <SettingsSection title="T3 Code">
                   <View className="gap-1 p-4">

@@ -71,18 +71,19 @@ export function AppBar(props: AppBarProps) {
       : null;
   const navigation = use(NavigationContext);
   const route = use(NavigationRouteContext);
-  // A thread opened from another thread sits on it, not beside the list, so it keeps Back.
-  const threadBelow = useSyncExternalStore(
+  // A conversation drilled into from another page keeps Back.
+  const threadParent = useSyncExternalStore(
     (onChange) => navigation?.addListener("state", onChange) ?? (() => {}),
     () => {
       const routes = navigation?.getState()?.routes;
       const index = routes?.findIndex((candidate) => candidate.key === route?.key) ?? -1;
-      return route?.name === "Thread" && index > 0 && routes?.[index - 1]?.name === "Thread";
+      const parent = routes?.[index - 1]?.name;
+      return route?.name === "Thread" && (parent === "Thread" || parent === "AgentActivity");
     },
   );
-  const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadBelow;
+  const listBeside = layout.usesSplitView && props.onBackToList !== undefined && !threadParent;
   const phoneDrawerButton =
-    phoneDrawer && route?.name === "Thread" && !threadBelow && props.onBackToList
+    phoneDrawer && route?.name === "Thread" && !threadParent && props.onBackToList
       ? phoneDrawer
       : null;
   const rootBack =
