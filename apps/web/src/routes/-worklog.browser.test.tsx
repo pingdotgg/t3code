@@ -162,7 +162,7 @@ it("shows monthly work by day and opens the selected day with the keyboard", asy
 
   await month.click();
   await expect.element(heading).toHaveTextContent("December 2026");
-  await expect.element(recordDate).toHaveAccessibleDescription("1 block");
+  await expect.element(recordDate).toHaveAccessibleDescription("1 block Selected work");
   await expect
     .element(screen.getByRole("button", { name: "Thursday, December 31, 2026" }))
     .toHaveAttribute("aria-current", "date");

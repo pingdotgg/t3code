@@ -49,14 +49,21 @@ export function WorklogMonthGrid({
       {days.map((day, index) => {
         const summary = summariesByDay.get(day.dayKey);
         const isToday = day.dayKey === todayDayKey;
-        const descriptionId = `${summaryId}-${day.dayKey}`;
+        const countId = `${summaryId}-${day.dayKey}`;
+        const previews =
+          summary?.slices.slice(0, 2).map((slice, index) => ({
+            slice,
+            titleId: `${countId}-${index}`,
+          })) ?? [];
         return (
           <button
             key={day.dayKey}
             type="button"
             aria-label={dateFormatter.format(Date.UTC(day.year, day.month - 1, day.day))}
             aria-current={isToday ? "date" : undefined}
-            aria-describedby={summary ? descriptionId : undefined}
+            aria-describedby={
+              summary ? [countId, ...previews.map(({ titleId }) => titleId)].join(" ") : undefined
+            }
             className="flex min-h-14 min-w-0 cursor-pointer flex-col items-start gap-1 bg-card p-1 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none @min-[38rem]/worklog:min-h-24 @min-[38rem]/worklog:p-2"
             style={index === 0 ? { gridColumnStart: firstColumn + 1 } : undefined}
             onClick={() => onSelectDay(day)}
@@ -72,7 +79,7 @@ export function WorklogMonthGrid({
               </span>
               {summary ? (
                 <>
-                  <span id={descriptionId} className="sr-only">
+                  <span id={countId} className="sr-only">
                     {gt("{count, plural, one {{count} block} other {{count} blocks}}", {
                       count: summary.sliceCount,
                     })}
@@ -86,9 +93,11 @@ export function WorklogMonthGrid({
                 </>
               ) : null}
             </span>
-            {summary?.slices.slice(0, 2).map((slice) => (
+            {previews.map(({ slice, titleId }) => (
               <span
                 key={slice.sliceId}
+                id={titleId}
+                aria-hidden="true"
                 className="hidden w-full truncate rounded-sm bg-muted px-1.5 py-0.5 text-xs @min-[38rem]/worklog:block"
               >
                 {slice.title}
