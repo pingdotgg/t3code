@@ -179,14 +179,18 @@ function stepRange(previous: Selection, next: Selection, merges: readonly CellRa
 
   const growing = to > from ? to > anchor[axis] : to < anchor[axis];
   if (!growing && sameMerge(anchor, focus, merges)) return selectionAt(anchor);
-  if (growing || same(covered, cover(anchor[axis]))) {
-    const edge = past(
-      from,
-      to,
-      rowMoved ? covered.top : covered.left,
-      rowMoved ? covered.bottom : covered.right,
-    );
+  const low = rowMoved ? "top" : "left";
+  const high = rowMoved ? "bottom" : "right";
+  const stepPast = () => {
+    const edge = past(from, to, covered[low], covered[high]);
     return edge < 0 || edge > lastCell[axis] ? previous : at(edge);
+  };
+  if (growing) return stepPast();
+
+  if (same(covered, cover(anchor[axis]))) {
+    // Only the anchor's own merged cell flips the range to its far side; another merge keeps the engine's step.
+    const own = merges.find((merge) => contains(merge, anchor));
+    return own?.[low] === covered[low] && own[high] === covered[high] ? stepPast() : next;
   }
 
   // The covered range only grows with the focus's distance from the anchor, so a binary search finds the step back.

@@ -93,6 +93,14 @@ describe("settleMerges", () => {
       anchor: cell(0, 0),
       focus: cell(1, 1),
     });
+    const c1e1 = [box(0, 2, 0, 4)];
+    const used = { bottom: 1, right: 4 };
+    const toE1 = press(selectionAt(cell(1, 3)), ["ArrowUp"], c1e1, { used });
+    const jumped = press(toE1, ["ArrowRight"], c1e1, { used, ctrlKey: true });
+    expect(press(jumped, ["ArrowLeft"], c1e1, { used })).toEqual({
+      anchor: cell(1, 3),
+      focus: cell(0, 3),
+    });
   });
 
   it("steps a range past a merged cell and the hidden column after it", () => {
