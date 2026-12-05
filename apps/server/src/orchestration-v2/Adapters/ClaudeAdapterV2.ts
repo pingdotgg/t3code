@@ -468,6 +468,8 @@ export function spawnClaudeProcessGroup(
       detached: true,
     },
   );
+  // Node, this server and the SDK each add "exit" listeners to this one child; Node warns past 10.
+  child.setMaxListeners(20);
   let forget: (() => void) | undefined;
   // Always drained, so a chatty CLI never blocks on a full stderr pipe.
   child.stderr?.setEncoding("utf8").on("data", onStderr).once("close", onStderrClose);
