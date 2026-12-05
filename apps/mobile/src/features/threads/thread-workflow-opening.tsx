@@ -114,6 +114,7 @@ export function ThreadWorkflowOpening(props: {
           environmentId={props.environmentId}
           subagent={memberRowSubagent(member, opening, props.threadId)}
           elapsed={null}
+          workflowMember
         />
       </Pressable>
     );

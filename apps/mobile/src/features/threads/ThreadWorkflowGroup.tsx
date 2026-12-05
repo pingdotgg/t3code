@@ -184,6 +184,7 @@ function WorkflowMemberRow(props: {
     },
     false,
     m,
+    true,
   );
   const { detail, error } = workflowMemberDetail(member);
   const metadata = workflowMemberMetadata(member, props.provider, m);

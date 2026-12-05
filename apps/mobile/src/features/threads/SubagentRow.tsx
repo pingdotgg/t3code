@@ -19,7 +19,11 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { cn } from "../../lib/cn";
 import { useEnvironmentServerConfig, useProject, useThreadShell } from "../../state/entities";
-import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
+import {
+  SUBAGENT_TONE_PILL_CLASS,
+  SUBAGENT_TONE_TEXT_CLASS,
+  SubagentStatusDot,
+} from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 
 type SubagentRowSubagent = Pick<
@@ -36,6 +40,7 @@ type SubagentRowSubagent = Pick<
   | "progress"
   | "result"
   | "remoteChild"
+  | "workflow"
 >;
 
 export function SubagentRow(props: {
@@ -44,14 +49,63 @@ export function SubagentRow(props: {
   readonly elapsed: ReactNode;
   /** The task runs in a linked environment this app is connected to. */
   readonly canOpenRemote?: boolean;
+  /** The Agents sheet's compact row: title over provider, then a status pill and the time. */
+  readonly layout?: "card" | "sheet";
+  /** A member of a workflow: idle means it has not finished its phase. */
+  readonly workflowMember?: boolean;
 }) {
   const messages = useMessages();
   const presentation = resolveSubagentRowPresentation(
     props.subagent,
     props.canOpenRemote,
     messages,
+    props.workflowMember,
   );
   const detail = subagentCardDetail(presentation.detail);
+  if (props.layout === "sheet") {
+    return (
+      <View className="flex-row items-center gap-3">
+        <SubagentStatusDot tone={presentation.tone} placement="sheet" />
+        <View className="min-w-0 flex-1 gap-1">
+          <Text numberOfLines={1} className="font-t3-bold text-base text-foreground">
+            {presentation.title}
+          </Text>
+          <View className="min-w-0 flex-row items-center gap-1.5">
+            <SubagentMetadata
+              environmentId={props.environmentId}
+              subagent={props.subagent}
+              providerOnly
+            />
+            {presentation.runsOn !== null ? (
+              <Text numberOfLines={1} className="shrink text-xs text-foreground-muted">
+                <T>
+                  on <Var>{presentation.runsOn}</Var>
+                </T>
+              </Text>
+            ) : null}
+          </View>
+          {detail && presentation.tone === "failed" ? (
+            <Text numberOfLines={2} className={cn("text-xs", SUBAGENT_TONE_TEXT_CLASS.failed)}>
+              {detail}
+            </Text>
+          ) : null}
+        </View>
+        <View
+          className={cn(
+            "shrink-0 rounded-full px-2.5 py-1",
+            SUBAGENT_TONE_PILL_CLASS[presentation.tone],
+          )}
+        >
+          <Text
+            className={cn("text-xs font-t3-medium", SUBAGENT_TONE_TEXT_CLASS[presentation.tone])}
+          >
+            {presentation.statusLabel}
+          </Text>
+        </View>
+        {props.elapsed}
+      </View>
+    );
+  }
   return (
     <View className="flex-row gap-3">
       <View className="h-5 justify-center">
@@ -114,6 +168,8 @@ export function SubagentRow(props: {
 function SubagentMetadata(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: SubagentRowSubagent;
+  /** Only the provider's name, or the model when no provider is known. */
+  readonly providerOnly?: boolean;
 }) {
   const { environmentId, subagent } = props;
   const messages = useMessages();
@@ -179,12 +235,18 @@ function SubagentMetadata(props: {
       ) : (
         <ProviderIcon provider={driver} iconUrl={provider?.iconUrl} size={12} />
       )}
-      <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
-        {provider ? `${resolveProviderInstanceDisplayName(provider)} · ` : ""}
-        {modelLabel}
-        {effort ? ` · ${effort}` : ""}
-      </Text>
-      {workspace.map(({ label, value }) => (
+      {props.providerOnly ? (
+        <Text className="min-w-0 shrink text-sm text-foreground-muted" numberOfLines={1}>
+          {provider ? resolveProviderInstanceDisplayName(provider) : modelLabel}
+        </Text>
+      ) : (
+        <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
+          {provider ? `${resolveProviderInstanceDisplayName(provider)} · ` : ""}
+          {modelLabel}
+          {effort ? ` · ${effort}` : ""}
+        </Text>
+      )}
+      {(props.providerOnly ? [] : workspace).map(({ label, value }) => (
         // Preserve the label against flattening without making it a separate accessibility stop.
         <View
           key={label}

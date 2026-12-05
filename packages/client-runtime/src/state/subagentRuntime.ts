@@ -91,6 +91,21 @@ export function isTerminalSubagentStatus(status: RuntimeSubagentStatus): boolean
   return TERMINAL_STATUSES.has(status);
 }
 
+/**
+ * Idle means the agent ended its turn and stays resumable. Outside a workflow it has finished its
+ * task (Antigravity idles every agent when the parent turn ends); a workflow member has not
+ * finished its phase.
+ */
+export function isSettledSubagent(subagent: {
+  readonly status: RuntimeSubagentStatus;
+  readonly workflow?: unknown;
+}): boolean {
+  return (
+    isTerminalSubagentStatus(subagent.status) ||
+    (subagent.status === "idle" && subagent.workflow === undefined)
+  );
+}
+
 export function isActiveSubagentStatus(status: RuntimeSubagentStatus): boolean {
   return isOrchestrationV2WorkActive(status);
 }

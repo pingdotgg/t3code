@@ -275,7 +275,7 @@ describe("deriveThreadTurnSubagents", () => {
     expect(resolveSubagentPillSegment(turn)?.label).toBe("1 done");
   });
 
-  it("counts only terminal agents as done while a held agent remains", () => {
+  it("counts an idle agent as done, since it finished and only stays resumable", () => {
     const turn = deriveThreadTurnSubagents({
       runs: [finishedRun],
       subagents: [
@@ -284,10 +284,10 @@ describe("deriveThreadTurnSubagents", () => {
       ],
     });
 
-    expect(resolveSubagentPillSegment(turn)?.label).toBe("1 done");
+    expect(resolveSubagentPillSegment(turn)?.label).toBe("2 done");
   });
 
-  it("counts idle as neither working nor done", () => {
+  it("counts idle agents outside a workflow with the finished ones", () => {
     const turn = deriveThreadTurnSubagents({
       runs: [activeRun],
       subagents: [
@@ -298,12 +298,12 @@ describe("deriveThreadTurnSubagents", () => {
     });
 
     expect(turn?.liveCount).toBe(0);
-    expect(turn?.settledCount).toBe(2);
+    expect(turn?.settledCount).toBe(3);
     expect(turn?.subagents).toHaveLength(3);
-    expect(resolveSubagentPillSegment(turn)?.label).toBe("2 done");
+    expect(resolveSubagentPillSegment(turn)?.label).toBe("3 done");
   });
 
-  it("keeps settled workflows reachable without counting idle agents as done", () => {
+  it("keeps settled workflows reachable beside a finished idle agent", () => {
     const turn = deriveThreadTurnSubagents({
       runs: [finishedRun, run("run-2", "completed")],
       subagents: [
@@ -319,8 +319,19 @@ describe("deriveThreadTurnSubagents", () => {
 
     expect(turn?.subagents.map((entry) => entry.id)).toEqual(["idle", "workflow"]);
     expect(resolveSubagentPillSegment(turn)).toEqual({
-      label: "1 done",
-      accessibilityLabel: "1 agent done",
+      label: "2 done",
+      accessibilityLabel: "2 agents done",
     });
+  });
+
+  it("does not count an idle workflow coordinator as done", () => {
+    const turn = deriveThreadTurnSubagents({
+      runs: [finishedRun],
+      subagents: [
+        subagent({ id: "workflow", status: "idle", workflow: { phases: [], agents: [] } }),
+      ],
+    });
+
+    expect(turn?.settledCount).toBe(0);
   });
 });
