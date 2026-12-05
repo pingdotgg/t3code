@@ -954,8 +954,13 @@ export const make = Effect.gen(function* () {
               )
             : undefined;
         const cursorKey = typeof cursorKeyVar?.value === "string" ? cursorKeyVar.value.trim() : "";
+        // An unresolved secret unsets the name instead of inheriting it, so it needs its own key.
         const cursorAccountDiscriminator =
-          cursorKey.length > 0 ? `sha256:${hashCacheDiscriminator(cursorKey)}` : null;
+          cursorKeyVar !== undefined && typeof cursorKeyVar.value !== "string"
+            ? "unresolved"
+            : cursorKey.length > 0
+              ? `sha256:${hashCacheDiscriminator(cursorKey)}`
+              : null;
         return [
           id,
           instance.driver,
