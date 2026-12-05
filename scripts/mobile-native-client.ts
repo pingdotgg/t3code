@@ -312,7 +312,7 @@ const resolveDevice = Effect.fn("nativeClient.resolveDevice")(function* (
       return yield* booted.length === 0
         ? new NativeClientError({
             message:
-              "No iOS simulator is booted. Open one with device_open, or boot one: xcrun simctl boot <udid>",
+              "No iOS simulator is booted. Boot the selected simulator: xcrun simctl boot <udid>",
           })
         : choose(booted, "Several iOS simulators are booted. Pick one:");
     }

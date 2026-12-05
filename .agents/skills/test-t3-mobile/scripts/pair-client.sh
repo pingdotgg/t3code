@@ -4,6 +4,7 @@ set -euo pipefail
 
 usage() {
   echo "Usage: $0 <server-port> <base-dir> <mobile-origin> <agent-device-command> <target-args...>" >&2
+  echo "       $0 <server-port> <base-dir> <mobile-origin> --simulator <udid>" >&2
   exit 2
 }
 
@@ -12,8 +13,11 @@ usage() {
 server_port="$1"
 base_dir="$2"
 mobile_origin="$3"
-agent_device_command="$4"
+launcher="$4"
 shift 4
+if [[ "$launcher" == --simulator ]]; then
+  [[ $# == 1 && "$1" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] || usage
+fi
 
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
@@ -44,10 +48,16 @@ process.stdout.write(`halo-dev://connections/new?${query}`);
 NODE
 )"
 
-if ! "$agent_device_command" open com.columbuslabs.halo.dev "$deep_link" "$@" \
-  >/dev/null 2>&1; then
-  echo "AgentDevice could not open the pairing route. Check the Device panel and retry with a fresh credential." >&2
-  exit 1
+if [[ "$launcher" == --simulator ]]; then
+  if ! xcrun simctl openurl "$1" "$deep_link" >/dev/null 2>&1; then
+    echo "Could not open Halo Dev's pairing route on the selected iOS simulator." >&2
+    exit 1
+  fi
+else
+  if ! "$launcher" open com.columbuslabs.halo.dev "$deep_link" "$@" >/dev/null 2>&1; then
+    echo "AgentDevice could not open Halo Dev's pairing route on the selected target." >&2
+    exit 1
+  fi
 fi
 
 echo "Opened the existing Add Environment route with a fresh pairing credential."
