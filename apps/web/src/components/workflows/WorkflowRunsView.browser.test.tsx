@@ -63,6 +63,7 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<readonly [label: string | undefined, input: unknown]>,
   permitted: true,
   detailError: null as string | null,
+  detailPending: false,
   /** Runs the server still has but the list leaves out. */
   unlisted: [] as ReadonlyArray<unknown>,
   linked: [] as ReadonlyArray<string>,
@@ -82,6 +83,7 @@ function setup(
   state.commands = [];
   state.permitted = true;
   state.detailError = null;
+  state.detailPending = false;
   state.unlisted = [];
   state.linked = [];
   state.sessionId = null;
@@ -116,6 +118,7 @@ vi.mock(import("../../state/query"), async (original) => ({
     const view = { data: null, error: null, failure: null, isPending: false, refresh: vi.fn() };
     if (request === null || (request !== state.live && request.runId === undefined)) return view;
     if (request === state.live) return { ...view, data: state.snapshot };
+    if (state.detailPending) return { ...view, isPending: true };
     if (state.detailError !== null) return { ...view, error: state.detailError };
     const { runId } = request as { readonly runId: string };
     const detailed = [...state.snapshot.runs, ...state.unlisted].find(
@@ -264,6 +267,64 @@ describe("WorkflowRunsView", () => {
         ],
       ]),
     );
+  });
+
+  it("keeps typing in a reason when the steps load under it", async () => {
+    setup(
+      {
+        runs: [run({ runId: "ship", title: "Release 1.2", status: "waiting", detail: "approve" })],
+        questions: [question],
+      },
+      { ship: [step({ name: "approve", kind: "ask", status: "running", endedAt: null })] },
+    );
+    state.detailPending = true;
+    await using _desktop = await desktop();
+    await using screen = await render(page());
+    const reason = screen.getByRole("textbox", { name: "Reason for Ship release 1.2?" });
+    await expect.element(screen.getByText("Loading steps…")).toBeVisible();
+    await screen.getByRole("button", { name: "Add a reason" }).click();
+    await userEvent.keyboard("Too ");
+
+    state.detailPending = false;
+    state.snapshot = { ...state.snapshot };
+    await screen.rerender(page());
+    await expect.element(screen.getByText("Loading steps…")).not.toBeInTheDocument();
+    await expect.element(reason).toHaveFocus();
+    await userEvent.keyboard("risky");
+    await expect.element(reason).toHaveValue("Too risky");
+    await screen.getByRole("button", { name: "Hold", exact: true }).click();
+    await expect.element(reason).not.toBeInTheDocument();
+  });
+
+  it("keeps an unsent reason while the environment reconnects, until it is sent", async () => {
+    setup(
+      {
+        runs: [run({ runId: "ship", title: "Release 1.2", status: "waiting", detail: "approve" })],
+        questions: [question],
+      },
+      { ship: [step({ name: "approve", kind: "ask", status: "running", endedAt: null })] },
+    );
+    await using _desktop = await desktop();
+    await using screen = await render(page());
+    const reason = screen.getByRole("textbox", { name: "Reason for Ship release 1.2?" });
+    await screen.getByRole("button", { name: "Add a reason" }).click();
+    await expect.element(reason).toHaveFocus();
+    await userEvent.fill(reason, "Too risky today");
+
+    // The page shows "not connected" in place of the runs until the environment is back.
+    await screen.rerender(<p>Laptop is not connected</p>);
+    await screen.rerender(page());
+    await expect.element(reason).toHaveValue("Too risky today");
+    await expect.element(reason).not.toHaveFocus();
+
+    await screen.getByRole("button", { name: "Hold", exact: true }).click();
+    await expect.element(reason).not.toBeInTheDocument();
+    expect(state.commands).toEqual([
+      [
+        "workflow answer",
+        { runId: "ship", name: "approve", choice: "Hold", reason: "Too risky today" },
+      ],
+    ]);
   });
 
   it("shows what choices do and the links, and sends a choice that needs a reason only with one", async () => {
