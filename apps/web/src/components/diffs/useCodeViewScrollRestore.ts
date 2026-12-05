@@ -2,96 +2,123 @@ import type { CodeViewScrollTarget } from "@pierre/diffs";
 import { useEffect, useState } from "react";
 
 interface Viewer {
+  getScrollTop(): number;
   getHeight(): number;
-  getScrollHeight(): number;
   getRenderedItems(): ReadonlyArray<{ id: string }>;
   getTopForItem(id: string): number | undefined;
 }
 
 interface ScrollRestoreHandle {
   getInstance(): Viewer | undefined;
+  getItem(id: string): { collapsed?: boolean } | undefined;
   scrollTo(target: CodeViewScrollTarget): void;
 }
 
+interface ScrollAnchor {
+  readonly id: string;
+  /** How far below the item's top the viewport started. */
+  readonly offset: number;
+}
+
 // Session-only, like the panel's folds.
-const scrollTopByScopeKey = new Map<string, number>();
+const anchorByScopeKey = new Map<string, ScrollAnchor>();
 
 /**
- * Puts a remounted code view back where its scope was last scrolled. `attach` is the viewer's
- * ref and `flush` its post-render handler; the position waits until the content can reach it,
- * loading more files while any remain, and clamps once nothing is left to load.
+ * Puts a remounted code view back on the file its scope was last scrolled to. `attach` is the
+ * viewer's ref and `flush` its post-render handler. The position is kept as a file and an offset
+ * into it, not pixels, so files above that load or collapse later do not move it to another file.
  */
 export function createCodeViewScrollRestore() {
   let scopeKey: string | null = null;
-  let settled = true;
-  let loadMore: (() => void) | null = null;
   let viewer: Viewer | undefined;
   let handle: ScrollRestoreHandle | null = null;
-  let pending: number | null = null;
-  // The user scrolled first: the saved position still loads its files but no longer moves them.
+  let pending: ScrollAnchor | null = null;
+  // The saved file was still a bare header, so the viewer sits on its top until its body renders.
+  let onHeader = false;
+  // The user scrolled first: the saved position no longer moves them.
   let userScrolled = false;
+  const save = (scrollTop: number) => {
+    if (!viewer || scopeKey === null) return;
+    let anchor: ScrollAnchor | null = null;
+    for (const { id } of viewer.getRenderedItems()) {
+      const top = viewer.getTopForItem(id);
+      if (
+        top !== undefined &&
+        top <= scrollTop &&
+        (anchor === null || top > scrollTop - anchor.offset)
+      ) {
+        anchor = { id, offset: scrollTop - top };
+      }
+    }
+    if (scrollTop === 0) anchorByScopeKey.delete(scopeKey);
+    // A jump past the rendered items finds none until the viewer renders the new range.
+    else if (anchor !== null) anchorByScopeKey.set(scopeKey, anchor);
+  };
   const flush = () => {
-    if (pending === null || !viewer || !handle || viewer.getHeight() === 0) return;
-    const maxScrollTop = viewer.getScrollHeight() - viewer.getHeight();
-    if (maxScrollTop < pending && !settled) {
-      loadMore?.();
+    if (!viewer || !handle || viewer.getHeight() === 0) return;
+    if (pending === null) {
+      save(viewer.getScrollTop());
       return;
     }
-    // Pierre lowers an in-range position target by the sticky header, so the last header's
-    // height is unreachable; an item target offset back to the saved position is not lowered.
-    if (userScrolled || pending <= 0) {
+    if (viewer.getRenderedItems().length === 0) return;
+    if (userScrolled || viewer.getTopForItem(pending.id) === undefined) {
       pending = null;
       return;
     }
-    const anchor = viewer.getRenderedItems()[0];
-    const anchorTop = anchor && viewer.getTopForItem(anchor.id);
-    if (!anchor || anchorTop === undefined) return;
-    const offset = anchorTop - pending;
+    const { id, offset } = pending;
+    // A file whose patch is not loaded yet is a collapsed header shorter than the saved offset.
+    if (offset > 0 && handle.getItem(id)?.collapsed === true) {
+      if (!onHeader) {
+        onHeader = true;
+        handle.scrollTo({ type: "item", id, align: "start" });
+      }
+      return;
+    }
     pending = null;
-    handle.scrollTo({ type: "item", id: anchor.id, align: "start", offset });
+    // Pierre lands an item target at the item's top less the offset.
+    handle.scrollTo({ type: "item", id, align: "start", offset: -offset });
   };
   return {
-    update(nextScopeKey: string | null, nextSettled: boolean, nextLoadMore: (() => void) | null) {
+    update(nextScopeKey: string | null) {
       scopeKey = nextScopeKey;
-      settled = nextSettled;
-      loadMore = nextLoadMore;
     },
     attach(next: ScrollRestoreHandle | null) {
       handle = next;
       const instance = next?.getInstance();
       if (instance && instance !== viewer) {
         viewer = instance;
-        pending = scopeKey === null ? null : (scrollTopByScopeKey.get(scopeKey) ?? null);
+        pending = scopeKey === null ? null : (anchorByScopeKey.get(scopeKey) ?? null);
+        onHeader = false;
         userScrolled = false;
       }
       flush();
     },
     onScroll(scrollTop: number, source: object) {
-      if (source !== viewer || scopeKey === null) return;
-      // A remounted viewer reports the top before anyone scrolls; only later events are the user's.
-      if (pending !== null && !userScrolled && scrollTop === 0) return;
-      if (pending !== null) userScrolled = true;
-      if (scrollTop === 0) scrollTopByScopeKey.delete(scopeKey);
-      else scrollTopByScopeKey.set(scopeKey, scrollTop);
+      if (source !== viewer || !viewer || scopeKey === null) return;
+      if (pending !== null && !userScrolled) {
+        // A remounted viewer reports the top before anyone scrolls, and landing on the saved
+        // file's header is this restore's own scroll; only other events are the user's.
+        if (scrollTop === 0) return;
+        if (onHeader && scrollTop === viewer.getTopForItem(pending.id)) return;
+        userScrolled = true;
+      }
+      save(scrollTop);
     },
     /** Something else positions the viewer, such as a file reveal or collapsing every file. */
     discard() {
       pending = null;
+      onHeader = false;
       userScrolled = false;
-      if (scopeKey !== null) scrollTopByScopeKey.delete(scopeKey);
+      if (scopeKey !== null) anchorByScopeKey.delete(scopeKey);
     },
     flush,
   };
 }
 
-export function useCodeViewScrollRestore(
-  scopeKey: string | null,
-  settled: boolean,
-  loadMore: (() => void) | null,
-) {
+export function useCodeViewScrollRestore(scopeKey: string | null) {
   const [restore] = useState(createCodeViewScrollRestore);
-  restore.update(scopeKey, settled, loadMore);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a loaded batch can leave the viewer's rendered items alone, so no ref or post-render call re-checks the pending position
+  restore.update(scopeKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer can gain its height without a post-render call, so a pending position is re-checked after each render
   useEffect(() => restore.flush());
   return restore;
 }

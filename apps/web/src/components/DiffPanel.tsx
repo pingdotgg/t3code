@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
 import { memo, type MouseEvent, useEffect, useRef, useState } from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
+import { visibleItemIds } from "./diffs/reviewPatchPrefetch";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { useFileContextMenuHandler } from "../fileContextMenu";
@@ -136,7 +137,6 @@ import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { useReviewFilePatches } from "./diffs/useReviewFilePatches";
-import { DiffFileLoadingBoundary } from "./diffs/DiffFileLoadingBoundary";
 import { DiffFileStatus } from "./diffs/DiffFileStatus";
 import { useThreadRouteRef } from "../hooks/useThreadRouteTarget";
 import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
@@ -439,6 +439,11 @@ export default function DiffPanel({
       ? diffSelection.baseRef
       : null;
   const selectedFilePath = diffSelection.kind === "turn" ? (diffSelection.filePath ?? null) : null;
+  // Hiding is display-only: lazy loading indexes into the full list. A requested file stays visible.
+  const isPathShown = (path: string) =>
+    !hideTestFiles || path === selectedFilePath || !isTestChangedFile(path);
+  const [hoveredDiffFilePath, setHoveredDiffFilePath] = useState<string | null>(null);
+  const [visibleDiffFilePaths, setVisibleDiffFilePaths] = useState<ReadonlyArray<string>>([]);
   const selectedFileRevealRequestId =
     diffSelection.kind === "turn" ? diffSelection.revealRequestId : 0;
   const selectedTurn =
@@ -771,8 +776,6 @@ export default function DiffPanel({
     retry,
     requestFile,
     renderableFiles,
-    remainingFileCount,
-    loadNextFiles,
   } = useReviewFilePatches({
     environmentId: activeThread?.environmentId,
     cwd: branchDiffPreview.data?.cwd,
@@ -783,6 +786,13 @@ export default function DiffPanel({
     theme: resolvedTheme,
     previewInput: branchDiffPreviewInput,
     preview: renderablePatch,
+    prefetch: visible
+      ? {
+          visible: visibleDiffFilePaths,
+          hovered: hoveredDiffFilePath,
+          includes: isPathShown,
+        }
+      : null,
   });
   const refreshBranchDiffPreview = refreshPreviewQuery;
   const diffRefreshKey = `diff:${activeThreadRefreshKey ?? ""}`;
@@ -835,11 +845,7 @@ export default function DiffPanel({
   const testFileCount = renderableFiles.filter((file) =>
     isTestChangedFile(resolveFileDiffPath(file)),
   ).length;
-  // Hiding is display-only: lazy loading indexes into the full list. A requested file stays visible.
-  const isFileShown = (file: FileDiffMetadata) => {
-    const path = resolveFileDiffPath(file);
-    return !hideTestFiles || path === selectedFilePath || !isTestChangedFile(path);
-  };
+  const isFileShown = (file: FileDiffMetadata) => isPathShown(resolveFileDiffPath(file));
   const shownFileEntries = renderableFileEntries.filter(({ fileDiff }) => isFileShown(fileDiff));
   const shownFileKeys = shownFileEntries.map((file) => file.fileKey);
   const defaultCollapsedDiffFileKeys =
@@ -870,10 +876,6 @@ export default function DiffPanel({
         update,
       );
   };
-  const renderLoadingBoundary = () =>
-    remainingFileCount > 0 ? (
-      <DiffFileLoadingBoundary load={loadNextFiles} count={remainingFileCount} />
-    ) : null;
   const codeViewFiles = shownFileEntries.map(({ fileDiff, fileKey, fileVersion }) => ({
     fileDiff,
     filePath: resolveFileDiffPath(fileDiff),
@@ -889,19 +891,59 @@ export default function DiffPanel({
   const diffLineStat = sourceLineStat ?? getDiffLineStat(renderableFiles);
   const fileTreeEntries = diffFileTreeEntries(renderableFiles.filter(isFileShown));
   const codeViewReveal = useCodeViewFileReveal();
-  // Lazy files that sat above the saved position load again only when asked for.
-  const codeViewScroll = useCodeViewScrollRestore(
-    collapseScopeKey,
-    !isRefreshingDiff && remainingFileCount === 0,
-    remainingFileCount > 0 ? loadNextFiles : null,
-  );
+  const codeViewScroll = useCodeViewScrollRestore(collapseScopeKey);
+  const codeViewHandleRef = useRef<AnnotatableCodeViewHandle | null>(null);
   const attachCodeView = useStableCallback((handle: AnnotatableCodeViewHandle | null) => {
+    codeViewHandleRef.current = handle;
     codeViewScroll.attach(handle);
     codeViewReveal.attach(handle);
+  });
+  // Both wait for the pointer or the scroll to settle, so neither re-renders the panel per frame.
+  const visibleFilesTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending pointer and scroll timers when the panel unmounts
+  useEffect(
+    () => () => {
+      if (visibleFilesTimerRef.current !== null) clearTimeout(visibleFilesTimerRef.current);
+      if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current);
+    },
+    [],
+  );
+  const readVisibleFiles = useStableCallback(() => {
+    visibleFilesTimerRef.current = null;
+    const viewer = codeViewHandleRef.current?.getInstance();
+    if (!viewer) return;
+    const pathByKey = new Map(
+      renderableFileEntries.map((entry) => [entry.fileKey, resolveFileDiffPath(entry.fileDiff)]),
+    );
+    const paths = visibleItemIds(viewer).flatMap((id) => pathByKey.get(id) ?? []);
+    setVisibleDiffFilePaths((current) =>
+      current.length === paths.length && current.every((path, index) => path === paths[index])
+        ? current
+        : paths,
+    );
+  });
+  const scheduleVisibleFiles = () => {
+    if (visibleFilesTimerRef.current !== null) clearTimeout(visibleFilesTimerRef.current);
+    visibleFilesTimerRef.current = setTimeout(readVisibleFiles, 150);
+  };
+  const hoverTargetRef = useRef<string | null>(null);
+  const hoverDiffFile = (filePath: string | null) => {
+    if (filePath === hoverTargetRef.current) return;
+    hoverTargetRef.current = filePath;
+    if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+    if (filePath === null) setHoveredDiffFilePath(null);
+    else hoverTimerRef.current = setTimeout(() => setHoveredDiffFilePath(filePath), 150);
+  };
+  const onCodeViewScroll = useStableCallback((scrollTop: number, source: object) => {
+    codeViewScroll.onScroll(scrollTop, source);
+    scheduleVisibleFiles();
   });
   const flushCodeView = useStableCallback(() => {
     codeViewScroll.flush();
     codeViewReveal.flush();
+    scheduleVisibleFiles();
   });
   const revealDiffFile = (filePath: string) => {
     const index = renderableFileEntries.findIndex(
@@ -1816,6 +1858,17 @@ export default function DiffPanel({
                     if (action?.type === "open") openDiffFile(action.filePath);
                     else if (action?.type === "toggle") toggleDiffFileCollapsed(action.fileKey);
                   }}
+                  onPointerOver={(event) => {
+                    const header = event.nativeEvent
+                      .composedPath()
+                      .find(
+                        (node): node is HTMLElement =>
+                          node instanceof HTMLElement && node.hasAttribute("data-diffs-header"),
+                      );
+                    const filePath = header?.querySelector("[data-title]")?.textContent;
+                    hoverDiffFile(filePath ?? null);
+                  }}
+                  onPointerLeave={() => hoverDiffFile(null)}
                   onContextMenuCapture={(event) => {
                     const composedPath = event.nativeEvent.composedPath?.() ?? [];
                     const title = composedPath.find(
@@ -1848,12 +1901,11 @@ export default function DiffPanel({
                     environmentId={activeThread?.environmentId}
                     projectId={activeThread?.projectId}
                     viewerRef={attachCodeView}
-                    onScroll={codeViewScroll.onScroll}
+                    onScroll={onCodeViewScroll}
                     codeViewKey={codeViewMountKey}
                     className="h-full min-h-0 overflow-auto"
                     files={codeViewFiles}
                     pendingFiles={pendingFiles}
-                    renderCodeViewFooter={renderLoadingBoundary}
                     sectionId={reviewSectionId}
                     sectionTitle={reviewSectionTitle}
                     composerDraftTarget={composerDraftTarget}
