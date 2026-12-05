@@ -101,22 +101,42 @@ describe("native streaming prefix continuity", () => {
     expect(outputs.at(-1)).toBe("Summary:\n\n| Name | Value |\n| --- | --- |\n| A | 1 |\n");
   });
 
-  it("releases a held pipe line cleanly when prose follows or the stream ends", () => {
+  it("releases a held pipe line cleanly when prose follows or the stream ends, and never retracts prose with mid-line or escaped pipes", () => {
     const proseSteps = [
-      { text: "Choices:\nfoo | bar\n", streaming: true },
-      { text: "Choices:\nfoo | bar\nPick one.", streaming: true },
-      { text: "Choices:\nfoo | bar\nPick one.", streaming: false },
+      { text: "Choices:\n| foo | bar\n", streaming: true },
+      { text: "Choices:\n| foo | bar\nPick one.", streaming: true },
+      { text: "Choices:\n| foo | bar\nPick one.", streaming: false },
     ];
     const proseOutputs = proseSteps.map((step) =>
       nativeStreamingString(step.text, step.text, step.streaming),
     );
     expect(proseOutputs[1]!.startsWith(proseOutputs[0]!)).toBe(true);
-    expect(proseOutputs[2]).toBe("Choices:\nfoo | bar\nPick one.");
+    expect(proseOutputs[2]).toBe("Choices:\n| foo | bar\nPick one.");
 
-    const endWhilePipe = nativeStreamingString("Choices:\nfoo | bar", "Choices:\nfoo | bar", true);
-    const closedPipe = nativeStreamingString("Choices:\nfoo | bar", "Choices:\nfoo | bar", false);
+    const endWhilePipe = nativeStreamingString(
+      "Choices:\n| foo | bar",
+      "Choices:\n| foo | bar",
+      true,
+    );
+    const closedPipe = nativeStreamingString(
+      "Choices:\n| foo | bar",
+      "Choices:\n| foo | bar",
+      false,
+    );
     expect(closedPipe.startsWith(endWhilePipe)).toBe(true);
-    expect(closedPipe).toBe("Choices:\nfoo | bar");
+    expect(closedPipe).toBe("Choices:\n| foo | bar");
+
+    const midLineBeforePipe = nativeStreamingString("Summary:\nName", "Summary:\nName", true);
+    const midLineAfterPipe = nativeStreamingString("Summary:\nName |", "Summary:\nName |", true);
+    expect(midLineAfterPipe.startsWith(midLineBeforePipe)).toBe(true);
+    expect(midLineAfterPipe).toBe("Summary:\nName |");
+
+    const escapedPipe = nativeStreamingString(
+      "Summary:\n\\| not a table",
+      "Summary:\n\\| not a table",
+      true,
+    );
+    expect(escapedPipe).toBe("Summary:\n\\| not a table");
   });
 
   it("preserves append-only prefixes when a split reply streams a reference definition", () => {

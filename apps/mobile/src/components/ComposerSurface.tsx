@@ -297,7 +297,11 @@ const COMPOSER_SCRIM_FEATHER_HEIGHT = 36;
 const COMPOSER_SCRIM_TOP_BLEED = 24;
 
 /** Soft canvas fade behind the floating composer so scrolled rows dissolve instead of bleeding through glass. */
-export function ComposerBottomScrim(props: { readonly bottomBleed: number }) {
+export function ComposerBottomScrim(props: {
+  readonly bottomBleed: number;
+  readonly leftBleed?: number;
+  readonly rightBleed?: number;
+}) {
   const screenColor = String(useUniwindTheme()["--color-screen"]);
   const gradientId = `composer-bottom-scrim-${useId().replaceAll(":", "")}`;
   return (
@@ -307,8 +311,8 @@ export function ComposerBottomScrim(props: { readonly bottomBleed: number }) {
       importantForAccessibility="no-hide-descendants"
       style={{
         position: "absolute",
-        left: 0,
-        right: 0,
+        left: -(props.leftBleed ?? 0),
+        right: -(props.rightBleed ?? 0),
         top: -COMPOSER_SCRIM_TOP_BLEED,
         bottom: -props.bottomBleed,
       }}
@@ -318,12 +322,12 @@ export function ComposerBottomScrim(props: { readonly bottomBleed: number }) {
           <LinearGradient id={gradientId} x1="0%" x2="0%" y1="0%" y2="100%">
             <Stop offset="0%" stopColor={screenColor} stopOpacity={0} />
             <Stop offset="60%" stopColor={screenColor} stopOpacity={0.78} />
-            <Stop offset="100%" stopColor={screenColor} stopOpacity={0.98} />
+            <Stop offset="100%" stopColor={screenColor} stopOpacity={1} />
           </LinearGradient>
         </Defs>
         <Rect width="100%" height="100%" fill={`url(#${gradientId})`} />
       </Svg>
-      <View style={{ flex: 1, backgroundColor: screenColor, opacity: 0.98 }} />
+      <View style={{ flex: 1, backgroundColor: screenColor }} />
     </View>
   );
 }

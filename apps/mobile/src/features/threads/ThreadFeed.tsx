@@ -191,7 +191,13 @@ import {
 } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
-import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  runOnJS,
+  type SharedValue,
+  useAnimatedReaction,
+} from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { SYSTEM_FONT_FAMILY } from "../../lib/fontFamilies";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -2697,7 +2703,7 @@ function renderFeedEntry(
             </View>
           ) : null}
           {bubbleBodyVisible ? (
-            <View className="mt-1.5 flex-row items-center justify-end gap-1 pr-0.5 opacity-80">
+            <View className="mt-1.5 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
                 <OpenSenderThreadButton
                   environmentId={senderRef.environmentId}
@@ -2815,7 +2821,7 @@ function renderFeedEntry(
           onPlaybackStart={props.onPlaybackStart}
         />
         {showAssistantMeta ? (
-          <View className="mt-2 flex-row items-center gap-1.5 opacity-80">
+          <View className="mt-2 flex-row items-center gap-1.5">
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
               text={renderedText}
@@ -3930,6 +3936,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     );
     handleMetricsChange();
   };
+  useAnimatedReaction(
+    () => props.contentInsetEndAdjustment.value,
+    (next, previous) => {
+      if (previous !== null && next !== previous) {
+        runOnJS(handleMetricsChange)();
+      }
+    },
+    [props.contentInsetEndAdjustment, handleMetricsChange],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
     const state = listRef.current?.getState();
@@ -4217,6 +4232,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   const onToggleTurnFold = (runId: RunId, live = false) => {
     preserveDisclosurePosition(`run-fold:${runId}`);
+    const thoughtGroupId = `thought:${runId}`;
+    const thoughtAlreadySplit = presentedFeed.some(
+      (entry) => entry.type === "work-toggle" && entry.groupId === thoughtGroupId,
+    );
     setInteractionState((current) => {
       const next = new Set(current.expandedTurnIds);
       const expanding = !next.has(runId);
@@ -4225,11 +4244,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       } else {
         next.delete(runId);
       }
-      if (!live) {
+      if (!live || thoughtAlreadySplit) {
         return { ...current, expandedTurnIds: next };
       }
-      // Preserve open state if a live fold later splits its reasoning into a Thought process row.
-      const thoughtGroupId = `thought:${runId}`;
+      // Preserve open state only before the thought splits out into its own independent row.
       const expandedWorkGroups = { ...current.expandedWorkGroups };
       if (expanding) {
         if (expandedWorkGroups[thoughtGroupId] === undefined) {

@@ -488,9 +488,10 @@ function lastParagraphBlock(node: MarkdownNode): MarkdownNode | null {
 }
 
 /**
- * While streaming, holds back a trailing candidate GFM table header (and any partial delimiter row
- * beneath it) directly under a paragraph so completing the delimiter appends instead of rewriting
- * the prefix passed to the native streaming pacer.
+ * While streaming, holds back a trailing candidate GFM table header starting with `|` (and any
+ * partial delimiter row beneath it) directly under a paragraph so completing the delimiter appends
+ * instead of rewriting the prefix passed to the native streaming pacer. Restricting to lines that
+ * open with an unescaped `|` guarantees we never retract already-emitted text or hold escaped-pipe prose.
  */
 export function deferPendingStreamingTableBreak(markdown: string): string {
   if (!markdown.includes("|") || !markdown.includes("\n")) return markdown;
@@ -513,12 +514,12 @@ export function deferPendingStreamingTableBreak(markdown: string): string {
     if (prevBreak >= 0) {
       const prevLineStart = prevBreak + 1;
       const prevLine = trimmedEnd.slice(prevLineStart, prevEnd);
-      if (prevLine.includes("|") && !isTableDelimiterRow(prevLine)) {
+      if (prevLine.startsWith("|") && !isTableDelimiterRow(prevLine)) {
         candidateStart = prevLineStart;
       }
     }
   }
-  if (candidateStart === null && lastLine.includes("|") && !isTableDelimiterRow(lastLine)) {
+  if (candidateStart === null && lastLine.startsWith("|") && !isTableDelimiterRow(lastLine)) {
     candidateStart = lastLineStart;
   }
   if (candidateStart === null) return markdown;

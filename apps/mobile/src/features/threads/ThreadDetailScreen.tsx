@@ -1725,7 +1725,11 @@ function ThreadDetailBody(
                 pointerEvents={showModelSwitcher ? "box-none" : "auto"}
               >
                 {!questionInFlow && !showModelSwitcher ? (
-                  <ComposerBottomScrim bottomBleed={controlInsets.bottom} />
+                  <ComposerBottomScrim
+                    bottomBleed={controlInsets.bottom}
+                    leftBleed={controlInsets.left}
+                    rightBleed={controlInsets.right}
+                  />
                 ) : null}
                 <View
                   className="w-full self-center"
