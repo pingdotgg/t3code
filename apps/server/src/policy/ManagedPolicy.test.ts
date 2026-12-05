@@ -494,8 +494,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           allowNightly: false,
         };
         const policy = yield* loadFrom(JSON.stringify({ ...base, limits: { updates } }));
-        const { feedUrl: _feedUrl, ...clientUpdates } = updates;
-        assert.deepEqual(policy.summary?.limits, { updates: clientUpdates });
+        assert.deepEqual(policy.summary?.limits, { updates: { mode: updates.mode } });
         for (const invalid of [
           { mode: "auto", feedUrl: "http://updates.example/t3" },
           { mode: "manual" },

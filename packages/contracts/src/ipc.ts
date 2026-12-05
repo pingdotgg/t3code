@@ -1236,11 +1236,6 @@ export interface DesktopBridge {
   onWindowFullscreenStateChange: (listener: (fullscreen: boolean) => void) => () => void;
   getWindowZoomFactor: () => number;
   getUpdateState: () => Promise<DesktopUpdateState>;
-  /** `minimumVersion` is a track switch's checked release; nothing older is offered after. */
-  setUpdateChannel: (
-    channel: DesktopUpdateChannel,
-    minimumVersion?: string,
-  ) => Promise<DesktopUpdateState>;
   checkForUpdate: () => Promise<DesktopUpdateCheckResult>;
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   /** With a version, installs only that downloaded build. */

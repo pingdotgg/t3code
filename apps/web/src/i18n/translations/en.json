@@ -2527,9 +2527,8 @@
   "01072a167f10eb08": "Compacting…",
   "cd7b04b6cf312a8e": "Auto-compacted before cache expiry",
   "29996e99c60908c9": "Context compacted before sending",
-  "b4dc01021faf4127": "Link this environment to T3 Connect for a public URL.",
-  "c197c95f5ed66584": "Only this computer can call this address. Link T3 Connect for a public URL.",
-  "656bc2938fa43ab7": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link T3 Connect for a public URL.",
+  "7f0e9cdaa3da0311": "Only this computer can call this address.",
+  "37c44c4a7d92c39f": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy.",
   "50bf2c8a1914d74d": "No longer registered on this server",
   "ff740b9a85183f7a": "Runs as part of other workflows",
   "3a22d6e521b377c5": "Started by hand",
@@ -2558,19 +2557,6 @@
   "96e261ec462ae465": "Finished",
   "8ba17ef39c0af4ea": "Ended early",
   "714fc58594f960e9": [["seconds"], "s"],
-  "b153ba11b13829e6": [
-    "Approve this device on ",
-    ["host"],
-    ". It shows code ",
-    ["verificationCode"],
-    "."
-  ],
-  "f2364cf2e915fb11": "Could not create the websocket authorization proof.",
-  "fa218ed09d743bea": "Your cloud sign-in changed. Sign in again to authorize the environment.",
-  "b333695edbedd54d": "Waiting for the T3 Connect sign-in to load.",
-  "84d2e00915e85ac4": "Could not create the environment authorization proof.",
-  "bb92b468263bf828": "Could not load the environment authorization key.",
-  "10a08bee0ec77b65": "Timed out renewing the environment credential.",
   "9c707077ee352c90": [
     "This client is not supported by this server. Update your app or use a compatible release to connect to ",
     ["host"],
@@ -2582,83 +2568,18 @@
     " to connect."
   ],
   "061db4286660c980": "This device is offline",
-  "7ada273df5553bca": "This device is still loading its T3 Connect sign-in",
-  "bc1e9f13486ec3a5": [["host"], " is waiting for someone to approve this device"],
   "48914c27b7c236c1": [["host"], " runs an older T3 Code"],
-  "1264a8595d7f54c0": "This device's clock is off",
-  "7f1fbbeca06af652": [["host"], " is not linked to your T3 Connect account"],
-  "a74cb03733de05dd": "T3 Connect returned an error",
-  "9cb566bb725d2984": [["host"], "'s tunnel is still being set up"],
-  "57dea97fc7fb406f": ["T3 Connect is not turned on for ", ["host"]],
-  "ec84381209552a7a": [["host"], "'s tunnel is offline"],
-  "ff7dd3aab2eb7853": ["Tunnel works, but T3 Code on ", ["host"], " did not answer"],
-  "d5e292bd317ce0f5": ["T3 Code on ", ["host"], " sent an unexpected answer"],
-  "1eaee247ae41504e": [["host"], "'s tunnel address did not resolve"],
-  "e10f24b8aaffb6cc": ["Secure connection to ", ["host"], "'s tunnel failed"],
-  "89afd6fd3f7e1da0": [["host"], "'s tunnel refused the connection"],
-  "b55a208cde6310e5": [["host"], " did not answer in time"],
   "0e7c41f9168ff3d4": "This device could not prepare the connection",
-  "232d79ff914c910d": "T3 Connect did not accept this device's sign-in",
-  "c987a6d0235cc6c4": "This device can't reach T3 Connect",
-  "8f820ec6dbabefd2": ["This device can't reach ", ["host"], "'s tunnel"],
-  "5ec39810fe974f5c": ["T3 Connect could not reach ", ["host"], "'s tunnel"],
   "51ae508ed80acee6": ["T3 Code on ", ["host"], " did not accept this device"],
   "0bdc021cb93821d7": ["T3 Code on ", ["host"], " did not answer"],
-  "bb54c41bcdcd711b": [
-    "On ",
-    ["host"],
-    ", check Settings > Sharing & access or run `t3 connect status`."
-  ],
   "b3fb340aca1c3cf1": "Connect this device to the internet. T3 Code reconnects on its own.",
-  "6c121f1343c70355": "Wait a moment. T3 Code retries on its own.",
-  "50aa3d832d08ed63": "If it keeps waiting, reload or restart T3 Code on this device.",
-  "d8acbd125d2486c5": [
-    "On a device already connected to ",
-    ["host"],
-    ", open Settings > Sharing & access and approve the device showing ",
-    ["code"],
-    "."
-  ],
-  "da67210520c11ad7": [
-    "On a device already connected to ",
-    ["host"],
-    ", open Settings > Sharing & access and approve this device."
-  ],
-  "f3e316ff9ac84c8f": ["Or run `t3 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
   "2cdb53a074eaf3e2": ["Update T3 Code on ", ["host"], "."],
-  "1bac9f2b328d0f1a": [
-    "Turn on automatic date and time on this device and on ",
-    ["host"],
-    ", then retry."
-  ],
-  "959db46811a67482": "Check that this device is signed in to the same T3 Connect account as the host.",
-  "08623649139481e8": [
-    "On ",
-    ["host"],
-    ", open Settings > Sharing & access and turn T3 Connect on."
-  ],
-  "5aa542d96a0586e4": "Wait a minute. T3 Code retries on its own.",
-  "da20a85d67fc4a71": "Wait a few minutes. T3 Code retries on its own.",
-  "e3f82d69d5f4af68": "If it keeps failing, copy the diagnostics and report it.",
-  "22c061bbf746d551": ["Make sure ", ["host"], " is awake and T3 Code is running on it."],
-  "39eb7a38b5f05efa": [
-    "A VPN or Tailscale exit node on ",
-    ["host"],
-    " can block the tunnel (port 7844). Turn it off or allow the tunnel."
-  ],
-  "3819e28f9f4791d8": ["Open or restart T3 Code on ", ["host"], "."],
-  "9bf7e48e6694d2cf": ["Make sure ", ["host"], " is awake and online."],
   "66be29976146fa46": "Restart T3 Code on this device.",
   "a06bdd94d9a766d7": [
     "If it keeps failing, remove ",
     ["host"],
     " from this device and add it again."
   ],
-  "a300aff809415eee": "Sign out of T3 Connect and sign in again.",
-  "e074b845dd506894": "Check this device's internet connection.",
-  "886730f4461ac81a": "A VPN, firewall, or ad blocker on this device can block T3 Connect.",
-  "78e71c35396e1200": "A VPN, firewall, or DNS filter on this device can block the tunnel.",
-  "1a91e028fcc66d25": "Try another network, or add a direct route such as a Tailscale address.",
   "a13e24621d73dee1": [
     "This device's sign-in to ",
     ["host"],
@@ -2669,7 +2590,6 @@
   "af6e26f55b8534f4": ["Make sure T3 Code is running on ", ["host"], "."],
   "908211dc25baaa25": "Retry. If it keeps failing, copy the diagnostics.",
   "d794ec1b0592d85a": "This device",
-  "febd60fc49e52e52": [["host"], " tunnel"],
   "77cf0dd437e97fc8": ["T3 Code on ", ["host"]],
   "19525502f7f9d83d": "Cause",
   "142615b813f083e3": "HTTP status",
@@ -2723,19 +2643,15 @@
   "78b74c9039fcde9a": "Only saved bearer environments can be edited.",
   "3aebd53b885b54da": "The saved bearer credential is unavailable.",
   "91944040850cf263": "Environment label cannot be empty.",
-  "b621c5f18bf15dbe": ["Update T3 Code on ", ["host"], " manually; it cannot update itself."],
-  "eb5348123c451d7e": [["host"], " did not come back on a compatible T3 Code version."],
   "967e098b5f1cd486": "Available",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Connecting...",
-  "fc6c336587b4276a": "Waiting for approval on the host",
   "ad23f0f364e5ddc1": ["Failed to connect. Reconnecting... Reason: ", ["error"]],
   "41fc7348cf720a15": "Reconnecting...",
   "3f7a4f552eb9ee75": "Connected",
   "3cfa4620b84de811": "Client not supported",
   "783fe8721ae775b4": ["Connection failed. Reason: ", ["error"]],
   "9dbe8b76006179c9": "Connection failed",
-  "d6cc08524015978e": "Waiting for approval",
   "1519e7e4a83d00bb": "Failed to connect. Reconnecting...",
   "279a88b41264b2ee": "Pull request routing preferences are unavailable on this client.",
   "6321741d2a855181": "This environment does not have a saved connection endpoint.",
@@ -2745,7 +2661,6 @@
     ", which is already saved. Add it as a route from that environment's settings instead."
   ],
   "dbd54874f8c4c135": "The route order must list every saved route once.",
-  "29c315e16c5b92cc": "T3 Connect environments cannot be renamed here.",
   "35ae3cbd471897be": ["Connection profile ", ["connectionId"], " is not a bearer connection."],
   "da5aa1c1c5cb3638": ["Connection profile ", ["connectionId"], " is not an SSH connection."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
@@ -2778,7 +2693,6 @@
   "4f334daae8d6f5fd": "This browser cannot receive the device's WebRTC stream.",
   "f1b60a28c714227b": "This browser cannot decode the Android stream (WebCodecs unavailable).",
   "65dacd78e64ee408": "This browser cannot decode this device's stream (WebCodecs unavailable).",
-  "d3136d981487784d": "Your DNS or firewall may be blocking T3 Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "It may be overloaded, asleep, or off the network.",
   "94bf1f38fc8b649e": [["host"], " did not confirm the message within 60 seconds."],
   "43f8b64a91308514": "Git URL",
@@ -2803,103 +2717,6 @@
   "19dd7c79d1e9f4bd": "Watching",
   "92e9afbfdc86045e": "This server's host blocks the sandbox its browser runs in. Run this once on the host, then try again:",
   "edb75d060a9d1e01": "This server's host is missing libraries its browser needs. Run this once on the host, then try again:",
-  "ced6b5dc74e91b82": "Relay returned status for a different environment.",
-  "283d4534fc9560c4": "Relay returned status for a different environment endpoint.",
-  "5363258747067212": "Relay returned a descriptor for a different environment.",
-  "bebb7714dd6b1312": "Hint: Check that automatic date and time is enabled on both devices, then try again.",
-  "a0d101eb315155fe": "Hint: Try again. If it still fails, clock skew may be the cause; check that automatic date and time is enabled on both devices.",
-  "60cda93de4503e9b": "Hint: Try again. If the problem continues, copy the trace ID.",
-  "4b158536bcdefb51": "Relay rejected the cloud session token.",
-  "c0f95819f7b40c4a": "Relay rejected the authenticated request.",
-  "d97bd3895f42af39": "Relay rejected an expired environment link proof.",
-  "ef1c3cc4ca798ef0": ["Relay rejected the environment link proof (", ["reason"], ")."],
-  "f1d9007e232392b0": "Relay has no active link for this environment. If it was deregistered from T3 Connect, link it again on that machine.",
-  "8589743dd6d95593": "The environment's T3 Connect tunnel is still being set up.",
-  "7ce2293d65777d54": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn T3 Connect on.",
-  "0185144978496216": ["Relay rejected the environment connection request (", ["reason"], ")."],
-  "7862e9408c2e2094": "Relay rejected the environment connection request.",
-  "a7ae4d73f8f95762": ["Relay could not reach the environment endpoint (", ["reason"], ")."],
-  "7de1163e87f29054": "Relay timed out while contacting the environment endpoint.",
-  "cb03dfc4be3fd1f0": ["Relay could not link the environment (", ["reason"], ")."],
-  "b476062918884875": [
-    "Relay cannot provision the managed endpoint (",
-    ["reason"],
-    "). Failed stage: ",
-    ["stage"],
-    "."
-  ],
-  "0eb6b4d6d8d550e8": ["Relay cannot provision the managed endpoint (", ["reason"], ")."],
-  "9d908d3bc33e3492": [
-    "Relay refused the link: this account already has its maximum of ",
-    ["maxTunnels"],
-    " managed tunnels. Unlink an environment, or link a paid T3 Chat account in your T3 Connect account settings on web or desktop. Pro raises the default limit to ",
-    ["pro"],
-    " and Premier to ",
-    ["premier"],
-    "."
-  ],
-  "393dd3ea657c1ffd": [
-    "Relay refused the link: this account already has its maximum of ",
-    ["maxTunnels"],
-    " managed tunnels. Unlink an environment to free one up."
-  ],
-  "0711643f9d3fb731": "Relay rejected an expired agent activity publish proof.",
-  "57a2b2f0a8bbe64e": ["Relay rejected the agent activity publish proof (", ["reason"], ")."],
-  "95690dfe04bff138": ["Relay encountered an internal error (", ["reason"], ")."],
-  "451052f59781a678": "Relay timed out before it finished the request (HTTP 504). Try again in a few minutes. If it keeps failing, copy the trace ID when you report it.",
-  "cd1b7f7fe4209f60": ["Relay returned an unexpected HTTP ", ["status"], "."],
-  "9aaa21da01497d8d": "Offline for a while, so its T3 Connect tunnel was removed. Start T3 Code on that computer and update it to the latest version to reconnect.",
-  "1860144bdea16f13": "Relay environment listing timed out.",
-  "0f01679cbd70c2eb": "Relay client device listing timed out.",
-  "0337e93cb6c39f61": "Relay environment link challenge timed out.",
-  "3632768b95354f46": "Relay environment linking timed out.",
-  "7237ac10d727f112": "Relay environment unlinking timed out.",
-  "6b66574410eb43ef": "Relay environment status request timed out.",
-  "35ff303c3f0d69f5": "Relay environment connection timed out.",
-  "8d57196a7854d2e7": "Relay mobile device registration timed out.",
-  "fb761922741fe1c4": "Relay mobile device unregistration timed out.",
-  "3f2f592f75954336": "Relay Live Activity registration timed out.",
-  "0cf612f686bb2491": "Relay agent activity snapshot timed out.",
-  "aac81e62cf8cd19b": "Relay T3 Chat link lookup timed out.",
-  "fd16edb8e14be650": "Relay T3 Chat link request timed out.",
-  "3757a7e7e6614061": "Relay T3 Chat unlinking timed out.",
-  "3972e190f347696f": "Relay URL must be a secure absolute HTTPS origin.",
-  "db4b483af318c526": "Could not list relay-managed environments.",
-  "d2b5993ea9857052": "Could not list relay-managed environments:",
-  "8b9f85308d36e202": "Could not list relay client devices.",
-  "d74be79bf76cf53f": "Could not list relay client devices:",
-  "35461566f5b6cd17": "Could not create relay environment link challenge.",
-  "b72837cc5bcc62ce": "Could not create relay environment link challenge:",
-  "aef62d5995a9efb9": "Could not link relay environment.",
-  "3dc555b1b7265a6b": "Could not link relay environment:",
-  "dea79845757b440c": "Could not unlink relay environment.",
-  "cf8e529baceed0b9": "Could not unlink relay environment:",
-  "d11f4f2cd0f13fc3": "Could not get relay environment status.",
-  "43a4f3d9d06615c9": "Could not get relay environment status:",
-  "80b2d0995e0674a7": "Could not connect relay environment.",
-  "8a24ec2ea7eeb8de": "Could not connect relay environment:",
-  "ea43bceb3c7ca3df": "Could not register relay mobile device.",
-  "4484635e6409b504": "Could not register relay mobile device:",
-  "a69a73702723349c": "Could not unregister relay mobile device.",
-  "a375aa781a25da80": "Could not unregister relay mobile device:",
-  "0252b24c45880c93": "Could not register relay live activity.",
-  "ec24a20f52d9a3a9": "Could not register relay live activity:",
-  "3b970dd08cd01ad7": "Could not read relay agent activity snapshot.",
-  "07e22f29bc10acdc": "Could not read relay agent activity snapshot:",
-  "63e5559bcec057a3": "Could not read linked T3 Chat account.",
-  "023665709a4a8cce": "Could not read linked T3 Chat account:",
-  "95d4efeeb910db27": "Could not start T3 Chat linking.",
-  "2a84feba2a5a0f50": "Could not start T3 Chat linking:",
-  "2574c185a04794cc": "Could not unlink T3 Chat account.",
-  "9aede2e3f482a399": "Could not unlink T3 Chat account:",
-  "6901989f53524711": "Could not obtain the T3 Connect session token.",
-  "33a1468c910c1c59": "Timed out obtaining the T3 Connect session token.",
-  "8d8c6560ae7c6983": "The T3 Connect session token is unavailable.",
-  "5dcd1920bf4390e5": "Sign in to T3 Connect before deregistering an environment.",
-  "90eecee7de5a621f": "Sign in to T3 Connect before linking T3 Chat.",
-  "165d0f587b040a74": "Sign in to T3 Connect before unlinking T3 Chat.",
-  "4ab74e5b04bcbbdb": "Sign in to T3 Connect before loading relay data.",
-  "f50c2c167df8c59e": "Could not load T3 Connect data.",
   "3d04fa76db44a4c8": ["This connection requires ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " is not connected."],
   "0521142bfed308ba": [
@@ -2951,7 +2768,6 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' exceeds the ", ["size"], " attachment limit."],
-  "7a852a806bf97a90": "Could not reach that environment through T3 Connect with this account.",
   "2cab5cc58b8bf952": "Device tool versions have not been checked.",
   "faf9a54c3da0cfa0": "Device hub",
   "dd60f32ec278b01d": "Agent tools",
@@ -2971,11 +2787,7 @@
   "ee8f10f9673d9aa2": "Update pending. Required tools will install automatically when next used. The host needs network access; an older install is not used as a fallback.",
   "97ecf466ac79272d": "Required tools are installed automatically when needed. Checking versions does not install or start anything.",
   "6f99299bcc321604": "This environment's T3 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
-  "1cc3606699b32265": "Could not create the environment request authorization proof.",
   "80f2e896f90df81a": "The environment is not connected.",
-  "b99d23b1147d1483": "No relay authorization service is available for the environment request.",
-  "4e2c7d3a46bfc1a4": "Could not authorize the environment request.",
-  "a38602a0ece3f34d": "The environment rejected the renewed session authorization.",
   "83297c79d5753217": "This environment is not connected.",
   "e97081b544864b59": "Commit",
   "e7b903477a595cf7": "Push",
@@ -7288,51 +7100,6 @@
   "5b0640ce2505c260": "Save your search, filters, and sort order on this device.",
   "4231c1d78f9753b8": "View name",
   "9eb2dbf6073def42": "Save",
-  "bff2cac3aec08574": "Downloading…",
-  "e0f68c2e11d6a0a1": "Restarting…",
-  "b9a9dfcbe4b1749e": [["serverLabel"], " not updated"],
-  "ec8df24926ead85a": [["serverLabel"], " update failed"],
-  "29a18fcd5f9d57b0": [["serverLabel"], " updated"],
-  "4b827101f8a6eebf": ["Desktop app relaunched on ", ["version"], "."],
-  "a3bb3a0a88263cca": ["Reconnected on t3@", ["version"], "."],
-  "90d7f42565532a9d": "Clipboard API is unavailable while copying update command.",
-  "a44c52a5872e5f6a": "Failed to copy update command to the clipboard.",
-  "d301890d58e8e79d": "Clipboard API is unavailable while copying relaunch command.",
-  "2bf4d5fc40e2f0fa": "Failed to copy relaunch command to the clipboard.",
-  "5212684812814585": [
-    "Update the T3 Code desktop apps on ",
-    ["servers"],
-    "? They will close and relaunch on those machines."
-  ],
-  "4b615738deb70c94": "Update all",
-  "fcd997c4fbc229c5": "Update command copied",
-  "8b21f11b7c0996f8": "Relaunch command copied",
-  "9aebed060b7e8b35": [
-    "Run `",
-    ["command"],
-    "` on ",
-    ["serverLabel"],
-    ", then restart t3 with your usual options."
-  ],
-  "966bdcf0e0beaf09": [
-    "Stop t3 on ",
-    ["serverLabel"],
-    ", then relaunch with `",
-    ["command"],
-    "` using the same subcommand and options. This does not update an installed t3 command."
-  ],
-  "bb3c0629dd10fa7b": "Could not copy update command",
-  "1b9a7ec8537ef018": [
-    "Update the T3 Code desktop app that runs the ",
-    ["serverLabel"],
-    "? It will close and relaunch on that machine."
-  ],
-  "791034d8f578b489": "Copy update command",
-  "e57d9acafee56822": "Copy relaunch command",
-  "bbcecf4812943489": "Update",
-  "0f653542ff9c0cae": [["action"], " for ", ["serverLabel"]],
-  "f8725d62bc72896d": "Switch tracks in About → Update track",
-  "048a22fa4de22f96": "Update the desktop app on that machine to update this server.",
   "8df5e79b235d946a": ["Regenerating… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Regenerate titles (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Unpin (", ["count"], ")"],
@@ -7996,13 +7763,6 @@
   "4028a06ca7011326": "Update ready downloaded. Click to restart and install.",
   "37c66d57c4c2cc2d": ["Update ", ["version"], " downloaded. Click to restart and install."],
   "048f1619c9b7a71d": "Update failed",
-  "b80079f025b79057": [
-    "This ",
-    ["build"],
-    " build ignores ",
-    ["track"],
-    " releases. Review the update track in Settings to finish the switch."
-  ],
   "da7dbb06eb0521bc": "Up to date",
   "1d45e88138b4a837": "Update ready to download",
   "f44a122983fb1952": "Update ready to install",
@@ -8150,7 +7910,6 @@
     ["appVersion"],
     ", then retry."
   ],
-  "7bdc732c61c6d11c": "Cloud connections are not available.",
   "584160a2f4e6cbc8": ["Could not load the desktop primary credential: ", ["cause"]],
   "a35015b99f6767d7": "SSH environments are only available in the desktop app.",
   "56bf3393b6277ba5": ["Could not disconnect the SSH environment: ", ["cause"]],
@@ -8637,10 +8396,6 @@
   "540fd44cfe628730": "Failed to load WSL state.",
   "857a246a038cdef7": "The project did not appear in the desktop app.",
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
-  "32fc030f2962f0cf": "Connect to this server to check releases.",
-  "14cba9a2080ebbc9": "This server does not support registry lookups. Update it before switching tracks.",
-  "5d381e48fec89417": "Could not check this environment's npm registry. Check the connection and registry settings.",
-  "86fc7cdafcf9b958": "Connect to a server to check releases.",
   "b7aedb07ed89a954": "Could not tell whether this environment runs on this computer.",
   "6f0b47519a5e3916": "Port forwarding needs the desktop app.",
   "e92a5ec017519378": [
@@ -10607,6 +10362,7 @@
   "b526890a6850ee95": "Refresh microphones",
   "9ed5508f0bc1e2fa": "Other models",
   "0bd010593ad7eac7": "Choose a model",
+  "bff2cac3aec08574": "Downloading…",
   "a749074814609067": "Download model",
   "49ded0dd78951482": "Needs an admin to download",
   "efd1be7cc04dd85d": [
@@ -10743,62 +10499,6 @@
   "d68b45e475008816": [["text"], " More in the thread."],
   "463fcb12d9b63828": "Could not apply model selection",
   "7e29ccd5cb6fa639": ["This model pick was not saved. ", ["detail"]],
-  "47290c89be393cdb": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Updating ", ["count"], " machine"],
-        "other": ["Updating ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "347da191c68aa9ea": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Could not update ", ["count"], " machine"],
-        "other": ["Could not update ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "445a26f24b421c06": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Update available for ", ["count"], " machine"],
-        "other": ["Update available for ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "661ddbd3ed65717d": [["title"], ". View machines"],
-  "e7c6cc381ebae7f4": ["Ready to update to ", ["version"]],
-  "0a3e1d8a05d8e7be": "Reconnect this machine to update",
-  "09bd0b7845d159b5": [
-    [
-      "manual",
-      "plural",
-      {
-        "one": [["manual"], " needs a manual update"],
-        "other": [["manual"], " need a manual update"]
-      }
-    ]
-  ],
-  "51b64611a8699826": "Retry",
-  "fde0b8ee0bfb8838": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Update ", ["count"], " machine"],
-        "other": ["Update ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "34c0716e0a543b58": "Dismiss update notice",
-  "fb8b1585e3724cda": "Manual update required",
   "9d12409279d83ea5": ["Failed to run script \"", ["name"], "\"."],
   "0a58171324dc365f": "Could not open preview",
   "d20f79d41609a48e": "Chat code block",
@@ -11025,19 +10725,11 @@
   "652f4d960cad23e0": "Failed to reconnect.",
   "491887c4084c9d9a": "Could not disconnect server",
   "edf6969e56e3b571": "Failed to disconnect.",
-  "bc57fdef2cf44507": [["environment"], " server"],
-  "b83f5703f97a76a1": "server",
   "d64269d2c1506700": "Hide this server's threads. Switch it on again in Environments.",
-  "b06850d51cab5711": [["environment"], " is waiting to approve this device"],
   "a6528cf818473317": [["environment"], " is reconnecting"],
   "03f60bfa49fac05f": [["environment"], " is offline"],
   "231ebd12f91c2ba1": "Retry now",
   "79be67c8885af022": "Reconnect",
-  "48ce6c77a1a4c1a7": ["Could not update ", ["environment"], " server"],
-  "58c3051c49053aca": ["Updating ", ["environment"], " server"],
-  "4ed36b1c42bbf339": "Could not update server",
-  "8ebd39a6456ca0d9": "Updating server",
-  "56f4a07d3a111330": "Retry",
   "9d743826a077a1dd": "Disconnect server",
   "ae38902a1e844e8a": "Failed to switch checkout",
   "47858a23ae75e538": "Checkout switched, but the thread could not be updated",
@@ -11810,6 +11502,7 @@
   "5b1c5de444b1e917": "Could not download file",
   "d498e8e9a32fe62b": "Could not reach the server.",
   "0f6d03b1323bca27": "Something went wrong. Try again.",
+  "d6cc08524015978e": "Waiting for approval",
   "7227c80299491e90": "Sent",
   "480022a9b9a61408": "This link has ended or is not valid",
   "514428a5026a2e75": "Ask the owner for a new link. Each link works in one browser.",
@@ -14810,6 +14503,7 @@
   "cd904b1454c70227": "This client can change who can issue pairing credentials.",
   "83415d81aad5dbb9": "Creating…",
   "d15bc134303f23f2": "Default",
+  "e0f68c2e11d6a0a1": "Restarting…",
   "814f90c6276141ed": "Setup",
   "deac3ea8d60804a3": "Disable",
   "568aae4a722512f5": "Granted scopes",
@@ -15310,10 +15004,8 @@
     }
   ],
   "30da3cd3e5597bc9": "What to try",
-  "988aa861f1b7241d": "More info",
   "23f769dd2971059d": "Retry now",
   "0d67a123a8dd869d": "Copy diagnostics",
-  "6d8afa770f773281": "Add direct route",
   "cc02b788b6488cf4": "Turn on Network access to detect Tailscale.",
   "0c2a66276421595f": "Start Tailscale to set up HTTPS access through MagicDNS.",
   "7435b85fbb6eabfe": ["Downloading update ", ["version"]],
@@ -15409,9 +15101,6 @@
   "49811d498a77ce28": "Primary environment",
   "7174ec78d27b54d4": "More actions for this machine",
   "32f50e2de26da758": "Version",
-  "7bc4713b617218c1": "server",
-  "a6fb12d3c1a0859c": "Retry update",
-  "72dea87608e4858d": ["Update to ", ["version"]],
   "8989a7161d9ee018": "Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.",
   "5eb790ca0f90e09a": "Allow the preview tunnel",
   "a353886ba6693ab7": "Authorized clients",
@@ -15867,11 +15556,6 @@
       }
     ]
   ],
-  "63227b6956602b1e": [
-    ["label"],
-    ", on your T3 Connect account, not added to this app. ",
-    ["status"]
-  ],
   "386326d53cb75a3d": [["status"], ". Links unknown"],
   "c2879fcb4586a015": ["Link ", ["label"], " to another machine"],
   "707b6166d96ab097": "Drop on a machine to link",
@@ -15928,10 +15612,6 @@
       }
     ]
   ],
-  "129078f5268de503": "Relay online",
-  "05ef30f104d234b1": "Relay offline",
-  "d0ffdce542456c62": "Checking relay status…",
-  "0ed43d49be8a8631": "Relay status unavailable",
   "61f6d6b3d5470ca7": "Off",
   "2972f2817ea47c52": "Connecting…",
   "54749e4dbf685fcb": "Reconnecting…",
@@ -16037,7 +15717,6 @@
       }
     ]
   ],
-  "440885a7fd44b6c8": ["Add ", ["label"], " to this app to connect to it."],
   "6ee680ce140df035": "Known only through a link",
   "f9e672cf5df2d078": "Not connected, so its links are not shown.",
   "a5a81207a4c4b080": [
@@ -16926,6 +16605,7 @@
   "cefb1c0307768675": "Unsupported",
   "bd07ccc79ad985fc": "Limited support",
   "99bf362c59c64097": [["status"], ", view details"],
+  "791034d8f578b489": "Copy update command",
   "2e8d6bb7d3ab294e": ["Select ", ["provider"]],
   "18e3d04a9ccf0009": ["Updating · ", ["progress"]],
   "c8dd07c646952679": ["Reset ", ["provider"], " enablement to default"],
@@ -17362,9 +17042,7 @@
   "1c2db511899e1153": ["Add it to an agent, e.g. claude mcp add --transport http t3 ", ["url"]],
   "2fb402f2177b704f": "Could not copy MCP URL",
   "98bf1d8f67015315": "Could not copy trace ID",
-  "5e7f506d8ccf54bb": "Restarting",
   "5e0da5abb10c02b6": "Switched off",
-  "9d9a2dbc8c0ad072": ["Update available: ", ["serverVersion"], " → ", ["clientVersion"]],
   "7f209eb6bb209579": "Routes",
   "079b2bbb90b80932": [
     [
@@ -17376,8 +17054,6 @@
       }
     ]
   ],
-  "356a351409aa54b5": [["label"], " server"],
-  "7c16da895b8f6c2a": "Update",
   "b0c86b3130480d20": ["Switch off ", ["label"]],
   "84cc62623bcaa084": ["Switch on ", ["label"]],
   "9e36adf4dc5897ed": "Switch off",
@@ -17761,23 +17437,6 @@
   "93a0de7f3ff8287b": "Check for Updates",
   "68898ceffcc969e0": "Update available.",
   "074d225fd9ccdd66": "Current version of the application.",
-  "57c78e9c8d07f649": [
-    ["policy"],
-    " Nightly builds are not available; switch to Stable to keep getting updates."
-  ],
-  "ca076b96fd7c5815": [["policy"], " Nightly builds are not available."],
-  "26ce9e63ab01b36f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " machine still runs ", ["track"], "."],
-        "other": [["count"], " machines still run ", ["track"], "."]
-      }
-    ]
-  ],
-  "f6e315143348a1ff": "Switches this app and every connected machine whose database the target release supports.",
-  "22ebda96e6e5d30b": "Update track",
   "660d62a2c17be79f": "Theme",
   "0acdabe0cc54abe7": "Follow system",
   "a0e2f0f6d62630a3": "Theme mix",
@@ -17962,9 +17621,6 @@
   "f21837892a7c1322": "See your agents, import projects, and set up your phone.",
   "4caaafb5bd6e5556": "Legal",
   "54519fa37a8ba2b2": "Notices for dependencies, assets, and optional tools used by T3 Code.",
-  "e39a57514be028e9": "Review",
-  "7c0512387c3a42ea": "Stable",
-  "3476687eaa175b32": "Nightly",
   "cbf6a6bbc17e75e1": "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
   "83ca942c7163904f": "Combine matching repositories across environments.",
   "609da998ca13521e": "Order of projects in the sidebar project picker and command palette.",
@@ -19232,6 +18888,7 @@
       }
     ]
   ],
+  "7c16da895b8f6c2a": "Update",
   "d2a72df6448d8909": [
     [
       "count",
@@ -19370,26 +19027,6 @@
   "aa30e856573729b0": "Code blocks, diffs, file previews, and the terminal.",
   "08b028810a47dcf4": "Typography",
   "a1fdf30827883729": [["title"], " family"],
-  "f185179de4cad4e1": [
-    "Could not find the latest ",
-    ["label"],
-    " release in this environment's npm registry."
-  ],
-  "6809d46f90948c8f": "Checking releases…",
-  "9009d3dd5fa62bb6": ["Could not switch to ", ["label"]],
-  "c92ee2b4eb62994b": ["This app downloaded nothing, not ", ["version"], " or newer."],
-  "f33eefd0ed491c5f": ["This app downloaded ", ["downloaded"], ", not ", ["version"], " or newer."],
-  "203b0c7de6b8a59b": ["Switch to ", ["label"], "?"],
-  "b12bea69716ccd10": "This app's updates are off here, so reinstall it yourself to switch.",
-  "b5e89aa812a44aa8": "If T3 Code does not reopen after it restarts, open it again.",
-  "af1ffbe630449b72": ["Switch to ", ["label"]],
-  "3f2a49a89d19f97d": [
-    "Switch to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "72c93eccca3a0af2": "No usage sources configured.",
   "2a942f0bc16dcc63": "HTTP quota source",
   "d0c48c036ea14b08": [["name"], " · Disabled"],
@@ -19832,7 +19469,6 @@
   "95587883db335304": "improve rewrite draft composer prompt enhance model provider",
   "d503b7b5c884e329": "generated thread titles prompt custom style naming rename regenerate",
   "4a586e2689f2d497": "about check for updates download install upgrade release",
-  "44d8a71d6a8af6ff": "release channel stable latest nightly prerelease",
   "57e546f4a6e5972e": "t3 command",
   "53950e7deed2d40e": "cli terminal shell path install command line",
   "85f5f7c3376675f8": "Welcome page",
@@ -19939,23 +19575,6 @@
       }
     ]
   ],
-  "9ca6dc8dd0127c29": "The update track did not change.",
-  "62a91a077eb715c2": [
-    "This app found ",
-    ["found"],
-    ", which is older than ",
-    ["version"],
-    ". Try again in a few minutes."
-  ],
-  "0a00f9710fca6bfb": ["This app found no build of ", ["version"], " to install."],
-  "041ee8b4635da2e2": ["Every connected machine is already on ", ["label"], "."],
-  "e8008eac68e87309": ["No machine can switch to ", ["label"], " now."],
-  "a771da0f0109a587": [
-    "Every connected machine is already on ",
-    ["label"],
-    ". This only saves the track."
-  ],
-  "8e37da8f57090188": ["No machine can switch to ", ["label"], " now. This only saves the track."],
   "1591611d81463719": "This connection cannot test device hosts.",
   "abf442f5d96ccc55": "Failed to save project actions",
   "6e3ed65e6d847101": "No available machine, or another action change is saving.",
@@ -20177,18 +19796,9 @@
       }
     ]
   ],
-  "74285ef9addd8e87": ["restarts in ", ["seconds"], "s"],
-  "c277f3ed47d88909": "restarting",
-  "5d4ce58a69bafd3b": "downloading",
-  "2aed9f73e41e16ca": ["downloading ", ["percent"], "%"],
-  "fe1fbe68bd6d5208": "restarts after the servers",
-  "e821adbeb7085e2f": "Later",
-  "d6a3ce01f1a7330f": "This app",
-  "013b586a2034d312": "Restart to update",
   "bf51e139bf7b5f36": "Could not download update",
   "f2b9f0ec0a0cdd88": "Could not start update download",
   "090e7070ddac5217": "Checking for updates…",
-  "8c7ca771b5379228": "Could not update everything",
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Update release notes",
   "9dd53d8800e2c835": "Intel build on Apple Silicon",
@@ -20223,343 +19833,6 @@
       "v": "v"
     }
   ],
-  "bd552766bcbbe3b3": "Desktop app",
-  "d34613bf880c6c24": "Nothing to update",
-  "9f1635a2f4fa4dad": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Update ", ["count"], " machine?"],
-        "other": ["Update ", ["count"], " machines?"]
-      }
-    ]
-  ],
-  "f1eaa39a17043034": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " provider update"],
-        "other": [["count"], " provider updates"]
-      }
-    ]
-  ],
-  "531d6135bd5925a8": "Checking for more…",
-  "5f1892b54fb11d35": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " skipped"],
-        "other": [["count"], " skipped"]
-      }
-    ]
-  ],
-  "3e1a1303f43f8f8d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running thread will be interrupted and can resume after the restart."],
-        "other": [
-          ["count"],
-          " running threads will be interrupted and can resume after the restart."
-        ]
-      }
-    ]
-  ],
-  "e28909c9679de967": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running thread will be interrupted."],
-        "other": [["count"], " running threads will be interrupted."]
-      }
-    ]
-  ],
-  "aca4c889e5db3cb9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " can resume after the restart."],
-        "other": [["count"], " can resume after the restart."]
-      }
-    ]
-  ],
-  "14eb31f3eb6dda11": "Update",
-  "c8bac68c57d8335f": [
-    "Servers to",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ],
-  "3d9a2f6b9c114039": "Providers",
-  "f4baf8deafbb227d": "Skipped",
-  "f938bb483eb3d189": "restarts last",
-  "c7a96a282279387e": "update T3 Code on that machine",
-  "4a537961b4c9ed6d": "not connected",
-  "b65827a0bb2842d9": "needs a manual update",
-  "034c3b83bc55849a": ["on the ", ["channel"], " channel"],
-  "9e1ce5b0b20181ef": "turned off",
-  "f484d07028f10b3b": "still loading",
-  "7ec0981306bb10d9": "no permission",
-  "2554fd24078d8752": "already updating",
-  "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Stable",
-  "7cb1ccf72da24094": ["its server predates database checks; update it on ", ["from"], " first"],
-  "5bf1bff850b56ce0": [
-    ["version"],
-    " predates database checks; wait for a newer ",
-    ["to"],
-    " release"
-  ],
-  "666705b3d02b63b1": [
-    "its database has changes ",
-    ["version"],
-    " does not support yet; stay on ",
-    ["from"],
-    " until ",
-    ["to"],
-    " has them"
-  ],
-  "5481d774ff388a5c": [
-    "This app cannot switch: its server predates database checks; update it on ",
-    ["from"],
-    " first."
-  ],
-  "60e720e394f3ad68": [
-    "This app cannot switch: ",
-    ["version"],
-    " predates database checks; wait for a newer ",
-    ["to"],
-    " release."
-  ],
-  "cd28639518a583e3": [
-    "This app cannot switch: its database has changes ",
-    ["version"],
-    " does not support yet; stay on ",
-    ["from"],
-    " until ",
-    ["to"],
-    " has them."
-  ],
-  "95e8a42009e3e264": "This app cannot switch: its server is not connected, so its database cannot be checked.",
-  "87bfe43f232120be": ["run `", ["command"], "` there"],
-  "57b3e781016d3dff": "runs a preview build",
-  "c046472a4d7893f5": "change the update track on that machine",
-  "a939bb5278f574b8": "switch the Mac app on that Mac",
-  "b901380bbc18e512": "<1m",
-  "b3ca03ce18aecae6": ["Restart in ", ["seconds"], "s"],
-  "6b03a76101be7b38": [["done"], " of ", ["total"], " updated"],
-  "ec53e7669c2028c5": ["Downloading ", ["percent"], "%"],
-  "ad034b5017a756fd": [["machine"], " failed"],
-  "dc8379827614781d": "updating providers",
-  "702991d004304b1c": "waiting",
-  "ff69810de5340bfb": "done",
-  "165a1c9ccc2ccb64": "failed",
-  "34a97cfcb55a8a1b": ["This app: ", ["failure"]],
-  "ade9e9a774a9731d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["machines"], " is still restarting."],
-        "other": [["machines"], " are still restarting."]
-      }
-    ]
-  ],
-  "510fc278326d3020": [
-    "Update this app, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ],
-    ", and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "1bced8645b636cf9": [
-    "Updated this app, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ],
-    ", and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "5a23363fdeebac94": [
-    "Update this app and ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ]
-  ],
-  "5310e4732b9b10c4": [
-    "Updated this app and ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ]
-  ],
-  "b522a0f7e58274df": [
-    "Update this app and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "bde5b19a84d2c099": [
-    "Updated this app and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "169f5097f7df38bc": [
-    "Update ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ],
-    " and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "50f2dbc80465fa2b": [
-    "Updated ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ],
-    " and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "a1add452670131e4": "Update this app",
-  "38cbf60286c00f12": "Updated this app",
-  "a9349aae14b4e3be": [
-    "Update ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ]
-  ],
-  "3f5e485e9c58c003": [
-    "Updated ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ]
-  ],
-  "e1d8d85e5aa14824": [
-    "Update ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "8c02abf264b9f963": [
-    "Updated ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "98fa843b3d894abe": ["Update ", ["items"]],
-  "e419a0d544b3220c": "Could not start the update",
-  "ef55990f7990c126": [["machine"], ": ", ["failure"]],
-  "a7be9c004ebea0fa": ["Not back after ", ["minutes"], " minutes"],
-  "2d7f09fb99b5c4a9": "Update did not apply",
-  "03deefc7f37055c1": [
-    "T3 Code is still on ",
-    ["current"],
-    ". Install ",
-    ["version"],
-    " again from the update button."
-  ],
-  "9e415f0ae5ad30e1": "Provider update interrupted",
   "aed147971ae54e39": "Failed to copy",
   "6f1987ad33d55517": [["label"], " saturation and brightness"],
   "7370efcc114209eb": [["label"], " saturation"],
@@ -21147,7 +20420,9 @@
   "f93922a9de93c2fb": "working",
   "27476552e042a3c1": ["wakes in ", ["duration"]],
   "02a653303ed085cc": "about to wake",
+  "702991d004304b1c": "waiting",
   "5b5e1f0f58bc6344": "running",
+  "165a1c9ccc2ccb64": "failed",
   "67a9703a0adc15f2": ["You said ", ["choice"]],
   "a10e5816028d73f9": [["who"], " said ", ["choice"]],
   "5d909061745095f6": "nobody answered",

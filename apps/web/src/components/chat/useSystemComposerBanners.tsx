@@ -1,10 +1,9 @@
-import { T, msg, useGT, useMessages } from "gt-react";
+import { T, msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type EnvironmentId } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
-import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -20,23 +19,11 @@ import {
   useEnvironmentDisconnectDelay,
   useEnvironmentStateHeldFor,
 } from "../../hooks/useEnvironmentDisconnectDelay";
-import { serverEnvironment } from "../../state/server";
 import { type EnvironmentPresentation } from "../../state/environments";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ENVIRONMENT_RECONNECT_WARNING_GRACE_MS } from "../ChatView.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { ServerUpdateAction, serverUpdateStageLabel } from "../ServerUpdateAction";
-import { useAutoBalanceUpdateBanner } from "./useAutoBalanceUpdateBanner";
-import { ComposerServerUpdateIcon } from "./ComposerServerUpdateStatus";
-import {
-  dismissServerUpdateFailure,
-  isServerUpdateFailureDismissed,
-  resolveServerConfigVersionMismatch,
-  resolveServerSelfUpdateCapability,
-  supportsDesktopAppUpdate,
-} from "../../versionSkew";
-
 export type EnvironmentUnavailableState = {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -47,30 +34,13 @@ interface SystemComposerBannersInput {
   readonly activeEnvironment: EnvironmentPresentation | null;
   readonly activeEnvironmentUnavailable: boolean;
   readonly activeEnvironmentUnavailableState: EnvironmentUnavailableState | null;
-  readonly activeThreadEnvironmentId: EnvironmentId | null;
-  readonly serverConfig: EnvironmentPresentation["serverConfig"] | null;
-  readonly hasMultipleRegisteredEnvironments: boolean;
-  readonly automaticEnvironment: boolean;
-  readonly autoUpdateEnvironments: ReadonlyArray<EnvironmentPresentation>;
 }
 
-/**
- * The composer banners about the machine itself: offline or reconnecting,
- * a server update, and auto-balanced machines that need one.
- */
+/** The composer banners for an offline or reconnecting machine. */
 export function useSystemComposerBanners(input: SystemComposerBannersInput) {
-  const {
-    activeEnvironment,
-    activeEnvironmentUnavailable,
-    activeEnvironmentUnavailableState,
-    activeThreadEnvironmentId,
-    serverConfig,
-    hasMultipleRegisteredEnvironments,
-    automaticEnvironment,
-    autoUpdateEnvironments,
-  } = input;
+  const { activeEnvironment, activeEnvironmentUnavailable, activeEnvironmentUnavailableState } =
+    input;
   const gt = useGT();
-  const messages = useMessages();
   const navigate = useNavigate();
   const router = useRouter();
   const retryEnvironment = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
@@ -143,32 +113,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const handleDisconnectActiveEnvironmentStable = useStableCallback(
     handleDisconnectActiveEnvironment,
   );
-  const autoBalanceUpdateBanner = useAutoBalanceUpdateBanner(autoUpdateEnvironments);
-  const versionMismatch = resolveServerConfigVersionMismatch(serverConfig, messages);
-  const versionMismatchServerName =
-    hasMultipleRegisteredEnvironments && activeThreadEnvironmentId !== null
-      ? (activeEnvironment?.label ?? serverConfig?.environment.label ?? activeThreadEnvironmentId)
-      : null;
-  const versionMismatchServerLabel =
-    versionMismatchServerName !== null
-      ? gt`${{ environment: versionMismatchServerName }} server`
-      : gt({ context: "noun, the T3 Code server" })`server`;
-  const serverUpdateEnvironmentId = activeThreadEnvironmentId;
-  const versionMismatchSelfUpdate = resolveServerSelfUpdateCapability(serverConfig);
-  const versionMismatchInstallation = serverConfig?.environment.capabilities.serverInstallation;
-  const versionMismatchDesktopAppUpdate = supportsDesktopAppUpdate(serverConfig);
-  const serverUpdateState = useAtomValue(
-    serverEnvironment.updateStateAtom(serverUpdateEnvironmentId),
-  );
-  const [dismissedServerUpdateState, setDismissedServerUpdateState] = useState<
-    typeof serverUpdateState | null
-  >(null);
-  const serverUpdateFailureDismissed =
-    serverUpdateState === dismissedServerUpdateState ||
-    isServerUpdateFailureDismissed(serverUpdateState);
   return (() => {
     const items: ComposerBannerStackItem[] = [];
-    const updateRunning = serverUpdateState.status === "running";
     const unavailableConnection = activeEnvironmentUnavailableState?.connection ?? null;
     const disconnectAction =
       canDisconnectActiveEnvironment && activeEnvironmentUnavailableState ? (
@@ -190,8 +136,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       unavailableConnection !== null &&
       (unavailableConnection.phase === "connecting" ||
         unavailableConnection.phase === "reconnecting");
-    const suppressUnavailableBanner =
-      environmentReconnecting && (updateRunning || !reconnectWarningGraceElapsed);
+    const suppressUnavailableBanner = environmentReconnecting && !reconnectWarningGraceElapsed;
     const showUnavailableBanner =
       activeEnvironmentUnavailableState !== null &&
       unavailableConnection !== null &&
@@ -228,60 +173,6 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         ),
       });
     }
-    // An available update is offered by the sidebar's update pill; the composer only shows one
-    // that is running or failed, since either explains what this thread's server is doing.
-    if (
-      !automaticEnvironment &&
-      serverUpdateEnvironmentId &&
-      serverUpdateState.status !== "idle" &&
-      !serverUpdateFailureDismissed
-    ) {
-      const updateFailed = serverUpdateState.status === "failed";
-      items.push({
-        id: `server-version:${serverUpdateEnvironmentId}`,
-        variant: updateFailed ? "error" : "default",
-        group: "environment",
-        icon: <ComposerServerUpdateIcon status={serverUpdateState.status} />,
-        title:
-          versionMismatchServerName !== null
-            ? updateFailed
-              ? gt`Could not update ${{ environment: versionMismatchServerName }} server`
-              : gt`Updating ${{ environment: versionMismatchServerName }} server`
-            : updateFailed
-              ? gt`Could not update server`
-              : gt`Updating server`,
-        description:
-          serverUpdateState.status === "failed"
-            ? serverUpdateState.message
-            : serverUpdateStageLabel(serverUpdateState.stage, messages),
-        actions: !updateFailed ? (
-          disconnectAction
-        ) : !versionMismatch ||
-          (versionMismatchSelfUpdate === "desktop-managed" &&
-            !versionMismatchDesktopAppUpdate) ? undefined : (
-          <ServerUpdateAction
-            environmentId={serverUpdateEnvironmentId}
-            serverLabel={versionMismatchServerLabel}
-            selfUpdate={versionMismatchSelfUpdate}
-            installation={versionMismatchInstallation}
-            desktopAppUpdate={versionMismatchDesktopAppUpdate}
-            targetVersion={versionMismatch.clientVersion}
-            label={gt({ context: "verb, retries the server update" })`Retry`}
-            variant="ghost"
-          />
-        ),
-        ...(updateFailed
-          ? {
-              dismissLabel: gt`Dismiss update notice`,
-              onDismiss: () => {
-                dismissServerUpdateFailure(serverUpdateState);
-                setDismissedServerUpdateState(serverUpdateState);
-              },
-            }
-          : {}),
-      });
-    }
-    if (autoBalanceUpdateBanner) items.push(autoBalanceUpdateBanner);
     return items;
   })() as ComposerBannerStackItem[];
 }

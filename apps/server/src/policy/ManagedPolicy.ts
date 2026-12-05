@@ -1,3 +1,4 @@
+import { managedUpdatesMode } from "./managedUpdates.ts";
 /**
  * ManagedPolicy - the administrator's machine-wide policy file, read once at startup. A file this
  * build cannot fully enforce stops the server instead of leaving it looking managed.
@@ -138,9 +139,9 @@ function summarizeLimits(
     previewTunnel,
     worktreeLayoutCommands,
     providers,
-    updates,
   } = document.limits ?? {};
   const connect = ManagedLimits.allowsConnect({ document });
+  const updateMode = managedUpdatesMode(document);
   return {
     ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
     ...(clients === undefined ? {} : { clients }),
@@ -160,14 +161,7 @@ function summarizeLimits(
             ...(Object.keys(lockedInstanceFields).length === 0 ? {} : { lockedInstanceFields }),
           },
         }),
-    ...(updates === undefined
-      ? {}
-      : {
-          updates: {
-            mode: updates.mode,
-            ...(updates.allowNightly === undefined ? {} : { allowNightly: updates.allowNightly }),
-          },
-        }),
+    ...(updateMode === undefined ? {} : { updates: { mode: updateMode } }),
   };
 }
 

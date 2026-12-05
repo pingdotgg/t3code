@@ -148,47 +148,6 @@ it.effect.each([3, SERVICE_LAUNCHER_PROTOCOL])(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("returns the launcher-generated ID only after update acceptance", () =>
-  Effect.gen(function* () {
-    const host = new FakeLauncherProcess({
-      protocol: SERVICE_LAUNCHER_PROTOCOL,
-      childVersion: "1.0.0",
-    });
-    const client = yield* makeClient(host, "1.0.0");
-    const requested = yield* Effect.forkChild(
-      client.requestUpdate({ targetVersion: "1.1.0", dbPath: "/tmp/state.sqlite" }),
-      { startImmediately: true },
-    );
-    yield* Effect.yieldNow;
-    host.emit({
-      type: "update-accepted",
-      updateId: "launcher-id",
-    });
-    expect(yield* Fiber.join(requested)).toBe("launcher-id");
-  }),
-);
-
-it.effect("preserves a launcher rejection as a distinct error", () =>
-  Effect.gen(function* () {
-    const host = new FakeLauncherProcess({
-      protocol: SERVICE_LAUNCHER_PROTOCOL,
-      childVersion: "1.0.0",
-    });
-    const client = yield* makeClient(host, "1.0.0");
-    const requested = yield* Effect.forkChild(
-      client.requestUpdate({ targetVersion: "1.1.0", dbPath: "/tmp/state.sqlite" }),
-      { startImmediately: true },
-    );
-    yield* Effect.yieldNow;
-    host.emit({ type: "update-rejected", reason: "requires local update" });
-    expect(yield* Fiber.join(requested).pipe(Effect.flip)).toMatchObject({
-      _tag: "ServiceLauncherRejectedError",
-      targetVersion: "1.1.0",
-      reason: "requires local update",
-    });
-  }),
-);
-
 it.effect("stops the server when the launcher asks over IPC", () =>
   Effect.gen(function* () {
     const host = new FakeLauncherProcess({
@@ -232,10 +191,7 @@ it.effect("ignores launcher context inherited without an IPC channel", () =>
       false,
     );
     const client = yield* makeClient(host, "1.1.0");
-    const error = yield* client
-      .requestUpdate({ targetVersion: "1.2.0", dbPath: "/tmp/state.sqlite" })
-      .pipe(Effect.flip);
-    expect(error).toMatchObject({ _tag: "ServiceLauncherClientError", operation: "unmanaged" });
+    expect(client.managed).toBe(false);
     expect(host.sent).toEqual([]);
   }),
 );

@@ -2572,9 +2572,8 @@
   "01072a167f10eb08": "Compactage…",
   "cd7b04b6cf312a8e": "Compacté automatiquement avant l’expiration du cache",
   "29996e99c60908c9": "Contexte compacté avant l’envoi",
-  "b4dc01021faf4127": "Associez cet environnement à T3 Connect pour obtenir une URL publique.",
-  "c197c95f5ed66584": "Seul cet ordinateur peut appeler cette adresse. Associez T3 Connect pour obtenir une URL publique.",
-  "656bc2938fa43ab7": "Fonctionne partout où l’adresse de cet environnement est joignable, par exemple via Tailscale ou votre propre proxy. Associez T3 Connect pour obtenir une URL publique.",
+  "7f0e9cdaa3da0311": "Only this computer can call this address.",
+  "37c44c4a7d92c39f": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy.",
   "50bf2c8a1914d74d": "N’est plus enregistré sur ce serveur",
   "ff740b9a85183f7a": "S’exécute dans le cadre d’autres workflows",
   "3a22d6e521b377c5": "Démarré à la main",
@@ -2603,19 +2602,6 @@
   "96e261ec462ae465": "Terminée",
   "8ba17ef39c0af4ea": "Terminée prématurément",
   "714fc58594f960e9": [["seconds"], " s"],
-  "b153ba11b13829e6": [
-    "Approuvez cet appareil sur ",
-    ["host"],
-    ". Il affiche le code ",
-    ["verificationCode"],
-    "."
-  ],
-  "f2364cf2e915fb11": "Impossible de créer la preuve d’autorisation WebSocket.",
-  "fa218ed09d743bea": "Votre connexion cloud a changé. Reconnectez-vous pour autoriser l’environnement.",
-  "b333695edbedd54d": "En attente du chargement de la connexion T3 Connect.",
-  "84d2e00915e85ac4": "Impossible de créer la preuve d’autorisation de l’environnement.",
-  "bb92b468263bf828": "Impossible de charger la clé d’autorisation de l’environnement.",
-  "10a08bee0ec77b65": "Délai dépassé lors du renouvellement des identifiants de l’environnement.",
   "9c707077ee352c90": [
     "Ce client n’est pas pris en charge par ce serveur. Mettez à jour votre app ou utilisez une version compatible pour vous connecter à ",
     ["host"],
@@ -2627,89 +2613,18 @@
     " pour vous connecter."
   ],
   "061db4286660c980": "Cet appareil est hors ligne",
-  "7ada273df5553bca": "Cet appareil charge encore sa connexion T3 Connect",
-  "bc1e9f13486ec3a5": [["host"], " attend que quelqu’un approuve cet appareil"],
   "48914c27b7c236c1": [["host"], " utilise une ancienne version de T3 Code"],
-  "1264a8595d7f54c0": "L’horloge de cet appareil est décalée",
-  "7f1fbbeca06af652": [["host"], " n’est pas associé à votre compte T3 Connect"],
-  "a74cb03733de05dd": "T3 Connect a renvoyé une erreur",
-  "9cb566bb725d2984": ["Le tunnel de ", ["host"], " est encore en cours de configuration"],
-  "57dea97fc7fb406f": ["T3 Connect n’est pas activé sur ", ["host"]],
-  "ec84381209552a7a": ["Le tunnel de ", ["host"], " est hors ligne"],
-  "ff7dd3aab2eb7853": ["Le tunnel fonctionne, mais T3 Code sur ", ["host"], " n’a pas répondu"],
-  "d5e292bd317ce0f5": ["T3 Code sur ", ["host"], " a envoyé une réponse inattendue"],
-  "1eaee247ae41504e": ["L’adresse du tunnel de ", ["host"], " n’a pas pu être résolue"],
-  "e10f24b8aaffb6cc": ["La connexion sécurisée au tunnel de ", ["host"], " a échoué"],
-  "89afd6fd3f7e1da0": ["Le tunnel de ", ["host"], " a refusé la connexion"],
-  "b55a208cde6310e5": [["host"], " n’a pas répondu à temps"],
   "0e7c41f9168ff3d4": "Cet appareil n’a pas pu préparer la connexion",
-  "232d79ff914c910d": "T3 Connect n’a pas accepté la connexion de cet appareil",
-  "c987a6d0235cc6c4": "Cet appareil ne parvient pas à joindre T3 Connect",
-  "8f820ec6dbabefd2": ["Cet appareil ne parvient pas à joindre le tunnel de ", ["host"]],
-  "5ec39810fe974f5c": ["T3 Connect n’a pas pu joindre le tunnel de ", ["host"]],
   "51ae508ed80acee6": ["T3 Code sur ", ["host"], " n’a pas accepté cet appareil"],
   "0bdc021cb93821d7": ["T3 Code sur ", ["host"], " n’a pas répondu"],
-  "bb54c41bcdcd711b": [
-    "Sur ",
-    ["host"],
-    ", vérifiez Paramètres > Partage et accès ou exécutez `t3 connect status`."
-  ],
   "b3fb340aca1c3cf1": "Connectez cet appareil à Internet. T3 Code se reconnecte tout seul.",
-  "6c121f1343c70355": "Patientez un instant. T3 Code réessaie tout seul.",
-  "50aa3d832d08ed63": "Si l’attente se prolonge, rechargez ou redémarrez T3 Code sur cet appareil.",
-  "d8acbd125d2486c5": [
-    "Sur un appareil déjà connecté à ",
-    ["host"],
-    ", ouvrez Paramètres > Partage et accès et approuvez l’appareil qui affiche ",
-    ["code"],
-    "."
-  ],
-  "da67210520c11ad7": [
-    "Sur un appareil déjà connecté à ",
-    ["host"],
-    ", ouvrez Paramètres > Partage et accès et approuvez cet appareil."
-  ],
-  "f3e316ff9ac84c8f": [
-    "Ou exécutez `t3 auth connect-device approve ",
-    ["code"],
-    "` sur ",
-    ["host"],
-    "."
-  ],
   "2cdb53a074eaf3e2": ["Mettez à jour T3 Code sur ", ["host"], "."],
-  "1bac9f2b328d0f1a": [
-    "Activez la date et l’heure automatiques sur cet appareil et sur ",
-    ["host"],
-    ", puis réessayez."
-  ],
-  "959db46811a67482": "Vérifiez que cet appareil est connecté au même compte T3 Connect que l’hôte.",
-  "08623649139481e8": [
-    "Sur ",
-    ["host"],
-    ", ouvrez Paramètres > Partage et accès et activez T3 Connect."
-  ],
-  "5aa542d96a0586e4": "Patientez une minute. T3 Code réessaie tout seul.",
-  "da20a85d67fc4a71": "Patientez quelques minutes. T3 Code réessaie tout seul.",
-  "e3f82d69d5f4af68": "Si l’échec persiste, copiez les diagnostics et signalez-le.",
-  "22c061bbf746d551": ["Vérifiez que ", ["host"], " est allumé et que T3 Code y est lancé."],
-  "39eb7a38b5f05efa": [
-    "Un VPN ou un nœud de sortie Tailscale sur ",
-    ["host"],
-    " peut bloquer le tunnel (port 7844). Désactivez-le ou autorisez le tunnel."
-  ],
-  "3819e28f9f4791d8": ["Ouvrez ou redémarrez T3 Code sur ", ["host"], "."],
-  "9bf7e48e6694d2cf": ["Vérifiez que ", ["host"], " est allumé et en ligne."],
   "66be29976146fa46": "Redémarrez T3 Code sur cet appareil.",
   "a06bdd94d9a766d7": [
     "Si l’échec persiste, retirez ",
     ["host"],
     " de cet appareil puis ajoutez-le à nouveau."
   ],
-  "a300aff809415eee": "Déconnectez-vous de T3 Connect, puis reconnectez-vous.",
-  "e074b845dd506894": "Vérifiez la connexion Internet de cet appareil.",
-  "886730f4461ac81a": "Un VPN, un pare-feu ou un bloqueur de publicités sur cet appareil peut bloquer T3 Connect.",
-  "78e71c35396e1200": "Un VPN, un pare-feu ou un filtre DNS sur cet appareil peut bloquer le tunnel.",
-  "1a91e028fcc66d25": "Essayez un autre réseau, ou ajoutez une route directe comme une adresse Tailscale.",
   "a13e24621d73dee1": [
     "La connexion de cet appareil à ",
     ["host"],
@@ -2720,7 +2635,6 @@
   "af6e26f55b8534f4": ["Vérifiez que T3 Code est lancé sur ", ["host"], "."],
   "908211dc25baaa25": "Réessayez. Si l’échec persiste, copiez les diagnostics.",
   "d794ec1b0592d85a": "Cet appareil",
-  "febd60fc49e52e52": ["Tunnel de ", ["host"]],
   "77cf0dd437e97fc8": ["T3 Code sur ", ["host"]],
   "19525502f7f9d83d": "Cause",
   "142615b813f083e3": "Statut HTTP",
@@ -2778,23 +2692,15 @@
   "78b74c9039fcde9a": "Seuls les environnements bearer enregistrés peuvent être modifiés.",
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
   "91944040850cf263": "Le libellé de l’environnement ne peut pas être vide.",
-  "b621c5f18bf15dbe": [
-    "Mettez à jour T3 Code sur ",
-    ["host"],
-    " manuellement ; il ne peut pas se mettre à jour seul."
-  ],
-  "eb5348123c451d7e": [["host"], " n’est pas revenu sur une version compatible de T3 Code."],
   "967e098b5f1cd486": "Disponible",
   "7ca97056e5a14fad": "Hors ligne",
   "e5178e2feb17b236": "Connexion...",
-  "fc6c336587b4276a": "En attente d’approbation sur l’hôte",
   "ad23f0f364e5ddc1": ["Échec de la connexion. Reconnexion... Raison : ", ["error"]],
   "41fc7348cf720a15": "Reconnexion...",
   "3f7a4f552eb9ee75": "Connecté",
   "3cfa4620b84de811": "Client non pris en charge",
   "783fe8721ae775b4": ["Échec de la connexion. Raison : ", ["error"]],
   "9dbe8b76006179c9": "Échec de la connexion",
-  "d6cc08524015978e": "En attente d’approbation",
   "1519e7e4a83d00bb": "Échec de la connexion. Reconnexion...",
   "279a88b41264b2ee": "Les préférences de routage des pull requests ne sont pas disponibles sur ce client.",
   "6321741d2a855181": "Cet environnement n’a pas de point de terminaison de connexion enregistré.",
@@ -2804,7 +2710,6 @@
     ", déjà enregistré. Ajoutez-la plutôt comme route depuis les paramètres de cet environnement."
   ],
   "dbd54874f8c4c135": "L’ordre des routes doit lister chaque route enregistrée une seule fois.",
-  "29c315e16c5b92cc": "Les environnements T3 Connect ne peuvent pas être renommés ici.",
   "35ae3cbd471897be": [
     "Le profil de connexion ",
     ["connectionId"],
@@ -2853,7 +2758,6 @@
   "4f334daae8d6f5fd": "Ce navigateur ne peut pas recevoir le flux WebRTC de l’appareil.",
   "f1b60a28c714227b": "Ce navigateur ne peut pas décoder le flux Android (WebCodecs indisponible).",
   "65dacd78e64ee408": "Ce navigateur ne peut pas décoder le flux de cet appareil (WebCodecs indisponible).",
-  "d3136d981487784d": "Votre DNS ou votre pare-feu bloque peut-être T3 Connect. Essayez un autre réseau, comme un autre Wi-Fi ou les données mobiles.",
   "6fe2a1d2cdd2b639": "Il est peut-être surchargé, en veille ou hors réseau.",
   "94bf1f38fc8b649e": [["host"], " n’a pas confirmé le message dans les 60 secondes."],
   "43f8b64a91308514": "URL Git",
@@ -2878,123 +2782,6 @@
   "19dd7c79d1e9f4bd": "Visionnage",
   "92e9afbfdc86045e": "L’hôte de ce serveur bloque le bac à sable dans lequel tourne son navigateur. Exécutez ceci une fois sur l’hôte, puis réessayez :",
   "edb75d060a9d1e01": "Il manque à l’hôte de ce serveur des bibliothèques nécessaires à son navigateur. Exécutez ceci une fois sur l’hôte, puis réessayez :",
-  "ced6b5dc74e91b82": "Le relais a renvoyé le statut d’un autre environnement.",
-  "283d4534fc9560c4": "Le relais a renvoyé le statut d’un autre point de terminaison d’environnement.",
-  "5363258747067212": "Le relais a renvoyé un descripteur pour un autre environnement.",
-  "bebb7714dd6b1312": "Astuce : vérifiez que la date et l’heure automatiques sont activées sur les deux appareils, puis réessayez.",
-  "a0d101eb315155fe": "Astuce : réessayez. Si l’échec persiste, un décalage d’horloge peut en être la cause ; vérifiez que la date et l’heure automatiques sont activées sur les deux appareils.",
-  "60cda93de4503e9b": "Astuce : réessayez. Si le problème persiste, copiez l’ID de trace.",
-  "4b158536bcdefb51": "Le relais a rejeté le jeton de session cloud.",
-  "c0f95819f7b40c4a": "Le relais a rejeté la requête authentifiée.",
-  "d97bd3895f42af39": "Le relais a rejeté une preuve d’association d’environnement expirée.",
-  "ef1c3cc4ca798ef0": [
-    "Le relais a rejeté la preuve d’association d’environnement (",
-    ["reason"],
-    ")."
-  ],
-  "f1d9007e232392b0": "Le relais n’a aucune association active pour cet environnement. S’il a été désinscrit de T3 Connect, associez-le à nouveau sur cette machine.",
-  "8589743dd6d95593": "Le tunnel T3 Connect de l’environnement est encore en cours de configuration.",
-  "7ce2293d65777d54": "Cet environnement est associé uniquement pour publier l’activité des agents ; il ne peut donc pas accepter de connexions. Sur cet ordinateur, ouvrez Paramètres > Partage et accès et activez T3 Connect.",
-  "0185144978496216": [
-    "Le relais a rejeté la demande de connexion à l’environnement (",
-    ["reason"],
-    ")."
-  ],
-  "7862e9408c2e2094": "Le relais a rejeté la demande de connexion à l’environnement.",
-  "a7ae4d73f8f95762": [
-    "Le relais n’a pas pu joindre le point de terminaison de l’environnement (",
-    ["reason"],
-    ")."
-  ],
-  "7de1163e87f29054": "Le relais a expiré en contactant le point de terminaison de l’environnement.",
-  "cb03dfc4be3fd1f0": ["Le relais n’a pas pu associer l’environnement (", ["reason"], ")."],
-  "b476062918884875": [
-    "Le relais ne peut pas provisionner le point de terminaison géré (",
-    ["reason"],
-    "). Étape en échec : ",
-    ["stage"],
-    "."
-  ],
-  "0eb6b4d6d8d550e8": [
-    "Le relais ne peut pas provisionner le point de terminaison géré (",
-    ["reason"],
-    ")."
-  ],
-  "9d908d3bc33e3492": [
-    "Le relais a refusé l’association : ce compte a déjà atteint son maximum de ",
-    ["maxTunnels"],
-    " tunnels gérés. Dissociez un environnement, ou associez un compte T3 Chat payant dans les paramètres de votre compte T3 Connect sur le web ou sur desktop. Pro relève la limite par défaut à ",
-    ["pro"],
-    " et Premier à ",
-    ["premier"],
-    "."
-  ],
-  "393dd3ea657c1ffd": [
-    "Le relais a refusé l’association : ce compte a déjà atteint son maximum de ",
-    ["maxTunnels"],
-    " tunnels gérés. Dissociez un environnement pour en libérer un."
-  ],
-  "0711643f9d3fb731": "Le relais a rejeté une preuve de publication d’activité d’agent expirée.",
-  "57a2b2f0a8bbe64e": [
-    "Le relais a rejeté la preuve de publication d’activité d’agent (",
-    ["reason"],
-    ")."
-  ],
-  "95690dfe04bff138": ["Le relais a rencontré une erreur interne (", ["reason"], ")."],
-  "451052f59781a678": "Le relais a expiré avant de terminer la requête (HTTP 504). Réessayez dans quelques minutes. Si l’échec persiste, copiez l’ID de trace lorsque vous le signalez.",
-  "cd1b7f7fe4209f60": ["Le relais a renvoyé un HTTP ", ["status"], " inattendu."],
-  "9aaa21da01497d8d": "Hors ligne depuis un moment, son tunnel T3 Connect a donc été supprimé. Lancez T3 Code sur cet ordinateur et mettez-le à jour vers la dernière version pour vous reconnecter.",
-  "1860144bdea16f13": "Délai dépassé pour la liste des environnements du relais.",
-  "0f01679cbd70c2eb": "Délai dépassé pour la liste des appareils clients du relais.",
-  "0337e93cb6c39f61": "Délai dépassé pour le défi d’association d’environnement du relais.",
-  "3632768b95354f46": "Délai dépassé pour l’association de l’environnement au relais.",
-  "7237ac10d727f112": "Délai dépassé pour la dissociation de l’environnement du relais.",
-  "6b66574410eb43ef": "Délai dépassé pour la demande de statut de l’environnement du relais.",
-  "35ff303c3f0d69f5": "Délai dépassé pour la connexion à l’environnement du relais.",
-  "8d57196a7854d2e7": "Délai dépassé pour l’inscription de l’appareil mobile auprès du relais.",
-  "fb761922741fe1c4": "Délai dépassé pour la désinscription de l’appareil mobile du relais.",
-  "3f2f592f75954336": "Délai dépassé pour l’inscription de la Live Activity auprès du relais.",
-  "0cf612f686bb2491": "Délai dépassé pour l’instantané d’activité des agents du relais.",
-  "aac81e62cf8cd19b": "Délai dépassé pour la recherche de l’association T3 Chat du relais.",
-  "fd16edb8e14be650": "Délai dépassé pour la demande d’association T3 Chat du relais.",
-  "3757a7e7e6614061": "Délai dépassé pour la dissociation de T3 Chat du relais.",
-  "3972e190f347696f": "L’URL du relais doit être une origine HTTPS absolue et sécurisée.",
-  "db4b483af318c526": "Impossible de lister les environnements gérés par le relais.",
-  "d2b5993ea9857052": "Impossible de lister les environnements gérés par le relais :",
-  "8b9f85308d36e202": "Impossible de lister les appareils clients du relais.",
-  "d74be79bf76cf53f": "Impossible de lister les appareils clients du relais :",
-  "35461566f5b6cd17": "Impossible de créer le défi d’association d’environnement du relais.",
-  "b72837cc5bcc62ce": "Impossible de créer le défi d’association d’environnement du relais :",
-  "aef62d5995a9efb9": "Impossible d’associer l’environnement au relais.",
-  "3dc555b1b7265a6b": "Impossible d’associer l’environnement au relais :",
-  "dea79845757b440c": "Impossible de dissocier l’environnement du relais.",
-  "cf8e529baceed0b9": "Impossible de dissocier l’environnement du relais :",
-  "d11f4f2cd0f13fc3": "Impossible d’obtenir le statut de l’environnement du relais.",
-  "43a4f3d9d06615c9": "Impossible d’obtenir le statut de l’environnement du relais :",
-  "80b2d0995e0674a7": "Impossible de se connecter à l’environnement du relais.",
-  "8a24ec2ea7eeb8de": "Impossible de se connecter à l’environnement du relais :",
-  "ea43bceb3c7ca3df": "Impossible d’inscrire l’appareil mobile auprès du relais.",
-  "4484635e6409b504": "Impossible d’inscrire l’appareil mobile auprès du relais :",
-  "a69a73702723349c": "Impossible de désinscrire l’appareil mobile du relais.",
-  "a375aa781a25da80": "Impossible de désinscrire l’appareil mobile du relais :",
-  "0252b24c45880c93": "Impossible d’inscrire la Live Activity auprès du relais.",
-  "ec24a20f52d9a3a9": "Impossible d’inscrire la Live Activity auprès du relais :",
-  "3b970dd08cd01ad7": "Impossible de lire l’instantané d’activité des agents du relais.",
-  "07e22f29bc10acdc": "Impossible de lire l’instantané d’activité des agents du relais :",
-  "63e5559bcec057a3": "Impossible de lire le compte T3 Chat associé.",
-  "023665709a4a8cce": "Impossible de lire le compte T3 Chat associé :",
-  "95d4efeeb910db27": "Impossible de lancer l’association à T3 Chat.",
-  "2a84feba2a5a0f50": "Impossible de lancer l’association à T3 Chat :",
-  "2574c185a04794cc": "Impossible de dissocier le compte T3 Chat.",
-  "9aede2e3f482a399": "Impossible de dissocier le compte T3 Chat :",
-  "6901989f53524711": "Impossible d’obtenir le jeton de session T3 Connect.",
-  "33a1468c910c1c59": "Délai dépassé pour l’obtention du jeton de session T3 Connect.",
-  "8d8c6560ae7c6983": "Le jeton de session T3 Connect n’est pas disponible.",
-  "5dcd1920bf4390e5": "Connectez-vous à T3 Connect avant de désinscrire un environnement.",
-  "90eecee7de5a621f": "Connectez-vous à T3 Connect avant d’associer T3 Chat.",
-  "165d0f587b040a74": "Connectez-vous à T3 Connect avant de dissocier T3 Chat.",
-  "4ab74e5b04bcbbdb": "Connectez-vous à T3 Connect avant de charger les données du relais.",
-  "f50c2c167df8c59e": "Impossible de charger les données T3 Connect.",
   "3d04fa76db44a4c8": ["Cette connexion nécessite ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " n’est pas connecté."],
   "0521142bfed308ba": [
@@ -3049,7 +2836,6 @@
     ]
   ],
   "5906e2d9c2a37c35": ["« ", ["name"], " » dépasse la limite de ", ["size"], " par pièce jointe."],
-  "7a852a806bf97a90": "Impossible de joindre cet environnement via T3 Connect avec ce compte.",
   "2cab5cc58b8bf952": "Les versions des outils d’appareil n’ont pas été vérifiées.",
   "faf9a54c3da0cfa0": "Hub d’appareils",
   "dd60f32ec278b01d": "Outils de l’agent",
@@ -3069,11 +2855,7 @@
   "ee8f10f9673d9aa2": "Mise à jour en attente. Les outils requis s’installeront automatiquement à leur prochaine utilisation. L’hôte doit avoir accès au réseau ; une installation plus ancienne n’est pas utilisée en secours.",
   "97ecf466ac79272d": "Les outils requis s’installent automatiquement quand ils sont nécessaires. Vérifier les versions n’installe ni ne lance rien.",
   "6f99299bcc321604": "Le serveur T3 de cet environnement choisit les versions des outils d’appareil pour lui-même et ses hôtes SSH. Mettez à jour ce serveur pour recevoir des versions plus récentes ; mettre à jour uniquement votre navigateur ou l’app mobile ne met pas à jour un serveur distant.",
-  "1cc3606699b32265": "Impossible de créer la preuve d’autorisation de la requête vers l’environnement.",
   "80f2e896f90df81a": "L’environnement n’est pas connecté.",
-  "b99d23b1147d1483": "Aucun service d’autorisation du relais n’est disponible pour la requête vers l’environnement.",
-  "4e2c7d3a46bfc1a4": "Impossible d’autoriser la requête vers l’environnement.",
-  "a38602a0ece3f34d": "L’environnement a rejeté l’autorisation de session renouvelée.",
   "83297c79d5753217": "Cet environnement n’est pas connecté.",
   "e97081b544864b59": "Commiter",
   "e7b903477a595cf7": "Pousser",
@@ -7457,51 +7239,6 @@
   "5b0640ce2505c260": "Enregistrez votre recherche, vos filtres et votre ordre de tri sur cet appareil.",
   "4231c1d78f9753b8": "Nom de la vue",
   "9eb2dbf6073def42": "Enregistrer",
-  "bff2cac3aec08574": "Téléchargement…",
-  "e0f68c2e11d6a0a1": "Redémarrage…",
-  "b9a9dfcbe4b1749e": [["serverLabel"], " non mis à jour"],
-  "ec8df24926ead85a": ["Échec de la mise à jour de ", ["serverLabel"]],
-  "29a18fcd5f9d57b0": [["serverLabel"], " mis à jour"],
-  "4b827101f8a6eebf": ["App desktop relancée en version ", ["version"], "."],
-  "a3bb3a0a88263cca": ["Reconnecté sur t3@", ["version"], "."],
-  "90d7f42565532a9d": "L’API Presse-papiers n’est pas disponible pour copier la commande de mise à jour.",
-  "a44c52a5872e5f6a": "Impossible de copier la commande de mise à jour dans le presse-papiers.",
-  "d301890d58e8e79d": "L’API Presse-papiers n’est pas disponible pour copier la commande de relance.",
-  "2bf4d5fc40e2f0fa": "Impossible de copier la commande de relance dans le presse-papiers.",
-  "5212684812814585": [
-    "Mettre à jour les apps desktop T3 Code sur ",
-    ["servers"],
-    " ? Elles vont se fermer et se relancer sur ces machines."
-  ],
-  "4b615738deb70c94": "Tout mettre à jour",
-  "fcd997c4fbc229c5": "Commande de mise à jour copiée",
-  "8b21f11b7c0996f8": "Commande de relance copiée",
-  "9aebed060b7e8b35": [
-    "Exécutez `",
-    ["command"],
-    "` sur ",
-    ["serverLabel"],
-    ", puis redémarrez t3 avec vos options habituelles."
-  ],
-  "966bdcf0e0beaf09": [
-    "Arrêtez t3 sur ",
-    ["serverLabel"],
-    ", puis relancez-le avec `",
-    ["command"],
-    "` en utilisant la même sous-commande et les mêmes options. Cela ne met pas à jour une commande t3 installée."
-  ],
-  "bb3c0629dd10fa7b": "Impossible de copier la commande de mise à jour",
-  "1b9a7ec8537ef018": [
-    "Mettre à jour l’app desktop T3 Code qui fait tourner ",
-    ["serverLabel"],
-    " ? Elle va se fermer et se relancer sur cette machine."
-  ],
-  "791034d8f578b489": "Copier la commande de mise à jour",
-  "e57d9acafee56822": "Copier la commande de relance",
-  "bbcecf4812943489": "Mettre à jour",
-  "0f653542ff9c0cae": [["action"], " pour ", ["serverLabel"]],
-  "f8725d62bc72896d": "Changez de canal dans À propos → Canal de mise à jour",
-  "048a22fa4de22f96": "Mettez à jour l’app desktop sur cette machine pour mettre à jour ce serveur.",
   "8df5e79b235d946a": ["Régénération… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Régénérer les titres (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Désépingler (", ["count"], ")"],
@@ -8176,13 +7913,6 @@
     " téléchargée. Cliquez pour redémarrer et l’installer."
   ],
   "048f1619c9b7a71d": "Échec de la mise à jour",
-  "b80079f025b79057": [
-    "Cette version ",
-    ["build"],
-    " ignore les versions ",
-    ["track"],
-    ". Vérifiez le canal de mise à jour dans les Réglages pour terminer le changement."
-  ],
   "da7dbb06eb0521bc": "À jour",
   "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
   "f44a122983fb1952": "Mise à jour prête à être installée",
@@ -8330,7 +8060,6 @@
     ["appVersion"],
     ", puis réessayez."
   ],
-  "7bdc732c61c6d11c": "Cloud connections are not available.",
   "584160a2f4e6cbc8": [
     "Impossible de charger l’identifiant principal de l’app desktop : ",
     ["cause"]
@@ -8825,10 +8554,6 @@
   "540fd44cfe628730": "Échec du chargement de l’état WSL.",
   "857a246a038cdef7": "Le projet n’est pas apparu dans l’app desktop.",
   "004b2b37fbbf025e": ["Géré par ", ["organization"], "."],
-  "32fc030f2962f0cf": "Connectez-vous à ce serveur pour vérifier les versions.",
-  "14cba9a2080ebbc9": "Ce serveur ne prend pas en charge les recherches dans le registre. Mettez-le à jour avant de changer de canal.",
-  "5d381e48fec89417": "Impossible de vérifier le registre npm de cet environnement. Vérifiez la connexion et les paramètres du registre.",
-  "86fc7cdafcf9b958": "Connectez-vous à un serveur pour vérifier les versions.",
   "b7aedb07ed89a954": "Impossible de savoir si cet environnement tourne sur cet ordinateur.",
   "6f0b47519a5e3916": "La redirection de ports nécessite l’app de bureau.",
   "e92a5ec017519378": [
@@ -10828,6 +10553,7 @@
   "b526890a6850ee95": "Actualiser les microphones",
   "9ed5508f0bc1e2fa": "Autres modèles",
   "0bd010593ad7eac7": "Choisir un modèle",
+  "bff2cac3aec08574": "Téléchargement…",
   "a749074814609067": "Télécharger le modèle",
   "49ded0dd78951482": "Téléchargement réservé à un administrateur",
   "efd1be7cc04dd85d": [
@@ -10964,62 +10690,6 @@
   "d68b45e475008816": [["text"], " Plus de détails dans le fil."],
   "463fcb12d9b63828": "Impossible d’appliquer le choix du modèle",
   "7e29ccd5cb6fa639": ["Ce choix de modèle n’a pas été enregistré. ", ["detail"]],
-  "47290c89be393cdb": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mise à jour de ", ["count"], " machine"],
-        "other": ["Mise à jour de ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "347da191c68aa9ea": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Impossible de mettre à jour ", ["count"], " machine"],
-        "other": ["Impossible de mettre à jour ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "445a26f24b421c06": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mise à jour disponible pour ", ["count"], " machine"],
-        "other": ["Mise à jour disponible pour ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "661ddbd3ed65717d": [["title"], ". Voir les machines"],
-  "e7c6cc381ebae7f4": ["Prêt pour la mise à jour vers ", ["version"]],
-  "0a3e1d8a05d8e7be": "Reconnectez cette machine pour la mettre à jour",
-  "09bd0b7845d159b5": [
-    [
-      "manual",
-      "plural",
-      {
-        "one": [["manual"], " nécessite une mise à jour manuelle"],
-        "other": [["manual"], " nécessitent une mise à jour manuelle"]
-      }
-    ]
-  ],
-  "51b64611a8699826": "Réessayer",
-  "fde0b8ee0bfb8838": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mettre à jour ", ["count"], " machine"],
-        "other": ["Mettre à jour ", ["count"], " machines"]
-      }
-    ]
-  ],
-  "34c0716e0a543b58": "Ignorer l’avis de mise à jour",
-  "fb8b1585e3724cda": "Mise à jour manuelle requise",
   "9d12409279d83ea5": ["Échec de l’exécution du script « ", ["name"], " »."],
   "0a58171324dc365f": "Impossible d’ouvrir l’aperçu",
   "d20f79d41609a48e": "Bloc de code de la discussion",
@@ -11270,19 +10940,11 @@
   "652f4d960cad23e0": "Échec de la reconnexion.",
   "491887c4084c9d9a": "Impossible de déconnecter le serveur",
   "edf6969e56e3b571": "Échec de la déconnexion.",
-  "bc57fdef2cf44507": ["Serveur ", ["environment"]],
-  "b83f5703f97a76a1": "serveur",
   "d64269d2c1506700": "Masquer les fils de ce serveur. Réactivez-le dans Environnements.",
-  "b06850d51cab5711": [["environment"], " attend d’approuver cet appareil"],
   "a6528cf818473317": [["environment"], " se reconnecte"],
   "03f60bfa49fac05f": [["environment"], " est hors ligne"],
   "231ebd12f91c2ba1": "Réessayer maintenant",
   "79be67c8885af022": "Se reconnecter",
-  "48ce6c77a1a4c1a7": ["Impossible de mettre à jour le serveur ", ["environment"]],
-  "58c3051c49053aca": ["Mise à jour du serveur ", ["environment"]],
-  "4ed36b1c42bbf339": "Impossible de mettre à jour le serveur",
-  "8ebd39a6456ca0d9": "Mise à jour du serveur",
-  "56f4a07d3a111330": "Réessayer",
   "9d743826a077a1dd": "Déconnecter le serveur",
   "ae38902a1e844e8a": "Échec du changement de checkout",
   "47858a23ae75e538": "Checkout changé, mais le fil n’a pas pu être mis à jour",
@@ -12066,6 +11728,7 @@
   "5b1c5de444b1e917": "Impossible de télécharger le fichier",
   "d498e8e9a32fe62b": "Impossible de joindre le serveur.",
   "0f6d03b1323bca27": "Une erreur s’est produite. Réessayez.",
+  "d6cc08524015978e": "En attente d’approbation",
   "7227c80299491e90": "Envoyé",
   "480022a9b9a61408": "Ce lien a expiré ou n’est pas valide",
   "514428a5026a2e75": "Demandez un nouveau lien au propriétaire. Chaque lien fonctionne dans un seul navigateur.",
@@ -15046,6 +14709,7 @@
   "cd904b1454c70227": "Ce client peut modifier les personnes autorisées à émettre des identifiants d’appairage.",
   "83415d81aad5dbb9": "Création…",
   "d15bc134303f23f2": "Par défaut",
+  "e0f68c2e11d6a0a1": "Redémarrage…",
   "814f90c6276141ed": "Configurer",
   "deac3ea8d60804a3": "Désactiver",
   "568aae4a722512f5": "Portées accordées",
@@ -15557,10 +15221,8 @@
     }
   ],
   "30da3cd3e5597bc9": "À essayer",
-  "988aa861f1b7241d": "En savoir plus",
   "23f769dd2971059d": "Réessayer maintenant",
   "0d67a123a8dd869d": "Copier les diagnostics",
-  "6d8afa770f773281": "Ajouter une route directe",
   "cc02b788b6488cf4": "Activez l’accès réseau pour détecter Tailscale.",
   "0c2a66276421595f": "Démarrez Tailscale pour configurer l’accès HTTPS via MagicDNS.",
   "7435b85fbb6eabfe": ["Téléchargement de la mise à jour ", ["version"]],
@@ -15661,9 +15323,6 @@
   "49811d498a77ce28": "Environnement principal",
   "7174ec78d27b54d4": "Plus d’actions pour cette machine",
   "32f50e2de26da758": "Version",
-  "7bc4713b617218c1": "serveur",
-  "a6fb12d3c1a0859c": "Réessayer la mise à jour",
-  "72dea87608e4858d": ["Mettre à jour vers ", ["version"]],
   "8989a7161d9ee018": "Permet à d’autres appareils d’ouvrir les serveurs locaux de cette machine : onglets de navigateur chargés sur l’appareil, Ouvrir sur cet appareil et redirection de ports. Désactivé : les onglets du navigateur sont diffusés depuis cette machine.",
   "5eb790ca0f90e09a": "Autoriser le tunnel d’aperçu",
   "a353886ba6693ab7": "Clients autorisés",
@@ -16127,11 +15786,6 @@
       }
     ]
   ],
-  "63227b6956602b1e": [
-    ["label"],
-    ", sur votre compte T3 Connect, non ajoutée à cette app. ",
-    ["status"]
-  ],
   "386326d53cb75a3d": [["status"], ". Associations inconnues"],
   "c2879fcb4586a015": ["Associer ", ["label"], " à une autre machine"],
   "707b6166d96ab097": "Déposez sur une machine pour associer",
@@ -16188,10 +15842,6 @@
       }
     ]
   ],
-  "129078f5268de503": "Relais en ligne",
-  "05ef30f104d234b1": "Relais hors ligne",
-  "d0ffdce542456c62": "Vérification de l’état du relais…",
-  "0ed43d49be8a8631": "État du relais indisponible",
   "61f6d6b3d5470ca7": "Éteint",
   "2972f2817ea47c52": "Connexion…",
   "54749e4dbf685fcb": "Reconnexion…",
@@ -16297,7 +15947,6 @@
       }
     ]
   ],
-  "440885a7fd44b6c8": ["Ajoutez ", ["label"], " à cette app pour vous y connecter."],
   "6ee680ce140df035": "Connue uniquement par une association",
   "f9e672cf5df2d078": "Non connectée, ses associations ne sont donc pas affichées.",
   "a5a81207a4c4b080": [
@@ -17201,6 +16850,7 @@
   "cefb1c0307768675": "Non pris en charge",
   "bd07ccc79ad985fc": "Prise en charge limitée",
   "99bf362c59c64097": [["status"], ", voir les détails"],
+  "791034d8f578b489": "Copier la commande de mise à jour",
   "2e8d6bb7d3ab294e": ["Sélectionner ", ["provider"]],
   "18e3d04a9ccf0009": ["Mise à jour · ", ["progress"]],
   "c8dd07c646952679": ["Réinitialiser l’activation de ", ["provider"], " à la valeur par défaut"],
@@ -17651,9 +17301,7 @@
   ],
   "2fb402f2177b704f": "Impossible de copier l’URL MCP",
   "98bf1d8f67015315": "Impossible de copier l’ID de trace",
-  "5e7f506d8ccf54bb": "Redémarrage",
   "5e0da5abb10c02b6": "Éteint",
-  "9d9a2dbc8c0ad072": ["Mise à jour disponible : ", ["serverVersion"], " → ", ["clientVersion"]],
   "7f209eb6bb209579": "Routes",
   "079b2bbb90b80932": [
     [
@@ -17665,8 +17313,6 @@
       }
     ]
   ],
-  "356a351409aa54b5": ["serveur ", ["label"]],
-  "7c16da895b8f6c2a": "Mettre à jour",
   "b0c86b3130480d20": ["Éteindre ", ["label"]],
   "84cc62623bcaa084": ["Allumer ", ["label"]],
   "9e36adf4dc5897ed": "Éteindre",
@@ -18053,23 +17699,6 @@
   "93a0de7f3ff8287b": "Rechercher des mises à jour",
   "68898ceffcc969e0": "Mise à jour disponible.",
   "074d225fd9ccdd66": "Version actuelle de l’application.",
-  "57c78e9c8d07f649": [
-    ["policy"],
-    " Les builds Nightly ne sont pas disponibles ; passez à Stable pour continuer à recevoir les mises à jour."
-  ],
-  "ca076b96fd7c5815": [["policy"], " Les builds Nightly ne sont pas disponibles."],
-  "26ce9e63ab01b36f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " machine exécute encore ", ["track"], "."],
-        "other": [["count"], " machines exécutent encore ", ["track"], "."]
-      }
-    ]
-  ],
-  "f6e315143348a1ff": "Bascule cette app et chaque machine connectée dont la base de données est prise en charge par la version cible.",
-  "22ebda96e6e5d30b": "Canal de mise à jour",
   "660d62a2c17be79f": "Thème",
   "0acdabe0cc54abe7": "Suivre le système",
   "a0e2f0f6d62630a3": "Mélange du thème",
@@ -18254,9 +17883,6 @@
   "f21837892a7c1322": "Voyez vos agents, importez des projets et configurez votre téléphone.",
   "4caaafb5bd6e5556": "Mentions légales",
   "54519fa37a8ba2b2": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par T3 Code.",
-  "e39a57514be028e9": "Consulter",
-  "7c0512387c3a42ea": "Stable",
-  "3476687eaa175b32": "Nightly",
   "cbf6a6bbc17e75e1": "Affiche une notification quand un autre fil se termine, échoue ou attend une réponse ou une approbation pendant que l’app est active.",
   "83ca942c7163904f": "Regroupe les dépôts identiques de tous les environnements.",
   "609da998ca13521e": "Ordre des projets dans le sélecteur de la barre latérale et dans la palette de commandes.",
@@ -19541,6 +19167,7 @@
       }
     ]
   ],
+  "7c16da895b8f6c2a": "Mettre à jour",
   "d2a72df6448d8909": [
     [
       "count",
@@ -19695,32 +19322,6 @@
   "aa30e856573729b0": "Blocs de code, diffs, aperçus de fichiers et terminal.",
   "08b028810a47dcf4": "Typographie",
   "a1fdf30827883729": ["Famille ", ["title"]],
-  "f185179de4cad4e1": [
-    "Impossible de trouver la dernière version ",
-    ["label"],
-    " dans le registre npm de cet environnement."
-  ],
-  "6809d46f90948c8f": "Vérification des versions…",
-  "9009d3dd5fa62bb6": ["Impossible de passer à ", ["label"]],
-  "c92ee2b4eb62994b": ["Cette app n’a rien téléchargé, ni ", ["version"], " ni plus récent."],
-  "f33eefd0ed491c5f": [
-    "Cette app a téléchargé ",
-    ["downloaded"],
-    ", et non ",
-    ["version"],
-    " ou plus récent."
-  ],
-  "203b0c7de6b8a59b": ["Passer à ", ["label"], " ?"],
-  "b12bea69716ccd10": "Les mises à jour de cette app sont désactivées ici, réinstallez-la vous-même pour changer.",
-  "b5e89aa812a44aa8": "Si T3 Code ne se rouvre pas après le redémarrage, ouvrez-le à nouveau.",
-  "af1ffbe630449b72": ["Passer à ", ["label"]],
-  "3f2a49a89d19f97d": [
-    "Passer à ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "72c93eccca3a0af2": "Aucune source de suivi de l’utilisation configurée.",
   "2a942f0bc16dcc63": "Source de quotas HTTP",
   "d0c48c036ea14b08": [["name"], " · Désactivé"],
@@ -20180,7 +19781,6 @@
   "95587883db335304": "améliorer réécrire brouillon saisie prompt optimiser modèle fournisseur",
   "d503b7b5c884e329": "titres de fils générés prompt style personnalisé nommage renommer régénérer",
   "4a586e2689f2d497": "à propos rechercher des mises à jour télécharger installer mettre à niveau version",
-  "44d8a71d6a8af6ff": "canal de publication stable latest nightly préversion",
   "57e546f4a6e5972e": "Commande t3",
   "53950e7deed2d40e": "cli terminal shell chemin installer ligne de commande",
   "85f5f7c3376675f8": "Page d’accueil",
@@ -20286,27 +19886,6 @@
         ]
       }
     ]
-  ],
-  "9ca6dc8dd0127c29": "Le canal de mise à jour n’a pas changé.",
-  "62a91a077eb715c2": [
-    "Cette app a trouvé ",
-    ["found"],
-    ", plus ancien que ",
-    ["version"],
-    ". Réessayez dans quelques minutes."
-  ],
-  "0a00f9710fca6bfb": ["Cette app n’a trouvé aucun build de ", ["version"], " à installer."],
-  "041ee8b4635da2e2": ["Toutes les machines connectées sont déjà sur ", ["label"], "."],
-  "e8008eac68e87309": ["Aucune machine ne peut passer à ", ["label"], " pour l’instant."],
-  "a771da0f0109a587": [
-    "Toutes les machines connectées sont déjà sur ",
-    ["label"],
-    ". Seul le canal est enregistré."
-  ],
-  "8e37da8f57090188": [
-    "Aucune machine ne peut passer à ",
-    ["label"],
-    " pour l’instant. Seul le canal est enregistré."
   ],
   "1591611d81463719": "Cette connexion ne peut pas tester les hôtes d’appareils.",
   "abf442f5d96ccc55": "Échec de l’enregistrement des actions du projet",
@@ -20530,18 +20109,9 @@
       }
     ]
   ],
-  "74285ef9addd8e87": ["redémarre dans ", ["seconds"], " s"],
-  "c277f3ed47d88909": "redémarrage",
-  "5d4ce58a69bafd3b": "téléchargement",
-  "2aed9f73e41e16ca": ["téléchargement ", ["percent"], " %"],
-  "fe1fbe68bd6d5208": "redémarre après les serveurs",
-  "e821adbeb7085e2f": "Plus tard",
-  "d6a3ce01f1a7330f": "Cette app",
-  "013b586a2034d312": "Redémarrer pour mettre à jour",
   "bf51e139bf7b5f36": "Impossible de télécharger la mise à jour",
   "f2b9f0ec0a0cdd88": "Impossible de lancer le téléchargement de la mise à jour",
   "090e7070ddac5217": "Recherche de mises à jour…",
-  "8c7ca771b5379228": "Impossible de tout mettre à jour",
   "59872434619c8cae": [["tooltip"], " : ", ["detail"]],
   "27800417c1db21cd": "Notes de version de la mise à jour",
   "9dd53d8800e2c835": "Build Intel sur Apple Silicon",
@@ -20576,350 +20146,6 @@
       "v": "v"
     }
   ],
-  "bd552766bcbbe3b3": "App de bureau",
-  "d34613bf880c6c24": "Rien à mettre à jour",
-  "9f1635a2f4fa4dad": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mettre à jour ", ["count"], " machine ?"],
-        "other": ["Mettre à jour ", ["count"], " machines ?"]
-      }
-    ]
-  ],
-  "f1eaa39a17043034": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " mise à jour de fournisseur"],
-        "other": [["count"], " mises à jour de fournisseurs"]
-      }
-    ]
-  ],
-  "531d6135bd5925a8": "Recherche d’autres…",
-  "5f1892b54fb11d35": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ignoré"],
-        "other": [["count"], " ignorés"]
-      }
-    ]
-  ],
-  "3e1a1303f43f8f8d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " fil en cours sera interrompu et pourra reprendre après le redémarrage."
-        ],
-        "other": [
-          ["count"],
-          " fils en cours seront interrompus et pourront reprendre après le redémarrage."
-        ]
-      }
-    ]
-  ],
-  "e28909c9679de967": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil en cours sera interrompu."],
-        "other": [["count"], " fils en cours seront interrompus."]
-      }
-    ]
-  ],
-  "aca4c889e5db3cb9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " peut reprendre après le redémarrage."],
-        "other": [["count"], " peuvent reprendre après le redémarrage."]
-      }
-    ]
-  ],
-  "14eb31f3eb6dda11": "Mettre à jour",
-  "c8bac68c57d8335f": [
-    "Serveurs vers",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ],
-  "3d9a2f6b9c114039": "Fournisseurs",
-  "f4baf8deafbb227d": "Ignorés",
-  "f938bb483eb3d189": "redémarre en dernier",
-  "c7a96a282279387e": "mettez à jour T3 Code sur cette machine",
-  "4a537961b4c9ed6d": "non connecté",
-  "b65827a0bb2842d9": "nécessite une mise à jour manuelle",
-  "034c3b83bc55849a": ["sur le canal ", ["channel"]],
-  "9e1ce5b0b20181ef": "désactivé",
-  "f484d07028f10b3b": "chargement en cours",
-  "7ec0981306bb10d9": "pas d’autorisation",
-  "2554fd24078d8752": "déjà en cours de mise à jour",
-  "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Stable",
-  "7cb1ccf72da24094": [
-    "son serveur est antérieur aux vérifications de base de données ; mettez-le d’abord à jour sur ",
-    ["from"]
-  ],
-  "5bf1bff850b56ce0": [
-    ["version"],
-    " est antérieure aux vérifications de base de données ; attendez une version ",
-    ["to"],
-    " plus récente"
-  ],
-  "666705b3d02b63b1": [
-    "sa base de données contient des changements que ",
-    ["version"],
-    " ne prend pas encore en charge ; restez sur ",
-    ["from"],
-    " jusqu’à ce que ",
-    ["to"],
-    " les prenne en charge"
-  ],
-  "5481d774ff388a5c": [
-    "Cette app ne peut pas basculer : son serveur est antérieur aux vérifications de base de données ; mettez-le d’abord à jour sur ",
-    ["from"],
-    "."
-  ],
-  "60e720e394f3ad68": [
-    "Cette app ne peut pas basculer : ",
-    ["version"],
-    " est antérieure aux vérifications de base de données ; attendez une version ",
-    ["to"],
-    " plus récente."
-  ],
-  "cd28639518a583e3": [
-    "Cette app ne peut pas basculer : sa base de données contient des modifications que ",
-    ["version"],
-    " ne prend pas encore en charge ; restez sur ",
-    ["from"],
-    " jusqu’à ce que ",
-    ["to"],
-    " les prenne en charge."
-  ],
-  "95e8a42009e3e264": "Cette app ne peut pas basculer : son serveur n’est pas connecté, sa base de données ne peut donc pas être vérifiée.",
-  "87bfe43f232120be": ["lancez `", ["command"], "` sur cette machine"],
-  "57b3e781016d3dff": "exécute un build preview",
-  "c046472a4d7893f5": "changez le canal de mise à jour sur cette machine",
-  "a939bb5278f574b8": "changez l’app Mac sur ce Mac",
-  "b901380bbc18e512": "<1 min",
-  "b3ca03ce18aecae6": ["Redémarrage dans ", ["seconds"], " s"],
-  "6b03a76101be7b38": [["done"], " sur ", ["total"], " mis à jour"],
-  "ec53e7669c2028c5": ["Téléchargement ", ["percent"], " %"],
-  "ad034b5017a756fd": ["Échec sur ", ["machine"]],
-  "dc8379827614781d": "mise à jour des fournisseurs",
-  "702991d004304b1c": "en attente",
-  "ff69810de5340bfb": "terminé",
-  "165a1c9ccc2ccb64": "échec",
-  "34a97cfcb55a8a1b": ["Cette app : ", ["failure"]],
-  "ade9e9a774a9731d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["machines"], " redémarre encore."],
-        "other": [["machines"], " redémarrent encore."]
-      }
-    ]
-  ],
-  "510fc278326d3020": [
-    "Mettre à jour cette app, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " serveur"],
-        "other": [["servers"], " serveurs"]
-      }
-    ],
-    " et ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " fournisseur"],
-        "other": [["providers"], " fournisseurs"]
-      }
-    ]
-  ],
-  "1bced8645b636cf9": [
-    "Cette app, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " serveur"],
-        "other": [["servers"], " serveurs"]
-      }
-    ],
-    " et ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " fournisseur"],
-        "other": [["providers"], " fournisseurs"]
-      }
-    ],
-    " mis à jour"
-  ],
-  "5a23363fdeebac94": [
-    "Mettre à jour cette app et ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " serveur"],
-        "other": [["servers"], " serveurs"]
-      }
-    ]
-  ],
-  "5310e4732b9b10c4": [
-    "Cette app et ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " serveur"],
-        "other": [["servers"], " serveurs"]
-      }
-    ],
-    " mis à jour"
-  ],
-  "b522a0f7e58274df": [
-    "Mettre à jour cette app et ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " fournisseur"],
-        "other": [["providers"], " fournisseurs"]
-      }
-    ]
-  ],
-  "bde5b19a84d2c099": [
-    "Cette app et ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " fournisseur"],
-        "other": [["providers"], " fournisseurs"]
-      }
-    ],
-    " mis à jour"
-  ],
-  "169f5097f7df38bc": [
-    "Mettre à jour ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " serveur"],
-        "other": [["servers"], " serveurs"]
-      }
-    ],
-    " et ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " fournisseur"],
-        "other": [["providers"], " fournisseurs"]
-      }
-    ]
-  ],
-  "50f2dbc80465fa2b": [
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " serveur"],
-        "other": [["servers"], " serveurs"]
-      }
-    ],
-    " et ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " fournisseur"],
-        "other": [["providers"], " fournisseurs"]
-      }
-    ],
-    " mis à jour"
-  ],
-  "a1add452670131e4": "Mettre à jour cette app",
-  "38cbf60286c00f12": "Cette app a été mise à jour",
-  "a9349aae14b4e3be": [
-    "Mettre à jour ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " serveur"],
-        "other": [["servers"], " serveurs"]
-      }
-    ]
-  ],
-  "3f5e485e9c58c003": [
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " serveur mis à jour"],
-        "other": [["servers"], " serveurs mis à jour"]
-      }
-    ]
-  ],
-  "e1d8d85e5aa14824": [
-    "Mettre à jour ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " fournisseur"],
-        "other": [["providers"], " fournisseurs"]
-      }
-    ]
-  ],
-  "8c02abf264b9f963": [
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " fournisseur mis à jour"],
-        "other": [["providers"], " fournisseurs mis à jour"]
-      }
-    ]
-  ],
-  "98fa843b3d894abe": ["Mettre à jour ", ["items"]],
-  "e419a0d544b3220c": "Impossible de lancer la mise à jour",
-  "ef55990f7990c126": [["machine"], " : ", ["failure"]],
-  "a7be9c004ebea0fa": ["Pas revenu après ", ["minutes"], " minutes"],
-  "2d7f09fb99b5c4a9": "La mise à jour ne s’est pas appliquée",
-  "03deefc7f37055c1": [
-    "T3 Code est toujours en ",
-    ["current"],
-    ". Installez à nouveau ",
-    ["version"],
-    " depuis le bouton de mise à jour."
-  ],
-  "9e415f0ae5ad30e1": "Mise à jour du fournisseur interrompue",
   "aed147971ae54e39": "Échec de la copie",
   "6f1987ad33d55517": ["Saturation et luminosité de ", ["label"]],
   "7370efcc114209eb": ["Saturation de ", ["label"]],
@@ -21521,7 +20747,9 @@
   "f93922a9de93c2fb": "en cours",
   "27476552e042a3c1": ["réveil dans ", ["duration"]],
   "02a653303ed085cc": "réveil imminent",
+  "702991d004304b1c": "en attente",
   "5b5e1f0f58bc6344": "en cours",
+  "165a1c9ccc2ccb64": "échec",
   "67a9703a0adc15f2": ["Vous avez répondu ", ["choice"]],
   "a10e5816028d73f9": [["who"], " a répondu ", ["choice"]],
   "5d909061745095f6": "personne n’a répondu",
