@@ -6,10 +6,30 @@ import {
   FILE_PATH_LINK_PARAM,
   findLinkedRoute,
   findStackRoute,
+  normalizeAppLinkUrl,
   restoreDraftLinkState,
   shouldHandleAppLink,
   updateLinkedRoute,
 } from "./appLinking";
+
+describe("normalizeAppLinkUrl", () => {
+  it("lowercases the scheme and new/threads host but keeps IDs and query text", () => {
+    expect(normalizeAppLinkUrl("t3code://NEW?prompt=Hi+There")).toBe(
+      "t3code://new?prompt=Hi+There",
+    );
+    expect(normalizeAppLinkUrl("T3CODE-DEV://ThReAdS/Env-A/Thread-B?prompt=Keep+Case")).toBe(
+      "t3code-dev://threads/Env-A/Thread-B?prompt=Keep+Case",
+    );
+  });
+
+  it.each([
+    "t3code://OTHER/Env-A/Thread-B",
+    "t3code://NEW:8080?prompt=hi",
+    "https://app.t3.codes/NEW",
+  ])("leaves unsupported URL %s unchanged", (url) => {
+    expect(normalizeAppLinkUrl(url)).toBe(url);
+  });
+});
 
 describe("shouldHandleAppLink", () => {
   it.each(["t3code://"])("ignores scheme-only URL %s", (url) => {

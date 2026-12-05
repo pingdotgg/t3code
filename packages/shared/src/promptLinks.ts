@@ -218,10 +218,11 @@ export function promptLinkAppPath(
   const url = parseUrl(value);
   if (!url) return null;
   if (APP_SCHEME.test(url.protocol)) {
-    if (url.host === "new" && (url.pathname === "" || url.pathname === "/")) {
+    const host = url.host.toLowerCase();
+    if (host === "new" && (url.pathname === "" || url.pathname === "/")) {
       return `/new${url.search}`;
     }
-    const thread = url.host === "threads" ? THREAD_PATH.exec(url.pathname) : null;
+    const thread = host === "threads" ? THREAD_PATH.exec(url.pathname) : null;
     return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
   }
   if (url.origin !== parseUrl(hostedAppUrl)?.origin) return null;
