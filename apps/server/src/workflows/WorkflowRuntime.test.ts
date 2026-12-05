@@ -406,6 +406,56 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a transient engine replacement failure is retried without another file edit", () =>
+  Effect.gen(function* () {
+    const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    let failNext = false;
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.suspend(() => {
+        if (!failNext) return WorkflowStore.make;
+        failNext = false;
+        return Effect.die(new Error("database temporarily unavailable"));
+      }),
+    );
+    const { fileSystem, at, runtime } = yield* setup(
+      (fileSystem) => ({ ...fileSystem, watch: () => Stream.fromQueue(changed) }),
+      undefined,
+      undefined,
+      store,
+    );
+    yield* Effect.gen(function* () {
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const workflows = yield* Workflows.Workflows;
+      failNext = true;
+      yield* fileSystem.writeFileString(at("greet.ts"), greet("hello"));
+      yield* Queue.offer(changed, { _tag: "Create", path: at("greet.ts") });
+      yield* Workflows.wholeLists(workflows.watch).pipe(
+        Stream.filter(
+          (snapshot) => snapshot.definition?.problem?.includes("engine did not start") === true,
+        ),
+        Stream.runHead,
+      );
+      // Bounded, so a retry that never comes fails on what the folder still reports.
+      yield* Workflows.wholeLists(workflows.watch).pipe(
+        Stream.filter((snapshot) => snapshot.definition?.problem == null),
+        Stream.runHead,
+        Effect.timeoutOption("2 minutes"),
+      );
+      assert.deepStrictEqual((yield* definitions.read).problems, []);
+      const { runId } = yield* workflows.start("greet", {}, { idempotencyKey: "retried" });
+      assert.equal(
+        (yield* workflows.waitFor(runId, (run) => run.status === "completed")).result,
+        "hello",
+      );
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "a reload does not wait for an agent that is still at work, and its step ends with the turn",
   () =>
