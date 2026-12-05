@@ -393,7 +393,6 @@ export class GitManager extends Context.Service<
   }
 >()("t3/git/GitManager") {}
 
-const COMMIT_TIMEOUT_MS = 10 * 60_000;
 const AFTER_PUSH_TIMEOUT_MS = 30 * 60_000;
 const MAX_REWRITEABLE_COMMITS = 50;
 const MAX_COMMIT_MESSAGE_PATCH_BYTES = 2_000_000;
@@ -3420,7 +3419,6 @@ export const make = Effect.gen(function* () {
         : null;
     const committed = yield* gitCore
       .commit(cwd, suggestion.subject, suggestion.body, {
-        timeoutMs: COMMIT_TIMEOUT_MS,
         ...(expectedBranch !== undefined ? { expectedBranch } : {}),
         ...(stageChanges ? { stage: {
           ...(filePaths ? { filePaths } : {}),

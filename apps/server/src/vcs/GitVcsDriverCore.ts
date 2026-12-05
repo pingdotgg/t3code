@@ -101,6 +101,8 @@ function filterPrivateCheckpointRefs(stdout: string): string {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+// Commit hooks can run repository-wide checks that outlast the usual Git command deadline.
+const COMMIT_TIMEOUT_MS = Duration.toMillis(Duration.minutes(10));
 const GIT_ERROR_DETAIL_MAX_LENGTH = 1_024;
 /** T3's record of the branch, named as on the host, that a branch was cut from. */
 const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`;
@@ -5903,7 +5905,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const result = yield* executeGit("GitVcsDriver.commit.commit", cwd, args, {
             maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
             stdin: selection?.stdin,
-            ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+            timeoutMs: options?.timeoutMs ?? COMMIT_TIMEOUT_MS,
             ...(progress ? { progress } : {}),
           });
           return { selection, result };

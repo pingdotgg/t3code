@@ -2464,6 +2464,60 @@ it.effect.each(["healthy"] as const)("bounds a %s remote fetch at five minutes",
   ),
 );
 
+it.effect.each(["healthy", "hung", "custom"] as const)(
+  "allows slow commit hooks and bounds a %s commit",
+  (commit) =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const finished = yield* Deferred.make<void>();
+      const sha = "a".repeat(40);
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.succeed(
+          ChildProcess.isStandardCommand(command) && command.args[0] === "commit"
+            ? ChildProcessSpawner.makeHandle({
+                ...makeSuccessfulHandle(""),
+                exitCode: Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Deferred.await(finished)),
+                  Effect.as(ChildProcessSpawner.ExitCode(0)),
+                ),
+              })
+            : makeSuccessfulHandle(sha),
+        ),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const committing = yield* driver
+        .commit(
+          yield* makeTmpDir(),
+          "Update feature",
+          "",
+          commit === "custom" ? { timeoutMs: 30_000 } : undefined,
+        )
+        .pipe(Effect.result, Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("31 seconds");
+      if (commit === "healthy") yield* Deferred.succeed(finished, undefined);
+      if (commit === "hung") {
+        assert.isUndefined(committing.pollUnsafe());
+        yield* TestClock.adjust("568 seconds");
+        assert.isUndefined(committing.pollUnsafe());
+        yield* TestClock.adjust("1 second");
+      }
+      const result = yield* Fiber.join(committing);
+      assert.equal(
+        Result.isFailure(result) ? result.failure.detail : result.success.commitSha,
+        commit === "healthy" ? sha : "Git command timed out.",
+      );
+    }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+);
+
 describe("rejected git refs", () => {
   const remoteUrl = "https://user:token-123@git.example.invalid/org/secret-repo.git";
   const failedPush = `error: failed to push some refs to '${remoteUrl}'`;
