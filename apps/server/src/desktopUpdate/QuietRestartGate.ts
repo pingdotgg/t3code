@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -316,7 +317,7 @@ export const layer = Layer.effect(
         Effect.forkScoped,
       );
 
-      // Push idle transitions whenever runs or connected sessions change so desktop avoids polling.
+      // Push idle transitions whenever runs, connected sessions or terminal subprocesses change so desktop avoids polling.
       const runChanges = Stream.unwrap(
         events.latestApplicationSequence.pipe(
           Effect.map((afterSequence) =>
@@ -333,8 +334,19 @@ export const layer = Layer.effect(
         ),
       );
       const sessionChanges = sessionStore.streamChanges.pipe(Stream.as(undefined));
+      // Terminal activity and exit events carry subprocess state changes that runs and sessions miss.
+      const terminalChanges = Stream.callback<void>((queue) =>
+        Effect.acquireRelease(
+          terminalManager.subscribeMetadata(() =>
+            Queue.offer(queue, undefined).pipe(Effect.asVoid),
+          ),
+          (unsubscribe) => Effect.sync(unsubscribe),
+        ),
+      );
 
-      yield* Stream.merge(runChanges, sessionChanges).pipe(
+      yield* Stream.mergeAll([runChanges, sessionChanges, terminalChanges], {
+        concurrency: "unbounded",
+      }).pipe(
         Stream.mapEffect(() => gate.isServerIdle),
         Stream.changes,
         Stream.runForEach((idle) =>
