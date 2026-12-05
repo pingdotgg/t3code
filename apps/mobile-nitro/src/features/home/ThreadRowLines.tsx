@@ -64,7 +64,9 @@ const PROVIDER_ROW_LAYOUT = {
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
+const WAITING_GROW_LAYOUT = { flex: 1, minWidth: 0 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
+const WAITING_SIBLING_TEXT_LAYOUT = { flexShrink: 1, maxWidth: "45%" } as const;
 const FLEX_NONE_LAYOUT = { flexShrink: 0 } as const;
 
 export interface ThreadRowPrDisplay {
@@ -328,6 +330,7 @@ export function ThreadRowLines(props: {
   readonly content: ThreadRowItemContent;
   readonly layout: SidebarRowLayout;
   readonly error?: { readonly text: string; readonly color: string } | null;
+  readonly waitingLabel?: string | null;
   readonly status?: ReactNode;
   readonly topTrailing?: ReactNode;
   readonly belowTitle?: ReactNode;
@@ -347,16 +350,17 @@ export function ThreadRowLines(props: {
     (["top", "middle", "bottom"] as const).find((line) =>
       layout[line].some((token) => token.id === "title"),
     ) ?? "top";
-  const errorLine = props.error ? (titleLine === "bottom" ? "middle" : "bottom") : null;
+  const detailLine =
+    props.error || props.waitingLabel ? (titleLine === "bottom" ? "middle" : "bottom") : null;
   const resolvedLines = resolveSidebarRowLines({
     lines: layout,
     titleLine,
-    keepLines: errorLine ? [...layout.keepLines, errorLine] : layout.keepLines,
+    keepLines: detailLine ? [...layout.keepLines, detailLine] : layout.keepLines,
     hasContent: (token) => itemNode(token) !== null,
   });
   const lines =
-    errorLine && resolvedLines[errorLine] === null
-      ? { ...resolvedLines, [errorLine]: [] }
+    detailLine && resolvedLines[detailLine] === null
+      ? { ...resolvedLines, [detailLine]: [] }
       : resolvedLines;
 
   const slotTime = layout.top.at(-1)?.id === "time" ? layout.top.at(-1) : undefined;
@@ -371,7 +375,7 @@ export function ThreadRowLines(props: {
     )
     .some((token) => token.id === "projectIcon" && content.project !== null);
 
-  const renderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
+  const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, capTextWidth = false) =>
     tokens.map((token) => {
       const node = itemNode(token);
       if (node === null) return null;
@@ -382,7 +386,13 @@ export function ThreadRowLines(props: {
         <View
           key={token.key}
           layout={
-            grows ? FLEX_GROW_LAYOUT : isTextItem(token) ? FLEX_SHRINK_LAYOUT : FLEX_NONE_LAYOUT
+            grows
+              ? FLEX_GROW_LAYOUT
+              : isTextItem(token)
+                ? capTextWidth
+                  ? WAITING_SIBLING_TEXT_LAYOUT
+                  : FLEX_SHRINK_LAYOUT
+                : FLEX_NONE_LAYOUT
           }
         >
           {node}
@@ -407,7 +417,7 @@ export function ThreadRowLines(props: {
         return (
           <View key={line}>
             <View layout={rowLayout}>
-              {line === errorLine && props.error ? (
+              {line === detailLine && props.error ? (
                 <>
                   <Text
                     fontSize={13}
@@ -423,6 +433,50 @@ export function ThreadRowLines(props: {
                     shown.filter((token) => !isTextItem(token) && token.id !== "spacer"),
                   )}
                 </>
+              ) : line === detailLine && props.waitingLabel ? (
+                (() => {
+                  const waitingNode = (
+                    <Text
+                      key="waiting-detail"
+                      fontSize={13}
+                      lineHeight={METADATA_LINE_HEIGHT}
+                      color={theme.muted}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      layout={WAITING_GROW_LAYOUT}
+                    >
+                      {props.waitingLabel}
+                    </Text>
+                  );
+                  const spacerIndex = shown.findIndex((token) => token.id === "spacer");
+                  if (spacerIndex !== -1) {
+                    return (
+                      <>
+                        {renderItems(shown.slice(0, spacerIndex), true)}
+                        {waitingNode}
+                        {renderItems(shown.slice(spacerIndex + 1), true)}
+                      </>
+                    );
+                  }
+                  const trailingStart = shown.findIndex(
+                    (token) => !isTextItem(token) && token.id !== "environment",
+                  );
+                  if (trailingStart === -1) {
+                    return (
+                      <>
+                        {renderItems(shown, true)}
+                        {waitingNode}
+                      </>
+                    );
+                  }
+                  return (
+                    <>
+                      {renderItems(shown.slice(0, trailingStart), true)}
+                      {waitingNode}
+                      {renderItems(shown.slice(trailingStart), true)}
+                    </>
+                  );
+                })()
               ) : (
                 renderItems(shown)
               )}

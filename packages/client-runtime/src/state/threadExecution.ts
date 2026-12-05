@@ -973,6 +973,47 @@ export function presentProviderGoal(
   };
 }
 
+export interface WaitingRowStatus {
+  /** "Waiting on Review src/math.ts" or "Waiting on 2 subagents and 1 monitor". */
+  readonly label: string;
+  /** "Review src/math.ts" or "2 subagents and 1 monitor", when "Waiting" is already shown separately. */
+  readonly detail: string;
+  /** The kind that leads the label, for the row's icon. */
+  readonly kind: BackgroundWorkKind;
+}
+
+/** A waiting row names only work the agent waits on, never a dev server it left running. */
+export function presentWaitingRowStatus(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  resolve: M = mFallback,
+): WaitingRowStatus | null {
+  const presentation = presentPendingBackgroundWork(
+    tasks.filter((task) => backgroundWorkHoldsCompletion([task])),
+    resolve,
+  );
+  const [first] = presentation?.items ?? [];
+  if (presentation === null || first === undefined) return null;
+  if (presentation.items.length === 1) {
+    const named = first.label !== resolve(BACKGROUND_WORK_KINDS[first.kind].singular);
+    return {
+      label: named ? resolve(msg`Waiting on ${{ groups: first.label }}`) : presentation.title,
+      detail: first.label,
+      kind: first.kind,
+    };
+  }
+  const counts = new Map<BackgroundWorkKind, number>();
+  for (const item of presentation.items) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
+  const detail = joinWithAnd(
+    Array.from(counts, ([kind, count]) => resolve(BACKGROUND_WORK_KINDS[kind].count({ count }))),
+    resolve,
+  );
+  return {
+    label: presentation.title,
+    detail,
+    kind: first.kind,
+  };
+}
+
 export function notificationChildThreadId(
   source: OrchestrationV2NotificationSource,
 ): ThreadId | undefined {

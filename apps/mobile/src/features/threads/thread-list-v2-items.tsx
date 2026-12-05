@@ -31,6 +31,7 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { presentWaitingRowStatus } from "@t3tools/client-runtime/state/thread-execution";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
@@ -235,6 +236,13 @@ export function threadRowStatusLabel(
   }
   return label ?? (options.unread ? DONE_STATUS_LABEL : undefined);
 }
+
+const WAITING_STATUS_ICON_BY_KIND = {
+  background_task: "clock",
+  command: "terminal",
+  monitor: "eye",
+  subagent: "circle.dashed.inset.filled",
+} as const;
 
 export type ThreadRowStatusValue =
   | { readonly kind: "woke"; readonly onDismiss: () => void }
@@ -1002,14 +1010,30 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const status = resolveThreadListV2RowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
-  const statusEntry = threadRowStatusLabel(status, {
-    goalActive: thread.goal?.status === "active",
-    unread: isUnread,
-  });
-  const statusLabel = statusEntry && {
-    ...statusEntry,
-    label: statusEntry.label === null ? null : m(statusEntry.label),
-  };
+  const waitingStatus =
+    status === "waiting" ? presentWaitingRowStatus(thread.pendingBackgroundTasks, m) : null;
+  const statusEntry = waitingStatus
+    ? {
+        label: null,
+        icon: WAITING_STATUS_ICON_BY_KIND[waitingStatus.kind],
+        className: "text-foreground-muted",
+        iconTintClassName: "accent-foreground-muted",
+      }
+    : threadRowStatusLabel(status, {
+        goalActive: thread.goal?.status === "active",
+        unread: isUnread,
+      });
+  const statusLabel = waitingStatus
+    ? {
+        label: waitingStatus.label,
+        icon: WAITING_STATUS_ICON_BY_KIND[waitingStatus.kind],
+        className: "text-foreground-muted",
+        iconTintClassName: "accent-foreground-muted",
+      }
+    : statusEntry && {
+        ...statusEntry,
+        label: statusEntry.label === null ? null : m(statusEntry.label),
+      };
   const recede = shouldRecedeThreadListRow({
     status,
     isUnread,
@@ -1662,6 +1686,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             }
           : null
       }
+      waitingLabel={
+        waitingStatus !== null
+          ? {
+              text: waitingStatus.label,
+              className: selected
+                ? selectedThreadRowColors.mutedForegroundClassName
+                : "text-foreground-muted",
+            }
+          : null
+      }
       topTrailing={
         hasTopTrailing ? (
           <>
@@ -2296,6 +2330,8 @@ export function ThreadRowLines(props: {
   readonly layout: SidebarRowLayout;
   /** A failed run's error, shown on the line under the title. */
   readonly error?: { readonly text: string; readonly className: string } | null;
+  /** What a waiting thread waits on, shown beside the environment on the line under the title. */
+  readonly waitingLabel?: { readonly text: string; readonly className: string } | null;
   /** The run status. It takes the Time item's place, or ends the top line when Time is hidden. */
   readonly status?: ReactNode;
   readonly topTrailing?: ReactNode;
@@ -2317,19 +2353,20 @@ export function ThreadRowLines(props: {
     nodes.set(token, node);
     return node;
   };
-  // A failed run's error takes the line under the title, as it always has, even when that line
-  // would fold. It replaces the line's text items and keeps its badges.
-  const errorLine = props.error ? (titleLine === "bottom" ? "middle" : "bottom") : null;
+  // A failed run's error (or a waiting thread's summary) takes the line under the title even
+  // when that line would fold. Errors replace all text items; waiting keeps the environment.
+  const detailLine =
+    props.error || props.waitingLabel ? (titleLine === "bottom" ? "middle" : "bottom") : null;
   const resolvedLines = resolveSidebarRowLines({
     lines: layout,
     titleLine,
-    keepLines: errorLine ? [...layout.keepLines, errorLine] : layout.keepLines,
+    keepLines: detailLine ? [...layout.keepLines, detailLine] : layout.keepLines,
     hasContent: (token) => itemNode(token, layout[titleLine].includes(token)) !== null,
   });
-  // A line with no items still folds, so the error gets an empty one.
+  // A line with no items still folds, so the detail gets an empty one.
   const lines =
-    errorLine && resolvedLines[errorLine] === null
-      ? { ...resolvedLines, [errorLine]: [] }
+    detailLine && resolvedLines[detailLine] === null
+      ? { ...resolvedLines, [detailLine]: [] }
       : resolvedLines;
   // A time that ends the top line sits in the trailing slot. Agents from a folded line join
   // after it, so the slot reads the layout, not the resolved line.
@@ -2349,7 +2386,11 @@ export function ThreadRowLines(props: {
     .some((token) => token.id === "projectIcon" && content.project)
     ? metrics.projectIconSize + 8
     : 0;
-  const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
+  const renderItems = (
+    tokens: ReadonlyArray<SidebarRowToken>,
+    onTitleLine: boolean,
+    capTextWidth = false,
+  ) =>
     tokens.map((token) => {
       const node = itemNode(token, onTitleLine);
       if (node === null) return null;
@@ -2362,6 +2403,7 @@ export function ThreadRowLines(props: {
           className={cn(
             token.id === "title" ? "min-w-12" : "min-w-0",
             grows ? "flex-1" : isTextItem(token) ? "shrink" : "shrink-0",
+            capTextWidth && isTextItem(token) && "max-w-[45%]",
           )}
         >
           {node}
@@ -2391,7 +2433,7 @@ export function ThreadRowLines(props: {
                 paddingLeft: lineIndex > titleLineIndex ? titleTextInset : 0,
               }}
             >
-              {line === errorLine && props.error ? (
+              {line === detailLine && props.error ? (
                 <>
                   <Text className={cn("flex-1 text-xs", props.error.className)} numberOfLines={1}>
                     {props.error.text}
@@ -2401,6 +2443,46 @@ export function ThreadRowLines(props: {
                     isTitleLine,
                   )}
                 </>
+              ) : line === detailLine && props.waitingLabel ? (
+                (() => {
+                  const waitingNode = (
+                    <Text
+                      key="waiting-detail"
+                      className={cn("min-w-0 flex-1 text-xs", props.waitingLabel.className)}
+                      numberOfLines={1}
+                    >
+                      {props.waitingLabel.text}
+                    </Text>
+                  );
+                  const spacerIndex = shown.findIndex((token) => token.id === "spacer");
+                  if (spacerIndex !== -1) {
+                    return (
+                      <>
+                        {renderItems(shown.slice(0, spacerIndex), isTitleLine, true)}
+                        {waitingNode}
+                        {renderItems(shown.slice(spacerIndex + 1), isTitleLine, true)}
+                      </>
+                    );
+                  }
+                  const trailingStart = shown.findIndex(
+                    (token) => !isTextItem(token) && token.id !== "environment",
+                  );
+                  if (trailingStart === -1) {
+                    return (
+                      <>
+                        {renderItems(shown, isTitleLine, true)}
+                        {waitingNode}
+                      </>
+                    );
+                  }
+                  return (
+                    <>
+                      {renderItems(shown.slice(0, trailingStart), isTitleLine, true)}
+                      {waitingNode}
+                      {renderItems(shown.slice(trailingStart), isTitleLine, true)}
+                    </>
+                  );
+                })()
               ) : (
                 renderItems(shown, isTitleLine)
               )}

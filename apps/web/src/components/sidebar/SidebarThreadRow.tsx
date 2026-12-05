@@ -37,6 +37,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
+import { presentWaitingRowStatus } from "@t3tools/client-runtime/state/thread-execution";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
@@ -49,6 +50,7 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
+  EyeIcon,
   FolderGit2Icon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
@@ -320,6 +322,7 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
+  waitingStatus,
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
@@ -338,6 +341,10 @@ function SidebarThreadTooltip({
   } | null;
   terminalStatus: TerminalStatusIndicator | null;
   terminalProcessCount: number;
+  waitingStatus?: {
+    readonly kind: keyof typeof WAITING_TOP_STATUS_ICON_BY_KIND;
+    readonly label: string;
+  } | null;
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
@@ -445,6 +452,17 @@ function SidebarThreadTooltip({
             />
             <div className="min-w-0 truncate text-foreground/75">
               {terminalProcessLabel(terminalProcessCount, m)}
+            </div>
+          </div>
+        ) : null}
+        {waitingStatus ? (
+          <div className="flex min-w-0 items-start gap-2 text-muted-foreground">
+            <TopStatusIcon
+              icon={WAITING_TOP_STATUS_ICON_BY_KIND[waitingStatus.kind]}
+              className="mt-0.5 size-3 shrink-0"
+            />
+            <div className="min-w-0 flex-1 wrap-break-word text-foreground/75">
+              {waitingStatus.label}
             </div>
           </div>
         ) : null}
@@ -650,6 +668,9 @@ const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
+  waitingBackgroundTask: ClockIcon,
+  waitingCommand: TerminalIcon,
+  waitingMonitor: EyeIcon,
   input: MessageCircleQuestionIcon,
   request: UserRoundIcon,
   approval: ShieldQuestionIcon,
@@ -657,6 +678,18 @@ const TOP_STATUS_ICONS = {
   done: CircleCheckIcon,
   woke: AlarmClockIcon,
 } as const;
+
+const WAITING_TOP_STATUS_ICON_BY_KIND = {
+  background_task: "waitingBackgroundTask",
+  command: "waitingCommand",
+  monitor: "waitingMonitor",
+  subagent: "waiting",
+} as const;
+
+const isSidebarTextToken = (token: SidebarRowToken) =>
+  token.id === "title" ||
+  token.id === "projectName" ||
+  ((token.id === "branch" || token.id === "environment") && token.form !== "compact");
 
 function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
@@ -911,6 +944,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isActive: props.isActive,
     isSelected,
   });
+  const waitingStatus =
+    status === "waiting" ? presentWaitingRowStatus(thread.pendingBackgroundTasks, messages) : null;
   const runStatus =
     status === "preparing" || status === "working"
       ? {
@@ -925,8 +960,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }
       : status === "waiting"
         ? {
-            label: gt({ context: "thread status" })`Waiting`,
-            icon: "waiting" as const,
+            label: waitingStatus?.label ?? gt({ context: "thread status" })`Waiting`,
+            icon:
+              waitingStatus === null
+                ? ("waiting" as const)
+                : WAITING_TOP_STATUS_ICON_BY_KIND[waitingStatus.kind],
             className: "text-muted-foreground",
           }
         : status === "approval"
@@ -1024,6 +1062,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
       terminalProcessCount={terminalProcessCount}
+      waitingStatus={waitingStatus}
     />
   );
 
@@ -1534,12 +1573,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }
       />
     ) : (
-      <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
-        <TopStatusIcon icon={topStatus.icon} className="size-4" />
+      <span
+        className={cn("inline-flex min-w-0 items-center gap-1 font-medium", topStatus.className)}
+      >
+        <TopStatusIcon icon={topStatus.icon} className="size-4 shrink-0" />
         {/* Not a live region: a collapsed sidebar is inert, so
             BackgroundThreadAnnouncer and the open thread's
             timeline speak status changes instead. */}
-        {topStatus.label}
+        <span>
+          {waitingStatus === null ? topStatus.label : gt({ context: "thread status" })`Waiting`}
+        </span>
         {status === "preparing" || status === "working" ? (
           <span aria-hidden>
             <WorkingDuration
@@ -1548,7 +1591,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             />
           </span>
         ) : status === "waiting" ? (
-          <span aria-hidden>
+          <span aria-hidden className="shrink-0">
             <WorkingDuration
               environmentId={thread.environmentId}
               startedAt={thread.latestRun?.completedAt ?? null}
@@ -1645,15 +1688,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     if (!builtNodes.has(token.key)) builtNodes.set(token.key, itemNode(token));
     return builtNodes.get(token.key) ?? null;
   };
-  const renderLine = (
-    line: Exclude<SidebarRowLine, "hidden">,
-    tokens: ReadonlyArray<SidebarRowToken>,
-  ) => {
-    return tokens
-      .map((token) => ({ token, node: nodeFor(token) }))
-      .filter((item) => item.node !== null)
-      .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
-  };
   const titleLine =
     (["top", "middle", "bottom"] as const).find((line) =>
       props.layout[line].some((token) => token.id === "title"),
@@ -1662,6 +1696,59 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // and so does the top line, where hover controls narrow the title and would make it rewrap.
   const titleGrows = titleWraps && titleLine !== "top" && props.layout.keepLines.length === 0;
   const inFolderVariant = variant === "folder" || variant === "folder-multiline";
+  const waitingDetailLine =
+    waitingStatus !== null && (variant === "card" || variant === "folder-multiline")
+      ? variant === "folder-multiline"
+        ? ("bottom" as const)
+        : titleLine === "bottom"
+          ? ("middle" as const)
+          : ("bottom" as const)
+      : null;
+  const renderTokens = (tokens: ReadonlyArray<SidebarRowToken>) =>
+    tokens
+      .map((token) => ({ token, node: nodeFor(token) }))
+      .filter((item) => item.node !== null)
+      .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
+  const renderLine = (
+    line: Exclude<SidebarRowLine, "hidden">,
+    tokens: ReadonlyArray<SidebarRowToken>,
+  ) => {
+    if (line === waitingDetailLine && waitingStatus !== null) {
+      const spacerIndex = tokens.findIndex((token) => token.id === "spacer");
+      const trailingStart =
+        spacerIndex !== -1
+          ? -1
+          : tokens.findIndex((token) => !isSidebarTextToken(token) && token.id !== "environment");
+      const leading =
+        spacerIndex !== -1
+          ? tokens.slice(0, spacerIndex)
+          : trailingStart === -1
+            ? tokens
+            : tokens.slice(0, trailingStart);
+      const trailing =
+        spacerIndex !== -1
+          ? tokens.slice(spacerIndex + 1)
+          : trailingStart === -1
+            ? []
+            : tokens.slice(trailingStart);
+      const hasLeading = leading.some((token) => nodeFor(token) !== null);
+      return (
+        <>
+          {renderTokens(leading)}
+          <span
+            key="waiting-detail"
+            className={cn("@container min-w-0 flex-1", hasLeading && "ml-2")}
+          >
+            <span className="hidden truncate text-muted-foreground @[4.5rem]:block">
+              {waitingStatus.detail}
+            </span>
+          </span>
+          {renderTokens(trailing)}
+        </>
+      );
+    }
+    return renderTokens(tokens);
+  };
   // Folder rows sit under their project and draw the title themselves: the title's line keeps its
   // other items, and every other line joins one line under it.
   const withoutFolderItems = (tokens: ReadonlyArray<SidebarRowToken>) =>
@@ -1673,7 +1760,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         token.id !== "title" &&
         token.id !== "time",
     );
-  const resolvedLines = resolveSidebarRowLines(
+  const rawResolvedLines = resolveSidebarRowLines(
     inFolderVariant
       ? {
           lines: {
@@ -1687,16 +1774,24 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           },
           titleLine: "middle",
           // The merged line keeps whenever any of the card's lines is kept.
-          keepLines: props.layout.keepLines.length > 0 ? ["bottom"] : [],
+          keepLines:
+            props.layout.keepLines.length > 0 || waitingDetailLine === "bottom" ? ["bottom"] : [],
           hasContent: (token) => nodeFor(token) !== null,
         }
       : {
           lines: props.layout,
           titleLine,
-          keepLines: props.layout.keepLines,
+          keepLines: waitingDetailLine
+            ? [...props.layout.keepLines, waitingDetailLine]
+            : props.layout.keepLines,
           hasContent: (token) => nodeFor(token) !== null,
         },
   );
+  // A kept line with no tokens still folds, so a waiting summary gets an empty line to render in.
+  const resolvedLines =
+    waitingDetailLine && rawResolvedLines[waitingDetailLine] === null
+      ? { ...rawResolvedLines, [waitingDetailLine]: [] }
+      : rawResolvedLines;
   const middleFolds = resolvedLines.middle === null;
   const bottomFolds = resolvedLines.bottom === null;
   const tokensFor = (line: "top" | "middle" | "bottom") => resolvedLines[line] ?? [];
@@ -1875,12 +1970,26 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     // Folder rows have no status line, so the status takes the time slot.
                     <span
                       className={cn(
-                        "inline-flex items-center gap-1 text-xs font-medium",
+                        "inline-flex min-w-0 items-center gap-1 text-xs font-medium",
                         topStatus.className,
                       )}
                     >
-                      <TopStatusIcon icon={topStatus.icon} className="size-3" />
-                      {topStatus.label}
+                      <TopStatusIcon icon={topStatus.icon} className="size-3 shrink-0" />
+                      {waitingStatus === null ? (
+                        <span>{topStatus.label}</span>
+                      ) : multiline ? (
+                        <>
+                          <span>{gt({ context: "thread status" })`Waiting`}</span>
+                          <span aria-hidden className="shrink-0">
+                            <WorkingDuration
+                              environmentId={thread.environmentId}
+                              startedAt={thread.latestRun?.completedAt ?? null}
+                            />
+                          </span>
+                        </>
+                      ) : (
+                        <span className="max-w-36 truncate">{topStatus.label}</span>
+                      )}
                     </span>
                   ) : (
                     <span className="text-xs">

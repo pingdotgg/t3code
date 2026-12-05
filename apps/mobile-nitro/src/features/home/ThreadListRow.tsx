@@ -11,6 +11,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { presentWaitingRowStatus } from "@t3tools/client-runtime/state/thread-execution";
 import {
   layoutThreadListV2RowMenuActions,
   resolveThreadListV2ProviderDrivers,
@@ -101,6 +102,8 @@ const SLIM_CONTAINER_LAYOUT = {
 const TOP_ROW_LAYOUT = { flexDirection: "row" as const, alignItems: "flex-start" as const, gap: 8 };
 const PROJECT_ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
+const WAITING_LABEL_WITH_ENV_LAYOUT = { flex: 1, minWidth: 0, marginLeft: 4 } as const;
+const ENV_TEXT_WITH_WAITING_LAYOUT = { flexShrink: 1, maxWidth: "45%" } as const;
 const STATUS_CLUSTER_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -260,6 +263,13 @@ type StatusEntry = {
   readonly color: (theme: Theme) => string;
 };
 
+const WAITING_STATUS_ICON_BY_KIND = {
+  background_task: "clock",
+  command: "terminal",
+  monitor: "eye",
+  subagent: "circle.dashed.inset.filled",
+} as const;
+
 const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
   approval: {
     label: msg({ context: "thread status, waiting for approval" })`Approval`,
@@ -414,11 +424,15 @@ function ThreadListRowView(props: ThreadRowData) {
   const status = resolveThreadListV2RowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && item.item.wokeAt !== null;
+  const waitingStatus =
+    status === "waiting" ? presentWaitingRowStatus(thread.pendingBackgroundTasks ?? [], m) : null;
   const baseStatus = STATUS_BY_STATUS[status];
   const statusEntry =
     (status === "working" && baseStatus !== undefined && thread.goal?.status === "active"
       ? { ...baseStatus, label: msg({ context: "thread status, working toward a goal" })`Goal` }
-      : baseStatus) ?? (isUnread ? DONE_STATUS : undefined);
+      : waitingStatus !== null && baseStatus !== undefined
+        ? { ...baseStatus, icon: WAITING_STATUS_ICON_BY_KIND[waitingStatus.kind] }
+        : baseStatus) ?? (isUnread ? DONE_STATUS : undefined);
   const recede = status === "working" || status === "waiting";
   const regenerating = thread.titleRegeneration != null;
 
@@ -800,6 +814,7 @@ function ThreadListRowView(props: ThreadRowData) {
                 }
               : null
           }
+          waitingLabel={waitingStatus?.label ?? null}
           belowTitle={
             context.searchMatch === undefined ? undefined : (
               <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
@@ -934,25 +949,48 @@ function ThreadListRowView(props: ThreadRowData) {
             >
               {thread.runtime.lastError}
             </Text>
-          ) : context.environmentLabel !== null ? (
+          ) : context.environmentLabel !== null || waitingStatus !== null ? (
             <View layout={ENV_ROW_LAYOUT}>
-              {context.machine === undefined ? null : (
-                <Icon
-                  name={ENVIRONMENT_MACHINE_SYMBOLS[context.machine]}
-                  size={13}
-                  color={theme.tertiary}
-                  opacity={recedeOpacity}
-                />
+              {context.environmentLabel !== null ? (
+                <>
+                  {context.machine === undefined ? null : (
+                    <Icon
+                      name={ENVIRONMENT_MACHINE_SYMBOLS[context.machine]}
+                      size={13}
+                      color={theme.tertiary}
+                      opacity={recedeOpacity}
+                    />
+                  )}
+                  <Text
+                    fontSize={13}
+                    color={theme.tertiary}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                    layout={
+                      waitingStatus === null ? FLEX_SHRINK_ONE_LAYOUT : ENV_TEXT_WITH_WAITING_LAYOUT
+                    }
+                    style={recedeStyle}
+                  >
+                    {context.environmentLabel}
+                  </Text>
+                </>
+              ) : null}
+              {waitingStatus === null ? null : (
+                <Text
+                  fontSize={13}
+                  color={theme.muted}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  layout={
+                    context.environmentLabel !== null
+                      ? WAITING_LABEL_WITH_ENV_LAYOUT
+                      : FLEX_ONE_LAYOUT
+                  }
+                  style={recedeStyle}
+                >
+                  {waitingStatus.label}
+                </Text>
               )}
-              <Text
-                fontSize={13}
-                color={theme.tertiary}
-                numberOfLines={1}
-                layout={FLEX_SHRINK_ONE_LAYOUT}
-                style={recedeStyle}
-              >
-                {context.environmentLabel}
-              </Text>
             </View>
           ) : (
             <View layout={FLEX_ONE_LAYOUT} />
