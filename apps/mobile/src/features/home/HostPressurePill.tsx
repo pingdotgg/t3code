@@ -16,6 +16,7 @@ import {
   type RunId,
   hostPressureRanking,
 } from "@t3tools/contracts";
+import { formatBytes } from "@t3tools/shared/formatBytes";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -24,7 +25,6 @@ import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { Toast } from "../../components/ui/Toast";
-import { formatBytes } from "../../lib/formatBytes";
 import { useNowMinuteMs } from "../../lib/clock";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -52,7 +52,10 @@ type Strained = {
  * One pill however many machines are strained. It expands in place to explain and offer hide
  * options; swiping it away hides it until the problem clears.
  */
-export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
+export function HostPressurePill(props: {
+  readonly onOpenThread: OpenThread;
+  readonly onCollapsedHeightChange: (height: number) => void;
+}) {
   const gt = useGT();
   const configs = useServerConfigs();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -114,6 +117,7 @@ export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
       onDismiss={() => hide(canHideUntilClear ? "untilClear" : "hour")}
       expanded={expanded}
       onExpandedChange={setExpanded}
+      onCollapsedHeightChange={props.onCollapsedHeightChange}
     >
       <Details
         strained={strained}

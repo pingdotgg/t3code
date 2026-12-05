@@ -4,6 +4,7 @@ import { observeResize } from "~/lib/observeResize";
 import {
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -37,10 +38,12 @@ export function OfficePages(props: {
   const [width, setWidth] = useState(0);
   const [settledWidth, setSettledWidth] = useState(0);
   const [mounted, setMounted] = useState(6);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe the scroll container width and debounce raster resizing, releasing the observer and timer on unmount.
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the scroll container before paint and observe its width, debouncing raster resizing and releasing the observer and timer on unmount.
+  useLayoutEffect(() => {
     const root = scroller.current;
     if (!root) return;
+    // Pages mount in timer batches that can run before the first resize callback; at width 0 every page has zero height and early page jumps land short.
+    setWidth(root.clientWidth);
     let timer: ReturnType<typeof setTimeout>;
     const unobserve = observeResize(root, ([entry]) => {
       if (!entry) return;
@@ -61,7 +64,9 @@ export function OfficePages(props: {
     return () => clearTimeout(timer);
   }, [mounted, props.pages.length]);
   // A page laid out or mounted after the request takes the scroll when its row mounts, unless the reader moves first.
-  const pendingScroll = useRef<{ index: number; y: number }>(undefined);
+  const pendingScroll = useRef<{ index: number; y: number; top: number }>(undefined);
+  // The caller already chose the page for a jump; its scroll event must not re-derive one, since a jump clamped at the bottom would read as the last page.
+  const programmaticScrollTop = useRef<number>(undefined);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drop a scroll request for a page the new page list does not have, so a later document never takes it.
   useEffect(() => {
     if ((pendingScroll.current?.index ?? 0) >= props.pages.length)
@@ -70,17 +75,23 @@ export function OfficePages(props: {
   const cancelPendingScroll = () => {
     pendingScroll.current = undefined;
   };
-  const scrollToRow = (row: HTMLDivElement, page: PageSize, y: number) =>
-    scroller.current?.scrollTo({
+  const scrollToRow = (row: HTMLDivElement, page: PageSize, y: number) => {
+    const root = scroller.current;
+    if (!root) return;
+    const before = root.scrollTop;
+    root.scrollTo({
       top: row.offsetTop + y * Math.min(1, Math.max(0, width - 48) / page.width) - 24,
     });
+    if (root.scrollTop !== before) programmaticScrollTop.current = root.scrollTop;
+  };
   useImperativeHandle(
     props.scrollRef,
     () =>
       (index: number, y = 0) => {
         const row = rows.current.get(index);
         const page = props.pages[index];
-        pendingScroll.current = row && page ? undefined : { index, y };
+        pendingScroll.current =
+          row && page ? undefined : { index, y, top: scroller.current?.scrollTop ?? 0 };
         if (row && page) scrollToRow(row, page, y);
       },
     [props.pages, width],
@@ -95,7 +106,13 @@ export function OfficePages(props: {
       onKeyDown={cancelPendingScroll}
       onScroll={() => {
         const root = scroller.current;
-        if (!root || !props.onPageChange) return;
+        if (!root) return;
+        const programmaticTop = programmaticScrollTop.current;
+        if (programmaticTop !== undefined) {
+          programmaticScrollTop.current = undefined;
+          if (Math.abs(root.scrollTop - programmaticTop) <= 1) return;
+        }
+        if (!props.onPageChange) return;
         if (
           root.scrollHeight > root.clientHeight &&
           root.scrollTop + root.clientHeight >= root.scrollHeight - 1
@@ -124,9 +141,10 @@ export function OfficePages(props: {
                 return;
               }
               rows.current.set(index, el);
-              if (pendingScroll.current?.index !== index) return;
-              scrollToRow(el, page, pendingScroll.current.y);
+              const pending = pendingScroll.current;
+              if (pending?.index !== index) return;
               pendingScroll.current = undefined;
+              if (scroller.current?.scrollTop === pending.top) scrollToRow(el, page, pending.y);
             }}
             scale={Math.min(1, Math.max(0, width - 48) / page.width)}
             rasterScale={Math.min(1, Math.max(0, (settledWidth || width) - 48) / page.width)}
