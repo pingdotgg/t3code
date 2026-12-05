@@ -304,7 +304,8 @@ export function LinkEnvironmentDialog({
   const [alsoLinkBack, setAlsoLinkBack] = useState(false);
   const selected = choice ?? (machines.length === 0 ? ANOTHER_ADDRESS : null);
   // Only for the machine the dialog opened for: another choice or address is another machine.
-  const prefilledAddress = selected === ANOTHER_ADDRESS && address === (prefill?.address ?? "");
+  const prefilledAddress =
+    selected === ANOTHER_ADDRESS && address.trim() === (prefill?.address ?? "").trim();
   const prefilledThrough = prefilledAddress ? (prefill?.through ?? null) : null;
   const prefilledExpected = prefilledAddress ? (prefill?.expected ?? null) : null;
   const machine = machines.find((candidate) => candidate.environmentId === selected) ?? null;

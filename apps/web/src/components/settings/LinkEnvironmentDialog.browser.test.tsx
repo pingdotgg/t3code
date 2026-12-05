@@ -86,6 +86,20 @@ describe("LinkEnvironmentDialog", () => {
     });
   });
 
+  it("still names the map machine when its address only gains surrounding spaces", async () => {
+    await using _screen = await renderDialog();
+
+    await userEvent.fill(
+      page.getByPlaceholder("https://box.example.ts.net"),
+      " https://vm.example.ts.net ",
+    );
+    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or t3 pair"), "CODE");
+    await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
+
+    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+    expect(linkInput()).toMatchObject({ expectedEnvironmentId: vmId });
+  });
+
   it("links a typed address alone", async () => {
     await using _screen = await renderDialog();
 
