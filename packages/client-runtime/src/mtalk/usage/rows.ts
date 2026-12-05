@@ -216,7 +216,8 @@ export function usagePoolSummary(window: LimitPoolWindow, now: number, resolve: 
   return parts.join(" · ");
 }
 
-export function usageRowMessage(state: UsageHubAccountState | undefined) {
+/** `shown` is whether the card displays the status line; raw text joins Full error only then. */
+export function usageRowMessage(state: UsageHubAccountState | undefined, shown = true) {
   const raw = state?.statusMessage;
   let message = raw;
   if (raw) {
@@ -241,7 +242,7 @@ export function usageRowMessage(state: UsageHubAccountState | undefined) {
     }
   }
   const fullError =
-    message !== raw
+    shown && message !== raw
       ? [...new Set([raw, state?.errorText].filter((text) => text))].join("\n\n")
       : state?.errorText;
   return { message, fullError };

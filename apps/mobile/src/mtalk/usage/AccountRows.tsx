@@ -33,7 +33,11 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
   const clockNow = useNowMinuteMs();
   const rowNow = Math.max(now, clockNow);
   const state = row.state;
-  const { message, fullError } = usageRowMessage(state);
+  const shownStatus = usageRowStatus(row);
+  const { message, fullError } = usageRowMessage(
+    state,
+    shownStatus !== null && shownStatus !== "off",
+  );
   const email = row.driver === "antigravity" ? undefined : (state?.email ?? row.account?.email);
   const plan = row.account?.plan ?? state?.plan;
   const limits = usageRowLimits(row, rowNow);

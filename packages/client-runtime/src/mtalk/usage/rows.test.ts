@@ -666,3 +666,10 @@ it.each([
     expected === raw ? "Extra diagnostics" : `${raw}\n\nExtra diagnostics`,
   );
 });
+
+it("keeps a hidden status message out of Full error", () => {
+  const raw = JSON.stringify({ error: { message: "Rate limited" } });
+  const state = { statusMessage: raw } as Parameters<typeof usageRowMessage>[0];
+  expect(usageRowMessage(state, false).fullError).toBeUndefined();
+  expect(usageRowMessage(state, true).fullError).toBe(raw);
+});
