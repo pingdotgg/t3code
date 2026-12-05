@@ -528,6 +528,9 @@ export interface OrchestratorV2Shape {
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
+  readonly findAppOwnedTaskThreadId: (
+    taskId: NodeId,
+  ) => Effect.Effect<ThreadId | null, OrchestratorV2Error>;
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, OrchestratorV2Error>;
@@ -987,6 +990,34 @@ const withoutChecksAnswer = ({
   checksPending: _answer,
   ...watch
 }: ThreadPullRequestWatch): ThreadPullRequestWatch => watch;
+
+/**
+ * Links stored before a forge's key canonicalization widened (a TanStack Source companion
+ * repository) can name one pull request twice. One link stands for all of them in the first
+ * one's place: a visible one if any is, keeping a watch any of them holds.
+ */
+export function foldDuplicatesInto(
+  existing: ThreadPullRequestLink,
+  links: ReadonlyArray<ThreadPullRequestLink>,
+): {
+  readonly existing: ThreadPullRequestLink;
+  readonly links: ReadonlyArray<ThreadPullRequestLink>;
+} {
+  const duplicates = links.filter(
+    (link) => link !== existing && threadPullRequestKeysEqual(link, existing),
+  );
+  if (duplicates.length === 0) return { existing, links };
+  const group = [existing, ...duplicates];
+  const kept = group.find((link) => link.source !== "stack-dismissed") ?? existing;
+  const watch = kept.watch ?? group.find((link) => link.watch !== undefined)?.watch;
+  const survivor = watch === kept.watch ? kept : withPullRequestWatch(kept, watch);
+  return {
+    existing: survivor,
+    links: links.flatMap((link) =>
+      link === existing ? [survivor] : duplicates.includes(link) ? [] : [link],
+    ),
+  };
+}
 
 function legacyPullRequestLink(
   thread: OrchestrationV2AppThread,
@@ -5661,26 +5692,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               existing.stack !== null ||
               links.some(
                 (link) =>
-                  link.host.toLowerCase() === key.host &&
-                  link.repository.toLowerCase() === key.repository &&
+                  link.source === "stack-dismissed" && threadPullRequestKeysEqual(link, key),
+              ) ||
+              links.some(
+                (link) =>
+                  normalizeThreadPullRequestKey(link).host === key.host &&
+                  normalizeThreadPullRequestKey(link).repository === key.repository &&
                   link.stack?.layers.some((layer) => layer.number === key.number),
               );
-            pullRequests = keepsTombstone
-              ? links.map((link) =>
-                  link === existing
-                    ? {
+            const folded = foldDuplicatesInto(existing, links);
+            pullRequests = folded.links.flatMap((link) =>
+              link !== folded.existing
+                ? [link]
+                : keepsTombstone
+                  ? [
+                      {
                         ...withPullRequestWatch(link, undefined),
                         source: "stack-dismissed" as const,
-                      }
-                    : link,
-                )
-              : links.filter((link) => link !== existing);
+                      },
+                    ]
+                  : [],
+            );
           } else {
             if (!existing) return thread;
-            pullRequests = links.map((link) =>
-              link === existing
+            const folded = foldDuplicatesInto(existing, links);
+            pullRequests = folded.links.map((link) =>
+              link === folded.existing
                 ? {
                     ...link,
+                    // An older spelling of the key (a Source companion) takes the canonical one.
+                    host: key.host,
+                    repository: key.repository,
                     ...(command.url !== undefined && {
                       url: canonicalizeGitCafePullRequestUrl(command.url),
                     }),
@@ -18701,6 +18743,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return projectionStore
           .listAppOwnedChildThreadIds(threadId)
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      },
+    ),
+    findAppOwnedTaskThreadId: Effect.fn("OrchestratorV2.findAppOwnedTaskThreadId")(
+      function (taskId) {
+        return projectionStore
+          .findAppOwnedTaskThreadId(taskId)
+          .pipe(Effect.mapError(shellProjectionError));
       },
     ),
     getThreadProjection: Effect.fn("OrchestratorV2.getThreadProjection")(function (threadId) {

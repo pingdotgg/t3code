@@ -25,6 +25,7 @@ import { HttpRouter } from "effect/http";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as McpSignInNotices from "./McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
@@ -292,8 +293,9 @@ const handlerFor = (
           Layer.provide(Layer.succeedContext(services)),
           Layer.provide(registry),
           Layer.provide(projections),
-          Layer.provide(eventSink),
-          Layer.provide(ids),
+          Layer.provide(
+            McpSignInNotices.layer.pipe(Layer.provide(Layer.mergeAll(projections, eventSink, ids))),
+          ),
           Layer.provide(
             ServerSettings.ServerSettingsService.layerTest({
               mcpGatewayEnabled: options.enabled,
@@ -629,6 +631,15 @@ it.live("ends open streams when the credential is revoked or settings change", (
     const changed = yield* openHeldStream(handler);
     yield* gateway.policyChanged;
     assert.isTrue((yield* Effect.promise(() => changed.reader.read())).done);
+
+    // A sign-out ends only that server's relays.
+    const kept = yield* openHeldStream(handler);
+    yield* gateway.serverChanged("docs");
+    const relay = yield* gateway.upstream(scopeOf(threadA, "credential-a"), "logs");
+    assert.isTrue(yield* relay!.active);
+    yield* gateway.serverChanged("logs");
+    assert.isFalse(yield* relay!.active);
+    assert.isTrue((yield* Effect.promise(() => kept.reader.read())).done);
   }).pipe(Effect.scoped),
 );
 
