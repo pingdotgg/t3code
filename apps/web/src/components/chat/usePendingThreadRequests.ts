@@ -4,6 +4,7 @@ import { m } from "~/i18n/messages";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
   type ProviderApprovalDecision,
   type RuntimeRequestId,
@@ -584,7 +585,15 @@ export function usePendingThreadRequests(input: {
             ...getPreparingComposerImages(questionTarget),
           ].map(({ id }) => id),
         );
-        moveQuestionAttachmentsToDraft([questionTarget], composerDraftTarget);
+        const unmoved = moveQuestionAttachmentsToDraft([questionTarget], composerDraftTarget);
+        if (unmoved.length > 0) {
+          setThreadError(
+            activeThreadId,
+            m(
+              msg`${{ names: unmoved.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
+            ),
+          );
+        }
         attachments = { questionKey: questionTarget, ids };
       }
       displacedAnswers.current.push({

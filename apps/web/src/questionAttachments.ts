@@ -13,6 +13,7 @@ import type {
   ThreadContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
 import { create } from "zustand";
 import { type ComposerThreadTarget, DraftId, useComposerDraftStore } from "./composerDraftStore";
 import {
@@ -197,11 +198,14 @@ function returnUnsentAnswersToThreadDraft(
   );
 }
 
-/** Moves the questions' images and files, including ones still preparing, into `target`. */
+/**
+ * Moves the questions' images and files, including ones still preparing, into `target`.
+ * Returns the names of any that did not fit there; they stay on their question.
+ */
 export function moveQuestionAttachmentsToDraft(
   questionKeys: ReadonlyArray<string>,
   target: ComposerThreadTarget,
-): void {
+): ReadonlyArray<string> {
   const store = useComposerDraftStore.getState();
   if (typeof target !== "string") {
     for (const key of questionKeys) {
@@ -218,18 +222,38 @@ export function moveQuestionAttachmentsToDraft(
   });
   const images = questionDrafts.flatMap(([, draft]) => draft.images);
   const files = questionDrafts.flatMap(([, draft]) => draft.files);
-  if (images.length === 0 && files.length === 0) return;
+  if (images.length === 0 && files.length === 0) return [];
+  const before = store.getComposerDraft(target);
+  const free =
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - (before?.images.length ?? 0) - (before?.files.length ?? 0);
   store.addImages(target, images);
   store.addFiles(target, files);
   const moved = useComposerDraftStore.getState().getComposerDraft(target);
   const movedIds = new Set([...(moved?.images ?? []), ...(moved?.files ?? [])].map(({ id }) => id));
+  // Over the limit, what did not fit stays put; otherwise the rest were duplicates.
+  const keptIds = new Set(
+    images.length + files.length > free
+      ? [...images, ...files].map(({ id }) => id).filter((id) => !movedIds.has(id))
+      : [],
+  );
   // Only a mounted composer re-serializes images, so carry their saved copies for a reload.
   void store.appendPersistedAttachments(
     target,
     images,
     questionDrafts.flatMap(([, draft]) => draft.persistedAttachments),
   );
-  for (const [key] of questionDrafts) clearQuestionAttachmentDraft(DraftId.make(key), movedIds);
+  for (const [key, draft] of questionDrafts) {
+    clearQuestionAttachmentDraft(DraftId.make(key), new Set([...movedIds, ...keptIds]));
+    store.addImages(
+      DraftId.make(key),
+      draft.images.filter(({ id }) => keptIds.has(id)),
+    );
+    store.addFiles(
+      DraftId.make(key),
+      draft.files.filter(({ id }) => keptIds.has(id)),
+    );
+  }
+  return [...images, ...files].filter(({ id }) => keptIds.has(id)).map(({ name }) => name);
 }
 
 /** Undo put the displaced answer back, so the attachments it took to `from` return to its question. */

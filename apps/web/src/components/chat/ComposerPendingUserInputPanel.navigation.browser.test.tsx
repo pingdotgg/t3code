@@ -105,7 +105,7 @@ function useProbeRequests({ environmentId, projection, loading = false, draftTar
       useComposerDraftStore.getState().setPrompt(target, prompt),
     promptRef,
     composerRef,
-    setThreadError: () => {},
+    setThreadError: (_threadId, error) => threadErrors.push(error),
   });
   const draft = usePendingUserInputDraft({
     environmentId,
@@ -117,6 +117,7 @@ function useProbeRequests({ environmentId, projection, loading = false, draftTar
 }
 
 let requests: ReturnType<typeof useProbeRequests>;
+const threadErrors: Array<string | null> = [];
 
 function PendingRequestsProbe(props: ProbeProps) {
   const state = useProbeRequests(props);
@@ -260,6 +261,56 @@ it("brings a still-compressing image back with the answer on undo", async () => 
   const draft = useComposerDraftStore.getState().getComposerDraft;
   expect(draft(draftTarget)?.images ?? []).toEqual([]);
   expect(draft(questionDraft)?.images.map((image) => image.id)).toEqual(["photo"]);
+});
+
+it("keeps the image on the question when the composer has no room for it", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("displaced-full-environment");
+  const draftTarget = { environmentId, threadId: threadRef.threadId };
+  const store = useComposerDraftStore.getState();
+  await using _screen = await render(
+    <PendingRequestsProbe
+      environmentId={environmentId}
+      projection={questionProjection(threadRef.threadId)}
+    />,
+  );
+  store.addFiles(
+    draftTarget,
+    Array.from({ length: 100 }, (_, index) => ({
+      type: "file" as const,
+      id: `file-${index}`,
+      name: `file-${index}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: index + 1,
+      file: new File([String(index)], `file-${index}.txt`, { type: "text/plain" }),
+    })),
+  );
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    threadRef.threadId,
+    RuntimeRequestId.make("first"),
+    "question-0",
+  );
+  store.addImages(questionDraft, [
+    {
+      type: "image",
+      id: "photo",
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 5,
+      previewUrl: "blob:photo",
+      file: new File(["photo"], "photo.png", { type: "image/png" }),
+    },
+  ]);
+  threadErrors.length = 0;
+
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "see this"));
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+
+  const draft = useComposerDraftStore.getState().getComposerDraft;
+  expect(draft(draftTarget)?.images ?? []).toEqual([]);
+  expect(draft(questionDraft)?.images.map((image) => image.id)).toEqual(["photo"]);
+  expect(threadErrors).toEqual([expect.stringContaining("photo.png")]);
 });
 
 function QuestionPositionProbe(props: ProbeProps) {
