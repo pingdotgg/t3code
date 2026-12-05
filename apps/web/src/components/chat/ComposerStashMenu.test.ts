@@ -28,6 +28,11 @@ describe("stashEntrySnippet", () => {
     );
   });
 
+  it.each([87, 88])("keeps a Brahmi vowel sign with its letter after %i characters", (length) => {
+    const prefix = "a".repeat(length);
+    expect(stashEntrySnippet(entry(`${prefix}\u{11013}\u{11038} and more`))).toBe(`${prefix}…`);
+  });
+
   it("shows context chips by their label", () => {
     const file = formatComposerContextReference({
       kind: "file",

@@ -451,6 +451,11 @@ describe("question answer paths", () => {
       "Café",
     ],
     [
+      "Macintosh Cyrillic code page",
+      String.raw`{\rtf1\mac\ansicpg10007\deff0{\fonttbl{\f0\fnil Courier;}}\f0 \'8f\'f0\'e8\'e2\'e5\'f2, \'ec\'e8\'f0! \'a2\'b6\'ff}`,
+      "Привет, мир! ¢∂¤",
+    ],
+    [
       "font character set outside the font table",
       String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset178 A;}{\f0\fcharset0 B;}{\f1\fcharset0 C;}{\f2\fcharset178 D;}{\f2 E;}}{\stylesheet{\s0\f1\fcharset178 N;}}\f0 \'e3\f1\'e3\f2\'e3}`,
       "ããã",
@@ -459,6 +464,11 @@ describe("question answer paths", () => {
       "text box shapes",
       String.raw`{\rtf1\ansi Shipping update.\par {\shp{\*\shpinst\shpleft4724\shptop0{\sp{\sn shapeType}{\sv 202}}{\sp{\sn wzName}{\sv Text Box 1}}{\shptxt \pard\plain Call the dock manager\par before noon\par}}{\shprslt{\*\do\dobxcolumn{\*\dptxbxtext\pard Call the dock manager\par before noon\par}}}}Trucks leave at six.\par}`,
       "Shipping update.\nCall the dock manager\nbefore noon\nTrucks leave at six.",
+    ],
+    [
+      "text box shapes after blank source lines",
+      String.raw`{\rtf1 A{\shp{\*${"\r\n".repeat(40)}\shpinst{\shptxt Visible}}}B}`,
+      "AVisibleB",
     ],
     [
       "table cells with several paragraphs",
@@ -570,14 +580,17 @@ describe("question answer paths", () => {
       };
       const path = NodePath.join(config.attachmentsDir, `${file.id}.ipynb`);
       const rawSource = String.raw`\begin{tabular}{lr} North & 120 \\ \end{tabular}`;
+      const record = "North\n\n\nSouth";
+      const code = [`record = """${record}"""\n`, "print(43 * 7)\n", "print(record)"];
       const notebook = JSON.stringify({
         cells: [
           { cell_type: "markdown", source: ["# Survey\n", "Vessel: Larkspur"] },
           {
             cell_type: "code",
-            source: ["print(43 * 7)"],
+            source: code,
             outputs: [
               { output_type: "stream", name: "stdout", text: "\u001b[32m301\u001b[0m\n" },
+              { output_type: "stream", name: "stdout", text: [record, "\n"] },
               { output_type: "stream", name: "stdout", text: "Status: 10%" },
               { output_type: "stream", name: "stdout", text: ["\r", "Status: Done\n"] },
               { output_type: "stream", name: "stdout", text: "Waiting…\r\u001b[2KFinished\n" },
@@ -633,6 +646,7 @@ describe("question answer paths", () => {
                 evalue: "\u001b[31mdivision by zero\u001b[0m",
                 traceback: [
                   "\u001b[32mCell In[1], line 1\u001b[0m",
+                  "",
                   "\u001b[31m----> 1 1 / 0\u001b[0m",
                   "ZeroDivisionError: division by zero",
                 ],
@@ -665,8 +679,9 @@ describe("question answer paths", () => {
       expect(answers.q).toContain(`text extracted to: ${JSON.stringify(path + ".txt")}`);
       expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Vessel: Larkspur");
       const extracted = NodeFS.readFileSync(`${path}.txt`, "utf8");
-      expect(extracted).toContain("Output:\n301\n");
-      expect(extracted).toContain("301\nStatus: Done\nFinished\n");
+      expect(extracted).toContain(
+        `## Cell 2 (code)\n${code.join("")}\nOutput:\n301\n${record}\nStatus: Done\nFinished\n`,
+      );
       expect(extracted).not.toContain("Status: 10%");
       expect(extracted).toContain("100%|##########|\ndone\n");
       expect(extracted).not.toContain("10%|#");
@@ -675,7 +690,7 @@ describe("question answer paths", () => {
       expect(extracted).toContain("| Region | Tonnes |\n| North | 120 |\n");
       expect(extracted).toContain("**No missing readings**");
       expect(extracted).toContain("**Complete**");
-      expect(extracted).toContain("Plain summary\n");
+      expect(extracted).toContain("Plain summary\nZeroDivisionError: division by zero");
       expect(extracted).not.toContain("*Markdown summary*");
       expect(extracted).not.toContain("iVBORw0KGgo");
       expect(extracted).not.toContain("<script>");
@@ -683,7 +698,7 @@ describe("question answer paths", () => {
       expect(extracted).toContain("## Cell 4 (code)\ntotal = 42\n\n## Cell 5 (code)");
       expect(extracted).toMatch(/## Cell 5 \(code\)\ndisplay\(chart\)$/u);
       expect(extracted).toContain(
-        "ZeroDivisionError: division by zero\nCell In[1], line 1\n----> 1 1 / 0\nZeroDivisionError: division by zero",
+        "ZeroDivisionError: division by zero\nCell In[1], line 1\n\n----> 1 1 / 0\nZeroDivisionError: division by zero",
       );
       expect(extracted).not.toContain("\u001b");
       expect(NodeFS.readFileSync(path, "utf8")).toBe(notebookWithBom);
@@ -750,6 +765,8 @@ describe("question answer paths", () => {
   it.effect("preserves office structure and EPUB reading order with bounded archives", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
+      const drawing =
+        '<draw:custom-shape text:anchor-type="as-char"><svg:desc>Dock map</svg:desc></draw:custom-shape>';
       const cases = [
         {
           ext: "epub",
@@ -759,7 +776,7 @@ describe("question answer paths", () => {
             "book.opf":
               '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
             "a.xhtml":
-              '<html xmlns="http://www.w3.org/1999/xhtml"><body><div>Intro<p>Body paragraph</p></div><ul><li>Summary<p>Details</p></li></ul><div>Intro<h2>Section Title</h2></div><table><tr><td>First<p>Second</p></td><td>Neighbor</td></tr></table>' +
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><div>Intro<p>Body paragraph</p></div><ul><li>Summary<p>Details</p></li></ul><div>Intro<h2><span hidden="hidden">Draft heading</span></h2><h2>Section Title</h2></div><table><tr><td>First<p>Second</p></td><td>Neighbor</td></tr></table>' +
               '<div>Intro<details open="open"><summary><strong>Supported</strong> files</summary>JPEG <em>files</em> only.</details>Next section</div></body></html>',
           },
           expected: [
@@ -771,6 +788,45 @@ describe("question answer paths", () => {
           ],
         },
         {
+          ext: "epub",
+          bounded: true,
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="a" href="dawn.xht" media-type="application/xhtml+xml"/><item id="b" href="dusk.xht" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>',
+            "dawn.xht":
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Take the 07:15 ferry.</p></body></html>',
+            "dusk.xht":
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Meet at Pier 8.</p></body></html>',
+          },
+          expected: ["## Chapter 1\nTake the 07:15 ferry.\n\n## Chapter 2\nMeet at Pier 8."],
+          absent: ["Skipped document part"],
+        },
+        {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="schedule" href="schedule.csv" media-type="text/csv" fallback="data"/>' +
+              '<item id="data" href="schedule.xml" media-type="application/vnd.example.schedule+xml" fallback="book"/>' +
+              '<item id="book" href="schedule.dtb" media-type="application/x-dtbook+xml" fallback="text"/>' +
+              '<item id="text" href="departures.data" media-type="application/xhtml+xml" fallback="arrival"/>' +
+              '<item id="arrival" href="arrival" media-type="image/svg+xml"/>' +
+              '<item id="loop" href="loop.csv" media-type="text/csv" fallback="loop"/></manifest>' +
+              '<spine><itemref idref="schedule"/><itemref idref="arrival"/><itemref idref="loop"/></spine></package>',
+            "schedule.csv": "departure,07:15",
+            "schedule.xml": "<data>Raw schedule metadata</data>",
+            "schedule.dtb": "<dtbook><p>Unloaded DTBook copy</p></dtbook>",
+            "departures.data": "<html><body><p>Take the 07:15 ferry.</p></body></html>",
+            arrival: '<svg xmlns="http://www.w3.org/2000/svg"><text>Meet at Pier 8.</text></svg>',
+          },
+          expected: [
+            "## Chapter 1\nTake the 07:15 ferry.\n\n## Chapter 2\nMeet at Pier 8.",
+            "[Skipped document part: chapter 3 (missing or invalid XML).]",
+          ],
+          absent: ["Raw schedule metadata"],
+        },
+        {
           ext: "docx",
           bounded: true,
           parts: {
@@ -780,6 +836,16 @@ describe("question answer paths", () => {
           expected: ["Before\nBox text\nAfter"],
         },
         {
+          ext: "docx",
+          bounded: true,
+          parts: {
+            // Pretty-printed WordprocessingML: only <w:t> text is document content.
+            "word/document.xml":
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\n  <w:body>\n    <w:p>\n      <w:r>\n        <w:t xml:space="preserve">Invoice </w:t>\n      </w:r>\n      <w:r>\n        <w:rPr>\n          <w:b/>\n        </w:rPr>\n        <w:t>INV-</w:t>\n      </w:r>\n      <w:r>\n        <w:t xml:space="preserve">0042: $1</w:t>\n      </w:r>\n      <w:r>\n        <w:rPr>\n          <w:b/>\n        </w:rPr>\n        <w:t>200</w:t>\n      </w:r>\n      <w:r>\n        <w:t xml:space="preserve"> due.</w:t>\n      </w:r>\n    </w:p>\n  </w:body>\n</w:document>',
+          },
+          expected: ["Invoice INV-0042: $1200 due."],
+        },
+        {
           ext: "epub",
           bounded: true,
           parts: {
@@ -787,11 +853,11 @@ describe("question answer paths", () => {
             "book.opf":
               '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
             "chapter.xhtml":
-              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Board<em>&shy;</em><img alt="Anchor symbol"/>&shy;here.</p><p>Dock<img alt="&shy;Anchor&shy;"/>now.</p><p>Stop!&shy;<img alt="Anchor"/>.</p></body></html>',
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><h2><span>&shy;</span></h2><h2>&#x200B;</h2><h2>&#x7F;</h2><h2>De&shy;partures &#x1F469;&#x200D;&#x1F4BB;</h2><p>Board<em>&shy;</em><img alt="Anchor symbol"/>&shy;here.</p><p>Dock<img alt="&shy;Anchor&shy;"/>now.</p><p>Stop!&shy;<img alt="Anchor"/>.</p><p>Fare: <img alt="$"/>10.</p></body></html>',
           },
           // Soft hyphens are kept but do not decide whether a description touches a word.
           expected: [
-            "Board\u00ad Anchor symbol \u00adhere.\nDock \u00adAnchor\u00ad now.\nStop!\u00adAnchor.",
+            "## Chapter 1\n\u00ad\n\u200b\n\u007f\n## De\u00adpartures 👩\u200d💻\nBoard\u00ad Anchor symbol \u00adhere.\nDock \u00adAnchor\u00ad now.\nStop!\u00adAnchor.\nFare: $10.",
           ],
         },
         {
@@ -1057,10 +1123,40 @@ describe("question answer paths", () => {
           ext: "docx",
           bounded: true,
           parts: {
-            "word/document.xml": `<document>${deep ? "<div>".repeat(129) + "Lost" + "</div>".repeat(129) : "<p/>".repeat(200_001)}</document>`,
+            "word/document.xml": `<document>${deep ? "<div>".repeat(129) + "Lost" + "</div>".repeat(129) : `<body><tbl><tr><tc><p><r><t>Kept</t></r></p></tc></tr><tr><tc><p><r><t>Partial</t></r>${"<r/>".repeat(200_001)}<r><t>Lost</t></r></p></tc></tr></tbl></body>`}</document>`,
           },
-          expected: ["[Extracted text truncated at document extraction limits.]"],
-          absent: ["Lost"],
+          expected: [
+            ...(deep ? [] : ["Kept"]),
+            "[Extracted text truncated at document extraction limits.]",
+          ],
+          absent: ["Partial", "Lost"],
+        })),
+        ...["p", "h2"].map((block) => ({
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/><itemref idref="a"/><itemref idref="b"/></package>',
+            "a.xhtml": `<html><body><p>Kept</p><${block}>Partial${"<span/>".repeat(200_001)}Lost</${block}></body></html>`,
+            "b.xhtml": "<html><p>After</p></html>",
+          },
+          expected: ["Kept", "[Extracted text truncated at document extraction limits.]"],
+          absent: ["Partial", "Lost", "After"],
+        })),
+        ...[false, true].map((sharedStrings) => ({
+          ext: "xlsx",
+          bounded: true,
+          parts: {
+            "xl/workbook.xml":
+              '<workbook><sheet name="Large" r:id="a"/><sheet name="Later" r:id="b"/></workbook>',
+            "xl/_rels/workbook.xml.rels":
+              '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
+            "xl/sharedStrings.xml": `<sst><si><t>Kept</t></si>${sharedStrings ? `<si><t>Partial</t>${"<r/>".repeat(200_001)}</si>` : "<si><t>Lost</t></si>"}</sst>`,
+            "xl/worksheets/a.xml": `<worksheet><row><c t="s"><v>0</v></c></row><row>${sharedStrings ? "" : `<c><v>Partial</v></c>${"<c/>".repeat(200_001)}`}<c t="s"><v>1</v></c></row></worksheet>`,
+            "xl/worksheets/b.xml": "<worksheet><row><c><v>After</v></c></row></worksheet>",
+          },
+          expected: ["Kept", "[Extracted text truncated at document extraction limits.]"],
+          absent: ["Partial", "Lost", "After"],
         })),
         {
           ext: "ods",
@@ -1181,7 +1277,15 @@ describe("question answer paths", () => {
               '<svg:svg xmlns:svg="http://www.w3.org/2000/svg"><svg:metadata>Prefixed SVG metadata</svg:metadata><svg:text>Prefixed label</svg:text></svg:svg>' +
               "</body></html>",
             "fig.svg":
-              '<svg xmlns="http://www.w3.org/2000/svg"><metadata>Standalone SVG metadata</metadata><text>Standalone chart</text></svg>',
+              '<svg xmlns="http://www.w3.org/2000/svg"><metadata>Standalone SVG metadata</metadata>' +
+              '<g style="display:none !important"><text>Superseded gate</text></g>' +
+              '<g style="transform: translate(10px); display: none !important"><text>Closed ferry berth</text></g>' +
+              '<g style="--map-options: {; display: none !important; }"><text>Harbour light</text></g>' +
+              '<g style="display: none !important; --a: url(/*a); display: inline !important; --b: url(b*/)"><text>Ferry timetable</text></g>' +
+              '<g style="filter: url(/maps/legend[old.svg); display: none !important"><text>Old legend</text></g>' +
+              '<g style="--a: #url(/*); display: none !important; --b: url(*/)"><text>Pier notice</text></g>' +
+              `<g style="display:none!important; --a:url(${" ".repeat(200_000)}"><text>Readable chapter text</text></g>` +
+              '<text style="display:none!important;display:inline!important">Standalone chart</text></svg>',
           },
           expected: [
             "Revenue chart",
@@ -1189,6 +1293,10 @@ describe("question answer paths", () => {
             "Q4 Revenue",
             "Foreign metadata",
             "Prefixed label",
+            "Harbour light",
+            "Ferry timetable",
+            "Pier notice",
+            "Readable chapter text",
             "Standalone chart",
           ],
           absent: [
@@ -1197,6 +1305,9 @@ describe("question answer paths", () => {
             "Nested RDF",
             "Prefixed SVG metadata",
             "Standalone SVG metadata",
+            "Superseded gate",
+            "Closed ferry berth",
+            "Old legend",
           ],
         },
         {
@@ -1745,6 +1856,21 @@ describe("question answer paths", () => {
             "The north region[Note: Inspect the seals.\nDo not reopen.] is ready. The south region[Note: Check power.] is ready.",
         },
         {
+          ext: "docx",
+          bounded: true,
+          parts: {
+            "word/document.xml":
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Survey closed.</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:p><w:r><w:t>Results follow.</w:t></w:r><w:r><w:endnoteReference w:id="2"/></w:r></w:p></w:body></w:document>',
+            "word/_rels/document.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes" Target="endnotes.xml"/></Relationships>',
+            "word/endnotes.xml": `<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:endnote w:id="1"><w:p><w:r><w:t>Held in May.</w:t></w:r></w:p>${"<w:p/>".repeat(199_995)}</w:endnote><w:endnote w:id="2"><w:p><w:r><w:t>Sample.</w:t></w:r></w:p></w:endnote></w:endnotes>`,
+          },
+          expected: [
+            "Survey closed.[Note: Held in May.]\nResults follow.\n",
+            "[Extracted text truncated",
+          ],
+        },
+        {
           ext: "odt",
           parts: {
             "content.xml":
@@ -1881,6 +2007,42 @@ describe("question answer paths", () => {
               '<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Routes</text:p></draw:text-box></draw:frame><draw:frame><draw:text-box><text:p>Pier A</text:p></draw:text-box><draw:image xlink:href="Pictures/map.png"><text:p>Scale 1:500</text:p></draw:image><svg:title>Harbour map</svg:title><svg:desc>Piers A to D</svg:desc></draw:frame></draw:page></office:presentation>',
               "## Slide 1\nRoutes\nPier A\nScale 1:500\nHarbour map Piers A to D",
             ],
+            [
+              "odp",
+              "<office:presentation><draw:page><draw:custom-shape><svg:title>Arrow</svg:title><svg:desc>Points to the exit</svg:desc><text:p>Exit</text:p></draw:custom-shape></draw:page></office:presentation>",
+              "## Slide 1\nArrow Points to the exit\nExit",
+            ],
+            [
+              "odt",
+              '<office:text><text:p>Turn left<draw:custom-shape text:anchor-type="as-char"><svg:title>Arrow</svg:title><svg:desc>Points left</svg:desc></draw:custom-shape>here.</text:p></office:text>',
+              "Turn left Arrow Points left here.",
+            ],
+            [
+              "odt",
+              '<office:text><text:p>Turn left<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow.</svg:desc></draw:custom-shape>here.</text:p></office:text>',
+              "Turn left Arrow. here.",
+            ],
+            [
+              "odt",
+              '<office:text><text:p><draw:custom-shape text:anchor-type="as-char"><svg:desc>Dock map</svg:desc></draw:custom-shape>“Turn left”</text:p></office:text>',
+              "Dock map “Turn left”",
+            ],
+            [
+              "odt",
+              `<office:text><text:p>${drawing}„Turn left“</text:p><text:p>${drawing}‚Turn left‘</text:p><text:p>${drawing}(see inset)</text:p>` +
+                '<text:p>Turn left<draw:custom-shape text:anchor-type="as-char"><svg:desc>“Arrow”</svg:desc></draw:custom-shape></text:p>' +
+                `<text:p>See „${drawing}“ here.</text:p><text:p>See ‚${drawing}‘ here.</text:p><text:p>See "${drawing}" here.</text:p><text:p>See „${drawing.replace("Dock map", "Follow “Exit” signs")}“ here.</text:p><text:p>6"${drawing}</text:p><text:p>6<text:span>"</text:span>${drawing}</text:p><text:p>Use "a 6" gauge ${drawing}".</text:p><text:p>Use "a 6<text:span>"</text:span> gauge ${drawing}".</text:p><text:p>Han sa »se ${drawing}» och gick.</text:p><text:p>«Longue citation<text:line-break/>avec ${drawing}» ici</text:p><text:p>„Langes Zitat<text:line-break/>mit ${drawing}“ hier</text:p></office:text>`,
+              'Dock map „Turn left“\nDock map ‚Turn left‘\nDock map (see inset)\nTurn left “Arrow”\nSee „Dock map“ here.\nSee ‚Dock map‘ here.\nSee "Dock map" here.\nSee „Follow “Exit” signs“ here.\n6" Dock map\n6" Dock map\nUse "a 6" gauge Dock map".\nUse "a 6" gauge Dock map".\nHan sa »se Dock map» och gick.\n«Longue citation\navec Dock map» ici\n„Langes Zitat\nmit Dock map“ hier',
+            ],
+            [
+              "odt",
+              '<office:text><text:p>Turn left.<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow</svg:desc></draw:custom-shape></text:p>' +
+                '<text:p>Press the button,<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow (red)</svg:desc></draw:custom-shape>then wait.</text:p>' +
+                '<text:p><draw:custom-shape text:anchor-type="as-char"><svg:desc>She said “Done.”</svg:desc></draw:custom-shape>Next.</text:p>' +
+                '<text:p>See (<draw:custom-shape text:anchor-type="as-char"><svg:desc>Arrow</svg:desc></draw:custom-shape>). He said “<draw:custom-shape text:anchor-type="as-char"><svg:desc>Stop</svg:desc></draw:custom-shape>”. Read &quot;<draw:custom-shape text:anchor-type="as-char"><svg:desc>Exit&quot;</svg:desc></draw:custom-shape>here.</text:p>' +
+                '<text:p>Fare: <draw:custom-shape text:anchor-type="as-char"><svg:desc>$</svg:desc></draw:custom-shape>10. Non-<draw:custom-shape text:anchor-type="as-char"><svg:desc>linear/</svg:desc></draw:custom-shape>log.</text:p></office:text>',
+              'Turn left. Arrow\nPress the button, Arrow (red) then wait.\nShe said “Done.” Next.\nSee (Arrow). He said “Stop”. Read "Exit" here.\nFare: $10. Non-linear/log.',
+            ],
           ] as const
         ).map(([ext, body, exact]) => ({
           ext,
@@ -1890,6 +2052,17 @@ describe("question answer paths", () => {
           expected: [],
           exact,
         })),
+        {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
+            "chapter.xhtml":
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p><img alt="Dock map"/>“Turn left”</p></body></html>',
+          },
+          expected: ["## Chapter 1\nDock map “Turn left”"],
+        },
         ...["<mismatch>", "<nested>".repeat(129) + "</nested>".repeat(129)].map((trailer) => ({
           ext: "odt",
           parts: {
@@ -1993,19 +2166,19 @@ describe("question answer paths", () => {
               '<workbook><sheets><sheet name="Inventory _x005F_x0041_" r:id="a"/><sheet name="Budget_x0020_2026" r:id="b"/></sheets></workbook>',
             "xl/_rels/workbook.xml.rels":
               '<Relationships><Relationship Id="a" Target="worksheets/second.xml"/><Relationship Id="b" Target="worksheets/first.xml"/><Relationship Id="strings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="../catalog/items.xml"/><Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="../Formatting/Cells.xml"/></Relationships>',
-            "catalog/items.xml": "<sst><si><t>Lantern</t></si></sst>",
+            "catalog/items.xml": "<sst><si><t>Reserved</t></si><si><t>Lantern</t></si></sst>",
             "formatting/cells.xml":
               '<styleSheet><numFmts><numFmt numFmtId=" +00164 " formatCode="yyyy-mm-dd"/></numFmts>' +
               '<cellXfs><xf numFmtId=" -000 "/><xf numFmtId="14"/><xf numFmtId="9"/><xf numFmtId="164"/><xf numFmtId="&#x9;0164&#xA;"/></cellXfs>' +
               '<dxfs count="1"><dxf><numFmt numFmtId="0164" formatCode="0.00"/></dxf></dxfs></styleSheet>',
             "xl/worksheets/second.xml":
-              '<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="C1"><v>37</v></c></row></sheetData></worksheet>',
+              '<worksheet><sheetData><row><c r="A1" t="s"><v>0<![CDATA[1]]></v></c><c r="C1"><v>37</v></c><c r="D1" t="s"><v> <![CDATA[1]]></v></c></row></sheetData></worksheet>',
             "xl/worksheets/first.xml":
               '<worksheet><sheetData><row><c t="inlineStr"><is><t>Ferry</t></is></c><c><v>628</v></c><c s="1"><v>45292</v></c><c s="2"><v>0.25</v></c><c s="3"><v>45293</v></c><c s="4"><v>45294</v></c></row></sheetData></worksheet>',
           },
           expected: [
             "## Sheet: Inventory _x0041_",
-            "Lantern\t\t37",
+            "Lantern\t\t37\tLantern",
             "## Sheet: Budget 2026",
             "Ferry\t628\t",
             "45292 [Excel numFmtId=14; date system 1900]",
@@ -2013,6 +2186,39 @@ describe("question answer paths", () => {
             "45293 [Excel numFmtId=164; format=yyyy-mm-dd; date system 1900]",
             "45294 [Excel numFmtId=164; format=yyyy-mm-dd; date system 1900]",
           ],
+        },
+        {
+          ext: "xlsx",
+          parts: {
+            "[Content_Types].xml":
+              '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/a.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+            "_rels/.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="root" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+            "xl/workbook.xml":
+              '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Rates" sheetId="1" r:id="a"/></sheets></workbook>',
+            "xl/_rels/workbook.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/a.xml"/><Relationship Id="b" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+            "xl/styles.xml":
+              '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="9" applyNumberFormat="1"/><xf numFmtId="10" applyNumberFormat="1"/></cellXfs></styleSheet>',
+            "xl/worksheets/a.xml":
+              '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:vendor="urn:test:spreadsheet-extension" mc:Ignorable="vendor"><cols><col min="2" max="3" style="1" vendor:min="8" vendor:max="8" vendor:style="0"/><vendor:col min="3" max="3" style="0"/><mc:AlternateContent><mc:Choice Requires="vendor"><col min="7" max="7" style="0"/></mc:Choice><mc:Fallback><col min="7" max="7" style="2"/></mc:Fallback></mc:AlternateContent></cols>' +
+              '<vendor:cols><vendor:col min="2" max="2" style="0"/></vendor:cols><cols xmlns=""><col min="3" max="3" style="0"/></cols>' +
+              '<mc:AlternateContent><mc:Choice Requires="vendor"><vendor:note>Unsupported</vendor:note><cols><col min="5" max="5" style="0"/></cols></mc:Choice>' +
+              '<mc:Fallback xmlns:s="http://purl.oclc.org/ooxml/spreadsheetml/main"><s:cols><s:col min="5" max="5" style="2"/></s:cols>' +
+              '<mc:AlternateContent><mc:Choice Requires="s"><s:cols><s:col min="6" max="6" style="1"/></s:cols></mc:Choice><mc:Fallback><cols><col min="6" max="6" style="0"/></cols></mc:Fallback></mc:AlternateContent>' +
+              "</mc:Fallback></mc:AlternateContent><sheetData>" +
+              '<row r="1" s="1" customFormat="1"><c r="A1"><v>0.25</v></c><c r="B1" s="0"><v>0.5</v></c></row>' +
+              '<row r="2" s="1" customFormat="0"><c r="A2"><v>0.75</v></c><c r="B2"><v>0.125</v></c></row>' +
+              '<row r="3" s="2" customFormat="true"><c r="B3"><v>0.625</v></c></row>' +
+              '<row r="4"><c r="B4"/><c><v>0.375</v></c><c r="D4"><v>0.875</v></c><c r="E4"><v>0.0625</v></c><c r="F4"><v>0.9375</v></c><c r="G4"><v>0.1875</v></c></row>' +
+              '</sheetData><extLst><ext uri="{F31BD25B-941E-41A7-AC6D-CC6D0F3F0C42}"><vendor:col xmlns:vendor="urn:test:spreadsheet-extension" min="2" max="2" style="0"/></ext></extLst></worksheet>',
+          },
+          expected: [],
+          exact:
+            "## Sheet: Rates\n0.25 [Excel numFmtId=9; date system 1900]\t0.5\n" +
+            "0.75\t0.125 [Excel numFmtId=9; date system 1900]\n" +
+            "\t0.625 [Excel numFmtId=10; date system 1900]\n" +
+            "\t\t0.375 [Excel numFmtId=9; date system 1900]\t0.875\t0.0625 [Excel numFmtId=10; date system 1900]\t0.9375 [Excel numFmtId=9; date system 1900]\t0.1875 [Excel numFmtId=10; date system 1900]",
         },
         {
           ext: "xlsx",
@@ -2141,7 +2347,7 @@ describe("question answer paths", () => {
             "ppt/slides/_rels/slide2.xml.rels":
               '<Relationships><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../notesSlides/ignored.xml"/><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" TargetMode="External" Target="https://example.com/notes.xml"/><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notes7.xml"/></Relationships>',
             "ppt/slides/_rels/slide1.xml.rels":
-              '<Relationships><Relationship Type="http://purl.oclc.org/ooxml/officeDocument/relationships/notesSlide" Target="/ppt/notesSlides/notes3.xml"/></Relationships>',
+              '<Relationships><Relationship Type="http://purl.oclc.org/ooxml/officeDocument/relationships/notesSlide" Target="/ppt/slides/../notesSlides/notes3.xml"/></Relationships>',
             "ppt/notesSlides/notes7.xml":
               '<p:notes><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>evacuation code ORCHID-81</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="hdr" sz="quarter"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Harbor briefing</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="dt" idx="1"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:fld type="datetime1"><a:t>11/21/2026</a:t></a:fld></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="ftr" sz="quarter" idx="4"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Crew only</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="5"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:fld type="slidenum"><a:t>57</a:t></a:fld></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
             "ppt/notesSlides/notes3.xml":
@@ -2310,8 +2516,10 @@ describe("question answer paths", () => {
           ext: "odt",
           parts: {
             "content.xml":
-              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0">' +
-              "<office:body><office:text><text:p>Shipping update.</text:p>" +
+              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">' +
+              '<office:body><office:text><text:h text:outline-level="2"><draw:frame text:anchor-type="paragraph"><draw:text-box>' +
+              '<table:table><table:table-row><table:table-cell office:value-type="string" office:string-value="Revenue"/></table:table-row></table:table>' +
+              "</draw:text-box></draw:frame></text:h><text:p>Shipping update.</text:p>" +
               '<text:p><draw:frame draw:name="Frame1" text:anchor-type="paragraph"><draw:text-box><text:p>Call the dock manager</text:p><text:p>before noon</text:p></draw:text-box></draw:frame>Trucks leave at six.</text:p>' +
               '<text:p><draw:custom-shape text:anchor-type="char" draw:name="Text Box 1"><text:p>Gate 4</text:p><text:p>North side</text:p><draw:enhanced-geometry draw:type="ooxml-rect"/></draw:custom-shape>Drivers sign in.</text:p>' +
               '<text:p>Badge <draw:custom-shape text:anchor-type="as-char"><text:p>A</text:p><text:p>B</text:p></draw:custom-shape> required.</text:p>' +
@@ -2319,7 +2527,7 @@ describe("question answer paths", () => {
               "</office:text></office:body></office:document-content>",
           },
           exact:
-            "Shipping update.\nCall the dock manager\nbefore noon\nTrucks leave at six.\nGate 4\nNorth side\nDrivers sign in.\nBadge A\nB required.\nCell callout",
+            "## Revenue\n\nShipping update.\nCall the dock manager\nbefore noon\nTrucks leave at six.\nGate 4\nNorth side\nDrivers sign in.\nBadge A\nB required.\nCell callout",
           expected: [],
         },
         {
@@ -2346,6 +2554,14 @@ describe("question answer paths", () => {
               '<office:document><table:table table:name="Cargo"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/><table:table-cell office:value="27"><text:p/></table:table-cell></table:table-row></table:table></office:document>',
           },
           expected: ["## Sheet: Cargo", "Violet\t19\t27"],
+        },
+        {
+          ext: "ods",
+          parts: {
+            "content.xml":
+              '<office:document><table:table table:name="   "><table:table-row><table:table-cell><text:p>North</text:p></table:table-cell></table:table-row></table:table><table:table table:name="Second"><table:table-row><table:table-cell><text:p>South</text:p></table:table-cell></table:table-row></table:table></office:document>',
+          },
+          expected: ["## Sheet: Untitled\nNorth", "## Sheet: Second\nSouth"],
         },
         {
           ext: "ods",
@@ -2420,11 +2636,18 @@ describe("question answer paths", () => {
               '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Unshown slide draft</text:p></draw:custom-shape>' +
               '<draw:frame ooo:display="screen"><draw:text-box><text:p>Screen-only text</text:p></draw:text-box></draw:frame>' +
+              '<draw:frame ooo:display="printer"><draw:text-box><text:p>Printed handout only</text:p></draw:text-box></draw:frame>' +
+              '<draw:frame draw:layer="PrintOnly"><draw:text-box><text:p>Print-only layer</text:p></draw:text-box></draw:frame>' +
+              '<draw:frame draw:layer="layout"><draw:text-box><text:p>Layout layer</text:p></draw:text-box></draw:frame>' +
               '<draw:custom-shape foreign:display="none"><text:p>Foreign display</text:p></draw:custom-shape>' +
               "</draw:page></office:presentation></office:body></office:document-content>",
+            "styles.xml":
+              '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:master-styles><draw:layer-set>' +
+              '<draw:layer draw:name="layout"/><draw:layer draw:name="PrintOnly" draw:display="printer"/>' +
+              "</draw:layer-set></office:master-styles></office:document-styles>",
           },
           expected: [],
-          exact: "## Slide 1\nVisible slide text\nScreen-only text\nForeign display",
+          exact: "## Slide 1\nVisible slide text\nScreen-only text\nLayout layer\nForeign display",
         },
         {
           ext: "ods",
