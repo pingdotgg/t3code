@@ -75,9 +75,36 @@ describe("inline code that names a file", () => {
       "src/數學.ts:2-4",
       "docker/Dockerfile",
       "/Users/me/Path Test/notes with spaces.md",
-      "~/Library/Mobile Documents/notes.md",
     ]) {
       expect(rewrite(`See \`${path}\`.`), path).toBe(`See [${path}](<${path}>).`);
+    }
+  });
+
+  it("shows the path as written and records it as inline code", () => {
+    for (const path of [
+      "avatars/u1.webp",
+      "~/Library/Mobile Documents/notes.md",
+      "./src/__tests__/main.ts",
+      "./src/[id].ts",
+    ]) {
+      const inlineCodeHrefs = new Set<string>();
+      const paragraph = parser.parse(
+        markdownWithInlineFileLinks(
+          `\`${path}\` and [README](./README.md)`,
+          ENRICHED_INLINE_FILE_LINK_REGEX,
+          inlineCodeHrefs,
+        ),
+      ).children[0];
+      const link = paragraph?.type === "paragraph" ? paragraph.children[0] : undefined;
+      expect(link?.type === "link" && link.url, path).toBe(path);
+      expect(link?.type === "link" && link.children.map((child) => child.type), path).toEqual([
+        "text",
+      ]);
+      expect(
+        link?.type === "link" && link.children[0]?.type === "text" && link.children[0].value,
+        path,
+      ).toBe(path);
+      expect([...inlineCodeHrefs]).toEqual([path]);
     }
   });
 

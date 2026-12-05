@@ -152,9 +152,10 @@ describe("markdownLinksJson", () => {
         "#0096af",
       ),
     );
+    // An empty label makes the native view show the inline code as written.
     expect(
       entries.map((entry: { url: string; pill: { label: string } }) => entry.pill.label),
-    ).toEqual(["View.tsx · L12", "path.ts"]);
+    ).toEqual(["View.tsx · L12", ""]);
     expect(entries[0].icon).toBe("file-icons/pierre_react.png");
   });
 
