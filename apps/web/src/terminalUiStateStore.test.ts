@@ -3,6 +3,7 @@ import { ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "./terminalUiStateStore";
+import { paneLayout } from "./terminalPaneLayout";
 import { DEFAULT_THREAD_TERMINAL_ID } from "./types";
 
 const THREAD_ID = ThreadId.make("thread-1");
@@ -52,7 +53,7 @@ describe("terminalUiStateStore actions", () => {
     expect(terminalUiState.activeTerminalId).toBe("terminal-2");
     expect(terminalUiState.terminalIds).toEqual(["terminal-2"]);
     expect(terminalUiState.terminalGroups).toEqual([
-      { id: "group-terminal-2", terminalIds: ["terminal-2"] },
+      { id: "group-terminal-2", terminalIds: ["terminal-2"], layout: paneLayout("terminal-2") },
     ]);
   });
 
