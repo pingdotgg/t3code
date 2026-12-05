@@ -6904,37 +6904,6 @@
   "b7a9f45c51f95881": ["Entre na sua conta T3 para configurar o ", ["product"], "."],
   "bb42e5259b4a0da4": "Ajuda a equipe do T3 Code a corrigir problemas de conexão. Os traces incluem tempos, tipos de erro, um ID desta sessão do app e a versão do app, nunca suas conversas, prompts ou código. Você pode mudar isso em Configurações > Sobre o T3 Code > Diagnóstico.",
   "ec88a8212d95fe67": "Não mostrar novamente",
-  "ec4be2140cc4c76d": "O login não foi concluído. Tente novamente.",
-  "0b13acd3300b8c32": ["Nenhuma conta T3 para ", ["email"]],
-  "08506d8ee3193318": ["Nenhuma conta T3 para este login do ", ["provider"]],
-  "b438d6cbdcb749b1": "Tentar de outra forma",
-  "bab92fdbc6fde158": "Criar uma conta nova",
-  "5cc8a72654d365e9": "Continuar com e-mail",
-  "52e33943213027a8": ["Entrar no ", ["product"]],
-  "857c613f1c7bb186": ["Continuar com ", ["provider"]],
-  "f2ec8e236c51e343": "Último uso neste telefone",
-  "daae7eb24dc5fe59": "Para encontrar seu computador, entre do mesmo jeito que entrou nele.",
-  "98300ba0cbfdd4d6": [
-    "Com uma conta nova, você aceita os",
-    " ",
-    {
-      "t": "Text",
-      "i": 1,
-      "c": "termos e a política de privacidade"
-    },
-    "."
-  ],
-  "daa1b999ef958e7c": [
-    "Entre",
-    " ",
-    {
-      "t": "Text",
-      "i": 1,
-      "c": "com a conta do seu computador."
-    }
-  ],
-  "414580a7ee6e0210": "Use a mesma conta do seu computador.",
-  "09111a72ba53cd74": "Último uso",
   "e6c774f715d65012": "Data do vínculo indisponível",
   "94faa9bf76c95da8": ["Vinculado em ", ["date"]],
   "d72c13c30407b66f": "Túnel gerenciado",
@@ -7200,6 +7169,7 @@
   "8b180d45387d3537": "Isso encerra sua sessão e remove as conexões do T3 Connect desta conta neste telefone.",
   "592a42b9c3ee4104": "Sair e continuar",
   "54d9a521d8e61790": ["Verifique se ", ["environment"], " está ativo e com o T3 Code aberto."],
+  "52e33943213027a8": ["Entrar no ", ["product"]],
   "7359ca37864018a9": "Conectar localmente",
   "41d0d9290688a321": "Parear diretamente com código QR ou endereço",
   "2c5ad3233c3687d6": "Conectado",
@@ -7221,6 +7191,7 @@
   "fdddb36429cc286b": ["Carregando threads de ", ["environment"], "…"],
   "d7fc8d7cc0ffe0a2": ["Conectando a ", ["environment"], "…"],
   "0e5f08c2507d1737": ["Verificar ", ["environment"]],
+  "414580a7ee6e0210": "Use a mesma conta do seu computador.",
   "cf1909d2d43b2d23": "Procurando seus computadores…",
   "140255eee960d4c2": "Abra o T3 Code no seu computador.",
   "f2064abc4cccd635": "Pressione ⌘K ou Ctrl+K e escolha Conectar seu telefone.",

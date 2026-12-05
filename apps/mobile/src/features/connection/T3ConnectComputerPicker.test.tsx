@@ -79,7 +79,6 @@ vi.mock("@effect/atom-react", () => ({
   },
 }));
 vi.mock("expo-image", () => ({ Image: () => null }));
-vi.mock("../cloud/ConnectSignInButtons", () => ({ ConnectSignInButtons: () => null }));
 vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
 }));

@@ -27,7 +27,6 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentShellReadiness } from "../../state/shell";
 import { availableCloudEnvironmentPresentation } from "../cloud/cloudEnvironmentPresentation";
-import { ConnectSignInButtons } from "../cloud/ConnectSignInButtons";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
@@ -46,6 +45,8 @@ export interface T3ConnectComputerPickerProps {
   readonly active?: boolean;
   /** First run: an account with one available computer connects to it without a tap. */
   readonly autoOpenSingleComputer?: boolean;
+  /** The screen shows the sign-in view itself, so the picker must not open another one. */
+  readonly signsInElsewhere?: boolean;
 }
 
 export function T3ConnectComputerPicker(props: T3ConnectComputerPickerProps) {
@@ -60,6 +61,7 @@ function ConfiguredT3ConnectComputerPicker({
   variant = "landing",
   active = true,
   autoOpenSingleComputer = false,
+  signsInElsewhere = false,
 }: T3ConnectComputerPickerProps) {
   const gt = useGT();
   const m = useMessages();
@@ -156,7 +158,7 @@ function ConfiguredT3ConnectComputerPicker({
         void clerk
           .signOut()
           .then(() => {
-            openSignIn();
+            if (!signsInElsewhere) openSignIn();
           })
           .finally(() => {
             setIsSwitchingAccount(false);
@@ -275,26 +277,30 @@ function ConfiguredT3ConnectComputerPicker({
   }
 
   if (!isSignedIn) {
+    // A screen that signs in itself, like Welcome, never shows the picker signed out.
+    if (signsInElsewhere) return null;
     return (
-      // First run fills the screen and sets the sign-in step on its bottom edge, in reach.
-      <View
-        collapsable={false}
-        className={cn("w-full gap-3", variant === "landing" && "grow justify-end")}
-      >
-        <ConnectSignInButtons
-          variant={variant}
-          onOpenFullSignIn={openSignIn}
-          onOpenLegal={() => navigation.navigate("SettingsLegal")}
-        />
-        {onAdvanced === undefined ? null : (
+      <View collapsable={false} className="w-full gap-5">
+        <Text textRole="body" className="px-1 leading-normal text-foreground-muted">
+          <T>Use the same account as on your computer.</T>
+        </Text>
+        <View collapsable={false} className="w-full gap-2.5">
           <Button
-            tone="text"
+            tone="primary"
             fullWidth
-            label={gt`Connect locally instead`}
-            accessibilityHint={gt`Pair directly with a QR code or address`}
-            onPress={onAdvanced}
+            label={gt`Sign in to ${{ product: "T3 Connect" }}`}
+            onPress={openSignIn}
           />
-        )}
+          {onAdvanced === undefined ? null : (
+            <Button
+              tone="text"
+              fullWidth
+              label={gt`Connect locally instead`}
+              accessibilityHint={gt`Pair directly with a QR code or address`}
+              onPress={onAdvanced}
+            />
+          )}
+        </View>
       </View>
     );
   }
