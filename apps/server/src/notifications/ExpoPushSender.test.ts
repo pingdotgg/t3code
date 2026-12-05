@@ -169,7 +169,7 @@ describe("ExpoPushSender", () => {
     }).pipe(Effect.provide(testLayer), Effect.scoped);
   });
 
-  it.effect("splits a batch Expo refuses for mixing projects and forgets the refused one", () => {
+  it.effect("splits a batch Expo refuses for mixing projects and keeps the refused one", () => {
     const ours = ["ExponentPushToken[ours-1]", "ExponentPushToken[ours-2]"];
     const foreign = "ExponentPushToken[foreign]";
     const { sent, removed, logs, testLayer } = harness({
@@ -189,9 +189,13 @@ describe("ExpoPushSender", () => {
             { status: 400 },
           );
         }
+        // A refusal names no device Expo dropped; only a ticket's DeviceNotRegistered does.
         return to.includes(foreign)
           ? Response.json({ errors: [{ code: "FORBIDDEN", message: foreign }] }, { status: 403 })
-          : tickets(to.map((_, index) => ({ status: "ok", id: `ticket-${index}` })));
+          : tickets([
+              { status: "ok", id: "ticket-0" },
+              { status: "error", details: { error: "DeviceNotRegistered" } },
+            ]);
       },
     });
     return Effect.gen(function* () {
@@ -200,7 +204,7 @@ describe("ExpoPushSender", () => {
       expect(
         sent.map(({ body }) => (body as ReadonlyArray<{ readonly to: string }>).map((m) => m.to)),
       ).toEqual([[ours[0], foreign, ours[1]], ours, [foreign]]);
-      expect(removed).toEqual([[foreign]]);
+      expect(removed).toEqual([[ours[1]]]);
       expect(logs.join("\n")).not.toContain("ExponentPushToken");
     }).pipe(Effect.provide(testLayer), Effect.scoped);
   });
