@@ -73,7 +73,7 @@ export function WelcomeRouteScreen() {
         onPress={() => openSettings(navigation, "SettingsEnvironmentNew", { mode: "direct" })}
         className="h-11 items-center justify-center active:opacity-70"
       >
-        <Text className="text-sm font-t3-medium text-foreground-muted">{gt`Advanced`}</Text>
+        <Text className="text-sm font-t3-medium text-foreground-muted">{gt`Connect locally instead`}</Text>
       </Pressable>
     </View>
   );

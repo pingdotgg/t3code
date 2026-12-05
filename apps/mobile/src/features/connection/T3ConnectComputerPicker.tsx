@@ -38,7 +38,7 @@ const WATCH_INTERVAL_MS = 5_000;
 const WATCH_MAX_TICKS = 12;
 
 export interface T3ConnectComputerPickerProps {
-  /** Opens direct pairing. Leave it out when the screen draws its own Advanced control. */
+  /** Opens direct pairing. Leave it out when the screen draws its own control for it. */
   readonly onAdvanced?: () => void;
   readonly onSelectionStart?: () => void;
   readonly onSelectedLive?: (environmentId: EnvironmentId) => void;
@@ -290,7 +290,7 @@ function ConfiguredT3ConnectComputerPicker({
           <Button
             tone="text"
             fullWidth
-            label={gt`Advanced`}
+            label={gt`Connect locally instead`}
             accessibilityHint={gt`Pair directly with a QR code or address`}
             onPress={onAdvanced}
           />
@@ -470,7 +470,7 @@ function ConfiguredT3ConnectComputerPicker({
         <Button
           tone="text"
           fullWidth
-          label={gt`Advanced`}
+          label={gt`Connect locally instead`}
           accessibilityHint={gt`Pair directly with a QR code or address`}
           onPress={onAdvanced}
         />
