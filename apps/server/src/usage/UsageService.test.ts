@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeURL from "node:url";
 import * as NodeZlib from "node:zlib";
 
 import { assert, describe, it } from "@effect/vitest";
@@ -1727,6 +1728,8 @@ describe("UsageService", () => {
   it.effect("discovers Pi history in its default home and directory overrides", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
+      const fileUrl = (relativeDir: string) =>
+        NodeURL.pathToFileURL(NodePath.join(home, relativeDir)).href;
       for (const [agentDir, sessionDir, relativeDir, launchArgs, instanceHome, platform] of [
         [undefined, undefined, ".pi/agent/sessions", undefined],
         ["~/custom-pi", undefined, "custom-pi/sessions", undefined],
@@ -1759,6 +1762,14 @@ describe("UsageService", () => {
           undefined,
           "pi-session-home",
         ],
+        [
+          "~/ignored-pi",
+          undefined,
+          "url launch sessions",
+          `--session-dir ${fileUrl("url launch sessions")}`,
+        ],
+        ["~/ignored-pi", fileUrl("url env sessions"), "url env sessions", undefined],
+        [fileUrl("url agent"), undefined, "url agent/sessions", undefined],
       ] as const) {
         const dir = NodePath.join(home, relativeDir);
         yield* Effect.promise(async () => {
@@ -1784,7 +1795,7 @@ describe("UsageService", () => {
           const service = yield* UsageService.make;
           const summary = yield* service.readSummary(WINDOW);
           const pi = summary.buckets.filter((bucket) => bucket.provider === "pi");
-          assert.strictEqual(pi.length, 1);
+          assert.strictEqual(pi.length, 1, `Pi usage buckets for ${relativeDir}`);
           assert.strictEqual(pi[0]?.totals.uncachedInputTokens, 7);
           assert.strictEqual(
             summary.sources.find((source) => source.fingerprint.provider === "pi")?.fingerprint
