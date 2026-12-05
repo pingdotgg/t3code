@@ -2729,6 +2729,7 @@ export default function ChatView(props: ChatViewProps) {
     project: activeProject,
     environmentLabel: activeEnvironment?.label ?? null,
     sendMayLeaveDraftThread: multipleModelSelections !== null || automaticEnvironment,
+    sendBusy: isSendBusy,
   });
   const composerBannerItems = (() => {
     const fallbackSelection = draftFallback?.selection;

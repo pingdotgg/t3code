@@ -24,6 +24,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 function StartStandardThreadButton(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly sendBusy: boolean;
 }) {
   const gt = useGT();
   const actions = usePmBoardActions();
@@ -31,6 +32,7 @@ function StartStandardThreadButton(props: {
   const busy = usePmRoleChangePending(props.environmentId, props.threadId);
 
   const startStandardThread = async () => {
+    if (props.sendBusy) return;
     const result = await actions.setRole({
       environmentId: props.environmentId,
       threadId: props.threadId,
@@ -51,7 +53,7 @@ function StartStandardThreadButton(props: {
     <Button
       size="xs"
       variant="ghost"
-      disabled={!canSetRole || busy}
+      disabled={!canSetRole || busy || props.sendBusy}
       onClick={() => void startStandardThread()}
     >
       {gt("Start a standard thread instead")}
@@ -71,6 +73,7 @@ export function usePmDraftSessionBanner(input: {
   readonly environmentLabel: string | null;
   /** A multiple-model send uses new thread ids, and auto balance may pick another machine as it sends. */
   readonly sendMayLeaveDraftThread: boolean;
+  readonly sendBusy: boolean;
 }): ComposerBannerStackItem | null {
   const gt = useGT();
   const workspaceEnvironmentId = usePrimaryEnvironmentId();
@@ -111,6 +114,7 @@ export function usePmDraftSessionBanner(input: {
       <StartStandardThreadButton
         environmentId={input.environmentId}
         threadId={input.draftThreadId}
+        sendBusy={input.sendBusy}
       />
     ),
   };

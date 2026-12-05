@@ -414,7 +414,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it.each(["pm", "standard", "standard-failed"] as const)(
+it.each(["pm", "standard", "standard-failed", "image-first", "role-first"] as const)(
   "Start PM Session opens a named draft and sends as %s under the same thread",
   async (sendRole) => {
     using _environment = installFakeEnvironment([]);
@@ -527,6 +527,14 @@ it.each(["pm", "standard", "standard-failed"] as const)(
       router: false,
     });
     using _releaseRoleChange = { [Symbol.dispose]: () => roleChange.resolve() };
+    const imagePreparation = Promise.withResolvers<void>();
+    using _compression = {
+      [Symbol.dispose]: () => {
+        imagePreparation.resolve();
+        compression.gate = null;
+      },
+    };
+    using _uploads = acceptAttachmentUploads();
     const start = page.getByRole("button", { name: "Start PM session for Platform" });
     await expect.element(start).toBeEnabled();
     await userEvent.click(start);
@@ -536,7 +544,37 @@ it.each(["pm", "standard", "standard-failed"] as const)(
     const pmThreadId = roleWrites[0]?.threadId;
     expect(roleWrites).toEqual([{ threadId: pmThreadId, role: "pm" }]);
 
-    if (sendRole !== "pm") {
+    if (sendRole === "image-first" || sendRole === "role-first") {
+      compression.gate = imagePreparation.promise;
+      const editor = page.getByTestId("composer-editor");
+      await userEvent.click(editor);
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([PNG], "pm-shot.png", { type: "image/png" }));
+      editor
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+      await userEvent.keyboard("plan the release{Enter}");
+      await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
+      await userEvent.click(page.getByRole("button", { name: "Start a standard thread instead" }));
+      expect(roleWrites[1]).toEqual({ threadId: pmThreadId, role: "standard" });
+      if (sendRole === "role-first") {
+        roleChange.resolve();
+        await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
+      }
+      imagePreparation.resolve();
+      await expect.element(page.getByText("Sending once image is ready")).not.toBeInTheDocument();
+      if (sendRole === "image-first") {
+        await expect.element(page.getByRole("img", { name: "pm-shot.png" })).toBeVisible();
+        await expect.element(editor).toHaveTextContent("plan the release");
+        expect(launches).toHaveLength(0);
+        roleChange.resolve();
+        await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
+        await userEvent.click(editor);
+        await userEvent.keyboard("{Enter}");
+      }
+    } else if (sendRole !== "pm") {
       await userEvent.click(page.getByRole("button", { name: "Start a standard thread instead" }));
       expect(roleWrites[1]).toEqual({ threadId: pmThreadId, role: "standard" });
       await userEvent.click(page.getByTestId("composer-editor"));
@@ -565,11 +603,12 @@ it.each(["pm", "standard", "standard-failed"] as const)(
       params: { environmentId: ENVIRONMENT_ID, threadId: pmThreadId! },
     });
     // The persisted view reads the PM record after launch, while the draft banner has gone.
+    const expectedRole = sendRole === "pm" || sendRole === "standard-failed" ? "pm" : "standard";
     await expect
       .element(page.getByRole("switch", { name: "Toggle PM role for this thread" }))
-      .toHaveAttribute("aria-checked", String(sendRole !== "standard"));
+      .toHaveAttribute("aria-checked", String(expectedRole === "pm"));
     expect(records.get(pmThreadId!)).toEqual({
-      role: sendRole === "standard" ? "standard" : "pm",
+      role: expectedRole,
       metaProjectId: "meta-platform",
     });
     expect(new Set(boardReads)).toEqual(new Set([pmThreadId]));

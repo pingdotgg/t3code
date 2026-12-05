@@ -559,6 +559,7 @@ export function useComposerSend(input: ComposerSendInput) {
     const heldForImages = directAnnotation ? null : holdComposerSend(composerDraftTarget);
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
+      if (isLocalDraftThread && readPmRoleChangePending(environmentId, activeThread.id)) return;
       const draftAfterHold = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       if (!draftAfterHold) return;
       // A dictation sent after leaving the thread carries its transcript outside the draft.
@@ -1337,6 +1338,13 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         return;
       }
+    }
+    if (isLocalDraftThread && readPmRoleChangePending(environmentId, threadIdForSend)) {
+      sendInFlightRef.current = false;
+      setDockedDraftHeroThreadKey((currentThreadKey) =>
+        currentThreadKey === activeThreadKey ? null : currentThreadKey,
+      );
+      return;
     }
     if (sendQueuesBehindSetup) {
       setSetupQueueSendThreadKey(activeThreadKey);

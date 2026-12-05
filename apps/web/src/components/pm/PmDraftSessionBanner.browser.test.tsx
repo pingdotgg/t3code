@@ -33,6 +33,7 @@ function DraftNotice(props: { readonly sendMayLeaveDraftThread: boolean }) {
     project: null,
     environmentLabel: "Remote member",
     sendMayLeaveDraftThread: props.sendMayLeaveDraftThread,
+    sendBusy: false,
   });
   return <div>{banner?.title}</div>;
 }
