@@ -149,7 +149,9 @@ export function moveDraftAttachments(
     [...(destination?.images ?? []), ...(destination?.files ?? [])].map(({ id }) => id),
   );
   // Only a mounted composer re-serializes images, so carry their saved copies for a reload.
-  void store.appendPersistedAttachments(to, images, draft.persistedAttachments);
+  void store.appendPersistedAttachments(to, images, draft.persistedAttachments, {
+    movedFrom: [from],
+  });
   releaseDraftAttachments(attachments.filter(({ id }) => !arrived.has(id)));
   store.removeMovedAttachments(from, new Set(attachments.map(({ id }) => id)));
   return attachments.filter(({ id }) => arrived.has(id)).map(({ id }) => id);
@@ -259,6 +261,7 @@ function returnUnsentAnswersToThreadDraft(
     target,
     images,
     questionDrafts.flatMap(([, draft]) => draft.persistedAttachments),
+    { movedFrom: questionDrafts.map(([key]) => DraftId.make(key)) },
   );
   for (const [key] of questionDrafts) clearQuestionAttachmentDraft(DraftId.make(key), movedIds);
 }

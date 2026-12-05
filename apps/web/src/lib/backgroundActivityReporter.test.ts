@@ -64,7 +64,7 @@ describe("layer", () => {
   it.effect("keeps reporting after a report is interrupted", () =>
     Effect.gen(function* () {
       const entries = yield* SubscriptionRef.make(
-        new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
+        new Map([[EnvironmentId.make("environment-reporter-test"), { enabled: true }]]),
       );
       let calls = 0;
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
@@ -89,12 +89,17 @@ describe("layer", () => {
   it.effect("keeps reporting after a report never settles", () =>
     Effect.gen(function* () {
       const entries = yield* SubscriptionRef.make(
-        new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
+        new Map([
+          [EnvironmentId.make("environment-reporter-test"), { enabled: true }],
+          [EnvironmentId.make("environment-disabled-test"), { enabled: false }],
+        ]),
       );
+      const reported: Array<EnvironmentId> = [];
       let calls = 0;
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries,
-        run: () => {
+        run: (environmentId: EnvironmentId) => {
+          reported.push(environmentId);
           calls += 1;
           return calls === 1 ? Effect.never : Effect.void;
         },
@@ -108,6 +113,10 @@ describe("layer", () => {
 
       yield* TestClock.adjust("25 seconds");
       expect(calls).toBe(2);
+      expect(reported).toEqual([
+        EnvironmentId.make("environment-reporter-test"),
+        EnvironmentId.make("environment-reporter-test"),
+      ]);
     }),
   );
 });

@@ -10,9 +10,10 @@ import { ChangeBreakdownGrid } from "./ChangeBreakdownGrid";
 import { PullRequestDiffStat } from "./pullRequestPresentation";
 
 /**
- * The pull request's diff stat, with a hover split into code, tests, mocks, and generated files.
- * In lists the split is read on first pointer or focus intent, so rows nobody hovers cost the
- * host nothing. A view of one pull request passes `eager` so the split is ready before the hover.
+ * The pull request's diff stat, with a hover or focus split into code, tests, mocks, and generated
+ * files. The split is read on first pointer or focus intent, so unopened tooltips cost the host
+ * nothing. Standalone headers pass `focusable` so keyboard users can reach the trigger without
+ * nesting interactive controls inside list-row buttons.
  */
 export function PullRequestChangeBreakdownStat({
   environmentId,
@@ -20,16 +21,16 @@ export function PullRequestChangeBreakdownStat({
   additions,
   deletions,
   className,
-  eager = false,
+  focusable = false,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   additions: number;
   deletions: number;
   className: string;
-  eager?: boolean;
+  focusable?: boolean;
 }) {
-  const [requested, setRequested] = useState(eager);
+  const [requested, setRequested] = useState(false);
   const query = useEnvironmentQuery(
     requested ? pullRequestEnvironment.changeBreakdown({ environmentId, input: reference }) : null,
   );
@@ -41,7 +42,14 @@ export function PullRequestChangeBreakdownStat({
         onPointerEnter={() => setRequested(true)}
         onFocus={() => setRequested(true)}
         render={
-          <span className="inline-flex">
+          <span
+            tabIndex={focusable ? 0 : undefined}
+            className={
+              focusable
+                ? "inline-flex rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                : "inline-flex"
+            }
+          >
             <PullRequestDiffStat
               additions={additions}
               deletions={deletions}

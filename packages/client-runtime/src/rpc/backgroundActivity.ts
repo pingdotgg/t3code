@@ -153,12 +153,15 @@ export function makeBackgroundActivity<R>(options: {
 
       const report = Effect.gen(function* () {
         const entries = yield* SubscriptionRef.get(registry.entries);
-        if (entries.size === 0) return;
+        const enabledIds = [...entries.entries()]
+          .filter(([, entry]) => entry.enabled)
+          .map(([environmentId]) => environmentId);
+        if (enabledIds.length === 0) return;
         const clientId = yield* getClientId;
         const observedAtMs = yield* Clock.currentTimeMillis;
         const foreground = isForeground(appState);
         yield* Effect.forEach(
-          entries.keys(),
+          enabledIds,
           (environmentId) =>
             registry
               .run(

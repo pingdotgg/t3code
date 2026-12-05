@@ -140,7 +140,7 @@ describe("mobile background activity", () => {
       const appState = makeAppState();
       const activity = makeActivity(appState);
       const entries = yield* SubscriptionRef.make(
-        new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
+        new Map([[EnvironmentId.make("environment-reporter-test"), { enabled: true }]]),
       );
       let calls = 0;
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
@@ -206,7 +206,7 @@ describe("mobile background activity", () => {
       const sent = yield* Queue.unbounded<ClientActivityReportInput>();
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries: yield* SubscriptionRef.make(
-          new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
+          new Map([[EnvironmentId.make("environment-reporter-test"), { enabled: true }]]),
         ),
         // The mocked request records its input as the report builds the call it passes here.
         run: () => Queue.offer(sent, reports.at(-1)!),
@@ -258,13 +258,26 @@ describe("mobile background activity", () => {
       expect(clientIdCalls).toBe(0);
       expect(reports).toHaveLength(0);
 
+      // Disabled-only entries must skip both clientId lookup and activity reports.
       yield* SubscriptionRef.set(
         entries,
-        new Map([[EnvironmentId.make("env-lazy-client-id"), {}]]),
+        new Map([[EnvironmentId.make("env-disabled"), { enabled: false }]]),
+      );
+      yield* TestClock.adjust("1 second");
+      expect(clientIdCalls).toBe(0);
+      expect(reports).toHaveLength(0);
+
+      yield* SubscriptionRef.set(
+        entries,
+        new Map([
+          [EnvironmentId.make("env-lazy-client-id"), { enabled: true }],
+          [EnvironmentId.make("env-disabled"), { enabled: false }],
+        ]),
       );
       yield* TestClock.adjust("1 second");
       expect(clientIdCalls).toBe(1);
       expect(reports).toHaveLength(1);
+      expect(reports[0]?.environmentId).toBe(EnvironmentId.make("env-lazy-client-id"));
       expect(reports[0]?.clientId).toBe("mobile-device-1");
 
       appState.change("background");

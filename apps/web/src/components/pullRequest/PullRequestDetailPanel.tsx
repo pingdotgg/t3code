@@ -467,7 +467,7 @@ export function PullRequestDetailPanel({
         })
       : null,
   );
-  useEnvironmentQuery(pullRequestEnvironment.changeBreakdown({ environmentId, input: reference }));
+  const breakdownStatKey = `${environmentId}:${reference.host ?? ""}:${reference.repository}:${reference.number}`;
   const [threadPickerOpen, setThreadPickerOpen] = useState(false);
   const [openReviewRequest, setOpenReviewRequest] = useState(0);
   const {
@@ -1889,12 +1889,13 @@ export function PullRequestDetailPanel({
                       {detail.changedFiles.toLocaleString()}
                     </span>
                     <PullRequestChangeBreakdownStat
+                      key={breakdownStatKey}
                       environmentId={environmentId}
                       reference={reference}
                       additions={detail.additions}
                       deletions={detail.deletions}
                       className="shrink-0 font-mono text-2xs"
-                      eager
+                      focusable
                     />
                   </span>
                 </div>
@@ -2023,12 +2024,13 @@ export function PullRequestDetailPanel({
                 )}`}
                 diffStat={
                   <PullRequestChangeBreakdownStat
+                    key={breakdownStatKey}
                     environmentId={environmentId}
                     reference={reference}
                     additions={detail.additions}
                     deletions={detail.deletions}
                     className="shrink-0 font-mono text-xs"
-                    eager
+                    focusable
                   />
                 }
               />

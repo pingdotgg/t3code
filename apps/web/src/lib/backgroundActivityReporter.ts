@@ -196,8 +196,12 @@ export const layer = Layer.effectDiscard(
     const report = Effect.gen(function* () {
       const observedAtMs = yield* Clock.currentTimeMillis;
       const entries = yield* SubscriptionRef.get(registry.entries);
+      const enabledIds = [...entries.entries()]
+        .filter(([, entry]) => entry.enabled)
+        .map(([environmentId]) => environmentId);
+      if (enabledIds.length === 0) return;
       yield* Effect.forEach(
-        entries.keys(),
+        enabledIds,
         (environmentId) =>
           registry
             .run(
