@@ -50,6 +50,11 @@ export declare class T3Voice extends HybridObject {
 
   /** Whether this device has Apple's on-device transcriber. Languages are known only after prepare. */
   isAppleSpeechAvailable(): boolean;
+  /**
+   * Whether on-device transcription can run: `isAppleSpeechAvailable` on iOS; on Android the
+   * recognizer must also have a language installed or offered, which an emulator image lacks.
+   */
+  hasOnDeviceSpeech(): Promise<boolean>;
   /** The user's preferred languages, most preferred first. */
   preferredLocales(): string[];
   /** Installs the model for `locale` if needed; resolves the matched locale, or undefined when unsupported. */

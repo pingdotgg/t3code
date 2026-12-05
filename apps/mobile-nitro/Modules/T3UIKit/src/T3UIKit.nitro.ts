@@ -273,7 +273,10 @@ export declare class T3UIKit extends HybridObject {
   /** Removes the floating dictation pill, if shown. */
   hideVoicePill(): void;
 
-  /** Android-only: switches the bottom navigation style and syncs native chrome palette. */
+  /**
+   * Syncs the native chrome palette. Android also switches its bottom navigation style; iOS takes
+   * only the TextInput colors.
+   */
   setAndroidNavigationStyle(style: string): void;
 
   /**
