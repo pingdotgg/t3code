@@ -175,6 +175,7 @@ export function splitBufferedAssistantText(text: string): { ready: string; rest:
 // Long enough to ride out normal gaps between chunks; short enough that text written before a
 // long tool call or background wait does not look lost.
 const ASSISTANT_IDLE_FLUSH_MS = 800;
+const MAX_FENCE_HOLD_MS = 2_000;
 
 type StreamedMessage = {
   readonly id: string;
@@ -187,6 +188,7 @@ interface StreamTrack {
   readonly at: number;
   // Latest snapshot whose text has not all been delivered yet.
   readonly held: ProviderAdapter.ProviderAdapterV2Event | null;
+  readonly heldSince: number;
   readonly dueAt: number;
   readonly scan: AssistantTextScan;
 }
@@ -215,17 +217,16 @@ function withText(
 }
 
 /**
- * Paragraph mode delivers streamed text at Markdown boundaries, at most every 400ms. A snapshot
- * held back that way is delivered whole once its message has been idle for `idleFlushMs`, so a
- * provider that pauses mid-turn still shows everything it wrote.
+ * Paragraph mode delivers streamed text at Markdown boundaries, at most every 400ms. A pause
+ * of `idleFlushMs` delivers the whole snapshot. Open code blocks also flush during continuous
+ * output so a long block cannot keep resetting the idle timer and hide minutes of progress.
  */
 export function makeAssistantStreamingFilter(
   mode: ResponseStreamingMode,
   idleFlushMs = ASSISTANT_IDLE_FLUSH_MS,
 ) {
   const tracks = new Map<string, StreamTrack>();
-  // Earliest deadline of any held snapshot, or earlier: a newer snapshot only pushes its own
-  // deadline later, so the cache stays O(1) per event and is recomputed when it comes due.
+  // Cache the earliest wake in O(1) per event. If a deadline moves later, recompute at the old wake.
   let nextDueAt: number | null = null;
   const track = (key: string, value: StreamTrack) => {
     tracks.set(key, value);
@@ -255,32 +256,27 @@ export function makeAssistantStreamingFilter(
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
     const delivered = previous?.text ?? "";
-    const hold = (scan = previous?.scan ?? EMPTY_SCAN) => ({
-      delivered: null,
-      key,
-      track: {
-        text: delivered,
-        at: previous?.at ?? Number.NEGATIVE_INFINITY,
-        held: message.text !== delivered ? event : null,
-        dueAt: now + idleFlushMs,
-        scan,
-      },
-    });
-    if (previous && now - previous.at < 400) return hold();
-    const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
-    const boundary = readyBoundary(scan);
+    const throttled = previous !== undefined && now - previous.at < 400;
+    const scan = throttled
+      ? previous.scan
+      : advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
+    const boundary = throttled ? -1 : readyBoundary(scan);
     const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
     // An idle delivery may already show more than the next boundary; never shrink it. A
     // provider rewrite or truncation is not a prefix and replaces it.
-    if (delivered.startsWith(ready)) return hold(scan);
+    const publish = !delivered.startsWith(ready);
+    const text = publish ? ready : delivered;
+    const heldSince = !publish && previous?.held ? previous.heldSince : now;
+    const idleAt = now + idleFlushMs;
     return {
-      delivered: withText(event, ready),
+      delivered: publish ? withText(event, ready) : null,
       key,
       track: {
-        text: ready,
-        at: now,
-        held: ready !== message.text ? event : null,
-        dueAt: now + idleFlushMs,
+        text,
+        at: publish ? now : (previous?.at ?? Number.NEGATIVE_INFINITY),
+        held: text !== message.text ? event : null,
+        heldSince,
+        dueAt: scan.openFence ? Math.min(idleAt, heldSince + MAX_FENCE_HOLD_MS) : idleAt,
         scan,
       },
     };
@@ -317,6 +313,7 @@ export function makeAssistantStreamingFilter(
           text: streamedMessage(event)?.text ?? current.text,
           at: now,
           held: null,
+          heldSince: now,
           dueAt: now,
           scan: current.scan,
         });
