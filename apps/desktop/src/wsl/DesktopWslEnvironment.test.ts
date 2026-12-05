@@ -686,6 +686,7 @@ describe("wslToWindowsPath", () => {
       stderr: Stream.empty,
       all: stdout,
       exitCode,
+      exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
       isRunning: Effect.succeed(false),
       kill: () => Effect.void,
       stdin: Sink.drain,
