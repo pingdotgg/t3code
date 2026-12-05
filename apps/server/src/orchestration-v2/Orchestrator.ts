@@ -15747,10 +15747,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const verifiedCreation = yield* projectionStore
           .verifyImportedThreadRollbackHistory({
             threadId: command.threadId,
-            projectId: projection.thread.projectId,
             historyOrigin: projection.thread.historyOrigin,
           })
-          .pipe(Effect.orElseSucceed(() => null));
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
         if (verifiedCreation === null) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
@@ -17769,7 +17772,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const inserted = yield* commandReceipts.insertIfAbsent({
           commandId: command.commandId,
           threadId: commandThreadId(command),
-          commandType: command.type,
+          // A no-op onlyIfUnused delete kept the thread alive; don't mark it as a deletion receipt.
+          commandType:
+            command.type === "thread.delete" && command.onlyIfUnused === true
+              ? "thread.delete.noop"
+              : command.type,
           acceptedAt: yield* DateTime.now,
           resultSequence: sequence,
           status: "accepted",

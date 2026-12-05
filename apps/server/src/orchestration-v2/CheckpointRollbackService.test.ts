@@ -1082,7 +1082,12 @@ it.layer(layerProjections)("rollback history reads", (it) => {
         const setupImportedThread = Effect.fn(function* (
           sessionKey: string,
           creationEventIds: ReadonlyArray<EventId>,
-          options?: { readonly addDeleteReceiptAfterLatest?: boolean },
+          options?: {
+            readonly addDeleteReceiptAfterLatest?: boolean;
+            readonly addLegacyNoopDeleteReceipt?: boolean;
+            readonly moveToProjectId?: ProjectId;
+            readonly failVerifyOnCalls?: ReadonlyArray<number>;
+          },
         ) {
           const threadId = ThreadId.make(`import:${providerInstanceId}:${sessionKey}`);
           const providerThreadId = ProviderThreadId.make(`pt:${sessionKey}`);
@@ -1153,6 +1158,41 @@ it.layer(layerProjections)("rollback history reads", (it) => {
               )
             `;
           }
+          if (options?.addLegacyNoopDeleteReceipt) {
+            const nonDeleteEvent = yield* sql<{ readonly sequence: number }>`
+              INSERT INTO orchestration_events (
+                event_id, application_event_version, aggregate_kind, stream_id, stream_version,
+                event_type, occurred_at, command_id, causation_event_id, correlation_id,
+                actor_kind, payload_json, metadata_json
+              )
+              VALUES (
+                ${`evt-msg-${sessionKey}`}, 2, 'thread', ${threadId}, ${creationEventIds.length + 1},
+                'message.appended', ${nowIso}, ${`cmd-msg-${sessionKey}`}, NULL, NULL,
+                'user', '{}', '{}'
+              )
+              RETURNING sequence
+            `;
+            yield* sql`
+              INSERT INTO orchestration_command_receipts (
+                command_id, aggregate_kind, aggregate_id, command_type,
+                accepted_at, result_sequence, status, error
+              )
+              VALUES (
+                ${`cmd-noop-delete-${sessionKey}`}, 'thread', ${threadId}, 'thread.delete',
+                ${nowIso}, ${nonDeleteEvent[0]!.sequence}, 'accepted', NULL
+              )
+            `;
+            yield* sql`
+              INSERT INTO orchestration_command_receipts (
+                command_id, aggregate_kind, aggregate_id, command_type,
+                accepted_at, result_sequence, status, error
+              )
+              VALUES (
+                ${`cmd-new-noop-delete-${sessionKey}`}, 'thread', ${threadId}, 'thread.delete.noop',
+                ${nowIso}, ${nonDeleteEvent[0]!.sequence + 10}, 'accepted', NULL
+              )
+            `;
+          }
           let seq = 0;
           const apply = (
             event: Omit<OrchestrationV2DomainEvent, "id" | "occurredAt" | "threadId">,
@@ -1164,6 +1204,12 @@ it.layer(layerProjections)("rollback history reads", (it) => {
               occurredAt: now,
             } as OrchestrationV2DomainEvent);
           yield* apply({ type: "thread.created", payload: threadPayload });
+          if (options?.moveToProjectId !== undefined) {
+            yield* apply({
+              type: "thread.metadata-updated",
+              payload: { ...threadPayload, projectId: options.moveToProjectId },
+            });
+          }
           yield* apply({
             type: "provider-thread.updated",
             payload: {
@@ -1286,14 +1332,39 @@ it.layer(layerProjections)("rollback history reads", (it) => {
             },
           });
           let opens = 0;
+          let rewinds = 0;
           let restores = 0;
+          let checks = 0;
+          let writes = 0;
+          const failVerifyCalls = new Set(options?.failVerifyOnCalls ?? []);
+          const projectionService: ProjectionStore.ProjectionStoreV2Shape = {
+            ...store,
+            verifyImportedThreadRollbackHistory: (verifyInput) =>
+              Effect.suspend(() => {
+                checks += 1;
+                if (failVerifyCalls.has(checks)) {
+                  return Effect.fail(
+                    new ProjectionStore.ProjectionStoreReadError({
+                      threadId: verifyInput.threadId,
+                      cause: new Error(`simulated SQLITE_BUSY on check ${checks}`),
+                    }),
+                  );
+                }
+                return store.verifyImportedThreadRollbackHistory(verifyInput);
+              }),
+          };
           const rollbackLayer = layerCheckpointRollbackService.pipe(
             Layer.provide(
               Layer.mergeAll(
                 ThreadCommandExecutor.layer,
-                Layer.succeed(ProjectionStore.ProjectionStoreV2, store),
+                Layer.succeed(ProjectionStore.ProjectionStoreV2, projectionService),
                 IdAllocator.layer,
-                Layer.mock(EventSink.EventSinkV2)({ write: () => Effect.succeed([]) }),
+                Layer.mock(EventSink.EventSinkV2)({
+                  write: () => {
+                    writes += 1;
+                    return Effect.succeed([]);
+                  },
+                }),
                 Layer.mock(RuntimePolicy.RuntimePolicyV2)({
                   resolve: () =>
                     Effect.succeed({
@@ -1310,7 +1381,10 @@ it.layer(layerProjections)("rollback history reads", (it) => {
                         rollbackInput: Parameters<
                           ProviderAdapter.ProviderAdapterV2SessionRuntime["rollbackThread"]
                         >[0],
-                      ) => Effect.succeed({ providerThread: rollbackInput.providerThread }),
+                      ) => {
+                        rewinds += 1;
+                        return Effect.succeed({ providerThread: rollbackInput.providerThread });
+                      },
                     } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime);
                   },
                 }),
@@ -1340,7 +1414,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
             );
           return {
             runRollback,
-            counts: () => ({ opens, restores }),
+            counts: () => ({ opens, rewinds, restores, checks, writes }),
           };
         });
 
@@ -1348,7 +1422,13 @@ it.layer(layerProjections)("rollback history reads", (it) => {
         const id1 = ThreadId.make(`import:${providerInstanceId}:orig`);
         const orig = yield* setupImportedThread("orig", [originalImportCreationEventId(id1)]);
         yield* orig.runRollback(true);
-        assert.deepEqual(orig.counts(), { opens: 1, restores: 1 });
+        assert.deepEqual(orig.counts(), {
+          opens: 1,
+          rewinds: 1,
+          restores: 1,
+          checks: 2,
+          writes: 1,
+        });
 
         // 2. Verified clean return succeeds.
         const id2 = ThreadId.make(`import:${providerInstanceId}:verified`);
@@ -1357,7 +1437,13 @@ it.layer(layerProjections)("rollback history reads", (it) => {
           makeVerifiedReimportCreationEventId(id2, EventId.make("evt-verified-2")),
         ]);
         yield* verified.runRollback(true);
-        assert.deepEqual(verified.counts(), { opens: 1, restores: 1 });
+        assert.deepEqual(verified.counts(), {
+          opens: 1,
+          rewinds: 1,
+          restores: 1,
+          checks: 2,
+          writes: 1,
+        });
 
         // 3. Unverified older reimport is refused for both file and chat-only rewinds before Git or provider opens.
         const id3 = ThreadId.make(`import:${providerInstanceId}:unverified`);
@@ -1369,7 +1455,13 @@ it.layer(layerProjections)("rollback history reads", (it) => {
         const chatErr = yield* Effect.flip(unverified.runRollback(false));
         assert.equal(fileErr.reason, "reimported-history-ambiguous");
         assert.equal(chatErr.reason, "reimported-history-ambiguous");
-        assert.deepEqual(unverified.counts(), { opens: 0, restores: 0 });
+        assert.deepEqual(unverified.counts(), {
+          opens: 0,
+          rewinds: 0,
+          restores: 0,
+          checks: 2,
+          writes: 0,
+        });
 
         // 4. Accepted deletion receipt after latest creation refuses rollback.
         const id4 = ThreadId.make(`import:${providerInstanceId}:deleted-after`);
@@ -1380,7 +1472,82 @@ it.layer(layerProjections)("rollback history reads", (it) => {
         );
         const deletedErr = yield* Effect.flip(deletedAfter.runRollback(true));
         assert.equal(deletedErr.reason, "reimported-history-ambiguous");
-        assert.deepEqual(deletedAfter.counts(), { opens: 0, restores: 0 });
+        assert.deepEqual(deletedAfter.counts(), {
+          opens: 0,
+          rewinds: 0,
+          restores: 0,
+          checks: 1,
+          writes: 0,
+        });
+
+        // 5. Transient post-rewind verification read failure retries in place without repeating rewind or file restore.
+        const id5 = ThreadId.make(`import:${providerInstanceId}:transient-post-read`);
+        const transientPostRead = yield* setupImportedThread(
+          "transient-post-read",
+          [originalImportCreationEventId(id5)],
+          { failVerifyOnCalls: [2] },
+        );
+        yield* transientPostRead.runRollback(true);
+        assert.deepEqual(transientPostRead.counts(), {
+          opens: 1,
+          rewinds: 1,
+          restores: 1,
+          checks: 3,
+          writes: 1,
+        });
+
+        // 6. Persistent post-rewind read failure reports partial rollback truthfully (never claims files/chat unchanged).
+        const id6 = ThreadId.make(`import:${providerInstanceId}:persistent-post-read`);
+        const persistentPostRead = yield* setupImportedThread(
+          "persistent-post-read",
+          [originalImportCreationEventId(id6)],
+          { failVerifyOnCalls: [2, 3, 4] },
+        );
+        const partialErr = yield* Effect.flip(persistentPostRead.runRollback(true));
+        assert.equal(partialErr.reason, "rollback-partially-applied");
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(partialErr),
+          CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+        );
+        assert.deepEqual(persistentPostRead.counts(), {
+          opens: 1,
+          rewinds: 1,
+          restores: 1,
+          checks: 4,
+          writes: 0,
+        });
+
+        // 7. Imported thread moved to a different project via thread.metadata-updated still rewinds cleanly.
+        const id7 = ThreadId.make(`import:${providerInstanceId}:moved-project`);
+        const movedProject = yield* setupImportedThread(
+          "moved-project",
+          [originalImportCreationEventId(id7)],
+          { moveToProjectId: ProjectId.make("moved-target-project") },
+        );
+        yield* movedProject.runRollback(true);
+        assert.deepEqual(movedProject.counts(), {
+          opens: 1,
+          rewinds: 1,
+          restores: 1,
+          checks: 2,
+          writes: 1,
+        });
+
+        // 8. No-op onlyIfUnused delete receipts (both legacy and thread.delete.noop) do not block rollback.
+        const id8 = ThreadId.make(`import:${providerInstanceId}:noop-delete`);
+        const noopDelete = yield* setupImportedThread(
+          "noop-delete",
+          [originalImportCreationEventId(id8)],
+          { addLegacyNoopDeleteReceipt: true },
+        );
+        yield* noopDelete.runRollback(true);
+        assert.deepEqual(noopDelete.counts(), {
+          opens: 1,
+          rewinds: 1,
+          restores: 1,
+          checks: 2,
+          writes: 1,
+        });
       }),
   );
 });

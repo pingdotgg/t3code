@@ -745,3 +745,82 @@ it.effect(
       assert.isTrue(Exit.isFailure(retryNeeded));
     }),
 );
+
+it.effect(
+  "settles rollback-partially-applied without replaying the rollback effect even if recording the failure fails",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const timestamp = DateTime.formatIso(now);
+      const rollbackEffect: EffectOutbox.OrchestrationEffectV2 = {
+        id: "effect:rollback-partial",
+        commandId: CommandId.make("cmd:rollback-partial"),
+        threadId,
+        request: {
+          type: "provider-thread.rollback",
+          providerThreadId,
+          checkpointId: CheckpointId.make("checkpoint:partial"),
+          scopeId: CheckpointScopeId.make("scope:partial"),
+          restoreFiles: true,
+        },
+        status: "running",
+        attemptCount: 1,
+        availableAt: timestamp,
+        leaseOwner: "test-worker",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        completedAt: null,
+        lastError: null,
+      };
+      const dispatched: Array<string> = [];
+      let dispatchAttempts = 0;
+      let failAttemptsRemaining = 1;
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const layer = layerExecutorFor({
+        events,
+        rollback: (input) =>
+          Effect.fail(
+            new CheckpointRollbackService.CheckpointRollbackExecutionError({
+              reason: "rollback-partially-applied",
+              threadId: input.threadId,
+              providerThreadId: input.providerThreadId,
+              checkpointId: input.checkpointId,
+            }),
+          ),
+        threads: {
+          dispatch: (command) => {
+            dispatchAttempts += 1;
+            if (failAttemptsRemaining > 0) {
+              failAttemptsRemaining -= 1;
+              return Effect.fail(new Error("transient dispatch failure") as never);
+            }
+            if (command.type === "checkpoint.rollback.fail") {
+              dispatched.push(command.message);
+            }
+            return Effect.succeed({ sequence: 1, storedEvents: [] });
+          },
+        },
+      });
+
+      // Retries recording checkpoint.rollback.fail in place and settles with the truthful message.
+      const recovered = yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        return yield* executor.execute(rollbackEffect, { willRetry: true });
+      }).pipe(Effect.provide(layer), Effect.exit);
+      assert.isTrue(Exit.isSuccess(recovered));
+      assert.equal(dispatchAttempts, 2);
+      assert.deepEqual(dispatched, [
+        CheckpointRollbackService.PARTIAL_ROLLBACK_RECORDING_FAILED_MESSAGE,
+      ]);
+
+      // Even if checkpoint.rollback.fail keeps failing, settle so the worker never replays provider rollback.
+      dispatchAttempts = 0;
+      failAttemptsRemaining = 10;
+      const settledOnPersistentDispatchFailure = yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        return yield* executor.execute(rollbackEffect, { willRetry: true });
+      }).pipe(Effect.provide(layer), Effect.exit);
+      assert.isTrue(Exit.isSuccess(settledOnPersistentDispatchFailure));
+      assert.equal(dispatchAttempts, 3);
+    }),
+);
