@@ -78,7 +78,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     let searchCursor = color("searchCursor") ?? cursor
     DispatchQueue.main.async {
       TextInputTheme.colors = TextInputColors(text: text, placeholder: placeholder, cursor: cursor)
-      UISearchTextField.appearance().tintColor = searchCursor
+      SearchFieldTint.color = searchCursor
     }
   }
 
@@ -537,6 +537,23 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   }
 }
 
+/// Tints search field carets with the theme, live ones included; UIKit's default is the system tint.
+enum SearchFieldTint {
+  private static let fields = NSHashTable<UISearchTextField>.weakObjects()
+
+  nonisolated(unsafe) static var color: UIColor? {
+    didSet {
+      guard let color, color != oldValue else { return }
+      for field in fields.allObjects { field.tintColor = color }
+    }
+  }
+
+  static func track(_ searchBar: UISearchBar) {
+    fields.add(searchBar.searchTextField)
+    if let color { searchBar.searchTextField.tintColor = color }
+  }
+}
+
 private func focusedTextInput() -> (UIView & UITextInput)? {
   func search(_ view: UIView) -> (UIView & UITextInput)? {
     if view.isFirstResponder, let input = view as? UIView & UITextInput { return input }
@@ -667,6 +684,7 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
       search.searchResultsUpdater = self
       search.obscuresBackgroundDuringPresentation = false
       search.searchBar.placeholder = searchPlaceholder
+      SearchFieldTint.track(search.searchBar)
       root.navigationItem.searchController = search
       root.navigationItem.hidesSearchBarWhenScrolling = false
     }
