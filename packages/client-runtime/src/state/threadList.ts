@@ -191,10 +191,7 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly workingShelfEnabled?: boolean | undefined;
   /** Boring mode: sort active threads by user's latest message instead of order key. */
   readonly sortActiveBySend?: boolean | undefined;
-  /**
-   * Boring mode only: which of those movements puts an active thread in order. The default,
-   * and `updated_at`, keep the user's latest message first so a working thread rises.
-   */
+  /** With `sortActiveBySend`: `created_at` keeps creation order, so a working thread stays put. */
   readonly activeThreadSortOrder?: SidebarThreadSortOrder | undefined;
   readonly isWorking?: ((thread: T) => boolean) | undefined;
   readonly inboxReturnAt?: ((thread: T) => number | undefined) | undefined;
