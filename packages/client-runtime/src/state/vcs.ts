@@ -2,7 +2,7 @@ import {
   type EnvironmentId,
   type VcsListRefsInput,
   type VcsListRefsResult,
-  type VcsRefreshStatusResult,
+  type VcsRefreshStatusResponse,
   type VcsStatusResult,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -327,7 +327,7 @@ export function createVcsEnvironmentAtoms<R, E>(
     onSuccess: (
       target: VcsRefsTarget,
       registry: AtomRegistry.AtomRegistry,
-      result: VcsRefreshStatusResult,
+      result: VcsRefreshStatusResponse,
       startedAtRevision: number | undefined,
     ) =>
       invalidateCachedVcsRefsIfChanged(
@@ -343,7 +343,7 @@ export function createVcsEnvironmentAtoms<R, E>(
     onSettled: (
       target: VcsRefsTarget,
       registry: AtomRegistry.AtomRegistry,
-      exit: Exit.Exit<VcsRefreshStatusResult, unknown>,
+      exit: Exit.Exit<VcsRefreshStatusResponse, unknown>,
     ) => (Exit.isSuccess(exit) ? Effect.void : invalidateRefs(target, registry)),
   };
 
@@ -372,7 +372,10 @@ export function createVcsEnvironmentAtoms<R, E>(
       label: "environment-data:vcs:status",
       idleTtlMs: VCS_STATUS_IDLE_TTL_MS,
       subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.subscribeVcsStatus>) =>
-        subscribe(WS_METHODS.subscribeVcsStatus, input).pipe(
+        subscribe(WS_METHODS.subscribeVcsStatus, {
+          ...input,
+          omitWorkingTreeFiles: input.omitWorkingTreeFiles ?? true,
+        }).pipe(
           Stream.mapAccum(
             () => null as VcsStatusResult | null,
             (current, event) => {
@@ -402,8 +405,12 @@ export function createVcsEnvironmentAtoms<R, E>(
     refreshLocalStatusForPicker: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:refresh-local-status-for-picker",
       tag: WS_METHODS.vcsRefreshStatus,
-      execute: (input: { readonly cwd: string }) =>
-        requestGuarded(WS_METHODS.vcsRefreshStatus, { cwd: input.cwd, localOnly: true }),
+      execute: (input: { readonly cwd: string; readonly omitResult?: boolean }) =>
+        requestGuarded(WS_METHODS.vcsRefreshStatus, {
+          cwd: input.cwd,
+          localOnly: true,
+          omitResult: input.omitResult ?? true,
+        }),
       ...refreshStatusChangedRefs,
     }),
     createWorktree: createEnvironmentRpcCommand(runtime, {

@@ -72,6 +72,50 @@ it("rereads the Uncommitted list when a different file changes at the same total
   first();
 });
 
+it("rereads the Uncommitted list when filesOmitted uses filesDigest at the same totals", async () => {
+  let reads = 0;
+  const query = Atom.make(() => (reads += 1)).pipe(Atom.keepAlive);
+  const registry = AtomRegistry.make();
+  const omittedStatus = (filesDigest: string) =>
+    decodeStatus({
+      isRepo: true,
+      hasPrimaryRemote: true,
+      isDefaultRef: false,
+      refName: "dev",
+      hasWorkingTreeChanges: true,
+      workingTree: {
+        rootPath: "/repo",
+        files: [],
+        filesOmitted: true,
+        fileCount: 1,
+        filesDigest,
+        insertions: 1,
+        deletions: 0,
+      },
+      hasUpstream: true,
+      aheadCount: 0,
+      behindCount: 0,
+      pr: null,
+    });
+  const read = (current: VcsStatusResult) => {
+    const detail = workingTreeStatusRevision(current);
+    return registry.mount(revisionedQuery(query, null, detail === undefined ? {} : { detail }));
+  };
+
+  const first = read(omittedStatus("digest-a"));
+  await Promise.resolve();
+  expect(reads).toBe(1);
+
+  read(omittedStatus("digest-a"));
+  await Promise.resolve();
+  expect(reads).toBe(1);
+
+  read(omittedStatus("digest-b"));
+  await Promise.resolve();
+  expect(reads).toBe(2);
+  first();
+});
+
 it("rereads the branch diff when the first status it sees is for a branch checked out since", async () => {
   let reads = 0;
   const query = Atom.make(() => (reads += 1)).pipe(Atom.keepAlive);
