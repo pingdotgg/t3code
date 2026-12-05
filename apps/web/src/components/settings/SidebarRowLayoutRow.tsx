@@ -35,7 +35,6 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem } from "../../hooks/useLocalStorage";
-import { useSupportsMultiplePullRequests } from "../../hooks/useSupportsMultiplePullRequests";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import {
   resolveInitialThreadSidebarWidth,
@@ -53,6 +52,7 @@ import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import {
   type PreviewThread,
   previewThreads,
+  seededPreviewRandom,
   stageThread,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 
@@ -303,12 +303,6 @@ function SidebarRowLayoutEditor({
       onFinish: () => {
         sensorRef.current = null;
       },
-      // dnd-kit reports moves from an effect after rendering, so a quick release can end the drag
-      // before the last move arrives. The drop aims at the release point itself.
-      onDrop: (point) => {
-        releaseRef.current = point;
-        return false;
-      },
     }),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture Escape before child popups and release the sensor when the editor unmounts.
@@ -370,7 +364,6 @@ function SidebarRowLayoutEditor({
   };
   const endDrag = () => {
     geometryRef.current = null;
-    releaseRef.current = null;
     updateDrag(null);
   };
   const handleDragEnd = () => {
@@ -1353,7 +1346,7 @@ function Samples(props: {
   const context = useSampleContext();
   const threads = previewThreads({
     ...context.input,
-    random: props.seed === null ? null : seededRandom(props.seed),
+    random: props.seed === null ? null : seededPreviewRandom(props.seed),
   });
   // With several machines, some sample threads run on a second one.
   const remoteLabel = props.showsEnvironments

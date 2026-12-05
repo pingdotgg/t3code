@@ -3262,6 +3262,7 @@ describe("MessagesTimeline citations", () => {
         />
         {follow.showScrollToBottom ? (
           <ScrollToEndButton
+            visible
             summary={[]}
             bottom={4}
             onScrollToEnd={() => follow.scrollToEnd(true)}

@@ -667,7 +667,7 @@ it("closes the base-branch freshness popover when scrolling swaps the header", a
   document.head.append(style);
   using _style = { [Symbol.dispose]: () => style.remove() };
   await using screen = await render(
-    <div className="flex h-[600px] flex-col">{panel(false, staleDetail)}</div>,
+    <div className="flex h-[600px] flex-col">{panel(false, false, staleDetail)}</div>,
   );
   const triggers = screen.getByRole("button", {
     name: "This branch is out-of-date with main by 3 commits.",
