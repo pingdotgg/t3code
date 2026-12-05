@@ -266,9 +266,10 @@ function WorkspaceColumns(
   const settingsOpen = workspaceTabs?.settingsOpen ?? false;
   const openNewTask = startNewTask;
   // The cover detail rail needs room for thread tools above the fixed tabs.
-  // The unfolded Duo keeps compose in its detail bar.
+  // The unfolded Duo's sidebar carries compose; the detail bar takes it while the sidebar is hidden.
   const compose = useWorkspaceCompose();
-  const detailCompose = deviceType === "duo-unfolded" ? compose?.onPress : undefined;
+  const detailCompose =
+    deviceType === "duo-unfolded" && !panes.primarySidebarVisible ? compose?.onPress : undefined;
   // Pages a hidden tab opens as it's shown belong to the tab, so they appear in place.
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [shownPages, setShownPages] = useState({ headerOnly, keys: new Set<string>() });
@@ -421,8 +422,8 @@ function WorkspaceColumns(
               <WorkspaceEmptyDetail
                 tab={settingsOpen ? "settings" : selectedTab}
                 onStartNewTask={
-                  // Duo provides compose in the detail bar; iPad uses the empty-state action.
-                  detailCompose ? undefined : openNewTask
+                  // Duo provides compose in a bar; iPad uses the empty-state action.
+                  deviceType === "duo-unfolded" && compose ? undefined : openNewTask
                 }
               />
             </ColumnContent>

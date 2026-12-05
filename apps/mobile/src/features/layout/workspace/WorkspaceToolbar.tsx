@@ -45,7 +45,7 @@ export function WorkspaceToolbar(props: {
   const duoSearch = NATIVE_LIQUID_GLASS_SUPPORTED && isDuoDevice(deviceType);
   const bottomSearch = duoSearch && sidebarTabs !== "picker";
   const compose = useWorkspaceCompose();
-  // On the Duo, compose sits in the list's bar when folded and the detail column's when unfolded.
+  // The folded Duo has no tab dock, so compose sits in the list's bar.
   const nativeToolbarCompose =
     deviceType === "duo-folded" && compose !== null && activeNewTask === null;
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
@@ -144,7 +144,9 @@ export function WorkspaceToolbar(props: {
     return () => cancelAnimationFrame(frame);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Moving the search bar to the bottom toolbar restores its focus and query.
   }, [restoreSearch, tabActive, bottomSearch]);
-  const composeButton = nativeToolbarCompose ? (
+  const bottomCompose =
+    deviceType === "duo-unfolded" && bottomSearch && searchVisible && compose !== null;
+  const composeButton = (
     <Toolbar.Button
       identifier="workspace-compose"
       accessibilityLabel={compose?.label}
@@ -152,7 +154,7 @@ export function WorkspaceToolbar(props: {
       onPress={compose?.onPress}
       separateBackground
     />
-  ) : null;
+  );
   const searchButton = foldedSearch ? (
     <Toolbar.Button
       identifier="workspace-search"
@@ -224,7 +226,7 @@ export function WorkspaceToolbar(props: {
           {selectedTab === "threads" && searchHistory.menu
             ? createNativeHeaderMenu(searchHistory.menu)
             : null}
-          {composeButton}
+          {nativeToolbarCompose ? composeButton : null}
           {compose === null ||
           isDuoDevice(deviceType) ||
           (deviceType === "pad" && layout.usesSplitView) ||
@@ -248,6 +250,8 @@ export function WorkspaceToolbar(props: {
       <Toolbar placement="bottom">
         {sidebarTabs === "toolbar" ? <WorkspaceTabToolbarButtons /> : null}
         {bottomSearch && searchVisible ? <Toolbar.SearchBarSlot /> : null}
+        {bottomCompose ? <Toolbar.Spacer width={8} /> : null}
+        {bottomCompose ? composeButton : null}
       </Toolbar>
     </>
   );
