@@ -101,21 +101,20 @@ function animateLens(lens: Animatable, view: PullBarView) {
   const tinted = visible && view.ready && isEnabled(view, view.shown);
   const shrink = visible ? 0 : LENS_HIDDEN_SHRINK;
   const swell = tinted ? LENS_READY_SWELL : 0;
-  lens.animateSpring(0.42, 0.72, () => {
+  return lens.animateSpring(0.42, 0.72, () => {
     lens.setTranslation((view.shown - (COUNT - 1) / 2) * ITEM, 0, 0);
     lens.setScale(
       (LENS_WIDTH + swell - shrink) / LENS_WIDTH,
       (LENS_HEIGHT + swell - shrink) / LENS_HEIGHT,
       1,
     );
-    lens.opacity = visible ? 1 : 0;
   });
 }
 
 /** The plain bar settles from 80% to full size as the pull opens, from its bottom edge. */
 function animateToolbar(toolbar: Animatable, stage: number) {
   const scale = stage === PULL_STAGE_OPEN ? 1 : stage === PULL_STAGE_EMERGING ? 0.9 : 0.8;
-  toolbar.animateSpring(0.35, 0.8, () => {
+  return toolbar.animateSpring(0.35, 0.8, () => {
     toolbar.setScale(scale, scale, 1);
     toolbar.setTranslation(0, (TOOLBAR_HEIGHT / 2) * (1 - scale), 0);
   });
@@ -148,6 +147,7 @@ export function ThreadPullBar(props: {
     (root: Animatable | null) => {
       if (root === null) return;
       let animator: Animator | null = null;
+      let accentAnimator: Animator | null = null;
       let stage = PULL_STAGE_HIDDEN;
       applyDistance(root, 0);
       const detach = controller.attach({
@@ -163,14 +163,19 @@ export function ThreadPullBar(props: {
           setView(next);
           const target = accent.current;
           if (target === null) return;
-          if (GLASS) animateLens(target, next);
-          else if (next.stage !== stage) animateToolbar(target, next.stage);
+          if (GLASS || next.stage !== stage) {
+            accentAnimator?.stopAnimation(true);
+            accentAnimator = GLASS ? animateLens(target, next) : animateToolbar(target, next.stage);
+            accentAnimator.startAnimation();
+          }
           stage = next.stage;
         },
         release: (durationMs) => {
+          animator?.stopAnimation(true);
           animator = root.animate(durationMs / 1000, AnimationCurve.EaseOut, () =>
             applyDistance(root, 0),
           );
+          animator.startAnimation();
         },
         run: (index) => {
           const action = THREAD_PULL_ACTIONS[index];
@@ -192,7 +197,6 @@ export function ThreadPullBar(props: {
     accent.current = target;
     if (target === null) return;
     if (GLASS) {
-      target.opacity = 0;
       target.setScale(
         (LENS_WIDTH - LENS_HIDDEN_SHRINK) / LENS_WIDTH,
         (LENS_HEIGHT - LENS_HIDDEN_SHRINK) / LENS_HEIGHT,
@@ -244,7 +248,7 @@ export function ThreadPullBar(props: {
             ref={attachAccent}
             interactive={false}
             isUserInteractionEnabled={false}
-            effect={lensTint === undefined ? "clear" : "regular"}
+            effect={view.selected < 0 ? "none" : lensTint === undefined ? "clear" : "regular"}
             tintColor={lensTint}
             style={{ cornerRadius: LENS_HEIGHT / 2 }}
             layout={{
