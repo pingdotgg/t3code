@@ -64,6 +64,31 @@ export const BotAvatar = Schema.Struct({
 });
 export type BotAvatar = typeof BotAvatar.Type;
 
+export const BotAppAccessLevel = Schema.Literals(["off", "read", "work"]);
+export type BotAppAccessLevel = typeof BotAppAccessLevel.Type;
+
+export const BotAppAccess = Schema.Struct({
+  level: BotAppAccessLevel,
+  browser: Schema.Boolean,
+  device: Schema.Boolean,
+});
+export type BotAppAccess = typeof BotAppAccess.Type;
+
+export const DEFAULT_BOT_APP_ACCESS: BotAppAccess = {
+  level: "off",
+  browser: false,
+  device: false,
+};
+
+export const normalizeBotAppAccess = (access: BotAppAccess | null | undefined): BotAppAccess => {
+  if (access == null || access.level === "off") return DEFAULT_BOT_APP_ACCESS;
+  return {
+    level: access.level,
+    browser: access.browser,
+    device: access.device,
+  };
+};
+
 export const BotProfile = Schema.Struct({
   id: BotId,
   name: TrimmedNonEmptyString,
@@ -71,6 +96,7 @@ export const BotProfile = Schema.Struct({
   instructions: Schema.String,
   avatar: BotAvatar,
   modelSelection: Schema.NullOr(ModelSelection),
+  appAccess: Schema.optional(BotAppAccess),
   workspacePath: TrimmedNonEmptyString,
   sectionId: Schema.NullOr(BotSectionId),
   isPrimary: Schema.Boolean,
@@ -311,6 +337,7 @@ export const BotCreateInput = Schema.Struct({
   instructions: Schema.optional(Schema.String),
   avatar: Schema.optional(BotAvatar),
   modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  appAccess: Schema.optional(BotAppAccess),
   sectionId: Schema.optional(Schema.NullOr(BotSectionId)),
 });
 export type BotCreateInput = typeof BotCreateInput.Type;
@@ -322,6 +349,7 @@ export const BotUpdateInput = Schema.Struct({
   instructions: Schema.optional(Schema.String),
   avatar: Schema.optional(BotAvatar),
   modelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  appAccess: Schema.optional(BotAppAccess),
   sectionId: Schema.optional(Schema.NullOr(BotSectionId)),
 });
 export type BotUpdateInput = typeof BotUpdateInput.Type;

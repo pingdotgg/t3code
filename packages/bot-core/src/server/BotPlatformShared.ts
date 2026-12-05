@@ -100,8 +100,10 @@ export const loadBotMcpMasterSecret = Effect.fn("BotPlatform.loadMasterSecret")(
   return secret.replaceAll("-", "");
 });
 
+export type BotExecutionEngine = "claude" | "antigravity" | "pi";
+
 export interface BotSessionIsolationConfig {
-  readonly engine: "claude" | "antigravity";
+  readonly engine: BotExecutionEngine;
   readonly botId: BotId;
   readonly threadId: ThreadId;
   readonly environment: Readonly<Record<string, string>>;
@@ -121,17 +123,22 @@ export interface BotSessionIsolationConfig {
 export const buildBotSessionIsolationConfig = (input: {
   readonly bot: BotProfile;
   readonly threadId: ThreadId;
-  readonly engine: "claude" | "antigravity";
+  readonly engine: BotExecutionEngine;
   readonly masterSecret: string;
   readonly loopbackPort: number;
   readonly stateDir: string;
   readonly connectedServiceNames?: ReadonlyArray<string>;
+  readonly boundProjectHints?: ReadonlyArray<string>;
 }): BotSessionIsolationConfig => {
   const token = mintBotMcpToken(input.masterSecret, input.bot.id);
   const url = `http://127.0.0.1:${input.loopbackPort}${BOT_MCP_ENDPOINT_PATH}`;
   const systemPromptAppend = [
     input.bot.instructions.trim(),
-    buildStaticBotSystemNote(input.bot, input.connectedServiceNames ?? []),
+    buildStaticBotSystemNote(
+      input.bot,
+      input.connectedServiceNames ?? [],
+      input.boundProjectHints ?? [],
+    ),
   ]
     .filter((part) => part.length > 0)
     .join("\n\n");
@@ -177,7 +184,7 @@ export class BotPlatformHooks extends Context.Service<
     ) => Effect.Effect<Option.Option<BotSession>, BotPlatformHooksError>;
     readonly isolationForThread: (input: {
       readonly threadId: ThreadId;
-      readonly engine: "claude" | "antigravity";
+      readonly engine: BotExecutionEngine;
     }) => Effect.Effect<BotSessionIsolationConfig | null, BotPlatformHooksError>;
     readonly turnMemoryContext: (
       threadId: ThreadId,

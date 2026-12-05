@@ -23,6 +23,7 @@ export const ensureBotRegistrySchema = Effect.fn("BotRegistry.ensureSchema")(fun
       avatar_cover_color TEXT NOT NULL,
       avatar_face_color TEXT NOT NULL,
       model_selection_json TEXT,
+      app_access_json TEXT,
       workspace_path TEXT NOT NULL,
       section_id TEXT REFERENCES bot_sections(id) ON DELETE SET NULL,
       is_primary INTEGER NOT NULL CHECK (is_primary IN (0, 1)),
@@ -34,6 +35,10 @@ export const ensureBotRegistrySchema = Effect.fn("BotRegistry.ensureSchema")(fun
       deleted_at TEXT
     )
   `;
+  const profileColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(bot_profiles)`;
+  if (!profileColumns.some((column) => column.name === "app_access_json")) {
+    yield* sql`ALTER TABLE bot_profiles ADD COLUMN app_access_json TEXT`;
+  }
   yield* sql`
     CREATE UNIQUE INDEX IF NOT EXISTS bot_profiles_one_primary
     ON bot_profiles(is_primary)

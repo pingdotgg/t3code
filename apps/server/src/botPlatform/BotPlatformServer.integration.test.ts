@@ -179,7 +179,7 @@ describe("BotPlatform server integration", () => {
         assert.strictEqual(listReply.status, 200);
         const tools = (listReply.body as { result: { tools: Array<{ name: string }> } }).result
           .tools;
-        assert.strictEqual(tools.length, 8);
+        assert.strictEqual(tools.length, 9);
         assert.include(
           tools.map((tool) => tool.name),
           "bot_service_search",

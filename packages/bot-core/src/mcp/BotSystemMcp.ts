@@ -6,7 +6,13 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import type { BotMcpConnectionsService, BotMcpToolCallResult } from "./BotMcpConnectionsService.ts";
+import type {
+  BotMcpConnectionsService,
+  BotMcpLazyToolDescriptor,
+  BotMcpToolCallResult,
+} from "./BotMcpConnectionsService.ts";
+
+export const BOT_T3_CODE_SERVICE_KEY = "t3-code";
 
 const TOKEN_PURPOSE = "t3-bot-mcp";
 const JSON_RPC = "2.0";
@@ -65,6 +71,7 @@ export interface BotSystemMcpRuntime {
     readonly limit?: number | undefined;
   }) => RuntimeEffect;
   readonly about: (input: { readonly botId: BotId }) => RuntimeEffect;
+  readonly workContext?: (input: { readonly botId: BotId }) => RuntimeEffect;
   readonly connectionList: (input: { readonly botId: BotId }) => RuntimeEffect;
   readonly connectionAdd: (input: {
     readonly botId: BotId;
@@ -137,6 +144,12 @@ const fullTools = [
   {
     name: "bot_about",
     description: "Read live facts about this bot and its app.",
+    inputSchema: objectSchema({}),
+  },
+  {
+    name: "bot_work_context",
+    description:
+      "Inspect where the user is currently working in T3 Code (bound projects, all projects, and active, waiting, or failed threads).",
     inputSchema: objectSchema({}),
   },
   {
@@ -239,6 +252,19 @@ const serviceCallPayload = (result: BotMcpToolCallResult) => ({
   isError: false,
 });
 
+export interface BotT3AppMcpBridge {
+  readonly searchToolsForBot: (input: {
+    readonly botId: BotId;
+    readonly query?: string | undefined;
+    readonly limit?: number | undefined;
+  }) => Effect.Effect<ReadonlyArray<BotMcpLazyToolDescriptor>, unknown>;
+  readonly callToolForBot: (input: {
+    readonly botId: BotId;
+    readonly toolName: string;
+    readonly arguments?: unknown;
+  }) => Effect.Effect<BotMcpToolCallResult, unknown>;
+}
+
 export const handleBotMcpRequest = Effect.fn("BotSystemMcp.handleRequest")(function* (input: {
   readonly masterSecret: string;
   readonly authorization: string | undefined;
@@ -250,6 +276,7 @@ export const handleBotMcpRequest = Effect.fn("BotSystemMcp.handleRequest")(funct
     BotMcpConnectionsService["Service"],
     "searchToolsForBot" | "callToolForBot"
   >;
+  readonly t3AppBridge?: BotT3AppMcpBridge | undefined;
 }) {
   const bearer = /^Bearer\s+(.+)$/i.exec(input.authorization ?? "")?.[1];
   const botId =
@@ -339,6 +366,20 @@ export const handleBotMcpRequest = Effect.fn("BotSystemMcp.handleRequest")(funct
     }
     case "bot_about":
       return yield* run(input.runtime.about({ botId: bot }));
+    case "bot_work_context":
+      if (input.runtime.workContext === undefined) {
+        return rpcResult(
+          id,
+          toolPayload({
+            access: { level: "off", browser: false, device: false },
+            boundProjects: [],
+            projects: [],
+            activeWork: [],
+            summary: { runningCount: 0, waitingCount: 0, failedCount: 0, totalProjects: 0 },
+          }),
+        );
+      }
+      return yield* run(input.runtime.workContext({ botId: bot }));
     case "bot_connection": {
       const action = requiredString(args.action);
       if (action === "list") return yield* run(input.runtime.connectionList({ botId: bot }));
@@ -368,23 +409,67 @@ export const handleBotMcpRequest = Effect.fn("BotSystemMcp.handleRequest")(funct
       return rpcError(id, -32602, "action must be list, add, sign_in, or remove.");
     }
     case "bot_service_search": {
+      const requestedServiceKey = optionalString(args.serviceKey);
+      const query = optionalString(args.query);
+      const maxResults = optionalLimit(args.limit);
+      if (requestedServiceKey === BOT_T3_CODE_SERVICE_KEY) {
+        if (input.t3AppBridge === undefined) {
+          return rpcResult(id, toolPayload({ tools: [] }));
+        }
+        const t3Result = yield* Effect.result(
+          input.t3AppBridge.searchToolsForBot({ botId: bot, query, limit: maxResults }),
+        );
+        return Result.isSuccess(t3Result)
+          ? rpcResult(id, toolPayload({ tools: t3Result.success }))
+          : rpcError(id, -32000, "Tool execution failed.");
+      }
       const result = yield* Effect.result(
         input.connections.searchToolsForBot({
           botId: bot,
-          query: optionalString(args.query),
-          serviceKey: optionalString(args.serviceKey),
-          limit: optionalLimit(args.limit),
+          query,
+          serviceKey: requestedServiceKey,
+          limit: maxResults,
         }),
       );
-      return Result.isSuccess(result)
-        ? rpcResult(id, toolPayload({ tools: result.success }))
-        : rpcError(id, -32000, "Tool execution failed.");
+      if (Result.isFailure(result)) {
+        return rpcError(id, -32000, "Tool execution failed.");
+      }
+      const merged = [...result.success];
+      if (requestedServiceKey === undefined && input.t3AppBridge !== undefined) {
+        const t3Result = yield* Effect.result(
+          input.t3AppBridge.searchToolsForBot({ botId: bot, query, limit: maxResults }),
+        );
+        if (Result.isSuccess(t3Result)) {
+          merged.push(...t3Result.success);
+        }
+      }
+      return rpcResult(
+        id,
+        toolPayload({
+          tools: maxResults === undefined ? merged : merged.slice(0, maxResults),
+        }),
+      );
     }
     case "bot_service_call": {
       const serviceKey = requiredString(args.serviceKey);
       const serviceToolName = requiredString(args.toolName);
       if (serviceKey === null || serviceToolName === null) {
         return rpcError(id, -32602, "serviceKey and toolName are required.");
+      }
+      if (serviceKey === BOT_T3_CODE_SERVICE_KEY) {
+        if (input.t3AppBridge === undefined) {
+          return rpcError(id, -32000, "T3 Code app access is unavailable.");
+        }
+        const t3CallResult = yield* Effect.result(
+          input.t3AppBridge.callToolForBot({
+            botId: bot,
+            toolName: serviceToolName,
+            arguments: args.arguments,
+          }),
+        );
+        return Result.isSuccess(t3CallResult)
+          ? rpcResult(id, serviceCallPayload(t3CallResult.success))
+          : rpcError(id, -32000, "Tool execution failed.");
       }
       const result = yield* Effect.result(
         input.connections.callToolForBot({

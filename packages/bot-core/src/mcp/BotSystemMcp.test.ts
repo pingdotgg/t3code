@@ -96,6 +96,7 @@ describe("BotSystemMcp", () => {
           "bot_memory_forget",
           "bot_history_search",
           "bot_about",
+          "bot_work_context",
           "bot_connection",
           "bot_service_search",
           "bot_service_call",

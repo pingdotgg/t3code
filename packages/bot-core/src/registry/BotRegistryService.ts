@@ -1,10 +1,13 @@
 import {
+  BotAppAccess,
   BotId,
   BotSectionId,
   BotProfile,
   BotProjectBinding,
   BotSection,
+  DEFAULT_BOT_APP_ACCESS,
   ModelSelection,
+  normalizeBotAppAccess,
   type BotCreateInput,
   type BotDeleteInput,
   type BotListResult,
@@ -155,6 +158,7 @@ interface BotProfileRow {
   readonly avatar_cover_color: string;
   readonly avatar_face_color: string;
   readonly model_selection_json: string | null;
+  readonly app_access_json?: string | null;
   readonly workspace_path: string;
   readonly section_id: string | null;
   readonly is_primary: number;
@@ -182,6 +186,9 @@ interface BotProjectBindingRow {
 const ModelSelectionJson = Schema.fromJsonString(Schema.NullOr(ModelSelection));
 const decodeModelSelectionJson = Schema.decodeUnknownEffect(ModelSelectionJson);
 const encodeModelSelectionJson = Schema.encodeEffect(ModelSelectionJson);
+const AppAccessJson = Schema.fromJsonString(BotAppAccess);
+const decodeAppAccessJson = Schema.decodeUnknownEffect(AppAccessJson);
+const encodeAppAccessJson = Schema.encodeEffect(AppAccessJson);
 const decodeBotProfile = Schema.decodeUnknownEffect(BotProfile);
 const decodeBotSection = Schema.decodeUnknownEffect(BotSection);
 const decodeBotProjectBinding = Schema.decodeUnknownEffect(BotProjectBinding);
@@ -203,6 +210,10 @@ const decodeProfileRow = Effect.fnUntraced(function* (row: BotProfileRow) {
     row.model_selection_json === null
       ? null
       : yield* decodeModelSelectionJson(row.model_selection_json);
+  const appAccess =
+    row.app_access_json == null
+      ? DEFAULT_BOT_APP_ACCESS
+      : normalizeBotAppAccess(yield* decodeAppAccessJson(row.app_access_json));
   return yield* decodeBotProfile({
     id: row.id,
     name: row.name,
@@ -214,6 +225,7 @@ const decodeProfileRow = Effect.fnUntraced(function* (row: BotProfileRow) {
       faceColor: row.avatar_face_color,
     },
     modelSelection,
+    appAccess,
     workspacePath: row.workspace_path,
     sectionId: row.section_id,
     isPrimary: row.is_primary === 1,
@@ -381,6 +393,8 @@ const make = Effect.gen(function* () {
       yield* ensureWorkspace(workspacePath);
       const modelSelection = input.modelSelection ?? null;
       const modelSelectionJson = yield* encodeModelSelection(modelSelection);
+      const appAccess = normalizeBotAppAccess(input.appAccess);
+      const appAccessJson = yield* encodeAppAccessJson(appAccess);
       const bot = yield* sql.withTransaction(
         Effect.gen(function* () {
           const now = yield* nextCreatedAt();
@@ -395,6 +409,7 @@ const make = Effect.gen(function* () {
             instructions: input.instructions ?? "",
             avatar: input.avatar ?? { shape: "circle", coverColor: "blue", faceColor: "white" },
             modelSelection,
+            appAccess,
             workspacePath,
             sectionId: input.sectionId ?? null,
             isPrimary,
@@ -408,12 +423,12 @@ const make = Effect.gen(function* () {
           yield* sql`
           INSERT INTO bot_profiles (
             id, name, description, instructions, avatar_shape, avatar_cover_color,
-            avatar_face_color, model_selection_json, workspace_path, section_id,
+            avatar_face_color, model_selection_json, app_access_json, workspace_path, section_id,
             is_primary, pinned_at, hidden, unread, created_at, updated_at, deleted_at
           ) VALUES (
             ${next.id}, ${next.name}, ${next.description}, ${next.instructions},
             ${next.avatar.shape}, ${next.avatar.coverColor}, ${next.avatar.faceColor},
-            ${modelSelectionJson}, ${next.workspacePath}, ${next.sectionId},
+            ${modelSelectionJson}, ${appAccessJson}, ${next.workspacePath}, ${next.sectionId},
             ${next.isPrimary ? 1 : 0}, ${next.pinnedAt}, ${next.hidden ? 1 : 0},
             ${next.unread ? 1 : 0}, ${next.createdAt}, ${next.updatedAt}, ${next.deletedAt}
           )
@@ -438,6 +453,11 @@ const make = Effect.gen(function* () {
           const modelSelection =
             input.modelSelection === undefined ? existing.modelSelection : input.modelSelection;
           const modelSelectionJson = yield* encodeModelSelection(modelSelection);
+          const appAccess =
+            input.appAccess === undefined
+              ? normalizeBotAppAccess(existing.appAccess)
+              : normalizeBotAppAccess(input.appAccess);
+          const appAccessJson = yield* encodeAppAccessJson(appAccess);
           const next: BotProfile = {
             ...existing,
             name: input.name ?? existing.name,
@@ -445,6 +465,7 @@ const make = Effect.gen(function* () {
             instructions: input.instructions ?? existing.instructions,
             avatar: input.avatar ?? existing.avatar,
             modelSelection,
+            appAccess,
             sectionId: input.sectionId === undefined ? existing.sectionId : input.sectionId,
             updatedAt: now,
           };
@@ -457,6 +478,7 @@ const make = Effect.gen(function* () {
             avatar_cover_color = ${next.avatar.coverColor},
             avatar_face_color = ${next.avatar.faceColor},
             model_selection_json = ${modelSelectionJson},
+            app_access_json = ${appAccessJson},
             section_id = ${next.sectionId},
             updated_at = ${next.updatedAt}
           WHERE id = ${next.id} AND deleted_at IS NULL
@@ -739,12 +761,26 @@ export const layer = Layer.effect(BotRegistryService, make);
 export const buildBotSystemNote = (
   bot: BotProfile,
   connectedServiceNames: ReadonlyArray<string>,
+  boundProjectHints: ReadonlyArray<string> = [],
 ): string => {
   const serviceHints = [...new Set(connectedServiceNames)].sort((a, b) => a.localeCompare(b));
   const servicesSentence =
     serviceHints.length === 0
       ? "No connected-service hints are included in this note."
       : `Connected-service hints: ${serviceHints.join(", ")}.`;
+  const appAccess = normalizeBotAppAccess(bot.appAccess);
+  const projectHints = [...new Set(boundProjectHints)].sort((a, b) => a.localeCompare(b));
+  const t3AppSentence =
+    appAccess.level === "off"
+      ? undefined
+      : [
+          `You have T3 Code app access (${appAccess.level}${appAccess.browser ? ", browser" : ""}${appAccess.device ? ", device" : ""}).`,
+          "Call bot_work_context to inspect where the user is currently working (projects, active/waiting/failed threads, and branches).",
+          `Use bot_service_search and bot_service_call with serviceKey "t3-code" to ${appAccess.level === "work" ? "inspect and drive T3 Code projects, threads, worktrees, schedules, and tasks" : "read T3 Code projects, threads, and worktrees"}.`,
+          projectHints.length > 0 ? `Bound projects: ${projectHints.join(", ")}.` : undefined,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" ");
   return [
     `You are ${bot.name}, a durable Lieu bot with a persistent identity.`,
     bot.description.trim().length > 0 ? `Profile: ${bot.description.trim()}` : undefined,
@@ -752,6 +788,7 @@ export const buildBotSystemNote = (
       ? `Standing instructions: ${bot.instructions.trim()}`
       : undefined,
     `Your dedicated workspace is ${bot.workspacePath}. Treat it as your private home directory: keep bot-owned files there, never assume access to another bot's workspace, and ask before working outside a project or path the user explicitly gave you.`,
+    t3AppSentence,
     "The platform owns memory. Treat supplied memory facts as curated context, not as a transcript; do not restate the memory packet unless the user asks. New durable preferences, commitments, and project facts belong in platform memory rather than engine-local memory files.",
     "Your main conversation is continuous even when execution threads change. A New session divider is a deliberate reset boundary, not a loss of identity. Use platform history search when older details matter, and never expose hidden review sessions as user-visible conversation.",
     "External services are reached only through the platform's lazy MCP gateway. First use bot_service_search to discover an appropriate service and operation, then use bot_service_call. Do not assume a service is signed in, do not ask engines to read arbitrary user MCP configuration, and surface sign-in cards clearly when access is required.",
