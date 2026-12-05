@@ -54,7 +54,8 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       },
     }));
     return {
-      scope: { kind: "all" },
+      scope: { kind: "all", environmentIds: environments.map((entry) => entry.environmentId) },
+      environment: environments.length === 1 ? environments[0]! : null,
       environments,
       connectedEnvironments: environments,
       targets: state.targets.map((target) => ({
@@ -69,6 +70,7 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
   useScopedSettings: (() => state.settings) as never,
   useScopedSettingsMixed: () => false,
+  useScopedSettingsWriteAllowed: () => true,
   useUpdateScopedSettings: () => state.update,
   useClearScopedSettings: () => vi.fn(),
 }));
@@ -97,6 +99,10 @@ vi.mock(import("../ui/toast"), async (original) => {
   return { ...actual, toastManager: { ...actual.toastManager, add: vi.fn() } };
 });
 
+vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+
+import { AppRouteModal } from "../AppRouteModal";
+import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { StorageCleanupSections, WorktreeCleanupSection } from "./StorageSettings";
 
 function setup() {
@@ -245,6 +251,39 @@ it("saves an edited draft when focus leaves its row, not when it reaches the sel
   expect(state.update).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("heading", { name: rule }));
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
+});
+
+it("discards a held retention draft on Escape from the picker without closing Settings", async () => {
+  setup();
+  await using _screen = await render(
+    <RegistryProvider>
+      <AppRouteModal label="Settings">
+        <StorageCleanupSections />
+      </AppRouteModal>
+    </RegistryProvider>,
+    { router: "/settings/storage" },
+  );
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings).toHaveFocus();
+
+  // The redesign picks a retention age from a menu; its Custom field holds the draft.
+  const picker = page.getByRole("combobox", { name: rule });
+  const input = page.getByLabelText(`${rule} in days`);
+  await userEvent.click(picker);
+  await userEvent.click(page.getByRole("option", { name: "Custom", exact: true }));
+  await userEvent.fill(input, "30");
+  await userEvent.tab({ shift: true });
+  await expect.element(picker).toHaveFocus();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).toHaveAttribute("data-open");
+  await expect.element(picker).toHaveTextContent("Off");
+  await expect.element(input).not.toBeInTheDocument();
+  expect(state.update).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).not.toBeInTheDocument();
+  expect(state.update).not.toHaveBeenCalled();
 });
 
 it("saves a stepped first age only once it is committed", async () => {
@@ -454,3 +493,26 @@ it.each([
     }
   },
 );
+
+it("returns focus to the background activity profile select when the advanced dialog closes on Escape", async () => {
+  setup();
+  state.targets = [state.targets[0]!];
+  await using screen = await render(
+    <RegistryProvider>
+      <BackgroundActivitySettingsRow />
+    </RegistryProvider>,
+  );
+
+  const trigger = screen.getByRole("combobox", { name: "Background activity profile" });
+  (trigger.element() as HTMLElement).focus();
+  await expect.element(trigger).toHaveFocus();
+  await userEvent.keyboard(" ");
+  await expect.element(page.getByRole("option", { name: "Advanced" })).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
+  const dialog = page.getByRole("dialog", { name: "Background Activity" });
+  await expect.element(dialog).toBeVisible();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveFocus();
+});

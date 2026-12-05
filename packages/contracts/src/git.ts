@@ -92,12 +92,12 @@ export const VcsRef = Schema.Struct({
   isDefault: Schema.Boolean,
   /** Unix seconds of the ref's last commit, for the picker's age column. */
   lastCommitAt: Schema.optional(NonNegativeInt),
-  worktreePath: TrimmedNonEmptyStringSchema.pipe(Schema.NullOr),
+  worktreePath: NonBlankString.pipe(Schema.NullOr),
 });
 export type VcsRef = typeof VcsRef.Type;
 
 const VcsWorktree = Schema.Struct({
-  path: TrimmedNonEmptyStringSchema,
+  path: NonBlankString,
   refName: GitRefName,
 });
 const GitResolvedPullRequest = Schema.Struct({
@@ -162,22 +162,22 @@ export const VcsListRefsInput = Schema.Struct({
 export type VcsListRefsInput = typeof VcsListRefsInput.Type;
 
 export const VcsCreateWorktreeInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
   refName: GitRefName,
   newRefName: Schema.optional(GitRefName),
   baseRefName: Schema.optional(GitRefName),
-  path: Schema.NullOr(TrimmedNonEmptyStringSchema),
+  path: Schema.NullOr(NonBlankString),
 });
 export type VcsCreateWorktreeInput = typeof VcsCreateWorktreeInput.Type;
 
 export const GitPullRequestRefInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
   reference: GitPullRequestReference,
 });
 export type GitPullRequestRefInput = typeof GitPullRequestRefInput.Type;
 
 export const GitPreparePullRequestThreadInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
   reference: GitPullRequestReference,
   mode: GitPreparePullRequestThreadMode,
   threadId: Schema.optional(ThreadId),
@@ -185,8 +185,8 @@ export const GitPreparePullRequestThreadInput = Schema.Struct({
 export type GitPreparePullRequestThreadInput = typeof GitPreparePullRequestThreadInput.Type;
 
 export const VcsRemoveWorktreeInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
-  path: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
+  path: NonBlankString,
   force: Schema.optional(Schema.Boolean),
 });
 export type VcsRemoveWorktreeInput = typeof VcsRemoveWorktreeInput.Type;
@@ -210,7 +210,7 @@ export const VcsSwitchRefInput = Schema.Struct({
 export type VcsSwitchRefInput = typeof VcsSwitchRefInput.Type;
 
 export const VcsInitInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
   kind: Schema.optional(VcsDriverKind),
 });
 export type VcsInitInput = typeof VcsInitInput.Type;
@@ -334,7 +334,7 @@ export type GitResolvePullRequestResult = typeof GitResolvePullRequestResult.Typ
 export const GitPreparePullRequestThreadResult = Schema.Struct({
   pullRequest: GitResolvedPullRequest,
   branch: GitRefName,
-  worktreePath: TrimmedNonEmptyStringSchema.pipe(Schema.NullOr),
+  worktreePath: NonBlankString.pipe(Schema.NullOr),
   /** False when local commits or edits prevented a reused worktree from reaching the PR head. */
   isOnPullRequestHead: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
 });
@@ -447,7 +447,7 @@ export class GitManagerError extends Schema.TaggedError<GitManagerError>()("GitM
 export class GitPullRequestMaterializationError extends Schema.TaggedError<GitPullRequestMaterializationError>()(
   "GitPullRequestMaterializationError",
   {
-    cwd: TrimmedNonEmptyStringSchema,
+    cwd: NonBlankString,
     pullRequestNumber: PositiveInt,
     headRepository: Schema.NullOr(TrimmedNonEmptyStringSchema),
     headBranch: GitRefName,

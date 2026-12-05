@@ -22,14 +22,15 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ProjectedTurnItem,
   type ServerProvider,
+  type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
   createRef,
   Profiler,
   StrictMode,
-  useState,
   useRef,
+  useState,
   type ComponentProps,
   type ReactElement,
 } from "react";
@@ -47,6 +48,8 @@ import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { timelineGapDevApi } from "./TimelineGapRecorder";
 import { LayoutPaneContext, type LayoutPaneState } from "../../layout/layoutPaneContext";
+import { ScrollToEndButton } from "./TimelineOverlays";
+import { useTimelineFollow } from "./useTimelineFollow";
 import { V2LifecycleRow } from "./V2LifecycleRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { TimelineApprovalCard } from "./TimelinePendingApprovalRow";
@@ -676,6 +679,7 @@ describe("MessagesTimeline work rows", () => {
             message(`Earlier context ${index}`, {}, `context-${index}`),
           ),
           message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
+          work("work-step", { runId, label: "Ran check", tone: "tool" }),
           message("Done", { role: "assistant", runId }, "final"),
         ]}
       />,
@@ -725,7 +729,8 @@ describe("MessagesTimeline work rows", () => {
       );
     });
     await vi.waitFor(() => {
-      expect(fadedRowIds).toEqual(["entry-progress"]);
+      // The redesign draws the revealed work step as its own row, so it fades in too.
+      expect(fadedRowIds).toEqual(["entry-progress", "work-step"]);
       expect(viewport.querySelector("[data-fold-reveal]")).toBeNull();
     });
   });
@@ -741,6 +746,7 @@ describe("MessagesTimeline work rows", () => {
         message(`Earlier context ${index}`, {}, `context-${index}`),
       ),
       message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
+      work("work-step", { runId, label: "Ran check", tone: "tool" }),
       message("Done", { role: "assistant", runId }, "final"),
     ];
     await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
@@ -1631,6 +1637,8 @@ describe("MessagesTimeline messages", () => {
     const snapshot = () =>
       timelineGapDevApi.checkGapsNow().find((report) => report.threadKey === props.routeThreadKey)!;
     await vi.waitFor(() => expect(screen.text()).toContain("Turn 119:"));
+    // The recorder is a lazy chunk; it measures once it has mounted.
+    await vi.waitFor(() => expect(snapshot()).toBeDefined());
     const state = props.listRef.current!.getState();
     const slots = Array.from({ length: state.endBuffered - state.startBuffered + 1 }, (_, i) => {
       const index = state.startBuffered + i;
@@ -1638,6 +1646,8 @@ describe("MessagesTimeline messages", () => {
       return { index, slot, parent: slot.parentNode!, next: slot.nextSibling };
     });
     expect(snapshot().findings).toEqual([]);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    expect(Math.abs(snapshot().listScroll! - viewport.scrollTop)).toBeLessThan(2);
     try {
       for (const { slot } of slots) slot.remove();
       const report = snapshot();
@@ -1736,6 +1746,37 @@ describe("MessagesTimeline messages", () => {
     const [report] = overlapReports();
     expect(report!.durationMs).toBeGreaterThanOrEqual(100);
     expect(report!.largestPx).toBeGreaterThanOrEqual(110);
+  });
+
+  it("reports a scroll through rows that were not drawn, not one over the space under the last row", async () => {
+    setup();
+    localStorage.removeItem("t3dev:timeline-gap-reports");
+    using _timers = fakeTimers();
+    const props = baseProps();
+    const entries = Array.from({ length: 120 }, (_, index) =>
+      message(`Turn ${index}:\n\n${"x ".repeat(200)}`, {}, `travel-${index}`),
+    );
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={entries} contentInsetEndAdjustment={200} />,
+    );
+    const travelReports = () =>
+      timelineGapDevApi
+        .gapReports()
+        .filter((report) => (report as { phase?: string }).phase === "scroll travel");
+    await vi.waitFor(() => expect(screen.text()).toContain("Turn 119:"));
+    await vi.waitFor(() => expect(timelineGapDevApi.checkGapsNow()).not.toEqual([]));
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const scrollInSteps = async (step: number) => {
+      for (let i = 0; i < 5; i++) {
+        viewport.scrollTop += step;
+        await act(() => vi.advanceTimersByTimeAsync(50));
+      }
+      await act(() => vi.advanceTimersByTimeAsync(100));
+    };
+    await scrollInSteps(-60);
+    expect(travelReports()).toEqual([]);
+    await scrollInSteps(-4000);
+    expect(travelReports()).toHaveLength(1);
   });
 
   it("re-measures rows its hidden pane sized at another width once the pane shows again", async () => {
@@ -2184,6 +2225,173 @@ describe("MessagesTimeline messages", () => {
     expect(shortfalls).toEqual(shortfalls.map(() => 0));
   });
 
+  it("keeps a running turn at its end when its older history lands", async () => {
+    setup();
+    const props = baseProps();
+    const reply = (id: string, paragraphs: number) =>
+      message(`Reply ${id}.\n\n`.repeat(paragraphs), { role: "assistant" }, id);
+    // The first window can start inside the running turn, below its prompt.
+    const latest = [reply("running", 4)];
+    const older = Array.from({ length: 9 }, (_, index) => [
+      message(`Prompt ${index}`, {}, `prompt-${index}`),
+      reply(`reply-${index}`, 30),
+    ]).flat();
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} isWorking timelineEntries={latest} />,
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+
+    await screen.rerender(
+      <MessagesTimeline {...props} isWorking timelineEntries={[...older, ...latest]} />,
+    );
+    await vi.waitFor(
+      () => {
+        expect(screen.text()).toContain("Prompt 8");
+        expect(distanceFromEnd()).toBeLessThan(2);
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it("keeps a running turn's rows in place in the frames after its older history lands", async () => {
+    setup();
+    const props = baseProps();
+    const reply = (id: string, paragraphs: number) =>
+      message(`Reply ${id}.\n\n`.repeat(paragraphs), { role: "assistant" }, id);
+    const latest = [message("Prompt latest", {}, "prompt-latest"), reply("running", 30)];
+    const older = Array.from({ length: 9 }, (_, index) => [
+      message(`Prompt ${index}`, {}, `prompt-${index}`),
+      reply(`reply-${index}`, 30),
+    ]).flat();
+    // Settled at the end, then a turn starts.
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={latest} />,
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+      expect(props.listRef.current!.getState().isFollowingEnd).toBe(true);
+    });
+    await screen.rerender(<MessagesTimeline {...props} isWorking timelineEntries={latest} />);
+    // An animated follow still in flight when rows land is left to the list (it skips its anchor).
+    let lastScrollTop = -1;
+    let stillChecks = 0;
+    await vi.waitFor(() => {
+      stillChecks = viewport.scrollTop === lastScrollTop ? stillChecks + 1 : 0;
+      lastScrollTop = viewport.scrollTop;
+      expect(stillChecks).toBeGreaterThanOrEqual(8);
+    });
+    const runningBottom = () => {
+      const row = screen.container.querySelector('[data-message-id="running"]');
+      return row ? row.getBoundingClientRect().bottom - viewport.getBoundingClientRect().top : null;
+    };
+    const before = runningBottom();
+    expect(before).not.toBeNull();
+    const rowsBefore = props.listRef.current!.getState().data.length;
+
+    // An animated end-follow would start from the offset the older rows pushed down and scroll
+    // through them, so the reply moves with every scroll event until it is back.
+    const moves: number[] = [];
+    const recordMove = () =>
+      moves.push(Math.round(Math.abs((runningBottom() ?? Infinity) - before!)));
+    viewport.addEventListener("scroll", recordMove);
+    using _listening = {
+      [Symbol.dispose]: () => viewport.removeEventListener("scroll", recordMove),
+    };
+    await screen.rerender(
+      <MessagesTimeline {...props} isWorking timelineEntries={[...older, ...latest]} />,
+    );
+    recordMove();
+    stillChecks = 0;
+    await vi.waitFor(
+      () => {
+        stillChecks = viewport.scrollTop === lastScrollTop ? stillChecks + 1 : 0;
+        lastScrollTop = viewport.scrollTop;
+        expect(stillChecks).toBeGreaterThanOrEqual(8);
+      },
+      { timeout: 3000 },
+    );
+    expect(props.listRef.current!.getState().data.length).toBeGreaterThan(rowsBefore);
+    expect(moves).toEqual(moves.map(() => 0));
+  });
+
+  it("has a prompt that arrived while the window was hidden at the top before the first frame back", async () => {
+    setup();
+    const props = baseProps();
+    // Like a thread a scheduled task wakes: its first prompt arrives below earlier replies.
+    const replies = Array.from({ length: 8 }, (_, index) =>
+      message(`Reply ${index}.\n\n`.repeat(20), { role: "assistant" }, `reply-${index}`),
+    );
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={replies} />,
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() =>
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2),
+    );
+    // A hidden window runs no frames and fires no scroll events, so the list would miss a move.
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    using _shown = {
+      [Symbol.dispose]: () => Reflect.deleteProperty(document, "visibilityState"),
+    };
+
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        anchorMessageId={MessageId.make("prompt-new")}
+        timelineEntries={[...replies, message("Scheduled check", {}, "prompt-new")]}
+      />,
+    );
+    await vi.waitFor(() => expect(screen.text()).toContain("Scheduled check"));
+    const prompt = screen.container.querySelector('[data-message-id="prompt-new"]')!;
+    const promptOffset = () =>
+      prompt.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    await vi.waitFor(() => expect(prompt.getBoundingClientRect().height).toBeGreaterThan(0));
+
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+    // Before the first frame after the return.
+    expect(promptOffset()).toBeGreaterThanOrEqual(0);
+    expect(promptOffset()).toBeLessThan(120);
+  });
+
+  it("does not count undrawn HTML renders as tall as a tall one that was drawn", async () => {
+    setup();
+    const props = baseProps();
+    const render = (id: string): Entry => ({
+      id,
+      kind: "html-render",
+      createdAt: CREATED_AT,
+      runId: null,
+      htmlRender: { attachmentId: id, title: id, height: 200 },
+    });
+    // A render at the 20,000 px fit cap, drawn at the end, among many short ones above it.
+    const entries = [
+      ...Array.from({ length: 30 }, (_, index) => [
+        render(`render-${index}`),
+        message(`Reply ${index}`, { role: "assistant" }, `reply-${index}`),
+      ]).flat(),
+      render("render-tall"),
+    ];
+    await using _screen = await renderElement(
+      <MessagesTimeline
+        {...props}
+        renderHtmlRender={(row) => (
+          <div style={{ height: row.id === "render-tall" ? 20_000 : 200 }}>{row.id}</div>
+        )}
+        timelineEntries={entries}
+      />,
+    );
+    const list = props.listRef.current!;
+    await vi.waitFor(() =>
+      expect(list.getState().sizeAtIndex(entries.length - 1)).toBeGreaterThan(19_000),
+    );
+    expect(list.getState().contentLength).toBeLessThan(20_000 + 30 * 400);
+  });
+
   it("puts rows back in item order soon after a continuous scroll stops", async () => {
     setup();
     const props = baseProps();
@@ -2276,6 +2484,46 @@ describe("MessagesTimeline messages", () => {
     } finally {
       await session.send("Emulation.setEmulatedMedia", { features: [] });
     }
+  });
+
+  it("lands the minimap's previous turn on its prompt when older turns load during the jump", async () => {
+    const props = baseProps();
+    const reply = (id: string) => message("Reply.\n\n".repeat(60), { role: "assistant" }, id);
+    const turns = (ids: ReadonlyArray<string>) =>
+      ids.flatMap((id) => [message(id, {}, id), reply(`${id}-r`)]);
+    const recent = turns(["turn-5", "turn-6", "turn-7"]);
+    await using screen = await renderTimeline(recent, props);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const offsetOf = (id: string) => {
+      const row = screen.container.querySelector(`[data-message-id="${id}"]`);
+      return row ? row.getBoundingClientRect().top - viewport.getBoundingClientRect().top : null;
+    };
+    const turnAtTop = () =>
+      ["turn-5", "turn-6", "turn-7"].findLast((id) => (offsetOf(id) ?? Infinity) < 100) ?? null;
+    await vi.waitFor(() =>
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2),
+    );
+    const from = turnAtTop();
+    const target = from === "turn-7" ? "turn-6" : "turn-5";
+    const start = viewport.scrollTop;
+    await click(screen.button("Previous turn"));
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(start - 1));
+    // Older turns land above while the jump animates.
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[...turns(["turn-0", "turn-1", "turn-2", "turn-3", "turn-4"]), ...recent]}
+      />,
+    );
+    await vi.waitFor(
+      () => {
+        const offset = offsetOf(target);
+        expect(offset, `${target} offset from the viewport top`).not.toBeNull();
+        expect(offset!).toBeGreaterThanOrEqual(-2);
+        expect(offset!).toBeLessThan(120);
+      },
+      { timeout: 5000 },
+    );
   });
 
   it("dismisses the minimap preview card on Escape while keeping focus on the jump button", async () => {
@@ -2406,6 +2654,38 @@ describe("MessagesTimeline messages", () => {
     expect(screen.container.innerHTML).not.toContain("javascript:");
     await click(screen.button("Safe details"));
     expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
+  });
+
+  it("stills the busy fork glyph under reduced motion", async () => {
+    const fork = Promise.withResolvers<void>();
+    const projectedItem = v2Item("assistant_message", {
+      id: "assistant-fork",
+      messageId: "assistant-fork",
+      text: "Forkable answer",
+      streaming: false,
+    });
+    const session = cdp();
+    await session.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    try {
+      await using screen = await renderTimeline(
+        [
+          {
+            ...message("Forkable answer", { role: "assistant" }, "assistant-fork"),
+            projectedItem,
+          } as Entry,
+        ],
+        { onForkFromRun: () => fork.promise },
+      );
+      const button = screen.button("Fork from this response") as HTMLButtonElement;
+      await click(button);
+      expect(button.disabled).toBe(true);
+      expect(getComputedStyle(button.querySelector("svg")!).animationName).toBe("none");
+      await act(async () => fork.resolve());
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", { features: [] });
+    }
   });
 
   const disclosureModes = ["inline", "at-end", "delayed", "grouped-delayed", "grouped-end"];
@@ -2900,6 +3180,163 @@ describe("MessagesTimeline citations", () => {
     );
     await expect.element(screen.getByText("the cited answer")).toBeVisible();
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  function longCitationThreadEntries(): Entry[] {
+    return Array.from({ length: 22 }, (_, index) => {
+      const id =
+        index === 1 ? "cited-early" : index === 21 ? "cited-late" : `turn-message-${index}`;
+      const text =
+        index === 1
+          ? "the early cited answer near the top"
+          : index === 21
+            ? "the latest cited answer at the bottom"
+            : `Message ${index} with enough text to push the timeline past the viewport height.`;
+      return message(text, { role: index % 2 === 0 ? "user" : "assistant" }, id);
+    });
+  }
+
+  function citationRequestFor(
+    messageId: string,
+    text: string,
+    key: string,
+  ): NonNullable<TimelineProps["citationRequest"]> {
+    return {
+      key,
+      citation: {
+        version: 1,
+        environmentId: ENVIRONMENT_ID,
+        threadId: ThreadId.make("thread-cited"),
+        messageId: MessageId.make(messageId),
+        text,
+        start: 0,
+        end: text.length,
+        prefix: "",
+        suffix: "",
+      },
+    };
+  }
+
+  function CitationFollowTimeline({
+    entries,
+    routeThreadKey,
+    citationRequest,
+  }: {
+    entries: Entry[];
+    routeThreadKey: string;
+    citationRequest: NonNullable<TimelineProps["citationRequest"]> | null;
+  }) {
+    const [staticProps] = useState(baseProps);
+    const listRef = useRef<LegendListRef | null>(null);
+    const [, setTimelineAnchor] = useState<{
+      readonly threadKey: string | null;
+      readonly messageId: MessageId | null;
+    }>({ threadKey: routeThreadKey, messageId: null });
+    const follow = useTimelineFollow({
+      legendListRef: listRef,
+      composerTimelineInset: 0,
+      routeThreadKey,
+      activeThreadKey: routeThreadKey,
+      isServerThread: false,
+      serverProjection: null,
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: entries,
+      timelineAnchorMessageId: null,
+      setTimelineAnchor,
+    });
+    return (
+      <div className="relative flex h-80 w-[640px] flex-col">
+        <MessagesTimeline
+          {...staticProps}
+          listRef={listRef}
+          routeThreadKey={routeThreadKey}
+          displayThreadKey={routeThreadKey}
+          timelineEntries={entries}
+          citationRequest={citationRequest}
+          citationHistory={{ _tag: "found" }}
+          liveFollowEnabled={follow.timelineLiveFollowEnabled}
+          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onViewportAttach={follow.attachTimelineViewport}
+        />
+        {follow.showScrollToBottom ? (
+          <ScrollToEndButton
+            visible
+            summary={[]}
+            bottom={4}
+            onScrollToEnd={() => follow.scrollToEnd(true)}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  it("updates Scroll to end where a citation jump lands", async () => {
+    const entries = longCitationThreadEntries();
+    const routeThreadKey = `environment-local:thread-${Math.random().toString(36).slice(2)}`;
+    const session = cdp();
+    await session.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    try {
+      await using screen = await renderElement(
+        <CitationFollowTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          citationRequest={null}
+        />,
+      );
+      const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+      await vi.waitFor(() => {
+        expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight * 3);
+        expect(viewport.scrollTop).toBeGreaterThan(viewport.clientHeight);
+      });
+      await expect
+        .element(screen.getByRole("button", { name: "Scroll to end" }))
+        .not.toBeInTheDocument();
+
+      await screen.rerender(
+        <CitationFollowTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          citationRequest={citationRequestFor(
+            "cited-early",
+            "the early cited answer near the top",
+            "jump-early",
+          )}
+        />,
+      );
+      await vi.waitFor(() => {
+        expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+          "the early cited answer near the top",
+        );
+        expect(viewport.scrollTop).toBeLessThan(viewport.clientHeight);
+      });
+      await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+
+      await screen.rerender(
+        <CitationFollowTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          citationRequest={citationRequestFor(
+            "cited-late",
+            "the latest cited answer at the bottom",
+            "jump-late",
+          )}
+        />,
+      );
+      await vi.waitFor(() =>
+        expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+          "the latest cited answer at the bottom",
+        ),
+      );
+      await expect
+        .element(screen.getByRole("button", { name: "Scroll to end" }))
+        .not.toBeInTheDocument();
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", { features: [] });
+    }
   });
 });
 
@@ -4585,6 +5022,121 @@ describe("MessagesTimeline work rows", () => {
     expect(screen.text()).not.toContain("Paused at");
   });
 
+  it("keeps a failed handed-off worktree setup at the top of the running turn, drawn once", async () => {
+    using _turnWorkFold = withTurnWorkFold();
+    const runId = RunId.make("worktree-failed-setup-run");
+    const openTerminal = vi.fn();
+    const baseSetup: WorktreeSetupSnapshot = {
+      threadId: ThreadId.make("thread-setup"),
+      phase: "running",
+      startedAt: CREATED_AT,
+      endedAt: null,
+      branch: "t3/feature",
+      baseRef: "main",
+      worktreePath: "/repo/.t3/worktrees/feature",
+      setupScript: {
+        name: "Setup Worktree",
+        command: "pnpm install",
+        terminalId: "term-setup",
+      },
+      stages: [
+        {
+          id: "fetch",
+          status: "done",
+          startedAt: CREATED_AT,
+          endedAt: "2026-09-14T12:00:01.000Z",
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+        {
+          id: "checkout",
+          status: "done",
+          startedAt: "2026-09-14T12:00:01.000Z",
+          endedAt: "2026-09-14T12:00:05.000Z",
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+        {
+          id: "setup-script",
+          status: "running",
+          startedAt: "2026-09-14T12:00:05.000Z",
+          endedAt: null,
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+        {
+          id: "agent",
+          status: "done",
+          startedAt: "2026-09-14T12:00:05.000Z",
+          endedAt: "2026-09-14T12:00:06.000Z",
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+      ],
+      error: null,
+      sequence: 1,
+    };
+    const failedSetup: WorktreeSetupSnapshot = {
+      ...baseSetup,
+      phase: "done",
+      endedAt: "2026-09-14T12:00:07.000Z",
+      sequence: 2,
+      stages: baseSetup.stages.map((stage) =>
+        stage.id === "setup-script"
+          ? {
+              ...stage,
+              status: "failed" as const,
+              endedAt: "2026-09-14T12:00:07.000Z",
+              detail: "exited with 1",
+            }
+          : stage,
+      ),
+    };
+    const entries = [
+      message("Check setup", { runId }),
+      ...Array.from({ length: 16 }, (_, index) =>
+        message(`Working step ${index}`, { runId, role: "assistant" }, `setup-step-${index}`),
+      ),
+    ];
+    const props = {
+      ...baseProps(),
+      timelineEntries: entries,
+      isWorking: true,
+      activeTurnInProgress: true,
+      activeTurnStartedAt: CREATED_AT,
+      latestRun: {
+        runId,
+        status: "running" as const,
+        startedAt: "2026-09-14T12:00:06.000Z",
+        completedAt: null,
+      },
+      onOpenWorktreeSetupTerminal: openTerminal,
+    };
+
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} worktreeSetup={baseSetup} />,
+    );
+    expect(screen.container.querySelectorAll("[data-worktree-setup-phase]").length).toBe(1);
+
+    await screen.rerender(<MessagesTimeline {...props} worktreeSetup={failedSetup} />);
+    await expect.element(screen.getByText("Setup failed", { exact: true })).toBeVisible();
+    const sections = screen.container.querySelectorAll("[data-worktree-setup-phase]");
+    expect(sections.length).toBe(1);
+    expect(screen.container.querySelector('[data-timeline-row-kind="worktree-setup"]')).toBeNull();
+    const history = screen.container.querySelector('[role="region"][aria-label="Work history"]');
+    expect(history?.contains(sections[0]!)).toBe(true);
+    const laterStep = screen.getByText("Working step 14", { exact: true }).element();
+    expect(
+      sections[0]!.compareDocumentPosition(laterStep) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+    expect(openTerminal).toHaveBeenCalledWith("term-setup");
+  });
+
   it.each(["run-backed", "runless"] as const)(
     "folds the %s working history once it outgrows the collapsed window and keeps it open as the turn fold",
     async (kind) => {
@@ -4685,36 +5237,49 @@ describe("MessagesTimeline work rows", () => {
   it("expands every background group for a cited run and allows collapsing them again", async () => {
     using _turnWorkFold = withTurnWorkFold();
     const fixture = makeStreamingTimelineFixture("Cited response after the second update.");
+    const template = fixture.visibleTurnItems[0]!;
+    const row = (item: OrchestrationV2ProjectedTurnItem["item"]) => ({
+      ...template,
+      sourceItemId: item.id,
+      item,
+    });
+    // Two folds of two wake-ups each; the cited run woke in both, split by a typed message.
+    const wake = (id: string, runId: RunId, second: number) =>
+      row({
+        ...template.item,
+        ...fixture.base(id, runId, second),
+        type: "notification",
+        source: { kind: "background_task" },
+        outcome: "updated",
+        summary: "Background task updated",
+      });
+    const reply = (id: string, runId: RunId, second: number, text: string) =>
+      row({
+        ...fixture.base(id, runId, second),
+        type: "assistant_message",
+        messageId: MessageId.make(id),
+        text,
+        streaming: false,
+      });
+    const earlier = RunId.make("earlier-wake-run");
+    const between = RunId.make("between-wake-run");
     const entries = deriveTimelineEntriesFromVisibleTurnItems({
-      visibleTurnItems: fixture.visibleTurnItems
-        .filter(
-          (row) =>
-            row.item.type === "user_message" ||
-            (row.item.type === "assistant_message" && row.item.runId === fixture.runId),
-        )
-        .map((row): OrchestrationV2ProjectedTurnItem => ({
-          ...row,
-          item:
-            row.item.type === "user_message"
-              ? {
-                  ...row.item,
-                  runId: fixture.runId,
-                  type: "notification",
-                  source: { kind: "background_task" },
-                  outcome: "updated",
-                  summary: "Background task updated",
-                }
-              : row.item.type === "assistant_message"
-                ? { ...row.item, status: "completed", streaming: false }
-                : row.item,
-        })),
+      visibleTurnItems: [
+        wake("earlier-wake", earlier, 0),
+        reply("earlier-reply", earlier, 1, "Checked."),
+        wake("cited-wake-1", fixture.runId, 2),
+        wake("between-wake", between, 4),
+        reply("between-reply", between, 5, "No change."),
+        wake("cited-wake-2", fixture.runId, 6),
+        reply("live-assistant", fixture.runId, 7, "Cited response after the second update."),
+      ].map((item, position) => ({ ...item, position })),
       optimisticMessages: [],
     });
     const feedback = message("Feedback sent between updates.") as Extract<
       Entry,
       { kind: "message" }
     >;
-    const timelineEntries = [entries[0]!, feedback, ...entries.slice(1)];
+    const timelineEntries = [...entries.slice(0, 3), feedback, ...entries.slice(3)];
     const props = { ...baseProps(), timelineEntries };
     const citationRequest = {
       key: "second-background-group",
@@ -4731,7 +5296,7 @@ describe("MessagesTimeline work rows", () => {
       },
     };
     await using screen = await renderElement(<MessagesTimeline {...props} />);
-    const groups = () => screen.buttons("1 wake-up: Background task updated");
+    const groups = () => screen.buttons(/^2 wake-ups:/);
     await vi.waitFor(() =>
       expect(groups().map((node) => node.getAttribute("aria-expanded"))).toEqual([
         "false",
@@ -4787,6 +5352,40 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(groups()[0]!.getBoundingClientRect().top).toBe(headerTop));
   });
 
+  it("shows a running wake-up's work row instead of folding it", async () => {
+    using _turnWorkFold = withTurnWorkFold();
+    const fixture = makeStreamingTimelineFixture("Checking the nightly build");
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: fixture.visibleTurnItems.map((row): OrchestrationV2ProjectedTurnItem =>
+        row.item.type === "user_message" && row.item.runId === fixture.runId
+          ? {
+              ...row,
+              item: {
+                ...row.item,
+                type: "notification",
+                source: { kind: "background_task" },
+                outcome: "updated",
+                summary: "Background activity updated",
+              },
+            }
+          : row,
+      ),
+      optimisticMessages: [],
+    });
+    await using screen = await renderTimeline(timelineEntries, {
+      isWorking: true,
+      activeTurnStartedAt: fixture.time(5),
+      latestRun: {
+        runId: fixture.runId,
+        status: "running",
+        startedAt: fixture.time(5),
+        completedAt: null,
+      },
+    });
+    await vi.waitFor(() => expect(screen.text()).toContain("Working for"));
+    expect(screen.buttons(/wake-up/)).toHaveLength(0);
+  });
+
   it("reveals the wake-up header when its rail collapses below the viewport", async () => {
     using _turnWorkFold = withTurnWorkFold();
     const fixture = makeStreamingTimelineFixture("Latest result stays outside the fold.");
@@ -4808,9 +5407,7 @@ describe("MessagesTimeline work rows", () => {
                   status: "completed",
                   streaming: false,
                   text:
-                    row.item.runId === fixture.historyRunId
-                      ? "Review details.\n\n".repeat(45)
-                      : row.item.text,
+                    row.item.runId === fixture.historyRunId ? "Ok.\n\n".repeat(50) : row.item.text,
                 }
               : row.item.type === "command_execution"
                 ? { ...row.item, status: "completed", exitCode: 0, output: "Passed" }

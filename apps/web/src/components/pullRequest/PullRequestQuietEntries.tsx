@@ -90,8 +90,9 @@ function trailingActionSlotClass(actionSlotCount: 0 | 1 | 2): string {
  * A run of resolved or automatic entries collapsed into one quiet row; opens in place to the
  * individual entries and opens immediately (without animation) when revealed by a link target.
  */
-// Right-panel tabs unmount when switched away, so an opened fold or card outlives the component.
-const openConversations = new LRUCache<boolean>(256, 64 * 1024);
+// Right-panel tabs unmount when switched away, so an opened section, fold or card outlives the
+// component. The Summary's sections keep their open state here too: one store for all of them.
+export const openSummaryParts = new LRUCache<boolean>(256, 64 * 1024);
 
 export function PullRequestConversationFold({
   label,
@@ -107,10 +108,10 @@ export function PullRequestConversationFold({
   children: ReactNode;
 }) {
   const [open, setOpenState] = useState<boolean | "revealed">(() =>
-    revealCount > 0 ? "revealed" : openKey ? (openConversations.get(openKey) ?? false) : false,
+    revealCount > 0 ? "revealed" : openKey ? (openSummaryParts.get(openKey) ?? false) : false,
   );
   const setOpen = (next: boolean | "revealed") => {
-    if (openKey) openConversations.set(openKey, next !== false, 8 + openKey.length * 2);
+    if (openKey) openSummaryParts.set(openKey, next !== false, 8 + openKey.length * 2);
     setOpenState(next);
   };
   const [seenRevealCount, setSeenRevealCount] = useState(revealCount);
@@ -358,10 +359,10 @@ export function PullRequestResolvedThreadRow({
 }) {
   const gt = useGT();
   const [open, setOpenState] = useState(
-    () => defaultOpen || (openKey ? (openConversations.get(openKey) ?? false) : false),
+    () => defaultOpen || (openKey ? (openSummaryParts.get(openKey) ?? false) : false),
   );
   const setOpen = (next: boolean) => {
-    if (openKey) openConversations.set(openKey, next, 8 + openKey.length * 2);
+    if (openKey) openSummaryParts.set(openKey, next, 8 + openKey.length * 2);
     setOpenState(next);
   };
   const label =

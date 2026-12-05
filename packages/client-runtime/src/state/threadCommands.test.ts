@@ -905,21 +905,28 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
-  it.effect("drops a queued settle when the thread changed on the server meanwhile", () =>
+  it.effect.each([
+    ["new work arrived", {}, { latestRunId: RunId.make("run-2"), itemCount: 3 }],
+    [
+      "the pinned thread was reordered",
+      { pinnedAt: NOW, pinOrderKey: "g" },
+      { pinnedAt: NOW, pinOrderKey: "t" },
+    ],
+    ["the active thread was reordered", { activeOrderKey: "g" }, { activeOrderKey: "t" }],
+  ] as const)("drops a queued settle when %s on the server meanwhile", ([, before, after]) =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [{ ...SNAPSHOT.threads[0]!, ...before }],
+      });
       yield* Effect.exit(h.commands.settle.run(h.registry, target));
+      expect(yield* queued(h)).toHaveLength(1);
       yield* h.reconnect("synchronizing");
       const changed = {
         ...SNAPSHOT,
         snapshotSequence: 5,
-        threads: [
-          {
-            ...SNAPSHOT.threads[0]!,
-            latestRunId: RunId.make("run-2"),
-            itemCount: 3,
-          },
-        ],
+        threads: [{ ...SNAPSHOT.threads[0]!, ...after }],
       };
       h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), changed);
       h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
@@ -1008,6 +1015,38 @@ describe("settle and snooze while the environment is offline", () => {
         type: "thread.settle",
         commandId: entry!.commandId,
       });
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      yield* nothingPending(h);
+    }),
+  );
+
+  it.effect("sends an unchanged settle stored by a build that did not compare order keys", () =>
+    Effect.gen(function* () {
+      const storage = {
+        value: JSON.stringify({
+          entries: [
+            {
+              environmentId: ENVIRONMENT_ID,
+              threadId: THREAD_ID,
+              commandId: "stored-settle",
+              action: { type: "settle" },
+              queuedAt: "2026-09-12T10:00:00.000Z",
+              seen: '[null,"idle",0,null,null,null,null,null,null,1789207200000]',
+            },
+          ],
+        }),
+      };
+      const h = yield* makeHarness({ connected: false, storage });
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [
+          { ...SNAPSHOT.threads[0]!, pinnedAt: NOW, pinOrderKey: "g", activeOrderKey: "g" },
+        ],
+      });
+      yield* waitFor(h.registry, h.pendingSyncAtom, (threads) => threads.has(THREAD_ID));
+      yield* h.reconnect();
+      const request = yield* Queue.take(h.requests);
+      expect(request.command).toMatchObject({ type: "thread.settle", commandId: "stored-settle" });
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(h);
     }),

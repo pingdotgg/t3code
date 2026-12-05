@@ -33,14 +33,8 @@ function Host({ className, ...props }: ComponentProps<"div">) {
  * The message surface sits flush in the tray, so it inherits the tray's corners through its
  * wrappers, including corners a theme sets on the card.
  */
-function Main({ className, ...props }: ComponentProps<"div">) {
-  return (
-    <div
-      data-chat-composer-main-surface="true"
-      className={cn("group relative z-10 rounded-[inherit] surface-composer", className)}
-      {...props}
-    />
-  );
+export function composerMainSurfaceClassName(className?: string) {
+  return cn("group relative z-10 rounded-[inherit] surface-composer", className);
 }
 
 /** A row under the card (environment, worktree, branch); page-coloured glass hides the timeline scrolling behind it. */
@@ -59,4 +53,4 @@ function ContextStrip({ className, ...props }: ComponentProps<"div">) {
   );
 }
 
-export const ComposerSurface = { Shell, Host, Main, ContextStrip };
+export const ComposerSurface = { Shell, Host, ContextStrip };

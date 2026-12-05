@@ -24,11 +24,16 @@ describe("parseIgnoreFile", () => {
 
   it("supports globstars, classes, escapes, and folder-only patterns", () => {
     expect(decide("**/gen/*.ts", "gen/a.ts")).toBe("ignored");
+    expect(decide("***/gen/*.ts", "x/y/gen/a.ts")).toBe("ignored");
     expect(decide("a/**/b", "a/x/y/b")).toBe("ignored");
+    expect(decide("a/***/b", "a/x/y/b")).toBe("ignored");
+    expect(decide("a/***/b", "a/b")).toBe("ignored");
     expect(decide("a/**/b", "a/b")).toBe("ignored");
     expect(decide("foo/**/bar", "foo/xbar")).toBeUndefined();
     expect(decide("foo/**/bar", "foo/x/ybar")).toBeUndefined();
+    expect(decide("a/***b/c", "a/x/yb/c")).toBeUndefined();
     expect(decide("out/**", "out/x/y")).toBe("ignored");
+    expect(decide("out/***", "out/x/y")).toBe("ignored");
     expect(decide("link-[0-9]", "link-7")).toBe("ignored");
     expect(decide("link-[!0-9]", "link-7")).toBeUndefined();
     expect(decide("link-?", "link-/")).toBeUndefined();
@@ -40,6 +45,8 @@ describe("parseIgnoreFile", () => {
     expect(decide("\\!bang\n\\#hash\nstar\\*", "starx")).toBeUndefined();
     expect(decide("dist/", "dist")).toBeUndefined();
     expect(decide("dist/", "dist", true)).toBe("ignored");
+    expect(decide("dir\\\\/", "dir\\", true)).toBe("ignored");
+    expect(decide("dir\\\\/", "dir\\")).toBeUndefined();
   });
 
   it("drops trailing spaces unless a backslash escapes them, like git", () => {
@@ -56,10 +63,10 @@ describe("parseIgnoreFile", () => {
     expect(decide(pattern, `${"a".repeat(200)}b`)).toBe("ignored");
   });
 
-  it("parses unclosed classes in linear time", () => {
+  it("skips unclosed classes in linear time", () => {
     // Rescanning the rest of the line for each `[` stalls for over a minute here; linear takes ms.
-    expect(decide("[".repeat(30_000), "[".repeat(30_000))).toBe("ignored");
+    expect(decide("[".repeat(30_000), "[".repeat(30_000))).toBeUndefined();
     expect(decide(`${"[".repeat(30_000)}]`, "x")).toBeUndefined();
-    expect(decide("[a][", "a[")).toBe("ignored");
+    expect(decide("[a][", "a[")).toBeUndefined();
   });
 });

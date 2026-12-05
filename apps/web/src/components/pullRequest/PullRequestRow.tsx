@@ -230,7 +230,7 @@ export const PAGE_ROW_PRESS_CLASS =
   "cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /** The first line's diff counts, in the mono the numbers line up in. */
-export const PAGE_DIFF_STAT_CLASS = "font-mono text-2xs";
+export const PAGE_DIFF_STAT_CLASS = "font-mono text-meta";
 
 export type PullRequestRowTarget = Pick<
   EnvironmentPullRequestEntry,

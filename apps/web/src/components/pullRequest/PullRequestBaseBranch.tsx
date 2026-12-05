@@ -3,6 +3,7 @@ import { useRender } from "@base-ui/react/use-render";
 import { type PullRequestUpdateMethod } from "@t3tools/contracts";
 import { T, useGT, plural, part } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
@@ -44,6 +45,7 @@ export function PullRequestBaseFreshnessWarning({
   freshness,
   pending,
   onUpdate,
+  hidden = false,
   iconClassName,
   className,
 }: {
@@ -51,11 +53,15 @@ export function PullRequestBaseFreshnessWarning({
   readonly freshness: BaseFreshness;
   readonly pending: boolean;
   readonly onUpdate: (method: PullRequestUpdateMethod) => void;
+  /** Its header was scrolled away, so an open popover closes with it. */
+  readonly hidden?: boolean;
   readonly iconClassName?: string | undefined;
   readonly className?: string;
 }) {
   const gt = useGT();
   const countFormat = new Intl.NumberFormat(useFormattingLocale());
+  const [open, setOpen] = useState(false);
+  if (hidden && open) setOpen(false);
   const summary =
     freshness.behindBy === null
       ? gt`This branch is out-of-date with ${{ baseBranch }}.`
@@ -67,7 +73,7 @@ export function PullRequestBaseFreshnessWarning({
           },
         )}`;
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         openOnHover
         delay={0}

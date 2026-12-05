@@ -8,6 +8,10 @@ import {
   FilesystemGetMetadataInput,
 } from "./filesystem.ts";
 
+const encodeGetMetadataInput = Schema.encodeSync(FilesystemGetMetadataInput);
+const decodeGetMetadataInput = Schema.decodeUnknownSync(FilesystemGetMetadataInput);
+const encodeBrowseInput = Schema.encodeSync(FilesystemBrowseInput);
+const decodeBrowseInput = Schema.decodeUnknownSync(FilesystemBrowseInput);
 const encodeBrowseResult = Schema.encodeSync(FilesystemBrowseResult);
 const decodeBrowseResult = Schema.decodeUnknownSync(FilesystemBrowseResult);
 const encodeBrowseError = Schema.encodeSync(FilesystemBrowseError);
@@ -15,25 +19,42 @@ const decodeBrowseError = Schema.decodeUnknownSync(FilesystemBrowseError);
 
 describe("FilesystemGetMetadataInput", () => {
   it("accepts nested paths up to 4096 characters and rejects longer paths", () => {
-    const decode = Schema.decodeUnknownSync(FilesystemGetMetadataInput);
     const deep = `/${"segment/".repeat(75)}deep.txt`;
     const maxLen = `/${"a".repeat(4095)}`;
-    expect(decode({ paths: [deep, maxLen] })).toEqual({ paths: [deep, maxLen] });
-    expect(() => decode({ paths: [`/${"a".repeat(4096)}`] })).toThrow();
+    expect(decodeGetMetadataInput({ paths: [deep, maxLen] })).toEqual({ paths: [deep, maxLen] });
+    expect(() => decodeGetMetadataInput({ paths: [`/${"a".repeat(4096)}`] })).toThrow();
+  });
+
+  it("preserves literal edge whitespace in paths while rejecting blank strings", () => {
+    const input = { paths: ["/tmp/notes ", " /tmp/leading"] };
+    const encoded = encodeGetMetadataInput(input);
+
+    expect(encoded).toEqual(input);
+    expect(decodeGetMetadataInput(encoded)).toEqual(input);
+    expect(() => decodeGetMetadataInput({ paths: [""] })).toThrow();
+    expect(() => decodeGetMetadataInput({ paths: ["   "] })).toThrow();
   });
 });
 
 describe("FilesystemBrowseInput", () => {
   it("accepts paths up to 4096 characters and rejects longer ones", () => {
-    const decode = Schema.decodeUnknownSync(FilesystemBrowseInput);
     const maxLen = `/${"a".repeat(4095)}`;
     const tooLong = `/${"a".repeat(4096)}`;
-    expect(decode({ partialPath: maxLen, cwd: maxLen })).toEqual({
+    expect(decodeBrowseInput({ partialPath: maxLen, cwd: maxLen })).toEqual({
       partialPath: maxLen,
       cwd: maxLen,
     });
-    expect(() => decode({ partialPath: tooLong })).toThrow();
-    expect(() => decode({ partialPath: "./child", cwd: tooLong })).toThrow();
+    expect(() => decodeBrowseInput({ partialPath: tooLong })).toThrow();
+    expect(() => decodeBrowseInput({ partialPath: "./child", cwd: tooLong })).toThrow();
+  });
+
+  it("preserves literal edge whitespace in cwd while rejecting blank strings", () => {
+    const input = { partialPath: "./src", cwd: "/tmp/project " };
+    const encoded = encodeBrowseInput(input);
+
+    expect(encoded).toEqual(input);
+    expect(decodeBrowseInput(encoded)).toEqual(input);
+    expect(() => decodeBrowseInput({ partialPath: "./src", cwd: "   " })).toThrow();
   });
 });
 
@@ -66,9 +87,11 @@ describe("FilesystemBrowseError", () => {
     expect(error.cause).toBe(cause);
   });
 
-  it("round-trips the exact parent path when reading the directory fails", () => {
+  it("round-trips the exact parent path and cwd when reading the directory fails", () => {
+    const cwd = "/tmp/t3-browse/project ";
     const parentPath = "/tmp/t3-browse/missing ";
     const error = new FilesystemBrowseError({
+      cwd,
       partialPath: `${parentPath}/`,
       failure: "read_directory_failed",
       parentPath,
@@ -76,6 +99,8 @@ describe("FilesystemBrowseError", () => {
     });
     const encoded = encodeBrowseError(error);
 
+    expect(encoded.cwd).toBe(cwd);
+    expect(decodeBrowseError(encoded).cwd).toBe(cwd);
     expect(encoded.parentPath).toBe(parentPath);
     expect(decodeBrowseError(encoded).parentPath).toBe(parentPath);
   });

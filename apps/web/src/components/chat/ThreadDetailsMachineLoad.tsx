@@ -10,7 +10,7 @@ import { useState, type ReactNode } from "react";
 
 import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
-import { useServerConfigs } from "../../state/entities";
+import { useHostPressure } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { Meter } from "../ui/meter";
@@ -33,7 +33,7 @@ export function ThreadDetailsMachineLoad({
 }) {
   const gt = useGT();
   const result = useAtomValue(serverEnvironment.liveHostResources({ environmentId, input: {} }));
-  const pressure = useServerConfigs().get(environmentId)?.hostPressure;
+  const pressure = useHostPressure(environmentId);
   const connected = useAtomValue(
     environmentPresentations.presentationsAtom,
     (presentations) => presentations.get(environmentId)?.connection.phase === "connected",

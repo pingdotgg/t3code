@@ -110,6 +110,16 @@ it("a link that gets slower goes back to one frame at a time once its acks say s
   expect(link.stream(120_000).mostInFlight).toBe(1);
 });
 
+it("a stalled fast link drains and stays at one frame in flight on a slow link", () => {
+  const link = makeLink({ latencyMs: 80, transferMs: 2 });
+  expect(link.stream(3_000).mostInFlight).toBeGreaterThan(2);
+  link.change({ latencyMs: 2_300, transferMs: 500 });
+  link.stream(8_000);
+  const streamed = link.stream(20_000);
+  expect(streamed.mostInFlight).toBe(1);
+  expect(streamed.sent).toBeGreaterThan(0);
+});
+
 it("a link that gets faster carries every frame again", () => {
   const link = makeLink({ latencyMs: 80, transferMs: 320 });
   link.stream(10_000);

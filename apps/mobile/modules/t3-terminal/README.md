@@ -8,37 +8,24 @@ The JavaScript contract is intentionally small:
 - resize from the native surface is emitted as `{ cols: number, rows: number }`
 - remote PTY output is delivered by the existing `WsRpcClient.terminal` RPC stream
 
-The iOS implementation uses the vendored `GhosttyKit.xcframework` built from VVTerm's Ghostty
-custom-I/O and live-padding branch. `T3TerminalView` owns a `libghostty` surface and uses that
-callback I/O model:
-
-1. initialize libghostty once for the process
-2. create one Ghostty app and surface per native view
-3. feed remote output into the surface with `ghostty_surface_feed_data`
-4. send user input back to JS with the write callback
-5. emit Ghostty's measured terminal size through `onResize`
-
-Android implements the same view contract with upstream `libghostty-vt` for terminal state, parsing,
-reflow, and scrollback. An Android Canvas view renders compact snapshots produced by the JNI bridge,
-so the React Native screen and RPC code stay platform-neutral.
+Both platforms use upstream `libghostty-vt` for terminal state, parsing, reflow, and scrollback,
+pinned to the same revision as the web terminal (`native/libghostty-vt/VERSION`). iOS links the
+official XCFramework and draws the render state in UIKit (`VTTerminalViewport`). Android renders
+compact snapshots produced by its JNI bridge on a Canvas view. Either way, the React Native screen
+and RPC code stay platform-neutral.
 
 Vendored Ghostty revision and license details are in `THIRD_PARTY_NOTICES.md`.
 
-## Rebuilding GhosttyKit
+## Refreshing libghostty-vt for iOS
 
-The checked-in `GhosttyKit.xcframework` is built from Yash Singh's Ghostty fork at revision
-`cf8edc23f3a6a87a96e41a90013e89e987d34980`. Set `GHOSTTY_SOURCE_DIR` to a clone of
-https://github.com/Yash-Singh1/ghostty checked out at that revision (the
-`t3code/custom-io-ordered-feed` branch when vendored, based on VVTerm's
-`vvterm/custom-io-padding` branch).
+The checked-in `Vendor/libghostty-vt/ghostty-vt.xcframework` holds the iOS slices of the official
+libghostty-vt release. To refresh it, run:
 
 ```bash
-apps/mobile/modules/t3-terminal/scripts/build-libghostty-ios16.sh
+apps/mobile/modules/t3-terminal/scripts/vendor-libghostty-vt-ios.sh
 ```
 
-The script builds Ghostty with Zig 0.16.0, strips the iOS archives, and replaces only the
-`ios-arm64` and `ios-arm64-simulator` slices. Xcode's Metal toolchain must be installed; if `metal`
-fails, run `xcodebuild -downloadComponent MetalToolchain`.
+The script verifies the upstream ZIP checksum and checks the release revision against the shared pin.
 
 ## Rebuilding libghostty-vt for Android
 

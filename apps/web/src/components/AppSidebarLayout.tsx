@@ -10,7 +10,13 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { useLocation, useParams, useRouter, type AnyRouter } from "@tanstack/react-router";
+import {
+  useLocation,
+  useMatches,
+  useParams,
+  useRouter,
+  type AnyRouter,
+} from "@tanstack/react-router";
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
@@ -43,6 +49,7 @@ import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import {
+  useClientSettings,
   useEnvironmentIdentificationMode,
   useHideWindowControlsWhenSidebarCollapsed,
 } from "../hooks/useSettings";
@@ -231,7 +238,7 @@ function registerWorkspaceFocusCommands(router: AnyRouter): () => void {
 }
 
 // Escape leaves the pull requests or issues page when no scope (a selection, a dialog,
-// a drag) claimed it, so it observes after every other scope.
+// a drag) claimed it, so it observes after every other scope. The Workflows inbox owns its Esc.
 function registerPullRequestsEscapeCommand(router: AnyRouter): () => void {
   return registerCommands(
     {},
@@ -240,19 +247,14 @@ function registerPullRequestsEscapeCommand(router: AnyRouter): () => void {
         if (consumed || event.repeat || event.isComposing || event.key !== "Escape") return;
         const page = router.state.location.pathname;
         if (
-          (page !== "/pull-requests" && page !== "/issues" && page !== "/workflows") ||
+          (page !== "/pull-requests" && page !== "/issues") ||
           isCommandPaletteOpen() ||
           isModalDialogOpen() ||
           isLayoutDragActive()
         )
           return;
         const focusedKind = selectFocusedTab(useLayoutStore.getState().layout)?.content.kind;
-        if (
-          focusedKind !== "pull-requests" &&
-          focusedKind !== "issues" &&
-          focusedKind !== "workflows"
-        )
-          return;
+        if (focusedKind !== "pull-requests" && focusedKind !== "issues") return;
         event.preventDefault();
         const activeElement = document.activeElement;
         if (activeElement instanceof HTMLElement) activeElement.blur();
@@ -591,26 +593,30 @@ export function AppSidebarLayout({
   }));
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
-  const pathname = useLocation({ select: (location) => location.pathname });
   // Each chat suppresses its own panels (SurfaceHost). A flip here on a chat switch would
   // re-render every mounted chat twice and restyle the shell, whose eased sizes stay put.
   const onChatRoute = useParams({
     strict: false,
     select: (params) => resolveThreadRouteTarget(params) !== null,
   });
+  // The rendered route, not the location: a navigation moves the location one commit before
+  // its route renders, and suppressing from there rendered the outgoing thread once more.
+  const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
   const pagePanelAnimationsSuppressed = usePanelNavigationSuppression(
-    onChatRoute ? "chat" : pathname,
+    onChatRoute ? "chat" : renderedPathname,
+    panelAnimationsActive,
   );
   const routePanelAnimationsActive = panelAnimationsActive && !pagePanelAnimationsSuppressed;
   const isOnDesignSystem =
     DesignSystemSidebarNav !== null &&
-    (pathname === "/design-system" || pathname.startsWith("/design-system/"));
+    (renderedPathname === "/design-system" || renderedPathname.startsWith("/design-system/"));
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const [brandWidth, setBrandWidth] = useState(0);
-  const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth);
+  const interfaceFontSize = useClientSettings((settings) => settings.fontSizeInterface);
+  const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth, interfaceFontSize);
   const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
   const resetSidebarWidth = () => {
     try {

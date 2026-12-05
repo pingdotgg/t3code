@@ -33,6 +33,8 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
 });
 vi.mock("../../state/entities", () => ({
   useServerConfigs: () => state.configs,
+  useHostPressures: () =>
+    new Map([...state.configs].map(([id, machine]) => [id, machine.hostPressure])),
   useThreadShell: () => null,
 }));
 vi.mock("../chat/useForceStopThread", () => ({
