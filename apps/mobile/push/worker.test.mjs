@@ -1,5 +1,6 @@
 import * as NodeTest from "node:test";
 import * as NodeAssert from "node:assert/strict";
+import * as NodeCrypto from "node:crypto";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeFS from "node:fs";
 import worker from "./worker.mjs";
@@ -8,6 +9,9 @@ const test = NodeTest.test;
 const assert = NodeAssert;
 const fixedNow = 1_800_000_000_000;
 NodeTest.mock.timers.enable({ apis: ["Date"], now: fixedNow });
+if (typeof crypto.subtle.timingSafeEqual !== "function") {
+  Object.defineProperty(crypto.subtle, "timingSafeEqual", { value: NodeCrypto.timingSafeEqual });
+}
 const originalFetch = globalThis.fetch;
 const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
   "sign",
@@ -17,12 +21,10 @@ const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.private
 const pem = `-----BEGIN PRIVATE KEY-----\n${Buffer.from(pkcs8).toString("base64")}\n-----END PRIVATE KEY-----`;
 function setup() {
   const db = new NodeSqlite.DatabaseSync(":memory:");
-  db.exec(
-    NodeFS.readFileSync(
-      new URL("./migrations/0001_notification_events.sql", import.meta.url),
-      "utf8",
-    ),
-  );
+  const migrations = new URL("./migrations/", import.meta.url);
+  for (const file of NodeFS.readdirSync(migrations).sort()) {
+    db.exec(NodeFS.readFileSync(new URL(file, migrations), "utf8"));
+  }
   const DB = {
     prepare(sql) {
       return {
@@ -93,12 +95,58 @@ test("signs and sends generic navigation payload and deduplicates", async () => 
     const payload = JSON.parse(opts.body);
     assert.equal(payload.body.deepLink, "/threads/env%2F1/thread%2Fwith%20spaces");
     assert.ok(!opts.body.includes(event.eventId));
+    assert.equal(
+      opts.headers["apns-collapse-id"],
+      NodeCrypto.createHash("sha256")
+        .update(JSON.stringify([event.environmentId, event.threadId, event.eventId]))
+        .digest("base64url"),
+    );
     return new Response(null, { status: 200 });
   };
   assert.equal((await worker.fetch(req(), env)).status, 200);
   const duplicate = await worker.fetch(req(), env);
   assert.deepEqual(await duplicate.json(), { status: "duplicate" });
   assert.equal(calls, 1);
+});
+
+test("groups distinct event alerts by destination while keeping separate collapse IDs", async () => {
+  const { env } = setup();
+  const deliveries = [];
+  globalThis.fetch = async (_url, opts) => {
+    deliveries.push([JSON.parse(opts.body).aps["thread-id"], opts.headers["apns-collapse-id"]]);
+    return new Response(null, { status: 200 });
+  };
+  await worker.fetch(req(), env);
+  await worker.fetch(req({ ...event, kind: "approval", eventId: "approval:2" }), env);
+  await worker.fetch(req({ ...event, threadId: "other" }), env);
+  const [[firstThread, firstId], [secondThread, secondId], [differentThread, differentId]] =
+    deliveries;
+  assert.match(firstThread, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(firstThread, secondThread);
+  assert.notEqual(firstThread, differentThread);
+  assert.equal(new Set([firstId, secondId, differentId]).size, 3);
+});
+
+test("target thread changes navigation and grouping without changing receipt identity", async () => {
+  const { env } = setup();
+  const deliveries = [];
+  globalThis.fetch = async (_url, opts) => {
+    deliveries.push(JSON.parse(opts.body));
+    return new Response(null, { status: 200 });
+  };
+  const legacyReceipt = await worker.fetch(req(), env);
+  assert.deepEqual(await legacyReceipt.json(), { status: "sent" });
+  const duplicate = await worker.fetch(req({ ...event, targetThreadId: "nested/child" }), env);
+  assert.deepEqual(await duplicate.json(), { status: "duplicate" });
+  await worker.fetch(
+    req({ ...event, kind: "input", eventId: "child-request", targetThreadId: "nested/child" }),
+    env,
+  );
+  await worker.fetch(req({ ...event, threadId: "nested/child", eventId: "child-completion" }), env);
+  assert.equal(deliveries.length, 3);
+  assert.equal(deliveries[1].body.deepLink, "/threads/env%2F1/nested%2Fchild");
+  assert.equal(deliveries[1].aps["thread-id"], deliveries[2].aps["thread-id"]);
+  assert.notEqual(deliveries[0].aps["thread-id"], deliveries[1].aps["thread-id"]);
 });
 
 test("concurrent delivery is leased; retryable response can be retried", async () => {
@@ -115,11 +163,29 @@ test("concurrent delivery is leased; retryable response can be retried", async (
   };
   const first = worker.fetch(req(), env);
   await begun;
-  assert.equal((await worker.fetch(req(), env)).status, 409);
+  const inProgress = await worker.fetch(req(), env);
+  assert.equal(inProgress.status, 409);
+  assert.equal(inProgress.headers.get("retry-after"), "60");
   release(new Response(null, { status: 503 }));
   assert.equal((await first).status, 503);
   globalThis.fetch = async () => new Response(null, { status: 200 });
   assert.equal((await worker.fetch(req(), env)).status, 200);
+});
+
+test("normalizes APNs retry hints without copying arbitrary header text", async () => {
+  const { env } = setup();
+  for (const [status, retryAfter, expected] of [
+    [429, "17", "17"],
+    [503, new Date(fixedNow + 40_000).toUTCString(), "40"],
+    [503, "1200", "1200"],
+    [503, "malformed", null],
+  ]) {
+    globalThis.fetch = async () =>
+      new Response(null, { status, headers: { "retry-after": retryAfter } });
+    const response = await worker.fetch(req(), env);
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("retry-after"), expected);
+  }
 });
 
 test("permanent APNs failures remain non-2xx; lease expiry recovers", async () => {
@@ -139,13 +205,20 @@ test("permanent APNs failures remain non-2xx; lease expiry recovers", async () =
 
 test("rejects unauthorized, malformed, foreign, and oversized events", async () => {
   const { env } = setup();
-  assert.equal((await worker.fetch(req(event, "Bearer wrong"), env)).status, 401);
+  for (const header of ["", "Bearer secre", "Bearer secreU"]) {
+    assert.equal((await worker.fetch(req(event, header), env)).status, 401);
+  }
+  assert.equal((await worker.fetch(req(), { ...env, PUBLISH_TOKEN: undefined })).status, 401);
   for (const value of [
     { ...event, extra: "x" },
     { ...event, kind: "unknown" },
     { ...event, environmentId: "other" },
     { ...event, threadId: "\ud800" },
+    { ...event, targetThreadId: "\ud800" },
+    { ...event, targetThreadId: null },
+    { ...event, targetThreadId: "x".repeat(513) },
     { ...event, occurredAt: 1.5 },
+    { ...event, occurredAt: fixedNow + 301_000 },
     { ...event, threadId: "🙂".repeat(257) },
   ]) {
     assert.equal((await worker.fetch(req(value), env)).status, 400);
@@ -170,6 +243,31 @@ test("old events expire without delivery and APNs expiry derives from event time
   assert.equal(calls, 0);
   assert.equal((await worker.fetch(req(), env)).status, 200);
   assert.equal(calls, 1);
+});
+
+test("scheduled cleanup batches old receipts and protects fresh receipts and live leases", async () => {
+  const { env, db } = setup();
+  const retentionBoundary = fixedNow - 7 * 24 * 60 * 60_000;
+  const insert = db.prepare(
+    "INSERT INTO notification_events (event_key, status, lease_until, updated_at) VALUES (?, ?, ?, ?)",
+  );
+  for (let i = 0; i < 1001; i++) {
+    insert.run(`old:${i}`, "sent", 0, retentionBoundary - 1001 + i);
+  }
+  insert.run("boundary", "sent", 0, retentionBoundary);
+  insert.run("fresh", "permanent_failure", 0, fixedNow - 60_000);
+  insert.run("leased", "sending", fixedNow + 30_000, retentionBoundary - 1_500);
+  insert.run("expired-lease", "sending", fixedNow - 100, retentionBoundary - 1_499);
+  const keys = () =>
+    db
+      .prepare("SELECT event_key FROM notification_events ORDER BY event_key")
+      .all()
+      .map((row) => row.event_key);
+
+  await worker.scheduled({}, env);
+  assert.deepEqual(keys(), ["boundary", "fresh", "leased", "old:1000", "old:999"]);
+  await worker.scheduled({}, env);
+  assert.deepEqual(keys(), ["boundary", "fresh", "leased"]);
 });
 
 test("reuses provider JWT and handles sanitized APNs token errors", async () => {

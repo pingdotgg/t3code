@@ -2,19 +2,20 @@
 
 The Mac watcher reads the stock T3 Code 0.1.13 shell stream with an
 `orchestration:read` session. It reports root and fork turn completions,
-turn failures, and actionable approval and input requests. Subagent requests
-open the parent conversation. Messages contain generic alert text and an
-encoded Halo thread route. The official desktop app provides the execution
-events over its existing authenticated API.
+turn failures, and actionable approval and input requests. Tapping a request
+opens the thread that owns it, including a subagent in a fork. Messages contain
+generic alert text and an encoded Halo thread route. The official desktop app
+provides the execution events over its existing authenticated API.
 
 The pilot sends to one production iPhone installation and one T3 environment.
 Use the device token copied from Halo’s internal push-test build. The Worker
 stores only event receipts in D1. The phone token, Apple key, environment
 identifier, and publisher secret are Worker secrets. Rotating or replacing the
 device token currently requires updating that secret. A watcher reconnect
-uses the shell's resume cursor where available. A process restart reconciles
-the latest shell state within the five-minute alert lifetime, so a newer turn
-can supersede an event missed while the process was stopped.
+uses the shell's resume cursor where available and holds queued approvals and
+input until it confirms which requests still need attention. A process restart
+reconciles the latest shell state within the five-minute alert lifetime, so a
+newer turn can supersede an event missed while the process was stopped.
 
 ## Deploy the Worker
 
@@ -30,6 +31,13 @@ Use Wrangler's secret input to pass these values. The Worker exposes
 `GET /health` and the authenticated `POST /v1/events`. A worker health
 response verifies the route is up. An accepted push and an alert on the
 phone verify production delivery.
+
+For an upgrade, apply the receipt retention migration and deploy the Worker
+before restarting the watcher. The Worker accepts both watcher versions. The
+hourly trigger prunes up to 1,000 receipts older than seven days per run and
+skips active leases. Keep the trigger from the example in the deployment config.
+For a rollback, restore the previous watcher before the previous Worker so
+queued subagent alerts use the supported payload.
 
 ## Run the watcher
 

@@ -2,6 +2,8 @@ const TOPIC = "com.columbuslabs.halo";
 const TEAM_ID = "78PXX669LQ";
 const LEASE_MS = 60_000;
 const TTL_SECONDS = 300;
+const RECEIPT_RETENTION_MS = 7 * 24 * 60 * 60_000;
+const RECEIPT_CLEANUP_LIMIT = 1_000;
 const JWT_CACHE_MS = 45 * 60_000;
 const SAFE_APNS_REASONS = new Set([
   "ExpiredProviderToken",
@@ -29,11 +31,31 @@ const b64url = (bytes) =>
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replaceAll("=", "");
-const json = (status, body) =>
+const json = (status, body, retryAfter) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      ...(retryAfter === undefined ? {} : { "retry-after": String(retryAfter) }),
+    },
   });
+
+const sha256 = (text) => crypto.subtle.digest("SHA-256", encoder.encode(text));
+
+async function authorized(header, token) {
+  if (!header || !token) return false;
+  const [provided, expected] = await Promise.all([sha256(header), sha256(`Bearer ${token}`)]);
+  return crypto.subtle.timingSafeEqual(provided, expected);
+}
+
+function retryAfterSeconds(value, now) {
+  if (!value) return undefined;
+  if (/^\d{1,9}$/.test(value)) return Number(value);
+  const date = Date.parse(value);
+  if (!Number.isFinite(date) || new Date(date).toUTCString() !== value) return undefined;
+  return Math.max(0, Math.ceil((date - now) / 1000));
+}
 
 async function createToken(env, now) {
   if (
@@ -99,14 +121,15 @@ async function signToken(env, now) {
 
 function validate(value, environment) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const hasTarget = Object.hasOwn(value, "targetThreadId");
   const keys = Object.keys(value).sort().join(",");
-  if (keys !== "environmentId,eventId,kind,occurredAt,threadId") return false;
-  if (
-    !["environmentId", "threadId", "eventId"].every(
-      (k) => typeof value[k] === "string" && value[k].length > 0 && value[k].length <= 512,
-    )
-  )
-    return false;
+  const expectedKeys = hasTarget
+    ? "environmentId,eventId,kind,occurredAt,targetThreadId,threadId"
+    : "environmentId,eventId,kind,occurredAt,threadId";
+  if (keys !== expectedKeys) return false;
+  const ids = [value.environmentId, value.threadId, value.eventId];
+  if (hasTarget) ids.push(value.targetThreadId);
+  if (!ids.every((id) => typeof id === "string" && id.length > 0 && id.length <= 512)) return false;
   if (
     value.environmentId !== environment ||
     !Object.hasOwn(MESSAGES, value.kind) ||
@@ -117,31 +140,34 @@ function validate(value, environment) {
   try {
     encodeURIComponent(value.environmentId);
     encodeURIComponent(value.threadId);
+    if (hasTarget) encodeURIComponent(value.targetThreadId);
   } catch {
     return false;
   }
   return true;
 }
 
-async function eventKey(event) {
-  return b64url(
-    await crypto.subtle.digest(
-      "SHA-256",
-      encoder.encode(JSON.stringify([event.environmentId, event.threadId, event.eventId])),
-    ),
-  );
+async function hashKey(parts) {
+  return b64url(await sha256(JSON.stringify(parts)));
 }
 
 export default {
+  async scheduled(_controller, env) {
+    const now = Date.now();
+    await env.DB.prepare(`DELETE FROM notification_events WHERE event_key IN (
+      SELECT event_key FROM notification_events
+      WHERE updated_at < ? AND lease_until <= ?
+      ORDER BY updated_at LIMIT ?
+    )`)
+      .bind(now - RECEIPT_RETENTION_MS, now, RECEIPT_CLEANUP_LIMIT)
+      .run();
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json(200, { ok: true });
     if (url.pathname !== "/v1/events") return json(404, { error: "not_found" });
     if (request.method !== "POST") return json(405, { error: "method_not_allowed" });
-    if (
-      !env.PUBLISH_TOKEN ||
-      request.headers.get("authorization") !== `Bearer ${env.PUBLISH_TOKEN}`
-    )
+    if (!(await authorized(request.headers.get("authorization"), env.PUBLISH_TOKEN)))
       return json(401, { error: "unauthorized" });
     if (
       !env.DB ||
@@ -161,20 +187,27 @@ export default {
       return json(400, { error: "invalid_event" });
     }
     if (!validate(event, env.HALO_ENVIRONMENT_ID)) return json(400, { error: "invalid_event" });
+    const now = Date.now();
+    if (event.occurredAt > now + TTL_SECONDS * 1000) return json(400, { error: "invalid_event" });
+    const expiration = Math.floor((event.occurredAt + TTL_SECONDS * 1000) / 1000);
+    if (expiration <= Math.floor(now / 1000)) return json(200, { status: "stale" });
     const [title, body] = MESSAGES[event.kind];
+    const targetThreadId = event.targetThreadId ?? event.threadId;
     const payload = JSON.stringify({
-      aps: { alert: { title, body }, sound: "default" },
+      aps: {
+        alert: { title, body },
+        sound: "default",
+        "thread-id": await hashKey([event.environmentId, targetThreadId]),
+      },
       body: {
-        deepLink: `/threads/${encodeURIComponent(event.environmentId)}/${encodeURIComponent(event.threadId)}`,
+        deepLink: `/threads/${encodeURIComponent(event.environmentId)}/${encodeURIComponent(targetThreadId)}`,
       },
     });
     if (encoder.encode(payload).length > 4096) return json(400, { error: "invalid_event" });
-    const now = Date.now();
-    const expiration = Math.floor((event.occurredAt + TTL_SECONDS * 1000) / 1000);
-    if (expiration <= Math.floor(now / 1000)) return json(200, { status: "stale" });
     let key, lease;
     try {
-      key = await eventKey(event);
+      // Preserve the original receipt identity across navigation-only changes.
+      key = await hashKey([event.environmentId, event.threadId, event.eventId]);
       lease = crypto.randomUUID();
       const claimed =
         await env.DB.prepare(`INSERT INTO notification_events (event_key, status, lease_id, lease_until, updated_at)
@@ -186,14 +219,15 @@ export default {
           .first();
       if (!claimed) {
         const existing = await env.DB.prepare(
-          "SELECT status FROM notification_events WHERE event_key = ?",
+          "SELECT status, lease_until FROM notification_events WHERE event_key = ?",
         )
           .bind(key)
           .first();
         if (existing?.status === "sent") return json(200, { status: "duplicate" });
         if (existing?.status === "permanent_failure")
           return json(422, { error: "permanent_failure" });
-        return json(409, { error: "in_progress" });
+        const retryAfter = Math.max(1, Math.ceil(((existing?.lease_until ?? now) - now) / 1000));
+        return json(409, { error: "in_progress" }, retryAfter);
       }
     } catch {
       return json(503, { error: "unavailable" });
@@ -201,6 +235,7 @@ export default {
 
     let outcome = "retry";
     let reason;
+    let retryAfter;
     try {
       const jwt = await signToken(env, now);
       if (expiration <= Math.floor(Date.now() / 1000)) {
@@ -233,6 +268,8 @@ export default {
       }
       const expiredProviderToken = response.status === 403 && reason === "ExpiredProviderToken";
       if (expiredProviderToken) cachedToken = undefined;
+      if (response.status === 429 || response.status >= 500)
+        retryAfter = retryAfterSeconds(response.headers.get("retry-after"), Date.now());
       outcome = response.ok
         ? "sent"
         : response.status === 429 || response.status >= 500 || expiredProviderToken
@@ -248,7 +285,7 @@ export default {
         )
           .bind(Date.now(), key, lease)
           .run();
-        return json(503, { error: "delivery_retry", ...(reason ? { reason } : {}) });
+        return json(503, { error: "delivery_retry", ...(reason ? { reason } : {}) }, retryAfter);
       }
       const result = await env.DB.prepare(
         "UPDATE notification_events SET status = ?, lease_id = NULL, lease_until = 0, updated_at = ? WHERE event_key = ? AND status = 'sending' AND lease_id = ?",

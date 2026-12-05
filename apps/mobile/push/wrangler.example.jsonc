@@ -4,6 +4,7 @@
   "compatibility_date": "2026-11-15",
   "workers_dev": true,
   "observability": { "enabled": false },
+  "triggers": { "crons": ["0 * * * *"] },
   "d1_databases": [
     {
       "binding": "DB",

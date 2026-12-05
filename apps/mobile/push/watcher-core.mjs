@@ -4,7 +4,18 @@ const MAX_SEEN = 4096;
 const MAX_CATCHUP_THREADS = 5000;
 const MAX_PENDING_SENDS = 500;
 const EVENT_TTL_MS = 5 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 25_000;
 const APPROVALS = new Set(["command", "file-read", "file-change", "mcp-elicitation", "permission"]);
+const actionable = (event) => event.kind === "approval" || event.kind === "input";
+const fresh = (at) => at != null && at + EVENT_TTL_MS > Date.now();
+
+export class WatcherError extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
+
 const timestamp = (value) => {
   if (value == null) return null;
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -35,6 +46,7 @@ export class WatchState {
     this.initialized = !!checkpoint;
     this.syncing = true;
     this.catchupRuns = new Map();
+    this.removedThreads = new Set();
     this.baselined = !!checkpoint;
     this.catchup = new Map();
     this.seen = new Set(checkpoint?.acknowledged?.slice(-MAX_SEEN) ?? []);
@@ -50,26 +62,27 @@ export class WatchState {
     this.snapshotReplay = false;
     this.catchup.clear();
     this.catchupRuns.clear();
+    this.removedThreads.clear();
   }
   remember(id) {
     this.seen.add(id);
     if (this.seen.size > MAX_SEEN) this.seen.delete(this.seen.values().next().value);
   }
   event(thread, candidate, kind, at) {
-    if (!candidate || !at || at < Date.now() - EVENT_TTL_MS) return;
+    if (!candidate || !fresh(at)) return;
     const eventId = `${kind}:${candidate}`;
     if (this.seen.has(eventId)) return;
-    this.remember(eventId);
-    this.emit({
+    const receiptThreadId =
+      thread.lineage.relationshipToParent === "subagent" ? thread.lineage.rootThreadId : thread.id;
+    const admitted = this.emit({
       environmentId: this.environmentId,
-      threadId:
-        thread.lineage.relationshipToParent === "subagent"
-          ? thread.lineage.rootThreadId
-          : thread.id,
+      threadId: receiptThreadId,
+      ...(receiptThreadId === thread.id ? {} : { targetThreadId: thread.id }),
       eventId,
       kind,
       occurredAt: at,
     });
+    if (admitted !== false) this.remember(eventId);
   }
   process(thread, baseline = false, runOnly = false) {
     if (!thread?.id || !thread.lineage?.rootThreadId) return;
@@ -91,77 +104,108 @@ export class WatchState {
       req?.kind === "user_input" ? "input" : APPROVALS.has(req?.kind) ? "approval" : null;
     const requestId = reqKind && req.id ? `${reqKind}:${req.id}` : null;
     const previous = !runOnly && this.pending.get(thread.id);
-    if (previous && previous !== requestId) this.cancel(previous);
+    if (previous && previous !== requestId) this.cancelRequest(previous);
     if (!runOnly && requestId) {
       if (!this.pending.has(thread.id) && this.pending.size >= MAX_CATCHUP_THREADS)
-        throw new Error("Pending request capacity exceeded");
+        throw new WatcherError("pending_capacity");
       this.pending.set(thread.id, requestId);
     } else if (!runOnly) this.pending.delete(thread.id);
+    const reqAt = timestamp(req?.createdAt);
     if (baseline) {
-      if (runKind && thread.latestRunId && runAt) this.remember(`${runKind}:${thread.latestRunId}`);
-      if (reqKind && req.id) this.remember(`${reqKind}:${req.id}`);
+      if (runKind && thread.latestRunId && fresh(runAt))
+        this.remember(`${runKind}:${thread.latestRunId}`);
+      if (reqKind && req.id && fresh(reqAt)) this.remember(`${reqKind}:${req.id}`);
     } else {
       if (runKind && (!this.snapshotReplay || runAt >= this.startedAt))
         this.event(thread, thread.latestRunId, runKind, runAt);
-      const reqAt = timestamp(req?.createdAt);
       if (reqKind && (!this.snapshotReplay || reqAt >= this.startedAt))
         this.event(thread, req.id, reqKind, reqAt);
     }
   }
   item(item) {
     if (item.kind === "snapshot") {
+      if (item.resolvedRepositoryIdentityRoots !== undefined) return;
+      this.catchup.clear();
+      this.catchupRuns.clear();
+      this.removedThreads.clear();
       this.pendingSequence = item.snapshot.snapshotSequence;
       this.snapshotReplay = this.initialized;
-      const threads = [...item.snapshot.threads, ...(item.snapshot.archivedThreads ?? [])];
-      // On first start establish a baseline. On a replay gap compare the new snapshot
-      // against previously observed IDs; older unseen records are intentionally suppressed.
       const baseline = !this.initialized && !this.baselined;
-      for (const row of threads) {
-        if (this.syncing && !baseline) this.buffer(row);
-        else this.process(row, baseline);
+      for (const row of item.snapshot.threads) {
+        if (baseline) this.process(row, true);
+        else this.buffer(row);
       }
       if (baseline) this.baselined = true;
       return;
     }
     if (item.kind === "synchronized") {
       if (this.baselined) {
+        for (const threadId of this.pending.keys()) {
+          if (
+            this.removedThreads.has(threadId) ||
+            (this.snapshotReplay && !this.catchup.has(threadId))
+          )
+            this.removePending(threadId);
+        }
         for (const row of this.catchupRuns.values())
           this.process({ ...row, pendingRuntimeRequest: null }, false, true);
         for (const row of this.catchup.values()) this.process(row);
       }
       this.catchup.clear();
       this.catchupRuns.clear();
+      this.removedThreads.clear();
       this.sequence = this.pendingSequence;
       this.initialized = true;
       this.syncing = false;
       this.snapshotReplay = false;
       return;
     }
+    if (item.kind === "snapshot-required") throw new WatcherError("snapshot_required");
     if (Number.isSafeInteger(item.sequence)) {
       if (this.syncing) this.pendingSequence = item.sequence;
       else this.sequence = item.sequence;
     }
+    if (item.location === "archive") return;
     if (item.kind === "thread.updated") {
       if (this.syncing) this.buffer(item.thread);
       else this.process(item.thread, !this.initialized);
     } else if (item.kind === "thread.removed") {
-      if (this.syncing) this.catchup.delete(item.threadId);
-      const pending = this.pending.get(item.threadId);
-      if (pending) this.cancel(pending);
-      this.pending.delete(item.threadId);
+      if (this.syncing) {
+        this.catchup.delete(item.threadId);
+        for (const [runId, row] of this.catchupRuns) {
+          if (row.id === item.threadId) this.catchupRuns.delete(runId);
+        }
+        if (this.pending.has(item.threadId)) this.removedThreads.add(item.threadId);
+      } else this.removePending(item.threadId);
     }
+  }
+  removePending(threadId) {
+    const pending = this.pending.get(threadId);
+    if (pending) this.cancelRequest(pending);
+    this.pending.delete(threadId);
+  }
+  cancelRequest(id) {
+    if (this.cancel(id) === true) this.seen.delete(id);
   }
   buffer(row) {
     if (!row?.id) return;
+    this.removedThreads.delete(row.id);
     if (!this.catchup.has(row.id) && this.catchup.size >= MAX_CATCHUP_THREADS)
-      throw new Error("Catch-up capacity exceeded");
+      throw new WatcherError("catchup_capacity");
     this.catchup.set(row.id, row);
     if (row.latestRunId && ["completed", "failed"].includes(row.status)) {
       if (!this.catchupRuns.has(row.latestRunId) && this.catchupRuns.size >= MAX_CATCHUP_THREADS)
-        throw new Error("Catch-up capacity exceeded");
+        throw new WatcherError("catchup_capacity");
       this.catchupRuns.set(row.latestRunId, row);
     }
   }
+}
+
+function retryAfterMs(response, now) {
+  const header = response?.headers.get("retry-after")?.trim();
+  if (!header) return 0;
+  const delay = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - now;
+  return Number.isFinite(delay) ? Math.max(0, delay) : 0;
 }
 
 export class Publisher {
@@ -171,63 +215,111 @@ export class Publisher {
     this.acknowledge = acknowledge;
     this.queue = new Map();
     this.running = false;
+    this.requestsPaused = false;
   }
   enqueue(event) {
-    if (this.queue.has(event.eventId)) return;
+    if (this.queue.has(event.eventId)) return true;
+    this.expire(Date.now());
     if (this.queue.size >= MAX_PENDING_SENDS) {
       console.error("Notification queue is full");
-      return;
+      return false;
     }
-    this.queue.set(event.eventId, event);
+    this.queue.set(event.eventId, { event, attempts: 0, nextAttemptAt: 0 });
+    void this.drain();
+    return true;
+  }
+  setRequestsPaused(paused) {
+    if (this.requestsPaused === paused) return;
+    this.requestsPaused = paused;
+    if (paused && this.currentRequest) this.currentAbort?.abort();
     void this.drain();
   }
   cancel(id) {
-    this.queue.delete(id);
+    const removed = this.queue.delete(id);
     if (this.currentId === id) this.currentAbort?.abort();
+    void this.drain();
+    return removed;
+  }
+  expire(now) {
+    for (const [id, { event }] of this.queue) {
+      if (event.occurredAt + EVENT_TTL_MS <= now) this.queue.delete(id);
+    }
   }
   async drain() {
     if (this.running) return;
+    clearTimeout(this.timer);
+    this.timer = undefined;
     this.running = true;
     try {
       while (this.queue.size) {
-        const [id, event] = this.queue.entries().next().value;
-        if (event.occurredAt < Date.now() - EVENT_TTL_MS) {
-          this.queue.delete(id);
-          continue;
+        const now = Date.now();
+        this.expire(now);
+        let next;
+        let wakeAt = Infinity;
+        for (const entry of this.queue.values()) {
+          wakeAt = Math.min(wakeAt, entry.event.occurredAt + EVENT_TTL_MS);
+          if (this.requestsPaused && actionable(entry.event)) continue;
+          if (entry.nextAttemptAt <= now) {
+            if (entry.attempts === 0) {
+              next = entry;
+              break;
+            }
+            next ??= entry;
+          } else {
+            wakeAt = Math.min(wakeAt, entry.nextAttemptAt);
+          }
         }
-        let response;
-        this.currentId = id;
-        this.currentAbort = new AbortController();
-        try {
-          response = await this.fetch(this.config.pushUrl, {
-            method: "POST",
-            headers: {
-              authorization: `Bearer ${this.config.publishToken}`,
-              "content-type": "application/json",
-            },
-            body: JSON.stringify(event),
-            signal: AbortSignal.any([AbortSignal.timeout(10000), this.currentAbort.signal]),
-          });
-        } catch {
-          if (this.queue.has(id)) await new Promise((resolve) => setTimeout(resolve, 5000));
-          continue;
+        if (!next) {
+          if (Number.isFinite(wakeAt)) {
+            this.timer = setTimeout(() => void this.drain(), Math.max(0, wakeAt - now));
+          }
+          return;
         }
-        if (!this.queue.has(id)) continue;
-        if (response.ok) {
-          await this.acknowledge(id);
-          this.queue.delete(id);
-          continue;
-        }
-        if (response.status === 409 || response.status === 429 || response.status >= 500) {
-          await new Promise((resolve) => setTimeout(resolve, 5000));
-          continue;
-        }
-        console.error(`Notification endpoint rejected an event (HTTP ${response.status})`);
-        this.queue.delete(id);
+        await this.publish(next);
       }
     } finally {
       this.running = false;
     }
+  }
+  async publish(entry) {
+    const { event } = entry;
+    const id = event.eventId;
+    let response;
+    this.currentId = id;
+    this.currentRequest = actionable(event);
+    this.currentAbort = new AbortController();
+    try {
+      response = await this.fetch(this.config.pushUrl, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${this.config.publishToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(event),
+        signal: AbortSignal.any([
+          AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          this.currentAbort.signal,
+        ]),
+      });
+    } catch {
+      // A transport failure leaves the same event eligible for retry.
+    } finally {
+      this.currentId = undefined;
+      this.currentRequest = false;
+      this.currentAbort = undefined;
+    }
+    if (this.queue.get(id) !== entry) return;
+    if (!response || response.status === 409 || response.status === 429 || response.status >= 500) {
+      const now = Date.now();
+      const backoff = Math.min(30_000, 1000 * 2 ** entry.attempts++);
+      entry.nextAttemptAt = now + Math.max(backoff, retryAfterMs(response, now));
+      this.queue.delete(id);
+      this.queue.set(id, entry);
+      return;
+    }
+    this.queue.delete(id);
+    if (response.ok) await this.acknowledge(id);
+    else console.error(`Notification endpoint rejected an event (HTTP ${response.status})`);
   }
 }
 
@@ -261,8 +353,8 @@ export function validateConfig(config) {
 // Persist only after a complete baseline has arrived, before processing replay/live events.
 export async function acceptShellItem(state, item, saveBaseline) {
   if (item.kind === "synchronized" && !state.initialized) {
-    if (!state.baselined) throw new Error("Shell synchronized without baseline");
-    await saveBaseline();
+    if (!state.baselined) throw new WatcherError("missing_baseline");
+    await saveBaseline([...state.seen]);
   }
   state.item(item);
 }
