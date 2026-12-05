@@ -9714,6 +9714,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               )
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
+            const decoded = yield* decodeSettlementThreads(rows, threadId === undefined);
             if (rows.length === 0) return [];
             const threadIds = rows.map((row) => ThreadId.make(row.thread_id));
             const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
@@ -9721,7 +9722,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
                 pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds),
               });
-            const decoded = yield* decodeSettlementThreads(rows, threadId === undefined);
             return yield* Effect.forEach(rows, (row, index) =>
               Effect.gen(function* () {
                 const thread = decoded[index]!;
