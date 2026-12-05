@@ -1236,7 +1236,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           switch (httpResult._tag) {
             case "present": {
               httpMisses = 0;
-              confirmedDeletionRecovery = false;
               recheckingConfirmedDeletion = false;
               allowSocketRecheck = false;
               if (canLoadHistory && httpResult.history !== undefined) {
@@ -1247,6 +1246,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               // snapshots still go through applyItem (resetHistory).
               yield* applyLock.withPermits(1)(
                 Effect.gen(function* () {
+                  confirmedDeletionRecovery = false;
                   yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
                   const history: ThreadHistoryMeta =
                     httpResult.history !== undefined
@@ -1278,6 +1278,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               if (recheckDeletion) {
                 if (!allowSocketRecheck) return yield* Effect.never;
                 allowSocketRecheck = false;
+                recheckingConfirmedDeletion = true;
               }
               break;
             }

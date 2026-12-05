@@ -2233,6 +2233,12 @@ describe("EnvironmentThreads", () => {
         expect(yield* Ref.get(harness.removedThreads)).toEqual([]);
         expect(yield* Ref.get(harness.invalidatedThreads)).toEqual([THREAD_ID, THREAD_ID]);
         expect(resumeCache.snapshot).toBeUndefined();
+
+        // A foreground wakeup rechecks once via socket when HTTP is unavailable, then parks again.
+        yield* Queue.offer(harness.wakeups, "application-active");
+        yield* awaitSubscriptionCount(harness, 3);
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(3);
       }),
   );
 
