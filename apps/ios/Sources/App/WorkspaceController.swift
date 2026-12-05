@@ -343,20 +343,26 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         super.viewWillTransition(to: size, with: coordinator)
     }
 
-    override func viewWillLayoutSubviews() {
-        super.viewWillLayoutSubviews()
+    private func measureWorkspace() -> (layout: WorkspaceGeometry, hinge: Bool) {
+        var hinge = hasHinge
         var division: CGRect?
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *) {
             // The inner display can lay out before the first hinge update.
             let folds = view.reservedRegions(kind: .division, options: .includeInactive)
-            if !folds.isEmpty { hasHinge = true }
+            if !folds.isEmpty { hinge = true }
             division = folds.first(where: { $0.isActive })?.frame
         }
         #endif
-        let next = WorkspaceGeometry(size: view.bounds.size, insets: view.safeAreaInsets,
-                                     hinge: hasHinge, division: division,
-                                     rightToLeft: view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
+        return (WorkspaceGeometry(size: view.bounds.size, insets: view.safeAreaInsets,
+                                  hinge: hinge, division: division,
+                                  rightToLeft: view.effectiveUserInterfaceLayoutDirection == .rightToLeft), hinge)
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let (next, hinge) = measureWorkspace()
+        if hinge && !hasHinge { hasHinge = true }
         guard next != geometry, view.bounds.width > 0 else { return }
         geometry = next
         updateSidebar()
@@ -376,9 +382,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func splitViewController(_ svc: UISplitViewController, displayModeForExpandingToProposedDisplayMode proposed: DisplayMode) -> DisplayMode {
-        if inspector != nil && savedSidebarMode != nil { return .secondaryOnly }
-        if geometry?.overlay == true { return chat == nil ? .oneOverSecondary : .secondaryOnly }
-        return .oneBesideSecondary
+        // UIKit asks before layout updates the cached width. Choosing the cover
+        // mode here makes the sidebar disappear and appear again on expansion.
+        sidebarOverride(in: measureWorkspace().layout) ?? savedSidebarMode ?? wideSidebarMode
     }
 
     override func viewDidLayoutSubviews() {
@@ -759,6 +765,13 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         view.setNeedsLayout()
     }
 
+    private func sidebarOverride(in geometry: WorkspaceGeometry) -> DisplayMode? {
+        if parent is MachinePane { return .secondaryOnly }
+        if geometry.overlay { return chat == nil && columns == nil ? .oneOverSecondary : .secondaryOnly }
+        if inspector != nil && geometry.supportsInspectorColumn && !geometry.roomForThree { return .secondaryOnly }
+        return geometry.pinsSidebar ? .oneBesideSecondary : nil
+    }
+
     private func updateSidebar() {
         guard let geometry else { return }
         if parent is MachinePane {
@@ -767,21 +780,17 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         }
         // Both the floating sidebar and a narrow two-column layout temporarily
         // override the user's choice. Keep it across transitions between them.
-        let hideForInspector = inspector != nil && geometry.supportsInspectorColumn && !geometry.roomForThree
-        let pin = geometry.pinsSidebar && !hideForInspector
+        let mode = sidebarOverride(in: geometry)
+        let pin = mode == .oneBesideSecondary
         displayModeButtonVisibility = pin ? .never : .automatic
         presentsWithGesture = !pin
-        if pin {
-            if savedSidebarMode == nil { savedSidebarMode = wideSidebarMode }
-            preferredSplitBehavior = .tile
-            preferredDisplayMode = .oneBesideSecondary
-        } else if geometry.overlay || hideForInspector {
+        if let mode {
             if savedSidebarMode == nil {
-                savedSidebarMode = geometry.overlay ? wideSidebarMode
+                savedSidebarMode = pin || geometry.overlay ? wideSidebarMode
                     : (!isCollapsed && displayMode == .secondaryOnly ? .secondaryOnly : .oneBesideSecondary)
             }
-            preferredSplitBehavior = .overlay
-            preferredDisplayMode = geometry.overlay && chat == nil && columns == nil ? .oneOverSecondary : .secondaryOnly
+            preferredSplitBehavior = pin ? .tile : .overlay
+            preferredDisplayMode = mode
         } else {
             preferredSplitBehavior = .tile
             if let savedSidebarMode {

@@ -747,7 +747,12 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             await layout(workspace)
             XCTAssertTrue(workspace.chat === linked)
             XCTAssertEqual(UserDefaults.standard.string(forKey: "openThread/" + id), "linked")
+            let sidebar = AppearanceObserver()
+            sidebar.attach(to: workspace.sidebar)
+            var appearances = 0
+            sidebar.onAppear = { appearances += 1 }
             await resize(workspace, .regular)
+            XCTAssertEqual(appearances, 1)
             XCTAssertTrue(workspace.chat === linked)
             XCTAssertNotNil(linked.viewIfLoaded?.window)
             if #available(iOS 26, *) {
