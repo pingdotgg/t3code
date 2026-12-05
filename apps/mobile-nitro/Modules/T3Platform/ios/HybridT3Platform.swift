@@ -617,3 +617,4 @@ private final class AccelerometerSignal: @unchecked Sendable {
     }
   }
 }
+// cache probe
