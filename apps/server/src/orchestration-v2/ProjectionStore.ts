@@ -7878,21 +7878,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
-    const hasRunForDelegatedTask: ProjectionStoreV2Shape["hasRunForDelegatedTask"] = (
-      threadId,
-      taskId,
-    ) =>
-      sql`
+    const hasRunForDelegatedTask: ProjectionStoreV2Shape["hasRunForDelegatedTask"] = Effect.fn(
+      "ProjectionStore.hasRunForDelegatedTask",
+    )(
+      (threadId, taskId) => sql`
         SELECT 1 FROM orchestration_v2_projection_runs
           INDEXED BY orchestration_v2_projection_runs_delegated_task_idx
         WHERE thread_id = ${threadId} AND json_valid(payload_json)
           AND json_extract(payload_json, '$.delegatedTaskId') IS NOT NULL
           AND json_extract(payload_json, '$.delegatedTaskId') = ${taskId}
         LIMIT 1
-      `.pipe(
-        Effect.map((rows) => rows.length > 0),
-        Effect.mapError(controlReadError(threadId)),
-      );
+      `,
+      (effect, threadId) =>
+        effect.pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(controlReadError(threadId)),
+        ),
+    );
 
     const getDelegatedChildControls: ProjectionStoreV2Shape["getDelegatedChildControls"] = (
       threadId,
