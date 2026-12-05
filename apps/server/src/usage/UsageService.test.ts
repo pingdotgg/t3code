@@ -4639,6 +4639,8 @@ describe("UsageService", () => {
         yield* TestClock.adjust("10 seconds");
         const cachedWide = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
         assert.strictEqual(totalOutputTokens(cachedWide), 12);
+        // A reused answer keeps its scan time, so a newer scan of the same directory still wins a merge.
+        assert.strictEqual(cachedWide.readAt, wide.readAt);
 
         // Narrower window reuses the fresh wide scan's cached files and pre-aggregated rollups.
         const narrow = yield* service.readSummary({

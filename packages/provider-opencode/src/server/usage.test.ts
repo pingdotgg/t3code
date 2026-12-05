@@ -877,6 +877,58 @@ describe("openCodeUsageReader", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("does not answer from a cached root after a scan of it fails", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "opencode-failed-root-" });
+      const dbPath = path.join(dir, "opencode.db");
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        db.exec(
+          "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+        );
+        db.prepare("INSERT INTO message VALUES (?, ?, ?, ?, ?)").run(
+          "msg-1",
+          "ses-1",
+          1780000000000,
+          1780000000000,
+          JSON.stringify({ modelID: "m", tokens: { input: 30, output: 10 } }),
+        );
+      } finally {
+        db.close();
+      }
+      if (openCodeUsageReader.kind !== "scan") throw new Error("Expected an OpenCode scan reader");
+      const reader = openCodeUsageReader;
+      const scan = (maxStaleMs?: number) =>
+        reader
+          .scan({
+            instances: [
+              {
+                instanceId: ProviderInstanceId.make("opencode"),
+                config: undefined,
+                environment: { OPENCODE_DATA_DIR: dir },
+                configured: true,
+              },
+            ],
+            settings: DEFAULT_SERVER_SETTINGS,
+            windowStartMs: 0,
+            retentionCutoffMs: 0,
+            awaitRefresh: true,
+            ...(maxStaleMs === undefined ? {} : { maxStaleMs }),
+          })
+          .pipe(
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provideService(HostProcess.HomeDirectory, dir),
+          );
+      assert.strictEqual((yield* scan())[0]?.status, "ok");
+
+      yield* fileSystem.writeFileString(dbPath, "not a database".repeat(1000));
+      assert.strictEqual((yield* scan())[0]?.status, "partial");
+      assert.strictEqual((yield* scan(60_000))[0]?.status, "partial");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "excludes nested subdirectory databases from fromMemory reads and drops deleted databases on narrower windows",
     () =>

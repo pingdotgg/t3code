@@ -1,6 +1,7 @@
 import {
   defaultInstanceIdForDriver,
   providerInstanceConfigEnabledFlag,
+  type ProviderInstanceConfig,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   type UsageAccessRequest,
@@ -162,6 +163,18 @@ const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
 const encodeUsageRecordKey = Schema.encodeSync(ScanCacheJson);
 const CachedSource = Schema.Struct({ dir: Schema.String, volumeId: Schema.String });
+
+// The retired Grok driver always resolves as disabled, so its usage follows the saved flags instead.
+function grokInstanceEnabled(
+  instance: Pick<ProviderInstanceConfig, "enabled" | "config">,
+): boolean {
+  const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
+  return (
+    instance.enabled !== false &&
+    configEnabled !== false &&
+    (instance.enabled === true || configEnabled === true)
+  );
+}
 
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
   return a.mtimeMs > b.mtimeMs || (a.mtimeMs === b.mtimeMs && a.size > b.size);
@@ -756,10 +769,7 @@ export const make = Effect.gen(function* () {
         (instance) =>
           instance.driver === "grok" &&
           instance.usageAccess === "allowed" &&
-          instance.enabled !== false &&
-          providerInstanceConfigEnabledFlag(instance.config) !== false &&
-          (instance.enabled === true ||
-            providerInstanceConfigEnabledFlag(instance.config) === true),
+          grokInstanceEnabled(instance),
       ),
       (instance) =>
         Effect.gen(function* () {
@@ -949,7 +959,9 @@ export const make = Effect.gen(function* () {
         return [
           id,
           instance.driver,
-          resolveProviderInstanceEnabled(instance),
+          instance.driver === "grok"
+            ? grokInstanceEnabled(instance)
+            : resolveProviderInstanceEnabled(instance),
           instance.usageAccess ?? null,
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
           typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
@@ -1665,12 +1677,11 @@ export const make = Effect.gen(function* () {
             yield* Effect.all([ensureScanCacheLoaded, loadSavedRates], { concurrency: 2 }).pipe(
               Effect.forkIn(serviceScope),
             );
-            const readAt = yield* DateTime.now;
             const finishedAtMs = yield* Clock.currentTimeMillis;
+            // readAt stays the scan time: clients let the newest read win when two servers share a directory.
             return {
               summary: {
                 ...saved,
-                readAt: DateTime.formatIso(readAt),
                 sources: markedSources,
                 scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
               },
@@ -1689,13 +1700,8 @@ export const make = Effect.gen(function* () {
         summaryCacheKey(input, settings, ratesVersion, fileCacheVersion),
       );
       if (cachedSummary !== undefined && startedAtMs - cachedSummary.scannedAtMs <= maxStaleMs) {
-        const readAt = yield* DateTime.now;
         return {
-          summary: {
-            ...cachedSummary.summary,
-            readAt: DateTime.formatIso(readAt),
-            scanDurationMs: 0,
-          },
+          summary: { ...cachedSummary.summary, scanDurationMs: 0 },
           fromMemory: false,
         };
       }

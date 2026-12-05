@@ -789,7 +789,8 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       }
     }
   }
-  if (error && snapshotChanged) rootScanCache.delete(root);
+  // A kept root would answer the next cached read as ok, hiding this failure.
+  if (error) rootScanCache.delete(root);
   if (snapshotChanged && options?.stateDir !== undefined) {
     yield* schedulePersistForStateDir(options.stateDir);
   }
