@@ -150,26 +150,26 @@ private enum ParakeetHost {
     do {
       return try await operation()
     } catch let failure as ParakeetEngine.Failure {
-      throw ParakeetError(failure)
+      throw ParakeetException(failure)
     }
   }
 }
 
-private struct ParakeetError: CodedError {
-  let code: String
-  let description: String
-
+// Expo passes a code to JavaScript only for `Exception` subclasses; any other error arrives as
+// "ERR_UNEXPECTED" and the app could not tell a cancel from a failure.
+private final class ParakeetException: Exception, @unchecked Sendable {
   init(_ failure: ParakeetEngine.Failure) {
-    switch failure {
-    case .unsupportedDevice: code = "ERR_PARAKEET_UNSUPPORTED"
-    case .notDownloaded: code = "ERR_PARAKEET_NOT_DOWNLOADED"
-    case .damaged: code = "ERR_PARAKEET_DAMAGED"
-    case .insufficientStorage: code = "ERR_PARAKEET_STORAGE"
-    case .downloadFailed: code = "ERR_PARAKEET_DOWNLOAD_FAILED"
-    case .interrupted: code = "ERR_PARAKEET_INTERRUPTED"
-    case .cancelled: code = "ERR_PARAKEET_CANCELLED"
-    case .noSpeech: code = "ERR_PARAKEET_NO_SPEECH"
-    }
-    description = "Parakeet: \(failure)"
+    let code =
+      switch failure {
+      case .unsupportedDevice: "ERR_PARAKEET_UNSUPPORTED"
+      case .notDownloaded: "ERR_PARAKEET_NOT_DOWNLOADED"
+      case .damaged: "ERR_PARAKEET_DAMAGED"
+      case .insufficientStorage: "ERR_PARAKEET_STORAGE"
+      case .downloadFailed: "ERR_PARAKEET_DOWNLOAD_FAILED"
+      case .interrupted: "ERR_PARAKEET_INTERRUPTED"
+      case .cancelled: "ERR_PARAKEET_CANCELLED"
+      case .noSpeech: "ERR_PARAKEET_NO_SPEECH"
+      }
+    super.init(name: "ParakeetException", description: "Parakeet: \(failure)", code: code)
   }
 }

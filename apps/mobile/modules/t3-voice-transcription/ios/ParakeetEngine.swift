@@ -78,7 +78,14 @@ actor ParakeetEngine {
 
   /// Downloads, then loads once ("preparing") before the model counts as ready.
   func download() async throws {
-    if let downloadTask { return try await downloadTask.value }
+    if let downloadTask {
+      // A second caller joins the running download and gets the same translated failure.
+      do {
+        return try await downloadTask.value
+      } catch {
+        throw stopReason ?? Self.downloadFailure(error)
+      }
+    }
     guard policy != .unsupported else { throw Failure.unsupportedDevice }
     if published.value.status == .ready { return }
     stopReason = nil
