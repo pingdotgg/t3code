@@ -406,6 +406,41 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("creating a missing helper makes its workflow available on the next rescan", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, runtime } = yield* setup((fileSystem) => ({
+      ...fileSystem,
+      watch: () => Stream.never,
+    }));
+    yield* fileSystem.makeDirectory(at("helpers"));
+    yield* fileSystem.writeFileString(
+      at("demo.ts"),
+      'import { value } from "./helpers/value.ts";\nT3.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(value));\n',
+    );
+    yield* Effect.gen(function* () {
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      assert.isAbove(
+        (yield* definitions.read).files.find((file) => file.name === "demo.ts")!.problems.length,
+        0,
+      );
+      yield* fileSystem.writeFileString(at("helpers/value.ts"), 'export const value = "ready";\n');
+      assert.isTrue((yield* definitions.save("greet.ts", greet("hello"))).changed);
+      const demo = (yield* definitions.read).files.find((file) => file.name === "demo.ts")!;
+      assert.deepStrictEqual(demo.problems, []);
+      const workflows = yield* Workflows.Workflows;
+      const { runId } = yield* workflows.start("demo", {}, { idempotencyKey: "recovered" });
+      assert.equal(
+        (yield* workflows.waitFor(runId, (run) => run.status === "completed")).result,
+        "ready",
+      );
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "a reload does not wait for an agent that is still at work, and its step ends with the turn",
   () =>
