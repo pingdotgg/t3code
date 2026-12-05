@@ -548,7 +548,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
           arch: "x64",
           httpClient: releaseHttpClient(checksums, requests),
           // A signed mirror URL keeps its query on every file it serves.
-          releaseBaseUrl: "https://updates.example.com/t3code/?token=abc",
+          releaseBaseUrl: "https://updates.example.com/t3code/?grant=mirror-grant-value",
           requirePublishedRelease: true,
           runner: extractingRunner(fs, path),
           validate: () => Effect.void,
@@ -575,11 +575,11 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       );
       // Listed, so the cached runtime is used without downloading it again.
       assert.deepEqual(requests, [
-        `https://updates.example.com/t3code/v${version}/SHA256SUMS?token=abc`,
+        `https://updates.example.com/t3code/v${version}/SHA256SUMS?grant=mirror-grant-value`,
       ]);
       // The mirror's signature stays out of the download's span.
-      assert.include(JSON.stringify(spans), "SHA256SUMS?token=REDACTED");
-      assert.notInclude(JSON.stringify(spans), "abc");
+      assert.include(JSON.stringify(spans), "SHA256SUMS?grant=REDACTED");
+      assert.notInclude(JSON.stringify(spans), "mirror-grant-value");
     }),
   );
 
