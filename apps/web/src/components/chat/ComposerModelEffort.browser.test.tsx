@@ -223,3 +223,69 @@ it("closes an open option side menu when a model jump shortcut moves focus to ef
   await expect.element(bypass).not.toBeInTheDocument();
   await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
 });
+
+it("shows a picker row's full model and sub-provider, names its instance and slug on hover, and a clipped docked model", async () => {
+  // Wide enough for the side-by-side layout, where the effort column is narrow.
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const instanceId = ProviderInstanceId.make("devin");
+  const subProvider = "Cognition Labs Research Preview";
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "Devin",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: models.map((model) => ({ ...model, subProvider })),
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+
+  function Picker() {
+    const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+    return (
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={instanceId}
+        model="fusion"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={new Map(entries.map((entry) => [entry.instanceId, entry.models]))}
+        triggerAriaLabel="Choose model"
+        onInstanceModelChange={() => {}}
+        effortColumn={
+          <ComposerEffortColumn traits={traitsInput(options, (next) => setOptions(next ?? []))} />
+        }
+      />
+    );
+  }
+
+  await using screen = await render(<Picker />);
+  await userEvent.click(screen.getByRole("button", { name: "Choose model" }));
+  const row = page.getByRole("option", { name: /Fusion/ });
+  // Neither the long name nor its sub-provider is cut off beside the sidebar and effort column.
+  const name = Array.from(row.element().querySelectorAll("div")).find(
+    (element) => element.firstChild?.textContent === models[0]!.name,
+  )!;
+  for (const element of [name, row.getByText(subProvider, { exact: true }).element()]) {
+    expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+  }
+  // The row's details name the instance and slug, which the row itself never shows.
+  await userEvent.hover(row.getByText(subProvider, { exact: true }));
+  await expect.element(page.getByText(`Devin · ${subProvider}`, { exact: true })).toBeVisible();
+  await expect.element(page.getByText("fusion", { exact: true })).toBeVisible();
+  // The docked header next to the effort label is narrow enough to clip this name.
+  const header = document.querySelector<HTMLElement>("[data-model-picker-effort] span.truncate")!;
+  await userEvent.hover(header);
+  expect(header.textContent).toMatch(/^Fusion/);
+  expect(header.title).toBe(header.textContent);
+});

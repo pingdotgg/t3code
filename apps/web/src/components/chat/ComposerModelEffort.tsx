@@ -567,7 +567,14 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
                 ? gt({ context: "heading for model options" })`Options`
                 : gt({ context: "heading for reasoning effort levels" })`Effort`)}
           </span>
-          <span className="ms-auto min-w-0 truncate text-muted-foreground text-xs">
+          <span
+            className="ms-auto min-w-0 truncate text-muted-foreground text-xs"
+            // Names the model in full on hover only when it is cut off, like the model rows.
+            onPointerEnter={(event) => {
+              const label = event.currentTarget;
+              label.title = label.scrollWidth > label.clientWidth ? picker.modelLabel : "";
+            }}
+          >
             {picker.modelLabel}
           </span>
         </div>
