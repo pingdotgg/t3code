@@ -22,7 +22,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { memo, use, useState, type ReactNode } from "react";
+import { memo, use, useId, useState, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
   selectMessageImageResources,
@@ -595,11 +595,12 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   );
   const regularImages = userImages.filter((image) => !isAnnotationScreenshot(image));
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
+  const hasBodyText = resolvedContext.text.trim().length > 0;
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =
     !folded &&
     userMessage.attribution !== "guest" &&
-    resolvedContext.text.trim() === "" &&
+    !hasBodyText &&
     userAudio.length === 0 &&
     unchippedFiles.length === 0 &&
     unknownAttachments.length === 0 &&
@@ -1153,15 +1154,16 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 ))}
               </div>
             ) : null}
-            {fileCardsOnly || audioOnly ? null : (
+            {fileCardsOnly || audioOnly || !hasBodyText ? null : (
               <div onCopyCapture={onBodyCopyCapture}>
-                <CollapsibleUserMessageBody
-                  text={resolvedContext.text}
-                  renderContextReference={renderContextReference}
-                  skills={ctx.skills}
-                  markdownCwd={ctx.markdownCwd}
-                  collapsible={!folded}
-                />
+                <CollapsibleUserMessageBody collapsible={!folded}>
+                  <UserMessageBody
+                    text={resolvedContext.text}
+                    renderContextReference={renderContextReference}
+                    skills={ctx.skills}
+                    markdownCwd={ctx.markdownCwd}
+                  />
+                </CollapsibleUserMessageBody>
               </div>
             )}
           </div>
@@ -1266,74 +1268,66 @@ const COLLAPSED_USER_MESSAGE_FADE_HEIGHT_REM = 1.75;
 
 const COLLAPSED_USER_MESSAGE_FADE_MASK = `linear-gradient(to bottom, black calc(100% - ${COLLAPSED_USER_MESSAGE_FADE_HEIGHT_REM}rem), transparent)`;
 
-const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(props: {
-  text: string;
-  renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
-  skills: ReadonlyArray<ServerProviderSkill>;
-  markdownCwd: string | undefined;
-  collapsible?: boolean;
+export function CollapsibleUserMessageBody(props: {
+  readonly collapsible: boolean;
+  readonly preserveComposerFocus?: boolean;
+  readonly children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
   const revealForFind = () => setExpanded(true);
   const revealRef = findRevealRef(revealForFind);
-  const hasVisibleBody = props.text.trim().length > 0;
-  const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(
-    props.collapsible !== false && hasVisibleBody,
-  );
+  const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(props.collapsible);
   const isCollapsed = canCollapse && !expanded;
-  const showCollapseControl = canCollapse;
 
   return (
     <div>
-      {hasVisibleBody ? (
-        <div
-          ref={revealRef}
-          className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
-          data-user-message-body="true"
-          data-thread-find-text="true"
-          data-thread-find-fold={isCollapsed ? "" : undefined}
-          data-user-message-collapsed={isCollapsed ? "true" : "false"}
-          data-user-message-collapsible={canCollapse ? "true" : "false"}
-          data-user-message-fade={isCollapsed ? "true" : "false"}
-          style={
-            isCollapsed
-              ? {
-                  WebkitMaskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
-                  maskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
-                }
-              : undefined
-          }
-        >
-          <div ref={contentRef}>
-            <UserMessageBody
-              text={props.text}
-              renderContextReference={props.renderContextReference}
-              skills={props.skills}
-              markdownCwd={props.markdownCwd}
-            />
-          </div>
-        </div>
-      ) : null}
-      {showCollapseControl ? (
+      <div
+        id={bodyId}
+        ref={revealRef}
+        className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
+        data-user-message-body="true"
+        data-thread-find-text="true"
+        data-thread-find-fold={isCollapsed ? "" : undefined}
+        data-user-message-collapsed={isCollapsed ? "true" : "false"}
+        data-user-message-collapsible={canCollapse ? "true" : "false"}
+        data-user-message-fade={isCollapsed ? "true" : "false"}
+        onFocusCapture={() => {
+          if (isCollapsed) setExpanded(true);
+        }}
+        style={
+          isCollapsed
+            ? {
+                WebkitMaskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
+                maskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
+              }
+            : undefined
+        }
+      >
+        <div ref={contentRef}>{props.children}</div>
+      </div>
+      {canCollapse ? (
         <div className="mt-1.5 flex items-center justify-end gap-2" data-user-message-footer="true">
-          {showCollapseControl ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost-muted"
-              aria-expanded={expanded}
-              data-scroll-anchor-ignore
-              onClick={() => setExpanded((value) => !value)}
-              className="-ml-1"
-            >
-              {expanded ? <T>Show less</T> : <T>Show full message</T>}
-            </Button>
-          ) : null}
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost-muted"
+            aria-expanded={expanded}
+            aria-controls={bodyId}
+            data-scroll-anchor-ignore
+            onPointerDown={
+              props.preserveComposerFocus ? (event) => event.preventDefault() : undefined
+            }
+            onClick={() => setExpanded((value) => !value)}
+            className="-ml-1"
+          >
+            {expanded ? <T>Show less</T> : <T>Show full message</T>}
+          </Button>
         </div>
       ) : null}
     </div>
   );
-});
+}
 
 const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
 

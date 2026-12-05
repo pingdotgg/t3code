@@ -54,7 +54,11 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
-import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
+import {
+  CollapsibleUserMessageBody,
+  FoldedMessageHeader,
+  useScheduledTaskTitle,
+} from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 
 export interface EditQueuedRunRequest {
@@ -617,8 +621,11 @@ function QueuedMessage(props: {
                 ))}
               </span>
             ) : null}
-            {/* In full, like a sent turn: a queued message is read before it is sent. */}
-            {props.previewText ? <QueuedMessageText text={props.previewText} /> : null}
+            {props.previewText ? (
+              <CollapsibleUserMessageBody collapsible={fold === null} preserveComposerFocus>
+                <QueuedMessageText text={props.previewText} />
+              </CollapsibleUserMessageBody>
+            ) : null}
           </div>
         ) : null}
       </div>

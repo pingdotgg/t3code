@@ -146,9 +146,10 @@ it("lays out mixed Hebrew and English queued text from right to left", async () 
 });
 
 it.each([false, true])(
-  "opens queued images in the existing gallery, pending=%s",
+  "folds a long queued message and opens its images in the gallery, pending=%s",
   async (pending) => {
     setup();
+    const text = Array.from({ length: 60 }, (_, index) => `Review item ${index + 1}`).join("\n");
     const attachments = ["first.png", "second.png"].map((name) => ({
       type: "image" as const,
       id: name,
@@ -163,7 +164,7 @@ it.each([false, true])(
         : [
             {
               run: { id: "run:queued", userMessageId: "message:queued" },
-              text: "Later",
+              text,
               attachments,
             },
           ],
@@ -180,7 +181,7 @@ it.each([false, true])(
                     {
                       id: MessageId.make("message:pending"),
                       inputIntent: "queued_turn",
-                      text: "Later",
+                      text,
                       attachments: attachments.map((attachment) => ({
                         ...attachment,
                         previewUrl: `https://assets.test/${attachment.id}`,
@@ -197,7 +198,14 @@ it.each([false, true])(
         </>
       );
     }
-    await using _screen = await renderUi(<QueueWithGallery />);
+    await using screen = await renderUi(<QueueWithGallery />);
+
+    const expand = screen.getByRole("button", { name: "Show full message", exact: true });
+    await expect.element(expand).toHaveAttribute("aria-expanded", "false");
+    const body = document.getElementById(expand.element().getAttribute("aria-controls")!)!;
+    const foldedHeight = body.clientHeight;
+    expect(foldedHeight).toBeGreaterThan(0);
+    expect(body.scrollHeight).toBeGreaterThanOrEqual(foldedHeight * 2);
 
     await page.getByRole("button", { name: "Preview second.png", exact: true }).click();
     await expect.element(page.getByRole("dialog")).toBeVisible();
@@ -206,7 +214,15 @@ it.each([false, true])(
     await expect.element(page.getByText("first.png (1/2)", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Close image preview", exact: true }).click();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    await expect.element(page.getByText("Later", { exact: true })).toBeVisible();
+    await expand.click();
+    const collapse = screen.getByRole("button", { name: "Show less", exact: true });
+    await expect.element(collapse).toHaveAttribute("aria-expanded", "true");
+    expect(body.clientHeight).toBe(body.scrollHeight);
+
+    collapse.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(expand).toHaveAttribute("aria-expanded", "false");
+    expect(body.clientHeight).toBe(foldedHeight);
   },
 );
 
