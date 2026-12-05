@@ -30,6 +30,7 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
   OLDER_THREAD_USER_TURN_LIMIT,
+  type DeferredWorkMode,
 } from "./threadHistoryPaging.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -154,7 +155,7 @@ export const layer = HttpApiBuilder.group(
         anchorThreadId?: Parameters<
           typeof threadManagement.getThreadSnapshotWindow
         >[1]["anchorThreadId"],
-        deferWork = false,
+        deferWork: boolean | DeferredWorkMode = false,
       ) {
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
@@ -257,7 +258,7 @@ export const layer = HttpApiBuilder.group(
             args.params.threadId,
             undefined,
             undefined,
-            args.query.deferWork === "1",
+            args.query.deferWork === "1" ? (args.query.deferTurns === "1" ? "turn" : true) : false,
           ).pipe(traceLocalHandlerWork);
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
@@ -286,19 +287,26 @@ export const layer = HttpApiBuilder.group(
               return yield* failEnvironmentInvalidRequest("invalid_history_cursor");
             return yield* failEnvironmentInternal("orchestration_thread_history_failed", cause);
           }
+          const conversationOnly = args.query.view === "conversation";
+          const deferTurns =
+            !conversationOnly && args.query.deferWork === "1" && args.query.deferTurns === "1";
           return yield* threadManagement
             .getThreadHistoryPage(
               args.params.threadId,
               args.query.cursor,
               args.query.throughEntryId,
-              args.query.view === "conversation",
+              conversationOnly,
               args.query.view === "work"
                 ? "work"
                 : args.query.detach === "1"
-                  ? "detached"
-                  : args.query.deferWork === "1"
-                    ? "deferred"
-                    : undefined,
+                  ? deferTurns
+                    ? "detached-turns"
+                    : "detached"
+                  : deferTurns
+                    ? "deferred-turns"
+                    : args.query.deferWork === "1"
+                      ? "deferred"
+                      : undefined,
             )
             .pipe(
               Effect.map((page) =>

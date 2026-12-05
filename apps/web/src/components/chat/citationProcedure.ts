@@ -151,8 +151,13 @@ export function citedThreadSnapshot(input: {
   )?.item;
   return {
     message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",
-    // A message the thread lacks can also sit in a gap a jump left.
-    hasMoreHistory: input.history.hasMoreHistory || (input.history.gaps?.length ?? 0) > 0,
+    // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
+    hasMoreHistory:
+      input.history.hasMoreHistory ||
+      (input.history.gaps?.length ?? 0) > 0 ||
+      input.thread.projection.visibleTurnItems.some(
+        (row) => row.item.deferredWork?.deferredTurn === true,
+      ),
   };
 }
 
