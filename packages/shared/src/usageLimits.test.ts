@@ -335,6 +335,116 @@ describe("pools", () => {
     }
   });
 
+  it("takes figures from the hub an instance sends turns through, even over a fresher native read", () => {
+    const hubAccount = {
+      id: "claude-same@example.com.json",
+      driver: claude,
+      email: "same@example.com",
+      usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 10 }] },
+    };
+    const withHub = (endpoint: string | undefined) =>
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          {
+            ...laptop,
+            serverConfig: {
+              providers: [
+                provider({
+                  driver: claude,
+                  instanceId: ProviderInstanceId.make("claude"),
+                  auth: {
+                    status: "authenticated",
+                    email: "same@example.com",
+                    ...(endpoint ? { type: "customEndpoint", endpoint } : {}),
+                  },
+                  usageLimits: {
+                    checkedAt: "2026-09-03T11:30:00.000Z",
+                    windows: [{ ...window, usedPercent: 90 }],
+                  },
+                }),
+              ],
+              usageLimitSources: [{ ...source, origin: "http://hub:8317", accounts: [hubAccount] }],
+            },
+          },
+        ],
+      ]);
+    const usedPercent = (endpoint: string | undefined) =>
+      collectLimitAccounts(withHub(endpoint))[0]?.limits.windows[0]?.usedPercent;
+    const routed = collectLimitAccounts(withHub("http://hub:8317"));
+    expect(routed).toHaveLength(1);
+    expect(routed[0]?.limits.windows[0]?.usedPercent).toBe(10);
+    expect(routed[0]?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);
+    expect(usedPercent(undefined)).toBe(90);
+    expect(usedPercent("http://other:8317")).toBe(90);
+  });
+
+  it("redeems only the routing hub's own credit when it supplies the figures", () => {
+    const hubAccount = (usedPercent: number, nextCreditId?: string) => ({
+      id: "claude-same@example.com.json",
+      driver: claude,
+      email: "same@example.com",
+      usageLimits: {
+        checkedAt,
+        windows: [{ ...window, usedPercent }],
+        ...(nextCreditId ? { resetCredits: { availableCount: 1, nextCreditId } } : {}),
+      },
+    });
+    const observing = {
+      ...source,
+      id: UsageLimitSourceId.make("observer"),
+      accounts: [
+        {
+          ...hubAccount(70, "observer-credit"),
+          usageLimits: {
+            ...hubAccount(70, "observer-credit").usageLimits,
+            checkedAt: "2026-09-03T11:30:00.000Z",
+          },
+        },
+      ],
+    };
+    const merged = (routedCredit?: string) =>
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              ...laptop,
+              serverConfig: {
+                // The instance has no usage reading, so no native row.
+                providers: [
+                  provider({
+                    driver: claude,
+                    auth: { status: "authenticated", endpoint: "http://hub:8317" },
+                  }),
+                ],
+                usageLimitSources: [
+                  {
+                    ...source,
+                    origin: "http://hub:8317",
+                    accounts: [hubAccount(10, routedCredit)],
+                  },
+                  observing,
+                ],
+              },
+            },
+          ],
+        ]),
+      );
+    const withoutCredit = merged();
+    expect(withoutCredit).toHaveLength(1);
+    expect(withoutCredit[0]?.limits.windows[0]?.usedPercent).toBe(10);
+    expect(withoutCredit[0]?.redeem).toBeNull();
+    expect(withoutCredit[0]?.limits.resetCredits).toBeUndefined();
+    const withCredit = merged("routed-credit");
+    expect(withCredit[0]?.redeem?.input).toEqual({
+      sourceId: "hub",
+      accountId: "claude-same@example.com.json",
+      creditId: "routed-credit",
+    });
+    expect(withCredit[0]?.limits.resetCredits?.nextCreditId).toBe("routed-credit");
+  });
+
   it("merges OpenCode Go limits from machines with the same API key", () => {
     const go = provider({
       driver: ProviderDriverKind.make("opencode"),
@@ -1430,6 +1540,94 @@ describe("/usage-limits", () => {
       ],
     },
   ];
+
+  const sentTo = (endpoint: string | undefined) => ({
+    ...selected.auth,
+    ...(endpoint ? { type: "customEndpoint", endpoint } : {}),
+  });
+
+  it("reports the figures of the hub an instance sends turns through, and native ones otherwise", () => {
+    const usedPercent = (endpoint: string | undefined) => {
+      const fresher = provider({
+        ...selected,
+        auth: sentTo(endpoint),
+        usageLimits: {
+          checkedAt: "2026-09-03T11:30:00.000Z",
+          windows: [{ ...window, usedPercent: 90 }],
+        },
+      });
+      return collectProviderUsageLimits(fresher.instanceId, [fresher], sources, now)?.accounts[0]
+        ?.limits.windows[0]?.usedPercent;
+    };
+    expect(usedPercent("http://hub:8317")).toBe(window.usedPercent);
+    expect(usedPercent(undefined)).toBe(90);
+    expect(usedPercent("http://other:8317")).toBe(90);
+
+    const failed = provider({
+      ...selected,
+      auth: sentTo("http://hub:8317"),
+      usageLimits: { ...limits, unavailable: { reason: "probeFailed" } },
+    });
+    const report = collectProviderUsageLimits(failed.instanceId, [failed], sources, now);
+    expect(report?.accounts.map((account) => account.id)).toEqual([failed.instanceId, "hub:oss"]);
+  });
+
+  it("redeems only the routing hub's own credit when it supplies the figures", () => {
+    const nativeCredit = provider({
+      ...selected,
+      auth: sentTo("http://hub:8317"),
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [{ ...window, usedPercent: 90 }],
+        resetCredits: { availableCount: 3, nextCreditId: "native-credit" },
+      },
+    });
+    const hubs = (routedCredit?: string) => [
+      {
+        ...sources[0]!,
+        accounts: [
+          {
+            ...sources[0]!.accounts[0]!,
+            usageLimits: {
+              ...limits,
+              ...(routedCredit
+                ? { resetCredits: { availableCount: 1, nextCreditId: routedCredit } }
+                : {}),
+            },
+          },
+        ],
+      },
+      {
+        ...sources[0]!,
+        id: UsageLimitSourceId.make("observer"),
+        origin: "http://observer:8317",
+        accounts: [
+          {
+            ...sources[0]!.accounts[0]!,
+            usageLimits: {
+              ...limits,
+              checkedAt: "2026-09-03T11:45:00.000Z",
+              resetCredits: { availableCount: 2, nextCreditId: "observer-credit" },
+            },
+          },
+        ],
+      },
+    ];
+    const row = (routedCredit?: string) =>
+      collectProviderUsageLimits(nativeCredit.instanceId, [nativeCredit], hubs(routedCredit), now)
+        ?.accounts[0];
+    const withoutCredit = row();
+    expect(withoutCredit?.limits.windows[0]?.usedPercent).toBe(window.usedPercent);
+    expect(withoutCredit?.resetCreditInput).toBeUndefined();
+    expect(withoutCredit?.limits.resetCredits).toBeUndefined();
+    const withCredit = row("routed-credit");
+    expect(withCredit?.resetCreditInput).toEqual({
+      sourceId: "hub",
+      accountId: "duplicate",
+      creditId: "routed-credit",
+    });
+    expect(withCredit?.limits.resetCredits?.availableCount).toBe(1);
+  });
 
   it("uses hub credit balances and redemption targets in the composer, including native duplicates", () => {
     const hubs = sources.map((source) => ({
