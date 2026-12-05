@@ -1446,6 +1446,8 @@ export const layer = Layer.effect(
               const slot = task.enabled ? currentFixedTimeSlot(task.schedule, now) : null;
               const startedAt =
                 task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
+              const scheduledNext =
+                task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
               // A slot still on time that came after the interrupted run started was never sent.
               const next =
                 slot !== null &&
@@ -1453,14 +1455,20 @@ export const layer = Layer.effect(
                 DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot)
                   ? iso(slot)
                   : nextRunAfterRun(task, now);
-              // A one-time run counts from its start, so an interrupted one has no next run.
-              // Its dispatch is committed with an accepted receipt; without one, run it again.
-              const runAt =
+              // A one-time run, or a still-due fixed-time slot inside its grace period, commits
+              // its dispatch with an accepted receipt; without one, run it again.
+              const retryAt =
                 next === null && task.enabled && task.schedule.type === "once"
                   ? DateTime.make(task.schedule.runAt)
-                  : Option.none();
+                  : slot !== null &&
+                      Option.isSome(startedAt) &&
+                      DateTime.toEpochMillis(startedAt.value) >= DateTime.toEpochMillis(slot) &&
+                      Option.isSome(scheduledNext) &&
+                      DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
+                    ? Option.some(slot)
+                    : Option.none();
               const retry =
-                Option.isSome(runAt) &&
+                Option.isSome(retryAt) &&
                 Option.isSome(startedAt) &&
                 (yield* sql`
                   SELECT 1 FROM orchestration_command_receipts
@@ -1479,7 +1487,7 @@ export const layer = Layer.effect(
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
                     last_run_error = 'Run was interrupted by a server restart.',
-                    next_run_at = ${retry && Option.isSome(runAt) ? iso(runAt.value) : next},
+                    next_run_at = ${retry && Option.isSome(retryAt) ? iso(retryAt.value) : next},
                     updated_at = ${iso(now)},
                     run_count = run_count + CASE WHEN ${retry ? 1 : 0} = 1 THEN 0 WHEN EXISTS (
                       SELECT 1 FROM scheduled_task_webhook_pending

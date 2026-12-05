@@ -7264,11 +7264,6 @@
   "4999654db9f660b2": "Tillbaka till dokumentet",
   "5957c075ecbc3906": "Förhandsvisningen misslyckades",
   "c93f1b3dfbe58a92": "För stor för att bläddra i här",
-  "c1d2d725cc63205d": [
-    "Bläddring fungerar upp till ",
-    ["size"],
-    ". Spara ZIP-filen för att öppna den i en annan app."
-  ],
   "ea130b171ebcb8cd": "Nedladdningen avbröts",
   "bde787813659d239": "ZIP-filen laddades inte ned. Försök igen för att lista dess filer.",
   "b401dc3c2f7e61bb": "Kunde inte ladda ned ZIP-filen",
@@ -7392,11 +7387,8 @@
   "59e5d2811cc6d5c8": "Tvångsstoppa",
   "88f29e56d5447e8d": "Stoppar...",
   "c153f5c952ec25fd": [["count"], " datorer behöver uppmärksamhet"],
-  "3525064e6cf55976": ["Minnet gör agenterna långsamma på ", ["count"], " datorer"],
   "a7bebb258ce00a08": [["count"], " datorer har nästan slut på diskutrymme"],
   "363c45212a7c270b": [["count"], " datorer är överbelastade"],
-  "847ec2ad5b53f900": "Minnet gör agenterna långsamma",
-  "4da3405f90f44f9a": ["Minnet gör agenterna långsamma på ", ["name"]],
   "73c1c19ec2b2398d": "Nästan slut på diskutrymme",
   "ac73cf5a2fe2e009": [["name"], " har nästan slut på diskutrymme"],
   "d931ea4a823c5243": "Datorn är överbelastad",
@@ -11172,11 +11164,6 @@
   "195408eb265c7db4": "Stäng filer",
   "5f0a36b3db7db055": "Öppna filer",
   "e24e37b097fc521a": ["Öppna i ", ["editor"]],
-  "d2332b6459392f0d": [
-    "Använder ",
-    ["usage"],
-    " medan minnet gör agenterna långsamma. Att stoppa den hjälper resten."
-  ],
   "1b5ae1eb8c0df5a5": [
     "Använder ",
     ["usage"],
@@ -13398,5 +13385,15 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
+  ],
+  "20bcb51b72f81d18": "Läs in ändå",
+  "ff043b6f11a3c75e": "Filen är för stor för att förhandsgranska.",
+  "dbf65348c52b51c2": [["count"], " datorer har ont om minne"],
+  "a5f1381358ff85c4": "Ont om minne",
+  "17cd422cc04c96ad": [["name"], " har ont om minne"],
+  "0470729a34dd357e": [
+    "Använder ",
+    ["usage"],
+    " medan den här datorn har ont om minne. Att stoppa agenten hjälper resten."
   ]
 }
