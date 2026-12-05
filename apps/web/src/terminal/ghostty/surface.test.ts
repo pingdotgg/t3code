@@ -512,6 +512,91 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
   });
 
+  it.each(["Linux x86_64", "Win32"])(
+    "pastes with Ctrl+V on %s instead of forwarding ^V",
+    async (platform) => {
+      const harness = createHarness();
+      const read = Promise.resolve("line1\r\nline2");
+      vi.stubGlobal("navigator", {
+        platform,
+        clipboard: { readText: () => read },
+      });
+      const surface = await harness.create({ beforeKey: () => true });
+      surface.write("\x1b[?2004h");
+
+      const down = key(surface, "v", "KeyV", { ctrlKey: true });
+      expect(down.defaultPrevented).toBe(false);
+      await read;
+      paste(surface, "line1\nline2");
+      key(surface, "v", "KeyV", { ctrlKey: true }, "keyup");
+
+      expect(harness.onData.mock.calls).toEqual([["\x1b[200~line1\r\nline2\x1b[201~"]]);
+    },
+  );
+
+  it.each(["empty", "denied", "unavailable"] as const)(
+    "forwards ^V once for Ctrl+V when the clipboard read is %s and holds no text",
+    async (read) => {
+      const harness = createHarness();
+      const result = read === "empty" ? Promise.resolve("") : Promise.reject(new Error("denied"));
+      result.catch(() => {});
+      vi.stubGlobal("navigator", {
+        platform: "Linux x86_64",
+        ...(read === "unavailable" ? {} : { clipboard: { readText: () => result } }),
+      });
+      const surface = await harness.create({ beforeKey: () => true });
+
+      key(surface, "v", "KeyV", { ctrlKey: true });
+      paste(surface, "");
+      await result.catch(() => {});
+      key(surface, "v", "KeyV", { ctrlKey: true }, "keyup");
+      key(surface, "V", "KeyV", { ctrlKey: true, shiftKey: true });
+      paste(surface, "");
+      await result.catch(() => {});
+
+      expect(harness.onData.mock.calls).toEqual([["\x16"]]);
+    },
+  );
+
+  it("pastes native text without ^V when the clipboard read is denied", async () => {
+    const harness = createHarness();
+    const result = Promise.reject(new Error("denied"));
+    result.catch(() => {});
+    vi.stubGlobal("navigator", {
+      platform: "Linux x86_64",
+      clipboard: { readText: () => result },
+    });
+    const surface = await harness.create({ beforeKey: () => true });
+
+    key(surface, "v", "KeyV", { ctrlKey: true });
+    paste(surface, "hi");
+    await result.catch(() => {});
+
+    expect(harness.onData.mock.calls).toEqual([["hi"]]);
+  });
+
+  it("keeps raw Ctrl+V on macOS and Ctrl+Alt+V on Linux", async () => {
+    const harness = createHarness();
+    const readText = vi.fn(() => Promise.resolve("hi"));
+    vi.stubGlobal("navigator", {
+      platform: "MacIntel",
+      clipboard: { readText },
+    });
+    const macSurface = await harness.create({ beforeKey: () => true });
+    key(macSurface, "v", "KeyV", { ctrlKey: true });
+    expect(harness.onData.mock.calls).toEqual([["\x16"]]);
+
+    harness.onData.mockClear();
+    vi.stubGlobal("navigator", {
+      platform: "Linux x86_64",
+      clipboard: { readText },
+    });
+    const linuxSurface = await harness.create({ beforeKey: () => true });
+    key(linuxSurface, "v", "KeyV", { ctrlKey: true, altKey: true });
+    expect(harness.onData.mock.calls).toEqual([["\x1b\x16"]]);
+    expect(readText).not.toHaveBeenCalled();
+  });
+
   it.each(["V keyup", "blur", "Meta keyup without V keyup"])(
     "accepts a later identical menu paste after %s",
     async (end) => {
