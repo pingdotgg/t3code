@@ -5,6 +5,7 @@ import {
   IssueTrackerKind,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
+  T3_PROJECT_FILE_NAME,
   ThreadId,
   WS_METHODS,
   type IssueDetail,
@@ -27,6 +28,7 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { getProjectFileQueryAtom } from "~/components/files/projectFilesQueryState";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -410,17 +412,12 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it("a PM draft names its session, drops the notice once set back to standard, and sends under the thread id it read", async () => {
+it("Start PM Session opens a draft that names its session, can go back to standard, and sends under the thread the role was set on", async () => {
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  const draftId = DraftId.make("draft-pm-session");
-  const threadId = ThreadId.make("thread-pm-session");
-  useComposerDraftStore
-    .getState()
-    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
   const policy = {
     maxConcurrentWorkers: 4,
     requireWorktreeIsolation: true,
@@ -429,7 +426,11 @@ it("a PM draft names its session, drops the notice once set back to standard, an
     maxDelegatedTurns: 32,
     directEditSuppressedProviders: [],
   };
-  const record = { role: "pm", metaProjectId: "meta-platform" };
+  // One record stands in for the server's, which is keyed by thread; the reads below prove the key.
+  const record: { role: string; metaProjectId: string | null } = {
+    role: "standard",
+    metaProjectId: null,
+  };
   const boardReads: ThreadId[] = [];
   using _board = answerRpc(WS_METHODS.pmGetBoard, (input: { readonly pmThreadId: ThreadId }) => {
     boardReads.push(input.pmThreadId);
@@ -447,9 +448,14 @@ it("a PM draft names its session, drops the notice once set back to standard, an
   const roleWrites: Array<{ readonly threadId: ThreadId; readonly role: string }> = [];
   using _setRole = answerRpc(
     WS_METHODS.pmSetRole,
-    (input: { readonly threadId: ThreadId; readonly role: string }) => {
+    (input: {
+      readonly threadId: ThreadId;
+      readonly role: string;
+      readonly metaProjectId?: string | null;
+    }) => {
       roleWrites.push({ threadId: input.threadId, role: input.role });
       record.role = input.role;
+      if (input.metaProjectId !== undefined) record.metaProjectId = input.metaProjectId;
       return Effect.succeed({
         threadId: input.threadId,
         ...record,
@@ -469,7 +475,7 @@ it("a PM draft names its session, drops the notice once set back to standard, an
           id: "meta-platform",
           title: "Platform",
           instructionsMd: "",
-          members: [],
+          members: [{ environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, role: "backend" }],
           threadLinks: [],
           createdAt: "2026-03-17T19:12:28.000Z",
           updatedAt: "2026-03-17T19:12:28.000Z",
@@ -477,32 +483,51 @@ it("a PM draft names its session, drops the notice once set back to standard, an
       ],
     }),
   );
-  using launch = holdRpc<{ readonly threadId?: ThreadId }>(
+  // A new draft reads the project's t3.json for its default workspace mode before it opens.
+  using _projectFile = answerRpc(
+    WS_METHODS.projectsReadFile,
+    (input: { readonly relativePath: string }) =>
+      Effect.succeed({
+        relativePath: input.relativePath,
+        contents: "",
+        byteLength: 0,
+        truncated: false,
+        exists: false,
+      }),
+  );
+  // Earlier tests leave that read unanswered in the shared registry; start it again.
+  appAtomRegistry.refresh(
+    getProjectFileQueryAtom(ENVIRONMENT_ID, "/workspace/render", T3_PROJECT_FILE_NAME),
+  );
+  using launch = holdRpc<{ readonly threadId?: ThreadId; readonly projectId: string }>(
     ORCHESTRATION_V2_WS_METHODS.launchThread,
     Effect.interrupt,
   );
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/workspace/meta-platform"] }));
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
     // AppRoot brings its own router.
     router: false,
   });
-  const editor = page.getByTestId("composer-editor");
-  await expect.element(editor).toBeVisible();
+  const start = page.getByRole("button", { name: "Start PM session for Platform" });
+  await expect.element(start).toBeEnabled();
+  await userEvent.click(start);
 
   await expect.element(page.getByText("PM session for Platform")).toBeVisible();
   await expect.element(page.getByText("Starts in render on Render scenarios")).toBeVisible();
+  const pmThreadId = roleWrites[0]?.threadId;
+  expect(roleWrites).toEqual([{ threadId: pmThreadId, role: "pm" }]);
 
   await userEvent.click(page.getByRole("button", { name: "Start a standard thread instead" }));
   await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
-  expect(roleWrites).toEqual([{ threadId, role: "standard" }]);
+  expect(roleWrites[1]).toEqual({ threadId: pmThreadId, role: "standard" });
 
-  await userEvent.click(editor);
+  await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("plan the release{Enter}");
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
-  // The notice and the send must agree on the thread, or the notice describes another one.
-  expect(launch.calls[0]?.threadId).toBe(threadId);
-  expect(new Set(boardReads)).toEqual(new Set([threadId]));
+  // The role, the notice and the send must name one thread, or the notice describes another.
+  expect(launch.calls[0]).toMatchObject({ threadId: pmThreadId, projectId: PROJECT_ID });
+  expect(new Set(boardReads)).toEqual(new Set([pmThreadId]));
   launch.release();
 });
 
