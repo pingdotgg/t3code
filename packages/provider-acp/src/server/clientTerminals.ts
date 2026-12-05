@@ -91,6 +91,7 @@ interface ManagedAcpTerminal {
   readonly terminalId: string;
   readonly sessionId: string;
   readonly commandLine: string;
+  readonly commandArgv: ReadonlyArray<string> | undefined;
   readonly buffer: OutputBufferState;
   readonly exit: Deferred.Deferred<EffectAcpSchema.WaitForTerminalExitResponse>;
   readonly kill: Effect.Effect<void>;
@@ -120,7 +121,11 @@ export interface AcpClientTerminals {
     sessionId: string,
     terminalId: string,
   ) => AcpTerminalOutputSnapshot | undefined;
-  readonly readCommandLine: (terminalId: string) => string | undefined;
+  readonly readCommandLine: (sessionId: string, terminalId: string) => string | undefined;
+  readonly readCommandArgv?: (
+    sessionId: string,
+    terminalId: string,
+  ) => ReadonlyArray<string> | undefined;
   readonly disposeAll: Effect.Effect<void>;
 }
 
@@ -133,6 +138,13 @@ export interface AcpClientTerminalsOptions {
     | ((sessionId: string) => NodeJS.ProcessEnv | undefined)
     | undefined;
   readonly forceKillAfter?: Duration.Input | undefined;
+}
+
+function isShellSourceTerminal(
+  request: EffectAcpSchema.CreateTerminalRequest,
+  shellCommands: boolean | undefined,
+): boolean {
+  return shellCommands === true && (request.args?.length ?? 0) === 0;
 }
 
 function acpTerminalCommand(input: {
@@ -149,7 +161,7 @@ function acpTerminalCommand(input: {
     env: input.environment,
     forceKillAfter: input.forceKillAfter,
   };
-  const isShellSource = input.shellCommands === true && (input.request.args?.length ?? 0) === 0;
+  const isShellSource = isShellSourceTerminal(input.request, input.shellCommands);
   if (isShellSource && input.posixShell !== undefined) {
     // Native tools write in the console code page and output is decoded as UTF-8. The spawner
     // hides the window, so each terminal has its own console and the change stays inside it.
@@ -301,6 +313,11 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
             terminalId,
             sessionId: request.sessionId,
             commandLine: [request.command, ...(request.args ?? [])].join(" "),
+            commandArgv:
+              !isShellSourceTerminal(request, options.shellCommands) &&
+              (request.args?.length ?? 0) > 0
+                ? [request.command, ...(request.args ?? [])]
+                : undefined,
             buffer: {
               chunks: [],
               bytes: 0,
@@ -408,8 +425,18 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
     };
   };
 
-  const readCommandLine: AcpClientTerminals["readCommandLine"] = (terminalId) =>
-    terminals.get(terminalId)?.commandLine;
+  const readCommandLine: AcpClientTerminals["readCommandLine"] = (sessionId, terminalId) => {
+    const terminal = terminals.get(terminalId);
+    return terminal?.sessionId === sessionId ? terminal.commandLine : undefined;
+  };
+
+  const readCommandArgv: NonNullable<AcpClientTerminals["readCommandArgv"]> = (
+    sessionId,
+    terminalId,
+  ) => {
+    const terminal = terminals.get(terminalId);
+    return terminal?.sessionId === sessionId ? terminal.commandArgv : undefined;
+  };
 
   const disposeAll: AcpClientTerminals["disposeAll"] = Effect.uninterruptible(
     Effect.suspend(() =>
@@ -447,6 +474,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
     release: logged("terminal/release", release),
     readOutputSnapshot,
     readCommandLine,
+    readCommandArgv,
     disposeAll,
   };
 });

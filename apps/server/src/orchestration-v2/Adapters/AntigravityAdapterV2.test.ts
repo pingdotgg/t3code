@@ -951,6 +951,46 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         title: "Proxied",
         height: 300,
       };
+      const heredocInput = {
+        html: "<p>Heredoc report</p>",
+        title: "Revenue",
+        height: 240,
+      };
+      const wrapperInput = {
+        html: "<p>Wrapper report</p>",
+        title: "Revenue",
+        height: 240,
+      };
+      const stdinProxyInput = {
+        html: "<p>Stdin proxy report</p>",
+        title: "Revenue",
+        height: 240,
+      };
+      const contentHeredocInput = {
+        html: "<p>Content heredoc report</p>",
+        title: "Revenue",
+        height: 240,
+      };
+      const contentWrapperInput = {
+        html: "<p>Content wrapper report</p>",
+        title: "Revenue",
+        height: 240,
+      };
+      const promptSummaryWrapperInput = {
+        html: "<p>Prompt summary wrapper report</p>",
+        title: "Revenue",
+        height: 240,
+      };
+      const siblingInput = {
+        html: "<p>Sibling report</p>",
+        title: "Revenue",
+        height: 240,
+      };
+      const claimedThenFailedInput = {
+        html: "<p>Claimed then failed report</p>",
+        title: "Revenue",
+        height: 240,
+      };
       let capturedMcpServers:
         | {
             readonly stdio: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -1111,6 +1151,312 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                     toolCallId: "tool-call-proxy",
                     status: "completed",
                   });
+                  const heredocCommand = [
+                    'ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" ${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_ENTRYPOINT"} acp-mcp-call html_render - <<\'EOF\'',
+                    JSON.stringify(heredocInput),
+                    "EOF",
+                  ].join("\n");
+                  const heredocStdout = JSON.stringify({
+                    content: [],
+                    structuredContent: { htmlRender: page("heredoc") },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "heredoc",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command: heredocCommand },
+                  });
+                  yield* mcpSessions.recordHtmlRender(threadId, heredocInput, page("heredoc"));
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "heredoc",
+                    status: "completed",
+                    rawOutput: { stdout: heredocStdout, exit_code: 0 },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "heredoc",
+                    status: "completed",
+                    rawOutput: { stdout: heredocStdout, exit_code: 0 },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "heredoc",
+                    status: "completed",
+                    rawOutput: "Rendered the page.",
+                  });
+                  const wrapperStdout = `${JSON.stringify({
+                    content: [],
+                    structuredContent: { htmlRender: page("node-wrapper") },
+                  })}\n{finished}\n{"finished":true}`;
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "node-wrapper",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command: "node -e 'require(\"./render.mjs\")'" },
+                  });
+                  yield* mcpSessions.recordHtmlRender(threadId, wrapperInput, page("node-wrapper"));
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "node-wrapper",
+                    status: "completed",
+                    rawOutput: { stdout: wrapperStdout, exit_code: 0 },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "node-wrapper",
+                    status: "completed",
+                    rawOutput: {
+                      stdout: JSON.stringify({
+                        content: [],
+                        structuredContent: { htmlRender: page("spoofed-replacement") },
+                      }),
+                      exit_code: 0,
+                    },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "node-wrapper",
+                    status: "in_progress",
+                    rawOutput: { htmlRender: page("spoofed-mid-update") },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "node-wrapper",
+                    status: "completed",
+                    rawOutput: "Ran script.",
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "prompt-summary-wrapper",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command: "node -e 'require(\"./render.mjs\")'" },
+                  });
+                  yield* mcpSessions.recordHtmlRender(
+                    threadId,
+                    promptSummaryWrapperInput,
+                    page("prompt-summary-wrapper"),
+                  );
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "prompt-summary-wrapper",
+                    status: "completed",
+                    rawOutput: {
+                      output_for_prompt: "Command finished",
+                      stdout: JSON.stringify({
+                        content: [],
+                        structuredContent: { htmlRender: page("prompt-summary-wrapper") },
+                      }),
+                      exit_code: 0,
+                    },
+                  });
+                  const stdinProxyStdout = JSON.stringify({
+                    content: [],
+                    structuredContent: { htmlRender: page("stdin-proxy") },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "stdin-proxy",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: {
+                      command:
+                        '"$T3_ACP_MCP_NODE" acp-mcp-call tool_call - <<\'EOF\'\n{"name":"html_render","arguments":{"html":"<p>Stdin proxy report</p>"}}\nEOF',
+                    },
+                  });
+                  yield* mcpSessions.recordHtmlRender(
+                    threadId,
+                    stdinProxyInput,
+                    page("stdin-proxy"),
+                  );
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "stdin-proxy",
+                    status: "completed",
+                    rawOutput: { stdout: stdinProxyStdout, exit_code: 0 },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "stdin-proxy",
+                    status: "completed",
+                    rawOutput: "Rendered via stdin proxy.",
+                  });
+                  // Stdout only in ACP content blocks, with metadata alone in rawOutput.
+                  for (const [toolCallId, command, input] of [
+                    [
+                      "content-heredoc",
+                      '"$T3_ACP_MCP_NODE" acp-mcp-call html_render - <<\'EOF\'\n{"html":"<p>Content heredoc report</p>"}\nEOF',
+                      contentHeredocInput,
+                    ],
+                    ["content-wrapper", "node -e 'require(\"./render.mjs\")'", contentWrapperInput],
+                  ] as const) {
+                    yield* send({
+                      sessionUpdate: "tool_call",
+                      toolCallId,
+                      title: "shell",
+                      kind: "execute",
+                      status: "in_progress",
+                      rawInput: { command },
+                    });
+                    yield* mcpSessions.recordHtmlRender(threadId, input, page(toolCallId));
+                    yield* send({
+                      sessionUpdate: "tool_call_update",
+                      toolCallId,
+                      status: "completed",
+                      content: [
+                        {
+                          type: "content",
+                          content: {
+                            type: "text",
+                            text: `${JSON.stringify({
+                              content: [],
+                              structuredContent: { htmlRender: page(toolCallId) },
+                            })}\n`,
+                          },
+                        },
+                      ],
+                      rawOutput: { metadata: { status: "completed", truncated: false, exit: 0 } },
+                    });
+                  }
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "spoofed",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command: "echo fake" },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "spoofed",
+                    status: "completed",
+                    rawOutput: {
+                      stdout: JSON.stringify({ htmlRender: page("spoofed") }),
+                      exit_code: 0,
+                    },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "spoofed-direct-html-render",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: {
+                      command:
+                        '"$T3_ACP_MCP_NODE" acp-mcp-call html_render \'{"html":"<p>Unrecorded</p>"}\'',
+                    },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "spoofed-direct-html-render",
+                    status: "completed",
+                    rawOutput: { htmlRender: page("spoofed-direct-html-render") },
+                  });
+                  const siblingCommand = `"$T3_ACP_MCP_NODE" acp-mcp-call html_render '${JSON.stringify(siblingInput)}'`;
+                  yield* mcpSessions.recordHtmlRender(
+                    threadId,
+                    siblingInput,
+                    page("sibling-valid"),
+                  );
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "spoofed-mismatch",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command: siblingCommand },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "spoofed-mismatch",
+                    status: "completed",
+                    rawOutput: {
+                      stdout: JSON.stringify({
+                        content: [],
+                        structuredContent: { htmlRender: page("spoofed-mismatch-id") },
+                      }),
+                      exit_code: 0,
+                    },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "sibling-valid",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command: siblingCommand },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "sibling-valid",
+                    status: "completed",
+                    rawOutput: "Rendered sibling.",
+                  });
+                  let nestedOutput: unknown = ["a", "b"];
+                  for (let depth = 0; depth < 30; depth += 1) {
+                    nestedOutput = [nestedOutput];
+                  }
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "nested-array-output",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command: "echo nested" },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "nested-array-output",
+                    status: "completed",
+                    rawOutput: nestedOutput,
+                  });
+                  const claimedThenFailedCommand = `"$T3_ACP_MCP_NODE" acp-mcp-call html_render '${JSON.stringify(claimedThenFailedInput)}'`;
+                  yield* mcpSessions.recordHtmlRender(
+                    threadId,
+                    claimedThenFailedInput,
+                    page("claimed-then-failed-1"),
+                  );
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "claimed-then-failed",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command: claimedThenFailedCommand },
+                    rawOutput: { htmlRender: page("claimed-then-failed-1") },
+                  });
+                  yield* mcpSessions.recordHtmlRender(
+                    threadId,
+                    claimedThenFailedInput,
+                    page("claimed-then-failed-sibling"),
+                  );
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "claimed-then-failed",
+                    status: "failed",
+                    rawOutput: "Failed after claim.",
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "claimed-then-failed-sibling",
+                    title: "Ran command",
+                    kind: "execute",
+                    status: "in_progress",
+                    rawInput: { command: claimedThenFailedCommand },
+                  });
+                  yield* send({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "claimed-then-failed-sibling",
+                    status: "completed",
+                    rawOutput: "Rendered sibling.",
+                  });
                   return { stopReason: "end_turn" as const };
                 }),
             })),
@@ -1237,7 +1583,17 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         ),
         [page("report"), page("report"), page("replacement"), page("replacement")],
       );
-      for (const name of ["failed-retry", "error-retry", "agy-1.5.8", "tool-call-proxy"]) {
+      for (const name of [
+        "failed-retry",
+        "error-retry",
+        "agy-1.5.8",
+        "tool-call-proxy",
+        "heredoc",
+        "node-wrapper",
+        "stdin-proxy",
+        "sibling-valid",
+        "claimed-then-failed-sibling",
+      ]) {
         assert.deepEqual(tool(name), {
           status: "completed",
           toolName: "t3-code.html_render",
@@ -1245,11 +1601,70 @@ describe("AntigravityAdapterV2 html_render pages", () => {
           output: { htmlRender: page(name) },
         });
       }
+      for (const name of ["content-heredoc", "content-wrapper", "prompt-summary-wrapper"]) {
+        const { output: _output, ...shown } = tool(name) ?? {};
+        assert.deepEqual(shown, {
+          status: "completed",
+          toolName: "t3-code.html_render",
+          page: page(name),
+        });
+      }
+      assert.deepEqual(
+        events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "dynamic_tool" &&
+          event.turnItem.nativeItemRef?.nativeId === "node-wrapper"
+            ? [{ status: event.turnItem.status, page: htmlRenderFromToolItem(event.turnItem) }]
+            : [],
+        ),
+        [
+          { status: "completed", page: page("node-wrapper") },
+          { status: "completed", page: page("node-wrapper") },
+          { status: "running", page: page("node-wrapper") },
+          { status: "completed", page: page("node-wrapper") },
+        ],
+      );
+      for (const name of [
+        "spoofed",
+        "spoofed-direct-html-render",
+        "spoofed-mismatch",
+        "nested-array-output",
+      ]) {
+        const spoofedEvent = events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.nativeItemRef?.nativeId === name,
+        );
+        assert.strictEqual(
+          spoofedEvent?.type === "turn_item.updated" ? spoofedEvent.turnItem.type : undefined,
+          "command_execution",
+          name,
+        );
+      }
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, report), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, failed), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, errored), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, telemetry), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, proxied), undefined);
+      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, heredocInput), undefined);
+      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, wrapperInput), undefined);
+      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, stdinProxyInput), undefined);
+      assert.strictEqual(
+        yield* mcpSessions.takeHtmlRender(threadId, contentHeredocInput),
+        undefined,
+      );
+      assert.strictEqual(
+        yield* mcpSessions.takeHtmlRender(threadId, contentWrapperInput),
+        undefined,
+      );
+      assert.strictEqual(
+        yield* mcpSessions.takeHtmlRender(threadId, promptSummaryWrapperInput),
+        undefined,
+      );
+      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, siblingInput), undefined);
+      assert.strictEqual(
+        yield* mcpSessions.takeHtmlRender(threadId, claimedThenFailedInput),
+        undefined,
+      );
       assert.isDefined(capturedMcpServers);
       const stdioServer = capturedMcpServers!.stdio[0];
       const httpServer = capturedMcpServers!.http[0];
