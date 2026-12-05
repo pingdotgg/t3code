@@ -45,6 +45,10 @@ describe("liveThoughtLine", () => {
     ],
     ["Check **/usr/bin/** now.", "Check /usr/bin/ now."],
     ["Check **/usr/bin** now.", "Check /usr/bin now."],
+    [
+      "Check **/path with spaces/** now, then **/my dir/**.",
+      "Check /path with spaces/ now, then /my dir/.",
+    ],
     ["**Exploring apps/web/**\n\nI need to look at the rows.", "Exploring apps/web/"],
     ["Use **multiple\nlines** now.", "Use multiple lines now."],
     ["**Inspecting the repo\n\nCheck packages/**", "Inspecting the repo Check packages/**"],

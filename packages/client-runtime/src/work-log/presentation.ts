@@ -974,15 +974,22 @@ const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
 
 // Removes the `**` pairs Markdown reads as bold and keeps the literal ones: code spans, exponents
-// (`2**3`) and globstars (`src/**`). A pair whose two ends could each be literal is bold only
-// around a single word, so `**/usr/bin/**` is bold and `**/*.ts and dist/**` is two globs.
+// (`2**3`) and globstars (`src/**`). A pair whose two ends could each be literal is bold around a
+// single word, or around a path with no other asterisk in it: `**/my dir/**` is bold and
+// `**/*.ts and dist/**` is two globs.
 function stripBoldMarkers(text: string): string {
   if (!text.includes("**")) return text;
   const codeSpans = [...text.matchAll(/(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g)].map(
     (match) => [match.index, match.index + match[0].length] as const,
   );
   const removed = new Set<number>();
-  let openers: Array<{ index: number; end: number; certain: boolean; unclosed: boolean }> = [];
+  let openers: Array<{
+    index: number;
+    end: number;
+    certain: boolean;
+    path: boolean;
+    unclosed: boolean;
+  }> = [];
   let scanned = 0;
   // A thought is read while it streams, so bold that has not closed yet is still bold.
   const endParagraph = () => {
@@ -997,15 +1004,21 @@ function stripBoldMarkers(text: string): string {
     scanned = end;
     const prev = text[index - 1] ?? "";
     const next = text[end] ?? "";
-    if (isPathSeparator(prev) && isPathSeparator(next)) continue;
+    // A backslash escapes the asterisk after it.
+    if (prev === "\\" || (prev === "/" && isPathSeparator(next))) continue;
     const leftFlanking =
       !isBlank(next) && (!isPunctuation(next) || isBlank(prev) || isPunctuation(prev));
     const rightFlanking =
       !isBlank(prev) && (!isPunctuation(prev) || isBlank(next) || isPunctuation(next));
     const opener = openers.at(-1);
     if (opener && rightFlanking) {
-      const certain = !leftFlanking && !isPathSeparator(prev);
-      if (opener.certain || certain || !/\s/.test(text.slice(opener.end, index))) {
+      const inner = text.slice(opener.end, index);
+      if (
+        opener.certain ||
+        (!leftFlanking && prev !== "/") ||
+        !/\s/.test(inner) ||
+        (opener.path && prev === "/" && !inner.includes("*"))
+      ) {
         removed.add(opener.index).add(index);
         openers.pop();
         continue;
@@ -1017,6 +1030,7 @@ function stripBoldMarkers(text: string): string {
       end,
       // After a closing bracket it is an exponent: `(a+b)**2`.
       certain: !rightFlanking && !isPathSeparator(next) && !/[)\]}]/.test(prev),
+      path: !rightFlanking && isPathSeparator(next),
       unclosed: isBlank(prev) && /[\p{L}\p{N}`]/u.test(next),
     });
   }
