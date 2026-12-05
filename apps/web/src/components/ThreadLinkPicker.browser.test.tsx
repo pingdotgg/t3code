@@ -21,6 +21,11 @@ it("waits for the local search before explaining that a match is elsewhere", asy
     title: "Deploy fix",
     archivedAt: null,
     updatedAt: "2026-12-01T00:00:00.000Z",
+    lineage: {
+      rootThreadId: ThreadId.make("deploy"),
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
   } as ReturnType<typeof entities.useVisibleThreadShells>[number];
   using _threads = vi.spyOn(entities, "useVisibleThreadShells").mockReturnValue([remoteThread]);
   using _environments = vi
@@ -31,6 +36,7 @@ it("waits for the local search before explaining that a match is elsewhere", asy
     matches: [],
     query,
     isPending: ids.includes(here) && query !== "" && localSearch === "pending",
+    isSettled: true,
     failed: ids.length === 1 && ids[0] === here && query !== "" && localSearch === "failed",
   }));
   const picker = () => (
@@ -67,6 +73,7 @@ it("keeps searching while another environment may still hold a match", async () 
     matches: [],
     query,
     isPending: ids.includes(remote) && query !== "" && remotePending,
+    isSettled: true,
     failed: ids.includes(here) && query !== "" && localFailed,
   }));
   const picker = () => (
@@ -94,6 +101,11 @@ it("keeps searching while another environment may still hold a match", async () 
       title: "Older notes",
       archivedAt: null,
       updatedAt: "2026-12-01T00:00:00.000Z",
+      lineage: {
+        rootThreadId: ThreadId.make("older"),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
     } as ReturnType<typeof entities.useVisibleThreadShells>[number],
   ]);
   await screen.rerender(picker());

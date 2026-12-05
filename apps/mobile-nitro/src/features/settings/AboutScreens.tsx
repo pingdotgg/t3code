@@ -61,7 +61,7 @@ export function AboutScreen() {
           icon="atom"
           title={m(msg("Renderer"))}
           // oxlint-disable-next-line t3code/no-untranslated-copy -- framework name and version
-          detail="NitroUI 0.2.0"
+          detail="Nitro UI 0.3.0"
         />
         <GroupedRow
           icon="cpu"
