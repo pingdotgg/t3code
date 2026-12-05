@@ -29,7 +29,14 @@ function withHardBreaks(markdown: string): string {
     const line = lines[index]!;
     const marker = FENCE.exec(line)?.[1];
     if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+      // A closing fence is the marker alone: text after it makes the line code.
+      if (
+        marker !== undefined &&
+        marker[0] === fence[0] &&
+        marker.length >= fence.length &&
+        line.trimEnd().endsWith(marker) &&
+        line.indexOf(marker) + marker.length === line.trimEnd().length
+      ) {
         fence = null;
       }
       continue;
