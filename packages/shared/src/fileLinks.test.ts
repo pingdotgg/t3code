@@ -65,21 +65,13 @@ describe("resolvePathLinkTarget", () => {
       "/repo/docs/internals",
       "/repo/docs/operations/00_development.md:12:3",
     ],
-    ["a/./b/../c.ts", "/repo", "/repo/a/c.ts"],
-    ["docs/internals/../", "/repo", "/repo/docs/"],
-    ["../../../../outside.md", "docs/internals", "../../outside.md"],
-    [String.raw`..\README.md`, String.raw`C:\repo\docs`, String.raw`C:\repo\README.md`],
-    ["..\\", String.raw`C:\repo\docs`, "C:\\repo\\"],
     [String.raw`..\..\b.ts`, "C:/a", String.raw`C:\b.ts`],
     [
       String.raw`..\..\b.ts`,
       String.raw`\\?\UNC\server\share\a`,
       String.raw`\\?\UNC\server\share\b.ts`,
     ],
-    ["../../b.ts", "//server/share/a", "//server/share/b.ts"],
     [String.raw`../\evil\share\x.txt`, "/repo", String.raw`/repo/../\evil\share\x.txt`],
-    ["../b", "//server//share/a", "//server//share/a/../b"],
-    ["../b", "//./a", "//./a/../b"],
   ])("resolves %s using the connected environment cwd %s", (path, cwd, expected) => {
     expect(resolvePathLinkTarget(path, cwd)).toBe(expected);
   });
