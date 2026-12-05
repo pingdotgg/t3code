@@ -2,12 +2,17 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { buildHomeProjectScopes, type HomeProjectScope } from "../home/homeThreadList";
+import {
+  buildHomeProjectScopes,
+  resolveHomeProjectFilterScope,
+  type HomeProjectScope,
+} from "../home/homeThreadList";
 import {
   getProjectScopeSelectionTarget,
   isSameRepository,
   newTaskDestination,
   newTaskFilteredProject,
+  newTaskListEnvironmentId,
   resolveDraftProjectSelection,
   resolveEnvironmentProjectMatch,
   resolveNewTaskScratchOption,
@@ -154,6 +159,48 @@ describe("newTaskFilteredProject", () => {
       environmentId: "mac",
       projectId: "t3code",
     });
+  });
+});
+
+describe("newTaskListEnvironmentId", () => {
+  it("reads a disabled host's thread list filter as all environments, like the thread list", () => {
+    const disabled = EnvironmentId.make("disabled");
+    const enabled = EnvironmentId.make("enabled");
+    const repo = { repositoryKey: "github.com/demo/repo" };
+    const repoCopy = makeProject("repo-copy", "enabled", repo);
+    const other = makeProject("other", "enabled");
+    const projects = [repoCopy, other];
+    const lastProject = { environmentId: "enabled", projectId: "other" };
+    const listEnvironmentId = newTaskListEnvironmentId(disabled, [
+      { environmentId: disabled, isEnabled: false },
+      { environmentId: enabled, isEnabled: true },
+    ]);
+    const scope = resolveHomeProjectFilterScope(
+      buildHomeProjectScopes({
+        projects,
+        environmentId: listEnvironmentId,
+        projectGroupingMode: "repository",
+      }),
+      projects,
+      { selectedProjectKey: "github.com/demo/repo", projectGroupingMode: "repository" },
+    );
+
+    expect(listEnvironmentId).toBeNull();
+    expect(
+      newTaskDestination({
+        projects,
+        requestId: "request",
+        useLastProject: true,
+        currentProject: undefined,
+        filteredProject: scope
+          ? newTaskFilteredProject(scope, listEnvironmentId, new Set([enabled]), lastProject)
+          : undefined,
+        lastProject,
+      }).draft,
+    ).toEqual({ requestId: "request", environmentId: "enabled", projectId: "repo-copy" });
+    expect(newTaskListEnvironmentId(enabled, [{ environmentId: enabled, isEnabled: true }])).toBe(
+      enabled,
+    );
   });
 });
 
