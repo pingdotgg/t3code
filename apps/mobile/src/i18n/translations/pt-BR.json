@@ -11177,6 +11177,14 @@
     ]
   ],
   "b76bd86598f18228": "Acessível",
+  "9920fdb274a59504": "Preferir",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Com menos frequência",
+  "830cff6cd71685a3": "Só manualmente",
+  "4bfcc5874edbfbc4": "Balanceamento de carga",
+  "7cbf6648fc51999c": "Balancear carga automaticamente",
+  "0437f14dc850d81d": ["Preferência de carga de ", ["environment"]],
+  "f0c9f014a895f63b": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina.",
   "4c6b2d924da2c94d": "Nenhum ambiente conectado ainda.",
   "28494052dfb4647a": [
     "Toque em ",
@@ -12505,6 +12513,7 @@
   "19074843c7d134dc": "Nenhuma transcrição ainda.",
   "49c9b8a07b7e7cf2": ["Ocultar detalhes da conexão de ", ["title"]],
   "c13537d20c3ff6a9": ["Mostrar detalhes da conexão de ", ["title"]],
+  "e7fa4b36cd271dda": "Balanceamento automático",
   "dd4665158847ac53": "Limpar pesquisa de branches",
   "7428cee66ea1309a": [
     "Próxima reconexão às ",
@@ -12514,6 +12523,10 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Trocando de branch...",
+  "4de003568e8815a2": "Verificando os recursos das máquinas",
+  "f78afb774a96163b": "As verificações de recursos ainda estão em andamento. Você pode escolher uma máquina no editor de mensagens.",
+  "07d96b279f79c972": "Escolha uma máquina para continuar",
+  "9c1ce0ddc95aba57": "Nenhuma máquina elegível tem recursos disponíveis. Escolha uma máquina no editor de mensagens para forçar.",
   "2bc2042ad0d9099f": "Thread anexada indisponível",
   "e0739762afd0b0ff": [
     "\"",
@@ -12531,6 +12544,8 @@
   "5ed58f4bd714f5b2": "Não foi possível salvar a tarefa na caixa de saída.",
   "e5a6480346fec1d3": "Escolha um branch base antes de criar um worktree.",
   "b36dbdd5a03a16ad": "Aguarde o conteúdo compartilhado terminar de ser importado.",
+  "36a3e7febd54104c": "Verificando as máquinas…",
+  "74030afb758bbdd2": "Balanceamento automático indisponível",
   "e6c73e602ae27cbf": "Abre o seletor de projetos",
   "55c1f1fbda09abfe": ["Projeto: ", ["project"]],
   "38b8880647a409b9": "Muda para um novo worktree",
@@ -13079,6 +13094,8 @@
   "c28d4acb59f3bc45": "mensagens na fila para envio",
   "c222cb94d9e147e5": "regenerando título",
   "2dc9aa6d357cd5bd": "Remover mensagem da fila",
+  "c9cebcbb002b8170": "Manter os anexos nesta máquina",
+  "57c5c4fe882f1167": "Remova os anexos antes de escolher o roteamento automático e depois anexe-os na máquina selecionada.",
   "8354df41546ca2a0": [
     [
       "term",

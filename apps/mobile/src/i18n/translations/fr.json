@@ -11240,6 +11240,14 @@
     ]
   ],
   "b76bd86598f18228": "Joignable",
+  "9920fdb274a59504": "Privilégier",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Moins souvent",
+  "830cff6cd71685a3": "Manuel uniquement",
+  "4bfcc5874edbfbc4": "Répartition de charge",
+  "7cbf6648fc51999c": "Répartir automatiquement la charge",
+  "0437f14dc850d81d": ["Préférence de charge de ", ["environment"]],
+  "f0c9f014a895f63b": "Les nouveaux fils des projets partagés démarrent sur la machine qui a le plus de CPU et de mémoire libres, pondéré par la préférence de chaque machine.",
   "4c6b2d924da2c94d": "Aucun environnement connecté pour l’instant.",
   "28494052dfb4647a": [
     "Touchez ",
@@ -12568,6 +12576,7 @@
   "19074843c7d134dc": "Pas encore de transcription.",
   "49c9b8a07b7e7cf2": ["Masquer les détails de connexion de ", ["title"]],
   "c13537d20c3ff6a9": ["Afficher les détails de connexion de ", ["title"]],
+  "e7fa4b36cd271dda": "Répartition automatique",
   "dd4665158847ac53": "Effacer la recherche de branches",
   "7428cee66ea1309a": [
     "Prochaine reconnexion à ",
@@ -12577,6 +12586,10 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Changement de branche...",
+  "4de003568e8815a2": "Vérification des ressources des machines",
+  "f78afb774a96163b": "Les vérifications des ressources sont en cours. Vous pouvez choisir une machine dans la zone de saisie.",
+  "07d96b279f79c972": "Choisissez une machine pour continuer",
+  "9c1ce0ddc95aba57": "Aucune machine éligible n’a de ressources disponibles. Choisissez une machine dans la zone de saisie pour passer outre.",
   "2bc2042ad0d9099f": "Fil joint indisponible",
   "e0739762afd0b0ff": [
     "« ",
@@ -12594,6 +12607,8 @@
   "5ed58f4bd714f5b2": "La tâche n’a pas pu être enregistrée dans la boîte d’envoi.",
   "e5a6480346fec1d3": "Choisissez une branche de base avant de créer un worktree.",
   "b36dbdd5a03a16ad": "Attendez la fin de l’import du contenu partagé.",
+  "36a3e7febd54104c": "Vérification des machines…",
+  "74030afb758bbdd2": "Répartition automatique indisponible",
   "e6c73e602ae27cbf": "Ouvre le sélecteur de projet",
   "55c1f1fbda09abfe": ["Projet : ", ["project"]],
   "38b8880647a409b9": "Passe à un nouveau worktree",
@@ -13136,6 +13151,8 @@
   "c28d4acb59f3bc45": "messages en file d’attente d’envoi",
   "c222cb94d9e147e5": "régénération du titre",
   "2dc9aa6d357cd5bd": "Retirer le message de la file d’attente",
+  "c9cebcbb002b8170": "Garder les pièces jointes sur cette machine",
+  "57c5c4fe882f1167": "Retirez les pièces jointes avant de choisir le routage automatique, puis joignez-les sur la machine sélectionnée.",
   "8354df41546ca2a0": [
     [
       "term",

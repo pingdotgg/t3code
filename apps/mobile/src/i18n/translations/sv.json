@@ -11096,6 +11096,14 @@
     ]
   ],
   "b76bd86598f18228": "Nåbar",
+  "9920fdb274a59504": "Föredra",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Mer sällan",
+  "830cff6cd71685a3": "Endast manuellt",
+  "4bfcc5874edbfbc4": "Lastbalansering",
+  "7cbf6648fc51999c": "Balansera belastningen automatiskt",
+  "0437f14dc850d81d": ["Belastningsinställning för ", ["environment"]],
+  "f0c9f014a895f63b": "Nya trådar i delade projekt startar på den dator som har mest ledig CPU och minne, viktat efter varje dators inställning.",
   "4c6b2d924da2c94d": "Inga miljöer anslutna än.",
   "28494052dfb4647a": [
     "Tryck på ",
@@ -12409,6 +12417,7 @@
   "19074843c7d134dc": "Ingen transkription än.",
   "49c9b8a07b7e7cf2": ["Dölj anslutningsdetaljer för ", ["title"]],
   "c13537d20c3ff6a9": ["Visa anslutningsdetaljer för ", ["title"]],
+  "e7fa4b36cd271dda": "Balansera automatiskt",
   "dd4665158847ac53": "Rensa grensökningen",
   "7428cee66ea1309a": [
     "Nästa återanslutning kl. ",
@@ -12418,6 +12427,10 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Byter gren...",
+  "4de003568e8815a2": "Kontrollerar datorns resurser",
+  "f78afb774a96163b": "Resurskontrollerna pågår fortfarande. Du kan välja en dator i inmatningsfältet.",
+  "07d96b279f79c972": "Välj en dator för att fortsätta",
+  "9c1ce0ddc95aba57": "Ingen lämplig dator har lediga resurser. Välj en dator i inmatningsfältet för att åsidosätta.",
   "2bc2042ad0d9099f": "Den bifogade tråden är inte tillgänglig",
   "e0739762afd0b0ff": [
     "”",
@@ -12435,6 +12448,8 @@
   "5ed58f4bd714f5b2": "Uppgiften kunde inte sparas i utkorgen.",
   "e5a6480346fec1d3": "Välj en basgren innan du skapar en worktree.",
   "b36dbdd5a03a16ad": "Vänta tills det delade innehållet har importerats.",
+  "36a3e7febd54104c": "Kontrollerar datorer…",
+  "74030afb758bbdd2": "Automatisk balansering är inte tillgänglig",
   "e6c73e602ae27cbf": "Öppnar projektväljaren",
   "55c1f1fbda09abfe": ["Projekt: ", ["project"]],
   "38b8880647a409b9": "Byter till en ny worktree",
@@ -12969,6 +12984,8 @@
   "c28d4acb59f3bc45": "meddelanden köade för att skickas",
   "c222cb94d9e147e5": "genererar om titeln",
   "2dc9aa6d357cd5bd": "Ta bort köat meddelande",
+  "c9cebcbb002b8170": "Behåll bilagorna på den här datorn",
+  "57c5c4fe882f1167": "Ta bort bilagorna innan du väljer automatisk routning och bifoga dem sedan på den valda datorn.",
   "8354df41546ca2a0": [
     [
       "term",

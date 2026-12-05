@@ -11216,6 +11216,14 @@
     ]
   ],
   "b76bd86598f18228": "Erreichbar",
+  "9920fdb274a59504": "Bevorzugen",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Seltener",
+  "830cff6cd71685a3": "Nur manuell",
+  "4bfcc5874edbfbc4": "Lastverteilung",
+  "7cbf6648fc51999c": "Last automatisch verteilen",
+  "0437f14dc850d81d": ["Lastpräferenz für ", ["environment"]],
+  "f0c9f014a895f63b": "Neue Threads in gemeinsamen Projekten starten auf dem Rechner mit der meisten freien CPU und dem meisten freien Speicher, gewichtet nach der Präferenz jedes Rechners.",
   "4c6b2d924da2c94d": "Noch keine Umgebungen verbunden.",
   "28494052dfb4647a": [
     "Tippe auf ",
@@ -12544,6 +12552,7 @@
   "19074843c7d134dc": "Noch kein Transkript.",
   "49c9b8a07b7e7cf2": ["Verbindungsdetails für ", ["title"], " ausblenden"],
   "c13537d20c3ff6a9": ["Verbindungsdetails für ", ["title"], " anzeigen"],
+  "e7fa4b36cd271dda": "Automatisch verteilen",
   "dd4665158847ac53": "Branch-Suche leeren",
   "7428cee66ea1309a": [
     "Nächster Verbindungsversuch um ",
@@ -12553,6 +12562,10 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Branch wird gewechselt...",
+  "4de003568e8815a2": "Rechnerressourcen werden geprüft",
+  "f78afb774a96163b": "Die Ressourcenprüfung läuft noch. Du kannst im Eingabefeld einen Rechner wählen.",
+  "07d96b279f79c972": "Wähle einen Rechner, um fortzufahren",
+  "9c1ce0ddc95aba57": "Kein geeigneter Rechner hat freie Ressourcen. Wähle im Eingabefeld einen Rechner, um dies zu übergehen.",
   "2bc2042ad0d9099f": "Angehängter Thread nicht verfügbar",
   "e0739762afd0b0ff": [
     "„",
@@ -12570,6 +12583,8 @@
   "5ed58f4bd714f5b2": "Die Aufgabe konnte nicht im Postausgang gespeichert werden.",
   "e5a6480346fec1d3": "Wähle einen Basis-Branch, bevor du einen Worktree erstellst.",
   "b36dbdd5a03a16ad": "Warte, bis der Import der geteilten Inhalte abgeschlossen ist.",
+  "36a3e7febd54104c": "Rechner werden geprüft…",
+  "74030afb758bbdd2": "Automatische Verteilung nicht verfügbar",
   "e6c73e602ae27cbf": "Öffnet die Projektauswahl",
   "55c1f1fbda09abfe": ["Projekt: ", ["project"]],
   "38b8880647a409b9": "Wechselt zu einem neuen Worktree",
@@ -13130,6 +13145,8 @@
   "c28d4acb59f3bc45": "Nachrichten zum Senden eingereiht",
   "c222cb94d9e147e5": "Titel wird neu generiert",
   "2dc9aa6d357cd5bd": "Eingereihte Nachricht entfernen",
+  "c9cebcbb002b8170": "Anhänge auf diesem Rechner behalten",
+  "57c5c4fe882f1167": "Entferne die Anhänge, bevor du automatisches Routing wählst, und hänge sie dann auf dem ausgewählten Rechner an.",
   "8354df41546ca2a0": [
     [
       "term",
