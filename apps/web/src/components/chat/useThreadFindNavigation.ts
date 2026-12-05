@@ -4,6 +4,8 @@ import type { ThreadFindMatch } from "./threadFind";
 import { useThreadFindHighlights } from "./threadFindHighlights";
 
 const FIND_MATCH_VIEW_MARGIN = 96;
+const FIND_SCROLL_VIEWPORT_SELECTOR =
+  'pre, .chat-markdown-table-container [data-slot="scroll-area-viewport"]';
 
 type FindEntries = readonly { readonly id: string }[];
 
@@ -124,13 +126,20 @@ function revealThreadFindMatch(
     return;
   }
 
-  const codeScroller = range.startContainer.parentElement?.closest("pre");
-  if (codeScroller) {
+  for (
+    let horizontalViewport = range.startContainer.parentElement?.closest<HTMLElement>(
+      FIND_SCROLL_VIEWPORT_SELECTOR,
+    );
+    horizontalViewport;
+    horizontalViewport = horizontalViewport.parentElement?.closest<HTMLElement>(
+      FIND_SCROLL_VIEWPORT_SELECTOR,
+    )
+  ) {
     const rect = range.getBoundingClientRect();
-    const viewport = codeScroller.getBoundingClientRect();
-    if (rect.left < viewport.left) codeScroller.scrollLeft += rect.left - viewport.left - 16;
+    const viewport = horizontalViewport.getBoundingClientRect();
+    if (rect.left < viewport.left) horizontalViewport.scrollLeft += rect.left - viewport.left - 16;
     else if (rect.right > viewport.right)
-      codeScroller.scrollLeft += rect.right - viewport.right + 16;
+      horizontalViewport.scrollLeft += rect.right - viewport.right + 16;
   }
   const rect = range.getBoundingClientRect();
   const viewport = container?.getBoundingClientRect();
@@ -195,6 +204,7 @@ export function useThreadFindNavigation({
   historyControls?:
     | {
         readonly hasMoreHistory: boolean;
+        readonly gaps?: ReadonlyArray<unknown>;
         readonly loading: boolean;
         readonly error: string | null;
         readonly onLoadEarlier: (throughEntryId?: string) => void;
@@ -262,8 +272,10 @@ export function useThreadFindNavigation({
       entries.some((entry) => entry.id === match.entryId)
     )
       return;
-    if (!historyControls?.hasMoreHistory || historyControls.loading || historyControls.error)
-      return;
+    // An entry the timeline lacks is above its top or in a gap a jump left.
+    const unloaded = historyControls?.hasMoreHistory || (historyControls?.gaps?.length ?? 0) > 0;
+    if (!historyControls || !unloaded || historyControls.loading) return;
+    // A failed request is not retried for the same match and page; a new match retries.
     const cursor = entries[0]?.id ?? "first";
     if (requestedPagesRef.current.pages.has(cursor)) return;
     requestedPagesRef.current.pages.add(cursor);

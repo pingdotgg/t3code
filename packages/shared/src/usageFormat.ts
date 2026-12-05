@@ -6,6 +6,8 @@ import {
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 
+import { sourceIdentity } from "./usageMerge.ts";
+
 const CURRENCY = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -48,6 +50,7 @@ export function usageSourceMessages(
   sources: readonly UsageSource[],
   malformedWarning: (count: number) => string = formatMalformedUsageWarning,
 ): readonly string[] {
+  const sourceKey = sourceIdentity(sources.map((source) => source.fingerprint));
   const messages = new Set<string>();
   const malformedBySource = new Map<string, number>();
   for (const source of sources) {
@@ -61,8 +64,7 @@ export function usageSourceMessages(
     }
     let message = source.message;
     if (source.malformedRecords > 0) {
-      const { hostId, provider, resolvedHomePath, volumeId } = source.fingerprint;
-      const key = JSON.stringify([hostId, provider, resolvedHomePath, volumeId]);
+      const key = sourceKey(source.fingerprint);
       malformedBySource.set(
         key,
         Math.max(malformedBySource.get(key) ?? 0, source.malformedRecords),
@@ -109,11 +111,32 @@ function trim(value: number): string {
   return value.toFixed(digits).replace(/\.0+$/, "");
 }
 
-export function formatPercent(share: number, digits = 1): string {
+const percentFormatters = new Map<string, Intl.NumberFormat>();
+
+function percentFormatter(locale: string, digits: number): Intl.NumberFormat {
+  const key = `${locale}:${digits}`;
+  let formatter = percentFormatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(locale, {
+      style: "percent",
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    });
+    percentFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+export function formatPercent(share: number, digits = 1, locale?: string): string {
+  const format = (percent: number) =>
+    percentFormatter(formatLocale(locale), digits).format(Number(percent.toFixed(digits)) / 100);
   const percent = share * 100;
   const smallest = 10 ** -digits;
-  if (percent > 0 && percent < smallest) return `<${smallest.toFixed(digits)}%`;
-  return `${percent.toFixed(digits)}%`;
+  if (percent > 0 && percent < smallest) return `<${format(smallest)}`;
+  // A share short of the whole must not round up to 100%, as a nonzero one must not read 0%.
+  const largest = 100 - smallest;
+  if (percent < 100 && percent > largest) return `>${format(largest)}`;
+  return format(percent);
 }
 
 export function formatDayShort(day: string, locale?: string): string {
@@ -189,7 +212,7 @@ export function enumerateHourStarts(sinceTime: string, untilTime: string): reado
 }
 
 function hourOptions(hour12: boolean): Intl.DateTimeFormatOptions {
-  return hour12 ? { hour: "numeric" } : { hour: "2-digit", hourCycle: "h23" };
+  return hour12 ? { hour: "numeric", hour12: true } : { hour: "2-digit", hourCycle: "h23" };
 }
 
 function formatHour(formatter: Intl.DateTimeFormat, date: Date, hour12: boolean): string {
