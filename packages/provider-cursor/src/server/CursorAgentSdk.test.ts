@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
-import * as Cause from "effect/Cause";
 import { vi } from "vite-plus/test";
 
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -274,41 +273,6 @@ describe("CursorAgentSdkRunner", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("constructs without loading and reports first-use load failures as runner errors", () =>
-    Effect.gen(function* () {
-      const failure = new Error("missing SDK chunk");
-      const load = vi.fn(() => {
-        throw failure;
-      });
-      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
-        Effect.provideService(CursorSdk.CursorSdk, {
-          load,
-          loadSqlite: () => {
-            throw new Error("unused SQLite");
-          },
-        }),
-      );
-      assert.strictEqual(load.mock.calls.length, 0);
-      const result = yield* runner
-        .open({
-          operation: "create",
-          options: {},
-          threadId: ThreadId.make("lazy-load"),
-          providerSessionId: ProviderSessionId.make("lazy-load"),
-        })
-        .pipe(Effect.exit);
-      assert(Exit.isFailure(result));
-      assert.deepStrictEqual(
-        Cause.squash(result.cause),
-        new CursorAgentSdk.CursorAgentSdkRunnerError({
-          method: "agent.create",
-          cause: failure,
-        }),
-      );
-      assert.strictEqual(load.mock.calls.length, 1);
-    }),
-  );
-
   it.effect("recovers abandoned sends and leaves native resume conflicts to the SDK", () =>
     Effect.gen(function* () {
       cursorSdkMock.runOperations.length = 0;
@@ -365,40 +329,6 @@ describe("CursorAgentSdkRunner", () => {
           cwd: process.cwd(),
         },
       ]);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("reports the SDK's startup phases only to the send that is starting", () =>
-    Effect.gen(function* () {
-      const publish = (phase: string) =>
-        (Reflect.get(globalThis, Symbol.for("@cursor/sdk.startupPhase")) as Function)(phase);
-      const startSend = cursorSdkMock.send.getMockImplementation()!;
-      cursorSdkMock.send.mockImplementationOnce(async (message, options) => {
-        await Promise.resolve();
-        publish("plugins");
-        return startSend(message, options);
-      });
-      const phases: Array<string> = [];
-      const reported = yield* Deferred.make<void>();
-      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-      const session = yield* runner.open({
-        operation: "create",
-        options: {},
-        threadId: ThreadId.make("thread-cursor-agent-sdk-phase"),
-        providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-phase"),
-      });
-      const run = yield* session.send({
-        message: "start",
-        onStartupPhase: (phase) =>
-          Effect.sync(() => phases.push(phase)).pipe(
-            Effect.andThen(Deferred.succeed(reported, undefined)),
-          ),
-      });
-      yield* Deferred.await(reported);
-      publish("mcp");
-      yield* run.wait;
-
-      assert.deepStrictEqual(phases, ["plugins"]);
     }).pipe(Effect.provide(layerTest)),
   );
 

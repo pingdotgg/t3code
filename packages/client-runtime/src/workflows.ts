@@ -8,6 +8,7 @@ import {
   WorkflowReferenceKind,
   type WorkflowQuestion,
   type WorkflowRun,
+  type WorkflowRunDetail,
   type WorkflowRunReference,
   type WorkflowRunsSnapshot,
   type WorkflowRunSubject,
@@ -99,6 +100,34 @@ export function workflowRunRefreshKey(
 ): unknown {
   const run = snapshot?.runs.find((candidate) => candidate.runId === runId);
   return run === undefined || run.endedAt === null ? snapshot : run.updatedAt;
+}
+
+/**
+ * The list with a run it leaves out, as read on its own, so a link to an old run still opens on
+ * it and its questions can be answered.
+ */
+export function withWorkflowRun(
+  snapshot: WorkflowRunsSnapshot,
+  detail: WorkflowRunDetail | null,
+): WorkflowRunsSnapshot {
+  if (detail === null || snapshot.runs.some((run) => run.runId === detail.run.runId)) {
+    return snapshot;
+  }
+  return {
+    ...snapshot,
+    runs: [...snapshot.runs, detail.run],
+    questions: [...snapshot.questions, ...(detail.questions ?? [])],
+  };
+}
+
+/** The runs `node` invoked: the detail reaches past the list's window, and the list's copies are live. */
+export function workflowRunChildren(
+  node: WorkflowRunNode,
+  detail: Pick<WorkflowRunDetail, "children"> | null | undefined,
+): ReadonlyArray<WorkflowRun> {
+  const children = new Map((detail?.children ?? []).map((child) => [child.runId, child]));
+  for (const { run } of node.children) children.set(run.runId, run);
+  return [...children.values()];
 }
 
 export interface WorkflowRunNode {
@@ -290,7 +319,7 @@ export function workflowRunInvolves(node: WorkflowRunNode, workflow: string): bo
  * The filter value for the questions listed as Other: asked with no kind, or with one their
  * workflow does not declare. A workflow cannot declare a blank kind.
  */
-export const WORKFLOW_OTHER_KIND = "";
+const WORKFLOW_OTHER_KIND = "";
 
 export interface WorkflowQuestionKind {
   /** The kind as its workflow declares it, or `WORKFLOW_OTHER_KIND`. */
