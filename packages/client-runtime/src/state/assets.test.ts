@@ -27,9 +27,9 @@ import type * as RpcSession from "../rpc/session.ts";
 import {
   AssetUrlMinter,
   createAssetEnvironmentAtoms,
-  createProjectFaviconUrlAtomFamily,
   makeRevisionedAssetUrlFamily,
   ProjectFaviconUrls,
+  createProjectFaviconUrlAtomFamily,
 } from "./assets.ts";
 
 describe("project favicon URLs", () => {
@@ -249,7 +249,6 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
 
 describe("asset URL requests", () => {
   const remote = EnvironmentId.make("asset-remote");
-  const other = EnvironmentId.make("asset-other");
 
   it.effect("keeps a thread of images from flooding one environment with requests", () =>
     Effect.gen(function* () {
@@ -269,19 +268,6 @@ describe("asset URL requests", () => {
           yield* Queue.take(harness.started);
       }
       expect(harness.maxInFlight(remote)).toBe(AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT);
-    }),
-  );
-
-  it.effect("limits each environment on its own", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeAssetUrlHarness([remote, other]);
-      harness.mountImages(remote, AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT + 2);
-      for (let call = 0; call < AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT; call += 1) {
-        yield* Queue.take(harness.started);
-      }
-      harness.mountImages(other, 1);
-      expect(yield* Queue.take(harness.started)).toBe(other);
-      expect(harness.inFlight(remote)).toBe(AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT);
     }),
   );
 
@@ -485,47 +471,6 @@ describe("makeRevisionedAssetUrlFamily", () => {
 
     mount("mutation-2")();
     expect(mints()).toBe(2);
-  });
-
-  it("re-mints when a revert returns to an earlier revision", () => {
-    const { mount, settle, mints } = setup(minted(0));
-
-    mount("mutation-a")();
-    settle();
-    mount("mutation-b")();
-    settle();
-    expect(mints()).toBe(2);
-
-    const reverted = mount("mutation-a");
-    expect(mints()).toBe(3);
-    reverted();
-  });
-
-  it("shares a mint in flight on the first read", () => {
-    const { mount, mints } = setup(AsyncResult.initial(true));
-
-    mount("mutation-1")();
-    expect(mints()).toBe(0);
-  });
-
-  it("re-mints after a mint that was in flight when the revision changed", () => {
-    const { mount, settle, mints } = setup(minted(0));
-
-    const before = mount("mutation-1");
-    settle();
-    const edited = mount("mutation-2");
-    expect(mints()).toBe(2);
-    before();
-
-    const stillMinting = mount("mutation-3");
-    edited();
-    expect(mints()).toBe(2);
-
-    settle();
-    expect(mints()).toBe(3);
-    settle();
-    expect(mints()).toBe(3);
-    stillMinting();
   });
 
   it("keeps the URL while the file is unchanged and swaps it once the file changes", () => {

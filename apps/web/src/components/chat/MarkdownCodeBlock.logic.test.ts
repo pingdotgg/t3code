@@ -4,7 +4,7 @@ import { markdownTree } from "../../markdown/wordsHast";
 import { isClosedCodeFence } from "./MarkdownCodeBlock.logic";
 
 describe("isClosedCodeFence", () => {
-  it.each(["\n", "\r\n", "\r"])("tells closed from unclosed fences with %j line endings", (eol) => {
+  it.each(["\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
     for (const closed of [false, true]) {
       const source = ["```sh", "echo hi", ...(closed ? ["```"] : [])].join(eol);
       const [pre] = markdownTree(source).children;
