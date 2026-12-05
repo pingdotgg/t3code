@@ -58,6 +58,27 @@ describe("workflow inbox queue", () => {
     );
   });
 
+  it("reads a subject's kind before its address, and only the address's path", () => {
+    const issueUrl = "https://github.com/acme/app/issues/7?next=/pull/8";
+    const pageUrl = "https://example.com/report?next=/pull/8#/issues/9";
+    const typed = workflowInboxRows({
+      workflows: [],
+      runs: [
+        {
+          ...run("a", "Issue", issueUrl),
+          subject: { ...run("a", "", issueUrl).subject, kind: "issue" },
+        },
+        run("b", "Page", pageUrl),
+        run("c", "PR", "https://github.com/acme/app/pull/8"),
+      ],
+      questions: ["a", "b", "c"].map((id) => question(id, "2026-12-01T10:00:00.000Z", "bug")),
+    });
+    assert.deepStrictEqual(
+      typed.map((row) => row.item),
+      ["issue", "other", "pr"],
+    );
+  });
+
   it("keeps an answered row in its place so the rows around it do not move", () => {
     const answered = rows.slice(1, 2);
     const open = rows.filter((row) => !answered.includes(row));
