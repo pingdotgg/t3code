@@ -89,6 +89,16 @@ sudo t3 browser setup
 
 This installs an AppArmor profile for Chrome's sandbox plus missing libraries and fonts. Never run the T3 server as root (Chrome's sandbox rejects root); if sandboxing is impossible on your host, set `T3CODE_SERVER_BROWSER_SANDBOX=0` in the server environment and restart.
 
+## Choose a machine
+
+In the web or desktop app, go to **Settings → Environments → List**. Each machine shows its status, connection, CPU, memory, disk, uptime, and running threads. Select a column header to sort by it. Select it again to reverse the order.
+
+Use **Sort and group** to group machines by type, by network, or by availability. **Network** uses the connection in use, so a nearby machine reached through Tailscale counts as remote. Sort by **Total RAM** to find the largest machine. A machine that is offline keeps the memory size from its last connection.
+
+Open a machine and turn on **Always online** for machines that must stay up. If one of them disconnects, it shows **Unreachable** instead of **Offline**. This setting stays on this device and does not change the machine's sleep settings.
+
+To recognize a machine by its background, open it and choose **Use desktop wallpaper**. This needs file access and a supported desktop on the host. T3 Code saves a thumbnail on this device. Import it again after a wallpaper change, use **Choose image** for a different picture, or select **Remove image** to clear it. The **Wallpaper** layout shows the thumbnail in each row.
+
 ## Link another environment
 
 Link two T3 Code machines (beta) so agents on one can launch, message, delegate to, and manage threads on the other.
