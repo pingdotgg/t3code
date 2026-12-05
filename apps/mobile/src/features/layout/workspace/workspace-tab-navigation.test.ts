@@ -32,7 +32,12 @@ const { StackRouter } = NodeModule.createRequire(
 )("@react-navigation/routers") as {
   readonly StackRouter: typeof import("@react-navigation/native").StackRouter;
 };
-const available = { thread: () => true, pullRequest: () => true, issue: () => true };
+const available = {
+  thread: () => true,
+  draft: () => true,
+  pullRequest: () => true,
+  issue: () => true,
+};
 const names = (state: { routes: readonly { name: string }[] }) =>
   state.routes.map((route) => route.name);
 
@@ -178,8 +183,33 @@ describe("opening a workspace tab", () => {
     expect(again.routes.at(-1)).toMatchObject({ key: "thread", params: thread.params });
   });
 
+  it("skips a deleted saved draft and reopens the chat before it", () => {
+    const draft = {
+      key: "draft-route",
+      name: "Thread",
+      params: { draft: { draftId: "new-task:draft-a", environmentId: "env-a", projectId: "a" } },
+    };
+    const selections = workspaceSelectionsIn(
+      [home, settings],
+      workspaceSelectionsIn([home, draft], workspaceSelectionsIn([home, thread], {})),
+    );
+    const open = (check: typeof available) =>
+      workspaceTabNavigationState({ routes: [home, settings] }, "threads", selections, {
+        columns: true,
+        check,
+      }).routes;
+    expect(open({ ...available, draft: () => false }).at(-1)).toMatchObject({
+      key: "thread",
+      params: thread.params,
+    });
+    expect(
+      names({ routes: open({ ...available, thread: () => false, draft: () => false }) }),
+    ).toEqual(["Home"]);
+    expect(open(available).at(-1)).toEqual(draft);
+  });
+
   it("falls back to the list for a chat that no longer exists, or an unknown Settings page", () => {
-    const missing = { thread: () => false, pullRequest: () => true, issue: () => true };
+    const missing = { ...available, thread: () => false };
     expect(
       names(
         workspaceTabNavigationState(

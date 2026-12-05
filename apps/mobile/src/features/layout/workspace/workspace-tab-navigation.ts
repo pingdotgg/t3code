@@ -12,6 +12,7 @@ type RouteLike = {
   readonly params?: object | undefined;
 };
 type ThreadSelection = NonNullable<WorkspaceSelections["threads"]>;
+type DraftSelection = NonNullable<WorkspaceSelections["threadsDraft"]>;
 type PullRequestSelection = NonNullable<WorkspaceSelections["pullRequests"]>;
 type IssueSelection = NonNullable<WorkspaceSelections["issues"]>;
 
@@ -39,9 +40,10 @@ export function rememberedSettingsPage(selections: WorkspaceSelections): Setting
     : DEFAULT_SETTINGS_PAGE;
 }
 
-/** Whether a remembered chat, pull request or issue can still be opened. */
+/** Whether a remembered chat, draft, pull request or issue can still be opened. */
 export interface WorkspaceSelectionCheck {
   readonly thread: (selection: ThreadSelection) => boolean;
+  readonly draft: (selection: DraftSelection) => boolean;
   readonly pullRequest: (selection: PullRequestSelection) => boolean;
   readonly issue: (selection: IssueSelection) => boolean;
 }
@@ -196,7 +198,7 @@ function detailRoute(
 ): RouteLike | undefined {
   if (tab === "threads") {
     const draft = selections.threadsDraft;
-    if (draft) {
+    if (draft && check.draft(draft)) {
       return (
         state.routes.find((route) => route.key === draft.key) ?? {
           key: draft.key,

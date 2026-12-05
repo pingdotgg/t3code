@@ -18,6 +18,10 @@ import { rootStackState, type RootStackNavigation } from "../../../lib/root-stac
 import { workspaceRoutesOf } from "../workspace-overlay-routes";
 import type { WorkspaceSelections } from "../../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../../state/atom-registry";
+import {
+  composerDraftsLoadedAtom,
+  getComposerDraftSnapshot,
+} from "../../../state/use-composer-drafts";
 import { environmentPresentations } from "../../../state/presentation";
 import {
   environmentThreadShells,
@@ -121,6 +125,14 @@ export const workspaceSelectionCheck: WorkspaceSelectionCheck = {
     return appAtomRegistry
       .get(environmentThreadShells.environmentThreadIndexAtom(environmentId))
       .has(selection.threadId as ThreadId);
+  },
+  // Mirrors resolveRouteDraft: a loaded draft without its project stamp reopens as the picker.
+  draft: (selection) => {
+    const draftId = (selection.params as { draft?: { draftId?: string | string[] } } | undefined)
+      ?.draft?.draftId;
+    const id = Array.isArray(draftId) ? draftId[0] : draftId;
+    if (id === undefined || !appAtomRegistry.get(composerDraftsLoadedAtom)) return true;
+    return getComposerDraftSnapshot(id).project !== undefined;
   },
   pullRequest: (selection) => !environmentRemoved(selection.environmentId),
   issue: (selection) => !environmentRemoved(selection.environmentId),
