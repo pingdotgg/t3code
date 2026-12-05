@@ -431,23 +431,3 @@ describe("ModelManifest service", () => {
     ),
   );
 });
-
-describe("bundled Claude manifest", () => {
-  it("declares Ultracode for Claude Mythos models", () => {
-    const claude = ModelManifest.BUNDLED_MODEL_MANIFEST.providers?.claudeAgent;
-    assert.notEqual(claude, undefined);
-    for (const slug of ["claude-mythos-5-1", "claude-mythos-5-2"]) {
-      const model = claude?.models.find((entry) => entry.slug === slug);
-      const effort = model?.profile
-        ? claude?.profiles[model.profile]?.capabilities?.optionDescriptors?.find(
-            (descriptor) => descriptor.id === "effort",
-          )
-        : undefined;
-      assert.equal(effort?.type, "select");
-      assert.deepStrictEqual(
-        effort?.type === "select" ? effort.options.map((option) => option.id) : [],
-        ["low", "medium", "high", "xhigh", "max", "ultracode"],
-      );
-    }
-  });
-});

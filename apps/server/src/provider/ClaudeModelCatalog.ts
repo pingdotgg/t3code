@@ -171,6 +171,52 @@ const CLAUDE_EFFORT_LABELS: Readonly<Record<string, string>> = {
   max: "Max",
 };
 
+// Mythos is account-gated. Listing it in the manifest would show it to every account, because
+// released servers fetch that file from main and display every catalog model.
+const CLAUDE_REPORTED_ULTRACODE_MODELS = new Set(["claude-mythos-5-1", "claude-mythos-5-2"]);
+
+export function claudeReportedModelOffersUltracode(slug: string | null | undefined): boolean {
+  const id = stripClaudeContextWindowSuffix(slug ?? "")
+    .trim()
+    .toLowerCase();
+  return (
+    CLAUDE_REPORTED_ULTRACODE_MODELS.has(id) ||
+    CLAUDE_REPORTED_ULTRACODE_MODELS.has(id.replaceAll(".", "-"))
+  );
+}
+
+function withReportedUltracode(
+  capabilities: ModelCapabilities,
+  enabled: boolean,
+): ModelCapabilities {
+  if (!enabled) return capabilities;
+  const descriptors = capabilities.optionDescriptors ?? [];
+  const effortIndex = descriptors.findIndex(
+    (descriptor) => descriptor.id === "effort" && descriptor.type === "select",
+  );
+  const effort = descriptors[effortIndex];
+  if (effort?.type !== "select") {
+    return {
+      optionDescriptors: [...descriptors, { id: "ultracode", label: "Ultracode", type: "boolean" }],
+    };
+  }
+  return (
+    withUltracodeToggle({
+      optionDescriptors: descriptors.with(effortIndex, {
+        ...effort,
+        options: [
+          ...effort.options,
+          {
+            id: "ultracode",
+            label: "Ultracode",
+            description: "xhigh effort plus multi-agent workflow orchestration",
+          },
+        ],
+      }),
+    }) ?? capabilities
+  );
+}
+
 function stripClaudeContextWindowSuffix(value: string): string {
   return value.replace(/\[[^\]]*\]$/, "").trim();
 }
@@ -215,26 +261,32 @@ export function claudeReportedModels(
     if (ids.some((id) => known.has(id))) continue;
     for (const id of ids) known.add(id);
     const efforts = info.supportsEffort ? (info.supportedEffortLevels ?? []) : [];
+    const offersUltracode =
+      claudeReportedModelOffersUltracode(slug) ||
+      claudeReportedModelOffersUltracode(info.resolvedModel);
     models.push({
       slug,
       name: info.displayName.trim() || slug,
       isCustom: false,
-      capabilities: {
-        optionDescriptors: efforts.length
-          ? [
-              {
-                id: "effort",
-                label: "Reasoning",
-                type: "select",
-                // `default` is not an effort, so choosing it sends none and Claude Code picks.
-                options: [
-                  { id: "default", label: "Default", isDefault: true },
-                  ...efforts.map((id) => ({ id, label: CLAUDE_EFFORT_LABELS[id] ?? id })),
-                ],
-              },
-            ]
-          : [],
-      },
+      capabilities: withReportedUltracode(
+        {
+          optionDescriptors: efforts.length
+            ? [
+                {
+                  id: "effort",
+                  label: "Reasoning",
+                  type: "select",
+                  // `default` is not an effort, so choosing it sends none and Claude Code picks.
+                  options: [
+                    { id: "default", label: "Default", isDefault: true },
+                    ...efforts.map((id) => ({ id, label: CLAUDE_EFFORT_LABELS[id] ?? id })),
+                  ],
+                },
+              ]
+            : [],
+        },
+        offersUltracode,
+      ),
     });
   }
   return { models, hasNonCatalogModels };

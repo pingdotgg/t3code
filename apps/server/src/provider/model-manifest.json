@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-05T04:00:00Z",
+  "updatedAt": "2026-12-02T21:00:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -130,14 +130,7 @@
       "gpt-daybreak-blue-latest",
       "gpt-daybreak-red-latest"
     ],
-    "claudeAgent": [
-      "claude-fable-5-2",
-      "claude-opus-5-5",
-      "claude-sonnet-5-5",
-      "claude-haiku-5-5",
-      "claude-mythos-5-2",
-      "claude-mythos-5-1"
-    ],
+    "claudeAgent": ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
     "antigravity": [
       "gemini-4-carbon",
       "gemini-4-argon",
@@ -291,52 +284,6 @@
                 "ultrathink": null
               },
               "fixedContextWindowTokens": 1000000
-            }
-          }
-        },
-        "mythos-5": {
-          "capabilities": {
-            "optionDescriptors": [
-              {
-                "id": "effort",
-                "label": "Reasoning",
-                "type": "select",
-                "options": [
-                  {
-                    "id": "low",
-                    "label": "Low"
-                  },
-                  {
-                    "id": "medium",
-                    "label": "Medium",
-                    "isDefault": true
-                  },
-                  {
-                    "id": "high",
-                    "label": "High"
-                  },
-                  {
-                    "id": "xhigh",
-                    "label": "Extra High"
-                  },
-                  {
-                    "id": "max",
-                    "label": "Max"
-                  },
-                  {
-                    "id": "ultracode",
-                    "label": "Ultracode",
-                    "description": "xhigh effort plus multi-agent workflow orchestration"
-                  }
-                ]
-              }
-            ]
-          },
-          "adapter": {
-            "claudeCode": {
-              "effortMap": {
-                "ultracode": "xhigh"
-              }
             }
           }
         },
@@ -887,20 +834,6 @@
           "status": "current",
           "profile": "fable-5-2",
           "adapter": { "claudeCode": { "minVersion": "2.1.321" } }
-        },
-        {
-          "slug": "claude-mythos-5-2",
-          "name": "Claude Mythos 5.2",
-          "aliases": ["mythos-5.2", "claude-mythos-5.2"],
-          "status": "current",
-          "profile": "mythos-5"
-        },
-        {
-          "slug": "claude-mythos-5-1",
-          "name": "Claude Mythos 5.1",
-          "aliases": ["mythos-5.1", "claude-mythos-5.1"],
-          "status": "current",
-          "profile": "mythos-5"
         },
         {
           "slug": "claude-fable-5-1",

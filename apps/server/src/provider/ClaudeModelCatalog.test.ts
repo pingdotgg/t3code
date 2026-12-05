@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { type ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 
+import { compileClaudeModelSelection } from "../claudeModelOptions.ts";
 import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -611,53 +612,79 @@ describe("Claude model catalog", () => {
     );
   });
 
-  it("exposes an Ultracode toggle for bundled Claude Mythos models", () => {
+  it("gives reported Mythos models an Ultracode toggle and hides them otherwise", () => {
+    const visible = resolveClaudeModelsForVersion(BUNDLED_CLAUDE_MODEL_CATALOG, "2.1.330").map(
+      (model) => model.slug,
+    );
     for (const slug of ["claude-mythos-5-1", "claude-mythos-5-2"]) {
+      assert.notInclude(visible, slug);
+    }
+
+    const withoutMythos = claudeReportedModels(
+      BUNDLED_CLAUDE_MODEL_CATALOG,
+      [],
+      [
+        {
+          value: "claude-opus-5-5",
+          displayName: "Claude Opus 5.5",
+          description: "",
+          supportsEffort: true,
+          supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+        },
+      ],
+    );
+    assert.deepStrictEqual(
+      withoutMythos.models.map((model) => model.slug),
+      [],
+    );
+
+    const reported = claudeReportedModels(
+      BUNDLED_CLAUDE_MODEL_CATALOG,
+      [],
+      [
+        {
+          value: "claude-mythos-5-2",
+          displayName: "Claude Mythos 5.2",
+          description: "",
+          supportsEffort: true,
+          supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+        },
+        {
+          value: "claude-mythos-5.1",
+          displayName: "Claude Mythos 5.1",
+          description: "",
+          supportsEffort: true,
+          supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+        },
+      ],
+    );
+    assert.deepStrictEqual(
+      reported.models.map((model) => [model.slug, model.name]),
+      [
+        ["claude-mythos-5-2", "Claude Mythos 5.2"],
+        ["claude-mythos-5.1", "Claude Mythos 5.1"],
+      ],
+    );
+    for (const model of reported.models) {
       assert.deepStrictEqual(
-        getClaudeCatalogModelCapabilities(
-          BUNDLED_CLAUDE_MODEL_CATALOG,
-          slug,
-        ).optionDescriptors?.map((descriptor) =>
+        model.capabilities?.optionDescriptors?.map((descriptor) =>
           descriptor.type === "select"
             ? `${descriptor.id}:${descriptor.options.map((option) => option.id).join(",")}`
             : `${descriptor.id}:${descriptor.type}`,
         ),
-        ["effort:low,medium,high,xhigh,max", "ultracode:boolean"],
-      );
-      assert.strictEqual(
-        resolveClaudeCatalogEffort(BUNDLED_CLAUDE_MODEL_CATALOG, slug, undefined),
-        "medium",
-      );
-      // Released servers still read Ultracode as an effort level and send the mapped value.
-      assert.strictEqual(
-        normalizeClaudeCatalogEffort(BUNDLED_CLAUDE_MODEL_CATALOG, "ultracode", slug),
-        "xhigh",
+        ["effort:default,low,medium,high,xhigh,max", "ultracode:boolean"],
       );
     }
 
-    // A Claude Code report must not replace the catalog entry with an effort-only model.
-    assert.deepStrictEqual(
-      claudeReportedModels(
-        BUNDLED_CLAUDE_MODEL_CATALOG,
-        [],
-        [
-          {
-            value: "claude-mythos-5-2",
-            displayName: "Claude Mythos 5.2",
-            description: "",
-            supportsEffort: true,
-            supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
-          },
-          {
-            value: "claude-mythos-5-1",
-            displayName: "Claude Mythos 5.1",
-            description: "",
-            supportsEffort: true,
-            supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
-          },
-        ],
-      ),
-      { models: [], hasNonCatalogModels: false },
-    );
+    const selected = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-mythos-5-2",
+      options: [
+        { id: "effort", value: "high" },
+        { id: "ultracode", value: true },
+      ],
+    } satisfies ModelSelection;
+    assert.deepStrictEqual(compileClaudeModelSelection(selected).settings, { ultracode: true });
+    assert.strictEqual(compileClaudeModelSelection(selected).effort, "high");
   });
 });
