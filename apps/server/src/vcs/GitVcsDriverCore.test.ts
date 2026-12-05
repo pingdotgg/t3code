@@ -10778,6 +10778,52 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     const formatExcludedFiles =
       "echo formatted > 'format[1].txt'\necho formatted > README.md\ngit --literal-pathspecs add -- 'format[1].txt' README.md";
 
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+      "synchronizes hook paths with non-UTF-8 filename bytes",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const writeRawPath = (name: string, text: string) =>
+            Effect.sync(() =>
+              NodeFS.writeFileSync(
+                Buffer.concat([
+                  Buffer.from(path.join(cwd, `${name}-`)),
+                  Buffer.from("\xff.txt", "latin1"),
+                ]),
+                text,
+              ),
+            );
+          yield* writeRawPath("formatted", "original\n");
+          yield* writeRawPath("staged", "original\n");
+          yield* initRepoWithCommit(cwd);
+          yield* writeRawPath("staged", "saved in the index\n");
+          yield* git(cwd, ["add", "-u"]);
+          yield* writeTextFile(cwd, "sélection.txt", "selected\n");
+          const hook = ".git/hooks/pre-commit";
+          yield* writeTextFile(
+            cwd,
+            hook,
+            '#!/bin/sh\nformatted=$(printf \'formatted-\\377.txt\')\nstaged=$(printf \'staged-\\377.txt\')\necho formatted > "$formatted"\necho formatted > "$staged"\ngit add -- "$formatted" "$staged"\n',
+          );
+          yield* fs.chmod(path.join(cwd, hook), 0o755);
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const result = yield* driver.commit(cwd, "Commit selection", "", {
+            stage: { filePaths: ["sélection.txt"] },
+          });
+
+          assert.isFalse(result.indexSyncFailed);
+          assert.include(yield* git(cwd, ["show", "--format=", "HEAD"]), "+formatted");
+          assert.equal(
+            yield* git(cwd, ["-c", "core.quotePath=true", "diff", "--cached", "--name-only"]),
+            '"staged-\\377.txt"',
+          );
+          assert.include(yield* git(cwd, ["diff", "--cached"]), "+saved in the index");
+        }),
+    );
+
     it.effect.each(["committed", "staged"] as const)(
       "reports incomplete index sync when the %s path list is truncated",
       (truncate) =>

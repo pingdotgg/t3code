@@ -233,7 +233,8 @@ interface GitRefsSnapshot {
 }
 
 interface ExecuteGitOptions {
-  stdin?: string | undefined;
+  stdin?: string | Uint8Array | undefined;
+  stdoutEncoding?: "latin1" | undefined;
   timeoutMs?: number | null | undefined;
   allowNonZeroExit?: boolean | undefined;
   fallbackErrorDetail?: string | undefined;
@@ -244,6 +245,11 @@ interface ExecuteGitOptions {
   progress?: GitVcsDriver.ExecuteGitProgress | undefined;
   writesSharedConfig?: boolean | undefined;
   pushes?: boolean | undefined;
+}
+
+interface CoreGitInput extends GitVcsDriver.ExecuteGitInput {
+  readonly stdinBytes?: Uint8Array;
+  readonly stdoutEncoding?: "latin1";
 }
 
 function parseBranchAb(value: string): { ahead: number; behind: number } {
@@ -410,15 +416,15 @@ const gitSupportsPathspecFromFile = (versionOutput: string): boolean => {
   return major > 2 || (major === 2 && Number(match[2]) >= 25);
 };
 
-function commitPathspecs(filePaths: readonly string[], fromStdin: boolean) {
+function commitPathspecs(filePaths: readonly string[], fromStdin: boolean, encoding?: "latin1") {
   // Status paths are repository-relative, while cwd can be a subdirectory.
   const pathspecs = filePaths.map((file) => `:(top,literal)${file}`);
-  return fromStdin
-    ? {
-        args: ["--pathspec-from-file=-", "--pathspec-file-nul"],
-        stdin: `${pathspecs.join("\0")}\0`,
-      }
-    : { args: ["--", ...pathspecs], stdin: undefined };
+  if (!fromStdin) return { args: ["--", ...pathspecs], stdin: undefined };
+  const stdin = `${pathspecs.join("\0")}\0`;
+  return {
+    args: ["--pathspec-from-file=-", "--pathspec-file-nul"],
+    stdin: encoding === undefined ? stdin : Buffer.from(stdin, encoding),
+  };
 }
 
 function* gitPathParents(file: string) {
@@ -1018,6 +1024,7 @@ const collectOutput = Effect.fnUntraced(function* (
   appendTruncationMarker: boolean,
   onLine: ((line: string) => Effect.Effect<void, never>) | undefined,
   keepLineCallbacksAfterTruncation = false,
+  encoding?: "latin1",
 ): Effect.fn.Return<{ readonly text: string; readonly truncated: boolean }, GitCommandError> {
   const lineDecoder = keepLineCallbacksAfterTruncation && onLine ? new TextDecoder() : null;
   const lineStreamDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -1099,8 +1106,9 @@ const collectOutput = Effect.fnUntraced(function* (
     if (lineDecoder) lineBuffer += lineDecoder.decode();
     yield* emitCompleteLines(true);
   }
+  const output = Buffer.concat(chunks);
   return {
-    text: decodeGitText(Buffer.concat(chunks), truncated),
+    text: encoding === undefined ? decodeGitText(output, truncated) : output.toString(encoding),
     truncated,
   };
 });
@@ -1412,7 +1420,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
   });
 
-  const executeRaw: GitVcsDriver.GitVcsDriver["Service"]["execute"] = Effect.fnUntraced(
+  const executeRaw: (
+    input: CoreGitInput,
+  ) => ReturnType<GitVcsDriver.GitVcsDriver["Service"]["execute"]> = Effect.fnUntraced(
     function* (input) {
       const commandInput = {
         ...input,
@@ -1484,6 +1494,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.catchDefect((cause) => Effect.fail(spawnError(cause))),
           );
 
+        const stdin =
+          input.stdinBytes ?? (input.stdin === undefined ? undefined : Buffer.from(input.stdin));
         const [stdout, stderr, exitCode] = yield* Effect.all(
           [
             collectOutput(
@@ -1493,6 +1505,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               appendTruncationMarker,
               input.progress?.onStdoutLine,
               input.keepLineCallbacksAfterTruncation,
+              input.stdoutEncoding,
             ),
             collectOutput(
               commandInput,
@@ -1512,9 +1525,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   }),
               ),
             ),
-            input.stdin === undefined
+            stdin === undefined
               ? Effect.void
-              : Stream.run(Stream.encodeText(Stream.make(input.stdin)), child.stdin).pipe(
+              : Stream.run(Stream.make(stdin), child.stdin).pipe(
                   Effect.mapError(
                     (cause) =>
                       new GitCommandError({
@@ -1586,7 +1599,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }),
     );
 
-  const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) =>
+  const execute = (
+    input: CoreGitInput,
+  ): Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError> =>
     executeRaw(input).pipe(
       withMetrics({
         counter: gitCommandsTotal,
@@ -1632,7 +1647,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       operation,
       cwd,
       args,
-      ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
+      ...(typeof options.stdin === "string" ? { stdin: options.stdin } : {}),
+      ...(options.stdin instanceof Uint8Array ? { stdinBytes: options.stdin } : {}),
+      ...(options.stdoutEncoding !== undefined ? { stdoutEncoding: options.stdoutEncoding } : {}),
       ...(options.env !== undefined ? { env: options.env } : {}),
       allowNonZeroExit: true,
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
@@ -4639,6 +4656,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const output = {
         maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
         appendTruncationMarker: true,
+        // Latin-1 keeps the NUL-separated path bytes intact through comparison and reset.
+        stdoutEncoding: "latin1" as const,
       };
       const committed = yield* executeGit(
         "GitVcsDriver.commit.committedPaths",
@@ -4646,17 +4665,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [...diff, ...names, base, commitSha, "--"],
         output,
       );
-      const selected = new Set(selection.filePaths);
+      const selectionBytes = selection.filePaths.map((file) =>
+        Buffer.from(file).toString("latin1"),
+      );
+      const selected = new Set(selectionBytes);
       const isSelected = (file: string) =>
         selected.has(file) || [...gitPathParents(file)].some((parent) => selected.has(parent));
       const extraPaths = splitNullSeparatedGitStdoutPaths(committed).filter(
         (file) => !isSelected(file),
       );
-      let comparisonTruncated = false;
+      let extraSyncFailed = false;
       if (extraPaths.length === 0) {
         yield* resetIndex(selection);
       } else {
-        comparisonTruncated = yield* withLockedCommitIndex(cwd, (env) =>
+        extraSyncFailed = yield* withLockedCommitIndex(cwd, (env) =>
           Effect.gen(function* () {
             const currentHead = (yield* runGitStdout("GitVcsDriver.commit.checkHead", cwd, [
               "rev-parse",
@@ -4708,15 +4730,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 !excludedDirectories.has(file) &&
                 ![...gitPathParents(file)].some((parent) => excluded.has(parent)),
             );
-            yield* resetIndex(
-              commitPathspecs([...selection.filePaths, ...safePaths], selection.fromStdin),
-              env,
-            );
-            return false;
+            if (selection.fromStdin) {
+              yield* resetIndex(
+                commitPathspecs([...selectionBytes, ...safePaths], true, "latin1"),
+                env,
+              );
+              return false;
+            }
+            // Older Git only accepts path arguments. Node encodes those as UTF-8.
+            const utf8Paths = safePaths.flatMap((file) => {
+              try {
+                return [decodeStrictUtf8(Buffer.from(file, "latin1"), false)];
+              } catch {
+                return [];
+              }
+            });
+            yield* resetIndex(commitPathspecs([...selection.filePaths, ...utf8Paths], false), env);
+            return utf8Paths.length !== safePaths.length;
           }),
         );
       }
-      return committed.stdoutTruncated || comparisonTruncated;
+      return committed.stdoutTruncated || extraSyncFailed;
     });
     // The commit is already recorded, so a failed sync is reported, not raised.
     const indexSyncFailed = yield* syncSelectedIndex().pipe(
