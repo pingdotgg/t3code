@@ -327,7 +327,7 @@ export function DraftHeroHeadline({
     ? gt`Connecting…`
     : shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
   const orStartWithoutProject =
-    pending || scratchTargetEnvironmentId !== null ? (
+    pending || (draftId !== null && scratchTargetEnvironmentId !== null) ? (
       <Tooltip>
         <TooltipTrigger
           render={
