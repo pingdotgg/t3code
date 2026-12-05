@@ -15667,6 +15667,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             uuid: "00000000-0000-4000-8000-000000000405",
           }),
         );
+        const continuation = yield* Queue.take(harness.continuationReceipts);
+        assert.equal(continuation.providerThreadId, settledThread!.id);
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
             threadId: harness.threadId,
@@ -15682,6 +15684,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
         yield* Queue.take(harness.terminalReceipts);
         assert.equal(harness.processQueues.length, 1);
+        assert.isTrue(
+          harness.events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text === WAKE_ASSISTANT_TEXT,
+          ),
+        );
         const afterWakeThread = harness.events.findLast(
           (event) => event.type === "provider_thread.updated",
         )?.providerThread;
