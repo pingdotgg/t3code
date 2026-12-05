@@ -25,6 +25,7 @@ import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
+import { findMarkdownReferenceDefinitions } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
@@ -32,28 +33,6 @@ import { forgeMediaSource, forgeMediaUri, type ForgeMediaLocation } from "./forg
 
 const WEB_URL = /^(?:https?:)?\/\//i;
 const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
-
-/** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
-function findMarkdownReferenceDefinitions(markdown: string): string[] {
-  if (!markdown.includes("]:")) return [];
-  const definitions: string[] = [];
-  let fence: string | null = null;
-  for (const line of markdown.split(/\r?\n/u)) {
-    const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line);
-    if (fenceMatch !== null) {
-      const marker = fenceMatch[1]!;
-      if (fence === null) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
-      continue;
-    }
-    if (fence !== null) continue;
-    const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
-    if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+/u.test(stripped)) {
-      definitions.push(stripped.trim());
-    }
-  }
-  return definitions;
-}
 
 export const ForgeMediaContext = createContext<ForgeMediaLocation | null>(null);
 
