@@ -391,7 +391,7 @@ const ACCESS_ORDER = AuthMcpClientAccess.literals;
  * How far apart two links enter one card while it has the room: an arrowhead plus the heaviest
  * line. A card with more links than that fits keeps its size and they close up.
  */
-export const FLEET_LANE_PITCH = 12;
+const FLEET_LANE_PITCH = 12;
 const labelOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 /** Why an environment with no links is folded away: what the client knows of it, never a probe. */
@@ -427,7 +427,7 @@ export interface FleetStack {
 /** Below this many machines a group of link targets is clearer drawn one by one. */
 const FLEET_STACK_MIN = 5;
 /** Environments fold only once the client knows more than this many. */
-export const FLEET_FOLD_ENVIRONMENTS_OVER = 12;
+const FLEET_FOLD_ENVIRONMENTS_OVER = 12;
 /** A folded group of environments needs at least this many; fewer stay as cards. */
 const FLEET_FOLD_MIN = 3;
 /** An open stack draws this many machines at most, then one card for the rest. */
@@ -823,7 +823,7 @@ const HEADER = 28;
 const CLIENT = { height: 44 };
 const PILL = { height: 18 };
 /** How far apart route names sit in their column beside a card. */
-export const FLEET_ROUTE_PITCH = 22;
+const FLEET_ROUTE_PITCH = 22;
 /** How far that column may reach into the gap above and below its card's place. */
 const PILL_OVERHANG = 9;
 /** `nameLine` is the most characters of a name the narrowest card sets on one line. */
@@ -1874,8 +1874,6 @@ const FLEET_MIN_SCALE = 0.3;
 const FLEET_MAX_SCALE = 2;
 /** A small setup is enlarged to fill the canvas, but not until two machines look like a poster. */
 const FLEET_FIT_MAX_SCALE = 1.15;
-/** The fit never has to go below this on a map with its stacks closed, down to a 560px canvas. */
-export const FLEET_FIT_LEGIBLE_SCALE = 0.85;
 
 /** The canvas width a layout is made for: steps, so dragging a window edge relays it rarely. */
 export const fleetLayoutWidth = (canvasWidth: number) => Math.floor(canvasWidth / 16) * 16;

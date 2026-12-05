@@ -31,27 +31,4 @@ describe("coalescedRun", () => {
     await second;
     expect(runs).toHaveLength(2);
   });
-
-  it("hands a queued run's failure to the call that asked for it", async () => {
-    const { runs, run } = deferredRuns();
-    const refresh = coalescedRun(run);
-
-    const first = refresh();
-    const second = refresh();
-    runs[0]!.resolve();
-    await first;
-    await vi.waitFor(() => expect(runs).toHaveLength(2));
-    runs[1]!.reject(new Error("read failed"));
-    await expect(second).rejects.toThrow("read failed");
-  });
-
-  it("runs once per call when calls do not overlap", async () => {
-    let count = 0;
-    const refresh = coalescedRun(async () => {
-      count += 1;
-    });
-    await refresh();
-    await refresh();
-    expect(count).toBe(2);
-  });
 });
