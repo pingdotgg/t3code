@@ -206,9 +206,12 @@ export const make = Effect.gen(function* () {
     : Effect.succeed(false);
   yield* Effect.forkDetach(onCloudVm);
 
-  const tailnet = yield* Ref.make<TailnetState>({ magicDnsName: null, servedUrl: null });
-  // Refreshes overlap; only the latest one started may store what it found.
-  const latestRefresh = yield* Ref.make(0);
+  // Refreshes overlap; only the latest one started may store what it found. The count and
+  // the state share one Ref so that check and store happen in a single update.
+  const tailnet = yield* Ref.make<{ readonly started: number; readonly found: TailnetState }>({
+    started: 0,
+    found: { magicDnsName: null, servedUrl: null },
+  });
 
   const boundEndpoints = Effect.fn("DirectEndpoints.boundEndpoints")(function* (
     magicDnsName: string | null,
@@ -232,7 +235,7 @@ export const make = Effect.gen(function* () {
   });
 
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
-    const { magicDnsName, servedUrl } = yield* Ref.get(tailnet);
+    const { magicDnsName, servedUrl } = (yield* Ref.get(tailnet)).found;
     const bound = yield* boundEndpoints(magicDnsName);
     // First, so a peer link signs in over https rather than the http MagicDNS name.
     return servedUrl === null
@@ -242,7 +245,10 @@ export const make = Effect.gen(function* () {
 
   /** Rereads Tailscale: its MagicDNS name, and whether Serve answers as this server. */
   const refreshTailnet = Effect.gen(function* () {
-    const refresh = yield* Ref.updateAndGet(latestRefresh, (count) => count + 1);
+    const refresh = (yield* Ref.updateAndGet(tailnet, (state) => ({
+      ...state,
+      started: state.started + 1,
+    }))).started;
     const listensOnTailnet = (yield* boundEndpoints(null)).some(
       (endpoint) => endpoint.kind === "tailnet",
     );
@@ -268,9 +274,9 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       if (reachable) servedUrl = httpBaseUrl;
     }
-    if ((yield* Ref.get(latestRefresh)) === refresh) {
-      yield* Ref.set(tailnet, { magicDnsName, servedUrl });
-    }
+    yield* Ref.update(tailnet, (state) =>
+      state.started === refresh ? { ...state, found: { magicDnsName, servedUrl } } : state,
+    );
   });
 
   return DirectEndpoints.of({
