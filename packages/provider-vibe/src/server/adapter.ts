@@ -282,7 +282,7 @@ interface AdoptionEvent {
 
 interface ThreadAdoption {
   readonly notifications: AdoptionEvent[];
-  openTimedOut?: true;
+  unconfirmedOpen?: "timeout" | "interrupted";
   snapshot?: {
     readonly state: VibeAppServer.PublicSessionState;
     readonly watermark: number | undefined;
@@ -618,6 +618,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     const onNotification = Effect.fn("VibeAdapterV2.onNotification")(function* (
       method: string,
       params: unknown,
+      persistedTurn?: OrchestrationV2ProviderTurn,
     ) {
       const record = asRecord(params) ?? {};
       const notificationSessionId = str(record["sessionId"]);
@@ -658,15 +659,21 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         const turn = asRecord(record["turn"]);
         const nativeTurnId = str(turn?.["id"]);
         if (!nativeTurnId || !state.thread) return;
-        const startedAt = entryTime(turn ?? {}, "startedAt") ?? (yield* DateTime.now);
-        const providerTurnId = idAllocator.derive.providerTurn({
-          driver: VIBE_PROVIDER,
-          nativeTurnId,
-        });
+        const startedAt =
+          entryTime(turn ?? {}, "startedAt") ?? persistedTurn?.startedAt ?? (yield* DateTime.now);
+        const providerTurnId =
+          persistedTurn?.id ??
+          idAllocator.derive.providerTurn({
+            driver: VIBE_PROVIDER,
+            nativeTurnId,
+          });
         if (state.observedTurns.has(nativeTurnId)) return;
         const run = state.startingRun;
         state.startingRun = undefined;
-        let ordinal = run?.providerTurnOrdinal ?? state.turnOrdinals.get(nativeTurnId);
+        let ordinal =
+          run?.providerTurnOrdinal ??
+          persistedTurn?.ordinal ??
+          state.turnOrdinals.get(nativeTurnId);
         if (ordinal === undefined) {
           ordinal = 1;
           for (const assigned of state.turnOrdinals.values())
@@ -677,8 +684,11 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           id: providerTurnId,
           providerThreadId: state.thread.id,
           nodeId:
-            run?.rootNodeId ?? state.thread.ownerNodeId ?? NodeId.make(`vibe-root-${nativeTurnId}`),
-          runAttemptId: run?.runAttemptId ?? null,
+            run?.rootNodeId ??
+            persistedTurn?.nodeId ??
+            state.thread.ownerNodeId ??
+            NodeId.make(`vibe-root-${nativeTurnId}`),
+          runAttemptId: run?.runAttemptId ?? persistedTurn?.runAttemptId ?? null,
           nativeTurnRef: nativeRef(nativeTurnId),
           ordinal,
           status: "running",
@@ -985,9 +995,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             code: "invalid_params",
             detail: "path is outside the workspace",
           });
-        const root = yield* fileSystem
-          .realPath(fileToolCwd)
-          .pipe(Effect.orElseSucceed(() => path.resolve(fileToolCwd)));
+        const root = fileToolCwd;
         const absolute = path.resolve(root, filePath);
         const isInside = (candidate: string) => {
           const relative = path.relative(root, candidate);
@@ -1366,6 +1374,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         ensureInput.runtimePolicy.interactionMode,
       );
       const threadCwd = ensureInput.runtimePolicy.cwd ?? cwd;
+      const checkout = yield* Effect.option(fileSystem.realPath(threadCwd));
       const nativeId = ensureInput.existingProviderThread?.nativeThreadRef?.nativeId ?? undefined;
       const mcpSession = yield* mcpSessions.read(ensureInput.threadId);
       // No `worktree`: T3 already owns the checkout, so Vibe runs in place at `cwd`. Vibe
@@ -1379,6 +1388,12 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       };
       const attached = connection;
       attached.planMode = planMode;
+      const previousAttachment = attached.attachedSessionId;
+      const previousUnreconciled = attached.unreconciledSessionId;
+      const previousSessionId = previousAttachment ?? previousUnreconciled;
+      attached.attachedSessionId = undefined;
+      attached.unreconciledSessionId =
+        nativeId === previousSessionId ? previousSessionId : undefined;
       const open = nativeId
         ? attached.client.sessionResume({ sessionId: nativeId, agentConfig, historyLimit: 500 })
         : attached.client.sessionStart({
@@ -1405,7 +1420,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           duration: "30 seconds",
           orElse: () =>
             Effect.suspend(() => {
-              adoption.openTimedOut = true;
+              adoption.unconfirmedOpen = "timeout";
               return Effect.fail(
                 new VibeAppServerError.VibeAppServerProtocolError({
                   detail: "Timed out opening the Vibe session.",
@@ -1414,21 +1429,23 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             }),
         }),
         Effect.tapError((cause) =>
+          Effect.sync(() => {
+            if (cause._tag === "VibeAppServerRequestError" && cause.code !== "terminated") {
+              attached.attachedSessionId = previousAttachment;
+              attached.unreconciledSessionId = previousUnreconciled;
+            } else if (cause._tag !== "VibeAppServerProtocolError") {
+              attached.unreconciledSessionId = undefined;
+            }
+          }),
+        ),
+        Effect.tapError((cause) =>
           cause._tag === "VibeAppServerRequestError" && cause.code === "unauthorized"
             ? (options.onSessionAuthenticationRequired ?? Effect.void)
             : Effect.void,
         ),
-        Effect.tapError((cause) =>
+        Effect.onInterrupt(() =>
           Effect.sync(() => {
-            if (cause._tag !== "VibeAppServerRequestError" || cause.code === "terminated") {
-              const previousSessionId =
-                attached.attachedSessionId ?? attached.unreconciledSessionId;
-              attached.attachedSessionId = undefined;
-              attached.unreconciledSessionId =
-                cause._tag === "VibeAppServerProtocolError" && nativeId === previousSessionId
-                  ? previousSessionId
-                  : undefined;
-            }
+            adoption.unconfirmedOpen = "interrupted";
           }),
         ),
         Effect.mapError((cause) =>
@@ -1439,7 +1456,6 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           ),
         ),
       );
-      attached.attachedSessionId = undefined;
       const nativeThreadId = started.state.session.id;
       const sameNativeSession = nativeThreadId === sessionIdOf();
       // A same-session resume can settle the tracked turn even if adoption fails.
@@ -1457,6 +1473,15 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           return yield* protocolError(new VibeFullAccessUnavailableError());
         }
       }
+      const reportedCwd = started.state.session.cwd;
+      const nativeCheckout =
+        reportedCwd == null ? checkout : yield* Effect.option(fileSystem.realPath(reportedCwd));
+      const fileToolCwd =
+        Option.isSome(checkout) &&
+        Option.isSome(nativeCheckout) &&
+        checkout.value === nativeCheckout.value
+          ? checkout.value
+          : undefined;
       const nativeTurns = started.state.turns ?? [];
       const updatedAt = yield* DateTime.now;
       if (!sameNativeSession) {
@@ -1550,7 +1575,15 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       if (trackedTurnId !== undefined) yield* projectSnapshotEntries(trackedTurnId);
       if (runningTurn) {
         yield* settleTrackedTurn;
-        yield* onNotification("turn/started", { sessionId: nativeThreadId, turn: runningTurn });
+        const persistedTurn = ensureInput.providerThreadTurns?.find(
+          (turn) =>
+            turn.providerThreadId === thread.id && turn.nativeTurnRef?.nativeId === runningTurn.id,
+        );
+        yield* onNotification(
+          "turn/started",
+          { sessionId: nativeThreadId, turn: runningTurn },
+          persistedTurn,
+        );
         if (runningTurn.id !== trackedTurnId) yield* projectSnapshotEntries(runningTurn.id);
       }
       let replayed = 0;
@@ -1569,7 +1602,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         }
       }
       attached.attachedSessionId = nativeThreadId;
-      attached.fileToolCwd = started.state.session.cwd ?? threadCwd;
+      attached.fileToolCwd = fileToolCwd;
       attached.unreconciledSessionId = undefined;
       state.adoptingThread = undefined;
       if (options.onSessionAttached !== undefined) {
@@ -1607,19 +1640,21 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
                 (event) => event.cancel ?? Effect.succeed(true),
                 { concurrency: "unbounded" },
               );
-              const unresolvedTimeout =
-                adoption.openTimedOut &&
+              const unresolvedOpen =
+                adoption.unconfirmedOpen !== undefined &&
                 (sessionId === undefined ||
                   state.activeTurn !== undefined ||
                   state.startingRun !== undefined);
-              if (unresolvedTimeout || outcomes.some((settled) => !settled)) {
+              if (unresolvedOpen || outcomes.some((settled) => !settled)) {
                 yield* retireConnection(connection);
                 yield* Deferred.fail(
                   termination,
                   new ProviderAdapter.ProviderAdapterProtocolError({
                     driver: VIBE_PROVIDER,
-                    detail: unresolvedTimeout
-                      ? "Timed out recovering the Vibe session."
+                    detail: unresolvedOpen
+                      ? adoption.unconfirmedOpen === "timeout"
+                        ? "Timed out recovering the Vibe session."
+                        : "Could not recover the Vibe session after an interrupted open."
                       : "Could not cancel a pending Vibe callback during session recovery.",
                   }),
                 );

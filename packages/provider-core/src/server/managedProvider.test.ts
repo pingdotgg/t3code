@@ -618,13 +618,20 @@ describe("makeManagedServerProvider", () => {
             if (switchSource === "usage") {
               yield* Ref.set(usageProbe, { checkedAt: "2026-04-10T00:03:00.000Z", windows });
               yield* provider.refreshUsage!;
+              yield* provider.applyUsageLimits({
+                checkedAt: "2026-04-10T00:04:00.000Z",
+                complete: true,
+                windows,
+                authLabel: "Old plan",
+              });
             }
           } else {
-            yield* provider.applyUsageLimits({
+            yield* Ref.set(usageProbe, {
+              ...oldUsage,
               checkedAt: "2026-04-10T00:03:00.000Z",
-              complete: true,
               windows: [{ ...windows[0], usedPercent: 45 }],
             });
+            yield* provider.refreshUsage!;
           }
           assert.strictEqual(
             (yield* provider.getSnapshot).auth.label,
@@ -665,7 +672,9 @@ describe("makeManagedServerProvider", () => {
           const fullProbe = yield* Ref.make<ServerProvider>(
             sameAccount ? { ...refreshedSnapshot, usageLimits: oldUsage } : refreshedSnapshot,
           );
-          const usageProbe = yield* Ref.make(sameAccount ? newerUsage : oldUsage);
+          const usageProbe = yield* Ref.make<ServerProvider["usageLimits"]>(
+            sameAccount ? newerUsage : oldUsage,
+          );
           const provider = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
             getSettings: Effect.succeed({ enabled: true }),
@@ -702,6 +711,14 @@ describe("makeManagedServerProvider", () => {
           yield* Ref.set(usageProbe, subsequentUsage);
           yield* provider.refreshUsage!;
           assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, subsequentUsage);
+          const unsupported = {
+            checkedAt: "2026-04-10T00:04:00.000Z",
+            windows: [],
+            unavailable: { reason: "unsupported" as const },
+          };
+          yield* Ref.set(usageProbe, unsupported);
+          yield* provider.refreshUsage!;
+          assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, unsupported);
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );

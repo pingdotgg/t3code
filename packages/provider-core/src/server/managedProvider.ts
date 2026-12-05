@@ -472,16 +472,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const applyUsageLimits: ManagedServerProvider["applyUsageLimits"] = Effect.fnUntraced(
     function* (update) {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
-        const complete = update.complete && update.windows.length > 0;
         const previous = state.snapshot.usageLimits;
-        const updatedUsage = complete
+        // Runtime ticks have no account identity. Only identified probes update verified windows.
+        if (previous?.credentialFingerprint !== undefined) return [null, state] as const;
+        const complete = update.complete && update.windows.length > 0;
+        const usageLimits = complete
           ? makeUsageLimits(update)
           : applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt });
-        const fingerprint = previous?.credentialFingerprint;
-        const usageLimits =
-          updatedUsage && updatedUsage !== previous && fingerprint !== undefined
-            ? { ...updatedUsage, credentialFingerprint: fingerprint }
-            : updatedUsage;
         const { auth } = state.snapshot;
         const label = update.windows.length > 0 ? update.authLabel : undefined;
         const relabel =
@@ -573,15 +570,19 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const [currentFingerprint] = currentAccount;
       const [probedFingerprint] = probedAccount;
       const publishedAt = state.snapshot.usageLimits?.checkedAt ?? state.snapshot.checkedAt;
+      const accountAdvanced = hasNewAccountEvidence(beforeAccount, currentAccount);
+      const unsupported =
+        probed.unavailable?.reason === "unsupported" && probed.windows.length === 0;
       if (
         (accountsConflict(beforeAccount, currentAccount) && !matchesCurrentAccount) ||
         (probedSwitched &&
-          hasNewAccountEvidence(beforeAccount, currentAccount) &&
+          accountAdvanced &&
           Date.parse(probed.checkedAt) <= Date.parse(publishedAt)) ||
         (currentFingerprint !== undefined &&
           probedFingerprint === undefined &&
           !matchesCurrentAccount &&
-          !probedSwitched)
+          !probedSwitched &&
+          (!unsupported || accountAdvanced))
       ) {
         return [null, state] as const;
       }

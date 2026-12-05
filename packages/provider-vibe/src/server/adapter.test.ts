@@ -1050,13 +1050,24 @@ describe("Vibe adapter against an in-memory app-server", () => {
           if (method === "session/history/list") throw new Error("Resume must not page history");
           return undefined;
         }, providerThread);
+        const persistedTurn = {
+          ...checkpointTurn(providerThread, "running-turn", 17),
+          nodeId: NodeId.make("persisted-root"),
+          runAttemptId: RunAttemptId.make("persisted-attempt"),
+        };
         yield* vibe.runtime.resumeThread({
           providerThread: vibe.providerThread,
-          providerThreadTurns: [checkpointTurn(providerThread, "running-turn", 17)],
+          providerThreadTurns: [persistedTurn],
         });
         const { providerTurn } = yield* vibe.takeEvent("provider_turn.updated");
         expect(providerTurn.nativeTurnRef?.nativeId).toBe("running-turn");
-        expect(providerTurn.ordinal).toBe(17);
+        expect(providerTurn).toMatchObject({
+          id: persistedTurn.id,
+          ordinal: 17,
+          nodeId: persistedTurn.nodeId,
+          runAttemptId: persistedTurn.runAttemptId,
+          status: "running",
+        });
         const { message } = yield* vibe.takeEvent("message.updated");
         expect(message).toMatchObject({
           text: "Recovered answer",
@@ -1398,7 +1409,12 @@ describe("Vibe adapter against an in-memory app-server", () => {
         yield* fs.writeFileString(`${host.paths.baseDir}/note.txt`, "outside the adopted checkout");
         yield* fs.writeFileString(`${newCheckout}/note.txt`, "one\ntwo\nthree\nfour\n");
         const { send, responses, runtime, providerThread, runtimePolicy } = yield* openFakeVibe(
-          (method) => (method === "session/history/list" ? { result: { items: [] } } : undefined),
+          (method) =>
+            method === "session/resume"
+              ? {
+                  result: { state: { session: { id: "native-session", cwd: `${newCheckout}/.` } } },
+                }
+              : undefined,
         ).pipe(
           Effect.provideService(ProviderHost.ProviderHost, {
             ...host,
@@ -2348,9 +2364,9 @@ describe("Vibe adapter against an in-memory app-server", () => {
       ),
   );
 
-  it.effect.each([true, false])(
-    "releases a stalled resume with a buffered terminal event (%s)",
-    (completed) =>
+  it.effect.each(["completed", "timed out", "interrupted"] as const)(
+    "releases a stalled resume when it is %s",
+    (outcome) =>
       Effect.scoped(
         Effect.gen(function* () {
           const turnId = "tracked-turn";
@@ -2359,11 +2375,22 @@ describe("Vibe adapter against an in-memory app-server", () => {
           );
           yield* vibe.notify("turn/started", { turn: { id: turnId } });
           const { providerTurn } = yield* vibe.takeEvent("provider_turn.updated");
+          const providerThread =
+            outcome === "interrupted"
+              ? {
+                  ...vibe.providerThread,
+                  nativeThreadRef: {
+                    driver: ProviderDriverKind.make("vibe"),
+                    nativeId: "next-session",
+                    strength: "strong" as const,
+                  },
+                }
+              : vibe.providerThread;
           const resume = yield* vibe.runtime
-            .resumeThread({ providerThread: vibe.providerThread })
+            .resumeThread({ providerThread })
             .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
           yield* vibe.takeRequest("session/resume");
-          if (completed) {
+          if (outcome === "completed") {
             yield* vibe.notify("history/entryAdded", {
               entry: {
                 id: "answer",
@@ -2378,9 +2405,15 @@ describe("Vibe adapter against an in-memory app-server", () => {
             yield* vibe.send({ jsonrpc: "2.0", id: 501, method: "unhandled", params: {} });
             yield* Queue.take(vibe.responses);
           }
-          yield* TestClock.adjust("30 seconds");
-          expect(yield* Fiber.join(resume)).toMatchObject({ _tag: "ProviderAdapterProtocolError" });
-          if (completed) {
+          if (outcome === "interrupted") {
+            yield* Fiber.interrupt(resume);
+          } else {
+            yield* TestClock.adjust("30 seconds");
+            expect(yield* Fiber.join(resume)).toMatchObject({
+              _tag: "ProviderAdapterProtocolError",
+            });
+          }
+          if (outcome === "completed") {
             expect((yield* vibe.takeEvent("message.updated")).message.text).toBe("Final answer");
             expect(yield* vibe.takeEvent("turn.terminal")).toMatchObject({
               status: "completed",
@@ -2388,7 +2421,10 @@ describe("Vibe adapter against an in-memory app-server", () => {
             });
           } else {
             expect(yield* Effect.flip(Stream.runDrain(vibe.runtime.events))).toMatchObject({
-              detail: "Timed out recovering the Vibe session.",
+              detail:
+                outcome === "interrupted"
+                  ? "Could not recover the Vibe session after an interrupted open."
+                  : "Timed out recovering the Vibe session.",
             });
           }
         }).pipe(Effect.provide(layerTest)),
