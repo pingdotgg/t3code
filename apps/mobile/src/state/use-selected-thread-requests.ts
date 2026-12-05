@@ -167,6 +167,19 @@ function returnUnsentAttachmentsToThreadDraft(
   appendUnsentQuestionAttachments(scopedThreadKey(environmentId, threadId), attachments);
 }
 
+/** An option displaced the typed answer, so its attachments, finished or preparing, go with it. */
+function moveQuestionAttachmentsToThreadDraft(key: string, threadKey: string): void {
+  const attachments = appAtomRegistry.get(composerDraftsAtom)[key]?.attachments ?? [];
+  if (attachments.length > 0) {
+    appendUnsentQuestionAttachments(threadKey, attachments);
+    clearComposerDraft(key);
+  }
+  resolveQuestionImagePreparations(key, threadKey);
+  // Redirected preparations never count down, and the question is still open.
+  const { [key]: moved, ...counts } = appAtomRegistry.get(questionAttachmentPreparationAtom);
+  if (moved !== undefined) appAtomRegistry.set(questionAttachmentPreparationAtom, counts);
+}
+
 // Resolution can come from anywhere: another device, an interrupt, the turn
 // ending, or a reload over drafts for requests that resolved meanwhile.
 onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
@@ -299,7 +312,24 @@ export function useSelectedThreadRequests() {
       selectedThreadShell.id,
       requestId,
     );
+    const customAnswer = () =>
+      seededDraft(
+        appAtomRegistry.get(userInputDraftsByRequestKeyAtom)[requestKey],
+        question,
+      )?.customAnswer?.trim() ?? "";
+    const displaced = customAnswer() !== "";
     setUserInputDraftOption(requestKey, question, value);
+    if (displaced && customAnswer() === "") {
+      moveQuestionAttachmentsToThreadDraft(
+        questionAttachmentDraftKey(
+          selectedThreadShell.environmentId,
+          selectedThreadShell.id,
+          requestId,
+          question.id,
+        ),
+        scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id),
+      );
+    }
   };
 
   const onChangeUserInputCustomAnswer = (

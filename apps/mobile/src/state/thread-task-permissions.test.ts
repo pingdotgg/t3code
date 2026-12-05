@@ -264,6 +264,8 @@ import {
 } from "./composerDraftOperations";
 import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { scopedThreadKey } from "../lib/scopedEntities";
+import { appAtomRegistry } from "./atom-registry";
+import { composerDraftsAtom } from "./use-composer-drafts";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
 
@@ -691,6 +693,58 @@ describe("mobile task permissions", () => {
       environmentId: "secondary",
       input: { threadId: "thread", requestId: "input", answers: { language: "TypeScript" } },
     });
+  });
+});
+
+it("sets the custom answer's attachments aside when an option replaces it", async () => {
+  const requestId = RuntimeRequestId.make("displaced-input");
+  state.pendingRequests = {
+    approvals: [],
+    userInputs: [
+      {
+        requestId,
+        createdAt: "2026-09-05T00:00:00.000Z",
+        responseCapability: "live",
+        dismissible: false,
+        questions: [state.question],
+      },
+    ],
+  };
+  state.grantedEnvironments.add("secondary");
+  const questionKey = questionAttachmentDraftKey(
+    EnvironmentId.make("secondary"),
+    ThreadId.make("thread"),
+    requestId,
+    "language",
+  );
+  const photo = {
+    id: "photo",
+    type: "image",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 5,
+    uploadedAttachmentId: "uploaded-photo",
+    uploadEnvironmentId: "secondary",
+  } as unknown as DraftComposerImageAttachment;
+  appAtomRegistry.set(composerDraftsAtom, { [questionKey]: { text: "", attachments: [photo] } });
+  state.clearDraft.mockImplementation((key: string) => {
+    const { [key]: _cleared, ...rest } = appAtomRegistry.get(composerDraftsAtom);
+    appAtomRegistry.set(composerDraftsAtom, rest);
+  });
+
+  useSelectedThreadRequests().onChangeUserInputCustomAnswer(requestId, "language", "see this");
+  useSelectedThreadRequests().onSelectUserInputOption(requestId, state.question, "TypeScript");
+  await useSelectedThreadRequests().onSubmitUserInput();
+
+  expect(state.appendAttachments).toHaveBeenCalledWith(
+    "secondary:thread",
+    [photo],
+    expect.objectContaining({ appendReference: true }),
+  );
+  // regression: #49325 the image stayed on the question and was sent with the option answer
+  expect(state.answer).toHaveBeenCalledWith({
+    environmentId: "secondary",
+    input: { threadId: "thread", requestId, answers: { language: "TypeScript" } },
   });
 });
 
