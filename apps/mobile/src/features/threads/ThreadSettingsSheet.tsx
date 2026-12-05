@@ -313,6 +313,7 @@ export type ExistingThreadSettingsRouteParams = {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly draftKey: string;
+  readonly initialOptionId?: string | undefined;
 };
 
 type ThreadSettingsSessionValue = {
@@ -1520,23 +1521,33 @@ function ThreadSettingsModelsScreen() {
 function ThreadSettingsChoiceScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<ThreadSettingsPickerStackParams>>();
   const route = useRoute<RouteProp<ThreadSettingsPickerStackParams, "ThreadSettingsChoice">>();
+  const presentation = useThreadSettingsPickerPresentation();
+  const isSubmenu = navigation.getState().index > 0;
+  const goBack = () => (isSubmenu ? navigation.goBack() : presentation.onClose());
 
   return (
     <>
-      <AppBar title={route.params.title} onBack={() => navigation.goBack()} hideBottomBorder />
+      <AppBar
+        title={route.params.title}
+        {...(isSubmenu ? { onBack: goBack } : { onClose: goBack })}
+        hideBottomBorder
+      />
       <ScreenContent>
-        <ThreadSettingsChoiceContent
-          submenu={route.params}
-          onSelected={() => navigation.goBack()}
-        />
+        <ThreadSettingsChoiceContent submenu={route.params} onSelected={goBack} />
       </ScreenContent>
     </>
   );
 }
 
-function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) {
+function ThreadSettingsPickerNavigator(
+  props: ThreadSettingsPickerPresentation & { readonly initialOptionId?: string | undefined },
+) {
   const screenOptions = useSheetStackOptions();
   const gt = useGT();
+  const session = useThreadSettingsSession();
+  const initialOption = session.displayedDescriptors.find(
+    (descriptor) => descriptor.type === "select" && descriptor.id === props.initialOptionId,
+  );
   const presentation = {
     onClose: props.onClose,
   };
@@ -1544,7 +1555,7 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
   return (
     <ThreadSettingsPickerPresentationContext.Provider value={presentation}>
       <ThreadSettingsPickerStack.Navigator
-        initialRouteName="ThreadSettingsModels"
+        initialRouteName={initialOption ? "ThreadSettingsChoice" : "ThreadSettingsModels"}
         screenOptions={screenOptions}
       >
         <ThreadSettingsPickerStack.Screen
@@ -1555,6 +1566,11 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
         <ThreadSettingsPickerStack.Screen
           name="ThreadSettingsChoice"
           component={ThreadSettingsChoiceScreen}
+          initialParams={
+            initialOption
+              ? { kind: "descriptor", id: initialOption.id, title: initialOption.label }
+              : undefined
+          }
           options={({ route }) => ({ title: route.params.title })}
         />
       </ThreadSettingsPickerStack.Navigator>
@@ -1563,11 +1579,17 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
 }
 
 export function ThreadSettingsPickerScreen(
-  props: ThreadSettingsSessionProps & { readonly onClose: () => void },
+  props: ThreadSettingsSessionProps & {
+    readonly onClose: () => void;
+    readonly initialOptionId?: string | undefined;
+  },
 ) {
   return (
     <ThreadSettingsSessionProvider {...props}>
-      <ThreadSettingsPickerNavigator onClose={props.onClose} />
+      <ThreadSettingsPickerNavigator
+        onClose={props.onClose}
+        initialOptionId={props.initialOptionId}
+      />
     </ThreadSettingsSessionProvider>
   );
 }
@@ -1623,6 +1645,7 @@ export function ExistingThreadSettingsRouteScreen({
 
   return (
     <ThreadSettingsPickerScreen
+      initialOptionId={route.params.initialOptionId}
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
       cwd={selectedThreadCwd}
@@ -1658,7 +1681,9 @@ export function ExistingThreadSettingsRouteScreen({
 }
 
 /** RNS owns nested sheet dismissal; Reasoning and Runtime remain ordinary pushes. */
-export function NewTaskThreadSettingsRouteScreen() {
+export function NewTaskThreadSettingsRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly initialOptionId?: string | undefined } | undefined>) {
   const flow = useNewTaskFlow();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   const optionDescriptors = resolveProviderOptionDescriptors({
@@ -1668,6 +1693,7 @@ export function NewTaskThreadSettingsRouteScreen() {
 
   return (
     <ThreadSettingsPickerScreen
+      initialOptionId={route.params?.initialOptionId}
       environmentId={flow.selectedEnvironmentId}
       projectId={flow.selectedProject?.id ?? null}
       cwd={flow.workspaceCwd}

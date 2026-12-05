@@ -85,6 +85,8 @@ import {
 } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
+import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
+import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
@@ -279,22 +281,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [pendingNativeImageCount, setPendingNativeImageCount] = useState(0);
   const [pendingPastedTextAttachmentCount, setPendingPastedTextAttachmentCount] = useState(0);
   const settingsRoutePresentedRef = useRef(false);
+  const presentSettings = (initialOptionId?: string) => {
+    if (settingsRoutePresentedRef.current) return;
+    settingsRoutePresentedRef.current = true;
+    // The draft composer edits the new-task flow, which owns its own settings route.
+    navigation.dispatch(
+      props.isDraft
+        ? StackActions.push("NewTaskThreadSettings", { initialOptionId })
+        : StackActions.push("ThreadSettingsSheet", {
+            environmentId: props.environmentId,
+            threadId: props.selectedThread.id,
+            draftKey: composerDraftKey,
+            initialOptionId,
+          } satisfies ExistingThreadSettingsRouteParams),
+    );
+  };
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
     editorRef: inputRef,
-    onPresent: () => {
-      if (settingsRoutePresentedRef.current) return;
-      settingsRoutePresentedRef.current = true;
-      // The draft composer edits the new-task flow, which owns its own settings route.
-      navigation.dispatch(
-        props.isDraft
-          ? StackActions.push("NewTaskThreadSettings")
-          : StackActions.push("ThreadSettingsSheet", {
-              environmentId: props.environmentId,
-              threadId: props.selectedThread.id,
-              draftKey: composerDraftKey,
-            } satisfies ExistingThreadSettingsRouteParams),
-      );
-    },
+    onPresent: () => presentSettings(),
   });
   const disposeSettingsSheetPresentation = useEffectEvent(settingsSheetPresentation.dispose);
   const wasExpandedBeforePreviewRef = useRef(false);
@@ -642,6 +646,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         option.selection.instanceId === currentModelSelection.instanceId &&
         option.selection.model === currentModelSelection.model,
     ) ?? null;
+  const hasReasoningControl = resolveProviderOptionDescriptors({
+    capabilities: currentModelOption?.capabilities,
+    selections: currentModelSelection.options,
+  }).some(isReasoningSelect);
   const openSettings = () => {
     settingsSheetPresentation.open();
   };
@@ -726,6 +734,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         surfaceColor={composerPanel}
         iconOnly={!compactEditor.isExpanded}
         onPress={openSettings}
+        onPressReasoning={(optionId) => {
+          settingsSheetPresentation.open(() => presentSettings(optionId));
+        }}
       />
     </View>
   );
@@ -880,6 +891,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     minWidth:
                       compactEditor.isExpanded ||
                       stripAttachments.length > 0 ||
+                      hasReasoningControl ||
                       compactControl !== null
                         ? 0
                         : INLINE_EDITOR_MIN_WIDTH,
