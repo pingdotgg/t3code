@@ -1,6 +1,7 @@
 import {
   foldSearchQuery,
   rankSearchGroups,
+  projectSearchPathTerm,
   scoreSearchTerms,
   scoreThreadSearch,
   type SearchMatchHint,
@@ -67,6 +68,7 @@ import { REGISTERED_SETTINGS_SECTION_LABELS } from "../settings/sections.ts";
 import {
   canSnoozeNow,
   inferProjectTitleFromPath,
+  isSearchableThread,
   isSnoozedNow,
   isUnreadThread,
   resolveThreadStatus,
@@ -262,6 +264,8 @@ export interface PaletteItem {
   /** A part of `label` the row sets in semibold, such as the project in "New thread in X". */
   readonly strong?: string | undefined;
   readonly description?: string | undefined;
+  /** What search matches in place of `description`, when it differs from what the row shows. */
+  readonly searchDescription?: string | undefined;
   /** A thread row's second line, apps/web's ThreadCommandSubtitle. */
   readonly subtitle?: ThreadSubtitle | undefined;
   /** A thread row's status before its title, apps/web's ThreadRowLeadingStatus pill. */
@@ -278,6 +282,10 @@ export interface PaletteItem {
   readonly disabled?: boolean;
   readonly thread?: SidebarThread;
   readonly projectTitle?: string;
+  /** The project a thread row is searched by; none for a thread without a project. */
+  readonly searchProjectTitle?: string | undefined;
+  /** The machine a thread row is searched by, only with two or more environments. */
+  readonly searchEnvironmentLabel?: string | undefined;
   /** The context-menu icon of a current-thread action row. */
   readonly menuIcon?: SidebarMenuIcon;
   /** A source whose host isn't set up; the row opens its settings, and this says why. */
@@ -564,6 +572,8 @@ function projectThreadItems(input: PaletteContext, idPrefix: string): ReadonlyAr
       id: `${idPrefix}:${projectKey(project.ref)}`,
       label: project.title,
       description: project.workspaceRoot,
+      // The path's tail, so a home folder's name does not match every project.
+      searchDescription: projectSearchPathTerm(project.workspaceRoot),
       keywords: [`New thread in ${project.title}`, project.repoName ?? ""],
       action: { _tag: "CreateThread", project: project.ref },
     }));
@@ -1101,6 +1111,10 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
   );
   const branch = thread.branch?.trim() || null;
   const meta = branch === null ? lead : [...lead, branch];
+  const searchEnvironment =
+    (input.environments?.length ?? 0) > 1
+      ? input.environments?.find((entry) => entry.id === thread.ref.environmentId)?.label
+      : undefined;
   const statusPill = threadStatusPill(thread, input.m);
   const trailing = [
     status,
@@ -1124,6 +1138,8 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
     keywords: [],
     thread,
     ...(project ? { projectTitle: project.title } : {}),
+    ...(project && !isScratch(input, project) ? { searchProjectTitle: project.title } : {}),
+    ...(searchEnvironment === undefined ? {} : { searchEnvironmentLabel: searchEnvironment }),
     action: { _tag: "SelectThread", thread: thread.ref },
   };
 }
@@ -1550,14 +1566,19 @@ function scoreItem(
   if (item.thread) {
     return scoreThreadSearch(
       query,
-      threadSearchSubjectOf(item.thread, item.projectTitle ?? null),
+      threadSearchSubjectOf(
+        item.thread,
+        item.searchProjectTitle ?? null,
+        item.searchEnvironmentLabel ?? null,
+      ),
       now,
       options,
     );
   }
+  const description = item.searchDescription ?? item.description;
   const match = scoreSearchTerms(
     query,
-    [item.label, ...(item.description ? [item.description] : []), ...item.keywords],
+    [item.label, ...(description ? [description] : []), ...item.keywords],
     options,
   );
   // A row listed last in its group does not decide where the group sits.
@@ -1636,10 +1657,14 @@ function searchGroups(
         id: "threads",
         label: m(msg("Threads")),
         items: [
-          ...input.threads.map((thread) => threadItem(input, thread, "thread")),
+          ...input.threads
+            .filter(isSearchableThread)
+            .map((thread) => threadItem(input, thread, "thread")),
           ...(input.olderThreads ?? [])
             .filter(
-              (thread) => !input.threads.some((shell) => sameThreadRef(shell.ref, thread.ref)),
+              (thread) =>
+                isSearchableThread(thread) &&
+                !input.threads.some((shell) => sameThreadRef(shell.ref, thread.ref)),
             )
             .map((thread) => threadItem(input, thread, "thread")),
           ...input.archivedThreads.map((thread) => threadItem(input, thread, "archived")),
@@ -1697,7 +1722,7 @@ function searchGroups(
   );
   const messageItems = input.messageMatches.flatMap((match) => {
     const thread = findThread(input, match.thread);
-    if (!thread || listed.has(thread)) return [];
+    if (!thread || !isSearchableThread(thread) || listed.has(thread)) return [];
     listed.add(thread);
     const item = threadItem(input, thread, "message");
     return [

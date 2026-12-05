@@ -150,6 +150,8 @@ export const ThreadItem = Schema.Struct({
   handoffActive: Schema.optional(Schema.Boolean),
   /** The thread's move to a linked machine, for its composer's notice; absent without one. */
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
+  /** A task a linked environment delegated here; it opens from under its parent there. */
+  delegated: Schema.optional(Schema.Boolean),
   /** client-runtime threadAwaitsAdoption: moved here over a limited link, not yet taken over. */
   awaitsAdoption: Schema.optional(Schema.Boolean),
   latestUserMessageAt: Schema.optional(Schema.NullOr(Schema.String)),
@@ -528,6 +530,7 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   worktreePath: thread.worktreePath,
   ...(threadCanStartHandoff(thread.handoff) ? {} : { handoffActive: true }),
   ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
+  ...(thread.delegatedFrom == null ? {} : { delegated: true }),
   ...(threadAwaitsAdoption(thread) ? { awaitsAdoption: true } : {}),
   latestUserMessageAt:
     thread.latestUserMessageAt != null ? formatIso(thread.latestUserMessageAt) : null,

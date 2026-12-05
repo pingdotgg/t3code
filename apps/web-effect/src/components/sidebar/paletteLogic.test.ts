@@ -246,6 +246,45 @@ describe("command palette rows", () => {
     assert.isTrue(groups.some((group) => group.id === "threads"));
   });
 
+  it("search leaves out delegated and departed threads, a home folder and No project's name", () => {
+    const delegated = { ...thread("Delegated port"), delegated: true };
+    const departed = {
+      ...thread("Departed port"),
+      handoff: {
+        state: "departed" as const,
+        handoffId: "handoff-1",
+        environmentId: EnvironmentId.make("studio"),
+        label: "Studio",
+        threadId: ThreadId.make("moved"),
+      },
+    };
+    const inScratch = {
+      ...thread("Quick question"),
+      groupProject: project("scratch", "Scratch", "/scratch").ref,
+    };
+    const labels = (query: string) =>
+      buildPaletteGroups(
+        input({
+          query,
+          threads: [thread("Ported"), delegated, departed, inScratch],
+          projects: [
+            project("app", "App", "/Users/julius/work/app"),
+            project("scratch", "Scratch", "/scratch"),
+          ],
+          capabilities: capabilities({
+            scratchRoots: [{ environmentId: memoryEnvironmentId, root: "/scratch" }],
+          }),
+        }),
+      ).flatMap((group) => group.items.map((item) => item.label));
+    const port = labels("port");
+    assert.include(port, "Ported");
+    assert.notInclude(port, "Delegated port");
+    assert.notInclude(port, "Departed port");
+    assert.notInclude(labels("julius"), "App");
+    assert.include(labels("work"), "App");
+    assert.notInclude(labels("scratch"), "Quick question");
+  });
+
   it("describe a thread row as apps/web's subtitle and status pill do", () => {
     const row = (id: string, worktreePath: string | null) =>
       sidebarThreadOf({

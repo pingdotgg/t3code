@@ -11,6 +11,7 @@ import {
   partitionThreads,
   type FolderPage,
   folderPage,
+  isSearchableThread,
   searchThreads,
   type SidebarPartition,
   type SidebarProject,
@@ -235,7 +236,7 @@ export function deriveSidebar(
     ? answer.matches.flatMap((match) => {
         const key = threadKey(match.thread);
         const thread = threadByKey.get(key);
-        if (!thread || listed.has(key)) return [];
+        if (!thread || !isSearchableThread(thread) || listed.has(key)) return [];
         listed.add(key);
         return [
           { thread, snippet: match.snippet, source: match.source, messageId: match.messageId },

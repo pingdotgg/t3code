@@ -515,12 +515,21 @@ export function currentPullRequestUrl(thread: SidebarThread): string | null {
 }
 
 /**
+ * client-runtime's `filterSearchableThreads` past what the shells already leave out: remote
+ * delegates and the copies a move to another machine left behind do not flood search.
+ */
+export const isSearchableThread = (thread: SidebarThread) =>
+  thread.delegated !== true && thread.handoff?.state !== "departed";
+
+/**
  * What a thread is ranked by in the sidebar filter and palette, as client-runtime's
  * `threadSearchSubject`: title, branch, project, every linked pull request and recent activity.
+ * The environment is matched only when there are two or more.
  */
 export function threadSearchSubjectOf(
   thread: SidebarThread,
   projectTitle: string | null,
+  environmentLabel: string | null = null,
 ): ThreadSearchSubject {
   const activity = threadActivityTimestamp(thread);
   const linked = threadSearchPullRequests({ pullRequests: thread.pullRequests });
@@ -529,6 +538,7 @@ export function threadSearchSubjectOf(
     title: thread.title,
     branch: thread.branch,
     projectTitle,
+    environmentLabel,
     pullRequests:
       linked.length > 0 || !thread.pullRequest
         ? linked
@@ -549,8 +559,9 @@ export function searchThreads(input: {
   const query = foldSearchQuery(input.query.trim());
   if (query.length === 0) return [];
   const projectByKey = new Map(input.projects.map((project) => [projectKey(project.ref), project]));
-  const candidates = input.threads.filter((thread) =>
-    inProjectScope(input.projectScope, thread.groupProject),
+  const candidates = input.threads.filter(
+    (thread) =>
+      isSearchableThread(thread) && inProjectScope(input.projectScope, thread.groupProject),
   );
   const now = input.now;
   return rankSearchItems(candidates, (thread, options) =>
