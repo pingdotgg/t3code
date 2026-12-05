@@ -1,12 +1,14 @@
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  ThreadId,
   TurnItemId,
   type ModelSelection,
   type OrchestrationMessageContext,
@@ -251,6 +253,9 @@ vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError:
 import { Alert } from "react-native";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
+import { appAtomRegistry } from "./atom-registry";
+import { questionAttachmentDraftKey } from "./question-attachments";
+import { composerDraftsAtom } from "./use-composer-drafts";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
 
@@ -566,6 +571,63 @@ describe("mobile task permissions", () => {
     expect(state.approve).toHaveBeenCalledWith({
       environmentId: "secondary",
       input: { threadId: "thread", requestId: "approval", decision: "accept" },
+    });
+  });
+
+  it("moves a typed answer's image to the thread draft when an option replaces it, and sends the option alone", async () => {
+    state.grantedEnvironments.add("secondary");
+    const requestId = RuntimeRequestId.make("input");
+    state.pendingRequests = {
+      approvals: [],
+      userInputs: [
+        {
+          requestId,
+          createdAt: "2026-09-05T00:00:00.000Z",
+          responseCapability: "live",
+          dismissible: false,
+          questions: [state.question],
+        },
+      ],
+    };
+    const key = questionAttachmentDraftKey(
+      EnvironmentId.make("secondary"),
+      ThreadId.make("thread"),
+      requestId,
+      state.question.id,
+    );
+    const image: DraftComposerImageAttachment = {
+      type: "image",
+      id: "shade",
+      name: "shade.png",
+      mimeType: "image/png",
+      sizeBytes: 5,
+      previewUri: "file:///shade.png",
+      fileUri: "file:///shade.png",
+      uploadedAttachmentId: "uploaded-shade",
+      uploadEnvironmentId: EnvironmentId.make("secondary"),
+    };
+    appAtomRegistry.set(composerDraftsAtom, { [key]: { text: "", attachments: [image] } });
+    state.clearDraft.mockImplementationOnce((draftKey: string) => {
+      const { [draftKey]: _cleared, ...drafts } = appAtomRegistry.get(composerDraftsAtom);
+      appAtomRegistry.set(composerDraftsAtom, drafts);
+    });
+    useSelectedThreadRequests().onChangeUserInputCustomAnswer(
+      requestId,
+      state.question.id,
+      "Maybe this shade",
+    );
+
+    useSelectedThreadRequests().onSelectUserInputOption(requestId, state.question, "TypeScript");
+
+    expect(state.appendAttachments).toHaveBeenCalledWith(
+      "secondary:thread",
+      [image],
+      expect.anything(),
+    );
+    await useSelectedThreadRequests().onSubmitUserInput();
+    expect(state.answer).toHaveBeenCalledWith({
+      environmentId: "secondary",
+      input: { threadId: "thread", requestId: "input", answers: { language: "TypeScript" } },
     });
   });
 
