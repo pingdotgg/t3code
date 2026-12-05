@@ -29,6 +29,8 @@
   "df7afcdf1b878813": "Choisissez un ticket dans la barre latérale pour le lire.",
   "419f0d628cf40808": "Branche",
   "0311ad49db915a1c": "Dépôts",
+  "727ca118d2b4c130": "Choisir un projet",
+  "276c164b589875ce": "Environnement",
   "0b03bc2c5d351a8e": "Fichiers modifiés",
   "a979130bd6707a45": ["Modifications de #", ["number"]],
   "6ed5a11175fd54c4": ["Étape ", ["position"]],
@@ -931,7 +933,6 @@
   "1492ec5f1b946150": "Le checkout de la branche a échoué.",
   "53bd5713144c647c": "Branche de base",
   "2c810fe24aa3cabc": "Trouver une branche",
-  "d29e9f753448b92b": "Récupère la branche de base et démarre le worktree depuis son remote.",
   "1e665270ce85b8a5": "Partir du remote",
   "dad6d03305812b15": "Cette connexion ne peut pas changer de branche.",
   "e2735f656cbb57ce": "Chargement des branches…",
@@ -940,27 +941,58 @@
   "cf7962a96a14d4ef": "Aucune branche disponible",
   "7d57a302bcf7ca5d": "Changement…",
   "b36c9a25b2565d47": "Extraite dans un autre worktree",
+  "63017a5a1c6eb4e8": "Hors ligne",
+  "55393098bd856131": ["Prochaine reconnexion à ", ["time"]],
+  "25182e5ca205e3b4": "Se reconnecter maintenant",
+  "d485924edc843cf7": "Impossible de démarrer sans projet",
+  "e899c19bd86a5f78": "Le dossier des fils sans projet n’a pas pu être créé.",
+  "985e9f1dac7c604e": "Rechercher des projets",
+  "6a34c0d17c259cc9": "Aucun projet",
+  "b9a1a613925b45ad": "Démarrer une tâche sans projet",
+  "784b49560c5d717d": "Aucun projet pour le moment",
+  "331454758e2521c6": "Ajouter un nouveau projet",
+  "63c57b7d07576ea9": "Démarrer sans projet",
+  "fb17f286078b53e1": "Aucun projet correspondant",
+  "494dc2579df043ac": "Essayez un autre nom de projet ou chemin d’espace de travail.",
+  "57068f635a61dfa4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " espace de travail"],
+        "other": [["count"], " espaces de travail"]
+      }
+    ]
+  ],
   "c06519791743846f": "Chargement des dépôts…",
   "93d59b8f1587be26": "Ce projet ne suit aucun dépôt",
   "327bba2f0381e93b": "Choisissez les dépôts sur lesquels ce fil travaille.",
   "d8a076d180a42eeb": "Chacun reçoit son propre worktree sur la branche du fil.",
   "9dd213c5175c8eca": "Tout sélectionner",
   "7a06c344a44a1337": "Tout désélectionner",
-  "d485924edc843cf7": "Impossible de démarrer sans projet",
-  "e899c19bd86a5f78": "Le dossier des fils sans projet n’a pas pu être créé.",
-  "6a34c0d17c259cc9": "Aucun projet",
-  "ae9e5bc012cf5d72": "Ajouter un projet…",
-  "727ca118d2b4c130": "Choisir un projet",
-  "276c164b589875ce": "Environnement",
   "92be104537cb5f65": "Démarrage du fil…",
   "7787148f1b8bc2dd": "Attendez la fin du clonage du projet.",
   "ff8f9123d05a95f9": "Lecture des branches du projet en cours.",
   "90f531e74be9f1ea": ["Que devons-nous construire dans ", ["project"], " ?"],
+  "4cea84cc88f5c326": [
+    [
+      "term",
+      "select",
+      {
+        "cr": ["Depuis la demande de modification #", ["number"]],
+        "mr": ["Depuis la MR #", ["number"]],
+        "other": ["Depuis la PR #", ["number"]]
+      }
+    ]
+  ],
+  "d7d9a6b08c864eaf": "Choisir une branche",
+  "9b49799013d1999f": ["Depuis ", ["branchName"], " (distante)"],
+  "9f1dabe030d1d7d5": ["Depuis ", ["branchName"]],
+  "f164c9289b344ca4": ["sur ", ["label"]],
   "688481c7d3782a33": "Nouveau worktree",
   "83a00a8b00f571db": "Checkout actuel",
-  "9f1dabe030d1d7d5": ["Depuis ", ["branchName"]],
-  "8731715f1dd2fde8": "HEAD détachée",
-  "e328d0571b97557b": "Chacun depuis sa branche par défaut",
+  "715bb3406a22f84d": "Chaque dépôt part de sa propre branche par défaut",
+  "5f0a36b3db7db055": "Ouvrir les fichiers",
   "265adff271fa10c4": "Connectez un environnement dans les Paramètres pour démarrer un fil.",
   "428b15e099f9b590": "Choose a project to start a new thread.",
   "3d7a303d3e2151e2": "Démarrage…",
@@ -975,6 +1007,17 @@
   "870b48c4ace8376f": ["Clonage de ", ["name"], " annulé"],
   "0d56a11efaf66ce6": ["Échec du clonage de ", ["name"]],
   "006696ad3b4cd3fd": "Retirer le projet",
+  "a788b88c997a29aa": "Git indisponible",
+  "776aa8e1314f266d": "Cet espace de travail n’est pas un dépôt git.",
+  "9ca614fdc51fd59d": "Cette connexion ne peut pas modifier la gestion de versions.",
+  "31e290fc869d43cb": "L’action git a échoué",
+  "cf20397fb465d00d": "Choisissez une branche de fonctionnalité",
+  "94518658fce7d46b": "Changez de branche avant de publier les modifications de ce brouillon.",
+  "36dae310b3c1b364": "Disponible après le premier message",
+  "71c90c732af1b506": "Contrôles git",
+  "8731715f1dd2fde8": "HEAD détachée",
+  "4c90a3a03d1720a2": "Cette action n’est pas disponible.",
+  "40676cb9dd979252": "Plus",
   "8d24ceefd60e376d": [["url"], " a échoué : ", ["detail"]],
   "8644905e6409f91f": ["Échec de ", ["url"]],
   "8312a274eac915b3": ["L’environnement a renvoyé HTTP ", ["status"], "."],
@@ -2471,7 +2514,6 @@
   "6fd8b0f580e69288": "Shortcuts",
   "3dd3065dbcc29dd1": "Open command palette",
   "3c5d787d0d7f483a": "Jump to thread",
-  "5f0a36b3db7db055": "Ouvrir les fichiers",
   "20651692094c6a10": "Next machine",
   "e98b74aba820f414": "Regrouper par dépôt",
   "ce4805a94237702f": "Les dépôts identiques apparaissent comme un seul projet.",
@@ -2571,6 +2613,7 @@
   "e0aa6fd386bfdbbc": "Nouveau fil à chaque exécution",
   "8ff45796457632f4": ["Fil ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "d29e9f753448b92b": "Récupère la branche de base et démarre le worktree depuis son remote.",
   "1d682d16a7fd7437": "Ce projet n’est plus disponible.",
   "715e17fded39a77a": "No branches found",
   "1a1bbef01a4c2aaf": "Destination",
@@ -3622,7 +3665,6 @@
   "dbdf2bf688ab29ef": "Arrêter",
   "82da957e7e4f0b27": "Impossible d’arrêter le workflow",
   "00dc6c25d399e444": "Impossible d’arrêter l’agent",
-  "f164c9289b344ca4": ["sur ", ["label"]],
   "db457aeeb32629cc": "Aucun agent dans ce tour.",
   "c0ba1ec68e4e3faf": "Commande",
   "56a4f42d7088ad75": "Surveillance",
@@ -4213,7 +4255,6 @@
   "63a7449d504a9ef5": "Lancer l’action sur la branche par défaut ?",
   "8194c737edcbe310": "Choisissez comment continuer.",
   "35c210355b70166d": "Branche de fonctionnalité et continuer",
-  "9ca614fdc51fd59d": "Cette connexion ne peut pas modifier la gestion de versions.",
   "6a502a32df5c6bd4": [
     [
       "count",
@@ -4294,7 +4335,6 @@
   "bdb94d9f79978c6b": "Voir les branches et worktrees",
   "cd3933c4d1740135": "Worktree",
   "37266f9174b14d46": "Voir",
-  "31e290fc869d43cb": "L’action git a échoué",
   "0fa16fcdb2476ac4": "Actualisation du statut de la gestion de versions",
   "b743103d5dc5c071": "Impossible d’actualiser",
   "86d82205f1fe5f7b": "Échec de l’actualisation du statut git.",
@@ -4375,19 +4415,14 @@
       }
     ]
   ],
-  "a788b88c997a29aa": "Git indisponible",
-  "776aa8e1314f266d": "Cet espace de travail n’est pas un dépôt git.",
   "02cf4a61e9322e9f": "Impossible de fusionner en retour",
   "84d24bf68d37e3e5": "Worktrees de dépôt",
-  "4c90a3a03d1720a2": "Cette action n’est pas disponible.",
   "724655f2f371ad8d": "Diffs des tours",
   "6903fa29c0537efd": "Diffs des tours et modifications du worktree",
   "95f83c7a8fca3def": "Fusionner dans la source",
   "4cdb2df34a972b7a": "Ramener le dernier tour de ce fil dans sa source",
-  "40676cb9dd979252": "Plus",
   "2a91e070e09c10f2": "Commit, branches, dépôts",
   "0bd50ddaa62021e1": "Commit, fichiers, branches",
-  "71c90c732af1b506": "Contrôles git",
   "ee478f4526b4ca8f": "Fil",
   "e059497cb4d3306a": ["Fil sur ", ["machine"]],
   "921d084f1108785b": "Machine",
@@ -10452,6 +10487,7 @@
   "aa738d5fa6a52e05": "Cette connexion ne peut pas modifier les pièces jointes.",
   "887ada5ce3e05577": "Retirez les pièces jointes de la zone de saisie avant de modifier ce message.",
   "47405be6479f2642": "Fil",
+  "3326a14ee3ac5341": "Ajouter à la discussion",
   "3751256d2cd6d469": "Copier le chemin complet",
   "a8d56811af708de0": "Copier le chemin relatif",
   "e3c66e03f487e479": "Copier l’URL",
@@ -10815,6 +10851,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Impossible d’enregistrer le message en file d’attente",
+  "023ea5007bca3f66": "Attendez la fin des modifications du brouillon avant d’enregistrer.",
   "452f59906fb9d03b": "Ajoutez un message",
   "42e35a6d1296e101": "Trop de pièces jointes",
   "84c79b5ed7054100": "Message en file d’attente non mis à jour",
@@ -10825,8 +10863,6 @@
     ["btw"],
     " pour l’enregistrer."
   ],
-  "ee73f305272c8fa9": "Impossible d’enregistrer le message en file d’attente",
-  "023ea5007bca3f66": "Attendez la fin des modifications du brouillon avant d’enregistrer.",
   "bec1ad1f8e0c8823": "Votre modification est toujours dans la zone de saisie.",
   "6523120a122f473a": "Trop de contexte",
   "13e193600720c760": "Discussion annexe non démarrée",
@@ -11155,7 +11191,6 @@
   ],
   "2677b2dcc81ecb76": "Afficher la source",
   "c308e920ea5b5be3": "Afficher l’aperçu",
-  "3326a14ee3ac5341": "Ajouter à la discussion",
   "875b2caa1031dd9a": "Enregistrer le fichier",
   "6df2107ecf71b549": "Trop volumineux pour l’aperçu",
   "c2907381c6545c71": "Impossible de lire ce fichier",
@@ -12210,7 +12245,6 @@
       "v": "v"
     }
   ],
-  "36dae310b3c1b364": "Disponible après le premier message",
   "cd33167e7c49cac0": "Cette action nécessite un fil enregistré.",
   "bd011a70a5d3a000": "Pull impossible",
   "4e0710d19dfc2e7e": "Envoyer ce rapport à l'équipe T3 ?",
@@ -12365,10 +12399,8 @@
   "292cccd1075abd6e": "Le fournisseur n’a aucune trace des sous-agents lancés par cet appel.",
   "9c1ae7fa9c9b2d0d": "Les étapes précédentes ne sont pas affichées.",
   "19074843c7d134dc": "Pas encore de transcription.",
-  "63017a5a1c6eb4e8": "Hors ligne",
   "49c9b8a07b7e7cf2": ["Masquer les détails de connexion de ", ["title"]],
   "c13537d20c3ff6a9": ["Afficher les détails de connexion de ", ["title"]],
-  "25182e5ca205e3b4": "Se reconnecter maintenant",
   "dd4665158847ac53": "Effacer la recherche de branches",
   "7428cee66ea1309a": [
     "Prochaine reconnexion à ",
@@ -12417,7 +12449,6 @@
   "3a3930717d8d73b4": "Votre brouillon est enregistré sur cet appareil. Connectez-vous à un environnement pour choisir son premier modèle.",
   "8110118e77641eb1": "Ajoutez un environnement avant de créer une tâche.",
   "bcac0eb9a240997a": "Chargement des projets depuis l’environnement enregistré.",
-  "985e9f1dac7c604e": "Rechercher des projets",
   "ead55509946ea5e7": "Choisissez un projet pour ce que vous avez partagé",
   "993aae06fd910ae5": "Choisissez un projet pour l’image que vous avez partagée",
   "220234895929e582": "Choisissez un projet pour le fichier que vous avez partagé",
@@ -12445,19 +12476,6 @@
   "c8167d85aa7c6334": "Impossible de changer de projet",
   "37f13f7bf80e0cb6": "La réservation du contenu partagé n’a pas pu être mise à jour.",
   "65981672e5826f72": "Les brouillons enregistrés n’ont pas pu être chargés. Réessayez.",
-  "b9a1a613925b45ad": "Démarrer une tâche sans projet",
-  "331454758e2521c6": "Ajouter un nouveau projet",
-  "63c57b7d07576ea9": "Démarrer sans projet",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " espace de travail"],
-        "other": [["count"], " espaces de travail"]
-      }
-    ]
-  ],
   "cf13d3cec58613fb": "Aucun projet",
   "f2114d3e53c54952": "Démarrer une tâche sans projet",
   "7299e21472c048ce": "Aucun projet correspondant",
@@ -12638,8 +12656,6 @@
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
   "36e611becc48c0fc": "Aucun script de projet",
   "e4cc0c9d2dab4b7a": "Ce projet n’a pas encore de script enregistré",
-  "cf20397fb465d00d": "Choisissez une branche de fonctionnalité",
-  "94518658fce7d46b": "Changez de branche avant de publier les modifications de ce brouillon.",
   "ff14af278ec777a8": ["Ignorer le message de ", ["guestName"]],
   "8f08cbfce09b2162": ["Envoyer le message de ", ["guestName"]],
   "fc276e57fc0e5c99": "Impossible de partager le lien",
@@ -12821,19 +12837,6 @@
     ]
   ],
   "3156e97be5954f86": "Worktree actuel",
-  "4cea84cc88f5c326": [
-    [
-      "term",
-      "select",
-      {
-        "cr": ["Depuis la demande de modification #", ["number"]],
-        "mr": ["Depuis la MR #", ["number"]],
-        "other": ["Depuis la PR #", ["number"]]
-      }
-    ]
-  ],
-  "d7d9a6b08c864eaf": "Choisir une branche",
-  "9b49799013d1999f": ["Depuis ", ["branchName"], " (distante)"],
   "f7f2709e6c390635": "Impossible de changer de machine",
   "432b9348e3be0d06": "Le serveur n’a pas pu préparer le tri.",
   "d709f5b9ca38b7d9": "Envoi…",

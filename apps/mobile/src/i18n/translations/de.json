@@ -32,6 +32,8 @@
   "df7afcdf1b878813": "Wähle ein Issue in der Seitenleiste aus, um es zu lesen.",
   "419f0d628cf40808": "Branch",
   "0311ad49db915a1c": "Repositorys",
+  "727ca118d2b4c130": "Projekt auswählen",
+  "276c164b589875ce": "Umgebung",
   "0b03bc2c5d351a8e": "Geänderte Dateien",
   "a979130bd6707a45": ["Änderungen in #", ["number"]],
   "6ed5a11175fd54c4": ["Station ", ["position"]],
@@ -939,7 +941,6 @@
   "1492ec5f1b946150": "Der Branch konnte nicht ausgecheckt werden.",
   "53bd5713144c647c": "Basis-Branch",
   "2c810fe24aa3cabc": "Branch suchen",
-  "d29e9f753448b92b": "Fetcht den Basis-Branch und startet den Worktree von dessen Remote.",
   "1e665270ce85b8a5": "Vom Remote starten",
   "dad6d03305812b15": "Diese Verbindung kann keine Branches wechseln.",
   "e2735f656cbb57ce": "Branches werden geladen…",
@@ -948,27 +949,58 @@
   "cf7962a96a14d4ef": "Keine Branches verfügbar",
   "7d57a302bcf7ca5d": "Wird gewechselt…",
   "b36c9a25b2565d47": "In einem anderen Worktree ausgecheckt",
+  "63017a5a1c6eb4e8": "Offline",
+  "55393098bd856131": ["Nächster Verbindungsversuch um ", ["time"]],
+  "25182e5ca205e3b4": "Jetzt neu verbinden",
+  "d485924edc843cf7": "Konnte nicht ohne Projekt starten",
+  "e899c19bd86a5f78": "Der Ordner für Threads ohne Projekt konnte nicht erstellt werden.",
+  "985e9f1dac7c604e": "Projekte durchsuchen",
+  "6a34c0d17c259cc9": "Kein Projekt",
+  "b9a1a613925b45ad": "Aufgabe ohne Projekt starten",
+  "784b49560c5d717d": "Noch keine Projekte",
+  "331454758e2521c6": "Neues Projekt hinzufügen",
+  "63c57b7d07576ea9": "Ohne Projekt starten",
+  "fb17f286078b53e1": "Keine passenden Projekte",
+  "494dc2579df043ac": "Versuch einen anderen Projektnamen oder Arbeitsbereichspfad.",
+  "57068f635a61dfa4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Arbeitsbereich"],
+        "other": [["count"], " Arbeitsbereiche"]
+      }
+    ]
+  ],
   "c06519791743846f": "Repositorys werden geladen…",
   "93d59b8f1587be26": "Dieses Projekt verfolgt keine Repositorys",
   "327bba2f0381e93b": "Wähle die Repositorys, an denen dieser Thread arbeitet.",
   "d8a076d180a42eeb": "Jedes erhält einen eigenen Worktree auf dem Branch des Threads.",
   "9dd213c5175c8eca": "Alles auswählen",
   "7a06c344a44a1337": "Nichts auswählen",
-  "d485924edc843cf7": "Konnte nicht ohne Projekt starten",
-  "e899c19bd86a5f78": "Der Ordner für Threads ohne Projekt konnte nicht erstellt werden.",
-  "6a34c0d17c259cc9": "Kein Projekt",
-  "ae9e5bc012cf5d72": "Projekt hinzufügen…",
-  "727ca118d2b4c130": "Projekt auswählen",
-  "276c164b589875ce": "Umgebung",
   "92be104537cb5f65": "Thread wird gestartet…",
   "7787148f1b8bc2dd": "Warte, bis das Klonen des Projekts abgeschlossen ist.",
   "ff8f9123d05a95f9": "Die Branches des Projekts werden noch gelesen.",
   "90f531e74be9f1ea": ["Was sollen wir in ", ["project"], " bauen?"],
+  "4cea84cc88f5c326": [
+    [
+      "term",
+      "select",
+      {
+        "cr": ["Aus Änderungsanfrage #", ["number"]],
+        "mr": ["Aus MR #", ["number"]],
+        "other": ["Aus PR #", ["number"]]
+      }
+    ]
+  ],
+  "d7d9a6b08c864eaf": "Branch wählen",
+  "9b49799013d1999f": ["Von ", ["branchName"], " (Remote)"],
+  "9f1dabe030d1d7d5": ["Von ", ["branchName"]],
+  "f164c9289b344ca4": ["auf ", ["label"]],
   "688481c7d3782a33": "Neuer Worktree",
   "83a00a8b00f571db": "Aktueller Checkout",
-  "9f1dabe030d1d7d5": ["Von ", ["branchName"]],
-  "8731715f1dd2fde8": "Detached HEAD",
-  "e328d0571b97557b": "Jeweils vom Standard-Branch",
+  "715bb3406a22f84d": "Jedes Repository startet von seinem eigenen Standard-Branch",
+  "5f0a36b3db7db055": "Dateien öffnen",
   "265adff271fa10c4": "Verbinde in den Einstellungen eine Umgebung, um einen Thread zu starten.",
   "428b15e099f9b590": "Choose a project to start a new thread.",
   "3d7a303d3e2151e2": "Wird gestartet…",
@@ -983,6 +1015,17 @@
   "870b48c4ace8376f": ["Klonen von ", ["name"], " abgebrochen"],
   "0d56a11efaf66ce6": [["name"], " konnte nicht geklont werden"],
   "006696ad3b4cd3fd": "Projekt entfernen",
+  "a788b88c997a29aa": "Git nicht verfügbar",
+  "776aa8e1314f266d": "Dieser Arbeitsbereich ist kein Git-Repository.",
+  "9ca614fdc51fd59d": "Diese Verbindung kann die Versionskontrolle nicht ändern.",
+  "31e290fc869d43cb": "Git-Aktion fehlgeschlagen",
+  "cf20397fb465d00d": "Feature-Branch wählen",
+  "94518658fce7d46b": "Wechsle den Branch, bevor du Änderungen aus diesem Entwurf veröffentlichst.",
+  "36dae310b3c1b364": "Nach der ersten Nachricht verfügbar",
+  "71c90c732af1b506": "Git-Steuerung",
+  "8731715f1dd2fde8": "Detached HEAD",
+  "4c90a3a03d1720a2": "Diese Aktion ist nicht verfügbar.",
+  "40676cb9dd979252": "Mehr",
   "8d24ceefd60e376d": [["url"], " fehlgeschlagen: ", ["detail"]],
   "8644905e6409f91f": [["url"], " fehlgeschlagen"],
   "8312a274eac915b3": ["Die Umgebung meldete HTTP ", ["status"], "."],
@@ -2428,7 +2471,6 @@
   "6fd8b0f580e69288": "Shortcuts",
   "3dd3065dbcc29dd1": "Open command palette",
   "3c5d787d0d7f483a": "Jump to thread",
-  "5f0a36b3db7db055": "Dateien öffnen",
   "20651692094c6a10": "Next machine",
   "e98b74aba820f414": "Nach Repository gruppieren",
   "ce4805a94237702f": "Gleiche Repositorys erscheinen als ein Projekt.",
@@ -2528,6 +2570,7 @@
   "e0aa6fd386bfdbbc": "Neuer Thread bei jeder Ausführung",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "d29e9f753448b92b": "Fetcht den Basis-Branch und startet den Worktree von dessen Remote.",
   "1d682d16a7fd7437": "Dieses Projekt ist nicht mehr verfügbar.",
   "715e17fded39a77a": "No branches found",
   "1a1bbef01a4c2aaf": "Ziel",
@@ -3580,7 +3623,6 @@
   "dbdf2bf688ab29ef": "Stoppen",
   "82da957e7e4f0b27": "Workflow konnte nicht gestoppt werden",
   "00dc6c25d399e444": "Agent konnte nicht gestoppt werden",
-  "f164c9289b344ca4": ["auf ", ["label"]],
   "db457aeeb32629cc": "Keine Agenten in dieser Runde.",
   "c0ba1ec68e4e3faf": "Befehl",
   "56a4f42d7088ad75": "Monitor",
@@ -4169,7 +4211,6 @@
   "63a7449d504a9ef5": "Aktion auf dem Standard-Branch ausführen?",
   "8194c737edcbe310": "Wähle, wie es weitergehen soll.",
   "35c210355b70166d": "Feature-Branch & weiter",
-  "9ca614fdc51fd59d": "Diese Verbindung kann die Versionskontrolle nicht ändern.",
   "6a502a32df5c6bd4": [
     [
       "count",
@@ -4250,7 +4291,6 @@
   "bdb94d9f79978c6b": "Branches und Worktrees anzeigen",
   "cd3933c4d1740135": "Worktree",
   "37266f9174b14d46": "Ansehen",
-  "31e290fc869d43cb": "Git-Aktion fehlgeschlagen",
   "0fa16fcdb2476ac4": "Versionskontrollstatus wird aktualisiert",
   "b743103d5dc5c071": "Aktualisierung fehlgeschlagen",
   "86d82205f1fe5f7b": "Git-Status konnte nicht aktualisiert werden.",
@@ -4331,19 +4371,14 @@
       }
     ]
   ],
-  "a788b88c997a29aa": "Git nicht verfügbar",
-  "776aa8e1314f266d": "Dieser Arbeitsbereich ist kein Git-Repository.",
   "02cf4a61e9322e9f": "Zurückmergen fehlgeschlagen",
   "84d24bf68d37e3e5": "Repository-Worktrees",
-  "4c90a3a03d1720a2": "Diese Aktion ist nicht verfügbar.",
   "724655f2f371ad8d": "Diffs der Runden",
   "6903fa29c0537efd": "Diffs der Runden und Worktree-Änderungen",
   "95f83c7a8fca3def": "Zurück in die Quelle mergen",
   "4cdb2df34a972b7a": "Die neueste Runde dieses Threads in seine Quelle übernehmen",
-  "40676cb9dd979252": "Mehr",
   "2a91e070e09c10f2": "Commit, Branches, Repositorys",
   "0bd50ddaa62021e1": "Commit, Dateien, Branches",
-  "71c90c732af1b506": "Git-Steuerung",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread auf ", ["machine"]],
   "921d084f1108785b": "Rechner",
@@ -10428,6 +10463,7 @@
   "aa738d5fa6a52e05": "Diese Verbindung kann keine Anhänge ändern.",
   "887ada5ce3e05577": "Entferne Anhänge aus dem Eingabefeld, bevor du diese Nachricht bearbeitest.",
   "47405be6479f2642": "Thread",
+  "3326a14ee3ac5341": "Zum Chat hinzufügen",
   "3751256d2cd6d469": "Vollständigen Pfad kopieren",
   "a8d56811af708de0": "Relativen Pfad kopieren",
   "e3c66e03f487e479": "URL kopieren",
@@ -10791,6 +10827,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Die eingereihte Nachricht konnte nicht gespeichert werden",
+  "023ea5007bca3f66": "Warte, bis die Änderungen am Entwurf abgeschlossen sind, bevor du speicherst.",
   "452f59906fb9d03b": "Nachricht hinzufügen",
   "42e35a6d1296e101": "Zu viele Anhänge",
   "84c79b5ed7054100": "Nachricht in der Warteschlange nicht aktualisiert",
@@ -10801,8 +10839,6 @@
     ["btw"],
     ", um sie zu speichern."
   ],
-  "ee73f305272c8fa9": "Die eingereihte Nachricht konnte nicht gespeichert werden",
-  "023ea5007bca3f66": "Warte, bis die Änderungen am Entwurf abgeschlossen sind, bevor du speicherst.",
   "bec1ad1f8e0c8823": "Deine Bearbeitung ist noch im Eingabefeld.",
   "6523120a122f473a": "Zu viel Kontext",
   "13e193600720c760": "Nebenchat nicht gestartet",
@@ -11131,7 +11167,6 @@
   ],
   "2677b2dcc81ecb76": "Quelltext anzeigen",
   "c308e920ea5b5be3": "Vorschau anzeigen",
-  "3326a14ee3ac5341": "Zum Chat hinzufügen",
   "875b2caa1031dd9a": "Datei speichern",
   "6df2107ecf71b549": "Zu groß für eine Vorschau",
   "c2907381c6545c71": "Diese Datei konnte nicht gelesen werden",
@@ -12185,7 +12220,6 @@
       "v": "v"
     }
   ],
-  "36dae310b3c1b364": "Nach der ersten Nachricht verfügbar",
   "cd33167e7c49cac0": "Diese Aktion braucht einen gespeicherten Thread.",
   "bd011a70a5d3a000": "Pullen fehlgeschlagen",
   "4e0710d19dfc2e7e": "Diesen Bericht an das T3-Team senden?",
@@ -12341,10 +12375,8 @@
   "292cccd1075abd6e": "Der Anbieter hat keine Aufzeichnung darüber, welche Subagenten dieser Aufruf gestartet hat.",
   "9c1ae7fa9c9b2d0d": "Frühere Schritte werden nicht angezeigt.",
   "19074843c7d134dc": "Noch kein Transkript.",
-  "63017a5a1c6eb4e8": "Offline",
   "49c9b8a07b7e7cf2": ["Verbindungsdetails für ", ["title"], " ausblenden"],
   "c13537d20c3ff6a9": ["Verbindungsdetails für ", ["title"], " anzeigen"],
-  "25182e5ca205e3b4": "Jetzt neu verbinden",
   "dd4665158847ac53": "Branch-Suche leeren",
   "7428cee66ea1309a": [
     "Nächster Verbindungsversuch um ",
@@ -12393,7 +12425,6 @@
   "3a3930717d8d73b4": "Dein Entwurf ist auf diesem Gerät gespeichert. Verbinde dich mit einer Umgebung, um ihr erstes Modell zu wählen.",
   "8110118e77641eb1": "Füge eine Umgebung hinzu, bevor du eine Aufgabe erstellst.",
   "bcac0eb9a240997a": "Projekte werden aus der gespeicherten Umgebung geladen.",
-  "985e9f1dac7c604e": "Projekte durchsuchen",
   "ead55509946ea5e7": "Wähle ein Projekt für das, was du geteilt hast",
   "993aae06fd910ae5": "Wähle ein Projekt für das geteilte Bild",
   "220234895929e582": "Wähle ein Projekt für die geteilte Datei",
@@ -12421,19 +12452,6 @@
   "c8167d85aa7c6334": "Projekt konnte nicht gewechselt werden",
   "37f13f7bf80e0cb6": "Die Reservierung der geteilten Inhalte konnte nicht aktualisiert werden.",
   "65981672e5826f72": "Gespeicherte Entwürfe konnten nicht geladen werden. Versuch es erneut.",
-  "b9a1a613925b45ad": "Aufgabe ohne Projekt starten",
-  "331454758e2521c6": "Neues Projekt hinzufügen",
-  "63c57b7d07576ea9": "Ohne Projekt starten",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Arbeitsbereich"],
-        "other": [["count"], " Arbeitsbereiche"]
-      }
-    ]
-  ],
   "cf13d3cec58613fb": "Kein Projekt",
   "f2114d3e53c54952": "Aufgabe ohne Projekt starten",
   "7299e21472c048ce": "Keine passenden Projekte",
@@ -12632,8 +12650,6 @@
   "7635dd64bbbe10ec": "Automatisierung öffnen",
   "36e611becc48c0fc": "Keine Projektskripte",
   "e4cc0c9d2dab4b7a": "Dieses Projekt hat noch keine gespeicherten Skripte",
-  "cf20397fb465d00d": "Feature-Branch wählen",
-  "94518658fce7d46b": "Wechsle den Branch, bevor du Änderungen aus diesem Entwurf veröffentlichst.",
   "ff14af278ec777a8": ["Nachricht von ", ["guestName"], " verwerfen"],
   "8f08cbfce09b2162": ["Nachricht von ", ["guestName"], " senden"],
   "fc276e57fc0e5c99": "Link konnte nicht geteilt werden",
@@ -12815,19 +12831,6 @@
     ]
   ],
   "3156e97be5954f86": "Aktueller Worktree",
-  "4cea84cc88f5c326": [
-    [
-      "term",
-      "select",
-      {
-        "cr": ["Aus Änderungsanfrage #", ["number"]],
-        "mr": ["Aus MR #", ["number"]],
-        "other": ["Aus PR #", ["number"]]
-      }
-    ]
-  ],
-  "d7d9a6b08c864eaf": "Branch wählen",
-  "9b49799013d1999f": ["Von ", ["branchName"], " (Remote)"],
   "f7f2709e6c390635": "Rechner konnte nicht gewechselt werden",
   "432b9348e3be0d06": "Der Server konnte die Triage nicht vorbereiten.",
   "d709f5b9ca38b7d9": "Wird gesendet…",

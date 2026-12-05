@@ -291,3 +291,120 @@ export function AttachmentStrip(props: {
     </ScrollView>
   );
 }
+
+const COMPACT_TILE = 30;
+
+/** A failed upload on a compact tile: tap it to retry. */
+function CompactUploadBadge(props: {
+  readonly environmentId: EnvironmentId;
+  readonly attachment: DraftAttachment;
+}) {
+  const theme = useTheme();
+  const status = useAttachmentUploadStatus(props.environmentId, props.attachment.id);
+  if (status?.status !== "failed") return null;
+  return (
+    <Pressable
+      onPress={() => retryAttachmentUpload(props.environmentId, props.attachment.id)}
+      layout={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        width: COMPACT_TILE,
+        height: COMPACT_TILE,
+        justifyContent: "center",
+        alignItems: "center",
+        borderWidth: 2,
+      }}
+      style={{ background: OVERLAY, borderColor: theme.danger, cornerRadius: 8 }}
+    >
+      <Icon name="arrow.clockwise" size={12} color={ON_OVERLAY} />
+    </Pressable>
+  );
+}
+
+/**
+ * apps/mobile's compact attachments: while the draft is one line, its first attachments ride the
+ * bar as small thumbnails, with a count for the rest.
+ */
+export function CompactAttachments(props: {
+  readonly environmentId: EnvironmentId;
+  readonly attachments: ReadonlyArray<DraftAttachment>;
+  readonly onRemove?: (id: string) => void;
+  readonly limit: number;
+  readonly onPreview: (id: string) => void;
+}) {
+  const theme = useTheme();
+  const rest = props.attachments.length - props.limit;
+  return (
+    <View
+      layout={{ height: 44, flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: 4 }}
+    >
+      {props.attachments.slice(0, props.limit).map((attachment) => {
+        const preview =
+          attachment.thumbnailPath || (attachment.kind === "image" ? attachment.path : "");
+        return (
+          <View key={attachment.id} layout={{ width: COMPACT_TILE, height: COMPACT_TILE }}>
+            <Pressable
+              onPress={() => props.onPreview(attachment.id)}
+              layout={{
+                width: COMPACT_TILE,
+                height: COMPACT_TILE,
+                justifyContent: "center",
+                alignItems: "center",
+                overflow: "hidden",
+              }}
+              style={{ background: theme.subtle, cornerRadius: 8 }}
+            >
+              {preview === "" ? (
+                <Icon name="doc" size={15} color={theme.secondary} />
+              ) : (
+                <Image
+                  image={localImageLoader(preview)}
+                  resizeMode="cover"
+                  layout={{ width: COMPACT_TILE, height: COMPACT_TILE }}
+                />
+              )}
+            </Pressable>
+            <CompactUploadBadge environmentId={props.environmentId} attachment={attachment} />
+            {props.onRemove === undefined ? null : (
+              <Pressable
+                onPress={() => props.onRemove?.(attachment.id)}
+                layout={{
+                  position: "absolute",
+                  top: -7,
+                  right: -7,
+                  width: 22,
+                  height: 22,
+                  justifyContent: "center",
+                  alignItems: "center",
+                }}
+              >
+                <View
+                  layout={{ width: 14, height: 14, justifyContent: "center", alignItems: "center" }}
+                  style={{ background: OVERLAY, cornerRadius: 7 }}
+                >
+                  <Icon name="xmark" size={8} color={ON_OVERLAY} />
+                </View>
+              </Pressable>
+            )}
+          </View>
+        );
+      })}
+      {rest > 0 ? (
+        <View
+          layout={{
+            width: COMPACT_TILE,
+            height: COMPACT_TILE,
+            justifyContent: "center",
+            alignItems: "center",
+          }}
+          style={{ background: theme.subtle, cornerRadius: 8 }}
+        >
+          <Text fontSize={11} fontWeight="bold" color={theme.muted}>
+            {`+${rest}`}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
