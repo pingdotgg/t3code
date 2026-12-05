@@ -134,6 +134,120 @@ it("counts a prompted mid-turn or chained continuation as delivering the note", 
   );
 });
 
+it("preserves unrelated earlier lost background work when a restart-note continuation completes", () => {
+  const earlierWork = [{ kind: "shell" as const, label: "pnpm dev" }];
+  const cutWork = [{ kind: "subagent" as const, label: "Background subagent cut" }];
+  const chainedWork = [{ kind: "subagent" as const, label: "Background subagent chained" }];
+  const earlier = run(1, claudeThread, { restartCancelledBackgroundWork: earlierWork });
+  const cut = run(2, claudeThread, {
+    status: "cancelled",
+    restartCancelledBackgroundWork: cutWork,
+  });
+  const cutTurn = { ...turnFor(cut), status: "cancelled" as const };
+  const continuation = run(3, claudeThread, { restartContinuationOfRunId: cut.id });
+  const later = run(5, claudeThread);
+  const pending = (
+    runs: ReadonlyArray<OrchestrationV2Run>,
+    providerTurns: ReadonlyArray<{
+      runAttemptId: OrchestrationV2Run["activeAttemptId"];
+      providerThreadId: ProviderThreadId;
+      status: "completed" | "cancelled";
+    }>,
+    target = later,
+    compactionMessageIds: ReadonlySet<string> = new Set(),
+  ) =>
+    pendingRestartCancelledBackgroundWork({
+      runs,
+      providerTurns,
+      compactionMessageIds: () => compactionMessageIds,
+      run: target,
+      attempts: runs.map((source) => ({ id: source.activeAttemptId!, runId: source.id })),
+    });
+
+  // A completed continuation delivers its own chain (cut) without suppressing earlier work.
+  assert.deepEqual(
+    pending(
+      [earlier, cut, continuation, later],
+      [turnFor(earlier), cutTurn, turnFor(continuation)],
+    ),
+    earlierWork,
+  );
+  // A completed slash-command run defers earlier work, so its continuation still preserves it.
+  const completedCut = { ...cut, status: "completed" as const };
+  assert.deepEqual(
+    pending(
+      [earlier, completedCut, continuation, later],
+      [turnFor(earlier), turnFor(completedCut), turnFor(continuation)],
+      later,
+      new Set([completedCut.userMessageId]),
+    ),
+    earlierWork,
+  );
+  // A completed regular run already delivered earlier work; its continuation leaves nothing pending.
+  assert.deepEqual(
+    pending(
+      [earlier, completedCut, continuation, later],
+      [turnFor(earlier), turnFor(completedCut), turnFor(continuation)],
+    ),
+    [],
+  );
+  // Rolling back the continuation leaves both sources undelivered.
+  assert.deepEqual(
+    pending(
+      [earlier, cut, { ...continuation, status: "rolled_back" }, later],
+      [turnFor(earlier), cutTurn, turnFor(continuation)],
+    ),
+    [...earlierWork, ...cutWork],
+  );
+  // A chained continuation over an uncompleted continuation delivers both links, preserving earlier.
+  const cancelledContinuation = {
+    ...continuation,
+    status: "cancelled" as const,
+    restartCancelledBackgroundWork: chainedWork,
+  };
+  const chained = run(4, claudeThread, { restartContinuationOfRunId: cancelledContinuation.id });
+  assert.deepEqual(
+    pending(
+      [earlier, cut, cancelledContinuation, chained, later],
+      [
+        turnFor(earlier),
+        cutTurn,
+        { ...turnFor(cancelledContinuation), status: "cancelled" as const },
+        turnFor(chained),
+      ],
+    ),
+    earlierWork,
+  );
+  // Two consecutive completed continuations each deliver their own link, preserving earlier.
+  const completedWithWork = { ...continuation, restartCancelledBackgroundWork: chainedWork };
+  assert.deepEqual(
+    pending(
+      [earlier, cut, completedWithWork, chained, later],
+      [turnFor(earlier), cutTurn, turnFor(completedWithWork), turnFor(chained)],
+    ),
+    earlierWork,
+  );
+  // A completed non-note continuation (no lost work in its chain) also preserves earlier work.
+  const cutWithoutWork = { ...cut, restartCancelledBackgroundWork: [] };
+  assert.deepEqual(
+    pending(
+      [earlier, cutWithoutWork, continuation, later],
+      [turnFor(earlier), cutTurn, turnFor(continuation)],
+    ),
+    earlierWork,
+  );
+  // A regular prompted turn still marks all earlier sources delivered.
+  const afterLater = run(6, claudeThread);
+  assert.deepEqual(
+    pending(
+      [earlier, cut, continuation, later, afterLater],
+      [turnFor(earlier), cutTurn, turnFor(continuation), turnFor(later)],
+      afterLater,
+    ),
+    [],
+  );
+});
+
 // regression: #34401 Stop interrupted a parent's delegated tasks without telling its agent
 it("tells the next completed turn about delegated tasks its Stop interrupted, once", () => {
   const at = (minute: number) => DateTime.makeUnsafe(`2026-10-03T10:0${minute}:00.000Z`);

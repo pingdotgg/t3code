@@ -494,13 +494,21 @@ export function restartContinuationNote(
   providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
   attempts: ReadonlyArray<Attempt>,
 ): { readonly work: ReadonlyArray<Work>; readonly settled: boolean } {
-  return continuationNote(source, continuationLookup(runs, providerTurns, attempts));
+  const { work, settled } = continuationNote(
+    source,
+    continuationLookup(runs, providerTurns, attempts),
+  );
+  return { work, settled };
 }
 
 function continuationNote(
   source: OrchestrationV2Run,
   { runsById, completedAttempts, cancelledAttempts, completedRuns }: ContinuationLookup,
-): { readonly work: ReadonlyArray<Work>; readonly settled: boolean } {
+): {
+  readonly work: ReadonlyArray<Work>;
+  readonly settled: boolean;
+  readonly sourceRunIds: ReadonlySet<OrchestrationV2Run["id"]>;
+} {
   let current = source;
   let work = current.restartCancelledBackgroundWork ?? [];
   const visited = new Set([current.id]);
@@ -518,6 +526,7 @@ function continuationNote(
   return {
     work,
     settled: isNoteSource(current, (attemptId) => cancelledAttempts.has(attemptId)),
+    sourceRunIds: visited,
   };
 }
 
@@ -529,19 +538,20 @@ export function isRestartNoteContinuation(
 ): boolean {
   return (
     run.restartContinuationOfRunId !== undefined &&
-    isNoteContinuation(run, continuationLookup(runs, providerTurns, attempts))
+    (continuationNoteForRun(run, continuationLookup(runs, providerTurns, attempts))?.work.length ??
+      0) > 0
   );
 }
 
-function isNoteContinuation(
+function continuationNoteForRun(
   run: Pick<OrchestrationV2Run, "restartContinuationOfRunId">,
   lookup: ContinuationLookup,
-): boolean {
+) {
   const source =
     run.restartContinuationOfRunId === undefined
       ? undefined
       : lookup.runsById.get(run.restartContinuationOfRunId);
-  return source !== undefined && continuationNote(source, lookup).work.length > 0;
+  return source === undefined ? undefined : continuationNote(source, lookup);
 }
 
 /** Derive delivery from later completed turns on the same provider thread, excluding compactions, resumes, and rolled-back runs. */
@@ -595,24 +605,36 @@ export function pendingRestartCancelledBackgroundWork(input: {
   let lookup: ContinuationLookup | undefined;
   // runRanAfter is a total order, so a source precedes some prompted run iff it precedes the latest one.
   let latestPrompted: OrchestrationV2Run | undefined;
+  // Restart-note continuations only carry their own chain's work, not unrelated earlier runs.
+  const deliveredByContinuation = new Set<OrchestrationV2Run["id"]>();
   for (const candidate of sameThread) {
     if (
-      candidate.id !== input.run.id &&
-      candidate.activeAttemptId !== null &&
-      candidate.status !== "rolled_back" &&
-      (deliveredAttemptIds.has(candidate.activeAttemptId) || deliveredRunIds.has(candidate.id)) &&
-      !isCompaction(candidate) &&
-      (candidate.restartContinuationOfRunId === undefined ||
-        isNoteContinuation(
-          candidate,
-          (lookup ??= continuationLookup(input.runs, input.providerTurns, input.attempts)),
-        )) &&
-      (latestPrompted === undefined || runRanAfter(candidate, latestPrompted))
+      candidate.id === input.run.id ||
+      candidate.activeAttemptId === null ||
+      candidate.status === "rolled_back" ||
+      (!deliveredAttemptIds.has(candidate.activeAttemptId) && !deliveredRunIds.has(candidate.id)) ||
+      isCompaction(candidate)
     )
+      continue;
+    if (candidate.restartContinuationOfRunId !== undefined) {
+      const note = continuationNoteForRun(
+        candidate,
+        (lookup ??= continuationLookup(input.runs, input.providerTurns, input.attempts)),
+      );
+      if (note !== undefined) {
+        for (const runId of note.sourceRunIds) deliveredByContinuation.add(runId);
+      }
+      continue;
+    }
+    if (latestPrompted === undefined || runRanAfter(candidate, latestPrompted))
       latestPrompted = candidate;
   }
   return sources
-    .filter((source) => latestPrompted === undefined || !runRanAfter(latestPrompted, source))
+    .filter(
+      (source) =>
+        !deliveredByContinuation.has(source.id) &&
+        (latestPrompted === undefined || !runRanAfter(latestPrompted, source)),
+    )
     .reduce<ReadonlyArray<Work>>(
       (work, source) =>
         mergeRestartCancelledBackgroundWork(work, source.restartCancelledBackgroundWork ?? []),
