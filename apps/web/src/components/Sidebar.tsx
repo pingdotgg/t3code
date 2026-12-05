@@ -228,6 +228,7 @@ import {
   type SidebarSection,
 } from "./Sidebar.logic";
 import {
+  IDLE_SIDEBAR_SORTING_STRATEGY,
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
   restrictBelowSidebarLabel,
@@ -542,6 +543,21 @@ function useSidebarThreads(input: {
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
+  const settledThreadKeys = new Set(settledThreads.map(threadShellKey));
+  const snoozedThreadKeys = new Set(snoozedThreads.map(threadShellKey));
+  const workingThreadKeys = new Set(workingThreads.map(threadShellKey));
+  // Only pass the active route key into shelf derivation when it lives in a collapsed/paged shelf,
+  // so clicking between active or pinned threads skips recomputing shelves and row maps.
+  const shelfWorkingRouteThreadKey =
+    !workingShelfExpanded && routeRowThreadKey !== null && workingThreadKeys.has(routeRowThreadKey)
+      ? routeRowThreadKey
+      : null;
+  const shelfParkedRouteThreadKey =
+    shelfRouteThreadKey !== null &&
+    ((!snoozedShelfExpanded && snoozedThreadKeys.has(shelfRouteThreadKey)) ||
+      settledThreadKeys.has(shelfRouteThreadKey))
+      ? shelfRouteThreadKey
+      : null;
   const shelves = deriveThreadListShelves({
     workingThreads,
     snoozedThreads,
@@ -549,8 +565,8 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
-    workingRouteThreadKey: routeRowThreadKey,
-    parkedRouteThreadKey: shelfRouteThreadKey,
+    workingRouteThreadKey: shelfWorkingRouteThreadKey,
+    parkedRouteThreadKey: shelfParkedRouteThreadKey,
     settledLimit: settledVisibleCount,
     isListedSettled: olderSettledShelf.isListed,
     unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
@@ -651,8 +667,8 @@ function useSidebarThreads(input: {
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
-    settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
-    snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
+    settledThreadKeys,
+    snoozedThreadKeys,
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
     activeKeys: activeThreads.map(threadShellKey),
@@ -1575,7 +1591,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return mapping;
   })();
 
-  const navigateToThread = (threadRef: ScopedThreadRef, state?: HistoryState) => {
+  const navigateToThread = useStableCallback((threadRef: ScopedThreadRef, state?: HistoryState) => {
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
@@ -1587,41 +1603,43 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       params: buildThreadRouteParams(threadRef),
       ...(state ? { state } : {}),
     });
-  };
+  });
 
-  const handleThreadFileDrop = async (threadRef: ScopedThreadRef, files: File[]) => {
-    const landedBefore =
-      router.buildLocation({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(threadRef),
-      }).pathname === router.state.location.pathname;
-    if (landedBefore) {
-      queuePendingFileDrop({ threadRef, files });
-      return;
-    }
+  const handleThreadFileDrop = useStableCallback(
+    async (threadRef: ScopedThreadRef, files: File[]) => {
+      const landedBefore =
+        router.buildLocation({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(threadRef),
+        }).pathname === router.state.location.pathname;
+      if (landedBefore) {
+        queuePendingFileDrop({ threadRef, files });
+        return;
+      }
 
-    // Hand files to the composer only once this drop's own history entry commits. Wait on that
-    // entry, not navigate: TanStack leaves navigate pending when a blocker declines the push,
-    // and settles it early when a later navigation starts.
-    const navigationId = `sidebar-file-drop-${(nextFileDropNavigationId += 1)}`;
-    const settled = Promise.withResolvers<void>();
-    let queuedId: string | null = null;
-    const unsubscribeCommit = router.history.subscribe(({ location }) => {
-      if (location.state.sidebarFileDropId !== navigationId) return;
-      if (queuedId === null) queuedId = queuePendingFileDrop({ threadRef, files });
-      settled.resolve();
-    });
-    const unsubscribeBlocked = onNavigationBlocked(router.history, (state) => {
-      if (state.sidebarFileDropId === navigationId) settled.resolve();
-    });
-    navigateToThread(threadRef, { sidebarFileDropId: navigationId }).catch(() => {
-      if (queuedId !== null) clearPendingFileDrop(queuedId);
-      settled.resolve();
-    });
-    await settled.promise;
-    unsubscribeCommit();
-    unsubscribeBlocked();
-  };
+      // Hand files to the composer only once this drop's own history entry commits. Wait on that
+      // entry, not navigate: TanStack leaves navigate pending when a blocker declines the push,
+      // and settles it early when a later navigation starts.
+      const navigationId = `sidebar-file-drop-${(nextFileDropNavigationId += 1)}`;
+      const settled = Promise.withResolvers<void>();
+      let queuedId: string | null = null;
+      const unsubscribeCommit = router.history.subscribe(({ location }) => {
+        if (location.state.sidebarFileDropId !== navigationId) return;
+        if (queuedId === null) queuedId = queuePendingFileDrop({ threadRef, files });
+        settled.resolve();
+      });
+      const unsubscribeBlocked = onNavigationBlocked(router.history, (state) => {
+        if (state.sidebarFileDropId === navigationId) settled.resolve();
+      });
+      navigateToThread(threadRef, { sidebarFileDropId: navigationId }).catch(() => {
+        if (queuedId !== null) clearPendingFileDrop(queuedId);
+        settled.resolve();
+      });
+      await settled.promise;
+      unsubscribeCommit();
+      unsubscribeBlocked();
+    },
+  );
 
   const navigateToDraft = (draftId: DraftId) => {
     clearSelection();
@@ -1683,8 +1701,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setRenamingTitle(title);
     renamingOriginalTitleRef.current = title;
   });
-  const cancelThreadRename = () => setRenamingThreadRef(null);
-  const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
+  const cancelThreadRename = useStableCallback(() => setRenamingThreadRef(null));
+  const commitThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     const originalTitle = renamingOriginalTitleRef.current;
     void (async () => {
       if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
@@ -1710,7 +1728,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
       }
     })();
-  };
+  });
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
@@ -1835,7 +1853,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       attemptSettle(scopeThreadRef(thread.environmentId, thread.id), { coSettlingKeys });
     }
   };
-  const attemptUnsettle = (threadRef: ScopedThreadRef) => {
+  const attemptUnsettle = useStableCallback((threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await unsettleThread(threadRef);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -1849,8 +1867,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
       }
     })();
-  };
-  const attemptUnsnooze = (threadRef: ScopedThreadRef) => {
+  });
+  const attemptUnsnooze = useStableCallback((threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await unsnoozeThread(threadRef);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -1864,9 +1882,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
       }
     })();
-  };
-  const restrictBelowPins: Modifier = (args) =>
-    restrictBelowSidebarLabel(args, dragLabelOffsetRef.current);
+  });
+  const restrictBelowPins: Modifier = useStableCallback((args) =>
+    restrictBelowSidebarLabel(args, dragLabelOffsetRef.current),
+  );
   const dndModifiers = [
     restrictToVerticalAxis,
     restrictBelowPins,
@@ -1907,7 +1926,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     dragState?.contextDrag === true ||
     dragState?.activeSection === "working";
   const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
-  const finishThreadDrag = (started: boolean) => {
+  const finishThreadDrag = useStableCallback((started: boolean) => {
     dragSensorRef.current = null;
     contextDragKeyRef.current = null;
     dragScrollRef.current = null;
@@ -1916,10 +1935,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       listMotionRef.current?.release();
       setDragState(null);
     }
-  };
-  const attachDragSensor = (sensor: SidebarPointerSensor) => {
+  });
+  const attachDragSensor = useStableCallback((sensor: SidebarPointerSensor) => {
     dragSensorRef.current = sensor;
-  };
+  });
   const cancelThreadDrag = () => {
     dragSensorRef.current?.cancel();
   };
@@ -1943,7 +1962,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const scroll = dragScrollRef.current;
     if (scroll && scroll.viewport.scrollTop !== scroll.top) scroll.viewport.scrollTop = scroll.top;
   };
-  const moveThreadContextDrag = (point: { x: number; y: number }) => {
+  const moveThreadContextDrag = useStableCallback((point: { x: number; y: number }) => {
     // Search results cannot reorder, so their context preview starts inside the list.
     const contextDrag = searchResultsListRef.current !== null || pointerOutsideThreadList(point);
     setDragState((current) =>
@@ -1961,13 +1980,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const title = (threadRef && readThreadShell(threadRef)?.title.trim()) || gt`Thread`;
     moveThreadContextDragGhost(point, { title, count: threads.length });
     return true;
-  };
-  const dropThreadContextDrag = (point: { x: number; y: number }) => {
+  });
+  const dropThreadContextDrag = useStableCallback((point: { x: number; y: number }) => {
     if (!pointerOutsideThreadList(point)) return false;
     restoreDragScroll();
     dropThreadContext(point, contextDragThreads());
     return true;
-  };
+  });
   // useSensor memoizes options identity; fresh options rebuild DndContext and every sortable row.
   const pointerSensorOptions = {
     distance: SIDEBAR_DRAG_DISTANCE,
@@ -2068,7 +2087,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
-  const attemptUnpin = (threadRef: ScopedThreadRef) => {
+  const attemptUnpin = useStableCallback((threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await confirmAndUnpinThread(threadRef);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -2082,7 +2101,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
       }
     })();
-  };
+  });
 
   const handleThreadDragStart = (event: DragStartEvent) => {
     const activeKey = String(event.active.id);
@@ -2227,17 +2246,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           activeThreads,
           workingShelfEnabled,
         });
-  const sidebarSortingStrategy = createSidebarSortingStrategy({
-    items: sidebarListItems,
-    enabled: !isContextDrag,
-    boundaryLabelHeight: SIDEBAR_DRAG_LABEL_HEIGHT,
-    settledOrder: draggedSettledOrder,
-    ...(draggedActiveOrder === undefined ? {} : { activeOrder: draggedActiveOrder }),
-    settledExpanded: settledShelfExpanded,
-    settledVisibleCount,
-    routeThreadKey: routeRowThreadKey,
-    snoozedThreadCount: snoozedThreads.length,
-  });
+  // Keep strategy a module constant when idle so SortableContext never invalidates 200+ rows on clicks or streaming.
+  const sidebarSortingStrategy =
+    dragState === null
+      ? IDLE_SIDEBAR_SORTING_STRATEGY
+      : createSidebarSortingStrategy({
+          items: sidebarListItems,
+          enabled: !isContextDrag,
+          boundaryLabelHeight: SIDEBAR_DRAG_LABEL_HEIGHT,
+          settledOrder: draggedSettledOrder,
+          ...(draggedActiveOrder === undefined ? {} : { activeOrder: draggedActiveOrder }),
+          settledExpanded: settledShelfExpanded,
+          settledVisibleCount,
+          routeThreadKey: routeRowThreadKey,
+          snoozedThreadCount: snoozedThreads.length,
+        });
   const draggedThreadKey = dragState?.activeKey;
   const draggedFromSection = dragState?.activeSection;
   const dragActivationY = dragState?.activationY;
@@ -3748,11 +3771,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
                           snoozeWakeLabelText={
                             section === "snoozed" && thread.snoozedUntil != null
-                              ? snoozeWakeLabel(
-                                  thread.snoozedUntil,
-                                  { now: new Date().toISOString() },
-                                  messages,
-                                )
+                              ? snoozeWakeLabel(thread.snoozedUntil, { now: snoozeNow }, messages)
                               : null
                           }
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}

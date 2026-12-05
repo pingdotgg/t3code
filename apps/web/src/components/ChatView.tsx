@@ -178,11 +178,14 @@ import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { composerRequiresModifier } from "../composer-logic";
 import {
   deriveTimelineEntriesFromVisibleTurnItems,
+  deriveTimelineUserMessageSummaries,
   derivePhase,
   deriveActiveWorkStartedAt,
   deriveCanInterruptRunningThread,
   findLatestTaskList,
   findRevertCheckpoint,
+  hasRunningTurnWorkActivity,
+  hasVisibleTimelineEntries,
   isLatestRunSettled,
   type TimelineEntry,
 } from "../session-logic";
@@ -382,7 +385,6 @@ import {
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
-import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
@@ -497,64 +499,60 @@ const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
 
 const ignoreComposerFocus = () => {};
 
-function createPromptHistoryReader(input: {
+function readPromptHistorySnapshot(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly renderedRows: ReturnType<typeof useQuietThreadVisibleTurnItems>;
-}) {
+}): ComposerPromptHistory {
   const { threadRef, entries, renderedRows } = input;
-  return (): ComposerPromptHistory => {
-    const history =
-      threadRef && appAtomRegistry.get(environmentThreadDetails.historyAtom(threadRef));
-    const rows =
-      threadRef &&
-      appAtomRegistry.get(environmentThreadDetails.quietVisibleTurnItemsAtom(threadRef));
-    // A completed page can reach the store before React commits its timeline entries.
-    const currentEntries =
-      rows === null || rows === renderedRows
-        ? entries
-        : deriveTimelineEntriesFromVisibleTurnItems({
-            visibleTurnItems: rows.filter(isCompleteTurnItemRow),
-            optimisticMessages: [],
-            anchoredMessages: entries.flatMap((entry) =>
-              entry.kind === "message" && entry.projectedItem === undefined ? [entry.message] : [],
-            ),
-          });
-    // Recall stops at the newest gap until it has loaded the prompts inside it.
-    const gap = history?.gaps?.at(-1);
-    const cursor = gap?.cursor ?? (history?.hasMoreHistory ? history.historyCursor : null);
-    return {
-      entries: buildComposerPromptHistoryEntries(
-        currentEntries.flatMap((entry) =>
-          entry.kind === "message" &&
-          (gap === undefined ||
-            entry.projectedItem === undefined ||
-            entry.projectedItem.item.ordinal >= gap.ordinal)
-            ? [entry.message]
-            : [],
-        ),
+  const history = threadRef && appAtomRegistry.get(environmentThreadDetails.historyAtom(threadRef));
+  const rows =
+    threadRef && appAtomRegistry.get(environmentThreadDetails.quietVisibleTurnItemsAtom(threadRef));
+  // A completed page can reach the store before React commits its timeline entries.
+  const currentEntries =
+    rows === null || rows === renderedRows
+      ? entries
+      : deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: rows.filter(isCompleteTurnItemRow),
+          optimisticMessages: [],
+          anchoredMessages: entries.flatMap((entry) =>
+            entry.kind === "message" && entry.projectedItem === undefined ? [entry.message] : [],
+          ),
+        });
+  // Recall stops at the newest gap until it has loaded the prompts inside it.
+  const gap = history?.gaps?.at(-1);
+  const cursor = gap?.cursor ?? (history?.hasMoreHistory ? history.historyCursor : null);
+  return {
+    entries: buildComposerPromptHistoryEntries(
+      currentEntries.flatMap((entry) =>
+        entry.kind === "message" &&
+        (gap === undefined ||
+          entry.projectedItem === undefined ||
+          entry.projectedItem.item.ordinal >= gap.ordinal)
+          ? [entry.message]
+          : [],
       ),
-      earlier:
-        threadRef && cursor !== null
-          ? {
-              cursor,
-              load: async () => {
-                await runAtomCommand(
-                  appAtomRegistry,
-                  threadEnvironment.loadEarlierHistory,
-                  {
-                    environmentId: threadRef.environmentId,
-                    input: {
-                      threadId: threadRef.threadId,
-                      ...(gap === undefined ? {} : { gapSeamItemId: gap.seamItemId }),
-                    },
+    ),
+    earlier:
+      threadRef && cursor !== null
+        ? {
+            cursor,
+            load: async () => {
+              await runAtomCommand(
+                appAtomRegistry,
+                threadEnvironment.loadEarlierHistory,
+                {
+                  environmentId: threadRef.environmentId,
+                  input: {
+                    threadId: threadRef.threadId,
+                    ...(gap === undefined ? {} : { gapSeamItemId: gap.seamItemId }),
                   },
-                  { reportFailure: false },
-                );
-              },
-            }
-          : null,
-    };
+                },
+                { reportFailure: false },
+              );
+            },
+          }
+        : null,
   };
 }
 
@@ -1828,16 +1826,11 @@ export default function ChatView(props: ChatViewProps) {
           plans: serverProjection.plans,
         }),
   };
-  // The structure has no assistant or reasoning text, so those rows stay out of
-  // ChatView's own entries (anchoring, rewind, prompt history); ThreadTimeline
-  // renders every row from the live turn items.
+  // ThreadTimeline derives the full timeline once and publishes it here for effects/handlers.
+  const timelineEntriesRef = useRef<ReadonlyArray<TimelineEntry>>([]);
   const serverTimelineRows = serverVisibleTurnItems.filter(isCompleteTurnItemRow);
   const hasStreamedTimelineRows =
     isServerThread && serverTimelineRows.length !== serverVisibleTurnItems.length;
-  const serverTimelineEntries = useIncrementalTimelineEntries(activeThreadKey, {
-    ...timelineEntriesInput,
-    visibleTurnItems: serverTimelineRows,
-  });
   const draftTimelineEntries = optimisticUserMessages.map(
     (message) =>
       ({
@@ -1847,16 +1840,30 @@ export default function ChatView(props: ChatViewProps) {
         message,
       }) as const,
   );
-  const timelineEntries = isServerThread ? serverTimelineEntries : draftTimelineEntries;
-  const readPromptHistory = createPromptHistoryReader({
-    threadRef: isServerThread ? routeThreadDetailRef : null,
-    entries: timelineEntries,
-    renderedRows: serverVisibleTurnItems,
-  });
-  const timelineMessages = timelineEntries.flatMap((entry) =>
-    entry.kind === "message" ? [entry.message] : [],
+  const readPromptHistory = useStableCallback(() =>
+    readPromptHistorySnapshot({
+      threadRef: isServerThread ? routeThreadDetailRef : null,
+      entries: timelineEntriesRef.current,
+      renderedRows: serverVisibleTurnItems,
+    }),
   );
-  const timelineEmpty = timelineEntries.length === 0 && !hasStreamedTimelineRows;
+  const timelineUserMessageSummaries = isServerThread
+    ? deriveTimelineUserMessageSummaries({
+        visibleTurnItems: serverTimelineRows,
+        optimisticMessages: optimisticUserMessages,
+        anchoredMessages: anchoredTimelineMessages,
+      })
+    : optimisticUserMessages
+        .filter((message) => message.role === "user")
+        .map((message) => ({ id: message.id, createdAt: message.createdAt }));
+  const timelineEmpty = isServerThread
+    ? !hasStreamedTimelineRows &&
+      !hasVisibleTimelineEntries({
+        visibleTurnItems: serverTimelineRows,
+        optimisticMessages: optimisticUserMessages,
+        anchoredMessages: anchoredTimelineMessages,
+      })
+    : draftTimelineEntries.length === 0;
   const displayedTimelineKey = activeThreadKey ?? routeThreadKey;
   const displayedThreadRef = parseScopedThreadKey(displayedTimelineKey);
   const {
@@ -1878,7 +1885,7 @@ export default function ChatView(props: ChatViewProps) {
     localPreparing: isLocallyPreparingWorktree,
     sendQueuesBehindSetup,
     // Include optimistic sends to retire the row before the server echo.
-    userMessages: timelineMessages.filter((message) => message.role === "user"),
+    userMessages: timelineUserMessageSummaries,
   });
   const onCancelWorktreeSetupStable = useStableCallback(() => void cancelWorktreeSetup());
   const [dockedDraftHeroThreadKey, setDockedDraftHeroThreadKey] = useState<string | null>(null);
@@ -2442,7 +2449,8 @@ export default function ChatView(props: ChatViewProps) {
     threadStatus,
     activeActivityRun,
     activeRunningTurnId,
-    timelineEntries,
+    runningTurnHasWorkActivity:
+      isServerThread && hasRunningTurnWorkActivity(serverTimelineRows, activeRunningTurnId),
     timelineAnchorMessageId,
     setTimelineAnchor,
   });
@@ -3233,7 +3241,7 @@ export default function ChatView(props: ChatViewProps) {
       currentRouteThreadKeyRef,
       serverProjection,
       activeThread,
-      timelineMessages,
+      timelineEntriesRef,
       phase,
       isSendBusy,
       isRevertingCheckpoint,
@@ -3905,6 +3913,7 @@ export default function ChatView(props: ChatViewProps) {
                   threadDetailRef={routeThreadDetailRef}
                   entriesInput={timelineEntriesInput}
                   draftEntries={isServerThread ? null : draftTimelineEntries}
+                  entriesRef={timelineEntriesRef}
                   activeThreadKey={activeThreadKey}
                   syncing={threadSyncPhase !== null}
                   detailLoading={threadDetailLoading}

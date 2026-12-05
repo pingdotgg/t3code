@@ -21,6 +21,7 @@ export function ThreadTimeline({
   threadDetailRef,
   entriesInput,
   draftEntries,
+  entriesRef,
   activeThreadKey,
   syncing,
   detailLoading,
@@ -31,6 +32,8 @@ export function ThreadTimeline({
   entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems">;
   /** A local draft's optimistic rows; null for a server thread. */
   draftEntries: ReadonlyArray<TimelineEntry> | null;
+  /** Publishes the committed entries for ChatView's effects and handlers without deriving them twice. */
+  entriesRef?: { current: ReadonlyArray<TimelineEntry> } | undefined;
   activeThreadKey: string | null;
   syncing: boolean;
   detailLoading: boolean;
@@ -47,13 +50,14 @@ export function ThreadTimeline({
     nextEntries: entries,
     rememberedForActive: peekRememberedThreadTimeline<typeof entries>(activeThreadKey),
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stores the committed ready timeline in the module-level cache used during thread switches
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stores the committed ready timeline in the shared ref and module cache used during thread switches
   useLayoutEffect(() => {
+    if (entriesRef !== undefined) entriesRef.current = entries;
     if (detailLoading || entries.length === 0 || timelineHasEphemeralPreviewUrls(entries)) {
       return;
     }
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
-  }, [activeThreadKey, detailLoading, entries]);
+  }, [activeThreadKey, detailLoading, entries, entriesRef]);
   return (
     <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
   );

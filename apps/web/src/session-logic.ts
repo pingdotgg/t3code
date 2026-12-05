@@ -590,6 +590,113 @@ export interface TimelineEntriesProjection {
   readonly entries: TimelineEntry[];
 }
 
+function foldedAnswerRunIds(
+  visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+): Map<string, OrchestrationV2TurnItem["runId"]> {
+  const result = new Map<string, OrchestrationV2TurnItem["runId"]>();
+  for (const { item } of visibleTurnItems) {
+    if (item.type === "user_input_request" && item.questionAnswer) {
+      result.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+    }
+  }
+  return result;
+}
+
+function isHiddenTimelineItem(
+  item: OrchestrationV2TurnItem,
+  foldedAnswerRunIdByMessageId: ReadonlyMap<string, OrchestrationV2TurnItem["runId"]>,
+): boolean {
+  if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) return true;
+  if (item.type === "checkpoint") return true;
+  if (turnItemIsWithdrawnReply(item)) return true;
+  if (
+    item.type === "user_message" &&
+    item.inputIntent === "queued_turn" &&
+    item.status === "pending"
+  ) {
+    return true;
+  }
+  return (
+    item.type === "user_message" && foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
+  );
+}
+
+export function hasVisibleTimelineEntries(input: {
+  readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  readonly optimisticMessages?: ReadonlyArray<ChatMessage>;
+  readonly anchoredMessages?: ReadonlyArray<ChatMessage>;
+}): boolean {
+  if ((input.optimisticMessages?.length ?? 0) > 0 || (input.anchoredMessages?.length ?? 0) > 0) {
+    return true;
+  }
+  const folded = foldedAnswerRunIds(input.visibleTurnItems);
+  for (const { item } of input.visibleTurnItems) {
+    if (!isHiddenTimelineItem(item, folded)) return true;
+  }
+  return false;
+}
+
+export function hasRunningTurnWorkActivity(
+  visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  runningTurnId: RunId | null,
+): boolean {
+  if (runningTurnId === null) return false;
+  for (const { item } of visibleTurnItems) {
+    if (item.runId !== runningTurnId) continue;
+    if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
+    if (
+      item.type === "checkpoint" ||
+      item.type === "user_message" ||
+      item.type === "assistant_message" ||
+      item.type === "proposed_plan"
+    ) {
+      continue;
+    }
+    if (turnItemIsWithdrawnReply(item)) continue;
+    if (STANDALONE_V2_ITEM_TYPES.has(item.type)) continue;
+    if (
+      item.type === "dynamic_tool" &&
+      item.status === "completed" &&
+      (htmlRenderFromToolItem(item) !== undefined || sentMessageFromToolItem(item) !== undefined)
+    ) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+export function deriveTimelineUserMessageSummaries(input: {
+  readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  readonly optimisticMessages?: ReadonlyArray<ChatMessage>;
+  readonly anchoredMessages?: ReadonlyArray<ChatMessage>;
+}): Array<{ readonly id: string; readonly createdAt: string }> {
+  const folded = foldedAnswerRunIds(input.visibleTurnItems);
+  const seen = new Set<string>(folded.keys());
+  const summaries: Array<{ readonly id: string; readonly createdAt: string }> = [];
+  for (const row of input.visibleTurnItems) {
+    const { item } = row;
+    if (item.type !== "user_message" || isHiddenTimelineItem(item, folded)) continue;
+    seen.add(item.messageId);
+    summaries.push({ id: item.messageId, createdAt: projectedItemCreatedAt(row) });
+  }
+  for (const message of input.anchoredMessages ?? []) {
+    if (seen.has(message.id)) continue;
+    seen.add(message.id);
+    if (message.role === "user") {
+      summaries.push({ id: message.id, createdAt: message.createdAt });
+    }
+  }
+  for (const message of input.optimisticMessages ?? []) {
+    if (seen.has(message.id)) continue;
+    seen.add(message.id);
+    if (message.role === "user") {
+      summaries.push({ id: message.id, createdAt: message.createdAt });
+    }
+  }
+  return summaries;
+}
+
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
 ): TimelineEntry[] {
@@ -619,29 +726,10 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
   };
 
   // An answer that started a later run stays a normal message at that run's position.
-  const foldedAnswerRunIdByMessageId = new Map<string, OrchestrationV2TurnItem["runId"]>(
-    input.visibleTurnItems.flatMap(({ item }) =>
-      item.type === "user_input_request" && item.questionAnswer
-        ? [[`async-answer:${item.questionAnswer.requestId}`, item.runId] as const]
-        : [],
-    ),
-  );
+  const foldedAnswerRunIdByMessageId = foldedAnswerRunIds(input.visibleTurnItems);
   for (const row of input.visibleTurnItems) {
     const { item } = row;
-    if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
-    if (item.type === "checkpoint") continue;
-    if (turnItemIsWithdrawnReply(item)) continue;
-    if (
-      item.type === "user_message" &&
-      item.inputIntent === "queued_turn" &&
-      item.status === "pending"
-    )
-      continue;
-    if (
-      item.type === "user_message" &&
-      foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
-    )
-      continue;
+    if (isHiddenTimelineItem(item, foldedAnswerRunIdByMessageId)) continue;
     const createdAt = projectedItemCreatedAt(row);
     const attempt = resolveAttempt(item);
     const attemptMetadata = attempt === undefined ? {} : { attempt };

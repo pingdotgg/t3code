@@ -10,7 +10,7 @@ import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/co
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { T, useGT } from "gt-react";
 import { Trash2Icon, XIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useState } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -56,6 +56,8 @@ export default function SideThreadPane(props: {
 }) {
   const { parentRef, surface } = props;
   const { threadId } = surface;
+  // Defer mounting the nested ChatView by one transition so switching threads paints the main view first.
+  const deferredThreadId = useDeferredValue(threadId, null);
   const gt = useGT();
   const threadRef = scopeThreadRef(parentRef.environmentId, threadId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store, and closes this side chat's find with its pane
@@ -207,7 +209,7 @@ export default function SideThreadPane(props: {
             <T>This thread is no longer available.</T>
           )}
         </p>
-      ) : renderState === "loading" && thread === null ? null : (
+      ) : (renderState === "loading" && thread === null) || deferredThreadId !== threadId ? null : (
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
             <ChatView

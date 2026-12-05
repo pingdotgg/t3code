@@ -21,8 +21,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { readLocalApi } from "../../localApi";
-import { findRevertCheckpoint } from "../../session-logic";
-import { type ChatMessage } from "../../types";
+import { findRevertCheckpoint, type TimelineEntry } from "../../session-logic";
+import type { ChatMessage } from "../../types";
 import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -43,7 +43,8 @@ interface TimelineRewindInput {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly serverProjection: ThreadStructure | null;
   readonly activeThread: EnvironmentThreadShell | undefined;
-  readonly timelineMessages: ReadonlyArray<ChatMessage>;
+  readonly timelineMessages?: ReadonlyArray<ChatMessage> | undefined;
+  readonly timelineEntriesRef?: { readonly current: ReadonlyArray<TimelineEntry> } | undefined;
   readonly phase: SessionPhase;
   readonly isSendBusy: boolean;
   readonly isRevertingCheckpoint: boolean;
@@ -69,6 +70,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     serverProjection,
     activeThread,
     timelineMessages,
+    timelineEntriesRef,
     phase,
     isSendBusy,
     isRevertingCheckpoint,
@@ -107,7 +109,15 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     )
       return;
-    const message = timelineMessages.find((message) => message.id === messageId);
+    const message =
+      timelineMessages !== undefined
+        ? timelineMessages.find((candidate) => candidate.id === messageId)
+        : (() => {
+            const entry = timelineEntriesRef?.current.find(
+              (candidate) => candidate.kind === "message" && candidate.message.id === messageId,
+            );
+            return entry?.kind === "message" ? entry.message : undefined;
+          })();
     if (!message || message.role !== "user") return;
 
     if (!supportsConversationRollback) {

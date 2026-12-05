@@ -151,7 +151,8 @@ interface TimelineFollowInput {
   readonly threadStatus: EnvironmentThreadStatus;
   readonly activeActivityRun: ReturnType<typeof deriveThreadActivityRun>;
   readonly activeRunningTurnId: RunId | null;
-  readonly timelineEntries: ReadonlyArray<TimelineEntry>;
+  readonly timelineEntries?: ReadonlyArray<TimelineEntry> | undefined;
+  readonly runningTurnHasWorkActivity?: boolean | undefined;
   readonly timelineAnchorMessageId: MessageId | null;
   readonly setTimelineAnchor: Dispatch<SetStateAction<TimelineAnchor>>;
 }
@@ -174,6 +175,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     activeActivityRun,
     activeRunningTurnId,
     timelineEntries,
+    runningTurnHasWorkActivity,
     timelineAnchorMessageId,
     setTimelineAnchor,
   } = input;
@@ -498,32 +500,29 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     serverProjection?.visibleTurnItems.some(
       (row) => row.item.type === "reasoning" && row.item.runId === activeRunningTurnId,
     ) === true;
+  const shouldReleaseAnchorForActivity =
+    timelineAnchorMessageId !== null &&
+    timelineLiveFollowEnabled &&
+    activeRunningTurnId !== null &&
+    (runningTurnHasReasoning ||
+      runningTurnHasWorkActivity === true ||
+      (timelineEntries !== undefined &&
+        shouldReleaseTimelineAnchorForToolActivity({
+          anchorMessageId: timelineAnchorMessageId,
+          liveFollowEnabled: timelineLiveFollowEnabled,
+          runningTurnId: activeRunningTurnId,
+          timelineEntries,
+        })));
   // Z: the release scrolls, and that scroll must follow the commit that drops
   // the anchored end space; the trigger is streamed thread data. A
   // totalSize listener cannot replace it: the anchored end space can already
   // be 0, so dropping it changes no size and no list event fires.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the timeline to the end after the commit that drops anchored end space
   useLayoutEffect(() => {
-    if (timelineAnchorMessageId === null || !timelineLiveFollowEnabled) return;
-    if (
-      runningTurnHasReasoning ||
-      shouldReleaseTimelineAnchorForToolActivity({
-        anchorMessageId: timelineAnchorMessageId,
-        liveFollowEnabled: timelineLiveFollowEnabled,
-        runningTurnId: activeRunningTurnId,
-        timelineEntries,
-      })
-    ) {
+    if (shouldReleaseAnchorForActivity) {
       scrollToEndStable();
     }
-  }, [
-    activeRunningTurnId,
-    runningTurnHasReasoning,
-    scrollToEndStable,
-    timelineAnchorMessageId,
-    timelineEntries,
-    timelineLiveFollowEnabled,
-  ]);
+  }, [scrollToEndStable, shouldReleaseAnchorForActivity]);
 
   /** Arms the anchor for a message the user just sent, before its run exists. */
   const anchorNewTurn = (threadKey: string, messageId: MessageId) => {

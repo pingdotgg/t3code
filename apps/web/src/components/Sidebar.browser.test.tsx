@@ -67,7 +67,11 @@ vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
-vi.mock("./sidebar/SidebarThreadRow", { spy: true });
+vi.mock(import("./sidebar/SidebarThreadRow"), async (original) => {
+  const actual = await original();
+  const { memo } = await import("react");
+  return { ...actual, SortableThreadRow: memo(vi.fn(actual.SortableThreadRow.type)) };
+});
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../localApi", { spy: true });
@@ -267,7 +271,7 @@ describe("sidebar render isolation", () => {
       </SidebarProvider>,
     );
     await expect.element(screen.getByText("Thread 4").first()).toBeInTheDocument();
-    const rowRenders = () => vi.mocked(SortableThreadRow).mock.calls.length;
+    const rowRenders = () => vi.mocked(SortableThreadRow.type).mock.calls.length;
 
     using _timers = fakeTimers();
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
@@ -284,7 +288,7 @@ describe("sidebar render isolation", () => {
 
     const jumpLabelsSince = (start: number) =>
       vi
-        .mocked(SortableThreadRow)
+        .mocked(SortableThreadRow.type)
         .mock.calls.slice(start)
         .map(([props]) => props.jumpLabel)
         .filter((label) => label !== null);
@@ -381,13 +385,23 @@ describe("sidebar render isolation", () => {
       vi.mocked(useThreadRunningTerminalIds).mock.calls.filter(([ref]) => {
         return ref.threadId === threads[2]!.id || ref.threadId === threads[3]!.id;
       }).length;
+    const unaffectedSortableRowRenders = () =>
+      vi.mocked(SortableThreadRow.type).mock.calls.filter(([props]) => {
+        return props.sortableId === keys[2] || props.sortableId === keys[3];
+      }).length;
     await expect.element(row(0)).toHaveAttribute("aria-current", "page");
     const beforeSwitch = unaffectedRowRenders();
+    const beforeSortableSwitch = unaffectedSortableRowRenders();
     expect(beforeSwitch).toBeGreaterThan(0);
+    expect(beforeSortableSwitch).toBeGreaterThan(0);
 
     await userEvent.click(screen.getByText("Thread 1", { exact: true }));
     await expect.element(row(1)).toHaveAttribute("aria-current", "page");
     expect(unaffectedRowRenders() - beforeSwitch, "unaffected row renders").toBe(0);
+    expect(
+      unaffectedSortableRowRenders() - beforeSortableSwitch,
+      "unaffected sortable row renders",
+    ).toBe(0);
 
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
     await userEvent.click(screen.getByText("Thread 3", { exact: true }), { modifiers: [modifier] });
