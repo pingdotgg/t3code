@@ -1,3 +1,4 @@
+// Floating UI's safePolygon, which Base UI bundles but does not export, detached from its hover hooks.
 export type SafePolygonSide = "top" | "bottom" | "left" | "right";
 
 export interface SafePolygonRect {
@@ -76,21 +77,7 @@ function isInsideAxisAlignedRect(
 }
 
 function containsTarget(container: HTMLElement, target: EventTarget | null) {
-  if (!target) return false;
-  if (target === container) return true;
-  if (
-    typeof container.contains === "function" &&
-    typeof Node !== "undefined" &&
-    target instanceof Node
-  ) {
-    return container.contains(target);
-  }
-  let current: unknown = target;
-  while (current && typeof current === "object") {
-    if (current === container) return true;
-    current = (current as { parent?: unknown }).parent;
-  }
-  return false;
+  return target instanceof Node && container.contains(target);
 }
 
 export function isPointInSafePolygon(input: {
@@ -333,13 +320,13 @@ export function trackSafePolygon(options: {
   readonly onClose: () => void;
 }) {
   const { reference, floating, side, origin, hasOpenChild, onLand, onClose } = options;
-  const doc = reference.ownerDocument ?? document;
+  const doc = reference.ownerDocument;
   const moveEventName = options.leaveEvent.type.startsWith("pointer") ? "pointermove" : "mousemove";
   let active = true;
   let listenerAttached = false;
   let lastX: number | null = null;
   let lastY: number | null = null;
-  let lastCursorTime = typeof performance !== "undefined" ? performance.now() : 0;
+  let lastCursorTime = performance.now();
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
   const clearTimer = () => {
@@ -376,7 +363,7 @@ export function trackSafePolygon(options: {
   };
 
   const isCursorMovingSlowly = (nextX: number, nextY: number) => {
-    const currentTime = typeof performance !== "undefined" ? performance.now() : 0;
+    const currentTime = performance.now();
     const elapsedTime = currentTime - lastCursorTime;
     if (lastX === null || lastY === null || elapsedTime === 0) {
       lastX = nextX;

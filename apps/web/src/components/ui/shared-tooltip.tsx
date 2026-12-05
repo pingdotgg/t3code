@@ -72,7 +72,9 @@ interface SharedTooltipApi {
   show(anchor: HTMLElement, content: SharedTooltipContent, immediate: boolean): void;
   refresh(anchor: HTMLElement, content: SharedTooltipContent): void;
   hide(anchor: HTMLElement): void;
+  /** A press closes it at once, as Base UI's closeOnClick does. */
   dismiss(anchor: HTMLElement): void;
+  /** An unmounting trigger drops its own pending open and closes the popup only if it is its. */
   release(anchor: HTMLElement): void;
   holdOpen(): void;
   stopSafePolygon(): void;
@@ -182,6 +184,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         open: true,
         instant: active !== null && active.anchor !== anchor && !isLikePlacement(active, content),
       };
+      // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
       if (!current.current) flushSync(() => commit({ ...next, open: false }));
       const open = current.current?.open === true;
       const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
@@ -219,6 +222,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (current.current?.anchor !== anchor || !current.current.open) return;
+      // Hover-only triggers can move as soon as the pointer leaves, during the close grace period.
       current.current.positionAnchor?.freeze();
       clearTimer();
       timer.current = setTimeout(() => {
@@ -281,6 +285,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (isOwnActive || isOwnPending) {
+          // Moving back onto an enclosing trigger fires no pointerenter there, so restore it here.
           const ancestor = findHoveredAncestor(event.relatedTarget);
           if (ancestor) {
             const [parentAnchor, parentEntry] = ancestor;
