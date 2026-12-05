@@ -223,7 +223,11 @@ const imageProps = {
   async function load(channel: ReleaseChannel) {
     const fallback = channel === "nightly" ? NIGHTLY_RELEASES_URL : RELEASES_URL;
     page.dataset.channel = channel;
-    tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.channel === channel)));
+    tabs.forEach((tab) => {
+      const selected = tab.dataset.channel === channel;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    });
     releasesPageLink.href = fallback;
     changelogLink.href = fallback;
     versionLabel.textContent = "\u00a0";
@@ -258,6 +262,12 @@ const imageProps = {
       else url.searchParams.delete("channel");
       history.replaceState(null, "", url);
       load(channel);
+    });
+    tab.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      // Two tabs, so either arrow moves focus to the other one; Enter or Space activates it.
+      [...tabs].find((other) => other !== tab)?.focus();
     });
   });
 
