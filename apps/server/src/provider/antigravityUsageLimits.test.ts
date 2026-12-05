@@ -1,6 +1,8 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -58,6 +60,8 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly token?: string;
+  readonly authMethod?: "oauth-personal" | "oauth-business";
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -67,7 +71,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
     yield* fs.writeFileString(
       path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
-      "instance-token",
+      input.token ?? "instance-token",
     );
   }
   const executablePath = path.join(root, "agy");
@@ -75,7 +79,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   yield* fs.chmod(executablePath, 0o755);
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
-    authMethod: "oauth-personal",
+    authMethod: input.authMethod ?? "oauth-personal",
     environment: { PATH: "/usr/bin:/bin" },
     executable: Effect.succeed({
       executablePath,
@@ -87,7 +91,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
 
 // The fake agy is a POSIX shell script.
 describe("Antigravity usage limits", () => {
-  it.layer(NodeServices.layer)((it) => {
+  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
     it.effect("reads `agy usage --json` with the instance's sign-in", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
@@ -124,6 +128,34 @@ describe("Antigravity usage limits", () => {
             windowDurationMins: 10080,
           },
         ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("fingerprints the Google account so its instances share one limits account", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const script = `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`;
+        const signIn = (email: string, refreshToken: string) =>
+          JSON.stringify({
+            token: { access_token: `access-${refreshToken}`, refresh_token: refreshToken },
+            id_token_email: email,
+          });
+        const first = yield* probeWith({ script, token: signIn("a@example.com", "one") });
+        const second = yield* probeWith({ script, token: signIn(" A@Example.com", "two") });
+        const other = yield* probeWith({ script, token: signIn("b@example.com", "one") });
+        const business = yield* probeWith({
+          script,
+          token: signIn("a@example.com", "one"),
+          authMethod: "oauth-business",
+        });
+        const unreadable = yield* probeWith({ script });
+
+        expect(first.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
+        expect(second.credentialFingerprint).toBe(first.credentialFingerprint);
+        expect(other.credentialFingerprint).not.toBe(first.credentialFingerprint);
+        expect(business.credentialFingerprint).not.toBe(first.credentialFingerprint);
+        expect(unreadable.credentialFingerprint).toBeUndefined();
+        expect(JSON.stringify([first, second, other])).not.toMatch(/example\.com|access-|"one"/);
       }).pipe(Effect.scoped),
     );
 
