@@ -4256,6 +4256,32 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("merges the small packs that background upstream fetches pile up", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        const blobs: string[] = [];
+        for (let index = 0; index < 60; index++) {
+          const blob = yield* gitWithStdin(cwd, ["hash-object", "-w", "--stdin"], `${index}\n`);
+          yield* gitWithStdin(cwd, ["pack-objects", "-q", ".git/objects/pack/pack"], blob);
+          blobs.push(blob.trim());
+        }
+        const packCount = git(cwd, ["count-objects", "-v"]).pipe(
+          Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
+        );
+        assert.isAtLeast(yield* packCount, 60);
+
+        yield* (yield* GitVcsDriver.GitVcsDriver).statusDetailsRemote(cwd);
+
+        assert.isAtMost(yield* packCount, 2);
+        yield* gitWithStdin(cwd, ["cat-file", "--batch-check"], blobs.join("\n"));
+      }),
+    );
+
     it.effect("leaves FETCH_HEAD to the user's own pulls in background upstream fetches", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

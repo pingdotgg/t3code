@@ -142,6 +142,10 @@ const PUSH_HOOKS_START_TIMEOUT = Duration.seconds(10);
 const STATUS_UPSTREAM_FETCH_TIMEOUT = Duration.minutes(5);
 // Asking the remote for its HEAD is one more round trip, so the background poll does it less often.
 const REMOTE_HEAD_REFRESH_INTERVAL = Duration.minutes(5);
+// Git's own `gc.autoPackLimit` default.
+const SMALL_PACK_MERGE_THRESHOLD = 50;
+const SMALL_PACK_MERGE_TIMEOUT = Duration.minutes(10);
+const SMALL_PACK_MERGE_FAILURE_COOLDOWN = Duration.days(1);
 
 const STATUS_UPSTREAM_REFRESH_FAILURE_BASE_COOLDOWN = Duration.seconds(30);
 const STATUS_UPSTREAM_REFRESH_FAILURE_MAX_COOLDOWN = Duration.minutes(15);
@@ -1146,6 +1150,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
   const remoteHeadRefreshedAt = new Map<string, number>();
+  const smallPackMergeRetryAt = new Map<string, number>();
 
   // Git runs these around a push: `pre-push`, and `reference-transaction` as it records the
   // pushed ref. Server-side hooks run in the remote, and automatic maintenance is off here.
@@ -2043,6 +2048,43 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     (effect) => Effect.ignore(effect),
   );
 
+  // Every background download of 100 objects or more adds a pack, and T3 turns Git's automatic
+  // maintenance off, so nothing else merges them. A geometric repack rewrites only the small
+  // packs, never the large one, and keeps every object. A failed one waits a day to retry.
+  const mergeSmallPacks = Effect.fn("GitVcsDriver.mergeSmallPacks")(
+    function* (gitCommonDir: string, packCount: number) {
+      if (packCount <= SMALL_PACK_MERGE_THRESHOLD) return;
+      const now = yield* Clock.currentTimeMillis;
+      if (now < (smallPackMergeRetryAt.get(gitCommonDir) ?? 0)) return;
+      smallPackMergeRetryAt.set(
+        gitCommonDir,
+        now + Duration.toMillis(SMALL_PACK_MERGE_FAILURE_COOLDOWN),
+      );
+      const cwd =
+        path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
+      yield* executeGit(
+        "GitVcsDriver.mergeSmallPacks",
+        cwd,
+        [
+          "--git-dir",
+          gitCommonDir,
+          "repack",
+          "-d",
+          "-q",
+          "--geometric=2",
+          "--no-write-bitmap-index",
+        ],
+        { timeoutMs: Duration.toMillis(SMALL_PACK_MERGE_TIMEOUT) },
+      );
+      smallPackMergeRetryAt.delete(gitCommonDir);
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.tapCause((cause) => Effect.logWarning("Could not merge small Git packs", cause)),
+        Effect.ignore,
+      ),
+  );
+
   const fetchRemoteForStatus = Effect.fn("GitVcsDriver.fetchRemoteForStatus.wait")(function* (
     gitCommonDir: string,
     remoteName: string,
@@ -2093,8 +2135,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           options(privateObjects),
         );
         yield* adoptPrivateObjects(privateObjects, objectsPath);
+        const packCount = Number(objectDirectories.match(/^packs: (\d+)$/m)?.[1] ?? 0);
         // A dry run names each ref it would move on stderr and is silent when none would.
-        if (stderr.trim() === "") return sshEnv;
+        if (stderr.trim() === "") return { sshEnv, packCount };
         // This fetch may only move refs to objects the repository now holds. If the remote moved
         // on since the dry run it would download, so it gets an object directory where `pack` is
         // a file and every transfer is a pack: it then fails, moves nothing, and the next poll
@@ -2118,7 +2161,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           ),
         );
-        return sshEnv;
+        return { sshEnv, packCount };
       }),
       (privateObjects) =>
         fileSystem
@@ -2163,7 +2206,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               statusRemoteRefreshFailures.delete(key);
             }),
           ),
-          Effect.tap((sshEnv) => refreshRemoteHead(gitCommonDir, remoteName, sshEnv)),
+          Effect.tap(({ sshEnv }) => refreshRemoteHead(gitCommonDir, remoteName, sshEnv)),
+          Effect.tap(({ packCount }) => mergeSmallPacks(gitCommonDir, packCount)),
           Effect.asVoid,
           Effect.tapError(() => recordStatusRemoteRefreshFailure(key)),
           Effect.tapCause((cause) => Effect.logWarning("Background Git fetch failed", cause)),
