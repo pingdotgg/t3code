@@ -195,7 +195,7 @@ const imageProps = {
 </Layout>
 
 <script>
-  import { fetchLatestRelease, RELEASES_URL, NIGHTLY_RELEASES_URL, type ReleaseChannel } from "../../lib/releases";
+  import { createLatestReleaseLoader, RELEASES_URL, NIGHTLY_RELEASES_URL, type ReleaseChannel } from "../../lib/releases";
 
   const page = document.getElementById("download-page")!;
   const versionLabel = document.getElementById("version-label")!;
@@ -204,6 +204,7 @@ const imageProps = {
   const tabs = page.querySelectorAll<HTMLButtonElement>(".channel-toggle button");
   // Only release-asset links; mobile store cards have no data-asset and keep their href.
   const cards = page.querySelectorAll<HTMLAnchorElement>("a[data-asset]");
+  const loadLatestRelease = createLatestReleaseLoader();
 
   function readChannel(): ReleaseChannel {
     return new URLSearchParams(location.search).get("channel") === "nightly" ? "nightly" : "stable";
@@ -231,9 +232,9 @@ const imageProps = {
     });
 
     try {
-      const release = await fetchLatestRelease(channel);
+      const release = await loadLatestRelease(channel);
       // A toggle click while the fetch was in flight wins; drop the stale result.
-      if (page.dataset.channel !== channel) return;
+      if (!release) return;
 
       versionLabel.textContent =
         channel === "nightly"
@@ -245,7 +246,7 @@ const imageProps = {
         card.href = match?.browser_download_url ?? fallback;
       });
     } catch {
-      if (page.dataset.channel === channel) versionLabel.textContent = page.dataset.releasesFallback!;
+      versionLabel.textContent = page.dataset.releasesFallback!;
     }
   }
 

@@ -62,3 +62,17 @@ export async function fetchLatestRelease(channel: ReleaseChannel = "stable"): Pr
 
   return data;
 }
+
+// A load superseded by a newer one resolves undefined, even for the same channel.
+export function createLatestReleaseLoader() {
+  let latest = 0;
+  return async (channel: ReleaseChannel): Promise<Release | undefined> => {
+    const load = ++latest;
+    try {
+      const release = await fetchLatestRelease(channel);
+      return load === latest ? release : undefined;
+    } catch (error) {
+      if (load === latest) throw error;
+    }
+  };
+}
