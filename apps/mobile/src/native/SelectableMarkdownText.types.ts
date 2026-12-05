@@ -13,6 +13,8 @@ export interface NativeMarkdownTextStyle {
   readonly quoteMarkerColor: string;
   readonly dividerColor: string;
   readonly contextChipBorderColor?: string;
+  /** Background of `==text==` spans. */
+  readonly highlightColor?: string;
   readonly fontSize: number;
   readonly lineHeight: number;
   readonly fontFamily: string;
@@ -79,6 +81,8 @@ export interface SelectableMarkdownTextProps {
   readonly preserveSoftBreaks?: boolean;
   readonly onLinkPress?: (href: string) => void;
   readonly onCiteText?: (text: string) => void;
+  /** Parses `==text==` as highlighted, for a cited passage the reader just jumped to. */
+  readonly highlight?: boolean;
   readonly fileContextMenu?: (href: string) => MarkdownFileContextMenu | undefined;
   readonly onFileContextMenuAction?: (href: string, actionId: string) => void;
   readonly linkCustomization?: (href: string) => MarkdownLinkCustomization | undefined;

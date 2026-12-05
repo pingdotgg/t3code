@@ -1,0 +1,172 @@
+import type { AssistantCitation } from "@t3tools/contracts";
+import { findAssistantCitationText } from "@t3tools/shared/assistantCitations";
+
+import { parseMarkdownSource, type MarkdownNode } from "./markdownDocument";
+
+const INLINE_PARENTS = new Set([
+  "paragraph",
+  "heading",
+  "link",
+  "linkReference",
+  "emphasis",
+  "strong",
+  "delete",
+  "tableCell",
+]);
+
+/**
+ * Rendered text, and how a mark can reach it: inside a text node whose characters map one to one
+ * onto the source, or around a whole code span. A text node with escapes or entities can't take a
+ * mark, but its literal `==` still needs escaping.
+ */
+interface Piece {
+  readonly text: string;
+  readonly source?:
+    | { readonly kind: "text"; readonly start: number }
+    | { readonly kind: "escaped" | "code"; readonly start: number; readonly end: number };
+}
+
+function textSource(
+  node: MarkdownNode,
+  parent: MarkdownNode | null,
+  markdown: string,
+): Piece["source"] {
+  const start = node.position?.start.offset;
+  const end = node.position?.end.offset;
+  if (start === undefined || end === undefined || node.type !== "text") return undefined;
+  const raw = markdown.slice(start, end);
+  // Math changes the characters; an autolink's text is its URL.
+  if (raw.includes("$")) return undefined;
+  if (parent?.type === "link" && !markdown.startsWith("[", parent.position?.start.offset ?? 0))
+    return undefined;
+  return raw === node.value ? { kind: "text", start } : { kind: "escaped", start, end };
+}
+
+function collectPieces(
+  node: MarkdownNode,
+  parent: MarkdownNode | null,
+  markdown: string,
+  pieces: Piece[],
+): void {
+  if (
+    node.type === "definition" ||
+    node.type === "image" ||
+    node.type === "imageReference" ||
+    node.type === "html" ||
+    (node.type === "code" && node.lang === "mermaid")
+  )
+    return;
+  if (node.type === "break") {
+    pieces.push({ text: "\n" });
+    return;
+  }
+  if (node.type === "inlineCode") {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    pieces.push(
+      start === undefined || end === undefined
+        ? { text: node.value }
+        : { text: node.value, source: { kind: "code", start, end } },
+    );
+    return;
+  }
+  if ("value" in node) {
+    const source = textSource(node, parent, markdown);
+    pieces.push(source ? { text: node.value, source } : { text: node.value });
+    return;
+  }
+  if (!("children" in node)) return;
+  const inline = INLINE_PARENTS.has(node.type);
+  node.children.forEach((child, index) => {
+    if (index > 0 && !inline) pieces.push({ text: "\n" });
+    collectPieces(child, node, markdown, pieces);
+  });
+}
+
+/**
+ * Wraps the cited passage of an assistant reply in `==` highlight marks for the markdown renderer.
+ * Text is marked only where it maps one to one onto the source and a code span only as a whole, so
+ * link destinations, code and escapes stay intact; returns null when none of the passage can be marked.
+ */
+export function highlightAssistantCitation(
+  markdown: string,
+  citation: Pick<AssistantCitation, "text" | "start" | "end" | "prefix" | "suffix">,
+): string | null {
+  const pieces: Piece[] = [];
+  collectPieces(parseMarkdownSource(markdown), null, markdown, pieces);
+
+  // Whitespace collapses as in the citation's own offsets; `rawIndex` maps back to the pieces.
+  let normalized = "";
+  const rawIndex: number[] = [];
+  let raw = 0;
+  for (const piece of pieces) {
+    for (const char of piece.text) {
+      const space = /\s/.test(char);
+      if (!(space && normalized.endsWith(" "))) {
+        normalized += space ? " " : char;
+        // One entry per UTF-16 unit, matching the citation's offsets.
+        for (let unit = 0; unit < char.length; unit += 1) rawIndex.push(raw + unit);
+      }
+      raw += char.length;
+    }
+  }
+  const match = findAssistantCitationText(normalized, citation);
+  if (!match) return null;
+  const rawStart = rawIndex[match.start] ?? 0;
+  const rawEnd = (rawIndex[match.end - 1] ?? 0) + 1;
+
+  const edits: Array<{ start: number; end: number; content: string }> = [];
+  let pieceStart = 0;
+  for (const piece of pieces) {
+    const pieceEnd = pieceStart + piece.text.length;
+    const from = Math.max(rawStart, pieceStart) - pieceStart;
+    const to = Math.min(rawEnd, pieceEnd) - pieceStart;
+    const marked = from < to ? markedRange(piece.text, from, to) : null;
+    if (piece.source?.kind === "code" && marked) {
+      const { start, end } = piece.source;
+      edits.push({ start, end, content: `==${markdown.slice(start, end)}==` });
+    } else if (piece.source?.kind === "escaped" && piece.text.includes("==")) {
+      const { start, end } = piece.source;
+      // Escape each bare `=`, stepping over the escapes already there.
+      const content = markdown
+        .slice(start, end)
+        .replace(/(\\.)|=/g, (_, escape) => escape ?? "\\=");
+      edits.push({ start, end, content });
+    } else if (piece.source?.kind === "text" && (marked || piece.text.includes("=="))) {
+      // Literal `==` would also become a mark once highlighting is on, so it is escaped.
+      edits.push({
+        start: piece.source.start,
+        end: piece.source.start + piece.text.length,
+        content: rewriteText(piece.text, marked),
+      });
+    }
+    pieceStart = pieceEnd;
+  }
+  if (!edits.some((edit) => edit.content.includes("=="))) return null;
+  let result = markdown;
+  for (let index = edits.length - 1; index >= 0; index -= 1) {
+    const edit = edits[index]!;
+    result = result.slice(0, edit.start) + edit.content + result.slice(edit.end);
+  }
+  return result;
+}
+
+/** The marked span without its outer whitespace, which a closing or opening mark cannot touch. */
+function markedRange(text: string, from: number, to: number) {
+  let start = from;
+  let end = to;
+  while (start < end && /\s/.test(text[start]!)) start += 1;
+  while (end > start && /\s/.test(text[end - 1]!)) end -= 1;
+  return start < end ? { start, end } : null;
+}
+
+function rewriteText(text: string, marked: { start: number; end: number } | null) {
+  let result = "";
+  for (let index = 0; index <= text.length; index += 1) {
+    if (marked && (index === marked.start || index === marked.end)) result += "==";
+    if (index === text.length) break;
+    const char = text[index]!;
+    result += char === "=" ? "\\=" : char;
+  }
+  return result;
+}
