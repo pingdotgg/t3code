@@ -42,6 +42,10 @@ model.
   ([`service.ts`](../../packages/client-runtime/src/authorization/service.ts)). This saves a round
   trip on each cold connect, and a wrong host gets a token it cannot use without the proof key.
   Reusable bearer tokens and plain non-loopback `http:` always read the descriptor first.
+  The iOS early socket dials from a launch hint an earlier session saved, so it first confirms
+  the hint's URL and credential against a route the catalog still holds for that environment
+  ([`T3EarlySocketRoute.swift`](../../apps/mobile/modules/t3-web-socket/ios/T3EarlySocketRoute.swift)).
+  A route that was removed or moved to another host leaves the dial to JS.
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only

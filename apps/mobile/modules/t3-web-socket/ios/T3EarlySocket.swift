@@ -69,76 +69,6 @@ struct EarlyClaimSnapshot {
   let bufferOverflowed: Bool
 }
 
-/// Normalized endpoint identity so claim matching compares full socket target components.
-private struct SocketTarget: Equatable {
-  let scheme: String
-  let host: String
-  let port: Int
-  let path: String
-  let query: String?
-
-  init?(urlString: String) {
-    guard
-      let components = URLComponents(string: urlString),
-      let rawScheme = components.scheme?.lowercased(),
-      rawScheme == "wss" || rawScheme == "ws",
-      let rawHost = components.host?.lowercased(),
-      !rawHost.isEmpty
-    else { return nil }
-    self.scheme = rawScheme
-    self.host = rawHost
-    self.port = components.port ?? (rawScheme == "wss" ? 443 : 80)
-    self.path = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
-    self.query = components.percentEncodedQuery
-  }
-}
-
-/// What JS saved for this socket. Secrets stay in the Keychain catalog that `credential` names.
-private struct LaunchHint: Codable {
-  struct Credential: Codable {
-    let store: String
-    let key: String
-  }
-
-  let url: String
-  let protocols: [String]
-  let environmentId: String
-  let scheme: String
-  let credential: Credential
-  let bootstrapFrames: [String]?
-}
-
-/// The parts of the JS connection catalog (`t3code.connection-catalog.v1`) the early socket reads.
-private struct Catalog: Decodable {
-  struct Target: Decodable {
-    let environmentId: String
-  }
-
-  struct Secret: Decodable {
-    let token: String?
-    let accessToken: String?
-    let expiresAtEpochMs: Double?
-  }
-
-  struct StoredCredential: Decodable {
-    let connectionId: String
-    let credential: Secret
-  }
-
-  struct RelayToken: Decodable {
-    let environmentId: String
-    let accountId: String?
-    let accessToken: String
-    let expiresAtEpochMs: Double
-    let dpopThumbprint: String?
-  }
-
-  let targets: [Target]
-  let credentials: [StoredCredential]
-  let remoteDpopTokens: [RelayToken]
-  let disabledEnvironmentIds: [String]?
-}
-
 private struct PrivateJwk: Decodable {
   let kty: String
   let crv: String
@@ -353,9 +283,15 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
     guard let url = URL(string: hint.url), isSecureOrLoopback(url) else { return nil }
     guard
       let catalogJson = readKeychain(catalogKey),
-      let catalog = try? JSONDecoder().decode(Catalog.self, from: catalogJson),
-      catalog.targets.contains(where: { $0.environmentId == hint.environmentId }),
-      !(catalog.disabledEnvironmentIds ?? []).contains(hint.environmentId),
+      let catalog = try? JSONDecoder().decode(Catalog.self, from: catalogJson)
+    else { return nil }
+    guard T3EarlySocketRoute.isSavedRoute(hint, in: catalog) else {
+      // The route is gone, disabled or moved since the hint was written. JS dials as usual and
+      // writes a fresh hint once a connection validates.
+      UserDefaults.standard.removeObject(forKey: hintKey)
+      return nil
+    }
+    guard
       let signingKey = loadDpopSigningKey(),
       let token = token(in: catalog, for: hint, proofKeyThumbprint: signingKey.thumbprint),
       let proof = dpopProof(url: url, accessToken: token, signingKey: signingKey)
