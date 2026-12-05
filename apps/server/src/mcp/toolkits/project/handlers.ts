@@ -73,11 +73,14 @@ function worktreeCheckHint(
     | ThreadLaunch.ThreadLaunchBranchExistsError
     | ThreadLaunch.ThreadLaunchBranchConflictError
     | ThreadLaunch.ThreadLaunchNotRepositoryError
+    | ThreadLaunch.ThreadLaunchRepositoryUnusableError
     | TaskFolderError,
   strategy: { readonly startFromOrigin?: boolean | undefined },
 ) {
   if (error._tag === "TaskFolderError")
     return "Pass `repositories` paths from the project's tracked Git folders.";
+  if (error._tag === "ThreadLaunchRepositoryUnusableError")
+    return `Fix the repository's Git configuration, or use workspaceStrategy: {type: "root"}.`;
   if (error._tag === "ThreadLaunchNotRepositoryError")
     return `Use workspaceStrategy: {type: "root"}, or pass the projectId of a Git repository.`;
   if (error._tag === "ThreadLaunchBranchExistsError")

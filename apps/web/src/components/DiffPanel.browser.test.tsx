@@ -180,7 +180,10 @@ function setup(failedBaseRef: string | null) {
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
     });
-    useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
+    useDiffPanelSessionStore.setState({
+      collapsedFileKeysByScopeKey: {},
+      knownFileKeysByScopeKey: {},
+    });
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
     useComposerDraftStore.setState({
       draftsByThreadKey: {},
@@ -476,6 +479,41 @@ it("explains a branch diff whose only changes are hidden test files", async () =
   await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
 });
 
+it("shows a type change's aggregate counts only in the panel summary", async () => {
+  using context = setup("origin/orphan");
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    files: [{ path: "entry", previousPath: null, additions: 1, deletions: 2 }],
+  };
+  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  const stats = screen.getByRole("group", { name: "1 additions, 2 deletions", exact: true });
+  await expect.element(stats).toHaveLength(2);
+  await userEvent.click(screen.getByRole("button", { name: "Expand entry", exact: true }));
+  await act(() =>
+    context.registry.set(
+      context.patch,
+      AsyncResult.success({
+        ...source,
+        diff:
+          "diff --git a/entry b/entry\ndeleted file mode 100644\n--- a/entry\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-old 1\n-old 2\n" +
+          "diff --git a/entry b/entry\nnew file mode 120000\n--- /dev/null\n+++ b/entry\n@@ -0,0 +1 @@\n+target\n\\ No newline at end of file\n",
+      }),
+    ),
+  );
+  await expect.element(screen.getByText("old 2", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("target", { exact: true })).toBeVisible();
+  await expect.element(stats).toHaveLength(1);
+});
+
 it.each([false, true])(
   "expands an unloaded file on the first click with default collapse %s",
   async (collapsed) => {
@@ -515,6 +553,48 @@ it.each([false, true])(
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   },
 );
+
+it("keeps a file that appears later collapsed after another one was expanded", async () => {
+  using context = setup("origin/orphan");
+  state.diffFilesCollapsed = true;
+  const metadata = preview();
+  const stat = (path: string) => ({ path, previousPath: null, additions: 1, deletions: 1 });
+  const diff = (path: string) =>
+    `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`;
+  const source = { ...metadata.sources[0]!, files: [stat("first.txt")], diff: diff("first.txt") };
+  const previewAtom = Atom.make(
+    AsyncResult.success({ ...metadata, sources: [{ ...source, patchesDeferred: false }] }),
+  );
+  state.previews.set("main", previewAtom);
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Expand first.txt", exact: true }));
+  await act(() =>
+    context.registry.set(
+      previewAtom,
+      AsyncResult.success({
+        ...metadata,
+        sources: [
+          {
+            ...source,
+            patchesDeferred: false,
+            files: [stat("first.txt"), stat("second.txt")],
+            diff: diff("first.txt") + diff("second.txt"),
+          },
+        ],
+      }),
+    ),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Expand second.txt", exact: true }))
+    .toHaveAttribute("aria-expanded", "false");
+});
 
 it.each([
   { label: "an existing thread", draft: false, path: "changed.png" },
