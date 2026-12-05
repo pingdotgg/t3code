@@ -211,6 +211,29 @@ function fallbackClone(
   return null;
 }
 
+/** With prompts disabled, Git can only authenticate HTTPS through a credential helper. */
+function withMissingHttpCredentialsHint(
+  error: SourceControlRepositoryError,
+  cloneUrl: string,
+): SourceControlRepositoryError {
+  const url = URL.parse(cloneUrl);
+  if (
+    !isGitCommandError(error.cause) ||
+    error.cause.reason !== "authentication_failed" ||
+    !error.detail.includes("terminal prompts disabled") ||
+    url === null ||
+    (url.protocol !== "https:" && url.protocol !== "http:")
+  ) {
+    return error;
+  }
+  return new SourceControlRepositoryError({
+    operation: error.operation,
+    provider: error.provider,
+    detail: `${error.detail} Git has no credentials for ${url.host} and T3 Code cannot prompt for them. Set up a Git credential helper for ${url.host} on the server (your host's CLI may offer one), or clone with the SSH URL and an SSH key, then retry.`,
+    cause: error.cause,
+  });
+}
+
 const isSshRejection = (error: SourceControlRepositoryError) =>
   isGitCommandError(error.cause) &&
   (error.cause.reason === "authentication_failed" || error.cause.reason === "host_key_unverified");
@@ -508,32 +531,41 @@ export const make = Effect.gen(function* () {
     const primary = runClone(input, prepared.destinationPath, prepared.cloneUrl, options).pipe(
       Effect.as(prepared.remoteUrl),
     );
-    const remoteUrl = yield* fallback === null
-      ? primary
-      : primary.pipe(
-          Effect.catchIf(
-            (error) => isRetryableFallbackError(fallback, error),
-            (primaryError) =>
-              runClone(
-                input,
-                prepared.destinationPath,
-                fallback.url,
-                options,
-                fallback.protocol === "ssh" ? SSH_FALLBACK_ENV : CLONE_ENV,
-              ).pipe(
-                Effect.as(redactRemoteUrl(fallback.url)),
-                Effect.mapError(
-                  (fallbackError) =>
-                    new SourceControlRepositoryError({
-                      operation: "cloneRepository",
-                      provider: primaryError.provider,
-                      detail: fallbackFailureDetail(fallback, primaryError, fallbackError),
-                      cause: fallbackError.cause,
-                    }),
+    const cloned =
+      fallback === null
+        ? primary
+        : primary.pipe(
+            Effect.catchIf(
+              (error) => isRetryableFallbackError(fallback, error),
+              (primaryError) =>
+                runClone(
+                  input,
+                  prepared.destinationPath,
+                  fallback.url,
+                  options,
+                  fallback.protocol === "ssh" ? SSH_FALLBACK_ENV : CLONE_ENV,
+                ).pipe(
+                  Effect.as(redactRemoteUrl(fallback.url)),
+                  Effect.mapError(
+                    (fallbackError) =>
+                      new SourceControlRepositoryError({
+                        operation: "cloneRepository",
+                        provider: primaryError.provider,
+                        detail: fallbackFailureDetail(fallback, primaryError, fallbackError),
+                        cause: fallbackError.cause,
+                      }),
+                  ),
                 ),
-              ),
-          ),
-        );
+            ),
+          );
+    const remoteUrl = yield* cloned.pipe(
+      // The SSH retry's failure already carries its own setup guidance.
+      Effect.mapError((error) =>
+        fallback?.protocol === "ssh"
+          ? error
+          : withMissingHttpCredentialsHint(error, fallback?.url ?? prepared.cloneUrl),
+      ),
+    );
 
     // A ref list read while the clone ran saw an unborn HEAD and no refs.
     yield* git.invalidateRefs(prepared.destinationPath);
