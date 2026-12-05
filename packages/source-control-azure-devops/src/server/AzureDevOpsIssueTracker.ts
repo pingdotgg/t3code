@@ -156,6 +156,15 @@ function quoted(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
 
+// A search that is a work item number (`46`, `#46`) also matches that ID. Nine digits stay
+// within WIQL's integer field, so a longer number cannot turn the query into an error.
+function searchClause(text: string): string {
+  if (text.length === 0) return "";
+  const title = `[System.Title] CONTAINS ${quoted(text)}`;
+  const id = /^#?(\d{1,9})$/.exec(text)?.[1];
+  return id === undefined ? ` AND ${title}` : ` AND (${title} OR [System.Id] = ${Number(id)})`;
+}
+
 function involvementClause(involvement: IssueInvolvement): string {
   switch (involvement) {
     case "assigned":
@@ -630,7 +639,7 @@ export const make: Effect.Effect<
                 `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${quoted(scope.project)}` +
                 stateClause(input.state, closed) +
                 involvementClause(input.involvement) +
-                (text.length === 0 ? "" : ` AND [System.Title] CONTAINS ${quoted(text)}`) +
+                searchClause(text) +
                 (input.labels ?? [])
                   .map((label) => ` AND [System.Tags] CONTAINS ${quoted(label)}`)
                   .join("") +

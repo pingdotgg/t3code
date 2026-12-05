@@ -364,6 +364,49 @@ describe("AzureDevOpsIssueTracker", () => {
     }).pipe(Effect.provide(NodeFileSystem.layer)),
   );
 
+  it.effect("finds a work item by its numeric ID, not only by its title", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const bodies: string[] = [];
+      const api = yield* AzureDevOpsIssueTracker.make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+            execute: ({ args }) => {
+              const resource = args[args.indexOf("--resource") + 1];
+              if (resource === "workitemtypes") {
+                return Effect.succeed(TestSourceControlHost.processOutput(encode(WORK_ITEM_TYPES)));
+              }
+              return fs.readFileString(args[args.indexOf("--in-file") + 1]!).pipe(
+                Effect.orDie,
+                Effect.map((body) => {
+                  bodies.push(body);
+                  return TestSourceControlHost.processOutput(encode({ workItems: [] }));
+                }),
+              );
+            },
+          }),
+        ),
+      );
+      for (const query of ["46", "#46"]) {
+        yield* api.listIssues({
+          cwd: "/w",
+          host: "dev.azure.com",
+          scope: "acme/Web App",
+          state: "open",
+          involvement: "all",
+          query,
+          sort: "updated",
+          limit: 25,
+        });
+      }
+      const queries = bodies.map((body) => (JSON.parse(body) as { query: string }).query);
+      expect(queries).toHaveLength(2);
+      for (const query of queries) {
+        expect(query).toContain("[System.Id] = 46");
+      }
+    }).pipe(Effect.provide(NodeFileSystem.layer)),
+  );
+
   it.effect("names the viewer without a request that a sign-in could refuse", () =>
     Effect.gen(function* () {
       const api = yield* tracker((args) => {
