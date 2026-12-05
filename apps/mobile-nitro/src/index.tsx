@@ -168,4 +168,3 @@ function Root() {
 }
 
 registerApp(Root);
-console.log("cache probe");
