@@ -416,6 +416,64 @@ describe("VoiceInputController", () => {
     expect(denied.recorder.record).not.toHaveBeenCalled();
   });
 
+  it("explains why voice can't be used before asking for microphone permission", async () => {
+    const requestPermission = vi.fn(async () => ({ granted: false, canAskAgain: true }));
+    const reason = new VoiceTranscriptionError({
+      code: "unavailable",
+      message: "Studio Mac isn't connected. See Settings → Voice.",
+    });
+    const harness = createHarness({
+      requestPermission,
+      getTranscriber: async () => {
+        throw reason;
+      },
+    });
+
+    await harness.controller.start();
+
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      error: reason.message,
+      errorAction: "retry",
+    });
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(harness.recorder.record).not.toHaveBeenCalled();
+  });
+
+  it("waits for a transcriber that is still settling, and drops it when cancelled", async () => {
+    const requestPermission = vi.fn(async () => ({ granted: true, canAskAgain: true }));
+    const settled = deferred<VoiceTranscriber | null>();
+    let signal: AbortSignal | undefined;
+    const harness = createHarness({
+      requestPermission,
+      getTranscriber: (options) => {
+        signal = options.signal;
+        return settled.promise;
+      },
+    });
+
+    const starting = harness.controller.start();
+    expect(harness.controller.currentState.phase).toBe("preparing");
+    expect(requestPermission).not.toHaveBeenCalled();
+
+    harness.controller.cancel();
+    expect(signal?.aborted).toBe(true);
+    settled.resolve({ prepare: async () => preparedTranscription() });
+    await starting;
+
+    expect(harness.controller.currentState.phase).toBe("idle");
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(harness.recorder.record).not.toHaveBeenCalled();
+
+    const later = createHarness({
+      requestPermission,
+      getTranscriber: async () => ({ prepare: async () => preparedTranscription() }),
+    });
+    await later.controller.start();
+    expect(requestPermission).toHaveBeenCalledOnce();
+    expect(later.controller.currentState.phase).toBe("recording");
+  });
+
   it.each(["permission", "transcription"] as const)(
     "clears %s errors when switching to another draft",
     async (failure) => {

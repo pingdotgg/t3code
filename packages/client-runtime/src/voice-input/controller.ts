@@ -92,7 +92,13 @@ export interface VoiceRecorder {
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
-  readonly getTranscriber: () => VoiceTranscriber | null;
+  /**
+   * May wait (e.g. for saved settings at launch) and may reject with a VoiceTranscriptionError
+   * explaining why voice can't be used; both happen before the microphone permission prompt.
+   */
+  readonly getTranscriber: (options: {
+    readonly signal: AbortSignal;
+  }) => VoiceTranscriber | null | Promise<VoiceTranscriber | null>;
   readonly requestPermission: () => Promise<{
     readonly granted: boolean;
     readonly canAskAgain: boolean;
@@ -387,7 +393,15 @@ export class VoiceInputController {
         await this.finishRecording(true, this.recordingUri);
         return;
       }
-      const transcriber = this.dependencies.getTranscriber();
+      let transcriber: VoiceTranscriber | null;
+      try {
+        transcriber = await this.dependencies.getTranscriber({ signal: abortController.signal });
+      } catch (error) {
+        if (this.isCurrent(operationToken))
+          this.setFailure(preparationFailure(error, this.resolve), "retry");
+        return;
+      }
+      if (!this.isCurrent(operationToken)) return;
       if (!transcriber) {
         this.setError(this.text(msg("Voice transcription is not available.")), null, "unavailable");
         return;
