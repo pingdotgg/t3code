@@ -73,6 +73,7 @@ import {
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
+import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import {
@@ -121,6 +122,7 @@ export interface PreviewTabState {
   audible: boolean;
   controller: "human" | "agent" | "none";
   capturing: boolean;
+  viewerSize: { readonly width: number; readonly height: number } | null;
   favicon?: DesktopPreviewFavicon;
   serverTab?: { readonly threadId: string; readonly tabId: string };
   updatedAt: string;
@@ -197,7 +199,7 @@ const buildPreviewPictureInPictureDataUrl = (): string => {
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 };
 
-export const fitPictureInPictureContentSize = (
+const fitPictureInPictureContentSize = (
   current: ReadonlyArray<number>,
   aspectRatio: number,
 ): readonly [width: number, height: number] => {
@@ -281,6 +283,21 @@ const normalizeCaptureRect = (value: unknown): PreviewAnnotationRect | null => {
     return null;
   }
   return { x, y, width, height };
+};
+
+// A webview guest's base is transparent. The white base override does not survive a
+// cross-site frame added after load (as chat widgets do) or a debugger reattach, and
+// setting it again only reaches the next document, so captures are flattened instead.
+const flattenOntoWhite = (image: Electron.NativeImage) => {
+  const bitmap = image.toBitmap();
+  if (!flattenBitmapOntoWhite(bitmap)) return image;
+  return nativeImage.createFromBitmap(bitmap, { ...image.getSize(), scaleFactor: 1 });
+};
+
+const flattenScreenshotOntoWhite = (pngBase64: string) => {
+  const image = nativeImage.createFromBuffer(Buffer.from(pngBase64, "base64"));
+  const flattened = flattenOntoWhite(image);
+  return flattened === image ? pngBase64 : flattened.toPNG().toString("base64");
 };
 
 // capturePage returns a 1x NativeImage containing device pixels, so crop() uses
@@ -516,10 +533,7 @@ const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platfo
   !input.shift &&
   !input.alt;
 
-export const isPreviewEditingShortcut = (
-  input: Electron.Input,
-  platform: NodeJS.Platform,
-): boolean => {
+const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean => {
   const isMac = platform === "darwin";
   if (isMac ? !input.meta || input.control : !input.control || input.meta) return false;
 
@@ -1603,7 +1617,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         syncMenuShortcuts(window.webContents, input);
       });
     };
-    const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
+    const matchForwardedShortcut = (
+      keys: Parameters<typeof matchesKeybindingShortcut>[0],
+      allowDottedIFallback: boolean,
+    ) =>
       !(
         hostPlatform !== "darwin" &&
         keys.ctrlKey &&
@@ -1615,8 +1632,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           keys,
           shortcut,
           hostPlatform === "darwin" ? "MacIntel" : hostPlatform,
+          undefined,
+          allowDottedIFallback,
         ),
       );
+    const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
+      matchForwardedShortcut(keys, false) ??
+      (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
       const host = wc.hostWebContents;
@@ -1823,6 +1845,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           audible: false,
           controller: "none",
           capturing: false,
+          viewerSize: null,
           updatedAt,
         };
         return [
@@ -1901,6 +1924,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       audible: false,
       controller: "none",
       capturing: false,
+      viewerSize: null,
       updatedAt,
     };
     yield* emit(tabId, closed);
@@ -2215,6 +2239,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         audible: current?.audible ?? false,
         controller: current?.controller ?? "none",
         capturing: current?.capturing ?? false,
+        viewerSize: current?.viewerSize ?? null,
         ...(current?.favicon ? { favicon: current.favicon } : {}),
         ...(current?.serverTab ? { serverTab: current.serverTab } : {}),
         updatedAt,
@@ -2467,7 +2492,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               wc,
             ).pipe(
               Effect.map((image) =>
-                cropAnnotationScreenshot(image, cropRect, devicePixelRatio, targetRects),
+                cropAnnotationScreenshot(
+                  flattenOntoWhite(image),
+                  cropRect,
+                  devicePixelRatio,
+                  targetRects,
+                ),
               ),
               Effect.tapError((error) =>
                 Effect.logWarning("preview annotation screenshot failed").pipe(
@@ -2625,6 +2655,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           debugger: control.debugger,
           cookiesCleared: () => runPromise(browserSession.cookiesCleared(wc.session)),
           annotating: () => Ref.getUnsafe(pickSessionsRef).has(tabId),
+          flattenScreenshot: flattenScreenshotOntoWhite,
         });
         // CDP cannot recover a failure that happened before it attached.
         const { navStatus } = afterAttach;
@@ -2766,7 +2797,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const uuid = yield* random.uuidV4();
     const id = `browser-screenshot-${artifactSiteSlug(wc.getURL())}-${millis.toString(36)}-${uuid.slice(0, 8)}`;
     const artifactPath = path.join(resolvedArtifactDirectory, `${id}.png`);
-    const data = image.toPNG();
+    const data = flattenOntoWhite(image).toPNG();
     yield* fileSystem.makeDirectory(resolvedArtifactDirectory, { recursive: true }).pipe(
       Effect.mapError(
         (cause) =>
@@ -3213,10 +3244,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               height: PICTURE_IN_PICTURE_INITIAL_HEIGHT,
               minWidth: PICTURE_IN_PICTURE_MIN_WIDTH,
               minHeight: PICTURE_IN_PICTURE_MIN_HEIGHT,
-              title:
-                title.length > 0
-                  ? m(msg("Preview · {title}"), { title })
-                  : m(msg("Browser preview")),
+              title: title.length > 0 ? m(msg`Preview · ${{ title }}`) : m(msg("Browser preview")),
               show: false,
               alwaysOnTop: true,
               autoHideMenuBar: true,
@@ -3769,6 +3797,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }
     },
   );
+  const updateServerTabViewerSize = Effect.fn("PreviewManager.updateServerTabViewerSize")(
+    function* (viewer: {
+      readonly key: { readonly threadId: string; readonly tabId: string };
+      readonly size: { readonly width: number; readonly height: number } | null;
+    }) {
+      const tab = [...(yield* SynchronizedRef.get(tabsRef)).values()].find(
+        (candidate) =>
+          candidate.serverTab?.threadId === viewer.key.threadId &&
+          candidate.serverTab.tabId === viewer.key.tabId,
+      );
+      if (tab) yield* update(tab.tabId, { viewerSize: viewer.size });
+    },
+  );
   let browserHostStarted = false;
   // Subscribes before the attach that follows, so no event falls between the two.
   const listenToBrowserHost = Effect.suspend(() => {
@@ -3779,6 +3820,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       [
         browserHost.pointers.pipe(Stream.runForEach(emitAgentPointer), listen),
         browserHost.painting.pipe(Stream.runForEach(updateServerTabCapturing), listen),
+        browserHost.viewerSizes.pipe(Stream.runForEach(updateServerTabViewerSize), listen),
       ],
       { discard: true },
     );
@@ -4176,7 +4218,6 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const downloadSessions = new WeakSet<Electron.Session>();
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const runForkDownload = Effect.runForkWith(yield* Effect.context<never>());
   const copyToDownloads = Effect.fn("PreviewManager.copyToDownloads")(function* (
     source: string,
     fileName: string,
@@ -4210,19 +4251,18 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     if (downloadSessions.has(session)) return;
     downloadSessions.add(session);
     session.on("will-download", (_event, item, source) => {
-      // Decided before the server's path is set: placing it consumes the guid.
-      const human = browserHost.humanStartedDownload(source);
-      if (!browserHost.placeDownload(source, item) || !human) return;
-      item.once("done", (_doneEvent, state) => {
-        if (state !== "completed") return;
-        runForkDownload(
-          copyToDownloads(item.getSavePath(), item.getFilename()).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("preview download copy failed", { cause: error }),
-            ),
-          ),
-        );
-      });
+      browserHost.placeDownload(
+        source,
+        item,
+        browserHost.humanStartedDownload(source)
+          ? (savePath, fileName) =>
+              copyToDownloads(savePath, fileName).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("preview download copy failed", { cause: error }),
+                ),
+              )
+          : undefined,
+      );
     });
   };
 
