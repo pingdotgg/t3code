@@ -167,7 +167,8 @@ export function observeLiveIdlePinIngressBefore(input: {
   let terminalIds: Array<string> | undefined;
   for (const event of parseSessionUpdateEvent(input.notification).events) {
     if (event._tag !== "ToolCallUpdated") continue;
-    if (isTerminalAcpToolStatus(event.toolCall.status)) {
+    const normalizedForStatus = input.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
+    if (isTerminalAcpToolStatus(normalizedForStatus.status)) {
       terminalIds ??= [];
       terminalIds.push(event.toolCall.toolCallId);
       continue;
