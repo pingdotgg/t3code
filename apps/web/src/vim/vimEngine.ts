@@ -162,7 +162,7 @@ const BRACKETS: Record<string, string> = {
   "]": "[<",
   "{": "}>",
   "}": "{<",
-  "<": "><",
+  "<": ">>",
   ">": "<<",
 };
 const WORD_CHARACTER = /[\w\p{Alphabetic}\p{Number}]/u;
@@ -476,11 +476,15 @@ export class VimHost {
     const previous = (endAt: number) => {
       const { text } = host.buffer;
       let found: typeof last = null;
+      let previousEnd = -1;
       pattern.lastIndex = 0;
       for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
         const to = match.index + match[0].length;
         if (to > endAt || match.index >= endAt) break;
-        found = { from: match.index, to, match };
+        // An empty match right where the previous one ended is that match's end, not another.
+        if (match[0].length > 0 || match.index !== previousEnd)
+          found = { from: match.index, to, match };
+        previousEnd = to;
         if (match[0].length === 0) pattern.lastIndex += 1;
       }
       return found;
@@ -533,7 +537,8 @@ export class VimHost {
     for (let step = 0; step < Math.round(Math.abs(amount)); step += 1) {
       const coords = buffer.coordsAt(offset);
       if (!coords) break;
-      const x = goalColumn !== undefined ? box.left + goalColumn : coords.left;
+      // Just inside the goal column, so a character boundary there resolves to the same column.
+      const x = (goalColumn !== undefined ? box.left + goalColumn : coords.left) + 1;
       const distance = unit === "page" ? buffer.scroller.clientHeight : lineHeight / 2;
       const y = forward ? coords.bottom + distance : coords.top - distance;
       const target = buffer.offsetAt(x, y);
@@ -679,7 +684,21 @@ export class VimHost {
   static Pos = Pos;
   static StringStream = StringStream;
   static commands = {} as typeof commands;
-  static keys = {};
+  // Insert mode keys the engine replays for `.` and macros; typed ones stay native.
+  static keys: Record<string, (host: VimHost) => void> = {
+    Left: (host) => moveCursor(host, -1),
+    Right: (host) => moveCursor(host, 1),
+    Up: (host) => moveLine(host, -1),
+    Down: (host) => moveLine(host, 1),
+    Backspace: (host) => {
+      const head = host.buffer.selection.head;
+      if (head > 0) host.buffer.replace(head - 1, head, "");
+    },
+    Delete: (host) => {
+      const head = host.buffer.selection.head;
+      if (head < host.buffer.text.length) host.buffer.replace(head, head + 1, "");
+    },
+  };
   static isWordChar(character: string) {
     return WORD_CHARACTER.test(character);
   }
@@ -692,7 +711,10 @@ export class VimHost {
     event?.stopPropagation?.();
     event?.preventDefault?.();
   }
-  static lookupKey() {}
+  static lookupKey(key: string, _map: string, handle: (binding: (host: VimHost) => void) => void) {
+    const binding = VimHost.keys[key] ?? VimHost.keys[key.replace(/^Arrow/, "")];
+    if (binding) handle(binding);
+  }
   static on = on;
   static off = off;
   static signal = signal;
@@ -711,6 +733,16 @@ export class VimHost {
       () => "",
     );
   }
+}
+
+function moveCursor(host: VimHost, by: number) {
+  const target = Math.max(0, Math.min(host.buffer.text.length, host.buffer.selection.head + by));
+  host.buffer.setSelection(target, target);
+}
+
+function moveLine(host: VimHost, by: number) {
+  const cursor = host.getCursor();
+  host.setCursor(cursor.line + by, cursor.ch);
 }
 
 function escapeForClass(characters: string) {
@@ -853,7 +885,7 @@ function openDialog(
   return close;
 }
 
-const Vim = initVim(VimHost as any);
+export const Vim = initVim(VimHost as any);
 export type VimApi = typeof Vim;
 
 /** The engine's state for a host; changes identity after an exception in a command. */
@@ -929,6 +961,7 @@ export function handleVimKey(
       handled = true;
     }
   }
-  if (!handled && !vim.insertMode) vim.status = "";
+  if (handled) signal(host, "vim-keypress", key);
+  else if (!vim.insertMode) vim.status = "";
   return handled;
 }
