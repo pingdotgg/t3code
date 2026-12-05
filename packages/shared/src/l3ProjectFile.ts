@@ -1,9 +1,12 @@
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { L3ProjectFile, L3_PROJECT_FILE_SCHEMA_ID } from "@l3tools/contracts";
+import { L3ProjectFile, L3_PROJECT_FILE_NAME, L3_PROJECT_FILE_SCHEMA_ID } from "@l3tools/contracts";
 
+import { LEGACY_PROJECT_FILE_NAME } from "./legacyT3.ts";
 import { fromLenientJson } from "./schemaJson.ts";
+
+export const PROJECT_FILE_READ_NAMES = [L3_PROJECT_FILE_NAME, LEGACY_PROJECT_FILE_NAME] as const;
 
 export const L3ProjectFileFromJson = fromLenientJson(L3ProjectFile);
 

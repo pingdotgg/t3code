@@ -510,13 +510,16 @@ export function projectComposerContextForProvider(input: {
   return `${body}\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n${entries.join("\n")}\n</${CONTEXT_ENVELOPE_TAG}>`;
 }
 
-const ENVELOPE_CLOSE = `</${CONTEXT_ENVELOPE_TAG}>`;
+const DISPLAY_ENVELOPE_TAGS = [CONTEXT_ENVELOPE_TAG, "t3_context"] as const;
 const PROVIDER_MARKER = /\[([A-Z][^[\]:;\n]*): ((?:&lt;|[^[\];\n])*); ref=([^[\]\s]+)\]/g;
 const ESCAPED_ENVELOPE_TAG = new RegExp(
-  String.raw`&lt;(?=/?(?:${CONTEXT_ENVELOPE_TAG}|${CONTEXT_ENTRY_TAG})\b)`,
+  String.raw`&lt;(?=/?(?:${DISPLAY_ENVELOPE_TAGS.join("|")}|${CONTEXT_ENTRY_TAG})\b)`,
   "gi",
 );
-const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
+const DISPLAY_ENVELOPES = DISPLAY_ENVELOPE_TAGS.map((tag) => ({
+  prefix: `\n\n<${tag} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`,
+  close: `</${tag}>`,
+}));
 
 /**
  * Readable form of a single-reference `projectComposerContextForProvider` output, as question
@@ -530,15 +533,16 @@ export function composerContextProviderTextForDisplay(text: string): string {
       continue;
     }
     const markerEnd = match.index + match[0].length;
-    if (!text.startsWith(MARKER_ENVELOPE_PREFIX, markerEnd)) continue;
-    const kindEnd = text.indexOf('"', markerEnd + MARKER_ENVELOPE_PREFIX.length);
+    const envelope = DISPLAY_ENVELOPES.find(({ prefix }) => text.startsWith(prefix, markerEnd));
+    if (envelope === undefined) continue;
+    const kindEnd = text.indexOf('"', markerEnd + envelope.prefix.length);
     if (kindEnd === -1 || !text.startsWith(` id="${escapeAttribute(match[3]!)}"`, kindEnd + 1)) {
       continue;
     }
-    const close = text.indexOf(ENVELOPE_CLOSE, kindEnd);
+    const close = text.indexOf(envelope.close, kindEnd);
     if (close === -1) continue;
     result += `${text.slice(cursor, match.index)}[${match[1]}: ${match[2]!.replace(ESCAPED_ENVELOPE_TAG, "<")}]`;
-    cursor = close + ENVELOPE_CLOSE.length;
+    cursor = close + envelope.close.length;
   }
   return result + text.slice(cursor);
 }

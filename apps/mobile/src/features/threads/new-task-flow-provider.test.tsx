@@ -389,6 +389,25 @@ it("does not persist a provisional workspace default after releasing inactive st
   expect(mocks.writeSettings).not.toHaveBeenCalled();
 });
 
+it("uses the legacy project file mode when l3.json is missing", async () => {
+  using screen = setup();
+  mocks.projects.mockReturnValue(
+    screen.projects.map((item) => ({ ...item, defaultThreadEnvMode: null })),
+  );
+  const missing = Atom.make(AsyncResult.success({ exists: false, contents: "" }));
+  const legacy = Atom.make(
+    AsyncResult.success({ exists: true, contents: '{"defaultThreadEnvMode":"worktree"}' }),
+  );
+  mocks.readFile.mockImplementation(({ input }) =>
+    input.relativePath === "t3.json" ? legacy : missing,
+  );
+  await screen.render(true);
+  expect(screen.current.workspaceMode).toBe("worktree");
+  expect(mocks.readFile).toHaveBeenCalledWith(
+    expect.objectContaining({ input: expect.objectContaining({ relativePath: "t3.json" }) }),
+  );
+});
+
 it("re-reads tracked folders while a new worktree has no repository to offer", async () => {
   using screen = setup();
   mocks.projects.mockReturnValue(

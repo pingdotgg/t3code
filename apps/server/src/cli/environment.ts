@@ -209,7 +209,7 @@ const environmentLinkCommand = Command.make("link", {
   ...authLocationFlags,
   url: Argument.String("url").pipe(
     Argument.withDescription(
-      "Where the other environment answers: its L3 Connect, Tailscale, LAN or loopback address.",
+      "The other environment's reachable address, such as its Tailscale, LAN or loopback address.",
     ),
     Argument.optional,
   ),

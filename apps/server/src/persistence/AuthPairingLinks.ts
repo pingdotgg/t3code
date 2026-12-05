@@ -210,7 +210,7 @@ export const make = Effect.gen(function* () {
             proof_key_thumbprint IS NULL
             OR proof_key_thumbprint = ${proofKeyThumbprint}
           )
-          -- Requests the removed L3 Connect left waiting for approval never become spendable.
+          -- Requests T3 Connect left waiting for approval never become spendable.
           AND requires_connect_approval = 0
           AND (${requestedScopes === undefined ? 1 : 0} OR EXISTS (
             SELECT 1

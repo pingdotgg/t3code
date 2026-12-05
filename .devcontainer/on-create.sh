@@ -31,8 +31,6 @@ L3 Code devcontainer
 
   vp run dev            start server + web, then open the pairing URL it
                         prints (the bare forwarded port will not authenticate)
-  cp .env.example .env  optional: enable L3 Connect cloud features
-                        (public identifiers, not secrets)
 
 Details: docs/operations/01_devcontainer.md
 EOF

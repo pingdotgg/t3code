@@ -6,8 +6,8 @@ import {
   type ProjectListEntriesResult,
   ProjectReadFileError,
   type ProjectReadFileResult,
-  L3_PROJECT_FILE_NAME,
 } from "@l3tools/contracts";
+import { PROJECT_FILE_READ_NAMES } from "@l3tools/shared/l3ProjectFile";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -78,7 +78,9 @@ export function getProjectFileQueryAtom(
     input: {
       cwd,
       relativePath: relativePath ?? EMPTY_PROJECT_FILE_PATH,
-      ...(relativePath === L3_PROJECT_FILE_NAME ? { allowMissing: true } : {}),
+      ...(PROJECT_FILE_READ_NAMES.some((name) => name === relativePath)
+        ? { allowMissing: true }
+        : {}),
     },
   });
 }
@@ -250,6 +252,7 @@ export function useProjectFileQuery(
   relativePath: string | null,
   enabled = true,
   resolve: MessageResolver = m,
+  options?: { readonly includeMissing?: boolean },
 ): ProjectFileQueryState {
   // Read media-like paths too; a failed read is how folders with those names are detected.
   const fileAccess = useFilesystemReadAccess(environmentId, resolve);
@@ -270,7 +273,9 @@ export function useProjectFileQuery(
   const optimisticFile = relativePath === null ? null : optimisticResult;
   const cause = failureCause(result);
   const readError = isProjectReadFileError(cause) ? cause : null;
-  const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
+  const data = canReadFiles
+    ? (optimisticFile?.data ?? (isMissing && !options?.includeMissing ? null : readData))
+    : null;
   const isNotFile = readError?.failure === "path_not_file";
 
   return {

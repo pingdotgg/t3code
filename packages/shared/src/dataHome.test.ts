@@ -280,6 +280,33 @@ describe("fresh", () => {
 });
 
 describe("copy", () => {
+  it("drops unused pairing links from the copy while preserving paired sessions", async () => {
+    const { input, legacyHome, l3Home } = makeHome();
+    const state = NodePath.join(legacyHome, "userdata");
+    const sourcePath = NodePath.join(state, "statev2.sqlite");
+    NodeFS.mkdirSync(state, { recursive: true });
+    {
+      using source = new NodeSqlite.DatabaseSync(sourcePath);
+      source.exec(`
+        CREATE TABLE auth_pairing_links (id TEXT PRIMARY KEY, consumed_at TEXT);
+        CREATE TABLE auth_sessions (session_id TEXT PRIMARY KEY);
+        INSERT INTO auth_pairing_links VALUES ('unused', NULL), ('used', '2026-12-01');
+        INSERT INTO auth_sessions VALUES ('paired-device');
+      `);
+    }
+    const before = NodeFS.readFileSync(sourcePath);
+    await copyLegacyHome(input);
+
+    using copy = new NodeSqlite.DatabaseSync(NodePath.join(l3Home, "userdata", "statev2.sqlite"), {
+      readOnly: true,
+    });
+    assert.deepEqual(copy.prepare("SELECT id FROM auth_pairing_links").all(), [{ id: "used" }]);
+    assert.deepEqual(copy.prepare("SELECT session_id FROM auth_sessions").all(), [
+      { session_id: "paired-device" },
+    ]);
+    assert.deepEqual(NodeFS.readFileSync(sourcePath), before);
+  });
+
   it.skipIf(isRoot)(
     "copies a read-only upstream home without changing it, WAL rows included",
     async () => {

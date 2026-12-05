@@ -438,8 +438,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     Option.fromUndefinedOr(env.host),
     Option.fromUndefinedOr(bootstrap?.host),
   ).pipe(Option.map((host) => (isWildcardHost(host) ? normalizeHostname(host) : host)));
-  // Private networks only, so clients learn a LAN address and prefer it over
-  // L3 Connect. `l3 service install` writes L3CODE_LAN=false for a new
+  // Private networks only, so clients learn a LAN address.
+  // `l3 service install` writes L3CODE_LAN=false for a new
   // service; one installed before L3CODE_LAN existed keeps listening.
   const lan = resolveOptionPrecedence(normalizedFlags.lan, Option.fromUndefinedOr(env.lan));
   const privateNetworkOnly =

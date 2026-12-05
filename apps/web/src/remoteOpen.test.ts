@@ -81,7 +81,7 @@ describe("resolveRemoteOpenState", () => {
 
   it("keeps exec behavior for the environment that owns the desktop's L3 home", () => {
     // With Local environment off, a background service on this machine can own the
-    // desktop's home and still be reached through L3 Connect.
+    // desktop's home and still be reached through a remote address.
     expect(
       resolveRemoteOpenState({
         target: new BearerConnectionTarget({ environmentId, label: "sol", connectionId: "remote" }),
