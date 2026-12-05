@@ -247,11 +247,11 @@ private final class MarkdownRenderer {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 2
         paragraph.paragraphSpacing = 2
-        paragraph.lineBreakMode = .byCharWrapping
+        paragraph.lineBreakMode = .byWordWrapping
         paragraph.defaultTabInterval = mono.pointSize * 2.4
         paragraph.tabStops = []
         paragraph.firstLineHeadIndent = indent + 10
-        paragraph.headIndent = indent + 10
+        paragraph.headIndent = indent + 10 + mono.pointSize
         paragraph.tailIndent = -10
         let content = ChatCode.highlight(
             code, language: language, font: mono,

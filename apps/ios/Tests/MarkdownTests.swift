@@ -4,6 +4,27 @@ import XCTest
 
 final class MarkdownTests: XCTestCase {
     @MainActor
+    func testNarrowCodeKeepsTheNumberTogetherWhenItFitsOnTheNextLine() {
+        let code = "let limit = 12000"
+        let text = ChatMarkdown.render("~~~swift\n" + code + "\n~~~")
+        let number = (text.string as NSString).range(of: "12000")
+        let start = (text.string as NSString).range(of: "let limit").location
+        let prefix = text.attributedSubstring(from: NSRange(location: start, length: number.location + 2 - start))
+        let storage = NSTextStorage(attributedString: text)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: ceil(prefix.size().width) + 20, height: 500))
+        container.lineFragmentPadding = 0
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        layout.ensureLayout(for: container)
+        let digits = layout.glyphRange(forCharacterRange: number, actualCharacterRange: nil)
+        var line = NSRange()
+        _ = layout.lineFragmentRect(forGlyphAt: digits.location, effectiveRange: &line)
+        XCTAssertTrue(NSLocationInRange(NSMaxRange(digits) - 1, line))
+        XCTAssertTrue(text.string.contains(code))
+    }
+
+    @MainActor
     func testSelectingTextDoesNotScrollInsideAFoldedMessage() {
         let view = MarkdownTextView()
         view.isEditable = false
