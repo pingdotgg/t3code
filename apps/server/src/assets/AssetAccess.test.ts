@@ -241,6 +241,21 @@ describe("AssetAccess", () => {
           path: yield* fs.realPath(file),
         });
         expect(yield* resolveAsset(token, "other.png")).toBeNull();
+
+        // Windows names its current wallpaper file without an extension.
+        const unnamed = path.join(root, "TranscodedWallpaper");
+        const unnamedUri = (yield* path.toFileUrl(unnamed)).href;
+        yield* fs.writeFileString(unnamed, "<html>not an image</html>");
+        expect((yield* wallpaper(unnamedUri).pipe(Effect.flip))._tag).toBe(
+          "AssetPreviewTypeValidationError",
+        );
+        yield* fs.writeFile(unnamed, screenshotPng);
+        const unnamedUrl = (yield* wallpaper(unnamedUri)).relativeUrl;
+        const unnamedToken = unnamedUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/")[0] ?? "";
+        expect(yield* resolveAsset(unnamedToken, "TranscodedWallpaper")).toMatchObject({
+          kind: "file",
+          path: yield* fs.realPath(unnamed),
+        });
         yield* TestClock.adjust("61 seconds");
         expect(yield* resolveAsset(token, "Blue%20sky.png")).toBeNull();
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
