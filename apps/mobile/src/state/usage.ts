@@ -80,11 +80,14 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         isPending: result.waiting,
         isConnected: presentation.connection.phase === "connected",
         canReadDiagnostics: true,
-        accessRequests: unansweredUsageAccessRequests({
-          canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
-          summary,
-          config: get(serverEnvironment.configValueAtom(environmentId)),
-        }),
+        accessRequests:
+          (summary?.accessRequests?.length ?? 0) === 0
+            ? []
+            : unansweredUsageAccessRequests({
+                canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
+                summary,
+                config: get(serverEnvironment.configValueAtom(environmentId)),
+              }),
         error: result._tag === "Failure" ? msg("This environment could not report usage.") : null,
         summary,
       });

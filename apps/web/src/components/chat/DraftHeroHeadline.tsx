@@ -343,7 +343,7 @@ export function DraftHeroHeadline({
     }
     pendingScratchRef.current = null;
     if (!moveDraftToProject(draftId, project)) {
-      void openProjectDraft(scopeProjectRef(project.environmentId, project.id));
+      return openProjectDraft(scopeProjectRef(project.environmentId, project.id));
     }
   };
   const startScratch = async (): Promise<boolean> => {
@@ -358,12 +358,12 @@ export function DraftHeroHeadline({
       return false;
     }
     pendingScratchRef.current = null;
-    selectProject(project);
+    await selectProject(project);
     return true;
   };
   const chooseEntry = (entry: ProjectPickerEntry) => {
     if (entry.group.projectKey === activeProjectKey && !isScratchDraft) return;
-    selectProject(entry.targetProject);
+    void selectProject(entry.targetProject);
   };
 
   // The hero used to be a sentence; screen readers still get one.

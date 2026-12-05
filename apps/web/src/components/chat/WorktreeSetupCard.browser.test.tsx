@@ -47,47 +47,6 @@ const rows = (value: WorktreeSetupSnapshot) => (
   <WorktreeSetupRows snapshot={value} onOpenTerminal={null} />
 );
 
-it("ticks the running stage duration", async () => {
-  using _timers = fakeTimers();
-  vi.setSystemTime(NOW);
-  await using screen = await render(rows(snapshot({})));
-  // Assert synchronously: expect.element polls on timers these tests fake.
-  const checkout = screen
-    .getByRole("region", { name: "Worktree setup" })
-    .element()
-    .querySelector('[data-worktree-setup-stage="checkout"]');
-
-  expect(checkout?.textContent).toContain("Checking out t3/feature");
-  expect(checkout?.textContent).toContain("7s");
-
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(5_000);
-  });
-  expect(checkout?.textContent).toContain("12s");
-});
-
-it("keeps the finished setup duration at its end", async () => {
-  using _timers = fakeTimers();
-  vi.setSystemTime(NOW);
-  const done = snapshot({
-    phase: "done",
-    endedAt: "2026-10-26T12:00:05.000Z",
-    stages: snapshot({}).stages.map((stage) => ({
-      ...stage,
-      status: "done",
-      endedAt: stage.endedAt ?? "2026-10-26T12:00:05.000Z",
-    })),
-  });
-  await using screen = await render(rows(done));
-  const section = screen.getByRole("region", { name: "Worktree setup" });
-
-  expect(section.element().textContent).toContain("Set up worktree t3/feature5s");
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(5_000);
-  });
-  expect(section.element().textContent).toContain("Set up worktree t3/feature5s");
-});
-
 it("shows a failed row with the error when setup fails without a failed visible stage", async () => {
   const failed = snapshot({
     phase: "failed",

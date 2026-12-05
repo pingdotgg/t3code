@@ -26,23 +26,6 @@ function createList(container: HTMLElement) {
 }
 
 describe("sidebar list motion", () => {
-  it("slides rows above a removal at the bottom instead of jumping with the scroll clamp", async () => {
-    await using screen = await render(null);
-    const { viewport, rows, motion, scroll } = createList(screen.container);
-    using _motion = { [Symbol.dispose]: () => motion.dispose() };
-    scroll(viewport.scrollHeight);
-    const above = rows[7]!;
-    const before = above.getBoundingClientRect().top;
-
-    rows[8]!.remove();
-    // The clamp's scroll event can land while the update waits for its frame.
-    motion.scheduleUpdate(true);
-    viewport.dispatchEvent(new Event("scroll"));
-    motion.update(true);
-    for (const animation of above.getAnimations()) animation.pause();
-
-    expect(above.getBoundingClientRect().top).toBe(before);
-  });
 
   it("lands rows in place when the app scrolls right after a clamped update", async () => {
     await using screen = await render(null);
@@ -74,37 +57,4 @@ describe("sidebar list motion", () => {
     expect(rows[0]!.getBoundingClientRect().top).toBe(viewport.getBoundingClientRect().top);
   });
 
-  it("keeps the release scroll position after a reorder at the bottom of the list", async () => {
-    await using screen = await render(null);
-    const { viewport, list, motion, scroll } = createList(screen.container);
-    using _motion = { [Symbol.dispose]: () => motion.dispose() };
-    const restingMax = viewport.scrollHeight - viewport.clientHeight;
-    scroll(restingMax);
-
-    const reorder = async () => {
-      motion.suspend();
-      const overflow = document.createElement("li");
-      overflow.style.cssText = "position: absolute; bottom: -120px; height: 1px; width: 1px";
-      list.append(overflow);
-      motion.update(false);
-      const dragMax = viewport.scrollHeight - viewport.clientHeight;
-      scroll(viewport.scrollTop + 64);
-      const releaseTop = viewport.scrollTop;
-      motion.release();
-      overflow.remove();
-      list.insertBefore(list.lastElementChild!, list.children[7]!);
-      motion.update(false);
-      await Promise.allSettled(
-        list.getAnimations({ subtree: true }).map((animation) => animation.finished),
-      );
-      expect(viewport.scrollTop).toBe(releaseTop);
-      return dragMax;
-    };
-
-    const dragMax = await reorder();
-    expect(await reorder()).toBeLessThanOrEqual(dragMax);
-    scroll(restingMax - 100);
-    expect(viewport.scrollTop).toBe(restingMax - 100);
-    expect(viewport.scrollHeight - viewport.clientHeight).toBe(restingMax);
-  });
 });

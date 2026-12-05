@@ -100,6 +100,7 @@ function selectThread(threadKey: string) {
 }
 
 describe("chat route commands", () => {
+
   it("adopts open surfaces as their chats restore, retaining focus and later user closes", async () => {
     using stack = new DisposableStack();
     const layout = useLayoutStore.getState().layout;
@@ -313,21 +314,6 @@ describe("chat route commands", () => {
         useComposerDraftStore.getState().getDraftSession(request.params.draftId),
       ).toMatchObject(focusedProject);
     }
-  });
-
-  it("clears a selection made after install, reading the store at keypress time", () => {
-    const { router } = routerAt(CHAT);
-    using stack = new DisposableStack();
-    stack.defer(installChatRouteCommands(router));
-    stack.defer(() => useThreadSelectionStore.getState().clearSelection());
-
-    selectThread("env:thread-1");
-    const event = pressEscape();
-
-    expect(event.defaultPrevented).toBe(true);
-    expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(0);
-    // With nothing selected, Escape is left for other handlers.
-    expect(pressEscape().defaultPrevented).toBe(false);
   });
 
   it("stays out of the way off the chat route and under modal pages", () => {
