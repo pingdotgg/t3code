@@ -1,7 +1,10 @@
 import type { PullRequestCheck } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { pullRequestChecksCountLabel } from "./pullRequestPresentation";
+import {
+  pullRequestChecksCountLabel,
+  pullRequestReviewOutcomeStaleLabel,
+} from "./pullRequestPresentation";
 
 const checks = (...statuses: ReadonlyArray<PullRequestCheck["status"]>): PullRequestCheck[] =>
   statuses.map((status) => ({ name: "ci", status, description: null, url: null }));
@@ -25,4 +28,11 @@ describe("pullRequestChecksCountLabel", () => {
     expect(pullRequestChecksCountLabel(checks("success", "skipped", "neutral"))).toBeNull();
     expect(pullRequestChecksCountLabel([])).toBeNull();
   });
+});
+
+it.each([
+  ["changes-requested", "Changes requested on earlier commits"],
+  ["dismissed", "Review of earlier commits dismissed"],
+] as const)("describes the stale %s review outcome", (outcome, label) => {
+  expect(pullRequestReviewOutcomeStaleLabel(outcome)).toBe(label);
 });
