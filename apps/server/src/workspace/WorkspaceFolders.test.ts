@@ -9,6 +9,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
@@ -337,6 +339,46 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           [path.join(workspaceRoot, "api")],
         );
       }),
+  );
+
+  // A listing stuck behind a macOS privacy prompt or a hung mount holds a libuv worker until the
+  // kernel answers, and interrupting the fiber does not free it.
+  it.effect("finds the repositories beside folders whose listing never returns", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspaceRoot = yield* makeTempDir;
+      const blocked = ["Desktop", "Documents", "Downloads", "Music"].map((name) =>
+        path.join(workspaceRoot, name),
+      );
+      for (const folder of [...blocked, path.join(workspaceRoot, "api", ".git")]) {
+        yield* fileSystem.makeDirectory(folder, { recursive: true });
+      }
+      let stuckListings = 0;
+      const stalling: FileSystem.FileSystem = {
+        ...fileSystem,
+        readDirectory: (folder, options) =>
+          blocked.includes(folder)
+            ? Effect.suspend(() => {
+                stuckListings += 1;
+                return Effect.never;
+              })
+            : fileSystem.readDirectory(folder, options),
+      };
+
+      const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot).pipe(
+        Effect.provideService(FileSystem.FileSystem, stalling),
+        Effect.timeoutOption("10 seconds"),
+        TestClock.withLive,
+      );
+
+      assert.deepEqual(
+        Option.map(found, (folders) => folders.map((folder) => folder.path)),
+        Option.some([path.join(workspaceRoot, "api")]),
+      );
+      // Node's default libuv pool has four workers; stuck listings must leave some for other I/O.
+      assert.isBelow(stuckListings, 4);
+    }),
   );
 
   it.effect("reports each tracked folder's state and grants a thread the ones outside", () =>
