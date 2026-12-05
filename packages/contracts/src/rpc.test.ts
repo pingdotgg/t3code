@@ -5,6 +5,10 @@ import * as Schema from "effect/Schema";
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
+import { UsageAccessRequest } from "./usage.ts";
+
+const decodeUsageAccessRequest = Schema.decodeUnknownSync(UsageAccessRequest);
+const encodeUsageAccessRequest = Schema.encodeSync(UsageAccessRequest);
 
 describe("WebSocket RPC contracts", () => {
   it("only accepts asset and upload URLs on their own server routes", () => {
@@ -78,5 +82,15 @@ describe("WebSocket RPC contracts", () => {
 
     expect(Exit.isSuccess(decode({ ...request, path: null }))).toBe(true);
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
+  });
+
+  it("keeps edge whitespace in usage access paths and rejects blank ones", () => {
+    const request = { instanceId: "pi", driver: "pi", provider: "pi" };
+    const paths = [" /tmp/pi-sessions", "/tmp/pi-sessions "];
+    const decoded = decodeUsageAccessRequest({ ...request, paths });
+
+    expect(decoded.paths).toEqual(paths);
+    expect(encodeUsageAccessRequest(decoded).paths).toEqual(paths);
+    expect(() => decodeUsageAccessRequest({ ...request, paths: ["   "] })).toThrow();
   });
 });
