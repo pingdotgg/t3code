@@ -496,9 +496,14 @@ describe("workspace area focus", () => {
     section.append(list);
     page.element.append(section);
     list.focus();
+    const frames: FrameRequestCallback[] = [];
+    using _frames = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => frames.push(callback));
     section.hidden = true;
-    await vi.waitFor(() => expect(document.activeElement).toBe(document.body));
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    // The browser's focus fixup for the hidden list, without waiting for its next frame.
+    list.blur();
+    for (const frame of frames.splice(0)) frame(0);
     expect(document.activeElement).toBe(document.body);
   });
 
