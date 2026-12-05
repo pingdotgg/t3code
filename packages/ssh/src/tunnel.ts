@@ -592,11 +592,31 @@ fi
 exec "$T3_RUNTIME_DIR/t3" "$@"
 `;
 
-// kill -0 also passes for a zombie, a reused PID and, on Linux, a thread ID,
-// which ps does not list. Only the serve command the launcher started counts;
-// where ps cannot look up a PID at all, trust kill -0.
-const REMOTE_MANAGED_SERVER_RUNNING_SCRIPT = `managed_server_running() {
+// kill -0 also passes for a zombie, a thread ID, and for root any account's process, so a PID
+// counts only as a live process of this account: ps, else /proc (BusyBox ps has no -p), else
+// not at all. A managed server must also run the launcher's serve command where ps shows it.
+const REMOTE_MANAGED_SERVER_RUNNING_SCRIPT = `pid_ours() {
   [ -n "$1" ] && kill -0 "$1" 2>/dev/null || return 1
+  if OWNER_STAT="$(ps -o stat= -p "$1" 2>/dev/null)" &&
+    OWNER_UID="$(ps -o uid= -p "$1" 2>/dev/null)"; then
+    case "$OWNER_STAT" in
+      "" | *Z*) return 1 ;;
+    esac
+  elif [ -r "/proc/$1/status" ]; then
+    OWNER_STAT="$(sed -n 's/^State:[[:space:]]*\\([A-Za-z]\\).*/\\1/p' "/proc/$1/status" 2>/dev/null || true)"
+    OWNER_UID="$(sed -n 's/^Uid:[[:space:]]*[0-9]*[[:space:]]*\\([0-9]*\\).*/\\1/p' "/proc/$1/status" 2>/dev/null || true)"
+    # A thread has a status file too, under its process's Tgid.
+    [ "$(sed -n 's/^Tgid:[[:space:]]*//p' "/proc/$1/status" 2>/dev/null || true)" = "$1" ] || return 1
+    case "$OWNER_STAT" in
+      "" | Z | X) return 1 ;;
+    esac
+  else
+    return 1
+  fi
+  [ "$(printf '%s' "$OWNER_UID" | tr -d '[:space:]')" = "$(id -u 2>/dev/null)" ]
+}
+managed_server_running() {
+  pid_ours "$1" || return 1
   if MANAGED_ARGS="$(ps -ww -o args= -p "$1" 2>/dev/null)"; then
     case "$MANAGED_ARGS" in
       *" serve --host 127.0.0.1 --port "[0-9]*) return 0 ;;
@@ -750,25 +770,6 @@ server_running() {
     *Z*) return 1 ;;
   esac
 }
-# A runtime record vouches for its port only while its server is alive, not a zombie, and
-# runs as this account: root can signal any account's process. BusyBox ps has no -p, so
-# Linux falls back to /proc; when neither can tell, the record is not trusted.
-runtime_server_ours() {
-  [ -n "$1" ] && kill -0 "$1" 2>/dev/null || return 1
-  if RUNTIME_STAT="$(ps -o stat= -p "$1" 2>/dev/null)" &&
-    RUNTIME_UID="$(ps -o uid= -p "$1" 2>/dev/null)"; then
-    :
-  elif [ -r "/proc/$1/status" ]; then
-    RUNTIME_STAT="$(sed -n 's/^State:[[:space:]]*\\([A-Za-z]\\).*/\\1/p' "/proc/$1/status" 2>/dev/null || true)"
-    RUNTIME_UID="$(sed -n 's/^Uid:[[:space:]]*\\([0-9]*\\).*/\\1/p' "/proc/$1/status" 2>/dev/null || true)"
-  else
-    return 1
-  fi
-  case "$RUNTIME_STAT" in
-    "" | *Z* | *X*) return 1 ;;
-  esac
-  [ "$(printf '%s' "$RUNTIME_UID" | tr -d '[:space:]')" = "$(id -u)" ]
-}
 # An older client replacing a same-or-newer server would run below the database's migrations.
 keeps_running_server() {
   [ "$T3_ARCHIVE_MODE" = "1" ] &&
@@ -870,7 +871,7 @@ DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port 2>/dev/null || true)"
 DEFAULT_RUNTIME_PID=""
 DEFAULT_REMOTE_PORT=""
 ADOPTED_PID=""
-if [ -n "$DEFAULT_RUNTIME_INFO" ] && runtime_server_ours "\${DEFAULT_RUNTIME_INFO%% *}"; then
+if [ -n "$DEFAULT_RUNTIME_INFO" ] && pid_ours "\${DEFAULT_RUNTIME_INFO%% *}"; then
   DEFAULT_RUNTIME_PID="\${DEFAULT_RUNTIME_INFO%% *}"
   DEFAULT_REMOTE_PORT="\${DEFAULT_RUNTIME_INFO#* }"
 else

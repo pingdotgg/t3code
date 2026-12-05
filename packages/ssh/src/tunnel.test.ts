@@ -2114,6 +2114,20 @@ describe("SSH launch during desktop update", () => {
       }),
   );
 
+  // Root passes kill -0 for any PID, so a recycled PID with a matching command line is not enough.
+  it.effect(
+    "starts a server instead of trusting a managed record whose PID another account runs",
+    () =>
+      Effect.gen(function* () {
+        const result = runLauncher(yield* captureLauncher, {
+          recordedKind: "managed",
+          recordedServer: { uid: 4_242_424 },
+        });
+        assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+        assert.isTrue(result.events.some((event) => event.startsWith("start ")));
+      }),
+  );
+
   it.effect.skipIf(!NodeFS.existsSync("/proc/self/status"))(
     "checks a runtime record's server through /proc where ps has no -p",
     () =>
