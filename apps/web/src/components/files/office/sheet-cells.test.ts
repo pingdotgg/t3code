@@ -240,6 +240,8 @@ describe("settleMerges", () => {
     expect(toH1).toEqual({ anchor: cell(0, 0), focus: cell(0, 7) });
     expect(press(toH1, ["ArrowLeft", "ArrowLeft"], a1c1e1g1)).toEqual(toD1);
     expect(press(toD1, ["ArrowLeft"], a1c1e1g1)).toEqual(selectionAt(cell(0, 0)));
+    const all = { anchor: cell(0, 0), focus: cell(0, 2) };
+    expect(press(all, ["ArrowLeft"], a1c1e1g1)).toEqual(selectionAt(cell(0, 0)));
 
     const b2d3 = [box(1, 1, 2, 3)];
     const toE4 = press(selectionAt(cell(1, 1)), ["ArrowRight", "ArrowDown"], b2d3);
@@ -287,5 +289,10 @@ describe("settleMerges", () => {
       anchor: cell(0, 0),
       focus: cell(19, 4),
     });
+    const b1e1 = [box(0, 1, 0, 4)];
+    const toB1 = press(selectionAt(cell(0, 0)), ["ArrowRight"], b1e1);
+    expect(press(toB1, ["ArrowRight"], b1e1, { ...table, shiftKey: false })).toEqual(
+      selectionAt(cell(0, 1)),
+    );
   });
 });

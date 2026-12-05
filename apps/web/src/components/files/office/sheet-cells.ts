@@ -118,7 +118,8 @@ export function coverMerges(range: CellRange, merges: readonly CellRange[]): Cel
 /**
  * Moves a selection around merged cells like Excel: a range steps past merged cells (see `stepRange`); a collapsed
  * move into one selects its first cell unless that cell is hidden, and a step that stays inside the merged cell it
- * started from steps past it. `extend` is false for Ctrl/Cmd moves, which jump and keep the engine's range.
+ * started from steps past it. `extend` is false for Ctrl/Cmd moves, which jump: they keep the engine's range and
+ * leave a range on the first cell of the merged cell they land in.
  */
 export function settleMerges(
   previous: Selection,
@@ -133,7 +134,11 @@ export function settleMerges(
 
   if (!merge) return next;
 
-  if (sameCell(previous.anchor, next.focus) || !contains(merge, previous.focus))
+  if (
+    sameCell(previous.anchor, next.focus) ||
+    (!extend && !collapsed(previous)) ||
+    !contains(merge, previous.focus)
+  )
     return selectionAt(mergeFocus(next.focus, merge, hidden));
 
   const cell = {
@@ -173,6 +178,7 @@ function stepRange(previous: Selection, next: Selection, merges: readonly CellRa
     return sameMerge(anchor, focus, merges) ? selectionAt(anchor) : next;
 
   const growing = to > from ? to > anchor[axis] : to < anchor[axis];
+  if (!growing && sameMerge(anchor, focus, merges)) return selectionAt(anchor);
   if (growing || same(covered, cover(anchor[axis]))) {
     const edge = past(
       from,
