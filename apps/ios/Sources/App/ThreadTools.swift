@@ -118,13 +118,12 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     }
 
     private func placeButtons() {
-        (parent as? PairedToolPage)?.showSwitcher(buttons)
+        (parent as? ToolPane)?.showSwitcher(buttons)
         updateToolbar(topViewController)
     }
 
     private func updateToolbar(_ page: UIViewController?) {
-        let paired = parent is PairedToolPage || (parent == nil && workspace?.isPaired == true)
-        let items = paired ? [] : buttons
+        let items = parent is ToolPane || presentingViewController == nil ? [] : buttons
         page?.toolbarItems = items
         setToolbarHidden(items.count < 2, animated: false)
         if !isToolbarHidden, let table = page as? UITableViewController {

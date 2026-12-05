@@ -38,6 +38,7 @@
 "1 day" = "1 dia";
 "1 token" = "1 token";
 "[Image]" = "[Imagem]";
+"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "Após a confirmação do salvamento, as cópias de recuperação desse arquivo serão apagadas deste dispositivo. Se quiser manter alguma, cancele e exporte essa cópia pelo menu do nome do arquivo.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "O convidado vê toda a thread, inclusive a saída dos comandos e o raciocínio. Você revisa cada mensagem antes de enviá-la ao agente.";
 "A new draft includes this URL. Check the branch before sending." = "Um novo rascunho inclui esta URL. Confira a branch antes de enviar.";
 "A rule in the agent’s settings requires approval even with full access." = "Uma regra nas configurações do agente exige aprovação mesmo com acesso total.";
@@ -399,6 +400,7 @@
 "Default order" = "Ordem padrão";
 "Default permissions" = "Permissões padrão";
 "Delete" = "Excluir";
+"Delete Recovery Copies" = "Apagar cópias de recuperação";
 "Delete and Switch" = "Excluir e trocar de conta";
 "Delete draft" = "Excluir rascunho";
 "Delete draft?" = "Excluir este rascunho?";
@@ -761,6 +763,7 @@
 "Next in queue" = "Próximo da fila";
 "Next machine" = "Próxima máquina";
 "Next message starts a fresh session" = "Sua próxima mensagem inicia uma nova sessão";
+"Next part" = "Próxima parte";
 "Next Result" = "Próximo resultado";
 "Next run" = "Próxima execução";
 "Next run %@" = "Próxima execução %@";
@@ -872,6 +875,7 @@
 "Parent folder" = "Pasta pai";
 "Parent run" = "Execução pai";
 "Parentheses" = "Parênteses";
+"Part %lld of %lld" = "Parte %lld de %lld";
 "Partial file. Open the full file from the menu." = "Arquivo parcial. Abra o arquivo completo pelo menu.";
 "Passing" = "Bem-sucedidas";
 "Paste" = "Colar";
@@ -890,6 +894,7 @@
 "Plan mode" = "Modo de planejamento";
 "Post" = "Publicar";
 "Preparing triage on %@…" = "Preparando diagnóstico em %@…";
+"Previous part" = "Parte anterior";
 "Previous Result" = "Resultado anterior";
 "Processed tokens" = "Tokens processados";
 "Product" = "Produto";
@@ -1080,6 +1085,7 @@
 "Same repository path" = "Mesmo caminho do repositório";
 "Save" = "Salvar";
 "Save Anyway" = "Salvar mesmo assim";
+"Save and delete recovery copies?" = "Salvar e apagar as cópias de recuperação?";
 "Save current view" = "Salvar visualização atual";
 "Save current view…" = "Salvar visualização atual…";
 "Save damaged file to Files" = "Salvar arquivo danificado em Arquivos";
@@ -1320,6 +1326,7 @@
 "The request was declined or failed." = "A solicitação foi recusada ou falhou.";
 "The requests changed. Review them before sending." = "As solicitações mudaram. Confira antes de enviar.";
 "The response has no request ID." = "A resposta não inclui o ID da solicitação.";
+"The server already has your draft." = "Seu rascunho já está salvo no servidor.";
 "The server and this app use different versions of the T3 Code protocol." = "O servidor e o app usam versões diferentes do protocolo do T3 Code.";
 "The server at this address is a different environment." = "O servidor neste endereço pertence a outro ambiente.";
 "The server could not prepare the upload." = "O servidor não conseguiu preparar o envio.";

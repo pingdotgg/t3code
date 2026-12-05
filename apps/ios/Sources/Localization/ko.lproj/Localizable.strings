@@ -38,6 +38,7 @@
 "1 day" = "1일";
 "1 token" = "토큰 1개";
 "[Image]" = "[이미지]";
+"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "저장이 확인되면 이 기기에 저장된 해당 파일의 복구용 사본이 삭제됩니다. 보관할 사본이 있으면 취소한 후 파일 이름 메뉴에서 내보내세요.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "게스트는 명령 출력과 추론을 포함한 전체 스레드를 볼 수 있습니다. 각 메시지를 검토한 후 에이전트에게 보냅니다.";
 "A new draft includes this URL. Check the branch before sending." = "새 초안에 이 URL이 포함됩니다. 보내기 전에 브랜치를 확인하세요.";
 "A rule in the agent’s settings requires approval even with full access." = "에이전트 설정의 규칙에 따라 전체 액세스 권한이 있어도 승인이 필요합니다.";
@@ -399,6 +400,7 @@
 "Default order" = "기본 순서";
 "Default permissions" = "기본 권한";
 "Delete" = "삭제";
+"Delete Recovery Copies" = "복구용 사본 삭제";
 "Delete and Switch" = "삭제하고 전환";
 "Delete draft" = "초안 삭제";
 "Delete draft?" = "이 초안을 삭제할까요?";
@@ -761,6 +763,7 @@
 "Next in queue" = "다음 실행 순서";
 "Next machine" = "다음 컴퓨터";
 "Next message starts a fresh session" = "다음 메시지부터 새 세션이 시작됩니다";
+"Next part" = "다음 구간";
 "Next Result" = "다음 검색 결과";
 "Next run" = "다음 실행";
 "Next run %@" = "다음 실행 %@";
@@ -872,6 +875,7 @@
 "Parent folder" = "상위 폴더";
 "Parent run" = "상위 실행";
 "Parentheses" = "소괄호";
+"Part %lld of %lld" = "구간 %lld/%lld";
 "Partial file. Open the full file from the menu." = "파일의 일부입니다. 메뉴에서 전체 파일을 여세요.";
 "Passing" = "통과";
 "Paste" = "붙여넣기";
@@ -890,6 +894,7 @@
 "Plan mode" = "계획 모드";
 "Post" = "게시";
 "Preparing triage on %@…" = "%@에서 문제 진단 준비 중…";
+"Previous part" = "이전 구간";
 "Previous Result" = "이전 검색 결과";
 "Processed tokens" = "처리된 토큰";
 "Product" = "제품";
@@ -1080,6 +1085,7 @@
 "Same repository path" = "저장소 경로가 같은 프로젝트";
 "Save" = "저장";
 "Save Anyway" = "그래도 저장";
+"Save and delete recovery copies?" = "저장하고 복구용 사본을 삭제할까요?";
 "Save current view" = "현재 보기 저장";
 "Save current view…" = "현재 보기 저장…";
 "Save damaged file to Files" = "손상된 파일을 파일 앱에 저장";
@@ -1320,6 +1326,7 @@
 "The request was declined or failed." = "요청이 거절되었거나 실패했습니다.";
 "The requests changed. Review them before sending." = "요청이 변경되었습니다. 보내기 전에 확인하세요.";
 "The response has no request ID." = "응답에 요청 ID가 없습니다.";
+"The server already has your draft." = "초안이 이미 서버에 저장되어 있습니다.";
 "The server and this app use different versions of the T3 Code protocol." = "서버와 앱의 T3 Code 프로토콜 버전이 다릅니다.";
 "The server at this address is a different environment." = "이 주소의 서버는 다른 환경입니다.";
 "The server could not prepare the upload." = "서버가 업로드를 준비하지 못했습니다.";

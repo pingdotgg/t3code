@@ -16,7 +16,7 @@ final class InlineSourceTextView: AccessibleTextView {
     private weak var keys: SourceKeys?
     private var lastSize = CGSize.zero
     private var caretWasVisible = false
-    private var followedInsertion: (range: NSRange, atTop: Bool)?
+    private var followedInsertion: (range: NSRange, atTop: Bool, distance: CGFloat?)?
     private var reading: SourcePosition?
     private var positioning = false
     private var highlight: (start: Int, end: Int, view: UIView)? {
@@ -61,7 +61,7 @@ final class InlineSourceTextView: AccessibleTextView {
 
     func revealInsertionOnLayout() {
         reading = nil
-        followedInsertion = (selectedRange, contentOffset.y <= -adjustedContentInset.top + 0.5)
+        followedInsertion = (selectedRange, contentOffset.y <= -adjustedContentInset.top + 0.5, nil)
         setNeedsLayout()
     }
 
@@ -306,8 +306,7 @@ final class InlineSourceTextView: AccessibleTextView {
             // first line and insertion still fit together.
             let top = -adjustedContentInset.top
             if abs(contentOffset.y - top) > 0.5 { contentOffset.y = top }
-        } else if follow, !isDragging, !isDecelerating,
-                  caret.minY < bounds.minY || caret.maxY > bounds.maxY {
+        } else if follow, !isTracking, !isDecelerating {
             // After rewrapping, distant line positions can still be estimates.
             if !bounds.insetBy(dx: 0, dy: -bounds.height).intersects(caret),
                let layout = textLayoutManager, let content = layout.textContentManager,
@@ -315,9 +314,25 @@ final class InlineSourceTextView: AccessibleTextView {
                 layout.textViewportLayoutController.relocateViewport(to: location)
                 caret = insertion ?? caret
             }
-            let y = caret.minY < bounds.minY ? caret.minY - 6 : caret.maxY + 6 - bounds.height
-            // contentSize can still describe the old width after TextKit moves the caret.
-            let target = max(0, y)
+            // After a fold UIKit can leave the caret on the last visible row,
+            // hiding the rest of a wrapped line. Keep its original place on screen.
+            let page = bounds.inset(by: adjustedContentInset)
+            if followedInsertion?.distance == nil, page.contains(caret) {
+                followedInsertion?.distance = caret.minY - page.minY
+            }
+            let y: CGFloat
+            if let distance = followedInsertion?.distance, distance + caret.height <= page.height {
+                // The document can get shorter when fewer lines wrap.
+                let end = max(contentSize.height, caret.maxY + textContainerInset.bottom)
+                y = min(caret.minY - distance, end - page.height)
+            } else if caret.minY < page.minY {
+                y = caret.minY - 6
+            } else if caret.maxY > page.maxY {
+                y = caret.maxY + 6 - page.height
+            } else {
+                y = page.minY
+            }
+            let target = max(0, y) - adjustedContentInset.top
             if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
         }
         caretWasVisible = bounds.intersects(caret)

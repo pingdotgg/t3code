@@ -18,7 +18,7 @@ final class DirectFileTests: XCTestCase {
             return files
         }
 
-        let files = select("/project/main.swift")
+        let files = select("/project/main.ts")
         XCTAssertTrue(tools.topViewController is SourceFileViewController)
         tools.popViewController(animated: false)
         XCTAssertTrue(tools.topViewController === files)

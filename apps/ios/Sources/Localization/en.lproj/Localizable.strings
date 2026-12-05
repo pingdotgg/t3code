@@ -94,6 +94,7 @@
 "No matching project for %@ on %@." = "No matching project for %@ on %@.";
 "No projects found on %@." = "No projects found on %@.";
 "Open on %@" = "Open on %@";
+"Part %lld of %lld" = "Part %lld of %lld";
 "Preparing triage on %@…" = "Preparing triage on %@…";
 "Pull into %@?" = "Pull into %@?";
 "Push %@?" = "Push %@?";

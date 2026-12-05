@@ -38,6 +38,7 @@
 "1 day" = "1 dzień";
 "1 token" = "1 token";
 "[Image]" = "[Obraz]";
+"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "Po potwierdzeniu zapisu kopie zapasowe tego pliku zostaną usunięte z urządzenia. Aby zachować wybrane kopie, stuknij „Anuluj” i wyeksportuj je z menu dostępnego po stuknięciu nazwy pliku.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Gość widzi cały wątek, w tym wyniki poleceń i rozumowanie. Sprawdzasz każdą wiadomość, zanim trafi do agenta.";
 "A new draft includes this URL. Check the branch before sending." = "Nowa wersja robocza zawiera ten adres URL. Przed wysłaniem sprawdź gałąź.";
 "A rule in the agent’s settings requires approval even with full access." = "Reguła w ustawieniach agenta wymaga zatwierdzenia nawet przy pełnym dostępie.";
@@ -399,6 +400,7 @@
 "Default order" = "Kolejność domyślna";
 "Default permissions" = "Domyślne uprawnienia";
 "Delete" = "Usuń";
+"Delete Recovery Copies" = "Usuń kopie zapasowe";
 "Delete and Switch" = "Usuń i zmień konto";
 "Delete draft" = "Usuń szkic";
 "Delete draft?" = "Usunąć ten szkic?";
@@ -761,6 +763,7 @@
 "Next in queue" = "Następne w kolejce";
 "Next machine" = "Następny komputer";
 "Next message starts a fresh session" = "Twoja następna wiadomość rozpocznie nową sesję";
+"Next part" = "Następna część";
 "Next Result" = "Następny wynik";
 "Next run" = "Następne uruchomienie";
 "Next run %@" = "Następne uruchomienie %@";
@@ -872,6 +875,7 @@
 "Parent folder" = "Folder nadrzędny";
 "Parent run" = "Uruchomienie nadrzędne";
 "Parentheses" = "Nawiasy okrągłe";
+"Part %lld of %lld" = "Część %lld z %lld";
 "Partial file. Open the full file from the menu." = "To fragment pliku. Otwórz cały plik z menu.";
 "Passing" = "Zaliczone";
 "Paste" = "Wklej";
@@ -890,6 +894,7 @@
 "Plan mode" = "Tryb planowania";
 "Post" = "Opublikuj";
 "Preparing triage on %@…" = "Przygotowywanie diagnostyki na komputerze %@…";
+"Previous part" = "Poprzednia część";
 "Previous Result" = "Poprzedni wynik";
 "Processed tokens" = "Przetworzone tokeny";
 "Product" = "Produkt";
@@ -1080,6 +1085,7 @@
 "Same repository path" = "Ta sama ścieżka repozytorium";
 "Save" = "Zapisz";
 "Save Anyway" = "Zapisz mimo to";
+"Save and delete recovery copies?" = "Zapisać i usunąć kopie zapasowe?";
 "Save current view" = "Zapisz bieżący widok";
 "Save current view…" = "Zapisz bieżący widok…";
 "Save damaged file to Files" = "Zachowaj uszkodzony plik w aplikacji Pliki";
@@ -1320,6 +1326,7 @@
 "The request was declined or failed." = "Żądanie odrzucono lub nie udało się go wykonać.";
 "The requests changed. Review them before sending." = "Żądania się zmieniły. Sprawdź je przed wysłaniem.";
 "The response has no request ID." = "W odpowiedzi brakuje identyfikatora żądania.";
+"The server already has your draft." = "Twój szkic jest już zapisany na serwerze.";
 "The server and this app use different versions of the T3 Code protocol." = "Serwer i aplikacja używają różnych wersji protokołu T3 Code.";
 "The server at this address is a different environment." = "Serwer pod tym adresem to inne środowisko.";
 "The server could not prepare the upload." = "Serwer nie mógł przygotować przesyłania.";

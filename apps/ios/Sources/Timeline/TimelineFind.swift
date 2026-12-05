@@ -5,31 +5,35 @@ struct TimelineMatch: Equatable, Sendable {
     let range: NSRange
 }
 
-private struct TimelineQuery: Equatable, Sendable {
+struct TimelineQuery: Equatable, Sendable {
     let text: String
     let options: NSString.CompareOptions
     let matchStart: Bool
     let matchEnd: Bool
 
     func ranges(in string: String) -> [NSRange] {
-        guard !text.isEmpty else { return [] }
+        var results: [NSRange] = []
+        visit(in: string) { results.append($0); return true }
+        return results
+    }
+
+    func visit(in string: String, from start: Int = 0, while visit: (NSRange) -> Bool) {
+        guard !text.isEmpty else { return }
         let source = string as NSString
         let word = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_"))
         func isWord(_ index: Int) -> Bool {
             guard index >= 0, index < source.length, let scalar = UnicodeScalar(source.character(at: index)) else { return false }
             return word.contains(scalar)
         }
-        var results: [NSRange] = []
-        var offset = 0
-        while offset < source.length {
+        var offset = start
+        while offset < source.length && !Task.isCancelled {
             let range = source.range(of: text, options: options, range: NSRange(location: offset, length: source.length - offset))
             guard range.location != NSNotFound, range.length > 0 else { break }
             offset = NSMaxRange(range)
             if matchStart && isWord(range.location - 1) { continue }
             if matchEnd && isWord(offset) { continue }
-            results.append(range)
+            if !visit(range) { break }
         }
-        return results
     }
 }
 
@@ -75,6 +79,7 @@ private actor TimelineSearchIndex {
                 }
             }
             let ranges = query.ranges(in: text)
+            guard !Task.isCancelled else { return ([], nil) }
             documents[item.id] = Document(revision: item.revision, text: text, query: query, ranges: ranges)
             results.append(contentsOf: ranges.map { TimelineMatch(id: item.id, range: $0) })
         }

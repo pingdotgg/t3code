@@ -38,6 +38,7 @@
 "1 day" = "1 día";
 "1 token" = "1 token";
 "[Image]" = "[Imagen]";
+"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "Cuando se confirme el guardado, se eliminarán de este dispositivo las copias de recuperación del archivo. Si quieres conservar alguna, cancela y expórtala desde el menú del nombre del archivo.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "El invitado ve todo el hilo, incluidas la salida de comandos y el razonamiento. Revisas cada mensaje antes de que llegue al agente.";
 "A new draft includes this URL. Check the branch before sending." = "Un borrador nuevo incluye esta URL. Comprueba la rama antes de enviar.";
 "A rule in the agent’s settings requires approval even with full access." = "Una regla en los ajustes del agente exige aprobación incluso con acceso completo.";
@@ -399,6 +400,7 @@
 "Default order" = "Orden predeterminado";
 "Default permissions" = "Permisos predeterminados";
 "Delete" = "Eliminar";
+"Delete Recovery Copies" = "Eliminar copias de recuperación";
 "Delete and Switch" = "Eliminar y cambiar de cuenta";
 "Delete draft" = "Eliminar borrador";
 "Delete draft?" = "¿Eliminar este borrador?";
@@ -761,6 +763,7 @@
 "Next in queue" = "Siguiente en la cola";
 "Next machine" = "Siguiente equipo";
 "Next message starts a fresh session" = "Tu próximo mensaje inicia una sesión nueva";
+"Next part" = "Parte siguiente";
 "Next Result" = "Resultado siguiente";
 "Next run" = "Próxima ejecución";
 "Next run %@" = "Próxima ejecución %@";
@@ -872,6 +875,7 @@
 "Parent folder" = "Carpeta superior";
 "Parent run" = "Ejecución superior";
 "Parentheses" = "Paréntesis";
+"Part %lld of %lld" = "Parte %lld de %lld";
 "Partial file. Open the full file from the menu." = "Archivo parcial. Abre el archivo completo desde el menú.";
 "Passing" = "Correctas";
 "Paste" = "Pegar";
@@ -890,6 +894,7 @@
 "Plan mode" = "Modo de planificación";
 "Post" = "Publicar";
 "Preparing triage on %@…" = "Preparando el diagnóstico en %@…";
+"Previous part" = "Parte anterior";
 "Previous Result" = "Resultado anterior";
 "Processed tokens" = "Tokens procesados";
 "Product" = "Producto";
@@ -1080,6 +1085,7 @@
 "Same repository path" = "Misma ruta del repositorio";
 "Save" = "Guardar";
 "Save Anyway" = "Guardar de todos modos";
+"Save and delete recovery copies?" = "¿Guardar y eliminar las copias de recuperación?";
 "Save current view" = "Guardar vista actual";
 "Save current view…" = "Guardar vista actual…";
 "Save damaged file to Files" = "Guardar archivo dañado en Archivos";
@@ -1320,6 +1326,7 @@
 "The request was declined or failed." = "La solicitud se rechazó o falló.";
 "The requests changed. Review them before sending." = "Las solicitudes cambiaron. Revísalas antes de enviar.";
 "The response has no request ID." = "La respuesta no incluye el ID de la solicitud.";
+"The server already has your draft." = "Tu borrador ya está guardado en el servidor.";
 "The server and this app use different versions of the T3 Code protocol." = "El servidor y la app usan versiones distintas del protocolo de T3 Code.";
 "The server at this address is a different environment." = "El servidor de esta dirección pertenece a otro entorno.";
 "The server could not prepare the upload." = "El servidor no pudo preparar la subida.";

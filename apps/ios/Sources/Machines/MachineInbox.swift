@@ -38,14 +38,16 @@ struct MachineInbox: Sendable {
     static func name(_ machine: SavedEnvironment, among machines: [SavedEnvironment]) -> String {
         let others = machines.filter { $0.id != machine.id && $0.name == machine.name }
         guard !others.isEmpty else { return machine.name }
-        let sameAddress = others.filter { $0.address == machine.address }
-        guard !sameAddress.isEmpty else { return machine.address }
-        // Several machines can share both a display name and a relay hostname.
+        // Connect can change its address while a chat stays open.
+        if !machine.isCloud, !others.contains(where: { !$0.isCloud && $0.address == machine.address }) {
+            return machine.address
+        }
         var count = 4
-        while count < machine.id.count && sameAddress.contains(where: { $0.id.suffix(count) == machine.id.suffix(count) }) {
+        while count < machine.id.count && others.contains(where: { $0.id.suffix(count) == machine.id.suffix(count) }) {
             count += 1
         }
-        return machine.name + " · " + machine.id.suffix(count)
+        let marker = count < machine.id.count ? "…" : ""
+        return machine.name + " · " + marker + machine.id.suffix(count)
     }
 
     @concurrent static func build(machine: SavedEnvironment, shell: ShellSnapshot, tags: SidebarTags,

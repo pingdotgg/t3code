@@ -2,29 +2,41 @@ import UIKit
 
 final class ToolOutputTextView: AccessibleTextView {
     weak var searchBar: ToolFindBar?
+    weak var parts: OutputParts?
 
     override func find(_ sender: Any?) { searchBar?.open() }
     override func findNext(_ sender: Any?) { searchBar?.forward() }
     override func findPrevious(_ sender: Any?) { searchBar?.back() }
 
-    // The keyboard can resize the viewport after Find scrolls. Keep UIKit's
-    // exact match until the reader scrolls away or the search changes.
+    // Keep the result in view while the keyboard moves, including when Find closes.
     private var match: UITextRange?
     private var scheduled = false
-    private var restoringPosition = false
     private var repairedViewport = false
+    private var highlightRange: NSRange?
 
-    override func scrollRangeToVisible(_ range: UITextRange, inDocument document: (any NSCopying & NSObjectProtocol)?) {
-        highlight(range)
-        guard !restoringPosition else { return }
+    var searchSource: String { parts.map { $0.source as String } ?? textStorage.string }
+    var searchOffset: Int { (parts?.offset ?? 0) + (highlightRange?.location ?? selectedRange.location) }
+
+    func showMatch(_ result: NSRange, follow: Bool) {
+        if !follow, let parts, !parts.contains(result) { return }
+        clearHighlight(keepPosition: false)
+        let span = parts?.show(result) ?? result
+        guard let start = position(from: beginningOfDocument, offset: span.location),
+              let end = position(from: start, offset: span.length),
+              let range = textRange(from: start, to: end) else { return }
+        textStorage.addAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue,
+                                   .underlineColor: UIColor.systemOrange,
+                                   .backgroundColor: UIColor.systemOrange.withAlphaComponent(0.25)], range: span)
+        highlightRange = span
+        guard follow else { return }
         match = range
         repairedViewport = false
         selectedTextRange = range
         // Jump once on a new result. After rewrapping, following estimated
         // rectangles alone can scroll through the whole log a page at a time.
-        if let index = highlightRange?.location, let layout = textLayoutManager,
+        if let layout = textLayoutManager,
            let content = layout.textContentManager,
-           let start = content.location(content.documentRange.location, offsetBy: index),
+           let start = content.location(content.documentRange.location, offsetBy: span.location),
            let visible = layout.textViewportLayoutController.viewportRange, !visible.contains(start) {
             layout.textViewportLayoutController.relocateViewport(to: start)
             setNeedsLayout()
@@ -79,13 +91,13 @@ final class ToolOutputTextView: AccessibleTextView {
     // After a fold, TextKit can assign the match the same rectangle as an
     // earlier line. If the visible characters disagree, measure them together.
     private func checkVisibleMatch() {
-        guard !repairedViewport, let highlightRange,
+        guard !repairedViewport, let match,
               let layout = textLayoutManager, let content = layout.textContentManager else { return }
         let viewport = layout.textViewportLayoutController
         guard viewport.viewportBounds.intersects(bounds.offsetBy(dx: -textContainerInset.left, dy: -textContainerInset.top)),
               let visible = viewport.viewportRange, !visible.isEmpty,
-              let start = content.location(content.documentRange.location, offsetBy: highlightRange.location),
-              !visible.contains(start), let end = content.location(start, offsetBy: highlightRange.length),
+              let start = content.location(content.documentRange.location, offsetBy: offset(from: beginningOfDocument, to: match.start)),
+              !visible.contains(start), let end = content.location(start, offsetBy: offset(from: match.start, to: match.end)),
               let target = NSTextRange(location: start, end: end) else { return }
         repairedViewport = true
         let range = visible.union(target)
@@ -95,11 +107,9 @@ final class ToolOutputTextView: AccessibleTextView {
         setNeedsLayout()
     }
 
-    // UIKit's text highlight can stay on the old row after a fold. Draw the
-    // marker with the text and keep the original diff and link colors.
-    private var highlightRange: NSRange?
-
-    private func highlight(_ range: UITextRange?) {
+    func clearHighlight(keepPosition: Bool) {
+        if !keepPosition { match = nil }
+        selectedRange.length = 0
         if let highlightRange {
             textStorage.beginEditing()
             textStorage.removeAttribute(.underlineStyle, range: highlightRange)
@@ -108,38 +118,27 @@ final class ToolOutputTextView: AccessibleTextView {
             self.highlightRange = nil
             textStorage.endEditing()
         }
-        guard let range else { return }
-        let span = NSRange(location: offset(from: beginningOfDocument, to: range.start),
-                           length: offset(from: range.start, to: range.end))
-        textStorage.addAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue,
-                                   .underlineColor: UIColor.systemOrange,
-                                   .backgroundColor: UIColor.systemOrange.withAlphaComponent(0.25)], range: span)
-        highlightRange = span
-    }
-
-    override func clearAllDecoratedFoundText() {
-        highlight(nil)
-        match = nil
-        super.clearAllDecoratedFoundText()
+        if keepPosition { scheduleMatchCheck() }
     }
 
     func replaceOutput(_ output: NSAttributedString) {
         let start = highlightRange?.location ?? selectedRange.location
         let keepPosition = match == nil && (highlightRange != nil || searchBar?.isHidden == true)
-        highlight(nil)
+        clearHighlight(keepPosition: false)
         let update = {
             self.attributedText = output
             guard let find = self.searchBar, !find.isHidden else { return }
             self.selectedRange = NSRange(location: min(start, output.length), length: 0)
-            find.search()
+            find.search(keepingPosition: keepPosition)
         }
         guard keepPosition else { return update() }
-        restoringPosition = true
         preservingReadingPosition(update)
-        restoringPosition = false
     }
 
-    func stopFollowingMatch() { match = nil }
+    func stopFollowingMatch() {
+        match = nil
+        searchBar?.beganReading()
+    }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
         stopFollowingMatch()
@@ -178,7 +177,13 @@ final class ToolOutputTextView: AccessibleTextView {
     }
 }
 
-class OutputReaderController: UIViewController, UITextViewDelegate {
+// Both kinds of reader belong to the chat below them when two chats share a window.
+protocol ChatOutput: UIViewController {
+    var onRead: (() -> Void)? { get set }
+    func findInOutput()
+}
+
+class OutputReaderController: UIViewController, UITextViewDelegate, ChatOutput {
     var onRead: (() -> Void)?
     let text = ToolOutputTextView(frame: .zero, textContainer: nil)
     private(set) lazy var find = ToolFindBar(text: text)
@@ -190,8 +195,6 @@ class OutputReaderController: UIViewController, UITextViewDelegate {
         text.isEditable = false
         text.delegate = self
         text.accessibilityBeginReading = { [weak self] in self?.text.stopFollowingMatch() }
-        // UITextView requires Find to be enabled even with a separate search field.
-        text.isFindInteractionEnabled = true
         text.keyboardDismissMode = .interactive
         text.font = outputFont
         view = UIView()
@@ -212,14 +215,21 @@ class OutputReaderController: UIViewController, UITextViewDelegate {
         ])
     }
 
+    func display(_ contents: String) {
+        guard let parts = OutputParts(contents, text: text) else { text.text = contents; return }
+        view.addSubview(parts)
+        text.parts = parts
+        view.setNeedsLayout()
+    }
+
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         let safe = view.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 8, dy: 0)
         guard !safe.isEmpty else { return }
-        let height = find.isHidden ? 0 : find.sizeThatFits(safe.size).height
-        if !find.isHidden {
-            find.frame = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: height)
-        }
+        text.parts?.isHidden = !find.isHidden
+        let bar: UIView? = find.isHidden ? text.parts : find
+        let height = bar?.sizeThatFits(safe.size).height ?? 0
+        bar?.frame = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: height)
         outputTop.constant = height
     }
 
@@ -234,7 +244,9 @@ class OutputReaderController: UIViewController, UITextViewDelegate {
     }
 
     @objc func updateFont() {
-        text.textStorage.addAttribute(.font, value: outputFont, range: NSRange(location: 0, length: text.textStorage.length))
+        text.preservingReadingPosition {
+            text.textStorage.addAttribute(.font, value: outputFont, range: NSRange(location: 0, length: text.textStorage.length))
+        }
     }
 
     override func viewDidLoad() {
@@ -252,6 +264,10 @@ class OutputReaderController: UIViewController, UITextViewDelegate {
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         text.stopFollowingMatch()
         onRead?()
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        if find.isHidden && textView.selectedRange.length > 0 { text.stopFollowingMatch() }
     }
 
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {

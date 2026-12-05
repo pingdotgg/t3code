@@ -94,7 +94,7 @@ enum AttachmentPreview {
     }
 
     @MainActor static func present(
-        _ attachment: JSON, siblings: [JSON] = [], rpc: RPCClient, from source: UIViewController
+        _ attachment: JSON, siblings: [JSON] = [], rpc: RPCClient, machine: String, from source: UIViewController
     ) {
         guard let item = Item(attachment) else {
             let message = UIAlertController(
@@ -109,25 +109,23 @@ enum AttachmentPreview {
             navigation.modalPresentationStyle = .fullScreen
             (source.presentedViewController ?? source).present(navigation, animated: true)
         } else {
-            show(item.resource, name: item.name, mime: item.mime, rpc: rpc, from: source)
+            show(item.resource, name: item.name, mime: item.mime, rpc: rpc, machine: machine, from: source)
         }
     }
 
     @MainActor static func presentWorkspaceFile(_ path: String, files: WorkspaceFiles, from source: UIViewController) {
         show(
             files.resource(path: path), name: (path as NSString).lastPathComponent, mime: nil,
-            rpc: files.rpc, from: source)
+            rpc: files.rpc, machine: files.environment.name, from: source)
     }
 
     @MainActor private static func show(
-        _ resource: JSON, name: String, mime: String?, rpc: RPCClient, from source: UIViewController
+        _ resource: JSON, name: String, mime: String?, rpc: RPCClient, machine: String, from source: UIViewController
     ) {
         let viewer = AssetViewer(name: name) {
             try await download(resource, name: name, mime: mime, rpc: rpc)
         }
-        let navigation = HorizontalNavigation(rootViewController: viewer)
-        navigation.modalPresentationStyle = .pageSheet
-        (source.presentedViewController ?? source).present(navigation, animated: true)
+        viewer.open(from: source, machine: machine)
     }
 
     static func download(_ resource: JSON, name: String, mime: String?, rpc: RPCClient) async throws -> LocalAsset {
@@ -141,17 +139,33 @@ enum AttachmentPreview {
 // A draft can disappear after Send and a signed URL can expire while the share sheet is open.
 final class LocalAsset: Sendable {
     let url: URL
+    let type: UTType?
     private let directory: URL
 
-    private init(filename: String) throws {
+    private init(filename: String, source: URL) throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         self.url = directory.appendingPathComponent(filename, isDirectory: false)
+        type = try Self.isTypeScript(filename, at: source) ? .plainText : UTType(filenameExtension: url.pathExtension)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     }
 
     deinit { try? FileManager.default.removeItem(at: directory) }
 
-    var type: UTType? { UTType(filenameExtension: url.pathExtension) }
+    static let typeScriptExtensions = ["ts", "tsx", "mts", "cts"]
+
+    // iOS treats .ts as an MPEG transport stream. Check for binary bytes without
+    // rejecting a UTF-8 character that crosses the end of the sample.
+    static func isTypeScript(_ name: String, at url: URL) throws -> Bool {
+        guard typeScriptExtensions.contains((name as NSString).pathExtension.lowercased()) else { return false }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let bytes = try file.read(upToCount: 4096) ?? Data()
+        return hasUTF16BOM(bytes) || !bytes.contains { $0 == 0 || $0 > 0xf4 }
+    }
+
+    private static func hasUTF16BOM(_ data: Data) -> Bool {
+        data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff])
+    }
 
     var prefersText: Bool {
         guard let type else { return false }
@@ -159,7 +173,7 @@ final class LocalAsset: Sendable {
     }
 
     static func copy(_ file: ComposerAttachment) throws -> LocalAsset {
-        let copy = try LocalAsset(filename: filename(file.name, mime: file.mimeType))
+        let copy = try LocalAsset(filename: filename(file.name, mime: file.mimeType), source: file.fileURL)
         try FileManager.default.copyItem(at: file.fileURL, to: copy.url)
         return copy
     }
@@ -197,7 +211,7 @@ final class LocalAsset: Sendable {
             throw URLError(.badServerResponse)
         }
         try Task.checkCancellation()
-        let copy = try LocalAsset(filename: filename(name, mime: mime ?? response.mimeType))
+        let copy = try LocalAsset(filename: filename(name, mime: mime ?? response.mimeType), source: temporary)
         try FileManager.default.moveItem(at: temporary, to: copy.url)
         return copy
     }
@@ -207,13 +221,16 @@ final class LocalAsset: Sendable {
             size <= 8 * 1024 * 1024,
             let data = try? Data(contentsOf: url)
         else { return nil }
-        let utf16 = data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff])
-        guard let string = String(data: data, encoding: utf16 ? .utf16 : .utf8), !string.contains("\0") else { return nil }
+        guard let string = String(data: data, encoding: Self.hasUTF16BOM(data) ? .utf16 : .utf8),
+            !string.contains("\0")
+        else { return nil }
         return string
     }
 }
 
-final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
+final class AssetViewer: UIViewController, QLPreviewControllerDataSource, ChatOutput {
+    var onRead: (() -> Void)?
+    private weak var reader: OutputReaderController?
     private let download: @Sendable () async throws -> LocalAsset
     private var asset: LocalAsset?
     private var request: Task<Void, Never>?
@@ -229,14 +246,25 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
 
     deinit { request?.cancel() }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .black
+    func open(from source: UIViewController, machine: String?) {
+        if #available(iOS 26, *) { navigationItem.subtitle = machine }
+        else if let machine, let title { navigationItem.title = machine + " · " + title }
+        if let chat = source as? ChatController, chat.showInPane(self) { return }
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .close,
             primaryAction: UIAction { [weak self] _ in
                 self?.dismiss(animated: true)
             })
+        let navigation = HorizontalNavigation(rootViewController: self)
+        navigation.modalPresentationStyle = .pageSheet
+        (source.presentedViewController ?? source).present(navigation, animated: true)
+    }
+
+    func findInOutput() { reader?.findInOutput() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
         load()
     }
 
@@ -261,26 +289,39 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
                     return
                 }
                 // Quick Look compares the entire document for each accessible paragraph in a text file.
-                let canPreview = !file.prefersText && QLPreviewController.canPreview(file.url as NSURL)
-                if !canPreview, let contents = await file.readText() {
-                    let reader = OutputReaderController()
-                    embed(reader)
-                    reader.text.text = contents
-                    // On the cover, the sheet fits one toolbar above the keyboard.
-                    reader.find.onVisibilityChange = { [weak self] visible in
-                        self?.navigationController?.setNavigationBarHidden(visible, animated: false)
-                    }
-                    navigationItem.rightBarButtonItems?.append(reader.searchButton)
-                } else if canPreview {
+                let canPreview = QLPreviewController.canPreview(file.url as NSURL)
+                if canPreview && !file.prefersText {
                     let preview = QLPreviewController()
                     preview.dataSource = self
                     embed(preview)
+                } else if let contents = await file.readText() {
+                    let reader = OutputReaderController()
+                    self.reader = reader
+                    reader.onRead = { [weak self] in self?.onRead?() }
+                    embed(reader)
+                    reader.display(contents)
+                    // A sheet on the cover fits one toolbar above the keyboard.
+                    if navigationController?.viewControllers.first === self {
+                        reader.find.onVisibilityChange = { [weak self] visible in
+                            self?.navigationController?.setNavigationBarHidden(visible, animated: false)
+                        }
+                    }
+                    navigationItem.rightBarButtonItems?.append(reader.searchButton)
                 } else {
                     var state = UIContentUnavailableConfiguration.empty()
                     state.text = String(localized: "No preview available")
                     state.image = UIImage(systemName: "doc")
                     state.button.title = String(localized: "Open or Share")
                     state.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.share() }
+                    if canPreview {
+                        state.secondaryButton.title = String(localized: "Open in File Viewer")
+                        state.secondaryButtonProperties.primaryAction = UIAction { [weak self] _ in
+                            guard let self else { return }
+                            let preview = QLPreviewController()
+                            preview.dataSource = self
+                            present(preview, animated: true)
+                        }
+                    }
                     contentUnavailableConfiguration = state
                 }
             } catch {

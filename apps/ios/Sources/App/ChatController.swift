@@ -363,8 +363,8 @@ final class ChatController: UIViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if view.window == nil && presentedViewController == nil && workspace?.presentedViewController == nil {
-            // Keep receiving this conversation while its command output is open.
-            if navigationController?.topViewController is TimelineToolController { return }
+            // Keep receiving this conversation while its reader is open.
+            if navigationController?.topViewController is ChatOutput { return }
             stop()
             workspace?.returnedToList(from: self)
         }
@@ -421,17 +421,7 @@ final class ChatController: UIViewController {
             guard let self, let threadID else { throw WorkspaceError.unavailable }
             return try await data.item(threadID: threadID, itemID: itemID)
         }
-        timeline.showInPane = { [weak self] detail in
-            guard let self, let workspace, workspace.isPaired, let navigationController,
-                  navigationController.topViewController === self else { return false }
-            workspace.reading(self)
-            detail.onRead = { [weak self] in
-                if let self { self.workspace?.reading(self) }
-            }
-            navigationController.pushViewController(detail, animated: true)
-            workspace.updatePairIndicators()
-            return true
-        }
+        timeline.showInPane = { [weak self] detail in self?.showInPane(detail) == true }
         timeline.onOpenAttachment = { [weak self] item, siblings in
             guard let self else { return }
             RichToolOutput.present(item, siblings: siblings, rpc: rpc, environment: environment,
@@ -463,7 +453,7 @@ final class ChatController: UIViewController {
         timeline.onQuote = { [weak self] in self?.composer.insertQuote($0) }
         composer.onOpenAttachment = { [weak self] item, siblings in
             guard let self else { return }
-            AttachmentPreview.present(item, siblings: siblings, rpc: rpc, from: self)
+            AttachmentPreview.present(item, siblings: siblings, rpc: rpc, machine: composer.destination ?? environment.name, from: self)
         }
         prompts.onRedirectChange = { [weak self] in self?.refreshComposer() }
         timeline.onRetry = { [weak self] item in
@@ -656,6 +646,18 @@ final class ChatController: UIViewController {
             if let latest = self.detail { timeline.display(latest) }
         }
         timeline.display(detail, loading: request)
+    }
+
+    func showInPane(_ detail: ChatOutput) -> Bool {
+        guard let workspace, workspace.isPaired, let navigationController,
+              navigationController.topViewController === self, presentedViewController == nil else { return false }
+        workspace.used(self)
+        detail.onRead = { [weak self] in
+            if let self { self.workspace?.reading(self) }
+        }
+        navigationController.pushViewController(detail, animated: true)
+        workspace.updatePairIndicators()
+        return true
     }
 
     func headingSubtitle(machine: String?, status: String?) -> String {

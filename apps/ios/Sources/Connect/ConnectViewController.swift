@@ -355,6 +355,7 @@ final class ConnectViewController: UITableViewController {
         case .environment(let environment):
             content.text = environment.label
             content.image = UIImage(systemName: "desktopcomputer")
+            content.textProperties.numberOfLines = 0
             content.secondaryTextProperties.numberOfLines = 0
             cell.accessoryType = .none
             cell.accessoryView = machineControl(environment, content: &content)
@@ -390,6 +391,10 @@ final class ConnectViewController: UITableViewController {
     private func machineControl(_ environment: LinkedEnvironment, content: inout UIListContentConfiguration) -> UIView {
         let id = environment.environmentId
         let saved = accounts.saved.first { $0.id == id }
+        let name = saved.map(accounts.machineName) ?? environment.label
+        if let saved, name != saved.address {
+            content.text = saved.name == environment.label ? name : environment.label + " · " + name
+        }
         let retry = UIAction { [weak self] _ in self?.connect(id) }
         func button(_ title: String, action: UIAction? = nil) -> UIButton {
             var config = UIButton.Configuration.plain()
@@ -414,12 +419,12 @@ final class ConnectViewController: UITableViewController {
         case nil: break
         }
         if let saved {
-            content.secondaryText = [accounts.connectionLabel(id), saved.address].joined(separator: " · ")
+            content.secondaryText = accounts.connectionLabel(saved)
             if !saved.isCloud { return button(String(localized: "Use T3 Connect")) }
         } else {
             content.secondaryText = environment.endpoint?.httpBaseUrl.host()
         }
-        let toggle = machineSwitch(name: environment.label, enabled: saved != nil && accounts.enabled(id)) { [weak self] enabled in
+        let toggle = machineSwitch(name: name, enabled: saved != nil && accounts.enabled(id)) { [weak self] enabled in
             guard let self, operation == nil else { return }
             if saved != nil { accounts.setEnabled(id, enabled) }
             else if enabled { connect(id) }
@@ -430,7 +435,7 @@ final class ConnectViewController: UITableViewController {
         config.image = UIImage(systemName: "arrow.clockwise")
         let reconnect = UIButton(configuration: config)
         reconnect.addAction(retry, for: .touchUpInside)
-        reconnect.accessibilityLabel = String(localized: "Reconnect \(environment.label)")
+        reconnect.accessibilityLabel = String(localized: "Reconnect \(name)")
         reconnect.isEnabled = operation == nil
         reconnect.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         reconnect.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true

@@ -38,6 +38,7 @@
 "1 day" = "1日";
 "1 token" = "1 トークン";
 "[Image]" = "[画像]";
+"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "保存が確認されると、このファイルのバックアップがデバイスから削除されます。残しておきたい場合は、キャンセルしてファイル名のメニューから必要なバックアップを書き出してください。";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "ゲストはコマンド出力や推論を含むスレッド全体を閲覧できます。エージェントに送る前に各メッセージを確認できます。";
 "A new draft includes this URL. Check the branch before sending." = "この URL を含む下書きを作成します。送信前にブランチを確認してください。";
 "A rule in the agent’s settings requires approval even with full access." = "エージェントの設定により、フルアクセスでも承認が必要です。";
@@ -399,6 +400,7 @@
 "Default order" = "既定の順序";
 "Default permissions" = "デフォルトの権限";
 "Delete" = "削除";
+"Delete Recovery Copies" = "バックアップを削除";
 "Delete and Switch" = "削除して切り替える";
 "Delete draft" = "下書きを削除";
 "Delete draft?" = "この下書きを削除しますか？";
@@ -761,6 +763,7 @@
 "Next in queue" = "次に実行";
 "Next machine" = "次のマシン";
 "Next message starts a fresh session" = "次のメッセージで新しいセッションが始まります";
+"Next part" = "次のパート";
 "Next Result" = "次の検索結果";
 "Next run" = "次の実行";
 "Next run %@" = "次の実行 %@";
@@ -872,6 +875,7 @@
 "Parent folder" = "親フォルダー";
 "Parent run" = "親の実行";
 "Parentheses" = "丸かっこ";
+"Part %lld of %lld" = "パート %lld/%lld";
 "Partial file. Open the full file from the menu." = "ファイルの一部を表示しています。メニューからファイル全体を開けます。";
 "Passing" = "成功";
 "Paste" = "貼り付け";
@@ -890,6 +894,7 @@
 "Plan mode" = "プランモード";
 "Post" = "投稿";
 "Preparing triage on %@…" = "%@ で問題の調査を準備中…";
+"Previous part" = "前のパート";
 "Previous Result" = "前の検索結果";
 "Processed tokens" = "処理済みトークン";
 "Product" = "プロダクト";
@@ -1080,6 +1085,7 @@
 "Same repository path" = "同じリポジトリパス";
 "Save" = "保存";
 "Save Anyway" = "そのまま保存";
+"Save and delete recovery copies?" = "保存してバックアップを削除しますか？";
 "Save current view" = "現在のビューを保存";
 "Save current view…" = "現在のビューを保存…";
 "Save damaged file to Files" = "破損したファイルを「ファイル」に保存";
@@ -1320,6 +1326,7 @@
 "The request was declined or failed." = "リクエストが拒否されたか、処理に失敗しました。";
 "The requests changed. Review them before sending." = "リクエストが変更されました。送信前に確認してください。";
 "The response has no request ID." = "応答にリクエスト ID がありません。";
+"The server already has your draft." = "下書きはすでにサーバーに保存されています。";
 "The server and this app use different versions of the T3 Code protocol." = "サーバーとこのアプリで T3 Code プロトコルのバージョンが異なります。";
 "The server at this address is a different environment." = "このアドレスのサーバーは別の環境です。";
 "The server could not prepare the upload." = "サーバーでアップロードを準備できませんでした。";

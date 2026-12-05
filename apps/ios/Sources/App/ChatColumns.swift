@@ -6,11 +6,17 @@ import UIKit
 final class ChatColumns: UIViewController {
     let main = WorkspaceColumn()
     let second: WorkspaceColumn
+    private let secondPane: UIViewController
     private var width: CGFloat?
     private var active: WorkspacePair.Pane = .main
 
     init(second: WorkspaceColumn) {
         self.second = second
+        if let tools = second as? ThreadTools {
+            secondPane = ToolPane(tools: tools)
+        } else {
+            secondPane = second
+        }
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -19,7 +25,8 @@ final class ChatColumns: UIViewController {
     func display(trailingWidth: CGFloat?, active: WorkspacePair.Pane) {
         self.width = trailingWidth
         self.active = active
-        for (column, pane) in [(main, WorkspacePair.Pane.main), (second, .second)] {
+        let panes: [(UIViewController, WorkspacePair.Pane)] = [(main, .main), (secondPane, .second)]
+        for (column, pane) in panes {
             if width != nil || active == pane {
                 guard column.parent == nil else { continue }
                 addChild(column)
@@ -49,21 +56,21 @@ final class ChatColumns: UIViewController {
             let left = bounds.divided(atDistance: fold.minX - bounds.minX, from: .minXEdge).slice
             let right = bounds.divided(atDistance: bounds.maxX - fold.maxX, from: .maxXEdge).slice
             if main.parent === self { main.view.frame = rtl ? right : left }
-            if second.parent === self { second.view.frame = rtl ? left : right }
+            if secondPane.parent === self { secondPane.view.frame = rtl ? left : right }
             return
         }
         #endif
         guard let width else {
-            (active == .main ? main : second).view.frame = bounds
+            (active == .main ? main : secondPane).view.frame = bounds
             return
         }
         let edge = rtl ? view.safeAreaInsets.left : view.safeAreaInsets.right
         let split = bounds.divided(atDistance: min(bounds.width, width + edge), from: rtl ? .minXEdge : .maxXEdge)
         main.view.frame = split.remainder
-        second.view.frame = split.slice
+        secondPane.view.frame = split.slice
     }
 
-    private func remove(_ column: WorkspaceColumn) {
+    private func remove(_ column: UIViewController) {
         guard column.parent === self else { return }
         // The container stays visible, so UIKit can skip the departing chat's
         // disappearance callback when its machine is detached in the same pass.
@@ -71,12 +78,14 @@ final class ChatColumns: UIViewController {
         if visible { column.beginAppearanceTransition(false, animated: false) }
         column.willMove(toParent: nil)
         column.view.removeFromSuperview()
-        column.removeFromParent()
+        // ToolPane detaches its navigation stack in didMove. Finish forwarding
+        // disappearance while that stack is still a child.
         if visible { column.endAppearanceTransition() }
+        column.removeFromParent()
     }
 
     func detach() {
         remove(main)
-        remove(second)
+        remove(secondPane)
     }
 }

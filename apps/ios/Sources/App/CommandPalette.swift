@@ -116,9 +116,10 @@ struct PaletteIndex: Sendable {
         }
         for machine in machines {
             let name = sources.first { $0.tags.environmentID == machine.id }?.name ?? machine.name
-            let detail = name == machine.name ? machine.address : name
-            add(Row(hostID: machine.id, target: .machine(machine.id), title: machine.name,
-                    detail: detail, symbol: "desktopcomputer"), extra: machine.address)
+            let title = name == machine.address ? machine.name : name
+            let detail = machine.isCloud || title == machine.address ? nil : machine.address
+            add(Row(hostID: machine.id, target: .machine(machine.id), title: title,
+                    detail: detail, symbol: "desktopcomputer"), extra: machine.id)
         }
         for source in sources {
             let shell = source.shell

@@ -1,10 +1,9 @@
 import UIKit
 
-// Cover the other conversation with the source chat's tool stack. Popping
-// this page restores that conversation without changing either selection.
-final class PairedToolPage: UIViewController {
+// UIKit can put a nested navigation toolbar across both columns. Keep the
+// switcher in the same pane as the tools and give them the remaining space.
+class ToolPane: UIViewController {
     let tools: ThreadTools
-    private var previousBarHidden: Bool?
     private let switcher = UIStackView()
     private var bottom: NSLayoutConstraint?
 
@@ -31,8 +30,6 @@ final class PairedToolPage: UIViewController {
         attachTools()
     }
 
-    // UIKit can move a nested navigation toolbar under the other chat.
-    // Keep the switcher in this column and give the tool the remaining space.
     func showSwitcher(_ items: [UIBarButtonItem]) {
         switcher.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for item in items {
@@ -53,7 +50,7 @@ final class PairedToolPage: UIViewController {
         bottom?.isActive = true
     }
 
-    private func attachTools() {
+    fileprivate func attachTools() {
         if let prior = tools.parent as? PairedToolPage, prior !== self,
            prior.navigationController?.viewControllers.contains(prior) != true {
             prior.detachTools()
@@ -72,13 +69,24 @@ final class PairedToolPage: UIViewController {
         tools.didMove(toParent: self)
     }
 
-    private func detachTools() {
+    fileprivate func detachTools() {
         guard tools.parent === self else { return }
         tools.willMove(toParent: nil)
         tools.view.removeFromSuperview()
         tools.view.translatesAutoresizingMaskIntoConstraints = true
         tools.removeFromParent()
     }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if parent == nil { detachTools() }
+        else if isViewLoaded { attachTools() }
+    }
+}
+
+// Popping this page restores the other conversation without changing either selection.
+final class PairedToolPage: ToolPane {
+    private var previousBarHidden: Bool?
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -125,10 +133,9 @@ final class PairedToolPage: UIViewController {
     override func didMove(toParent parent: UIViewController?) {
         super.didMove(toParent: parent)
         if parent == nil {
-            detachTools()
             tools.source?.workspace?.updatePairIndicators()
             tools.source?.viewIfLoaded?.setNeedsLayout()
-        } else if isViewLoaded { attachTools() }
+        }
     }
 
     func close() {

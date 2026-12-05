@@ -45,7 +45,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var detailNavigation: WorkspaceColumn { columns?.main ?? secondaryNavigation }
     var chat: ChatController? { conversation(in: detailNavigation) }
     private func conversation(in nav: UINavigationController?) -> ChatController? {
-        nav?.viewControllers.last { !($0 is PairedToolPage || $0 is TimelineToolController) } as? ChatController
+        nav?.viewControllers.last { !($0 is PairedToolPage || $0 is ChatOutput) } as? ChatController
     }
     private weak var selectedChat: ChatController?
     private var bookmarks: ReadingPositions
@@ -196,7 +196,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private func updateDestination(_ pane: WorkspacePair.Pane, button: ChatSwitch?) {
         let page = pane == .main ? chat : sideChat ?? besideMachine?.chat
-        if let page, let output = page.navigationController?.topViewController as? TimelineToolController {
+        if let page, let output = page.navigationController?.topViewController as? ChatOutput {
             var target = destination(pane)
             if #available(iOS 26, *) {
                 let subtitle = page.headingSubtitle(machine: target.machine, status: target.status)
@@ -225,7 +225,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             root.coveredChatButton.show(root.destination(source === root.chat ? .second : .main))
         }
         for page in [root.chat, root.sideChat ?? root.besideMachine?.chat].compactMap({ $0 }) {
-            guard let output = page.navigationController?.topViewController as? TimelineToolController else { continue }
+            guard let output = page.navigationController?.topViewController as? ChatOutput else { continue }
             let button = root.switchButton(for: page)
             let item = output.navigationItem
             guard item.leftBarButtonItem?.accessibilityLabel != button?.barItem.accessibilityLabel else { continue }
@@ -255,7 +255,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let root = pairedRoot
         if root.hasChatPair { root.pairedTool?.close() }
         else if root.hasInspector { root.closeInspector() }
-        if page.navigationController?.topViewController is TimelineToolController {
+        if page.navigationController?.topViewController is ChatOutput {
             page.navigationController?.popToViewController(page, animated: false)
         }
         if root.hasChatPair {
@@ -688,7 +688,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         DispatchQueue.main.async { [weak self, weak controller] in
             guard let self, let controller, chat === controller, columns == nil, isCollapsed,
                   !(detailNavigation.topViewController is PairedToolPage),
-                  !(detailNavigation.topViewController is TimelineToolController),
+                  !(detailNavigation.topViewController is ChatOutput),
                   controller.viewIfLoaded?.window == nil, primaryNavigation.viewIfLoaded?.window != nil else { return }
             saveReadingPosition()
             showPlaceholder()
@@ -826,7 +826,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if let sideChat { saveReadingPosition(of: sideChat) }
         pairedTool?.close()
         for stack in [chat?.navigationController, (sideChat ?? besideMachine?.chat)?.navigationController] {
-            for case let output as TimelineToolController in stack?.viewControllers ?? [] {
+            for case let output as ChatOutput in stack?.viewControllers ?? [] {
                 output.navigationItem.leftBarButtonItem = nil
             }
         }
@@ -1011,7 +1011,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     @objc private func runCommand(_ command: UIKeyCommand) {
         guard let id = command.propertyList as? String, let action = WorkspaceAction(rawValue: id) else { return }
-        if action == .find, let output = shortcutWorkspace.commandChat?.navigationController?.topViewController as? TimelineToolController,
+        if action == .find, let output = shortcutWorkspace.commandChat?.navigationController?.topViewController as? ChatOutput,
            output.viewIfLoaded?.window != nil {
             output.findInOutput()
             return

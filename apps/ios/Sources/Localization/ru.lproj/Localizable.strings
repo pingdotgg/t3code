@@ -38,6 +38,7 @@
 "1 day" = "1 день";
 "1 token" = "1 токен";
 "[Image]" = "[Изображение]";
+"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "После подтверждения сохранения резервные копии этого файла будут удалены с устройства. Чтобы оставить нужные копии, нажмите «Отмена» и экспортируйте их через меню имени файла.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Гость видит весь тред, включая вывод команд и рассуждения. Вы проверяете каждое сообщение перед отправкой агенту.";
 "A new draft includes this URL. Check the branch before sending." = "Этот URL добавлен в новый черновик. Перед отправкой проверьте ветку.";
 "A rule in the agent’s settings requires approval even with full access." = "Правило в настройках агента требует подтверждения даже при полном доступе.";
@@ -399,6 +400,7 @@
 "Default order" = "Порядок по умолчанию";
 "Default permissions" = "Разрешения по умолчанию";
 "Delete" = "Удалить";
+"Delete Recovery Copies" = "Удалить резервные копии";
 "Delete and Switch" = "Удалить и сменить аккаунт";
 "Delete draft" = "Удалить черновик";
 "Delete draft?" = "Удалить этот черновик?";
@@ -761,6 +763,7 @@
 "Next in queue" = "Следующий в очереди";
 "Next machine" = "Следующий компьютер";
 "Next message starts a fresh session" = "Следующее сообщение начнёт новый сеанс";
+"Next part" = "Следующая часть";
 "Next Result" = "Следующее совпадение";
 "Next run" = "Следующий запуск";
 "Next run %@" = "Следующий запуск %@";
@@ -872,6 +875,7 @@
 "Parent folder" = "Родительская папка";
 "Parent run" = "Родительский запуск";
 "Parentheses" = "Круглые скобки";
+"Part %lld of %lld" = "Часть %lld из %lld";
 "Partial file. Open the full file from the menu." = "Показана часть файла. Откройте весь файл через меню.";
 "Passing" = "Пройдены";
 "Paste" = "Вставить";
@@ -890,6 +894,7 @@
 "Plan mode" = "Режим планирования";
 "Post" = "Опубликовать";
 "Preparing triage on %@…" = "Подготовка диагностики на %@…";
+"Previous part" = "Предыдущая часть";
 "Previous Result" = "Предыдущее совпадение";
 "Processed tokens" = "Обработанные токены";
 "Product" = "Продукт";
@@ -1080,6 +1085,7 @@
 "Same repository path" = "Тот же путь к репозиторию";
 "Save" = "Сохранить";
 "Save Anyway" = "Всё равно сохранить";
+"Save and delete recovery copies?" = "Сохранить файл и удалить резервные копии?";
 "Save current view" = "Сохранить текущее представление";
 "Save current view…" = "Сохранить текущее представление…";
 "Save damaged file to Files" = "Сохранить повреждённый файл в «Файлы»";
@@ -1320,6 +1326,7 @@
 "The request was declined or failed." = "Запрос отклонён или завершился ошибкой.";
 "The requests changed. Review them before sending." = "Запросы изменились. Проверьте их перед отправкой.";
 "The response has no request ID." = "В ответе нет идентификатора запроса.";
+"The server already has your draft." = "Ваш черновик уже сохранён на сервере.";
 "The server and this app use different versions of the T3 Code protocol." = "Сервер и приложение используют разные версии протокола T3 Code.";
 "The server at this address is a different environment." = "Сервер по этому адресу относится к другому окружению.";
 "The server could not prepare the upload." = "Сервер не смог подготовить загрузку.";

@@ -1,22 +1,52 @@
 import UIKit
 
+// A one-letter query can produce millions of matches. Keep enough positions
+// to reach any result with a short scan, even when matches are far apart.
+private struct OutputMatches: Sendable {
+    let query: TimelineQuery
+    let source: String
+    var anchors: [(index: Int, range: NSRange)] = []
+    var count = 0
+
+    @concurrent static func find(_ query: TimelineQuery, in source: String, from start: Int) async -> (Self, Int) {
+        var results = Self(query: query, source: source)
+        var first: Int?
+        query.visit(in: source) { range in
+            if first == nil && range.location >= start { first = results.count }
+            let distance = range.location - (results.anchors.last?.range.location ?? 0)
+            if results.count.isMultiple(of: 256) || distance >= 16_384 {
+                results.anchors.append((results.count, range))
+            }
+            results.count += 1
+            return true
+        }
+        return (results, first ?? 0)
+    }
+
+    subscript(index: Int) -> NSRange {
+        let anchor = anchors.last { $0.index <= index }!
+        var remaining = index - anchor.index
+        var result = anchor.range
+        if remaining > 0 {
+            query.visit(in: source, from: NSMaxRange(result)) { range in
+                result = range
+                remaining -= 1
+                return remaining > 0
+            }
+        }
+        return result
+    }
+}
+
 // Keep the field in the same pane as the output when the phone changes displays.
-// UIKit still finds and cycles through matches.
 final class ToolFindBar: UIView, UITextFieldDelegate {
-    private final class Session: UITextSearchingFindSession {
-        init(_ text: UITextView) { super.init(searchableObject: text) }
-    }
-
-    private final class Options: UITextSearchOptions {
-        var method: WordMatchMethod = .contains
-        var matchCase = false
-        override var wordMatchMethod: WordMatchMethod { method }
-        override var stringCompareOptions: NSString.CompareOptions { matchCase ? [] : .caseInsensitive }
-    }
-
-    private let text: UITextView
-    private let session: Session
-    private let options = Options()
+    private let text: ToolOutputTextView
+    private var method: UITextSearchOptions.WordMatchMethod = .contains
+    private var matchCase = false
+    private var matches: OutputMatches?
+    private var current = 0
+    private(set) var searching: Task<Void, Never>?
+    private var revealResult = true
     private let field = UISearchTextField()
     private let count = UILabel()
     private let controls = UIStackView()
@@ -26,9 +56,8 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     var onRead: (() -> Void)?
     var onVisibilityChange: ((Bool) -> Void)?
 
-    init(text: UITextView) {
+    init(text: ToolOutputTextView) {
         self.text = text
-        session = Session(text)
         super.init(frame: .zero)
         isHidden = true
         field.placeholder = String(localized: "Find")
@@ -38,9 +67,9 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         field.autocorrectionType = .no
         field.smartDashesType = .no
         field.smartQuotesType = .no
-        field.returnKeyType = .next
+        field.returnKeyType = .done
         field.delegate = self
-        field.addTarget(self, action: #selector(search), for: .editingChanged)
+        field.addTarget(self, action: #selector(queryChanged), for: .editingChanged)
         addSubview(field)
 
         count.font = .preferredFont(forTextStyle: .footnote)
@@ -69,27 +98,29 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    deinit { searching?.cancel() }
+
     private func updateMenu() {
         let methods: [(UITextSearchOptions.WordMatchMethod, String)] = [
             (.contains, String(localized: "Contains")), (.startsWith, String(localized: "Starts With")),
             (.fullWord, String(localized: "Whole Words"))
         ]
         let choices = methods.map { method, title in
-            UIAction(title: title, state: options.method == method ? .on : .off) { [weak self] _ in
-                self?.options.method = method
+            UIAction(title: title, state: self.method == method ? .on : .off) { [weak self] _ in
+                self?.method = method
                 self?.updateMenu()
-                self?.search()
+                self?.queryChanged()
             }
         }
         settings.menu = UIMenu(children: [
             UIMenu(options: [.displayInline, .singleSelection], children: choices),
-            UIAction(title: String(localized: "Match Case"), state: options.matchCase ? .on : .off) { [weak self] _ in
-                self?.options.matchCase.toggle()
+            UIAction(title: String(localized: "Match Case"), state: matchCase ? .on : .off) { [weak self] _ in
+                self?.matchCase.toggle()
                 self?.updateMenu()
-                self?.search()
+                self?.queryChanged()
             }
         ])
-        settings.isSelected = options.matchCase || options.method != .contains
+        settings.isSelected = matchCase || method != .contains
     }
 
     private var rowHeight: CGFloat { max(44, field.intrinsicContentSize.height, count.font.lineHeight) }
@@ -116,7 +147,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
             onVisibilityChange?(true)
             superview?.setNeedsLayout()
             superview?.layoutIfNeeded()
-            search()
+            queryChanged()
         }
         field.becomeFirstResponder()
         field.selectAll(nil)
@@ -124,8 +155,10 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
 
     @objc func close() {
         field.resignFirstResponder()
-        session.invalidateFoundResults()
-        text.selectedRange.length = 0
+        searching?.cancel()
+        searching = nil
+        matches = nil
+        text.clearHighlight(keepPosition: true)
         isHidden = true
         onVisibilityChange?(false)
         superview?.setNeedsLayout()
@@ -134,18 +167,34 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     func textFieldDidBeginEditing(_ textField: UITextField) { onRead?() }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        forward()
+        if textField.markedTextRange == nil { textField.resignFirstResponder() }
         return false
     }
 
-    @objc func search() {
+    @objc private func queryChanged() { search(keepingPosition: false) }
+
+    func beganReading() { revealResult = false }
+
+    func search(keepingPosition: Bool) {
         guard !isHidden, field.markedTextRange == nil else { return }
-        // Include the current match when the user extends the query.
-        text.selectedRange.length = 0
-        session.invalidateFoundResults()
-        if let query = field.text, !query.isEmpty {
-            session.performSearch(query: query, options: options)
-            if session.resultCount > 0 { session.highlightNextResult(in: .forward) }
+        searching?.cancel()
+        searching = nil
+        matches = nil
+        let start = text.searchOffset
+        text.clearHighlight(keepPosition: false)
+        revealResult = !keepingPosition
+        guard let value = field.text, !value.isEmpty else { updateCount(); return }
+        let query = TimelineQuery(text: value, options: matchCase ? [] : .caseInsensitive,
+                                  matchStart: method != .contains, matchEnd: method == .fullWord)
+        let source = text.searchSource
+        searching = Task { [weak self] in
+            let (results, index) = await OutputMatches.find(query, in: source, from: start)
+            guard let self, !Task.isCancelled else { return }
+            searching = nil
+            matches = results
+            current = index
+            if results.count > 0 { text.showMatch(results[current], follow: revealResult) }
+            updateCount()
         }
         updateCount()
     }
@@ -154,21 +203,24 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     @objc func forward() { step(.forward) }
 
     private func step(_ direction: UITextStorageDirection) {
-        guard session.resultCount > 0, field.markedTextRange == nil else { return }
+        guard let matches, matches.count > 0, field.markedTextRange == nil else { return }
         onRead?()
-        session.highlightNextResult(in: direction)
+        current = (current + (direction == .forward ? 1 : -1) + matches.count) % matches.count
+        text.showMatch(matches[current], follow: true)
         updateCount()
         if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: count.text) }
     }
 
     private func updateCount() {
-        let total = session.resultCount
+        let total = matches?.count ?? 0
         previous.isEnabled = total > 0
         nextButton.isEnabled = total > 0
-        if total == 0 || session.highlightedResultIndex == NSNotFound {
+        if searching != nil {
+            count.text = "…"
+        } else if total == 0 {
             count.text = field.hasText ? String(localized: "No matches") : nil
         } else {
-            let index = session.highlightedResultIndex + 1
+            let index = current + 1
             count.text = String(localized: "\(index) of \(total)")
         }
         setNeedsLayout()
@@ -177,6 +229,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     override var keyCommands: [UIKeyCommand]? {
         guard !isHidden, field.markedTextRange == nil else { return nil }
         return [
+            UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(forward)),
             UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(back)),
             UIKeyCommand(input: "g", modifierFlags: .command, action: #selector(forward)),
             UIKeyCommand(input: "g", modifierFlags: [.command, .shift], action: #selector(back)),

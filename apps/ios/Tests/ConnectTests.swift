@@ -101,8 +101,12 @@ final class ConnectTests: XCTestCase {
         XCTAssertTrue(opened.isEmpty)
         let row = accounts.tableView(accounts.tableView, cellForRowAt: IndexPath(row: 0, section: 0))
         let content = try XCTUnwrap(row.contentConfiguration as? UIListContentConfiguration)
-        XCTAssertEqual(content.secondaryText, "Waiting · b.invalid")
+        let name = MachineInbox.name(machine("b"), among: accounts.saved)
+        XCTAssertEqual(content.text, name)
+        XCTAssertTrue(content.secondaryText?.contains("Waiting") == true)
+        XCTAssertTrue(content.secondaryText?.contains("b.invalid") == true)
         let toggle = try XCTUnwrap(row.accessoryView as? UISwitch)
+        XCTAssertTrue(toggle.accessibilityLabel?.contains(name) == true)
         XCTAssertTrue(toggle.isOn)
         toggle.isOn = false
         toggle.sendActions(for: .valueChanged)

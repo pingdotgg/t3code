@@ -26,7 +26,8 @@ extension ComposerViewController: QLPreviewControllerDelegate {
         let file = preview.files[preview.index]
         if file.prefersText {
             let viewer = AssetViewer(name: file.url.lastPathComponent) { file }
-            present(HorizontalNavigation(rootViewController: viewer), animated: true)
+            let chat = parent as? ChatController
+            viewer.open(from: chat ?? self, machine: destination ?? chat?.environment.name)
         } else if QLPreviewController.canPreview(file.url as NSURL) {
             draftPreview = preview
             let viewer = QLPreviewController()

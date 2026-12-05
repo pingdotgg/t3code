@@ -948,13 +948,41 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         saveDraft()
     }
 
-    private func confirmOlderServer(_ draft: FileEdits.Draft) {
+    private enum SaveConfirmation { case alreadySaved, retry, olderServer }
+
+    private func confirmSave(_ draft: FileEdits.Draft, _ choice: SaveConfirmation) {
         saving = false
         updateControls()
         guard navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
-        let warning = String(localized: "This save could overwrite changes made after the file check.")
-        let alert = UIAlertController(title: String(localized: "Save on this older server?"),
-                                      message: destination + "\n\n" + warning, preferredStyle: .alert)
+        let title: String, action: String
+        var message = destination
+        switch choice {
+        case .alreadySaved:
+            title = String(localized: "The server already has your draft.")
+            action = String(localized: "Delete Recovery Copies")
+            showNotice(title, recovery: true)
+        case .retry:
+            title = String(localized: "Save and delete recovery copies?")
+            action = String(localized: "Save")
+        case .olderServer:
+            title = String(localized: "Save on this older server?")
+            action = String(localized: "Save Anyway")
+            message += "\n\n" + String(localized: "This save could overwrite changes made after the file check.")
+        }
+        if draft.backup != nil {
+            message += "\n\n" + String(localized: "A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu.")
+        }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        if choice == .olderServer { offerDraftExport(draft, in: alert) }
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: action, style: .destructive) { [weak self] _ in
+            guard let self, stillEditing(draft), canEditDraft else { return }
+            saveDraft(confirmation: choice)
+        })
+        present(alert, animated: true)
+    }
+
+    private func offerDraftExport(_ draft: FileEdits.Draft, in alert: UIAlertController) {
         let copy = UIAlertAction(title: String(localized: "Save to Files"), style: .default) { [weak self, weak alert] _ in
             let save = {
                 guard let self, self.stillEditing(draft) else { return }
@@ -969,13 +997,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
         alert.addAction(copy)
         alert.preferredAction = copy
-        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Save Anyway"), style: .destructive) { [weak self] _ in
-            guard let self, stillEditing(draft), canEditDraft else { return }
-            // Recheck the file after the user has made their choice.
-            saveDraft(confirmed: true)
-        })
-        present(alert, animated: true)
     }
 
     private func showInvalidDraft(_ issue: String) {
@@ -999,7 +1020,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
     }
 
-    private func saveDraft(repair: DamagedFile? = nil, confirmed: Bool = false) {
+    private func saveDraft(repair: DamagedFile? = nil, confirmation: SaveConfirmation? = nil) {
         guard var draft = edit, changed else { return }
         request?.cancel()
         request = nil
@@ -1011,11 +1032,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             let kept = await keepLocal(draft)
             writing = nil
             guard kept else { return }
-            await send(draft, repair: repair, confirmed: confirmed)
+            await send(draft, repair: repair, confirmation: confirmation)
         }
     }
 
-    private func send(_ draft: FileEdits.Draft, repair: DamagedFile?, confirmed: Bool) async {
+    private func send(_ draft: FileEdits.Draft, repair: DamagedFile?, confirmation: SaveConfirmation?) async {
         // Catch invalid drafts even offline. A normal save also checks the BOM on the fresh read.
         if let issue = draft.saveIssue(retainingBOM: repair?.bytes.starts(with: WorkspaceDocument.bom) == true) {
             showInvalidDraft(issue)
@@ -1030,8 +1051,19 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 original = repair.bytes
             } else {
                 let latest = try await files.read(path, forDraft: true)
-                switch latest.save(draft, cwd: files.cwd, path: path, confirmed: confirmed) {
+                let decision: WorkspaceDocument.Save
+                if confirmation == .alreadySaved {
+                    // Permission to delete local copies never authorizes a host write.
+                    decision = latest.contains(draft) ? .current : .review
+                } else {
+                    decision = latest.save(draft, cwd: files.cwd, path: path, confirmed: confirmation == .olderServer)
+                }
+                switch decision {
                 case .current:
+                    if draft.backup != nil, confirmation == nil {
+                        confirmSave(draft, .alreadySaved)
+                        return
+                    }
                     finish(latest)
                     return
                 case .review:
@@ -1039,12 +1071,16 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     review(draft, against: latest)
                     return
                 case .confirm:
-                    confirmOlderServer(draft)
+                    confirmSave(draft, .olderServer)
                     return
                 case .invalid(let issue):
                     showInvalidDraft(issue)
                     return
                 case .write(let write):
+                    if draft.backup != nil, confirmation == nil {
+                        confirmSave(draft, .retry)
+                        return
+                    }
                     payload = write
                     original = latest.bytes
                 }

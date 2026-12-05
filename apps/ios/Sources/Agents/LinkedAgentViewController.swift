@@ -107,7 +107,7 @@ final class LinkedAgentViewController: UIViewController {
                 else { throw WorkspaceError.missingMachine }
                 let client = assetClient ?? RPCClient(environmentID: owner.id)
                 assetClient = client
-                AttachmentPreview.present(item, siblings: siblings, rpc: client, from: self)
+                AttachmentPreview.present(item, siblings: siblings, rpc: client, machine: owner.name, from: self)
             }
         }
         timeline.onOpenURL = { url in

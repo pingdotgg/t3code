@@ -71,7 +71,7 @@ struct WorkspaceFiles {
         let prefix = cwd + (cwd.hasSuffix("/") ? "" : "/")
         let relative = path.utf8.starts(with: prefix.utf8) ? String(path.dropFirst(prefix.count)) : path
         let ext = (relative as NSString).pathExtension.lowercased()
-        if !resumeEdit, let type = UTType(filenameExtension: ext),
+        if !resumeEdit, !LocalAsset.typeScriptExtensions.contains(ext), let type = UTType(filenameExtension: ext),
             [.image, .audiovisualContent, .pdf, .archive].contains(where: type.conforms(to:))
         {
             return .preview(relative)

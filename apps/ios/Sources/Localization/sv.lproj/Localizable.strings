@@ -38,6 +38,7 @@
 "1 day" = "1 dag";
 "1 token" = "1 token";
 "[Image]" = "[Bild]";
+"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "När du får bekräftelse på att filen har sparats raderas säkerhetskopiorna på den här enheten. Vill du behålla några kopior? Avbryt och exportera dem via menyn vid filnamnet.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Gästen ser hela tråden, inklusive kommandoutdata och resonemang. Du granskar varje meddelande innan det går till agenten.";
 "A new draft includes this URL. Check the branch before sending." = "Ett nytt utkast innehåller adressen. Kontrollera grenen innan du skickar.";
 "A rule in the agent’s settings requires approval even with full access." = "En regel i agentens inställningar kräver godkännande även med full åtkomst.";
@@ -399,6 +400,7 @@
 "Default order" = "Standardordning";
 "Default permissions" = "Standardbehörigheter";
 "Delete" = "Ta bort";
+"Delete Recovery Copies" = "Radera säkerhetskopior";
 "Delete and Switch" = "Radera och byt konto";
 "Delete draft" = "Ta bort utkast";
 "Delete draft?" = "Ta bort det här utkastet?";
@@ -761,6 +763,7 @@
 "Next in queue" = "Näst i kön";
 "Next machine" = "Nästa dator";
 "Next message starts a fresh session" = "Ditt nästa meddelande startar en ny session";
+"Next part" = "Nästa del";
 "Next Result" = "Nästa träff";
 "Next run" = "Nästa körning";
 "Next run %@" = "Nästa körning %@";
@@ -872,6 +875,7 @@
 "Parent folder" = "Överordnad mapp";
 "Parent run" = "Överordnad körning";
 "Parentheses" = "Parenteser";
+"Part %lld of %lld" = "Del %lld av %lld";
 "Partial file. Open the full file from the menu." = "En del av filen visas. Öppna hela filen från menyn.";
 "Passing" = "Godkända";
 "Paste" = "Klistra in";
@@ -890,6 +894,7 @@
 "Plan mode" = "Planeringsläge";
 "Post" = "Publicera";
 "Preparing triage on %@…" = "Förbereder felsökning på %@…";
+"Previous part" = "Föregående del";
 "Previous Result" = "Föregående träff";
 "Processed tokens" = "Bearbetade token";
 "Product" = "Produkt";
@@ -1080,6 +1085,7 @@
 "Same repository path" = "Samma sökväg till repo";
 "Save" = "Spara";
 "Save Anyway" = "Spara ändå";
+"Save and delete recovery copies?" = "Spara och radera säkerhetskopiorna?";
 "Save current view" = "Spara aktuell vy";
 "Save current view…" = "Spara aktuell vy…";
 "Save damaged file to Files" = "Spara skadad fil i Filer";
@@ -1320,6 +1326,7 @@
 "The request was declined or failed." = "Begäran avslogs eller misslyckades.";
 "The requests changed. Review them before sending." = "Förfrågningarna har ändrats. Granska dem innan du skickar.";
 "The response has no request ID." = "Svaret saknar ID för begäran.";
+"The server already has your draft." = "Ditt utkast finns redan på servern.";
 "The server and this app use different versions of the T3 Code protocol." = "Servern och appen använder olika versioner av T3 Code-protokollet.";
 "The server at this address is a different environment." = "Servern på den här adressen tillhör en annan miljö.";
 "The server could not prepare the upload." = "Servern kunde inte förbereda uppladdningen.";

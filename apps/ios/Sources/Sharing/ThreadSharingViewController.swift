@@ -163,7 +163,7 @@ final class ThreadSharingViewController: SettingsList {
         for file in attachments {
             rows.append(Row(file["name"].string ?? String(localized: "Attachment"), symbol: "paperclip", accessory: .disclosure) { [weak self] in
                 guard let self else { return }
-                AttachmentPreview.present(file, siblings: attachments, rpc: rpc, from: self)
+                AttachmentPreview.present(file, siblings: attachments, rpc: rpc, machine: environment.name, from: self)
             })
         }
         if canOperate, let id = message["id"].string {

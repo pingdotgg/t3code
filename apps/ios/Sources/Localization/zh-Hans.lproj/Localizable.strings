@@ -38,6 +38,7 @@
 "1 day" = "1 天";
 "1 token" = "1 token";
 "[Image]" = "[图片]";
+"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "确认保存成功后，此设备上用于恢复该文件的副本将被删除。如需保留副本，请先取消，再从文件名菜单中导出所需的副本。";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "访客可以查看完整会话，包括命令输出和推理过程。每条消息都需你审核后才会发送给智能体。";
 "A new draft includes this URL. Check the branch before sending." = "新草稿包含此网址。请先检查分支，再发送。";
 "A rule in the agent’s settings requires approval even with full access." = "根据智能体设置中的规则，即使拥有完全访问权限也需批准。";
@@ -399,6 +400,7 @@
 "Default order" = "默认顺序";
 "Default permissions" = "默认权限";
 "Delete" = "删除";
+"Delete Recovery Copies" = "删除恢复副本";
 "Delete and Switch" = "删除并切换";
 "Delete draft" = "删除草稿";
 "Delete draft?" = "删除此草稿？";
@@ -761,6 +763,7 @@
 "Next in queue" = "排在队首";
 "Next machine" = "下一台设备";
 "Next message starts a fresh session" = "你的下一条消息将以全新上下文开始";
+"Next part" = "下一段";
 "Next Result" = "下一个结果";
 "Next run" = "下次运行";
 "Next run %@" = "下次运行 %@";
@@ -872,6 +875,7 @@
 "Parent folder" = "上级文件夹";
 "Parent run" = "上级运行";
 "Parentheses" = "圆括号";
+"Part %lld of %lld" = "分段 %lld/%lld";
 "Partial file. Open the full file from the menu." = "仅显示部分文件。可从菜单打开完整文件。";
 "Passing" = "通过";
 "Paste" = "粘贴";
@@ -890,6 +894,7 @@
 "Plan mode" = "计划模式";
 "Post" = "发布";
 "Preparing triage on %@…" = "正在 %@ 上准备问题诊断…";
+"Previous part" = "上一段";
 "Previous Result" = "上一个结果";
 "Processed tokens" = "已处理的 token";
 "Product" = "产品";
@@ -1080,6 +1085,7 @@
 "Same repository path" = "相同的仓库路径";
 "Save" = "保存";
 "Save Anyway" = "仍然保存";
+"Save and delete recovery copies?" = "保存并删除恢复副本？";
 "Save current view" = "保存当前视图";
 "Save current view…" = "保存当前视图…";
 "Save damaged file to Files" = "将损坏的文件保存到“文件”";
@@ -1320,6 +1326,7 @@
 "The request was declined or failed." = "请求被拒绝或执行失败。";
 "The requests changed. Review them before sending." = "请求已更改。请先检查再发送。";
 "The response has no request ID." = "响应中缺少请求 ID。";
+"The server already has your draft." = "你的草稿已保存在服务器上。";
 "The server and this app use different versions of the T3 Code protocol." = "服务器与此 App 使用的 T3 Code 协议版本不同。";
 "The server at this address is a different environment." = "此地址的服务器属于另一个环境。";
 "The server could not prepare the upload." = "服务器无法准备上传。";

@@ -96,8 +96,17 @@ final class AccountsViewController: UITableViewController {
 
     func enabled(_ id: String) -> Bool { isEnabled?(id) ?? true }
 
-    func connectionLabel(_ id: String) -> String {
-        enabled(id) ? status?(id) ?? String(localized: "Connecting…") : String(localized: "Off")
+    func machineName(_ machine: SavedEnvironment) -> String {
+        // Match the inbox even when a disabled machine would require a longer ID suffix.
+        let peers = enabled(machine.id) ? saved.filter { enabled($0.id) } : saved
+        return MachineInbox.name(machine, among: peers)
+    }
+
+    func connectionLabel(_ machine: SavedEnvironment) -> String {
+        let id = machine.id
+        let state = enabled(id) ? status?(id) ?? String(localized: "Connecting…") : String(localized: "Off")
+        let address = machine.isCloud ? String(localized: "Saved address") + " " + machine.address : machine.address
+        return state + " · " + address
     }
 
     func setEnabled(_ id: String, _ enabled: Bool) {
@@ -149,7 +158,7 @@ final class AccountsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         switch sections[section] {
         case .environments: String(localized: "Environments")
-        case .server: workspace?.environment.name
+        case .server: workspace.map { machineName($0.environment) }
         default: nil
         }
     }
@@ -161,11 +170,13 @@ final class AccountsViewController: UITableViewController {
         switch sections[path.section] {
         case .environments:
             let env = saved[path.row]
-            content.text = env.name
-            content.secondaryText = [connectionLabel(env.id), env.address].joined(separator: " · ")
+            let name = machineName(env)
+            content.text = name == env.address ? env.name : name
+            content.textProperties.numberOfLines = 0
+            content.secondaryText = connectionLabel(env)
             content.secondaryTextProperties.numberOfLines = 0
             content.image = UIImage(systemName: env.isCloud ? "cloud" : "desktopcomputer")
-            cell.accessoryView = machineSwitch(name: env.name, enabled: enabled(env.id)) { [weak self] in
+            cell.accessoryView = machineSwitch(name: name, enabled: enabled(env.id)) { [weak self] in
                 self?.setEnabled(env.id, $0)
             }
             if env.id == workspace?.environment.id { cell.accessibilityTraits.insert(.selected) }
@@ -265,7 +276,7 @@ final class AccountsViewController: UITableViewController {
     }
 
     private func confirmRemoval(_ env: SavedEnvironment) {
-        let alert = UIAlertController(title: String(localized: "Remove \(env.name)?"),
+        let alert = UIAlertController(title: String(localized: "Remove \(machineName(env))?"),
             message: String(localized: "This removes its connection and drafts on this device. Your threads stay on the server."),
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))

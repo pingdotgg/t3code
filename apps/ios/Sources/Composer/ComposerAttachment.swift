@@ -71,6 +71,7 @@ struct ComposerAttachment: Identifiable, Codable, Equatable, Sendable {
                 mime = "image/jpeg"
             } else {
                 guard bytes <= maxFileBytes else { throw ComposerProblem("\(name) exceeds the 50 MB file limit.") }
+                if type?.conforms(to: .image) != true, try LocalAsset.isTypeScript(name, at: url) { mime = "text/plain" }
                 try fm.copyItem(at: url, to: destination)
             }
             let size = try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0

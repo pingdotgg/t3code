@@ -38,6 +38,7 @@
 "1 day" = "1 jour";
 "1 token" = "1 token";
 "[Image]" = "[Image]";
+"A confirmed save deletes the recovery copies on this device. To keep any, cancel and export them from the filename menu." = "Dès que l’enregistrement est confirmé, les sauvegardes de ce fichier sur cet appareil sont supprimées. Pour conserver certaines copies, annulez et exportez-les depuis le menu du nom de fichier.";
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "L’invité voit tout le fil, y compris les sorties de commandes et le raisonnement. Vous vérifiez chaque message avant son envoi à l’agent.";
 "A new draft includes this URL. Check the branch before sending." = "Un nouveau brouillon contient cette URL. Vérifiez la branche avant l’envoi.";
 "A rule in the agent’s settings requires approval even with full access." = "Une règle des paramètres de l’agent exige une approbation même avec un accès complet.";
@@ -399,6 +400,7 @@
 "Default order" = "Ordre par défaut";
 "Default permissions" = "Autorisations par défaut";
 "Delete" = "Supprimer";
+"Delete Recovery Copies" = "Supprimer les sauvegardes";
 "Delete and Switch" = "Supprimer et changer de compte";
 "Delete draft" = "Supprimer le brouillon";
 "Delete draft?" = "Supprimer ce brouillon ?";
@@ -761,6 +763,7 @@
 "Next in queue" = "Prochain dans la file";
 "Next machine" = "Machine suivante";
 "Next message starts a fresh session" = "Votre prochain message démarre une nouvelle session";
+"Next part" = "Partie suivante";
 "Next Result" = "Résultat suivant";
 "Next run" = "Prochaine exécution";
 "Next run %@" = "Prochaine exécution %@";
@@ -872,6 +875,7 @@
 "Parent folder" = "Dossier parent";
 "Parent run" = "Exécution parente";
 "Parentheses" = "Parenthèses";
+"Part %lld of %lld" = "Partie %lld sur %lld";
 "Partial file. Open the full file from the menu." = "Fichier partiel. Ouvrez le fichier complet depuis le menu.";
 "Passing" = "Réussies";
 "Paste" = "Coller";
@@ -890,6 +894,7 @@
 "Plan mode" = "Mode planification";
 "Post" = "Publier";
 "Preparing triage on %@…" = "Préparation du diagnostic sur %@…";
+"Previous part" = "Partie précédente";
 "Previous Result" = "Résultat précédent";
 "Processed tokens" = "Tokens traités";
 "Product" = "Produit";
@@ -1080,6 +1085,7 @@
 "Same repository path" = "Même chemin de dépôt";
 "Save" = "Enregistrer";
 "Save Anyway" = "Enregistrer quand même";
+"Save and delete recovery copies?" = "Enregistrer et supprimer les sauvegardes ?";
 "Save current view" = "Enregistrer la vue actuelle";
 "Save current view…" = "Enregistrer la vue actuelle…";
 "Save damaged file to Files" = "Enregistrer le fichier endommagé dans Fichiers";
@@ -1320,6 +1326,7 @@
 "The request was declined or failed." = "La requête a été refusée ou a échoué.";
 "The requests changed. Review them before sending." = "Les demandes ont changé. Vérifiez-les avant l’envoi.";
 "The response has no request ID." = "L’identifiant de la requête manque dans la réponse.";
+"The server already has your draft." = "Votre brouillon est déjà enregistré sur le serveur.";
 "The server and this app use different versions of the T3 Code protocol." = "Le serveur et l’app utilisent des versions différentes du protocole T3 Code.";
 "The server at this address is a different environment." = "Le serveur à cette adresse correspond à un autre environnement.";
 "The server could not prepare the upload." = "Le serveur n’a pas pu préparer l’envoi.";

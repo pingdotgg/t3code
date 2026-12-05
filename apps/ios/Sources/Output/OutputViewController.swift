@@ -12,7 +12,7 @@ extension RichToolOutput {
         guard type == "text/html" || type == "application/xhtml+xml" || ["html", "htm", "xhtml"].contains(ext),
             let id = attachment["id"].string ?? attachment["attachmentId"].string
         else {
-            AttachmentPreview.present(attachment, siblings: siblings, rpc: rpc, from: source)
+            AttachmentPreview.present(attachment, siblings: siblings, rpc: rpc, machine: environment.name, from: source)
             return
         }
         let page = OutputViewController(

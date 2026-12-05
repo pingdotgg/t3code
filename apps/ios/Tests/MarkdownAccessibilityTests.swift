@@ -4,6 +4,26 @@ import XCTest
 
 final class MarkdownAccessibilityTests: XCTestCase {
     @MainActor
+    func testFindReachesOtherPartsOfAnAttachmentAndWraps() async throws {
+        let reader = OutputReaderController()
+        reader.loadViewIfNeeded()
+        let lines = (0..<12_000).map { "📍 Passed test \($0)" }.joined(separator: "\r\n")
+        reader.display(lines)
+        let field = try XCTUnwrap(reader.find.subviews.compactMap { $0 as? UISearchTextField }.first)
+        reader.find.open()
+        field.text = "passed"
+        field.sendActions(for: .editingChanged)
+        await reader.find.searching?.value
+        reader.find.back()
+        let text = reader.text
+        let last = (lines as NSString).range(of: "Passed", options: .backwards)
+        XCTAssertEqual(text.searchOffset, last.location)
+        XCTAssertEqual((text.text as NSString).substring(with: text.selectedRange), "Passed")
+        reader.find.forward()
+        XCTAssertEqual(text.searchOffset, (lines as NSString).range(of: "Passed").location)
+    }
+
+    @MainActor
     func testReadingWindowReachesTheEndOfOneWrappedRecord() throws {
         let view = InlineSourceTextView()
         view.frame = CGRect(x: 0, y: 0, width: 360, height: 430)
@@ -67,6 +87,7 @@ final class MarkdownAccessibilityTests: XCTestCase {
         XCTAssertFalse(bar.isHidden)
         field.text = "Passed test 1499"
         field.sendActions(for: .editingChanged)
+        await bar.searching?.value
         let result = (log as NSString).range(of: "Passed test 1499")
         XCTAssertEqual(text.selectedRange, result)
         XCTAssertNotNil(text.textStorage.attribute(.underlineStyle, at: result.location, effectiveRange: nil))

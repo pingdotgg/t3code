@@ -68,11 +68,20 @@ final class MachinesTests: XCTestCase {
         XCTAssertNil(remaining.next.sections[.attention])
     }
 
-    func testHostsWithTheSameRelayAddressHaveDistinctStableNames() {
-        let machines = [machine("environment-a-0001"), machine("environment-b-0001")]
+    func testMovingConnectHostsKeepDistinctNamesAndDirectHostsKeepTheirAddress() {
+        func cloud(_ id: String, _ host: String) -> SavedEnvironment {
+            SavedEnvironment(id: id, name: "Mac", baseURL: URL(string: "https://" + host)!,
+                             isCloud: true, permissions: [])
+        }
+        let direct = machine("desk")
+        let first = cloud("environment-a-0001", "first.invalid")
+        let second = cloud("environment-b-0001", "first.invalid")
+        let machines = [first, second, direct]
         let names = machines.map { MachineInbox.name($0, among: machines) }
         XCTAssertNotEqual(names[0], names[1])
-        XCTAssertEqual(names, machines.map { MachineInbox.name($0, among: machines.reversed()) })
+        XCTAssertEqual(names[2], direct.address)
+        let moved = [direct, second, cloud(first.id, "new.invalid")]
+        XCTAssertEqual(names, moved.reversed().map { MachineInbox.name($0, among: moved) })
     }
 
     func testPinsRemainTogetherWhileRunningOrUnreadAndRequestsStillTakePriority() async {
