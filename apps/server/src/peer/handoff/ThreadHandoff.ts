@@ -87,6 +87,8 @@ export class ThreadHandoff extends Context.Service<
       readonly environmentId: EnvironmentId;
       readonly projectId?: ProjectId | undefined;
       readonly turnItemId?: TurnItemId | undefined;
+      /** Auto machine selection makes the move, so an Auto-placed thread stays Auto-placed. */
+      readonly autoPlaced?: boolean | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
     /** Declines the request `turnItemId`, or cancels a move still waiting for its turn to end. */
     readonly cancel: (input: {
@@ -428,6 +430,9 @@ const make = Effect.gen(function* () {
             (packed === undefined
               ? "This thread was moved here with its conversation. Continue where it left off."
               : DEFAULT_CONTINUATION),
+          // Auto moves it, so turning Auto off for the next machine moves it again. A user's
+          // move pins it where it lands.
+          ...(handoff.autoPlaced === true ? { autoPlaced: true } : {}),
           ...(packed === undefined || attachmentId === undefined
             ? {}
             : {
@@ -727,6 +732,7 @@ const make = Effect.gen(function* () {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: `This thread's move is already ${current}.`,
+          refusal: "moving",
         });
       }
       const request =
@@ -785,6 +791,7 @@ const make = Effect.gen(function* () {
             return yield* new ThreadHandoffError({
               reason: "refused",
               message: "The thread is running a turn. Stop it, then move it.",
+              refusal: "busy",
             });
           }
           const pending: OrchestrationV2ThreadHandoff = {
@@ -810,9 +817,16 @@ const make = Effect.gen(function* () {
           return yield* new ThreadHandoffError({
             reason: "refused",
             message: SUBAGENTS_STILL_WORK,
+            refusal: "busy",
           });
         }
-        const moving: OrchestrationV2ThreadHandoff = { state: "departing", ...base };
+        const moving: OrchestrationV2ThreadHandoff = {
+          state: "departing",
+          ...base,
+          ...(input.autoPlaced === true && thread.autoPlaced === true
+            ? { autoPlaced: true as const }
+            : {}),
+        };
         yield* setHandoff(input.threadId, current, moving, "departing", undefined, request?.id);
         if (request === undefined) {
           yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));

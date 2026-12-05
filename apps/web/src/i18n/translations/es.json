@@ -17462,7 +17462,7 @@
   "cba32673d613be50": "Desactivado",
   "7cbf6648fc51999c": "Equilibrar la carga automáticamente",
   "0437f14dc850d81d": ["Preferencia de carga de ", ["environment"]],
-  "a49a651079f9664d": "Los nuevos hilos de los proyectos compartidos empiezan en la máquina con más CPU y memoria libres, ponderado por la preferencia de cada máquina.",
+  "a0c7af8a419328b4": "Los nuevos hilos de los proyectos compartidos empiezan en la máquina con más CPU y memoria libres, ponderado por la preferencia de cada máquina. Al desactivar una máquina, pasa a ser solo manual y los hilos que Automático inició allí se mueven a otra máquina; los hilos que iniciaste tú allí se quedan.",
   "eee9cceb562f819c": "No se pudo cambiar este ajuste.",
   "d05c902c7595fac6": "Ejecuta agentes en este equipo. Desactívalo para usar T3 Code solo con entornos remotos.",
   "6dae9abc78e31699": "Desactivado. Los agentes solo se ejecutan en entornos remotos.",
@@ -22745,5 +22745,56 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"]
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
+  "d78f8a5899b5fa86": ["Moviendo ", ["thread"], " a ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " se queda en ", ["machine"]],
+  "867c76cfbe1c4f99": "Ninguna otra máquina disponible para Automático puede recibirlo.",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo se está moviendo a otra máquina."],
+        "other": [["count"], " hilos se están moviendo a otras máquinas."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo se moverá cuando termine su turno."],
+        "other": [["count"], " hilos se moverán cuando terminen sus turnos."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " hilo se queda: ninguna otra máquina disponible para Automático puede recibirlo."
+        ],
+        "other": [
+          ["count"],
+          " hilos se quedan: ninguna otra máquina disponible para Automático puede recibirlos."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo no se pudo mover."],
+        "other": [["count"], " hilos no se pudieron mover."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Moviendo hilos automáticos fuera de ", ["machine"]],
+  "434efb7f70521f75": ["Usar ", ["environment"], " en la selección automática de máquina"]
 }

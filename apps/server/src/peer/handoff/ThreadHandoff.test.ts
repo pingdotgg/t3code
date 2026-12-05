@@ -414,7 +414,11 @@ const createThread = (
     worktreePath: laptopRepo,
   });
 
-const seedThread = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, laptopRepo: string) =>
+const seedThread = (
+  laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
+  laptopRepo: string,
+  options: { readonly autoPlaced?: boolean } = {},
+) =>
   Effect.gen(function* () {
     yield* laptopEnv.orchestrator.dispatch({
       type: "thread.create",
@@ -429,6 +433,7 @@ const seedThread = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, la
       interactionMode: "default",
       branch: null,
       worktreePath: laptopRepo,
+      ...(options.autoPlaced === true ? { autoPlaced: true } : {}),
     });
     yield* laptopEnv.orchestrator.dispatch({
       type: "message.dispatch",
@@ -529,7 +534,8 @@ it.live.each([0, 2])(
         const dropped = yield* Ref.make(lost);
         const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped);
         yield* linkTo(a.links, b, "full-access");
-        yield* seedThread(a, laptopRepo);
+        // Auto machine selection put it on the laptop.
+        yield* seedThread(a, laptopRepo, { autoPlaced: true });
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
@@ -552,7 +558,12 @@ it.live.each([0, 2])(
             reason: null,
           },
         ]);
-        const start = a.handoff.start({ threadId, environmentId: box.environmentId });
+        // Auto machine selection moves it, as when Auto is turned off for the laptop.
+        const start = a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          autoPlaced: true,
+        });
         if (lost > 0) {
           yield* Effect.flip(start);
           const before = yield* a.orchestrator.getThreadProjection(threadId);
@@ -569,6 +580,9 @@ it.live.each([0, 2])(
         // On the box: the thread, its history, its first run with that context.
         const there = yield* idle(b.orchestrator, moved.threadId);
         expect(there.thread.historyOrigin).toBe("v1_import");
+        // Still Auto-placed, so turning Auto off for the box moves it on again.
+        expect(there.thread.autoPlaced).toBe(true);
+        expect((yield* b.orchestrator.getThreadShell(moved.threadId))?.autoPlaced).toBe(true);
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
@@ -616,7 +630,8 @@ it.live("a thread on a branch ending in a nonbreaking space lands on that branch
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
       const a = yield* makeLaptop(laptopRepo, turns);
       yield* linkTo(a.links, b, "full-access");
-      yield* seedThread(a, laptopRepo);
+      // Auto placed it on the laptop, but the user moves it.
+      yield* seedThread(a, laptopRepo, { autoPlaced: true });
       const branch = "topic\u00a0";
       yield* git(laptopRepo, ["checkout", "--quiet", "-b", branch]);
 
@@ -626,6 +641,8 @@ it.live("a thread on a branch ending in a nonbreaking space lands on that branch
 
       const there = yield* idle(b.orchestrator, moved.threadId);
       expect(there.thread.branch).toBe(branch);
+      // The user picked the box, so the thread lands pinned there.
+      expect(there.thread.autoPlaced).toBeUndefined();
       expect(yield* git(there.thread.worktreePath!, ["symbolic-ref", "--short", "HEAD"])).toBe(
         `${branch}\n`,
       );
@@ -910,7 +927,22 @@ it.live(
         yield* runTurn("turn-1", "Wrap up and move this to the box.");
         expect(yield* askToMove).toMatchObject({ environmentId: "unlinked-suggestion" });
         expect(yield* handoffState).toBe(null);
+        const moveByHand = a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        });
+        // A move nobody asked for waits for the turn, and says so for a client that retries.
+        expect(yield* Effect.flip(moveByHand)).toMatchObject({
+          reason: "refused",
+          refusal: "busy",
+        });
         expect((yield* accept).state).toBe("pending");
+        // A second move while this one is under way, as from another tab, is told it is moving.
+        expect(yield* Effect.flip(moveByHand)).toMatchObject({
+          reason: "refused",
+          refusal: "moving",
+        });
         expect((yield* cards).map((card) => card.status)).toEqual(["accepted"]);
         const [accepted] = (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.filter(
           (item) => item.type === "handoff_request",

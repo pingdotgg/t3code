@@ -1052,6 +1052,11 @@ const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
     projectId: Schema.optional(ProjectId),
     /** The agent's request this accepts, when the move answers one. */
     turnItemId: Schema.optional(TurnItemId),
+    /**
+     * Auto machine selection makes this move, so an Auto-placed thread stays Auto-placed where
+     * it lands. Without it the move is the user's, and the thread lands pinned.
+     */
+    autoPlaced: Schema.optional(Schema.Boolean),
   }),
   success: OrchestrationV2ThreadHandoff,
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
