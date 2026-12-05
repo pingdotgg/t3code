@@ -1,3 +1,12 @@
+export const BRAND_MASTER_PATHS = {
+  mark: "branding/l3/l3-mark.svg",
+  small: "branding/l3/l3-mark-small.svg",
+  smallLight: "branding/l3/l3-mark-small-light.svg",
+  mono: "branding/l3/l3-mark-mono.svg",
+  wordmark: "branding/l3/l3-wordmark.svg",
+  wordmarkDark: "branding/l3/l3-wordmark-dark.svg",
+} as const;
+
 export const BRAND_ASSET_PATHS = {
   developmentIconComposerProject: "assets/dev/app-icon.icon",
   developmentIosIconPng: "assets/dev/blueprint-ios-1024.png",
@@ -6,6 +15,8 @@ export const BRAND_ASSET_PATHS = {
   productionIconComposerProject: "assets/prod/app-icon.icon",
   productionIosIconPng: "assets/prod/black-ios-1024.png",
   productionMacIconPng: "assets/prod/black-macos-1024.png",
+  productionMacIconIcns: "assets/prod/icon.icns",
+  productionLinuxIconDirectory: "assets/prod/linux-icons",
   productionLinuxIconPng: "assets/prod/black-universal-1024.png",
   productionWindowsIconIco: "assets/prod/l3-black-windows.ico",
   productionWebFaviconIco: "assets/prod/l3-black-web-favicon.ico",
@@ -18,6 +29,8 @@ export const BRAND_ASSET_PATHS = {
   nightlyIconComposerProject: "assets/nightly/app-icon.icon",
   nightlyIosIconPng: "assets/nightly/nightly-ios-1024.png",
   nightlyMacIconPng: "assets/nightly/nightly-macos-1024.png",
+  nightlyMacIconIcns: "assets/nightly/icon.icns",
+  nightlyLinuxIconDirectory: "assets/nightly/linux-icons",
   nightlyLinuxIconPng: "assets/nightly/nightly-universal-1024.png",
   nightlyWindowsIconIco: "assets/nightly/nightly-windows.ico",
   nightlyWebFaviconIco: "assets/nightly/nightly-web-favicon.ico",
