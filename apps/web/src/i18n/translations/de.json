@@ -11659,9 +11659,7 @@
   "fe4e834cd36123fe": "Keine mobilen Clients",
   "3260726e13a6882b": "Installiere T3 Code auf deinem Smartphone und melde dich bei T3 Connect an, um Push-Benachrichtigungen und Live-Aktivitäten zu erhalten.",
   "de111af2fe5653a6": "Mobile Clients konnten nicht geladen werden",
-  "789f6d23627d33da": "T3-Connect-Einstellungen",
   "095fd3460c161958": "Es ist nicht mehr in deinem T3-Connect-Konto.",
-  "fba00de8e861f8c1": "T3-Connect-Einstellungen",
   "9bcc27e193d36027": [
     {
       "i": 1,
@@ -11752,7 +11750,6 @@
     },
     " und wähle dann „Aktualisieren“."
   ],
-  "cf09d31e268af127": "T3 Connect erneut versuchen",
   "6fa695d3a822bb9e": "Bei T3 Connect anmelden",
   "e6c774f715d65012": "Verknüpfungsdatum nicht verfügbar",
   "94faa9bf76c95da8": ["Verknüpft ", ["date"]],
@@ -11765,7 +11762,6 @@
   "e9942aa9c39c7e16": "Der T3-Connect-Zugriff wurde widerrufen, und ein Host-Platz ist jetzt frei.",
   "899d14ca4313cbfc": "Der Server konnte nicht abgemeldet werden.",
   "c99e8d1021a90ea8": "Server konnte nicht abgemeldet werden",
-  "e8205a3b0f0edb04": "Umgebungen, die in deinem Konto registriert sind. Verbindungen auf diesem Gerät werden in den Einstellungen verwaltet.",
   "1ff145de35f3d3d2": "Abmelden",
   "f46ef5a6005bb954": "Server abmelden",
   "1e7a0f55656d5f9e": [
@@ -22802,5 +22798,22 @@
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
       }
     ]
-  ]
+  ],
+  "dc096214c9acd5c7": "Kontoeinstellungen",
+  "c07a123598e9df86": "Kontoeinstellungen",
+  "1938bd55c89b26c4": "Abmelden fehlgeschlagen",
+  "eedc9988149d6aef": "T3 Connect konnte nicht geladen werden",
+  "7c8045ad16e9ecc4": "Lade die App neu, um dein Konto erneut zu laden.",
+  "7ae909d7655eedd2": "Konto wird geladen",
+  "9341d606fa10654f": "Melde dich an, um deine T3 Connect-Umgebungen, die T3 Chat-Verknüpfung und mobile Clients zu verwalten.",
+  "6d8bbbfa1e61812d": "Greife aus der Ferne auf deine Umgebungen zu, verwalte Host-Plätze und erhalte mobile Benachrichtigungen.",
+  "73d2439af1863764": "Verwalte dein T3 Connect-Konto, dein Profil und deine Sicherheit.",
+  "b315574d8c238b51": "Profil verwalten",
+  "a885d7a6496134b9": "T3 Chat-Verknüpfung wird geladen",
+  "9b1e18f4cf67ffd2": "Bei deinem Konto registrierte Umgebungen. Verbindungen auf diesem Gerät werden unter Umgebungen verwaltet.",
+  "a4a1e81e2dd9d211": "t3 konto profil sicherheit anmelden abmelden login passwort passkey e-mail clerk",
+  "5d5f830fa162c4af": "t3 connect registrierte server umgebungen host-plätze abmelden deregistrieren tunnel nutzung limit",
+  "c3bd49592d9caaee": "T3 Chat",
+  "785f947a5b51ffff": "verknüpfen trennen abo abonnement pro premier mehr tunnel upgrade",
+  "e67dd4fa77faccc0": "telefon handy ios android push-benachrichtigungen live-aktivitäten geräte"
 }

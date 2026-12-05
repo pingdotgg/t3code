@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { mobileClientUpdatedAtLabel } from "./MobileClientsUserProfilePage.logic";
+import { mobileClientUpdatedAtLabel } from "./AccountMobileClientsSection.logic";
 
 describe("mobileClientUpdatedAtLabel", () => {
   it("formats the date in the given formatting locale", () => {

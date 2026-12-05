@@ -14,18 +14,26 @@ import {
 } from "./settingsSearch";
 
 const THEME_ITEM: SettingsSearchItem = { id: "theme", title: "Theme", to: "/settings/appearance" };
-const settingsSearch = vi.hoisted((): { items: ReadonlyArray<SettingsSearchItem> } => ({
-  items: [],
-}));
+const settingsSearch = vi.hoisted(
+  (): { items: ReadonlyArray<SettingsSearchItem>; cloudEnabled: boolean } => ({
+    items: [],
+    cloudEnabled: false,
+  }),
+);
 
-function setup(items: ReadonlyArray<SettingsSearchItem> = [THEME_ITEM]) {
+function setup(items: ReadonlyArray<SettingsSearchItem> = [THEME_ITEM], cloudEnabled = false) {
   settingsSearch.items = items;
+  settingsSearch.cloudEnabled = cloudEnabled;
 }
 
 vi.mock("./useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => settingsSearch.items,
   useHasSecretProvidersEnvironment: () => false,
   useHasMcpGatewayEnvironment: () => false,
+}));
+vi.mock(import("../../cloud/publicConfig"), async (original) => ({
+  ...(await original()),
+  hasCloudPublicConfig: () => settingsSearch.cloudEnabled,
 }));
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
@@ -245,4 +253,25 @@ it.each([1280, 390])("names each group by a heading outside it at %ipx wide", as
     expect(heading?.tagName, `the group starting at ${first} has no heading`).toBe("H3");
   }
   expect(page.getByRole("tree").query()).toBeNull();
+});
+
+it("shows Account in Connections only when cloud config is enabled", async () => {
+  await page.viewport(1280, 800);
+  setup([THEME_ITEM], false);
+  await using withoutCloud = await renderNav();
+  expect(
+    withoutCloud.container.querySelector('[data-settings-section="/settings/account"]'),
+  ).toBeNull();
+
+  setup([THEME_ITEM], true);
+  await using withCloud = await renderNav();
+  const accountLink = withCloud.container.querySelector(
+    '[data-settings-section="/settings/account"]',
+  );
+  expect(accountLink).not.toBeNull();
+  expect(accountLink?.textContent).toBe("Account");
+  await userEvent.click(accountLink!);
+  await vi.waitFor(() =>
+    expect(withCloud.router?.state.location.pathname).toBe("/settings/account"),
+  );
 });

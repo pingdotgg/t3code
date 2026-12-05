@@ -13,12 +13,10 @@ import {
   mobileClientNotificationDetail,
   mobileClientPlatformLabel,
   mobileClientUpdatedAtLabel,
-} from "./MobileClientsUserProfilePage.logic";
-import {
-  ClerkUserProfilePage,
-  ClerkUserProfileRefreshButton,
-  ClerkUserProfileRow,
-} from "./ClerkUserProfilePage";
+} from "./AccountMobileClientsSection.logic";
+import { AccountItemRow, AccountSectionRefreshButton } from "./AccountSectionLayout";
+import { SettingsSection } from "./settingsLayout";
+import { useSearchableSetting } from "./settingsSearch";
 
 const MOBILE_CLIENT_SKELETON_ROWS = ["primary", "secondary"] as const;
 
@@ -45,7 +43,7 @@ function MobileClientRow({ device }: { readonly device: RelayClientDeviceRecord 
   const locale = useFormattingLocale();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   return (
-    <ClerkUserProfileRow icon={<SmartphoneIcon className="size-4" />}>
+    <AccountItemRow icon={<SmartphoneIcon className="size-4" />}>
       <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
         <div className="min-w-0">
           <h3 className="truncate text-sm leading-4.5 font-medium text-foreground">
@@ -72,16 +70,20 @@ function MobileClientRow({ device }: { readonly device: RelayClientDeviceRecord 
       <p className="mt-1.5 text-xs leading-4.5 text-muted-foreground/80">
         {mobileClientNotificationDetail(device, m)}
       </p>
-    </ClerkUserProfileRow>
+    </AccountItemRow>
   );
 }
 
 function MobileClientsSkeleton() {
   const gt = useGT();
   return (
-    <div aria-label={gt`Loading mobile clients`} className="divide-y border-t" role="status">
+    <div
+      aria-label={gt`Loading mobile clients`}
+      className="divide-y divide-border/50"
+      role="status"
+    >
       {MOBILE_CLIENT_SKELETON_ROWS.map((row) => (
-        <div key={row} className="py-4">
+        <div key={row} className="px-3 py-3 sm:px-4">
           <div className="flex gap-3">
             <Skeleton shape="card" className="size-8 shrink-0" />
             <div className="flex-1 space-y-2">
@@ -99,28 +101,8 @@ function MobileClientsSkeleton() {
   );
 }
 
-function EmptyMobileClients() {
-  return (
-    <Empty size="compact">
-      <EmptyMedia variant="icon">
-        <SmartphoneIcon />
-      </EmptyMedia>
-      <EmptyHeader>
-        <EmptyTitle>
-          <T>No mobile clients</T>
-        </EmptyTitle>
-        <EmptyDescription>
-          <T>
-            Install T3 Code on your phone and sign in to T3 Connect to get push notifications and
-            Live Activities.
-          </T>
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
-  );
-}
-
-export function MobileClientsUserProfilePage() {
+export function AccountMobileClientsSection() {
+  const setting = useSearchableSetting();
   const devicesState = useManagedRelayDevices();
   const gt = useGT();
   const devices = devicesState.data ?? [];
@@ -129,48 +111,55 @@ export function MobileClientsUserProfilePage() {
   const hasErrorWithoutData = devicesState.error !== null && devicesState.data === null;
 
   return (
-    <ClerkUserProfilePage
-      title={gt`Mobile clients`}
+    <SettingsSection
+      {...setting("account-mobile-clients")}
       description={gt`Mobile devices that get notifications from your environments.`}
-      action={
-        <ClerkUserProfileRefreshButton
+      headerAction={
+        <AccountSectionRefreshButton
           isPending={devicesState.isPending}
           onClick={devicesState.refresh}
         />
       }
     >
-      <div>
-        {devicesState.error ? (
-          <div
-            className="mb-4 flex flex-col gap-3 border-t border-destructive/35 py-3 text-xs sm:flex-row sm:items-center sm:justify-between"
-            role="alert"
-          >
-            <div>
-              <p className="font-medium text-destructive-foreground">
-                <T>Could not load mobile clients</T>
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">{devicesState.error}</p>
-            </div>
-            <Button size="xs" variant="outline" onClick={devicesState.refresh}>
-              <T>Try again</T>
-            </Button>
+      {devicesState.error ? (
+        <div
+          className="flex flex-col gap-3 px-3 py-3 text-xs sm:flex-row sm:items-center sm:justify-between sm:px-4"
+          role="alert"
+        >
+          <div>
+            <p className="font-medium text-destructive-foreground">
+              <T>Could not load mobile clients</T>
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">{devicesState.error}</p>
           </div>
-        ) : null}
+          <Button size="xs" variant="outline" onClick={devicesState.refresh}>
+            <T>Try again</T>
+          </Button>
+        </div>
+      ) : null}
 
-        {isInitialLoad ? (
-          <MobileClientsSkeleton />
-        ) : hasErrorWithoutData ? null : devices.length > 0 ? (
-          <ul className="border-t">
-            {devices.map((device) => (
-              <MobileClientRow key={device.deviceId} device={device} />
-            ))}
-          </ul>
-        ) : (
-          <div className="border-t">
-            <EmptyMobileClients />
-          </div>
-        )}
-      </div>
-    </ClerkUserProfilePage>
+      {isInitialLoad ? (
+        <MobileClientsSkeleton />
+      ) : hasErrorWithoutData ? null : devices.length > 0 ? (
+        devices.map((device) => <MobileClientRow key={device.deviceId} device={device} />)
+      ) : (
+        <Empty size="compact">
+          <EmptyMedia variant="icon">
+            <SmartphoneIcon />
+          </EmptyMedia>
+          <EmptyHeader>
+            <EmptyTitle>
+              <T>No mobile clients</T>
+            </EmptyTitle>
+            <EmptyDescription>
+              <T>
+                Install T3 Code on your phone and sign in to T3 Connect to get push notifications
+                and Live Activities.
+              </T>
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
+    </SettingsSection>
   );
 }

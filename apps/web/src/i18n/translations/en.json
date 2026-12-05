@@ -11344,9 +11344,7 @@
   "fe4e834cd36123fe": "No mobile clients",
   "3260726e13a6882b": "Install T3 Code on your phone and sign in to T3 Connect to get push notifications and Live Activities.",
   "de111af2fe5653a6": "Could not load mobile clients",
-  "789f6d23627d33da": "T3 Connect settings",
   "095fd3460c161958": "It's no longer on your T3 Connect account.",
-  "fba00de8e861f8c1": "T3 Connect settings",
   "9bcc27e193d36027": [
     "Remove ",
     {
@@ -11438,7 +11436,6 @@
     },
     ", then select Refresh."
   ],
-  "cf09d31e268af127": "Retry T3 Connect",
   "6fa695d3a822bb9e": "Sign in to T3 Connect",
   "e6c774f715d65012": "Link date unavailable",
   "94faa9bf76c95da8": ["Linked ", ["date"]],
@@ -11451,7 +11448,6 @@
   "e9942aa9c39c7e16": "T3 Connect access was revoked and a host space is now available.",
   "899d14ca4313cbfc": "Could not deregister the server.",
   "c99e8d1021a90ea8": "Could not deregister server",
-  "e8205a3b0f0edb04": "Environments registered to your account. Connections on this device are managed in Settings.",
   "1ff145de35f3d3d2": "Deregister",
   "f46ef5a6005bb954": "Deregister server",
   "1e7a0f55656d5f9e": [
@@ -22442,5 +22438,22 @@
         "other": ["Tried to check MCP servers ", ["count"], " times"]
       }
     ]
-  ]
+  ],
+  "dc096214c9acd5c7": "Account settings",
+  "c07a123598e9df86": "Account settings",
+  "1938bd55c89b26c4": "Could not sign out",
+  "eedc9988149d6aef": "Could not load T3 Connect",
+  "7c8045ad16e9ecc4": "Reload the app to try loading your account again.",
+  "7ae909d7655eedd2": "Loading account",
+  "9341d606fa10654f": "Sign in to manage your T3 Connect environments, T3 Chat link, and mobile clients.",
+  "6d8bbbfa1e61812d": "Reach your environments remotely, manage host spaces, and receive mobile notifications.",
+  "73d2439af1863764": "Manage your T3 Connect account, profile, and security.",
+  "b315574d8c238b51": "Manage profile",
+  "a885d7a6496134b9": "Loading T3 Chat link",
+  "9b1e18f4cf67ffd2": "Environments registered to your account. Connections on this device are managed in Environments.",
+  "a4a1e81e2dd9d211": "t3 account profile security sign in sign out login password passkey email clerk",
+  "5d5f830fa162c4af": "t3 connect registered servers environments host spaces deregister tunnels usage limit",
+  "c3bd49592d9caaee": "T3 Chat",
+  "785f947a5b51ffff": "link unlink subscription pro premier extra tunnels upgrade",
+  "e67dd4fa77faccc0": "phone ios android push notifications live activities devices"
 }

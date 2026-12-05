@@ -14,7 +14,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button, InlineButton } from "../ui/button";
-import { useT3ConnectAccountPage } from "./T3ConnectAccountPages";
+import { useOpenAccountSettings } from "../settings/useOpenAccountSettings";
 
 export function RemoveT3ConnectEnvironmentDialog({
   environmentLabel,
@@ -27,7 +27,7 @@ export function RemoveT3ConnectEnvironmentDialog({
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
-  const accountPage = useT3ConnectAccountPage();
+  const openAccountSettings = useOpenAccountSettings();
   const gt = useGT();
   const discovery = useRelayEnvironmentDiscovery();
   const registration = environmentId
@@ -40,65 +40,61 @@ export function RemoveT3ConnectEnvironmentDialog({
   ) {
     setShown({ label: environmentLabel, registration });
   }
-  const openAccountPage = accountPage.open;
-  const accountPageLink = openAccountPage ? (
+  const accountPageLink = openAccountSettings ? (
     <InlineButton
       onClick={() => {
         onCancel();
-        openAccountPage();
+        openAccountSettings("account-t3-connect");
       }}
     >
-      <T>T3 Connect settings</T>
+      <T>Account settings</T>
     </InlineButton>
   ) : (
-    gt`T3 Connect settings`
+    gt`Account settings`
   );
 
   return (
-    <>
-      <AlertDialog
-        open={environmentLabel !== null}
-        onOpenChange={(open) => {
-          if (!open) onCancel();
-        }}
-      >
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
+    <AlertDialog
+      open={environmentLabel !== null}
+      onOpenChange={(open) => {
+        if (!open) onCancel();
+      }}
+    >
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            <T>
+              Remove <Var>{shown.label}</Var> from this device?
+            </T>
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            <T>This forgets its pairing, credentials, and cached threads here.</T>
+          </AlertDialogDescription>
+          <AlertDialogDescription>
+            {shown.registration === "registered" ? (
               <T>
-                Remove <Var>{shown.label}</Var> from this device?
+                It stays on your T3 Connect account and keeps its host space. Deregister it in{" "}
+                <Var>{accountPageLink}</Var> to free it.
               </T>
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              <T>This forgets its pairing, credentials, and cached threads here.</T>
-            </AlertDialogDescription>
-            <AlertDialogDescription>
-              {shown.registration === "registered" ? (
-                <T>
-                  It stays on your T3 Connect account and keeps its host space. Deregister it in{" "}
-                  <Var>{accountPageLink}</Var> to free it.
-                </T>
-              ) : shown.registration === "unregistered" ? (
-                gt`It's no longer on your T3 Connect account.`
-              ) : (
-                <T>
-                  This doesn't change your T3 Connect account. To deregister it there, use{" "}
-                  <Var>{accountPageLink}</Var>.
-                </T>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
-              <T>Cancel</T>
-            </AlertDialogClose>
-            <Button variant="destructive" onClick={onConfirm}>
-              <T>Remove from this device</T>
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
-      {accountPage.portals}
-    </>
+            ) : shown.registration === "unregistered" ? (
+              gt`It's no longer on your T3 Connect account.`
+            ) : (
+              <T>
+                This doesn't change your T3 Connect account. To deregister it there, use{" "}
+                <Var>{accountPageLink}</Var>.
+              </T>
+            )}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button variant="outline" />}>
+            <T>Cancel</T>
+          </AlertDialogClose>
+          <Button variant="destructive" onClick={onConfirm}>
+            <T>Remove from this device</T>
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
   );
 }

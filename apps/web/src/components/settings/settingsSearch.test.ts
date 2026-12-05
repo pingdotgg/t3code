@@ -167,6 +167,27 @@ describe("searchSettings", () => {
     }
   });
 
+  it("shows the Account page in nav and search only when cloud config is available", () => {
+    for (const enabled of [false, true]) {
+      const navPaths = settingsNavGroups(false, false, enabled).flatMap((group) => group.paths);
+      const availableItems = filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: enabled,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+      });
+      expect(navPaths.includes("/settings/account")).toBe(enabled);
+      for (const query of ["account", "t3 chat", "mobile clients"]) {
+        const matches = searchSettings(query, availableItems).filter(
+          (item) => item.to === "/settings/account",
+        );
+        expect(matches.length > 0, query).toBe(enabled);
+      }
+    }
+  });
+
   it("finds where subagents and side chats open by any of its names", () => {
     for (const query of ["side panel", "subagent", "side chat", "linked thread", "middle click"]) {
       expect(searchSettings(query).map((item) => item.id)).toContain("side-thread-open-target");
