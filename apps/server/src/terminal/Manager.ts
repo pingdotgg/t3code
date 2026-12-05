@@ -243,7 +243,7 @@ export class TerminalManager extends Context.Service<
       viewerId?: string,
     ) => Effect.Effect<void, TerminalError>;
 
-    /** Checks permission after any wait. False means the write was refused. */
+    /** Checks permission after any wait. Returns true only when input reaches the PTY. */
     readonly writeAuthorized: (
       input: Pick<TerminalWriteInput, "threadId" | "terminalId" | "data" | "expectedPid">,
       canWrite: Effect.Effect<boolean>,
@@ -4282,7 +4282,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (!activePastes.has(process)) break;
     }
     if (phase !== "start" || viewerId === undefined) {
-      return yield* writeData(input.data, input.binary);
+      yield* writeData(input.data, input.binary);
+      return true;
     }
     if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
       return yield* writeError("Missing start of bracketed paste");
@@ -4339,7 +4340,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const write: TerminalManager["Service"]["write"] = (input, viewerId) =>
     performWrite(input, viewerId).pipe(Effect.asVoid);
   const writeAuthorized: TerminalManager["Service"]["writeAuthorized"] = (input, canWrite) =>
-    performWrite(input, undefined, canWrite).pipe(Effect.map((result) => result !== false));
+    performWrite(input, undefined, canWrite).pipe(Effect.map((result) => result === true));
 
   const resizeLocked = Effect.fn("terminal.resize")(function* (
     input: TerminalResizeInput,
