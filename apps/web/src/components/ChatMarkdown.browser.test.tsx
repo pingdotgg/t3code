@@ -404,6 +404,18 @@ describe("ChatMarkdown workspace file opens", () => {
   });
 });
 
+describe("ChatMarkdown inline code paths", () => {
+  it("keeps the written directory of an inline-code path that does not exist", async () => {
+    setup();
+    await using screen = await renderText(
+      "For example `avatars/{userId}.webp` gives `avatars/u1.webp`.",
+    );
+    await expect
+      .element(screen.getByText(/For example/))
+      .toHaveTextContent("For example avatars/{userId}.webp gives avatars/u1.webp.");
+  });
+});
+
 describe("ChatMarkdown inline code selection", () => {
   it("selects the whole line on triple-click beside a favicon link or a file chip", async () => {
     setup();
