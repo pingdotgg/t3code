@@ -109,7 +109,9 @@ describe("derivePendingBackgroundWork", () => {
         },
       ],
     });
-    expect(tasks).toEqual([{ taskId: "cmd-1", description: "npm test", kind: "command" }]);
+    expect(tasks).toEqual([
+      { taskId: "cmd-1", description: "npm test", kind: "command", itemId: "item-1" },
+    ]);
   });
 
   it("excludes rolled_back items when the latest run is waiting", () => {
@@ -146,6 +148,7 @@ describe("derivePendingBackgroundWork", () => {
         taskId: "cmd-new",
         description: "still pending",
         kind: "command",
+        itemId: "item-new",
       },
     ]);
   });
@@ -173,7 +176,9 @@ describe("derivePendingBackgroundWork", () => {
         },
       ],
     });
-    expect(tasks).toEqual([{ taskId: "cmd-1", description: "npm test", kind: "command" }]);
+    expect(tasks).toEqual([
+      { taskId: "cmd-1", description: "npm test", kind: "command", itemId: "item-1" },
+    ]);
   });
 
   it("excludes Grok persistent monitors", () => {
@@ -305,7 +310,7 @@ describe("derivePendingBackgroundWork kinds", () => {
         kind: "subagent",
         childThreadId: "thread:other",
       },
-      { taskId: "cmd", description: "npm test", kind: "command" },
+      { taskId: "cmd", description: "npm test", kind: "command", itemId: "item-cmd" },
     ]);
   });
 
