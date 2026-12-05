@@ -46,6 +46,7 @@ import {
 import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
+import type { AntigravityUsageProbeResult } from "./antigravityUsageLimits.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -200,6 +201,7 @@ function isMissingInstallation(
 
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
+  readonly usageLimitsEmail: string | undefined;
   readonly authRevision: number;
 }
 
@@ -217,7 +219,7 @@ interface AntigravityProviderOptions {
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
   readonly readAccountEmail?: Effect.Effect<string | undefined>;
-  readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+  readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits | AntigravityUsageProbeResult>;
   readonly clearUsage?: Effect.Effect<void>;
   readonly resolveMaintenance?: Effect.Effect<ProviderMaintenanceCapabilities>;
   /** Republishes the snapshot when something `stampIdentity` reads besides the draft changes. */
@@ -234,6 +236,12 @@ function isDifferentEmail(previous: string | undefined, next: string | undefined
   return (
     previous !== undefined && next !== undefined && previous.toLowerCase() !== next.toLowerCase()
   );
+}
+
+function unpackUsageProbeResult(
+  result: ServerProviderUsageLimits | AntigravityUsageProbeResult,
+): AntigravityUsageProbeResult {
+  return "usageLimits" in result ? result : { usageLimits: result };
 }
 
 const RUNTIME_MODES_WITHOUT_AUTO = [
@@ -294,6 +302,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   } satisfies ServerProviderDraft;
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
     draft: initialDraft,
+    usageLimitsEmail: undefined,
     authRevision: 0,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
@@ -352,26 +361,54 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* FiberHandle.run(
       usageRead,
       options.probeUsage.pipe(
-        Effect.flatMap((probed) =>
-          SubscriptionRef.update(metadata, (state) => ({
-            ...state,
-            draft: {
-              ...state.draft,
-              usageLimits: resolveUsageLimitsAfterProbe({
-                published: state.draft.usageLimits,
-                probed,
-              }),
-            },
-          })),
-        ),
+        Effect.flatMap((raw) => {
+          const { usageLimits: probed, accountEmail: probedEmail } = unpackUsageProbeResult(raw);
+          return SubscriptionRef.modify(metadata, (state) => {
+            if (isDifferentEmail(state.draft.auth.email, probedEmail)) {
+              return [false, state] as const;
+            }
+            const switchedUsageOwner = isDifferentEmail(state.usageLimitsEmail, probedEmail);
+            const usageLimits = switchedUsageOwner
+              ? probed
+              : resolveUsageLimitsAfterProbe({
+                  published: state.draft.usageLimits,
+                  probed,
+                });
+            const retainedPrevious =
+              !switchedUsageOwner &&
+              state.draft.usageLimits !== undefined &&
+              usageLimits === state.draft.usageLimits;
+            const usageLimitsEmail = retainedPrevious ? state.usageLimitsEmail : probedEmail;
+            const auth =
+              state.draft.auth.status !== "unauthenticated" &&
+              probedEmail !== undefined &&
+              state.draft.auth.email === undefined
+                ? { ...state.draft.auth, email: probedEmail }
+                : state.draft.auth;
+            return [
+              true,
+              {
+                ...state,
+                usageLimitsEmail,
+                draft: {
+                  ...state.draft,
+                  auth,
+                  usageLimits,
+                },
+              },
+            ] as const;
+          });
+        }),
         // Enrichment cannot change published limits; a health check publishes them.
-        Effect.andThen(
-          Deferred.await(republish).pipe(
-            Effect.flatten,
-            Effect.provideService(PublishingUsage, true),
-            Effect.ignoreCause({ log: true }),
-            Effect.forkIn(scope),
-          ),
+        Effect.flatMap((applied) =>
+          applied
+            ? Deferred.await(republish).pipe(
+                Effect.flatten,
+                Effect.provideService(PublishingUsage, true),
+                Effect.ignoreCause({ log: true }),
+                Effect.forkIn(scope),
+              )
+            : Effect.void,
         ),
       ),
       // Store the fiber before it runs, so a sign-out during the read can interrupt it.
@@ -426,7 +463,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
       const canUpdateEmail = initialized !== undefined && draft.auth.status !== "unauthenticated";
-      const switchedAccount = canUpdateEmail && isDifferentEmail(draft.auth.email, accountEmail);
+      const switchedAccount =
+        canUpdateEmail &&
+        (isDifferentEmail(draft.auth.email, accountEmail) ||
+          isDifferentEmail(state.usageLimitsEmail, accountEmail));
       const auth =
         canUpdateEmail && accountEmail !== undefined
           ? { ...draft.auth, email: accountEmail }
@@ -442,6 +482,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         switchedAccount,
         state: {
           ...state,
+          usageLimitsEmail:
+            missingInstallation || switchedAccount ? undefined : state.usageLimitsEmail,
           draft: {
             ...draft,
             auth,
@@ -482,7 +524,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ];
     });
     if (switchedAccount) yield* resetUsage;
-    if (initialized !== undefined) yield* refreshUsage(!switchedAccount);
+    if (initialized !== undefined) {
+      yield* switchedAccount
+        ? refreshUsage(false).pipe(Effect.provideService(PublishingUsage, false))
+        : refreshUsage(true);
+    }
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -540,12 +586,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         return [{ previousModes: supportedRuntimeModes, switchedAccount: false }, state] as const;
       }
       const { message: _previousMessage, ...draft } = state.draft;
-      const switchedAccount = isDifferentEmail(draft.auth.email, accountEmail);
+      const switchedAccount =
+        isDifferentEmail(draft.auth.email, accountEmail) ||
+        isDifferentEmail(state.usageLimitsEmail, accountEmail);
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
       const next = {
         authRevision: state.authRevision + 1,
+        usageLimitsEmail: switchedAccount ? undefined : state.usageLimitsEmail,
         draft: {
           ...draft,
           installed: true,
@@ -663,6 +712,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       state.draft.supportedRuntimeModes,
       {
         authRevision: state.authRevision + 1,
+        usageLimitsEmail: undefined,
         draft: {
           ...state.draft,
           auth: {
@@ -739,7 +789,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
           const { email: _previousEmail, ...auth } = draft.auth;
-          return { ...state, draft: { ...draft, auth } };
+          return { ...state, usageLimitsEmail: undefined, draft: { ...draft, auth } };
         }),
       ),
       Effect.andThen(

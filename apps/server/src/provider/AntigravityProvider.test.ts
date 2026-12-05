@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   AntigravitySettings,
+  EnvironmentId,
   isProviderWorkspaceSnapshotPending,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -11,6 +12,7 @@ import {
   type RuntimeMode,
   type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
+import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -33,6 +35,7 @@ import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
 } from "./AntigravityProvider.ts";
+import type { AntigravityUsageProbeResult } from "./antigravityUsageLimits.ts";
 import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
@@ -141,7 +144,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
-    readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits | AntigravityUsageProbeResult>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
 ) {
@@ -1255,59 +1258,188 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  it.effect("clears cached limits when a health check finds a different Google account email", () =>
-    Effect.gen(function* () {
-      const aliceLimits: ServerProviderUsageLimits = {
-        checkedAt: "2026-10-09T12:00:00.000Z",
-        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 25 }],
-      };
-      const bobLimits: ServerProviderUsageLimits = {
-        checkedAt: "2026-10-09T12:01:00.000Z",
-        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 80 }],
-      };
-      const emailRef = yield* Ref.make<string | undefined>("alice@example.com");
-      const bobReadStarted = yield* Deferred.make<void>();
-      const bobReadResult = yield* Deferred.make<ServerProviderUsageLimits>();
-      const usageRef = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
-        Effect.succeed(aliceLimits),
-      );
-      const harness = yield* makeHarness({
-        auth: { type: "oauth-personal", label: "Google account" },
-        readAccountEmail: Ref.get(emailRef),
-        probeUsage: Ref.get(usageRef).pipe(Effect.flatten),
-      });
-      const alicePublished = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
-      yield* harness.initialize;
-      expect((yield* alicePublished)?.usageLimits).toEqual(aliceLimits);
+  it.effect(
+    "never publishes account A's limits under account B across failed probes, linked pooling, or in-flight reads",
+    () =>
+      Effect.gen(function* () {
+        const aliceLimits: ServerProviderUsageLimits = {
+          checkedAt: "2026-10-09T12:05:00.000Z",
+          windows: [
+            { id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 25 },
+          ],
+        };
+        const failedLimits: ServerProviderUsageLimits = {
+          checkedAt: "2026-10-09T12:06:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" },
+        };
+        const emailRef = yield* Ref.make<string | undefined>("alice@example.com");
+        const usageRef = yield* Ref.make<Effect.Effect<AntigravityUsageProbeResult>>(
+          Effect.succeed({ usageLimits: aliceLimits, accountEmail: "alice@example.com" }),
+        );
+        const harness = yield* makeHarness({
+          auth: { type: "oauth-personal", label: "Google account" },
+          readAccountEmail: Ref.get(emailRef),
+          probeUsage: Ref.get(usageRef).pipe(Effect.flatten),
+        });
+        const publishedSnapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
+        yield* harness.provider.snapshot.streamChanges.pipe(
+          Stream.runForEach((snapshot) =>
+            Ref.update(publishedSnapshots, (all) => [...all, snapshot]),
+          ),
+          Effect.forkChild,
+        );
+        const alicePublished = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+        yield* harness.initialize;
+        expect((yield* alicePublished)?.usageLimits).toEqual(aliceLimits);
 
-      // Same email (case-insensitive) and transient unreadable token keep cached email and limits.
-      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
-      yield* Ref.set(emailRef, "ALICE@EXAMPLE.COM");
-      expect((yield* harness.provider.snapshot.refresh).usageLimits).toEqual(aliceLimits);
-      yield* Ref.set(emailRef, undefined);
-      const unreadable = yield* harness.provider.snapshot.refresh;
-      expect(unreadable.auth.email).toBe("ALICE@EXAMPLE.COM");
-      expect(unreadable.usageLimits).toEqual(aliceLimits);
+        // Same account (case-insensitive) and transient unreadable token keep cached email and limits.
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        yield* Ref.set(emailRef, "ALICE@EXAMPLE.COM");
+        expect((yield* harness.provider.snapshot.refresh).usageLimits).toEqual(aliceLimits);
+        yield* Ref.set(emailRef, undefined);
+        const unreadable = yield* harness.provider.snapshot.refresh;
+        expect(unreadable.auth.email).toBe("ALICE@EXAMPLE.COM");
+        expect(unreadable.usageLimits).toEqual(aliceLimits);
 
-      // A failed sign-in writes Bob's token without calling onSignedIn: the next health check drops
-      // Alice's limits immediately and starts a fresh quota read for Bob.
-      yield* Ref.set(emailRef, "bob@example.com");
-      yield* Ref.set(
-        usageRef,
-        Deferred.succeed(bobReadStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(bobReadResult)),
-        ),
-      );
-      const bobPublished = yield* harness.nextPublish(
-        (snapshot) => snapshot.usageLimits?.checkedAt === bobLimits.checkedAt,
-      );
-      const switched = yield* harness.provider.snapshot.refresh;
-      expect(switched.auth.email).toBe("bob@example.com");
-      expect(switched.usageLimits).toBeUndefined();
-      yield* Deferred.await(bobReadStarted);
-      yield* Deferred.succeed(bobReadResult, bobLimits);
-      expect((yield* bobPublished)?.usageLimits).toEqual(bobLimits);
-    }),
+        // An ordinary failed refresh for Alice keeps Alice's cached limits.
+        yield* TestClock.adjust("5 minutes");
+        yield* Ref.set(emailRef, "alice@example.com");
+        yield* Ref.set(
+          usageRef,
+          Effect.succeed({ usageLimits: failedLimits, accountEmail: "alice@example.com" }),
+        );
+        yield* harness.provider.snapshot.refresh;
+        yield* Effect.yieldNow;
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(aliceLimits);
+
+        // Replace the profile token with Bob's without onSignedIn/session start and fail the quota probe.
+        const bobFailedPublished = yield* harness.nextPublish(
+          (snapshot) =>
+            snapshot.auth.email === "bob@example.com" &&
+            snapshot.usageLimits?.unavailable?.reason === "probeFailed",
+        );
+        yield* Ref.set(emailRef, "bob@example.com");
+        yield* Ref.set(
+          usageRef,
+          Effect.succeed({ usageLimits: failedLimits, accountEmail: "bob@example.com" }),
+        );
+        const switched = yield* harness.provider.snapshot.refresh;
+        expect(switched.auth.email).toBe("bob@example.com");
+        expect(switched.usageLimits).toBeUndefined();
+        const bobFailed = yield* bobFailedPublished;
+        expect(bobFailed?.usageLimits).toEqual(failedLimits);
+
+        // Linked-environment pooling keeps another machine's healthy Bob limits instead of Alice's.
+        const remoteBobLimits: ServerProviderUsageLimits = {
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          windows: [
+            { id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 80 },
+          ],
+        };
+        const pooled = collectLimitAccounts(
+          new Map([
+            [
+              EnvironmentId.make("local"),
+              {
+                entry: { target: { label: "Local" } },
+                serverConfig: { providers: [bobFailed!] },
+              },
+            ],
+            [
+              EnvironmentId.make("remote"),
+              {
+                entry: { target: { label: "Remote" } },
+                serverConfig: {
+                  providers: [{ ...bobFailed!, usageLimits: remoteBobLimits }],
+                },
+              },
+            ],
+          ]),
+        );
+        expect(pooled).toHaveLength(1);
+        expect(pooled[0]?.email).toBe("bob@example.com");
+        expect(pooled[0]?.limits).toEqual(remoteBobLimits);
+
+        // No published snapshot ever paired Bob with Alice's limits.
+        const history = yield* Ref.get(publishedSnapshots);
+        expect(
+          history.some(
+            (snapshot) =>
+              snapshot.auth.email?.toLowerCase() === "bob@example.com" &&
+              snapshot.usageLimits?.windows.some((window) => window.usedPercent === 25),
+          ),
+        ).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "drops an in-flight account A quota read that finishes after a switch to account B",
+    () =>
+      Effect.gen(function* () {
+        const aliceReadStarted = yield* Deferred.make<void>();
+        const aliceReadResult = yield* Deferred.make<AntigravityUsageProbeResult>();
+        const bobLimits: ServerProviderUsageLimits = {
+          checkedAt: "2026-10-09T12:02:00.000Z",
+          windows: [
+            { id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 70 },
+          ],
+        };
+        const aliceLimits: ServerProviderUsageLimits = {
+          checkedAt: "2026-10-09T12:01:00.000Z",
+          windows: [
+            { id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 15 },
+          ],
+        };
+        // Token switches to Bob while Alice's first quota probe is in flight before email was observed.
+        const emailRef = yield* Ref.make<string | undefined>(undefined);
+        const usageRef = yield* Ref.make<Effect.Effect<AntigravityUsageProbeResult>>(
+          Deferred.succeed(aliceReadStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(aliceReadResult)),
+          ),
+        );
+        const harness = yield* makeHarness({
+          auth: { type: "oauth-personal", label: "Google account" },
+          readAccountEmail: Ref.get(emailRef),
+          probeUsage: Ref.get(usageRef).pipe(Effect.flatten),
+        });
+        const publishedSnapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
+        yield* harness.provider.snapshot.streamChanges.pipe(
+          Stream.runForEach((snapshot) =>
+            Ref.update(publishedSnapshots, (all) => [...all, snapshot]),
+          ),
+          Effect.forkChild,
+        );
+        yield* harness.initialize;
+        yield* Deferred.await(aliceReadStarted);
+
+        // Token on disk changes to Bob before Alice's in-flight probe completes.
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        yield* Ref.set(emailRef, "bob@example.com");
+        yield* Ref.set(
+          usageRef,
+          Effect.succeed({ usageLimits: bobLimits, accountEmail: "bob@example.com" }),
+        );
+        const bobPublished = yield* harness.nextPublish(
+          (snapshot) =>
+            snapshot.auth.email === "bob@example.com" &&
+            snapshot.usageLimits?.checkedAt === bobLimits.checkedAt,
+        );
+        yield* Deferred.succeed(aliceReadResult, {
+          usageLimits: aliceLimits,
+          accountEmail: "alice@example.com",
+        });
+        expect((yield* bobPublished)?.usageLimits).toEqual(bobLimits);
+
+        const history = yield* Ref.get(publishedSnapshots);
+        expect(
+          history.some(
+            (snapshot) =>
+              snapshot.auth.email?.toLowerCase() === "bob@example.com" &&
+              snapshot.usageLimits?.windows.some((window) => window.usedPercent === 15),
+          ),
+        ).toBe(false);
+      }),
   );
 });
 
