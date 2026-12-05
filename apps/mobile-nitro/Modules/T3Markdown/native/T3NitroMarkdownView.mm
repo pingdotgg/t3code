@@ -533,10 +533,15 @@ static NSString *T3DocumentCacheKey(NSString *markdown, NSString *linksJSON)
   return [NSString stringWithFormat:@"%@\x1F%@", linksJSON, markdown];
 }
 
+// ENRMTapRecognizer is UITapGestureRecognizer, and a text view holds UIKit's own, so this view's
+// recognizer is found by name. Matching by class retargeted one of UIKit's instead: a tap on a
+// link then never reached textTapped:, and UIKit acted on the link by itself.
+static NSString *const T3TextTapRecognizerName = @"T3MarkdownTextTap";
+
 static void T3BindTextTapRecognizer(EnrichedMarkdownInternalText *view, id target, SEL action)
 {
   for (UIGestureRecognizer *recognizer in view.textView.gestureRecognizers) {
-    if ([recognizer isKindOfClass:[ENRMTapRecognizer class]]) {
+    if ([recognizer.name isEqualToString:T3TextTapRecognizerName]) {
       [recognizer removeTarget:nil action:NULL];
       if (target != nil && action != NULL) {
         [recognizer addTarget:target action:action];
@@ -546,6 +551,7 @@ static void T3BindTextTapRecognizer(EnrichedMarkdownInternalText *view, id targe
   }
   if (target != nil && action != NULL) {
     ENRMTapRecognizer *tap = [[ENRMTapRecognizer alloc] initWithTarget:target action:action];
+    tap.name = T3TextTapRecognizerName;
     [view.textView addGestureRecognizer:tap];
   }
 }
@@ -1306,8 +1312,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 #pragma mark - UITextViewDelegate
 
 // No `primaryActionForTextItem:` here, as in the fork's own views: a nil primary action makes UIKit
-// present the link's menu on a tap and keep that tap from textTapped:. Left to its default, a tap
-// reaches textTapped: and only a long press opens the menu.
+// present the link's menu on a tap. A tap is textTapped:'s; only a long press opens the menu.
 - (UITextItemMenuConfiguration *)textView:(UITextView *)textView
              menuConfigurationForTextItem:(UITextItem *)textItem
                               defaultMenu:(UIMenu *)defaultMenu API_AVAILABLE(ios(17.0))
