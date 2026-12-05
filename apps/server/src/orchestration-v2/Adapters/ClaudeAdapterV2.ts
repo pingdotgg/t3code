@@ -5521,6 +5521,26 @@ function isClaudeEmptyTaskNotificationSuccess(message: SDKMessage): boolean {
   );
 }
 
+function isClaudeRateLimitOverageAllowed(info: SDKRateLimitInfo): boolean {
+  return (
+    info.overageStatus === "allowed" ||
+    info.overageStatus === "allowed_warning" ||
+    info.isUsingOverage === true ||
+    info.overageInUse === true
+  );
+}
+
+// An allowed rate_limit_event ends any usage limit the session remembers.
+function isClaudeRateLimitAllowedEvent(message: SDKMessage): boolean {
+  if (message.type !== "rate_limit_event" || !message.rate_limit_info) return false;
+  const info = message.rate_limit_info;
+  return (
+    info.status === "allowed" ||
+    info.status === "allowed_warning" ||
+    isClaudeRateLimitOverageAllowed(info)
+  );
+}
+
 // The CLI throttles unchanged rate_limit_event frames, but repeats this
 // undeclared payload on each blocked assistant response.
 const isClaudeBlockedAssistantRateLimit = Schema.is(
@@ -11964,6 +11984,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 checkedAt: DateTime.formatIso(now),
               });
             }
+            const allowed = isClaudeRateLimitAllowedEvent(message);
+            // Clear on arrival: an idle frame may be dropped behind a retired wake latch.
+            if (allowed) liveQuery.usageLimitResetAt = null;
             const context = yield* Ref.get(activeTurn);
             if (context === null) {
               yield* bufferWakeMessage({
@@ -11972,12 +11995,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
               return;
             }
-            const overageAllowed =
-              rateLimitInfo.overageStatus === "allowed" ||
-              rateLimitInfo.overageStatus === "allowed_warning" ||
-              rateLimitInfo.isUsingOverage === true ||
-              rateLimitInfo.overageInUse === true;
-            const blocked = rateLimitInfo.status === "rejected" && !overageAllowed;
+            const blocked =
+              rateLimitInfo.status === "rejected" &&
+              !isClaudeRateLimitOverageAllowed(rateLimitInfo);
             const limitType = rateLimitInfo.rateLimitType ?? "unknown";
             if (blocked) {
               context.rejectedRateLimitTypes.add(limitType);
@@ -11985,14 +12005,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 limitType,
                 claudeUsageLimitResetAt(rateLimitInfo.resetsAt),
               );
-            } else if (
-              rateLimitInfo.status === "allowed" ||
-              rateLimitInfo.status === "allowed_warning" ||
-              overageAllowed
-            ) {
+            } else if (allowed) {
               context.rejectedRateLimitTypes.delete(limitType);
               context.rateLimitResetTimes.delete(limitType);
-              liveQuery.usageLimitResetAt = null;
             }
             if (blocked) {
               const limitKey = `${limitType}:${rateLimitInfo.resetsAt ?? "unknown"}`;
@@ -15494,6 +15509,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }
                 if (lastResult !== undefined && !emptyTurnBeforeNextTurn) {
                   yield* handleSdkMessage({ query: querySession.query, message: lastResult });
+                  // Results replay last, so an allowed frame that arrived after this one still wins.
+                  if (
+                    drained
+                      .slice(drained.indexOf(lastResult) + 1)
+                      .some(isClaudeRateLimitAllowedEvent)
+                  ) {
+                    querySession.usageLimitResetAt = null;
+                  }
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
                   return;
                 }
