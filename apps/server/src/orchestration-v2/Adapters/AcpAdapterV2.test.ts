@@ -3441,6 +3441,8 @@ describe("AcpAdapterV2", () => {
         options: [
           { value: "ask", name: "Ask" },
           { value: "architect", name: "Architect" },
+          { value: "", name: "Empty" },
+          { value: ACP_EMPTY_OPTION_VALUE, name: "Literal" },
         ],
       });
       const setArchitect = [
@@ -3511,6 +3513,16 @@ describe("AcpAdapterV2", () => {
             ...prompt([]),
             ...setArchitect,
             ...prompt([]),
+            ...prompt([
+              { sessionUpdate: "current_mode_update", currentModeId: ACP_EMPTY_OPTION_VALUE },
+            ]),
+            ...prompt([{ sessionUpdate: "current_mode_update", currentModeId: "" }]),
+            ...prompt([
+              {
+                sessionUpdate: "config_option_update",
+                configOptions: [modeOption(ACP_EMPTY_OPTION_VALUE)],
+              },
+            ]),
           ],
         },
         ACP_TEST_DRIVER,
@@ -3545,6 +3557,11 @@ describe("AcpAdapterV2", () => {
         options: [{ id: "mode", value: "architect" }],
       } as const;
       const ask = { ...architect, options: [{ id: "mode", value: "ask" }] };
+      const literal = {
+        ...architect,
+        options: [{ id: "mode", value: ACP_LITERAL_EMPTY_OPTION_VALUE }],
+      };
+      const empty = { ...architect, options: [{ id: "mode", value: ACP_EMPTY_OPTION_VALUE }] };
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-acp-mode-only"),
@@ -3563,6 +3580,9 @@ describe("AcpAdapterV2", () => {
         [1, architect],
         [2, ask],
         [3, architect],
+        [4, architect],
+        [5, literal],
+        [6, empty],
       ] as const) {
         yield* runtime.startTurn(
           makeTurnInput({
@@ -3592,6 +3612,25 @@ describe("AcpAdapterV2", () => {
       }
       assert.deepStrictEqual(reported, [
         { threadId, instanceId, changes: [{ id: "mode", from: "architect", to: "ask" }] },
+        {
+          threadId,
+          instanceId,
+          changes: [{ id: "mode", from: "architect", to: ACP_LITERAL_EMPTY_OPTION_VALUE }],
+        },
+        {
+          threadId,
+          instanceId,
+          changes: [
+            { id: "mode", from: ACP_LITERAL_EMPTY_OPTION_VALUE, to: ACP_EMPTY_OPTION_VALUE },
+          ],
+        },
+        {
+          threadId,
+          instanceId,
+          changes: [
+            { id: "mode", from: ACP_EMPTY_OPTION_VALUE, to: ACP_LITERAL_EMPTY_OPTION_VALUE },
+          ],
+        },
       ]);
       yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
     }).pipe(Effect.provide(layerTest), Effect.scoped),
@@ -5189,6 +5228,7 @@ describe("AcpAdapterV2", () => {
                         mode,
                       },
                     });
+                  yield* raw("assistant.turn_start", {});
                   yield* chunk("Launching ");
                   yield* launch("task-a", "Describe a.txt", "sync");
                   yield* launch("task-b", "Describe b.txt", "sync");
@@ -5214,7 +5254,7 @@ describe("AcpAdapterV2", () => {
                   yield* chunk("`a.txt` says", "task-a");
                   yield* agentChunk("`b.txt` has", "agent-b");
                   yield* chunk(" hello.", "task-a");
-                  yield* chunk("a.txt b.txt", "task-bg");
+                  yield* chunk("a.txt", "task-bg");
                   yield* agentChunk(" three lines.", "agent-b");
                   for (const [task, agent, text] of [
                     ["task-a", "agent-a", "`a.txt` says hello."],
@@ -5228,8 +5268,29 @@ describe("AcpAdapterV2", () => {
                     });
                     yield* raw("subagent.completed", { toolCallId: task }, agent);
                   }
-                  yield* raw("subagent.completed", { toolCallId: "task-bg" }, "agent-bg");
                   yield* chunk("all done.");
+                  // Copilot ends the root's reply here and holds the prompt for the background agent.
+                  yield* raw("assistant.idle", {});
+                  yield* update({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "view-bg",
+                    title: "Viewing b.txt",
+                    kind: "read",
+                    status: "completed",
+                    rawInput: { path: "b.txt" },
+                    _meta: { "github.com/copilot": { agentId: "agent-bg" } },
+                  });
+                  yield* update({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "grep-bg",
+                    title: "Searching b.txt",
+                    kind: "search",
+                    status: "in_progress",
+                    rawInput: { path: "b.txt" },
+                    _meta: { "github.com/copilot": { agentId: "agent-bg" } },
+                  });
+                  yield* agentChunk(" b.txt", "agent-bg");
+                  yield* raw("subagent.completed", { toolCallId: "task-bg" }, "agent-bg");
                   return { stopReason: "end_turn" as const };
                 }),
             }),
@@ -5265,7 +5326,12 @@ describe("AcpAdapterV2", () => {
       );
       const events = Array.from(
         yield* runtime.events.pipe(
-          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.takeUntil(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.subagent.nativeTaskRef?.nativeId === "task-bg" &&
+              event.subagent.status === "completed",
+          ),
           Stream.runCollect,
         ),
       );
@@ -5281,6 +5347,7 @@ describe("AcpAdapterV2", () => {
           ),
         );
       assert.deepEqual([...lastText(threadId).values()].join(""), "Launching all done.");
+      assert.isTrue(events.some((event) => event.type === "turn.terminal"));
       const tasks = new Map(
         events.flatMap((event) =>
           event.type === "subagent.updated"
@@ -5299,14 +5366,27 @@ describe("AcpAdapterV2", () => {
         "task-b": ["completed", "`b.txt` has three lines."],
         "task-bg": ["completed", "a.txt b.txt"],
       });
-      assert.isTrue(
-        items.some(
-          (item) =>
-            item.threadId === tasks.get("task-a")?.childThreadId &&
-            item.type === "dynamic_tool" &&
-            item.title === "Read a.txt",
-        ),
+      for (const [task, title] of [
+        ["task-a", "Read a.txt"],
+        ["task-bg", "Read b.txt"],
+      ] as const) {
+        assert.isTrue(
+          items.some(
+            (item) =>
+              item.threadId === tasks.get(task)?.childThreadId &&
+              item.type === "dynamic_tool" &&
+              item.title === title,
+          ),
+          title,
+        );
+      }
+      const lateOpenTool = items.findLast(
+        (item) =>
+          item.threadId === tasks.get("task-bg")?.childThreadId &&
+          item.type === "dynamic_tool" &&
+          item.nativeItemRef?.nativeId?.endsWith(":tool:grep-bg") === true,
       );
+      assert.equal(lateOpenTool?.status, "interrupted");
       assert.isFalse(
         items.some((item) => item.threadId === threadId && item.type === "dynamic_tool"),
       );
@@ -5902,6 +5982,90 @@ describe("AcpAdapterV2", () => {
           }),
         );
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  // The session manager releases an idle runtime after 2 minutes only when it can restore it.
+  it.live.each([
+    { restore: "session/load", agentCapabilities: { loadSession: true }, canResume: true },
+    {
+      restore: "session/resume",
+      agentCapabilities: { sessionCapabilities: { resume: {} } },
+      canResume: true,
+    },
+    { restore: "nothing", agentCapabilities: {}, canResume: false },
+  ])(
+    "reports whether a restarted agent can restore its session with $restore",
+    ({ agentCapabilities, canResume }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3code-acp-can-resume-",
+        });
+        const statusPath = NodePath.join(directory, "status.json");
+        const sessionId = "acp-can-resume-session";
+        const instanceId = ProviderInstanceId.make("acp-test-can-resume");
+        const transcript = yield* decodeAcpReplayTranscript(
+          {
+            provider: ACP_TEST_DRIVER,
+            protocol: "acp.ndjson-jsonrpc",
+            version: "1",
+            scenario: "can-resume-after-restart",
+            entries: [
+              {
+                type: "expect_outbound",
+                frame: { kind: "request", method: "initialize", params: "<any>" },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "response",
+                  method: "initialize",
+                  result: {
+                    protocolVersion: 1,
+                    agentCapabilities,
+                    authMethods: [],
+                  },
+                },
+              },
+              {
+                type: "expect_outbound",
+                frame: { kind: "request", method: "session/new", params: "<any>" },
+              },
+              {
+                type: "emit_inbound",
+                frame: { kind: "response", method: "session/new", result: { sessionId } },
+              },
+            ],
+          } as never,
+          ACP_TEST_DRIVER,
+        );
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeAcpReplayRuntime({
+              transcript,
+              statusPath,
+              scriptPath: yield* bundledReplayAgentPath,
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              fileSystem,
+            }),
+          },
+        });
+        const runtime = yield* adapter.openSession({
+          threadId: ThreadId.make("thread-acp-can-resume"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-can-resume"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: directory,
+          }),
+        });
+        assert.strictEqual(runtime.canResumeAfterRestart, canResume);
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.live("enables model switching when session/load answers with a model after replay idle", () =>

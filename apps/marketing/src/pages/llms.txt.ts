@@ -13,6 +13,7 @@ The only official websites are https://t3.codes and the web app at https://app.t
 
 ## Official links
 
+- [Documentation](${absoluteUrl("/docs")}): the user guide; its own index for agents is ${absoluteUrl("/docs/llms.txt")}
 - [Download T3 Code](${absoluteUrl("/download")}): macOS, Windows, and Linux installers
 - [Web app](https://app.t3.codes): connect to a T3 Code server from a browser
 - [Source code](${GITHUB_REPOSITORY_URL}): the MIT-licensed repository

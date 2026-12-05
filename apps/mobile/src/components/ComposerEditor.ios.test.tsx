@@ -1,4 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
+import { GTProvider } from "gt-react-native";
+import { initializeGT } from "gt-react-native/testing";
 import {
   act,
   createRef,
@@ -125,7 +127,14 @@ vi.mock("../state/preferences", async () => {
   return { mobilePreferencesAtom: Atom.make({ _tag: "Initial" }) };
 });
 vi.mock("../lib/composerContextClipboard", () => ({ importComposerContextClipboard: vi.fn() }));
-vi.mock("../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+vi.mock("../lib/useUniwindTheme", () => ({
+  useUniwindTheme: () => ({
+    "--color-screen": "#ffffff",
+    "--color-user-bubble": "#ffffff",
+    "--color-thread-canvas": "#ffffff",
+    "--color-composer-surface": "#ffffff",
+  }),
+}));
 vi.mock("../lib/nativeComposerTheme", () => ({ createNativeComposerTheme: () => ({}) }));
 vi.mock("../lib/contextChipIconSource", () => ({ contextChipIconUri: () => "" }));
 vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
@@ -144,6 +153,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   squashAtomCommandFailure: vi.fn(),
 }));
 
+import deTranslations from "../i18n/translations/de.json";
 import { appAtomRegistry } from "../state/atom-registry";
 import {
   clearComposerDraftContent,
@@ -173,6 +183,31 @@ function ThreadComposer({
     />
   );
 }
+
+it("keeps literal backslashes in absolute POSIX file mention labels", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const draft = String.raw`Inspect @"/tmp/fixture/review\\notes.md" `;
+  const draftKey = "file-mention-posix-backslash";
+  const root = createRoot(document.createElement("div"));
+  await using _root = { [Symbol.asyncDispose]: async () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ThreadComposer draftKey={draftKey} />
+      </RegistryContext.Provider>,
+    ),
+  );
+  await act(async () => emit(draft));
+
+  const documentPayload = JSON.parse(native.props!.controlledDocumentJson) as {
+    value: string;
+    tokensJson: string;
+  };
+  expect(documentPayload.value).toBe(draft);
+  expect(JSON.parse(documentPayload.tokensJson)).toMatchObject([
+    { type: "mention", label: String.raw`review\notes.md` },
+  ]);
+});
 
 it("keeps a sent draft cleared when an autocorrection lands in the same batch as the send", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -281,4 +316,29 @@ it("does not flush past a paste whose event has not reached JS", async () => {
   expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("Before pasted");
   await act(async () => native.deliver!(caretMove));
   expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("Before pasted");
+});
+
+it("translates the unavailable suffix on a missing context chip in the active language", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  initializeGT({ defaultLocale: "en", locale: "de", translations: { de: deTranslations } });
+  using _gt = { [Symbol.dispose]: () => initializeGT() };
+  const draftKey = "missing-context-chip:de";
+  const root = createRoot(document.createElement("div"));
+  await using _root = { [Symbol.asyncDispose]: async () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(
+      <GTProvider locale="de">
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <ThreadComposer draftKey={draftKey} />
+        </RegistryContext.Provider>
+      </GTProvider>,
+    ),
+  );
+
+  await act(async () => emit("[Notes](t3-context://v1/file/missing-id)"));
+  const documentPayload = JSON.parse(native.props!.controlledDocumentJson) as {
+    tokensJson: string;
+  };
+  const tokens = JSON.parse(documentPayload.tokensJson) as Array<{ label: string }>;
+  expect(tokens).toEqual([expect.objectContaining({ label: "Notes · nicht verfügbar" })]);
 });

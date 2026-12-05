@@ -1,7 +1,8 @@
+import { subagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import { subagentCardElapsed } from "./subagent-card-presentation";
-import { resolveSubagentRowPresentation, subagentThreadTarget } from "./threadAgentsPresentation";
+import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 
 describe("subagent card", () => {
   const start = DateTime.makeUnsafe("2026-09-21T12:00:00Z");

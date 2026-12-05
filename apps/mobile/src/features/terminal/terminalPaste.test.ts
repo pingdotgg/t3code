@@ -118,6 +118,38 @@ describe("terminal paste session", () => {
     expect(writes).toEqual([a, "1", b, "2", "k"]);
   });
 
+  it.each(["\x03", "\x04"])(
+    "sends %j past a held split write and drops the input queued before it",
+    async (control) => {
+      const session = createTerminalPasteSession();
+      session.reset(true);
+      const firstChunk = deferred<boolean>();
+      const started = deferred<void>();
+      const writes: Array<[string, TerminalWriteInput["plainWrite"]]> = [];
+      const send = async (data: string, phase?: TerminalWriteInput["plainWrite"]) => {
+        writes.push([data, phase]);
+        if (writes.length > 1) return true;
+        started.resolve();
+        return firstChunk.promise;
+      };
+      const large = "a".repeat(TERMINAL_WRITE_MAX_LENGTH + 1);
+      const pasted = session.write(large, send);
+      await started.promise;
+      const typed = session.write("rm -rf build", send);
+      const interrupt = session.write(control, send);
+      expect(writes.map(([data]) => data)).toEqual([large.slice(0, -1), control]);
+
+      await interrupt;
+      const fresh = session.write("fresh", send);
+      firstChunk.resolve(true);
+      await Promise.all([pasted, typed, fresh]);
+      expect(writes.slice(2)).toEqual([
+        ["", "abort"],
+        ["fresh", undefined],
+      ]);
+    },
+  );
+
   it("sends a keystroke typed before the first attach snapshot", async () => {
     const session = createTerminalPasteSession();
     const writes: string[] = [];

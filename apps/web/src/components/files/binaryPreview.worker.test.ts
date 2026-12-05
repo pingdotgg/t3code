@@ -496,3 +496,99 @@ it("lists v7 TAR folders, marked only by a trailing slash, as folders", async ()
     vi.unstubAllGlobals();
   }
 });
+
+it("opens TAR members whose header uses a signed-byte checksum", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  // Old SunOS/BSD tar summed header bytes as signed chars; "é" makes that sum differ.
+  const signedTar = (checksumOffset: number) => {
+    const bytes = new Uint8Array(2048);
+    bytes.set(encode("café.txt"), 0);
+    bytes.set(encode("00000000005\0"), 124);
+    bytes.set(encode("00000000000\0"), 136);
+    bytes.fill(32, 148, 156);
+    bytes.set(encode("0"), 156);
+    const sum = bytes
+      .subarray(0, 512)
+      .reduce((acc, byte) => acc + (byte < 128 ? byte : byte - 256), 0);
+    bytes.set(encode((sum + checksumOffset).toString(8).padStart(6, "0") + "\0 "), 148);
+    bytes.set(encode("hello"), 512);
+    return bytes;
+  };
+  // A blank checksum reads as 0, and these high-bit bytes bring the signed sum to 0 as well.
+  const blankChecksum = new Uint8Array(1536);
+  blankChecksum.set([0x80, 0x80]);
+
+  try {
+    const request = await startWorker();
+    const open = (bytes: Uint8Array<ArrayBuffer>) =>
+      request({ type: "open", kind: "archive", name: "signed.tar", bytes: bytes.buffer });
+    expect(await open(signedTar(0))).toMatchObject({
+      type: "archive",
+      entries: [{ path: "café.txt", size: 5, directory: false }],
+    });
+    expect(await open(signedTar(1))).toMatchObject({ type: "error", code: "tar-header-damaged" });
+    expect(await open(blankChecksum)).toMatchObject({ type: "error", code: "tar-header-damaged" });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows no date for a ZIP member whose stored date was never set", async () => {
+  // Written by Go's archive/zip with no Modified time, which leaves the DOS date and time at 0.
+  const goZip =
+    "UEsDBBQACAAIAAAAAAAAAAAAAAAAAAAAAAAFAAAAYS50eHQAAgD9/2hpAwBQSwcIrCqT2AkAAAACAAAAUEsBAhQAFAAIAAgAAAAAAKwqk9gJAAAAAgAAAAUAAAAAAAAAAAAAAAAAAAAAAGEudHh0UEsFBgAAAAABAAEAMwAAADwAAAAAAA==";
+  try {
+    const request = await startWorker();
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name: "go.zip",
+        bytes: Uint8Array.from(atob(goZip), (char) => char.charCodeAt(0)).buffer,
+      }),
+    ).toEqual({
+      type: "archive",
+      entries: [{ path: "a.txt", size: 2, directory: false, modified: null }],
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  { name: "backup.gz", magic: "ustar\x0000", tar: true },
+  { name: "legacy.gz", magic: "", tar: true },
+  { name: "notes.gz", magic: "ustar\x0000", tar: false },
+])("opens $name as a TAR only when its first header holds: $tar", async ({ name, magic, tar }) => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const bytes = new Uint8Array(2048).fill(tar ? 0 : 97);
+  if (tar) {
+    bytes.set(encode("notes.txt"), 0);
+    bytes.set(encode("00000000003\0"), 124);
+    bytes.set(encode("00000000000\0"), 136);
+    bytes.fill(32, 148, 156);
+    bytes.set(encode("0"), 156);
+    bytes.set(encode(magic), 257);
+    const sum = bytes.subarray(0, 512).reduce((acc, byte) => acc + byte, 0);
+    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+    bytes.set(encode("hi\n"), 512);
+  } else bytes.set(encode(magic), 257);
+  const gzipped = NodeZlib.gzipSync(bytes);
+
+  try {
+    const request = await startWorker();
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name,
+        bytes: gzipped.buffer.slice(gzipped.byteOffset, gzipped.byteOffset + gzipped.byteLength),
+      }),
+    ).toMatchObject({
+      type: "archive",
+      entries: [tar ? { path: "notes.txt", size: 3 } : { path: "notes", size: 2048 }],
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
