@@ -35,7 +35,11 @@ import {
   unlockNotificationAudio,
 } from "../threadNotifications";
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
+import {
+  rightPanelHostRef,
+  selectActiveRightPanelSurface,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
@@ -153,13 +157,15 @@ export function startThreadNotifications(
     if (hidden.has(threadKey(threadRef)) || hidden.has(threadKey(ownerRef))) return;
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const active = activeThread();
+    // A side chat can be open as a tab beside any thread, not only its parent.
     const viewing =
       active.environmentId === environmentId &&
+      active.threadId !== undefined &&
       (active.threadId === thread.id ||
-        (sideChatParentId !== null &&
-          active.threadId === sideChatParentId &&
-          selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ownerRef)?.id ===
-            `thread:${thread.id}`));
+        selectActiveRightPanelSurface(
+          useRightPanelStore.getState().byThreadKey,
+          rightPanelHostRef(scopeThreadRef(environmentId, active.threadId)),
+        )?.id === `thread:${thread.id}`);
     // A side chat opens as its parent's tab.
     const open = () =>
       router.navigate({

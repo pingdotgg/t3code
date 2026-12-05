@@ -5415,6 +5415,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.unsettle": {
+          if (command.reason === "side-chat-message") {
+            if (thread.settledOverride !== "settled") return thread;
+            return {
+              ...thread,
+              settledOverride: null,
+              settledAt: null,
+              unsettledAt: now,
+              updatedAt: now,
+            };
+          }
           const alreadyPinnedActive = thread.settledOverride === "active";
           return {
             ...thread,
@@ -17930,6 +17940,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  // A message sent in a side chat reopens its settled parent, as one sent to the parent would. It
+  // runs after the side chat's lock is released, since a parent's lock comes before its side chats'.
+  const unsettleSideChatParent = Effect.fnUntraced(
+    function* (command: Extract<DispatchCommand, { type: "message.dispatch" }>) {
+      if (
+        command.notification !== undefined ||
+        command.delegatedCompletion !== undefined ||
+        command.scheduledTaskId !== undefined
+      ) {
+        return;
+      }
+      const thread = yield* findThread(command.threadId);
+      const parentThreadId =
+        thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
+      if (parentThreadId === null) return;
+      const parent = yield* findThread(parentThreadId);
+      if (
+        parent?.settledOverride !== "settled" ||
+        parent.archivedAt !== null ||
+        parent.deletedAt !== null
+      ) {
+        return;
+      }
+      yield* threadDispatch.withLock(
+        parentThreadId,
+        dispatchWithReceiptEffect({
+          type: "thread.unsettle",
+          commandId: CommandId.make(`${command.commandId}:side-chat-parent`),
+          threadId: parentThreadId,
+          reason: "side-chat-message",
+        }),
+      );
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Failed to reopen a side chat's settled parent", { cause }),
+    ),
+  );
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -18003,13 +18051,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // place ahead of later messages to the same thread.
     const message =
       command.type === "thread.metadata.update" ? metadataUpdateContinuation(command) : command;
-    if (message?.type === "message.dispatch")
-      return yield* messageIntake.withLock(
+    if (message?.type === "message.dispatch") {
+      const result = yield* messageIntake.withLock(
         message.threadId,
         mayStartSubagentFollowup(message)
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
+      if (command.type === "message.dispatch" && result.replayed !== true) {
+        yield* unsettleSideChatParent(command);
+      }
+      return result;
+    }
     // Answering a message-mode question can also start a follow-up.
     return yield* command.type === "runtime-request.respond"
       ? withSubagentParentLock(command.threadId, dispatch)

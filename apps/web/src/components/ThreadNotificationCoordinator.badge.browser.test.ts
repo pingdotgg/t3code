@@ -324,6 +324,39 @@ it("notifies a side chat's answer but not its questions, and opens it as its par
       scopeThreadRef(EnvironmentId.make("one"), ThreadId.make("thread")),
     )?.id,
   ).toBe("thread:side");
+
+  // Open as a tab beside another thread, its answer is already in front of the user.
+  state.inApp = true;
+  focused = true;
+  app.openThread("one", "other");
+  useRightPanelStore
+    .getState()
+    .openThread(
+      scopeThreadRef(EnvironmentId.make("one"), ThreadId.make("other")),
+      ThreadId.make("side"),
+    );
+  state.shells.set(
+    "one",
+    shell(
+      {},
+      { ...sideChat, latestTurn: { turnId: "side-turn-2", state: "running", completedAt: null } },
+    ),
+  );
+  state.shells.set(
+    "one",
+    shell(
+      {},
+      {
+        ...sideChat,
+        latestTurn: {
+          turnId: "side-turn-2",
+          state: "completed",
+          completedAt: "2026-09-13T07:00:05Z",
+        },
+      },
+    ),
+  );
+  expect(state.toast).not.toHaveBeenCalled();
 });
 
 it.each([false])(
