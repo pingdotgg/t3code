@@ -4,6 +4,7 @@ import {
   type McpGatewaySignInCompleteInput,
   type McpGatewaySignInStartResult,
   mcpServerTransportSummary,
+  mcpServerVariableRecord,
   ProviderMcpSignInError,
   type ResolvedMcpServer,
   type ProviderMcpSignInCompleteInput,
@@ -361,10 +362,6 @@ const make = Effect.gen(function* () {
       (server) =>
         Effect.gen(function* () {
           const unavailable = unavailableReason(enabled, switchedOn, server);
-          const icon =
-            Option.isSome(icons) && server.transport.type === "http"
-              ? yield* icons.value.iconFor(server.transport.url)
-              : undefined;
           // A grant T3 holds is a sign-in, through any outage, and it must stay possible to sign
           // out of. Only without one is the server asked: a status check may refresh a held
           // grant, and a timeout cutting that short could lose a rotated token.
@@ -382,6 +379,24 @@ const make = Effect.gen(function* () {
                   Effect.timeoutOption(GATEWAY_STATUS_WAIT),
                   // Too slow to answer reads the same as no answer.
                   Effect.map(Option.getOrElse(() => "unreachable" as const)),
+                );
+          // Signed in, the server is asked for the icon it advertises, as an agent's request would.
+          // The token is fetched outside the icon lookup's time limit, so a refresh isn't cut off.
+          const token =
+            holds && Option.isSome(oauth) && Option.isSome(icons)
+              ? yield* oauth.value.accessToken(server)
+              : undefined;
+          const icon =
+            Option.isNone(icons) || server.transport.type !== "http"
+              ? undefined
+              : yield* icons.value.iconFor(
+                  server.transport.url,
+                  token === undefined
+                    ? undefined
+                    : {
+                        ...mcpServerVariableRecord(server.transport.headers),
+                        authorization: `Bearer ${token}`,
+                      },
                 );
           return {
             name: server.name,
