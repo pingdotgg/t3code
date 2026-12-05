@@ -27,7 +27,6 @@ import {
   projectTurnItemForWire,
   projectTurnItemForDetail,
   projectDomainEventForWire,
-  projectStoredEventForWire,
 } from "@t3tools/shared/wireProjection";
 import { threadShellFromProjection } from "./ProjectionStore.ts";
 

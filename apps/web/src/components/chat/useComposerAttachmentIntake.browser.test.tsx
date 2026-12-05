@@ -11,7 +11,6 @@ import { expect, it, vi } from "vite-plus/test";
 import type { ComposerContextReference } from "~/lib/composerContextReferences";
 import { act, render } from "../../../test/render";
 import {
-  type ComposerFileAttachment,
   type ComposerImageAttachment,
   DraftId,
   composerTargetKey,

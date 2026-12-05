@@ -5,7 +5,6 @@ import {
   compactDynamicToolOutput,
   compactT3McpToolOutput,
   countFailedTests,
-  MAX_TOOL_OUTPUT_IMAGES,
   mcpToolResultOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
