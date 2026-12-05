@@ -1491,6 +1491,7 @@ const make = Effect.gen(function* () {
 
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
     function* (request) {
+      const wrapFileDispatch = yield* ThreadManagement.FileDispatchTracker;
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
       const input: ThreadLaunchInput =
@@ -1604,6 +1605,31 @@ const make = Effect.gen(function* () {
                   : { outputSchema: input.initialMessage.outputSchema }),
                 ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
               };
+        const createDispatch = threads.dispatch({
+          type: "thread.create",
+          commandId: input.commandId,
+          threadId: candidateThreadId,
+          projectId: input.projectId,
+          title: input.title,
+          ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
+          modelSelection: input.modelSelection,
+          runtimeMode: input.runtimeMode,
+          interactionMode: input.interactionMode,
+          branch: initialBranch,
+          worktreePath: initialWorktreePath,
+          ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
+          ...(input.importedNativeThread === undefined
+            ? {}
+            : { importedNativeThread: input.importedNativeThread }),
+          ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+          ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+          ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
+          createdBy: input.createdBy,
+          creationSource: input.creationSource,
+          ...(initialMessage === undefined
+            ? {}
+            : { initialMessage: { ...initialMessage, workspaceStrategy } }),
+        });
         const claimDispatch =
           input.reuseExistingThread === true
             ? threads.dispatch({
@@ -1612,35 +1638,16 @@ const make = Effect.gen(function* () {
                 threadId: candidateThreadId,
                 expectedEmpty: true,
               })
-            : threads.dispatch({
-                type: "thread.create",
-                commandId: input.commandId,
-                threadId: candidateThreadId,
-                projectId: input.projectId,
-                title: input.title,
-                ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
-                modelSelection: input.modelSelection,
-                runtimeMode: input.runtimeMode,
-                interactionMode: input.interactionMode,
-                branch: initialBranch,
-                worktreePath: initialWorktreePath,
-                ...(input.toolOverrides === undefined
-                  ? {}
-                  : { toolOverrides: input.toolOverrides }),
-                ...(input.importedNativeThread === undefined
-                  ? {}
-                  : { importedNativeThread: input.importedNativeThread }),
-                ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
-                ...(input.delegatedFrom === undefined
-                  ? {}
-                  : { delegatedFrom: input.delegatedFrom }),
-                ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
-                createdBy: input.createdBy,
-                creationSource: input.creationSource,
-                ...(initialMessage === undefined
-                  ? {}
-                  : { initialMessage: { ...initialMessage, workspaceStrategy } }),
-              });
+            : initialMessage !== undefined && wrapFileDispatch !== undefined
+              ? wrapFileDispatch(
+                  {
+                    commandId: input.commandId,
+                    threadId: candidateThreadId,
+                    type: "thread.create",
+                  },
+                  createDispatch,
+                )
+              : createDispatch;
         const claimed = yield* claimDispatch.pipe(
           Effect.mapError(
             mapError(
@@ -1670,7 +1677,7 @@ const make = Effect.gen(function* () {
             const messageCommandId = CommandId.make(`${input.commandId}:initial-message`);
             const messageReceipt = yield* readReceipt(input, messageCommandId);
             messageWasAlreadyAccepted = Option.isSome(messageReceipt);
-            accepted = yield* threads
+            const initialMessageDispatch = threads
               .dispatch({
                 ...initialMessage,
                 type: "message.dispatch",
@@ -1692,8 +1699,19 @@ const make = Effect.gen(function* () {
                       interactionMode: input.interactionMode,
                     })
                   : (effect) => effect,
-                Effect.mapError(mapError(input, "dispatch-message", threadId)),
               );
+            accepted = yield* (
+              wrapFileDispatch === undefined
+                ? initialMessageDispatch
+                : wrapFileDispatch(
+                    {
+                      commandId: messageCommandId,
+                      threadId,
+                      type: "message.dispatch",
+                    },
+                    initialMessageDispatch,
+                  )
+            ).pipe(Effect.mapError(mapError(input, "dispatch-message", threadId)));
           }
           // A concurrent retry can read no receipt and still replay the dispatch.
           messageWasAlreadyAccepted ||= accepted.replayed === true;

@@ -2,7 +2,9 @@ import { expect, it } from "@effect/vitest";
 import {
   type AgentSessionSource,
   type ServerSettingsError,
+  CheckpointScopeId,
   EventId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -29,6 +31,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { isVerifiedReimportCreationEventId } from "../orchestration-v2/importedThreadHistory.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
@@ -932,4 +935,167 @@ it.effect("imports under a policy ceiling in the project's default, kept under t
       "auto-accept-edits",
     );
   }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect(
+  "skips instead of creating when looking up an existing thread fails with a non-missing error",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const events = yield* EventStore.EventStoreV2;
+      const source = candidate(CODEX_MODEL_SELECTION, "corrupt-lookup");
+      const threadId = importId(source);
+      const first = yield* makeImporter([source]);
+      expect(yield* first.run).toEqual({ importedCount: 1, skippedCount: 0 });
+      const before = yield* events.read({ threadId }).pipe(Stream.runCollect);
+
+      // Remove the runtime row so scanning reaches the per-candidate lookup, then corrupt the
+      // stored payload JSON so getThreadRecords fails with a decode error rather than NotFound.
+      yield* sql`DELETE FROM provider_session_runtime WHERE thread_id = ${threadId}`;
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = '{not valid json'
+        WHERE thread_id = ${threadId}
+      `;
+      const second = yield* makeImporter([source]);
+      expect(yield* second.run).toEqual({ importedCount: 0, skippedCount: 1 });
+      expect(yield* events.read({ threadId }).pipe(Stream.runCollect)).toEqual(before);
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect(
+  "skips reimporting deleted threads with retained usage or blocked purges while allowing repeated verified clean returns",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+
+      // 1. Deleted import with a retained checkpoint scope stays deleted and counts as skipped.
+      const used = candidate(CODEX_MODEL_SELECTION, "used-before-delete");
+      const usedId = importId(used);
+      yield* (yield* makeImporter([used])).run;
+      const usedRecords = yield* projections.getThreadRecords(usedId, ["providerThreads"]);
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${usedId}:scope`),
+            type: "checkpoint-scope.created",
+            threadId: usedId,
+            occurredAt: now,
+            payload: {
+              id: CheckpointScopeId.make(`${usedId}:root-scope`),
+              threadId: usedId,
+              runId: RunId.make(`${usedId}:run-1`),
+              nodeId: NodeId.make(`${usedId}:node-1`),
+              parentScopeId: null,
+              providerThreadId: usedRecords.providerThreads[0]!.id,
+              kind: "root_run",
+              ordinalWithinParent: 0,
+              advancesAppRunCount: true,
+              cwd: "/workspace/project",
+              createdAt: now,
+            },
+          },
+          {
+            id: EventId.make(`${usedId}:deleted`),
+            type: "thread.deleted",
+            threadId: usedId,
+            providerInstanceId: usedRecords.thread.providerInstanceId,
+            occurredAt: now,
+            payload: { ...usedRecords.thread, deletedAt: now, updatedAt: now },
+          },
+        ],
+      });
+      const usedRetry = candidate(CODEX_MODEL_SELECTION, "used-before-delete");
+      usedRetry.source.mtimeMs += 1;
+      expect(yield* (yield* makeImporter([usedRetry])).run).toEqual({
+        importedCount: 0,
+        skippedCount: 1,
+      });
+      expect((yield* projections.getThreadRecords(usedId, [])).thread.deletedAt).not.toBeNull();
+
+      // 2. Unused thread titled "Deleted thread" with a pending teardown outbox job is skipped
+      // until teardown settles, then restores cleanly with only the shorter transcript and verified IDs.
+      const clean = candidate(CODEX_MODEL_SELECTION, "clean-double-return");
+      clean.thread.title = ProjectionMaintenance.DELETED_THREAD_TITLE;
+      const cleanId = importId(clean);
+      yield* (yield* makeImporter([clean])).run;
+      const cleanFirst = yield* projections.getThreadRecords(cleanId, []);
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${cleanId}:deleted-1`),
+            type: "thread.deleted",
+            threadId: cleanId,
+            providerInstanceId: cleanFirst.thread.providerInstanceId,
+            occurredAt: now,
+            payload: { ...cleanFirst.thread, deletedAt: now, updatedAt: now },
+          },
+        ],
+      });
+      yield* sql`
+        INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status,
+          attempt_count, available_at, lease_owner, created_at, updated_at, completed_at, last_error
+        )
+        VALUES (
+          ${`effect:${cleanId}:cleanup`}, ${`cmd:${cleanId}:cleanup`}, ${cleanId},
+          'terminal.cleanup', '{}', 'pending',
+          0, ${timestamp}, NULL, ${timestamp}, ${timestamp}, NULL, NULL
+        )
+      `;
+      const shortened = candidate(CODEX_MODEL_SELECTION, "clean-double-return");
+      shortened.source.mtimeMs += 1;
+      shortened.thread.messages = [shortened.thread.messages[0]!];
+      expect(yield* (yield* makeImporter([shortened])).run).toEqual({
+        importedCount: 0,
+        skippedCount: 1,
+      });
+      expect((yield* projections.getThreadRecords(cleanId, [])).thread.deletedAt).not.toBeNull();
+
+      // Once teardown settles, clean return #1 and #2 both succeed with verified creation event IDs.
+      yield* sql`
+        UPDATE orchestration_v2_effect_outbox
+        SET status = 'succeeded', completed_at = ${timestamp}
+        WHERE thread_id = ${cleanId}
+      `;
+      expect(yield* (yield* makeImporter([shortened])).run).toEqual({
+        importedCount: 1,
+        skippedCount: 0,
+      });
+      const afterFirstReturn = yield* projections.getThreadRecords(cleanId, ["messages"]);
+      expect(afterFirstReturn.thread.deletedAt).toBeNull();
+      expect(afterFirstReturn.messages.map((m) => m.text)).toEqual(["Fix it"]);
+
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${cleanId}:deleted-2`),
+            type: "thread.deleted",
+            threadId: cleanId,
+            providerInstanceId: afterFirstReturn.thread.providerInstanceId,
+            occurredAt: now,
+            payload: { ...afterFirstReturn.thread, deletedAt: now, updatedAt: now },
+          },
+        ],
+      });
+      const secondReturn = candidate(CODEX_MODEL_SELECTION, "clean-double-return");
+      secondReturn.source.mtimeMs += 2;
+      expect(yield* (yield* makeImporter([secondReturn])).run).toEqual({
+        importedCount: 1,
+        skippedCount: 0,
+      });
+      const createdIds = yield* sql<{ readonly event_id: string }>`
+        SELECT event_id FROM orchestration_events
+        WHERE application_event_version = 2
+          AND aggregate_kind = 'thread'
+          AND stream_id = ${cleanId}
+          AND event_type = 'thread.created'
+        ORDER BY sequence ASC
+      `;
+      expect(createdIds).toHaveLength(3);
+      expect(isVerifiedReimportCreationEventId(cleanId, createdIds[1]!.event_id)).toBe(true);
+      expect(isVerifiedReimportCreationEventId(cleanId, createdIds[2]!.event_id)).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
 );

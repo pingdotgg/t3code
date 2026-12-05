@@ -592,8 +592,15 @@ export const layerExecutor: Layer.Layer<
                   : { restoreFiles: effect.request.restoreFiles }),
               })
               .pipe(
-                Effect.tapCause((cause) =>
-                  willRetry || Cause.hasInterruptsOnly(cause)
+                Effect.tapCause((cause) => {
+                  const error = Cause.findErrorOption(cause);
+                  if (
+                    Option.isSome(error) &&
+                    error.value.reason === "reimported-history-ambiguous"
+                  ) {
+                    return Effect.void;
+                  }
+                  return willRetry || Cause.hasInterruptsOnly(cause)
                     ? Effect.void
                     : threads
                         .dispatch({
@@ -601,7 +608,7 @@ export const layerExecutor: Layer.Layer<
                           commandId: CommandId.make(`${effect.commandId}:rollback-failed`),
                           threadId: effect.threadId,
                           requestId: effect.commandId,
-                          message: Option.match(Cause.findErrorOption(cause), {
+                          message: Option.match(error, {
                             onNone: () => CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
                             onSome: CheckpointRollbackService.rollbackFailureClientMessage,
                           }),
@@ -613,7 +620,20 @@ export const layerExecutor: Layer.Layer<
                               cause: recordCause,
                             }),
                           ),
-                        ),
+                        );
+                }),
+                Effect.catchIf(
+                  (error) => error.reason === "reimported-history-ambiguous",
+                  (error) =>
+                    threads
+                      .dispatch({
+                        type: "checkpoint.rollback.fail",
+                        commandId: CommandId.make(`${effect.commandId}:rollback-failed`),
+                        threadId: effect.threadId,
+                        requestId: effect.commandId,
+                        message: CheckpointRollbackService.rollbackFailureClientMessage(error),
+                      })
+                      .pipe(Effect.asVoid),
                 ),
                 Effect.mapError(
                   (cause) =>

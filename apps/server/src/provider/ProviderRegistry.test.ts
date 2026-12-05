@@ -1759,6 +1759,280 @@ it.layer(
           ),
         ),
       );
+
+      it.effect(
+        "skips quota-only disk writes, omits usageLimits, and retries identical input after a write failure",
+        () =>
+          Effect.gen(function* () {
+            const config = yield* ServerConfig.ServerConfig;
+            const realFs = yield* FileSystem.FileSystem;
+            const filePath = yield* resolveProviderStatusCachePath({
+              cacheDir: config.providerStatusCacheDir,
+              instanceId: cachedProvider.instanceId,
+            });
+            const renames = yield* Ref.make(0);
+            const failNextRename = yield* Ref.make(false);
+            const wrappedFs: FileSystem.FileSystem = {
+              ...realFs,
+              rename: (oldPath, newPath) =>
+                Effect.gen(function* () {
+                  if (newPath === filePath) {
+                    yield* Ref.update(renames, (n) => n + 1);
+                    if (yield* Ref.getAndSet(failNextRename, false)) {
+                      return yield* Effect.fail(new Error("simulated rename failure") as never);
+                    }
+                  }
+                  return yield* realFs.rename(oldPath, newPath);
+                }),
+            };
+            const firstReal: ServerProvider = {
+              ...cachedProvider,
+              auth: { status: "authenticated", label: "account-a@example.com" },
+              usageLimits: {
+                checkedAt: cachedProvider.checkedAt,
+                windows: [{ id: "5h", kind: "session", label: "5h", usedPercent: 10 }],
+              },
+            };
+            const quotaTick: ServerProvider = {
+              ...firstReal,
+              usageLimits: {
+                checkedAt: "2026-09-04T19:00:30.000Z",
+                windows: [{ id: "5h", kind: "session", label: "5h", usedPercent: 11 }],
+              },
+            };
+            const accountB: ServerProvider = {
+              ...firstReal,
+              auth: { status: "authenticated", label: "account-b@example.com" },
+            };
+            const currentProvider = yield* Ref.make<ServerProvider>(pendingProvider);
+            const nextProvider = yield* Ref.make<ServerProvider>(firstReal);
+            const instance = {
+              instanceId: cachedProvider.instanceId,
+              driverKind: cachedProvider.driver,
+              continuationIdentity: {
+                driverKind: cachedProvider.driver,
+                continuationKey: "codex:instance:codex-personal",
+              },
+              displayName: undefined,
+              enabled: true,
+              snapshot: {
+                resolveMaintenance: () =>
+                  Effect.succeed(
+                    makeManualOnlyProviderMaintenanceCapabilities({
+                      provider: cachedProvider.driver,
+                      packageName: null,
+                    }),
+                  ),
+                getSnapshot: Ref.get(currentProvider),
+                isAwaitingFirstCheck: Ref.get(currentProvider).pipe(
+                  Effect.map((provider) => provider === pendingProvider),
+                ),
+                refresh: Ref.get(nextProvider).pipe(
+                  Effect.tap((provider) => Ref.set(currentProvider, provider)),
+                ),
+                streamChanges: Stream.empty,
+                applyUsageLimits: () => Effect.void,
+              },
+              orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+              textGeneration: {} as ProviderInstance["textGeneration"],
+            } satisfies ProviderInstance;
+            const layerInstanceRegistry = Layer.succeed(
+              ProviderInstanceRegistry.ProviderInstanceRegistry,
+              {
+                getInstance: (id) =>
+                  Effect.succeed(id === instance.instanceId ? instance : undefined),
+                listInstances: Effect.succeed([instance]),
+                listUnavailable: Effect.succeed([]),
+                streamChanges: Stream.empty,
+                subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+              },
+            );
+
+            yield* Effect.gen(function* () {
+              const registry = yield* ProviderRegistry.ProviderRegistry;
+              // Boot placeholder must not write to disk, and first real check must write.
+              assert.strictEqual(yield* Ref.get(renames), 0);
+              yield* registry.refreshInstance(instance.instanceId);
+              assert.strictEqual(yield* Ref.get(renames), 1);
+              const rawDisk = yield* realFs.readFileString(filePath);
+              assert.isFalse(rawDisk.includes("usageLimits"));
+
+              // Quota-only change updates live state without writing to disk.
+              yield* Ref.set(nextProvider, quotaTick);
+              const afterQuota = yield* registry.refreshInstance(instance.instanceId);
+              assert.strictEqual(afterQuota[0]?.usageLimits?.windows?.[0]?.usedPercent, 11);
+              assert.strictEqual(yield* Ref.get(renames), 1);
+
+              // A failed save clears lastSaved so an identical eligible retry writes.
+              yield* Ref.set(failNextRename, true);
+              yield* Ref.set(nextProvider, accountB);
+              yield* registry.refreshInstance(instance.instanceId);
+              assert.strictEqual(yield* Ref.get(renames), 2);
+              assert.strictEqual(
+                (yield* readProviderStatusCache(filePath))?.auth.label,
+                "account-a@example.com",
+              );
+
+              yield* registry.refreshInstance(instance.instanceId);
+              assert.strictEqual(yield* Ref.get(renames), 3);
+              assert.strictEqual(
+                (yield* readProviderStatusCache(filePath))?.auth.label,
+                "account-b@example.com",
+              );
+            }).pipe(
+              Effect.provide(
+                ProviderRegistry.layer.pipe(
+                  Layer.provide(layerInstanceRegistry),
+                  Layer.provide(layerUnusedMutator),
+                  Layer.provide(Layer.succeed(FileSystem.FileSystem, wrappedFs)),
+                ),
+              ),
+              Effect.scoped,
+            );
+          }).pipe(
+            Effect.provide(
+              ServerConfig.layerTest(process.cwd(), {
+                prefix: "t3-codex-quota-cache-skip-",
+              }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+            ),
+          ),
+      );
+
+      it.effect("orders overlapping account saves per instance for A->B->C and A->B->A", () =>
+        Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const realFs = yield* FileSystem.FileSystem;
+          const filePath = yield* resolveProviderStatusCachePath({
+            cacheDir: config.providerStatusCacheDir,
+            instanceId: cachedProvider.instanceId,
+          });
+          const pauseOnLabel = yield* Ref.make<string | null>(null);
+          const paused = yield* Ref.make<Deferred.Deferred<void> | null>(null);
+          const release = yield* Ref.make<Deferred.Deferred<void> | null>(null);
+          const wrappedFs: FileSystem.FileSystem = {
+            ...realFs,
+            rename: (oldPath, newPath) =>
+              Effect.gen(function* () {
+                if (newPath === filePath) {
+                  const targetLabel = yield* Ref.get(pauseOnLabel);
+                  if (targetLabel !== null) {
+                    const text = yield* realFs.readFileString(oldPath);
+                    if (text.includes(targetLabel)) {
+                      yield* Ref.set(pauseOnLabel, null);
+                      const entered = yield* Ref.get(paused);
+                      const gate = yield* Ref.get(release);
+                      if (entered !== null) yield* Deferred.succeed(entered, undefined);
+                      if (gate !== null) yield* Deferred.await(gate);
+                    }
+                  }
+                }
+                return yield* realFs.rename(oldPath, newPath);
+              }),
+          };
+          const accountA: ServerProvider = {
+            ...cachedProvider,
+            auth: { status: "authenticated", label: "account-a@example.com" },
+          };
+          const accountB: ServerProvider = {
+            ...cachedProvider,
+            auth: { status: "authenticated", label: "account-b@example.com" },
+          };
+          const accountC: ServerProvider = {
+            ...cachedProvider,
+            auth: { status: "authenticated", label: "account-c@example.com" },
+          };
+          const currentProvider = yield* Ref.make<ServerProvider>(accountA);
+          const nextProvider = yield* Ref.make<ServerProvider>(accountA);
+          const instance = {
+            instanceId: cachedProvider.instanceId,
+            driverKind: cachedProvider.driver,
+            continuationIdentity: {
+              driverKind: cachedProvider.driver,
+              continuationKey: "codex:instance:codex-personal",
+            },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: cachedProvider.driver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot: Ref.get(currentProvider),
+              isAwaitingFirstCheck: Effect.succeed(false),
+              refresh: Ref.get(nextProvider).pipe(
+                Effect.tap((provider) => Ref.set(currentProvider, provider)),
+              ),
+              streamChanges: Stream.empty,
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          } satisfies ProviderInstance;
+          const layerInstanceRegistry = Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            {
+              getInstance: (id) =>
+                Effect.succeed(id === instance.instanceId ? instance : undefined),
+              listInstances: Effect.succeed([instance]),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+            },
+          );
+
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            for (const finalAccount of [accountC, accountA]) {
+              yield* Ref.set(nextProvider, accountA);
+              yield* registry.refreshInstance(instance.instanceId);
+
+              const enteredB = yield* Deferred.make<void>();
+              const releaseB = yield* Deferred.make<void>();
+              yield* Ref.set(paused, enteredB);
+              yield* Ref.set(release, releaseB);
+              yield* Ref.set(pauseOnLabel, "account-b@example.com");
+
+              yield* Ref.set(nextProvider, accountB);
+              const writeB = yield* registry
+                .refreshInstance(instance.instanceId)
+                .pipe(Effect.forkChild({ startImmediately: true }));
+              yield* Deferred.await(enteredB);
+
+              yield* Ref.set(nextProvider, finalAccount);
+              const writeFinal = yield* registry
+                .refreshInstance(instance.instanceId)
+                .pipe(Effect.forkChild({ startImmediately: true }));
+              yield* Effect.yieldNow;
+              yield* Deferred.succeed(releaseB, undefined);
+              yield* Fiber.join(writeB);
+              yield* Fiber.join(writeFinal);
+
+              assert.strictEqual(
+                (yield* readProviderStatusCache(filePath))?.auth.label,
+                finalAccount.auth.label,
+              );
+            }
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provide(layerInstanceRegistry),
+                Layer.provide(layerUnusedMutator),
+                Layer.provide(Layer.succeed(FileSystem.FileSystem, wrappedFs)),
+              ),
+            ),
+            Effect.scoped,
+          );
+        }).pipe(
+          Effect.provide(
+            ServerConfig.layerTest(process.cwd(), {
+              prefix: "t3-codex-ordered-cache-",
+            }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+          ),
+        ),
+      );
     });
 
     describe("Antigravity model inventories", () => {

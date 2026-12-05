@@ -63,6 +63,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -155,6 +156,10 @@ interface HarnessOptions {
     command: Parameters<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>[0],
     dispatch: ThreadManagement.ThreadManagementService["Service"]["dispatch"],
   ) => ReturnType<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>;
+  readonly getThreadShell?: (
+    threadId: ThreadId,
+    getThreadShell: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"],
+  ) => ReturnType<ThreadManagement.ThreadManagementService["Service"]["getThreadShell"]>;
   readonly isGitRepository?: CheckpointStore.CheckpointStore["Service"]["isGitRepository"];
 }
 
@@ -267,8 +272,9 @@ function makeHarness(options: HarnessOptions = {}) {
       }),
   );
   const interceptDispatch = options.dispatch;
+  const interceptGetThreadShell = options.getThreadShell;
   const layerLaunchThreads =
-    interceptDispatch === undefined
+    interceptDispatch === undefined && interceptGetThreadShell === undefined
       ? layerThreadManagement
       : Layer.effect(
           ThreadManagement.ThreadManagementService,
@@ -276,7 +282,15 @@ function makeHarness(options: HarnessOptions = {}) {
             const threads = yield* ThreadManagement.ThreadManagementService;
             return ThreadManagement.ThreadManagementService.of({
               ...threads,
-              dispatch: (command) => interceptDispatch(command, threads.dispatch),
+              ...(interceptDispatch === undefined
+                ? {}
+                : { dispatch: (command) => interceptDispatch(command, threads.dispatch) }),
+              ...(interceptGetThreadShell === undefined
+                ? {}
+                : {
+                    getThreadShell: (threadId) =>
+                      interceptGetThreadShell(threadId, threads.getThreadShell),
+                  }),
             });
           }),
         ).pipe(Layer.provide(layerThreadManagement));
@@ -2374,6 +2388,83 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     }
   }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerFiles)));
 });
+
+it.effect(
+  "preserves accepted launch attachments and extracted text when post-commit shell lookup fails with resolve-project",
+  () => {
+    let failShellOnce = true;
+    const harness = makeHarness({
+      getThreadShell: (threadId, original) =>
+        failShellOnce
+          ? Effect.sync(() => {
+              failShellOnce = false;
+            }).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new Orchestrator.OrchestratorProjectionError({
+                    threadId,
+                    cause: "simulated post-commit shell read failure",
+                  }),
+                ),
+              ),
+            )
+          : original(threadId),
+    });
+    const layerFiles = ServerConfig.layerTest(process.cwd(), {
+      prefix: "t3-launch-post-commit-resolve-",
+    }).pipe(Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))));
+    return Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const pendingId = ChatAttachmentId.make(createPendingAttachmentId("txt")!);
+      const attachment = {
+        type: "file" as const,
+        id: pendingId,
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 15,
+      };
+      const pendingPath = resolveAttachmentPath({
+        attachmentsDir: config.attachmentsDir,
+        attachment,
+      });
+      assert.isNotNull(pendingPath);
+      yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+      yield* fs.writeFileString(pendingPath, "important notes");
+      yield* fs.writeFileString(`${pendingPath}.txt`, "important notes");
+
+      const input = {
+        ...launchInput({
+          command: "post-commit-resolve-launch",
+          thread: "post-commit-resolve-thread",
+        }),
+        initialMessage: {
+          messageId: MessageId.make("post-commit-resolve-msg"),
+          text: "Read notes",
+          attachments: [attachment],
+        },
+      };
+
+      const failed = yield* ThreadMessageIntake.launchThread(input).pipe(Effect.flip);
+      assert.equal(failed._tag, "ThreadLaunchError");
+      if (failed._tag === "ThreadLaunchError") {
+        assert.equal(failed.operation, "resolve-project");
+      }
+
+      const retried = yield* ThreadMessageIntake.launchThread(input);
+      assert.isTrue(retried.resumed);
+      const savedAttachment = retried.projection.messages[0]?.attachments[0];
+      assert.isDefined(savedAttachment);
+      const savedPath = resolveAttachmentPath({
+        attachmentsDir: config.attachmentsDir,
+        attachment: savedAttachment,
+      });
+      assert.isNotNull(savedPath);
+      assert.equal(yield* fs.readFileString(savedPath), "important notes");
+      assert.equal(yield* fs.readFileString(`${savedPath}.txt`), "important notes");
+    }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerFiles)));
+  },
+);
 
 it.effect("cancels tracked setup before provider work is released", () =>
   Effect.gen(function* () {

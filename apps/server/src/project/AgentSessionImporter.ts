@@ -30,6 +30,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import {
+  AGENT_SESSION_IMPORT_EVENT_PREFIX,
+  makeVerifiedReimportCreationEventId,
+  originalImportCreationEventId,
+} from "../orchestration-v2/importedThreadHistory.ts";
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -46,7 +51,7 @@ const isProjectionStoreThreadNotFoundError = Schema.is(
   ProjectionStore.ProjectionStoreThreadNotFoundError,
 );
 
-const IMPORT_EVENT_PREFIX = "agent-session-import:v2";
+const IMPORT_EVENT_PREFIX = AGENT_SESSION_IMPORT_EVENT_PREFIX;
 const CLAUDE_SESSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -272,7 +277,13 @@ const make = Effect.gen(function* () {
             },
             { onConflict: "ignore" },
           );
-          const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
+          const existing = yield* orchestrator.getThreadRecords(threadId, []).pipe(
+            Effect.asSome,
+            Effect.catchIf(
+              (cause) => isProjectionStoreThreadNotFoundError(cause.cause),
+              () => Effect.succeedNone,
+            ),
+          );
           if (Option.isSome(existing)) {
             if (existing.value.thread.projectId !== input.projectId) {
               return yield* new AgentSessionThreadProjectConflictError({
@@ -281,7 +292,10 @@ const make = Effect.gen(function* () {
                 actualProjectId: existing.value.thread.projectId,
               });
             }
-            if (existing.value.thread.historyOrigin !== "v1_import") {
+            if (
+              existing.value.thread.historyOrigin !== "v1_import" ||
+              existing.value.thread.providerInstanceId !== thread.providerInstanceId
+            ) {
               return yield* new AgentSessionThreadModifiedError({ threadId });
             }
           }
@@ -292,23 +306,58 @@ const make = Effect.gen(function* () {
             const current = yield* threadCommands.withLock(
               threadId,
               Effect.gen(function* () {
-                const { messages: stored, runs } = yield* orchestrator.getThreadRecords(threadId, [
+                const {
+                  thread: lockedThread,
+                  messages: stored,
+                  runs,
+                  attempts,
+                  checkpointScopes,
+                  checkpoints,
+                  providerTurns,
+                } = yield* orchestrator.getThreadRecords(threadId, [
                   "messages",
                   "runs",
+                  "attempts",
+                  "checkpointScopes",
+                  "checkpoints",
+                  "providerTurns",
                 ]);
+                if (lockedThread.projectId !== input.projectId) {
+                  return yield* new AgentSessionThreadProjectConflictError({
+                    threadId,
+                    expectedProjectId: input.projectId,
+                    actualProjectId: lockedThread.projectId,
+                  });
+                }
+                if (
+                  lockedThread.historyOrigin !== "v1_import" ||
+                  lockedThread.providerInstanceId !== thread.providerInstanceId
+                ) {
+                  return yield* new AgentSessionThreadModifiedError({ threadId });
+                }
+                if (lockedThread.deletedAt !== null) return false;
                 const changed = thread.messages.flatMap((message, index) =>
                   stored[index]?.role === message.role && stored[index]?.text === message.text
                     ? []
                     : messageEvents({ threadId, index, message }),
                 );
                 if (changed.length === 0 && stored.length === thread.messages.length) return true;
-                if (runs.length > 0 || stored.length > thread.messages.length) return false;
+                if (
+                  runs.length > 0 ||
+                  attempts.length > 0 ||
+                  checkpointScopes.length > 0 ||
+                  checkpoints.length > 0 ||
+                  providerTurns.length > 0 ||
+                  stored.length > thread.messages.length
+                ) {
+                  return false;
+                }
                 const events = [
                   ...(thread.omittedMessageCount > 0
                     ? [
                         historyTruncatedEvent({
                           threadId,
-                          at: existing.value.thread.createdAt,
+                          at: lockedThread.createdAt,
                           omittedMessageCount: thread.omittedMessageCount,
                         }),
                       ]
@@ -316,7 +365,12 @@ const make = Effect.gen(function* () {
                   ...changed,
                 ];
                 // Import event ids name a message slot, and a slot's later revisions need their own.
-                yield* eventSink.write({
+                const committed = yield* eventSink.write({
+                  onlyIf: maintenance.verifyActiveUnusedImportCommit({
+                    threadId,
+                    projectId: input.projectId,
+                    providerInstanceId: thread.providerInstanceId,
+                  }),
                   events: yield* Effect.forEach(events, (event) =>
                     Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
                       ...event,
@@ -324,7 +378,7 @@ const make = Effect.gen(function* () {
                     })),
                   ),
                 });
-                return true;
+                return committed.length > 0;
               }),
             );
             if (!current) return false;
@@ -403,7 +457,7 @@ const make = Effect.gen(function* () {
 
           const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
             {
-              id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
+              id: originalImportCreationEventId(threadId),
               type: "thread.created",
               threadId,
               providerInstanceId: thread.providerInstanceId,
@@ -432,34 +486,98 @@ const make = Effect.gen(function* () {
               payload: providerThread,
             },
           ];
-          // A deleted thread comes back as its transcript alone. Finish its purge, then create
-          // it again in the tombstone: clients reload a thread whose replay holds a creation.
+          // A deleted thread comes back only when it was never used in T3 and its purge completed.
+          // Identify verified clean returns on thread.created so rewinds can trust the clean history.
           const committed = Option.isNone(existing)
-            ? yield* eventSink.write({ unlessNativeThreadOwned: providerThread, events })
+            ? yield* Effect.gen(function* () {
+                let absentAtCommit = false;
+                const written = yield* eventSink.write({
+                  unlessNativeThreadOwned: providerThread,
+                  onlyIf: maintenance.isThreadAbsent(threadId).pipe(
+                    Effect.tap((absent) =>
+                      Effect.sync(() => {
+                        absentAtCommit = absent;
+                      }),
+                    ),
+                  ),
+                  events,
+                });
+                return absentAtCommit ? written : null;
+              })
             : yield* threadCommands.withLock(
                 threadId,
                 Effect.gen(function* () {
-                  yield* maintenance.purgeDeletedThread(threadId);
-                  // The purge leaves a thread that a live fork still shows or that queued teardown
-                  // still reads; its title marks one that ran. That teardown works by thread id,
-                  // so it must not find the thread restored.
-                  const kept = yield* orchestrator.getThreadRecords(threadId, []);
+                  const locked = yield* orchestrator.getThreadRecords(threadId, [
+                    "runs",
+                    "attempts",
+                    "checkpointScopes",
+                    "checkpoints",
+                    "providerTurns",
+                  ]);
+                  if (locked.thread.projectId !== input.projectId) {
+                    return yield* new AgentSessionThreadProjectConflictError({
+                      threadId,
+                      expectedProjectId: input.projectId,
+                      actualProjectId: locked.thread.projectId,
+                    });
+                  }
                   if (
-                    kept.thread.deletedAt === null ||
-                    kept.thread.title !== ProjectionMaintenance.DELETED_THREAD_TITLE
+                    locked.thread.historyOrigin !== "v1_import" ||
+                    locked.thread.providerInstanceId !== thread.providerInstanceId
+                  ) {
+                    return yield* new AgentSessionThreadModifiedError({ threadId });
+                  }
+                  if (
+                    locked.thread.deletedAt === null ||
+                    locked.runs.length > 0 ||
+                    locked.attempts.length > 0 ||
+                    locked.checkpointScopes.length > 0 ||
+                    locked.checkpoints.length > 0 ||
+                    locked.providerTurns.length > 0
                   ) {
                     return null;
                   }
-                  // The tombstone keeps the first import's creation event, and its id with it.
-                  return yield* eventSink.write({
+                  const eligible = yield* maintenance.verifyDeletedThreadReimportCommit({
+                    threadId,
+                    projectId: input.projectId,
+                    providerInstanceId: thread.providerInstanceId,
+                    requirePurgedContent: false,
+                  });
+                  if (!eligible) return null;
+                  const purge = yield* maintenance.purgeDeletedThreadForReimport(threadId);
+                  if (!purge.purged || purge.deletedAt === null) {
+                    return null;
+                  }
+                  const expectedDeletedAt = purge.deletedAt;
+                  let verifiedAtCommit = false;
+                  const written = yield* eventSink.write({
                     unlessNativeThreadOwned: providerThread,
+                    onlyIf: maintenance
+                      .verifyDeletedThreadReimportCommit({
+                        threadId,
+                        projectId: input.projectId,
+                        providerInstanceId: thread.providerInstanceId,
+                        expectedDeletedAt,
+                        requirePurgedContent: true,
+                      })
+                      .pipe(
+                        Effect.tap((ok) =>
+                          Effect.sync(() => {
+                            verifiedAtCommit = ok;
+                          }),
+                        ),
+                      ),
                     events: yield* Effect.forEach(events, (event) =>
                       Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
                         ...event,
-                        id,
+                        id:
+                          event.type === "thread.created"
+                            ? makeVerifiedReimportCreationEventId(threadId, id)
+                            : id,
                       })),
                     ),
                   });
+                  return verifiedAtCommit ? written : null;
                 }),
               );
           if (committed === null) return false;

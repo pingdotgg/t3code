@@ -3,10 +3,15 @@ import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments
 import {
   AuthProvidersManageScope,
   type ChatAttachment,
+  type CommandId,
   type OrchestrationV2Command,
+  type ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
@@ -18,12 +23,12 @@ import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
-// These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
-function dispatchWasNotAccepted(
-  error: Orchestrator.OrchestratorV2Error | ThreadManagement.ThreadManagementError,
-) {
+// Failures that precede commitCommand and never rely on a competing receipt fallback.
+// OrchestratorDispatchError and OrchestratorCommandRejectedError stay unresolved until
+// verified against a stored thread rejection receipt.
+function knownRefusalBeforeCommit(error: unknown): boolean {
+  if (!isOrchestratorError(error) && !isThreadManagementError(error)) return false;
   switch (error._tag) {
-    case "OrchestratorCommandRejectedError":
     case "OrchestratorThreadAlreadyExistsError":
     case "OrchestratorProjectionError":
     case "OrchestratorProviderAdapterError":
@@ -43,6 +48,84 @@ function dispatchWasNotAccepted(
 }
 const isOrchestratorError = Schema.is(Orchestrator.OrchestratorV2Error);
 const isThreadManagementError = Schema.is(ThreadManagement.ThreadManagementError);
+
+type ClaimedDispatchState =
+  | { readonly kind: "before-dispatch" }
+  | {
+      readonly kind: "in-flight";
+      readonly commandId: CommandId;
+      readonly threadId: ThreadId;
+      readonly commandType: OrchestrationV2Command["type"];
+    }
+  | { readonly kind: "accepted" };
+
+const withClaimedAttachmentGuard = Effect.fn("ThreadMessageIntake.withClaimedAttachmentGuard")(
+  function* <A, E, R>(
+    claimedPaths: ReadonlyArray<string>,
+    run: (
+      wrapFileDispatch: ThreadManagement.ThreadManagementFileDispatchWrapper,
+    ) => Effect.Effect<A, E, R>,
+  ) {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    let state: ClaimedDispatchState = { kind: "before-dispatch" };
+    const wrapFileDispatch: ThreadManagement.ThreadManagementFileDispatchWrapper = (
+      command,
+      dispatch,
+    ) =>
+      Effect.uninterruptibleMask((restore) =>
+        Effect.suspend(() => {
+          state = {
+            kind: "in-flight",
+            commandId: command.commandId,
+            threadId: command.threadId,
+            commandType: command.type,
+          };
+          return restore(
+            dispatch.pipe(Effect.provideService(ThreadManagement.FileDispatchTracker, undefined)),
+          ).pipe(
+            Effect.onExit((exit) =>
+              Effect.sync(() => {
+                if (Exit.isSuccess(exit)) {
+                  state =
+                    exit.value.replayed === true
+                      ? { kind: "before-dispatch" }
+                      : { kind: "accepted" };
+                } else {
+                  const failure = Cause.findErrorOption(exit.cause);
+                  if (Option.isSome(failure) && knownRefusalBeforeCommit(failure.value)) {
+                    state = { kind: "before-dispatch" };
+                  }
+                }
+              }),
+            ),
+          );
+        }),
+      );
+    const releaseOnFailure = Effect.suspend(() => {
+      if (claimedPaths.length === 0 || state.kind === "accepted") return Effect.void;
+      if (state.kind === "before-dispatch") {
+        return AttachmentClaims.releaseClaimedAttachments(claimedPaths);
+      }
+      const pending = state;
+      return threads
+        .isCommandRejected({
+          commandId: pending.commandId,
+          threadId: pending.threadId,
+          commandType: pending.commandType,
+        })
+        .pipe(
+          Effect.catchCause(() => Effect.succeed(false)),
+          Effect.flatMap((rejected) =>
+            rejected ? AttachmentClaims.releaseClaimedAttachments(claimedPaths) : Effect.void,
+          ),
+        );
+    });
+    return yield* run(wrapFileDispatch).pipe(
+      Effect.provideService(ThreadManagement.FileDispatchTracker, wrapFileDispatch),
+      Effect.onError(() => releaseOnFailure),
+    );
+  },
+);
 
 const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")(function* (
   claimedPaths: ReadonlyArray<string>,
@@ -187,13 +270,19 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
           );
       return { answers, attachmentsByQuestionId };
     }).pipe(Effect.onError(() => AttachmentClaims.releaseClaimedAttachments(claimedPaths)));
-    return yield* threads
-      .dispatch({
-        ...command,
-        answers: prepared.answers,
-        attachmentsByQuestionId: prepared.attachmentsByQuestionId,
-      })
-      .pipe(
+    return yield* withClaimedAttachmentGuard(claimedPaths, (wrapFileDispatch) =>
+      wrapFileDispatch(
+        {
+          commandId: command.commandId,
+          threadId: command.threadId,
+          type: command.type,
+        },
+        threads.dispatch({
+          ...command,
+          answers: prepared.answers,
+          attachmentsByQuestionId: prepared.attachmentsByQuestionId,
+        }),
+      ).pipe(
         Effect.tap((result) => {
           // Replayed receipts refer to the first answer; release this attempt's unused copies only with a resolved item.
           // Missing questionAnswer means no accepted attachments; missing resolution leaves delivery ambiguous.
@@ -215,12 +304,8 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
               )
             : Effect.void;
         }),
-        Effect.tapError((error) =>
-          dispatchWasNotAccepted(error)
-            ? AttachmentClaims.releaseClaimedAttachments(claimedPaths)
-            : Effect.void,
-        ),
-      );
+      ),
+    );
   }
   if (
     command.type !== "message.dispatch" &&
@@ -249,21 +334,27 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     threadId: command.threadId,
     attachments: command.attachments ?? [],
   });
-  return yield* threads
-    .dispatch({
-      ...command,
-      attachments: claimed.attachments,
-      ...(command.context
-        ? {
-            context: remapComposerContextAttachments(
-              command.context,
-              command.attachments ?? [],
-              claimed.attachments,
-            ),
-          }
-        : {}),
-    })
-    .pipe(
+  return yield* withClaimedAttachmentGuard(claimed.claimedPaths, (wrapFileDispatch) =>
+    wrapFileDispatch(
+      {
+        commandId: command.commandId,
+        threadId: command.threadId,
+        type: command.type,
+      },
+      threads.dispatch({
+        ...command,
+        attachments: claimed.attachments,
+        ...(command.context
+          ? {
+              context: remapComposerContextAttachments(
+                command.context,
+                command.attachments ?? [],
+                claimed.attachments,
+              ),
+            }
+          : {}),
+      }),
+    ).pipe(
       Effect.tap((result) =>
         releaseUnusedClaims(
           claimed.claimedPaths,
@@ -272,12 +363,8 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
           ),
         ),
       ),
-      Effect.tapError((error) =>
-        dispatchWasNotAccepted(error)
-          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-          : Effect.void,
-      ),
-    );
+    ),
+  );
 });
 
 export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
@@ -285,13 +372,14 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
-  return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
-    Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
-    Effect.tapError((error) =>
-      dispatchWasNotAccepted(error)
-        ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-        : Effect.void,
-    ),
+  return yield* withClaimedAttachmentGuard(claimed.claimedPaths, () =>
+    threads
+      .sendToThread({ ...input, attachments: claimed.attachments })
+      .pipe(
+        Effect.tap((result) =>
+          releaseUnusedClaims(claimed.claimedPaths, result.message.attachments),
+        ),
+      ),
   );
 });
 
@@ -300,7 +388,8 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
-  if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
+  const initialMessage = input.initialMessage;
+  if (!initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
     return yield* launches.launch(input);
   }
   if (input.threadId === undefined) {
@@ -310,49 +399,33 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
   }
   const claimed = yield* AttachmentClaims.claimPendingAttachments({
     threadId: input.threadId,
-    attachments: input.initialMessage.attachments,
+    attachments: initialMessage.attachments,
   });
-  return yield* launches
-    .launch({
-      ...input,
-      initialMessage: {
-        ...input.initialMessage,
-        attachments: claimed.attachments,
-        ...(input.initialMessage.context
-          ? {
-              context: remapComposerContextAttachments(
-                input.initialMessage.context,
-                input.initialMessage.attachments,
-                claimed.attachments,
-              ),
-            }
-          : {}),
-      },
-    })
-    .pipe(
-      Effect.tap((result) =>
-        releaseUnusedClaims(
-          claimed.claimedPaths,
-          result.projection.messages.flatMap((message) => message.attachments),
+  return yield* withClaimedAttachmentGuard(claimed.claimedPaths, () =>
+    launches
+      .launch({
+        ...input,
+        initialMessage: {
+          ...initialMessage,
+          attachments: claimed.attachments,
+          ...(initialMessage.context
+            ? {
+                context: remapComposerContextAttachments(
+                  initialMessage.context,
+                  initialMessage.attachments,
+                  claimed.attachments,
+                ),
+              }
+            : {}),
+        },
+      })
+      .pipe(
+        Effect.tap((result) =>
+          releaseUnusedClaims(
+            claimed.claimedPaths,
+            result.projection.messages.flatMap((message) => message.attachments),
+          ),
         ),
       ),
-      Effect.tapError((error) => {
-        if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
-          return AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths);
-        }
-        // Project/receipt reads precede dispatch; create-thread errors can wrap post-message reads and prove nothing alone.
-        const notAccepted =
-          error.operation === "resolve-project" ||
-          error.operation === "read-receipt" ||
-          ((error.operation === "create-thread" || error.operation === "dispatch-message") &&
-            (isOrchestratorError(error.cause) || isThreadManagementError(error.cause)) &&
-            // Projection errors under create-thread can occur after the message commit.
-            (error.operation !== "create-thread" ||
-              error.cause._tag !== "OrchestratorProjectionError") &&
-            dispatchWasNotAccepted(error.cause));
-        return notAccepted
-          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-          : Effect.void;
-      }),
-    );
+  );
 });

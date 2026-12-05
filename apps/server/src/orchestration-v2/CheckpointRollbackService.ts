@@ -31,6 +31,10 @@ import {
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
+import {
+  isAgentSessionImportThreadId,
+  REIMPORTED_HISTORY_ROLLBACK_MESSAGE,
+} from "./importedThreadHistory.ts";
 import { CheckpointRestoreError, CheckpointServiceV2 } from "./CheckpointService.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -54,6 +58,7 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
       "provider-turn-unavailable",
       "unexpected-failure",
       "shared-workspace",
+      "reimported-history-ambiguous",
     ]),
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -71,6 +76,8 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
         return `Provider turn for rollback target ${this.checkpointId} is unavailable on provider thread ${this.providerThreadId}.`;
       case "shared-workspace":
         return SHARED_WORKSPACE_RESTORE_MESSAGE;
+      case "reimported-history-ambiguous":
+        return REIMPORTED_HISTORY_ROLLBACK_MESSAGE;
       case "unexpected-failure":
         return ROLLBACK_FAILED_MESSAGE;
     }
@@ -88,6 +95,7 @@ const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingErro
  * output, so they fall back to the generic message.
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
+  if (error.reason === "reimported-history-ambiguous") return REIMPORTED_HISTORY_ROLLBACK_MESSAGE;
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
@@ -172,7 +180,41 @@ export const layer: Layer.Layer<
           ),
         );
       });
-      const context = yield* projections.getCheckpointRollbackContext(input.threadId, input);
+      const importedRollbackCheck = isAgentSessionImportThreadId(input.threadId)
+        ? yield* threadCommands.withLock(
+            input.threadId,
+            Effect.gen(function* () {
+              const current = yield* projections.getCheckpointRollbackContext(
+                input.threadId,
+                input,
+              );
+              if (current.thread.deletedAt !== null) {
+                return { context: current, verifiedCreation: null };
+              }
+              const verifiedCreation = yield* projections
+                .verifyImportedThreadRollbackHistory({
+                  threadId: input.threadId,
+                  projectId: current.thread.projectId,
+                  historyOrigin: current.thread.historyOrigin,
+                  ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+                })
+                .pipe(Effect.orElseSucceed(() => null));
+              if (verifiedCreation === null) {
+                return yield* new CheckpointRollbackExecutionError({
+                  reason: "reimported-history-ambiguous",
+                  threadId: input.threadId,
+                  providerThreadId: input.providerThreadId,
+                  checkpointId: input.checkpointId,
+                });
+              }
+              return { context: current, verifiedCreation };
+            }),
+          )
+        : {
+            context: yield* projections.getCheckpointRollbackContext(input.threadId, input),
+            verifiedCreation: null,
+          };
+      const { context, verifiedCreation } = importedRollbackCheck;
       if (context.thread.deletedAt !== null) return;
       const { providerThread, checkpoint, scope, targetAttempt, runsToRollback, staleCheckpoints } =
         context;
@@ -461,6 +503,30 @@ export const layer: Layer.Layer<
       yield* threadCommands.withLock(
         input.threadId,
         Effect.gen(function* () {
+          if (verifiedCreation !== null) {
+            const latestThread = yield* projections.getThread(input.threadId);
+            if (latestThread.deletedAt !== null) return;
+            const currentCreation = yield* projections
+              .verifyImportedThreadRollbackHistory({
+                threadId: input.threadId,
+                projectId: latestThread.projectId,
+                historyOrigin: latestThread.historyOrigin,
+                ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+              })
+              .pipe(Effect.orElseSucceed(() => null));
+            if (
+              currentCreation === null ||
+              currentCreation.creationSequence !== verifiedCreation.creationSequence ||
+              currentCreation.creationEventId !== verifiedCreation.creationEventId
+            ) {
+              return yield* new CheckpointRollbackExecutionError({
+                reason: "reimported-history-ambiguous",
+                threadId: input.threadId,
+                providerThreadId: input.providerThreadId,
+                checkpointId: input.checkpointId,
+              });
+            }
+          }
           const now = yield* DateTime.now;
           const makeEvent = <Event extends OrchestrationV2DomainEvent>(event: Omit<Event, "id">) =>
             Effect.map(
