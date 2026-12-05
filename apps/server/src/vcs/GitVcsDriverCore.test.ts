@@ -3038,6 +3038,123 @@ it.effect("retries a fetch that lost a ref update to another Git process", () =>
   ),
 );
 
+it.effect.each([
+  {
+    name: "machine Git configuration",
+    trustedConfig: [
+      "system",
+      "core.sshcommand",
+      "global",
+      'core.sshcommand\nowner-ssh -F "owner config"',
+      "global",
+      "ssh.variant\nssh",
+    ],
+    legacy: "legacy-ssh",
+    expected: ['owner-ssh -F "owner config"', "ssh"],
+  },
+  {
+    name: "inherited SSH overrides",
+    trustedConfig: ["command", "core.sshcommand", "command", "ssh.variant"],
+    inherited: ["environment-ssh", "ssh"],
+    expected: ["environment-ssh", "ssh"],
+  },
+  {
+    name: "legacy SSH executable path",
+    trustedConfig: [],
+    legacy: "ssh directory/client",
+    expected: ["'ssh directory/client'", "auto"],
+  },
+  {
+    name: "built-in SSH defaults",
+    trustedConfig: [],
+    expected: ["ssh", "auto"],
+  },
+  {
+    name: "a selected valueless SSH setting",
+    trustedConfig: ["global", "core.sshcommand\nconfigured-ssh", "command", "core.sshcommand"],
+    expected: null,
+  },
+])("uses $name for background fetch and remote HEAD refresh", (scenario) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const cwd = yield* makeTmpDir();
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["remote", "add", "origin", "ssh://example.invalid/repository"]);
+      yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+      yield* git(cwd, ["branch", "--set-upstream-to", `origin/${initialBranch}`]);
+
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const networkCommands: Array<ChildProcess.StandardCommand> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command)) {
+          if (command.args.includes("--show-scope")) {
+            const config = [
+              ...scenario.trustedConfig,
+              "local",
+              "core.sshcommand\nlocal-ssh",
+              "worktree",
+              "ssh.variant\nplink",
+              "",
+            ].join("\0");
+            return Effect.succeed(makeSuccessfulHandle(config));
+          }
+          if (command.args.includes("set-head")) {
+            networkCommands.push(command);
+            return Effect.succeed(makeSuccessfulHandle(""));
+          }
+          if (command.args.includes("fetch")) {
+            networkCommands.push(command);
+            const handle = makeSuccessfulHandle("");
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                ...handle,
+                stderr: command.args.includes("--dry-run")
+                  ? Stream.encodeText(Stream.make("remote refs changed\n"))
+                  : Stream.empty,
+              }),
+            );
+          }
+        }
+        return delegate.spawn(command);
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const hostEnv = yield* HostProcess.Environment;
+      yield* Effect.gen(function* () {
+        yield* driver.statusDetailsRemote(cwd);
+        yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          ...hostEnv,
+          GIT_SSH_COMMAND: scenario.inherited?.[0],
+          GIT_SSH: scenario.legacy,
+          GIT_SSH_VARIANT: scenario.inherited?.[1],
+        }),
+      );
+
+      assert.deepEqual(
+        networkCommands.map((command) =>
+          command.args.includes("set-head") ? "set-head" : "fetch",
+        ),
+        scenario.expected === null
+          ? ["fetch", "set-head"]
+          : ["fetch", "fetch", "set-head", "fetch", "set-head"],
+      );
+      if (scenario.expected !== null) {
+        for (const command of networkCommands.slice(0, 3)) {
+          assert.equal(command.options.env?.GIT_SSH_COMMAND, scenario.expected[0]);
+          assert.equal(command.options.env?.GIT_SSH_VARIANT, scenario.expected[1]);
+        }
+      }
+      for (const command of networkCommands.slice(-2)) {
+        assert.equal(command.options.env?.GIT_SSH_COMMAND, scenario.inherited?.[0]);
+        assert.equal(command.options.env?.GIT_SSH_VARIANT, scenario.inherited?.[1]);
+      }
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("does not fetch for status when the branch tracks a local branch", () =>
   Effect.scoped(
     Effect.gen(function* () {
