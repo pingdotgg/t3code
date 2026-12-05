@@ -161,6 +161,8 @@ export function NavigationBar(props: {
    * sharing one iOS 26 Liquid Glass pill like apps/mobile's AppBar.
    */
   readonly menus?: ReadonlyArray<HeaderMenu>;
+  /** Places `menus` left of `actions`, as apps/mobile's bar lays a draft's Git menu out. */
+  readonly menusFirst?: boolean;
   /** Takes the tab bar's compose button while the iPhone Duo's rail holds the tabs, or iPad detail bar. */
   readonly railCompose?: boolean;
   /** UIKit's material bar background in every scroll state, for flipped lists. */
@@ -205,8 +207,9 @@ export function NavigationBar(props: {
     !props.hideInspectorClose &&
     actions?.items.some((item) => item.id === "inspector-close") !== true;
   const effectiveActions: NavigationAction[] = [
+    ...(props.menusFirst === true ? inlineMenuActions : []),
     ...(actions === undefined ? [] : actions.items),
-    ...inlineMenuActions,
+    ...(props.menusFirst === true ? [] : inlineMenuActions),
     ...(hasInspectorClose
       ? [{ id: "inspector-close", title: m(msg("Close")), systemImage: "xmark" }]
       : []),
