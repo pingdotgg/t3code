@@ -49,6 +49,7 @@ final class ChatController: UIViewController {
             loadViewIfNeeded()
             composer.selectedWorkspace = newValue
             composer.cwd = cwd
+            timeline.cwd = cwd
             updateWorkspaceTitle()
         }
     }
@@ -58,6 +59,11 @@ final class ChatController: UIViewController {
     private var streamError: String?
     private(set) var connectionMessage: String?
     private var focusOnAppear: Bool
+    private(set) weak var switchControl: UIButton?
+    private var timelineTop: NSLayoutConstraint?
+    private lazy var showList = UIBarButtonItem(primaryAction: UIAction(
+        title: String(localized: "Threads"), image: UIImage(systemName: "sidebar.left")
+    ) { [weak self] _ in self?.workspace?.showPairList() })
     private var bottomClearance: NSLayoutConstraint!
     private var keyboardBottom: NSLayoutConstraint!
     private weak var otherPaneInput: UIView?
@@ -120,8 +126,6 @@ final class ChatController: UIViewController {
         toolsButton.title = String(localized: "Workspace tools")
         toolsButton.accessibilityLabel = toolsButton.title
         toolsButton.accessibilityIdentifier = "thread.tools"
-        updateBarButtons()
-
         addChild(timeline)
         addChild(composer)
         view.addSubview(timeline.view)
@@ -177,7 +181,6 @@ final class ChatController: UIViewController {
         NSLayoutConstraint.activate([
             timeline.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             timeline.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            timeline.view.topAnchor.constraint(equalTo: view.topAnchor),
             chatBottom,
             empty.centerYAnchor.constraint(equalTo: timeline.view.safeAreaLayoutGuide.centerYAnchor),
             empty.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 20),
@@ -186,6 +189,7 @@ final class ChatController: UIViewController {
             controls.widthAnchor.constraint(lessThanOrEqualToConstant: 960),
             keyboardBottom, restingBottom, bottomClearance
         ])
+        updateBarButtons()
         composer.view.isHidden = !canCompose
         placeJumpButton()
         composer.configure(draftID: draftID, rpc: rpc, baseURL: environment.baseURL)
@@ -200,7 +204,7 @@ final class ChatController: UIViewController {
         // Both chats need to stay editable when either composer has focus.
         var owner: UIResponder? = input
         while let current = owner, !(current is ChatController) { owner = current.next }
-        if owner === self { workspace?.used(self) }
+        if owner === self { workspace?.editing(self, input: input) }
         otherPaneInput = owner == nil ? input : nil
         updateKeyboardAnchor()
     }
@@ -233,23 +237,33 @@ final class ChatController: UIViewController {
         let swap = workspace?.switchButton(for: self)
         let leading: UIBarButtonItem?
         let closeVisit = workspace?.isMainRoot(self) == true ? workspace?.detailReturnButton : nil
-        if #available(iOS 26, *), let swap {
-            // The cover shares this row with the clock. UIKit can move even a
-            // single unpinned switch into More when the primary chat has Back.
-            if navigationItem.pinnedTrailingGroup?.barButtonItems.first !== swap {
-                navigationItem.rightBarButtonItems = nil
-                navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [swap], representativeItem: nil)
+        if swap !== switchControl || (swap != nil && swap?.superview !== view) || timelineTop == nil {
+            timelineTop?.isActive = false
+            if switchControl?.superview === view { switchControl?.removeFromSuperview() }
+            switchControl = swap
+            if let swap {
+                view.addSubview(swap)
+                let safe = view.safeAreaLayoutGuide
+                NSLayoutConstraint.activate([
+                    swap.topAnchor.constraint(equalTo: safe.topAnchor),
+                    swap.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+                    swap.trailingAnchor.constraint(equalTo: safe.trailingAnchor)
+                ])
             }
-            leading = nil
+            timelineTop = timeline.view.topAnchor.constraint(equalTo: swap?.bottomAnchor ?? view.topAnchor)
+            timelineTop?.isActive = true
+        }
+        if swap != nil {
+            if navigationItem.rightBarButtonItems != nil { navigationItem.rightBarButtonItems = nil }
+            leading = showList
         } else {
-            if navigationItem.pinnedTrailingGroup != nil { navigationItem.pinnedTrailingGroup = nil }
             let showTools = showsToolsButton
             if navigationItem.rightBarButtonItem !== actionButton || navigationItem.rightBarButtonItems?.count != (showTools ? 2 : 1) {
                 navigationItem.rightBarButtonItems = showTools ? [actionButton, toolsButton] : [actionButton]
             }
             let showCompose = canWrite && thread != nil && splitViewController?.isCollapsed == false
                 && (view.bounds.width >= 500 || workspace?.hasHinge == true)
-            leading = swap ?? (workspace?.sideChat === self ? sideClose : closeVisit ?? (showCompose ? composeButton : nil))
+            leading = workspace?.sideChat === self ? sideClose : closeVisit ?? (workspace?.hasInspector == true ? showList : (showCompose ? composeButton : nil))
         }
         if navigationItem.leftBarButtonItem !== leading {
             navigationItem.leftItemsSupplementBackButton = closeVisit == nil
@@ -575,6 +589,7 @@ final class ChatController: UIViewController {
         prompts.display(next)
         empty.isHidden = !next.items.isEmpty
         if !empty.isHidden { empty.text = next.thread.isRunning ? String(localized: "Working…") : String(localized: "No messages yet") }
+        timeline.cwd = cwd
         timeline.display(next, loading: loadingHistory)
         revealSearchIfReady()
     }
@@ -635,7 +650,7 @@ final class ChatController: UIViewController {
                     if let close = workspace?.closePairAction() { items.append(close) }
                     if let menu = toolsMenu() { items.append(menu) }
                     items.append(UIMenu(title: String(localized: "Thread actions"), image: UIImage(systemName: "ellipsis"), children: actions()))
-                    return UIMenu(children: items)
+                    return UIMenu(title: navigationItem.title ?? "", children: items)
                 }
             }
             return
@@ -662,7 +677,7 @@ final class ChatController: UIViewController {
     var showingCache: Bool { detail?.isCached == true || workspace?.showingCache == true }
 
     @objc private func reading(_ gesture: UIPanGestureRecognizer) {
-        if gesture.state == .began { workspace?.used(self) }
+        if gesture.state == .began { workspace?.reading(self) }
     }
 
     private var canReviewChanges: Bool {
@@ -717,6 +732,7 @@ final class ChatController: UIViewController {
                                         runtimeMode: thread?.runtimeMode, interactionMode: thread?.interactionMode)
         composer.threadID = threadID
         composer.cwd = cwd
+        timeline.cwd = cwd
         composer.update(catalog: catalog, selection: choice, isRunning: thread?.isRunning == true,
                         canSend: canCompose && canOperate && thread?.archivedAt == nil && (thread == nil || detail != nil),
                         supportsSteer: detail?.supportsSteer, redirectingApproval: prompts.redirectingApproval)

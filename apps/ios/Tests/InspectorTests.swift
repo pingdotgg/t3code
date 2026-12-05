@@ -81,41 +81,20 @@ final class InspectorTests: XCTestCase {
         XCTAssertNotNil(file.viewIfLoaded?.window)
         XCTAssertFalse(workspace.isShowing(.primary))
         await resize(390, .compact)
-        // UIKit can move the visible inspector directly into a sheet without
-        // another appearance callback for the file.
-        if workspace.presentedViewController !== nav || file.viewIfLoaded?.window == nil {
-            let sheet = expectation(description: "File appears in the compact sheet")
-            file.onAppear = { sheet.fulfill() }
-            await fulfillment(of: [sheet], timeout: 3)
-            file.onAppear = nil
-        }
         XCTAssertTrue(workspace.isCollapsed)
-        XCTAssertTrue(workspace.presentedViewController === nav)
+        XCTAssertNil(workspace.presentedViewController)
         XCTAssertTrue(nav.topViewController === file)
         XCTAssertNotNil(file.viewIfLoaded?.window)
-        let column = expectation(description: "File returns to the expanded inspector")
-        file.onAppear = { [weak workspace, weak nav] in
-            if let nav, workspace?.viewController(for: .inspector) === nav { column.fulfill() }
-        }
+        XCTAssertNil(workspace.chat?.viewIfLoaded?.window)
         await resize(960, .regular)
-        await fulfillment(of: [column], timeout: 3)
-        file.onAppear = nil
         XCTAssertFalse(workspace.isCollapsed)
-        XCTAssertTrue(workspace.viewController(for: .inspector) === nav)
+        XCTAssertTrue(file.navigationController === nav)
         XCTAssertNotNil(file.viewIfLoaded?.window)
-        func finishTransition() async {
-            await withCheckedContinuation { continuation in
-                if workspace.transitionCoordinator?.animate(alongsideTransition: nil, completion: { _ in
-                    continuation.resume()
-                }) != true { continuation.resume() }
-            }
-            await resize(960, .regular)
-        }
-        await finishTransition()
+        XCTAssertNotNil(workspace.chat?.viewIfLoaded?.window)
         workspace.closeInspector()
-        await finishTransition()
+        await resize(960, .regular)
         XCTAssertTrue(workspace.isShowing(.primary))
-        XCTAssertNil(workspace.viewController(for: .inspector))
+        XCTAssertFalse(workspace.hasInspector)
         XCTAssertNotNil(workspace.chat?.viewIfLoaded?.window)
     }
 

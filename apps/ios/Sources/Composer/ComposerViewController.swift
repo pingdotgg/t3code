@@ -402,6 +402,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
             width.isActive = true
         }
         models.contentHorizontalAlignment = .leading
+        models.clipsToBounds = true
+        options.clipsToBounds = true
         models.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         options.setContentCompressionResistancePriority(.defaultLow + 1, for: .horizontal)
         options.widthAnchor.constraint(lessThanOrEqualToConstant: 92).isActive = true
@@ -493,13 +495,14 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         let height = view.window?.bounds.height ?? .infinity
-        editor.maximumHeight = min(164, height * 0.19)
-        let short = height < 520 || shortViewport
-        guard short != compact || view.bounds.width != fittedWidth else { return }
+        // Keep the toolbar in place while the keyboard animates. Only the window
+        // height decides whether the editor and tools share a row.
+        editor.maximumHeight = min(shortViewport ? 88 : 164, height * 0.19)
+        let singleRow = height < 520
+        guard singleRow != compact || view.bounds.width != fittedWidth else { return }
         fittedWidth = view.bounds.width
-        // Keep the text view in the same hierarchy so folding does not dismiss the keyboard.
-        row.axis = short ? .horizontal : .vertical
-        row.alignment = short ? .bottom : .fill
+        row.axis = singleRow ? .horizontal : .vertical
+        row.alignment = singleRow ? .bottom : .fill
         fitTools()
     }
 

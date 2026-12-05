@@ -3,6 +3,7 @@ import UIKit
 final class TerminalKeyboard: UITextField, UITextFieldDelegate {
     var onInput: ((String) -> Void)?
     var onPaste: (() -> Void)?
+    let keys = UIStackView()
 
     // Keep a character behind the caret so iOS repeats a held Backspace.
     private let sentinel = "\u{200B}"
@@ -23,16 +24,24 @@ final class TerminalKeyboard: UITextField, UITextFieldDelegate {
         smartInsertDeleteType = .no
         writingToolsBehavior = .none
         inlinePredictionType = .no
-        addTarget(self, action: #selector(reset), for: .editingDidBegin)
         addTarget(self, action: #selector(changed), for: .editingChanged)
         inputAssistantItem.leadingBarButtonGroups = []
         inputAssistantItem.trailingBarButtonGroups = []
-        inputAccessoryView = makeAccessory()
+        configureKeys()
     }
 
     required init?(coder: NSCoder) { nil }
 
-    @objc func reset() {
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        reset()
+        keys.isHidden = false
+    }
+
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        keys.isHidden = true
+    }
+
+    func reset() {
         text = sentinel
         sent = sentinel
         control.isSelected = false
@@ -117,20 +126,15 @@ final class TerminalKeyboard: UITextField, UITextFieldDelegate {
         reset()
     }
 
-    private func makeAccessory() -> UIView {
-        let bar = UIInputView(frame: CGRect(x: 0, y: 0, width: 320, height: 44), inputViewStyle: .keyboard)
-        bar.backgroundColor = .black
-        bar.autoresizingMask = [.flexibleWidth]
-        let row = UIStackView()
-        row.distribution = .fillEqually
-        row.translatesAutoresizingMaskIntoConstraints = false
-        bar.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: bar.safeAreaLayoutGuide.trailingAnchor),
-            row.topAnchor.constraint(equalTo: bar.topAnchor),
-            row.bottomAnchor.constraint(equalTo: bar.bottomAnchor),
-        ])
+    private func configureKeys() {
+        keys.isHidden = true
+        keys.distribution = .fillEqually
+        keys.maximumContentSizeCategory = .large
+        keys.addInteraction(UILargeContentViewerInteraction())
+        let height = keys.heightAnchor.constraint(equalToConstant: 44)
+        height.priority = .init(999)
+        height.isActive = true
+
         func key(_ label: String, symbol: String? = nil, sequence: String? = nil) {
             var config = UIButton.Configuration.plain()
             config.contentInsets = .zero
@@ -138,12 +142,13 @@ final class TerminalKeyboard: UITextField, UITextFieldDelegate {
             let button = UIButton(
                 configuration: config,
                 primaryAction: UIAction { [weak self] _ in
-                    if let sequence { self?.emit(sequence) } else { self?.resignFirstResponder() }
-                    self?.reset()
+                    guard let self, isFirstResponder else { return }
+                    if let sequence { emit(sequence) } else { resignFirstResponder() }
+                    reset()
                 })
             button.accessibilityLabel = label
             button.tintColor = .label
-            row.addArrangedSubview(button)
+            keys.addArrangedSubview(button)
         }
         key("Esc", sequence: "\u{1B}")
         key("Tab", symbol: "arrow.right.to.line", sequence: "\t")
@@ -155,12 +160,15 @@ final class TerminalKeyboard: UITextField, UITextFieldDelegate {
             button.configuration?.baseForegroundColor = button.isSelected ? .systemBlue : .label
             button.configuration?.background.backgroundColor = button.isSelected ? .tertiarySystemFill : .clear
         }
-        row.addArrangedSubview(control)
+        keys.addArrangedSubview(control)
         key(String(localized: "Left"), symbol: "arrow.left", sequence: "\u{1B}[D")
         key(String(localized: "Down"), symbol: "arrow.down", sequence: "\u{1B}[B")
         key(String(localized: "Up"), symbol: "arrow.up", sequence: "\u{1B}[A")
         key(String(localized: "Right"), symbol: "arrow.right", sequence: "\u{1B}[C")
         key(String(localized: "Hide keyboard"), symbol: "keyboard.chevron.compact.down")
-        return bar
+        for button in keys.arrangedSubviews {
+            button.largeContentTitle = button.accessibilityLabel
+            button.showsLargeContentViewer = true
+        }
     }
 }

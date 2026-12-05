@@ -20,6 +20,38 @@ private extension TimelineItem {
         default: return String(localized: "Activity")
         }
     }
+
+    func stepTitle(relativeTo cwd: String?) -> String {
+        let title = stepTitle
+        guard let cwd, kind == .tool, raw["type"] == "file_change" || raw["type"] == "dynamic_tool" else { return title }
+        let input = raw["input"]
+        guard input["command"] == .null, input["query"] == .null else { return title }
+
+        // The host owns these paths. Only Windows treats backslashes as separators.
+        let windows = cwd.hasPrefix("\\\\") || cwd.hasPrefix("//") || cwd.dropFirst().first == ":"
+        var root = windows ? cwd.replacingOccurrences(of: "\\", with: "/") : cwd
+        guard root.hasPrefix("/") || (windows && root.dropFirst(2).first == "/") else { return title }
+        while root.last == "/" { root.removeLast() }
+        let label = windows ? title.replacingOccurrences(of: "\\", with: "/") : title
+        guard let match = label.range(of: root + "/", options: windows ? .caseInsensitive : .literal) else { return title }
+
+        // A search query or command can also start with the checkout path.
+        let prefix = label[..<match.lowerBound]
+        var action = prefix
+        if let quote = action.last, "\"'`".contains(quote) { action.removeLast() }
+        switch action {
+        case "":
+            let path = title.trimmingCharacters(in: CharacterSet(charactersIn: "\"'`"))
+            guard raw["type"] == "file_change" ||
+                ["path", "filePath", "file_path"].contains(where: { input[$0].string == path }) else { return title }
+        case "Read ", "Edit ", "Edited ", "Write ", "Wrote ", "Create ", "Created ", "Delete ", "Deleted ",
+             "Update ", "Updated ", "Add ", "Added ", "Remove ", "Removed ": break
+        default: return title
+        }
+        let relative = label[match.upperBound...]
+        guard !relative.isEmpty, relative.first != "/", !relative.hasPrefix(".."), !relative.contains("/..") else { return title }
+        return String(prefix + (windows ? title.suffix(relative.count) : relative))
+    }
 }
 
 struct TimelineRow {
@@ -156,7 +188,7 @@ struct TimelineRow {
         var action = false
     }
 
-    func header(in items: [TimelineItem], loading: Bool) -> Header? {
+    func header(in items: [TimelineItem], loading: Bool, cwd: String? = nil) -> Header? {
         switch id {
         case .history:
             return Header(title: loading ? String(localized: "Loading earlier messages…") : String(localized: "Load earlier messages"),
@@ -169,7 +201,7 @@ struct TimelineRow {
                           icon: "list.bullet", enabled: !loading, action: true)
         case .group:
             let last = items[range.upperBound - 1]
-            let title = last.isStreaming ? last.stepTitle : String(localized: "\(range.count) steps")
+            let title = last.isStreaming ? last.stepTitle(relativeTo: cwd) : String(localized: "\(range.count) steps")
             return Header(title: title, icon: "list.bullet", disclosure: expanded, failed: last.failed, active: last.isStreaming)
         case .item:
             let item = items[range.lowerBound]
@@ -179,7 +211,7 @@ struct TimelineRow {
                 if item.raw["type"] == "subagent" {
                     return Header(title: item.stepTitle, icon: "person.2", failed: item.failed, active: item.isStreaming)
                 }
-                return Header(title: item.stepTitle, icon: item.kind == .tool ? "terminal" : "brain",
+                return Header(title: item.stepTitle(relativeTo: cwd), icon: item.kind == .tool ? "terminal" : "brain",
                               disclosure: expanded, failed: item.failed, active: item.isStreaming)
             case .plan:
                 return Header(title: item.stepTitle, icon: "checklist")

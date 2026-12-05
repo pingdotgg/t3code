@@ -1,8 +1,71 @@
+import UIKit
 import XCTest
 
 @testable import T3Code
 
 final class TerminalTests: XCTestCase {
+    @MainActor
+    func testFocusedTerminalKeepsKeysInItsPaneAndRestoresTheGridOnDismissal() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previous?.makeKey()
+        }
+
+        let environment = SavedEnvironment(id: UUID().uuidString, name: "Test",
+            baseURL: try XCTUnwrap(URL(string: "https://example.invalid")), isCloud: false, permissions: [])
+        let page = TerminalViewController(rpc: RPCClient(environmentID: environment.id), environment: environment,
+                                          cwd: "/", threadID: "test")
+        host.addChild(page)
+        page.view.frame = CGRect(x: 0, y: 0, width: 320, height: 360)
+        host.view.addSubview(page.view)
+        page.didMove(toParent: host)
+        let stack = try XCTUnwrap(page.view.subviews.compactMap { $0 as? UIStackView }.first)
+        let surface = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? TerminalSurface }.first)
+        let input = try XCTUnwrap(surface.subviews.compactMap { $0 as? TerminalKeyboard }.first)
+        input.inputView = UIView(frame: .zero)
+        surface.alpha = 1
+        surface.isWritable = true
+        page.view.layoutIfNeeded()
+        XCTAssertTrue(surface.reset(history: "ready"))
+        let original = try XCTUnwrap(surface.grid)
+        var sent: [String] = []
+        surface.onInput = { text, _ in sent.append(text) }
+
+        surface.focus()
+        page.view.layoutIfNeeded()
+        XCTAssertNil(input.inputAccessoryView)
+        let row = try XCTUnwrap(stack.arrangedSubviews.last as? UIStackView)
+        XCTAssertFalse(row.isHidden)
+        XCTAssertEqual(row.frame.minY, surface.frame.maxY, accuracy: 1)
+        XCTAssertEqual(surface.grid?.columns, original.columns)
+        XCTAssertLessThan(try XCTUnwrap(surface.grid).rows, original.rows)
+        let buttons = row.arrangedSubviews.compactMap { $0 as? UIButton }
+        try XCTUnwrap(buttons.first { $0.accessibilityLabel == "Esc" }).performPrimaryAction()
+        XCTAssertEqual(sent, ["\u{1B}"])
+        try XCTUnwrap(buttons.first { $0.accessibilityLabel == String(localized: "Hide keyboard") }).performPrimaryAction()
+        page.view.layoutIfNeeded()
+        XCTAssertFalse(input.isFirstResponder)
+        XCTAssertTrue(row.isHidden)
+        XCTAssertEqual(surface.grid, original)
+
+        let other = UITextField(frame: CGRect(x: 0, y: 360, width: 160, height: 44))
+        other.inputView = UIView(frame: .zero)
+        host.view.addSubview(other)
+        surface.focus()
+        page.view.layoutIfNeeded()
+        XCTAssertFalse(row.isHidden)
+        XCTAssertTrue(other.becomeFirstResponder())
+        page.view.layoutIfNeeded()
+        XCTAssertTrue(row.isHidden)
+        other.resignFirstResponder()
+    }
+
     @MainActor
     func testReplayRestoresTheScreenWithoutAnsweringOldCursorQueries() async {
         let surface = TerminalSurface(frame: CGRect(x: 0, y: 0, width: 320, height: 240))

@@ -13,7 +13,8 @@ struct FileComparison: Sendable {
     struct Change: Sendable {
         let draft: Range<Int>
         let server: Range<Int>
-        var canKeepBoth: Bool { !draft.isEmpty && !server.isEmpty }
+        var hasSharedLines = false
+        var canKeepBoth: Bool { !draft.isEmpty && !server.isEmpty && !hasSharedLines }
     }
 
     let draft: [Line]
@@ -45,17 +46,20 @@ struct FileComparison: Sendable {
             oldEnd -= 1
             newEnd -= 1
         }
-        // Bound the cost of diffing unrelated files. The entire changed span
-        // is still available for review and both unchanged ends stay intact.
-        guard oldEnd - first + newEnd - first <= 2_000 else {
-            return [Change(draft: first..<newEnd, server: first..<oldEnd)]
-        }
         var removed = IndexSet(), added = IndexSet()
-        for change in draft[first..<newEnd].difference(from: server[first..<oldEnd]) {
-            switch change {
-            case .remove(let offset, _, _): removed.insert(first + offset)
-            case .insert(let offset, _, _): added.insert(first + offset)
+        let old = server[first..<oldEnd], new = draft[first..<newEnd]
+        if old.count + new.count <= 2_000 {
+            for change in new.difference(from: old) {
+                switch change {
+                case .remove(let offset, _, _): removed.insert(first + offset)
+                case .insert(let offset, _, _): added.insert(first + offset)
+                }
             }
+        } else if let edits = sparseEdits(old, new) {
+            (removed, added) = edits
+        } else {
+            let shared = old.count < new.count ? !Set(old).isDisjoint(with: new) : !Set(new).isDisjoint(with: old)
+            return [Change(draft: new.indices, server: old.indices, hasSharedLines: shared)]
         }
         var result: [Change] = []
         var i = first, j = first
@@ -73,6 +77,59 @@ struct FileComparison: Sendable {
         return result
     }
 
+    // Bounded Myers search. Each diagonal keeps the path that matched furthest
+    // after this many edits. Distant edits can span any number of unchanged lines.
+    private static func sparseEdits(_ old: ArraySlice<Line>, _ new: ArraySlice<Line>) -> (IndexSet, IndexSet)? {
+        struct Path {
+            var i: Int
+            var j: Int
+            var removed = IndexSet()
+            var added = IndexSet()
+        }
+        let limit = 64
+        guard abs(old.count - new.count) <= limit else { return nil }
+        var paths = [0: Path(i: old.startIndex, j: new.startIndex)]
+        for distance in 1...limit {
+            var next: [Int: Path] = [:]
+            for diagonal in stride(from: -distance, through: distance, by: 2) {
+                let remove = paths[diagonal - 1].flatMap { $0.i < old.endIndex ? $0 : nil }
+                let add = paths[diagonal + 1].flatMap { $0.j < new.endIndex ? $0 : nil }
+                var path: Path
+                if let remove, remove.i >= (add?.i ?? -1) {
+                    path = remove
+                    path.removed.insert(path.i)
+                    path.i += 1
+                } else if let add {
+                    path = add
+                    path.added.insert(path.j)
+                    path.j += 1
+                } else { continue }
+                while path.i < old.endIndex, path.j < new.endIndex, old[path.i] == new[path.j] {
+                    path.i += 1
+                    path.j += 1
+                }
+                if path.i == old.endIndex, path.j == new.endIndex { return (path.removed, path.added) }
+                next[diagonal] = path
+            }
+            paths = next
+        }
+        return nil
+    }
+
+    func combined(_ change: Change) -> [Line]? {
+        guard change.canKeepBoth else { return nil }
+        var lines = Array(draft[change.draft])
+        if let last = lines.last, last.bytes.last != 10 {
+            let terminated = draft.last { $0.bytes.last == 10 } ?? server.first { $0.bytes.last == 10 }
+            var bytes = Array(last.bytes)
+            if terminated?.bytes.suffix(2).elementsEqual([13, 10]) == true { bytes.append(13) }
+            bytes.append(10)
+            lines[lines.count - 1] = Line(bytes: bytes[...])
+        }
+        lines.append(contentsOf: server[change.server])
+        return lines
+    }
+
     func merge(_ choices: [Choice?]) -> String? {
         guard choices.count == changes.count else { return nil }
         var bytes: [UInt8] = []
@@ -80,20 +137,14 @@ struct FileComparison: Sendable {
         for (change, choice) in zip(changes, choices) {
             guard let choice else { return nil }
             for line in draft[start..<change.draft.lowerBound] { bytes.append(contentsOf: line.bytes) }
-            if choice != .server {
+            switch choice {
+            case .draft:
                 for line in draft[change.draft] { bytes.append(contentsOf: line.bytes) }
-            }
-            if choice == .both {
-                guard change.canKeepBoth else { return nil }
-                if bytes.last != 10 {
-                    // Two unterminated alternatives must remain separate lines.
-                    let terminated = draft.last { $0.bytes.last == 10 } ?? server.first { $0.bytes.last == 10 }
-                    if terminated?.bytes.suffix(2).elementsEqual([13, 10]) == true { bytes.append(13) }
-                    bytes.append(10)
-                }
-            }
-            if choice != .draft {
+            case .server:
                 for line in server[change.server] { bytes.append(contentsOf: line.bytes) }
+            case .both:
+                guard let lines = combined(change) else { return nil }
+                for line in lines { bytes.append(contentsOf: line.bytes) }
             }
             start = change.draft.upperBound
         }

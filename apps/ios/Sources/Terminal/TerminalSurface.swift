@@ -23,6 +23,7 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
         }
     }
     private(set) var grid: TerminalGrid?
+    var keys: UIView { keyboard.keys }
     private var sharedGrid: [Int] = []
     private let viewport = VTTerminalViewport()
     private let scroll = UIScrollView()

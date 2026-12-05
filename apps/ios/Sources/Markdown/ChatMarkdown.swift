@@ -42,12 +42,20 @@ enum ChatMarkdown {
         sizes: ReadingSizes = .current
     ) -> NSAttributedString {
         let width = max(1, width.rounded(.down))
-        let key = "\(category.rawValue):\(sizes.text):\(sizes.code ?? 0):\(width):\(interactive):\(previews):\(streamingID ?? text)" as NSString
-        if streamingID == nil, let cached = messages.object(forKey: key) { return cached }
+        func key(_ width: CGFloat) -> NSString {
+            "\(category.rawValue):\(sizes.text):\(sizes.code ?? 0):\(width):\(interactive):\(previews):\(streamingID ?? text)" as NSString
+        }
+        // TextKit wraps most messages without changing their attributes. Width
+        // zero is reserved for those finished messages. Streaming prefixes can
+        // include width-dependent blocks, so always keep their exact width.
+        let sharedKey = streamingID == nil ? key(0) : nil
+        if let sharedKey, let cached = messages.object(forKey: sharedKey) { return cached }
+        let widthKey = key(width)
+        if streamingID == nil, let cached = messages.object(forKey: widthKey) { return cached }
 
         // A later reference definition can change links anywhere in a document.
         let incremental = streamingID != nil && !text.utf8.contains(13) && text.range(of: "]:", options: .literal) == nil
-        let previous = incremental ? prefixes.object(forKey: key) : nil
+        let previous = incremental ? prefixes.object(forKey: widthKey) : nil
         let prefix = previous.flatMap { text.utf8.starts(with: $0.source.utf8) ? $0 : nil }
         let offset = text.utf8.index(text.startIndex, offsetBy: prefix?.source.utf8.count ?? 0)
         let source = String(text[offset...])
@@ -66,8 +74,9 @@ enum ChatMarkdown {
             renderer.append(parsed[range], intent: intent)
         }
         let rendered = renderer.finish()
-        if streamingID == nil {
-            messages.setObject(rendered, forKey: key, cost: text.utf8.count + rendered.length * 16)
+        if let sharedKey {
+            messages.setObject(rendered, forKey: renderer.dependsOnWidth ? widthKey : sharedKey,
+                               cost: text.utf8.count + rendered.length * 16)
         } else if incremental, let boundary = renderer.boundary,
                   let split = source.lineStart(boundary.line),
                   source[..<split].hasSuffix("\n\n") || boundary.fence {
@@ -77,7 +86,7 @@ enum ChatMarkdown {
                 source: (prefix?.source ?? "") + source[..<split],
                 rendered: rendered.keepingPrefix(boundary.length)
             )
-            prefixes.setObject(stable, forKey: key, cost: stable.source.utf8.count + stable.rendered.length * 16)
+            prefixes.setObject(stable, forKey: widthKey, cost: stable.source.utf8.count + stable.rendered.length * 16)
         }
         return rendered
     }
@@ -105,6 +114,7 @@ private final class MarkdownRenderer {
     private var seenItems = Set<Int>()
     private var table: MarkdownTable?
     private var followsList = false
+    private(set) var dependsOnWidth = false
     private(set) var boundary: (line: Int, length: Int, fence: Bool)?
 
     init(
@@ -179,6 +189,7 @@ private final class MarkdownRenderer {
         var marker = quoted ? "│  " : ""
         if let item = list, case .listItem(let ordinal) = item.kind {
             let indent = body.pointSize * 1.25
+            if items.count > 1 { dependsOnWidth = true }
             paragraph.firstLineHeadIndent += min(width / 3, CGFloat(items.count - 1) * indent)
             paragraph.paragraphSpacing = 4
             if seenItems.insert(item.identity).inserted {
@@ -213,6 +224,7 @@ private final class MarkdownRenderer {
         content.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: content.length))
         if previews, text.runs.count == 1, let image = text.runs.first?.imageURL.flatMap(Self.destination),
            image.scheme == "t3-file", ["png", "jpg", "jpeg", "gif", "webp", "heic", "avif"].contains(image.pathExtension.lowercased()) {
+            dependsOnWidth = true
             let space = NSMutableParagraphStyle()
             space.minimumLineHeight = min(224, width * 0.62)
             space.maximumLineHeight = space.minimumLineHeight
@@ -343,6 +355,7 @@ private final class MarkdownRenderer {
 
     private func flushTable() {
         guard let table else { return }
+        dependsOnWidth = true
         appendParagraph(table.render(width: width, font: body))
         self.table = nil
     }

@@ -73,7 +73,7 @@ struct WorkspaceGeometry: Equatable {
 
 class WorkspaceColumn: UINavigationController {
     #if canImport(UIKit, _version: 9127.0.85)
-    // Keep the same controls when the column becomes a sheet on the cover display.
+    // Keep the same controls on both displays.
     @available(iOS 27.1, *)
     override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
     @available(iOS 27.1, *)
@@ -85,7 +85,7 @@ class WorkspaceColumn: UINavigationController {
         var safe = view.safeAreaInsets
         safe.left = max(0, safe.left - additionalSafeAreaInsets.left)
         safe.right = max(0, safe.right - additionalSafeAreaInsets.right)
-        let folds = view.reservedRegions(kind: .division).map(\.frame)
+        let folds = topViewController is ChatColumns ? [] : view.reservedRegions(kind: .division).map(\.frame)
         var extra = WorkspaceGeometry.columnInsets(bounds: view.bounds, safe: safe, divisions: folds)
         // UIKit rounds safe areas to pixels. Apply that rounding before comparing
         // the next inset so fractional fold coordinates settle in one pass.

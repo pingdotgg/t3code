@@ -44,6 +44,15 @@ struct WorkspaceDocument {
         ])
     }
 
+    static func saveFailure(_ error: Error, attemptedWrite: Bool) -> String {
+        let retry = String(localized: "Save not confirmed. Tap Save to check the file and try again.")
+        // RPCClient sends its temporary connection status as a plain RPCError.
+        if let rpc = error as? RPCError, rpc.detail == .null, rpc.message == String(localized: "Reconnecting…") {
+            return retry
+        }
+        return attemptedWrite ? retry + " " + error.localizedDescription : error.localizedDescription
+    }
+
     @concurrent static func format(
         _ text: String, markdown: Bool, language: String, font: UIFont,
         sizes: ReadingSizes, category: UIContentSizeCategory, width: CGFloat
@@ -438,7 +447,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         contentUnavailableConfiguration = nil
         if recovered != nil {
             // Removing a navigation prompt on the cover can leave the bar over line one.
-            showNotice(String(localized: "Recovered unsaved edits"), recovery: true, action: dismissNotice)
+            showNotice(String(localized: "Recovered unsaved edits"), recovery: true)
         }
         text.findInteraction?.dismissFindNavigator()
         if !text.text.utf8.elementsEqual(draft.text.utf8) || renderedMarkdown {
@@ -674,7 +683,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 guard !Task.isCancelled else { return }
                 if !localFailure {
                     localFailure = true
-                    showNotice(String(localized: "Couldn’t save"), action: dismissNotice)
+                    showNotice(String(localized: "Couldn’t save"))
                     showCopyAlert(String(localized: "Couldn’t keep a local copy. Save or copy your edits before leaving."),
                                   fallback: window?.rootViewController)
                 }
@@ -780,7 +789,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                     } catch {
                         document = nil
                         if FileEditConflict.matches(error) { throw error }
-                        showError(String(localized: "Save not confirmed. Tap Save to check the file and try again.") + " " + error.localizedDescription)
+                        showError(WorkspaceDocument.saveFailure(error, attemptedWrite: true))
                         return
                     }
                     finish(try WorkspaceDocument(["contents": .string(edit.text), "truncated": false]))
@@ -789,14 +798,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 saving = false
                 updateControls()
                 if FileEditConflict.matches(error) { compare() }
-                else { showError(error.localizedDescription) }
+                else { showError(WorkspaceDocument.saveFailure(error, attemptedWrite: false)) }
             }
-        }
-    }
-
-    private var dismissNotice: UIAction {
-        UIAction(title: String(localized: "Dismiss"), image: UIImage(systemName: "xmark")) {
-            [weak self] _ in self?.hideNotice()
         }
     }
 
@@ -806,17 +809,23 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         noNotice.isActive = true
     }
 
-    private func showNotice(_ message: String, recovery: Bool = false, action: UIAction) {
+    private func showNotice(_ message: String, recovery: Bool = false, action: UIAction? = nil) {
         showingRecovery = recovery
         var config = UIButton.Configuration.plain()
         config.title = message
-        config.subtitle = recovery ? nil : action.title
+        config.subtitle = action?.title
+        let action = action ?? UIAction(title: String(localized: "Dismiss"), image: UIImage(systemName: "xmark")) {
+            [weak self] _ in self?.hideNotice()
+        }
         config.contentInsets = .init(top: 12, leading: 10, bottom: 12, trailing: 10)
         config.titleLineBreakMode = .byWordWrapping
         config.image = action.image
         config.imagePadding = 10
         config.baseForegroundColor = recovery ? .secondaryLabel : .systemOrange
         notice.configuration = config
+        notice.accessibilityLabel = message
+        notice.accessibilityValue = action.title
+        notice.accessibilityUserInputLabels = [action.title, message]
         if let noticeAction { notice.removeAction(noticeAction, for: .touchUpInside) }
         noticeAction = action
         notice.addAction(action, for: .touchUpInside)
@@ -834,7 +843,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private func showError(_ message: String) {
         saving = false
         updateControls()
-        showNotice(message, action: dismissNotice)
+        showNotice(message)
     }
 
     private func showCopyAlert(_ message: String, fallback: UIViewController? = nil) {

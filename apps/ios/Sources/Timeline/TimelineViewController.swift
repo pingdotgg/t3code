@@ -5,6 +5,9 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     var onLoadEarlier: ((TimelineRequest) -> Void)?
     var forkAction: ((TimelineItem) -> UIAction?)?
     var senderTitle: ((AgentThread) -> String?)?
+    var cwd: String? {
+        didSet { if oldValue != cwd, isViewLoaded { configureVisibleCells() } }
+    }
     var onOpenSender: ((AgentThread) -> Void)?
     var onOpenURL: ((URL) -> Void)?
     var onSelectItem: ((TimelineItem) -> Void)?
@@ -54,6 +57,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var metrics = TimelineMetrics(width: 0, category: .large)
     private var viewport = CGSize.zero
     private var texts: [String: TimelineText] = [:]
+    private var previousWidths: [String: TimelineText] = [:]
     private var evictedHeights: [String: CGFloat] = [:]
     private var tracksRowViewport = false
     private var readyWindow: Range<Int>?
@@ -231,16 +235,24 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         list.contentInset = insets
         list.verticalScrollIndicatorInsets = insets
         updating = false
-        if remeasure {
-            reflow = followsEnd || restoring != nil ? nil : readingAnchor
-            metrics = TimelineMetrics(width: size.width, category: category, previews: thumbnail != nil,
-                                      workspacePreviews: workspaceThumbnail != nil, sizes: sizes)
-            updateSearch()
-            readyWindow = nil
-        }
+        guard remeasure else { applyPosition(); return }
+        let next = TimelineMetrics(width: size.width, category: category, previews: thumbnail != nil,
+                                   workspacePreviews: workspaceThumbnail != nil, sizes: sizes)
+        guard initial || next != metrics else { applyPosition(); return }
+        reflow = followsEnd || restoring != nil ? nil : readingAnchor
+        metrics = next
+        updateSearch()
+        readyWindow = nil
         if initial { rebuild(); return }
-        applyPosition()
-        if remeasure { refresh() }
+        // Install known heights before moving the reader. Applying the old
+        // frames first would rewrap the same visible cells twice during a fold.
+        var reused: [Int] = []
+        for (id, previous) in previousWidths where previous.metrics == metrics {
+            guard let index = indices[.item(id)], rows[index].body(in: items)?.revision == previous.revision else { continue }
+            previousWidths[id] = texts.updateValue(previous, forKey: id)
+            reused.append(index)
+        }
+        refresh(measured: reused, reposition: true)
     }
 
     func reset() {
@@ -250,6 +262,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         rendering?.cancel()
         rendering = nil
         texts.removeAll()
+        previousWidths.removeAll()
         evictedHeights.removeAll()
         readyWindow = nil
         open.removeAll()
@@ -659,7 +672,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         layout.frames.rows(in: list.bounds.insetBy(dx: 0, dy: -viewport.height * 2))
     }
 
-    private func refresh(measured: [Int] = []) {
+    private func refresh(measured: [Int] = [], reposition: Bool = false) {
         var heights: [Int: CGFloat] = [:]
         let window = nearby
         for index in measured where !window.contains(index) {
@@ -670,7 +683,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             let height = height(for: rows[index])
             if height != layout.frames.height(index) { heights[index] = height }
         }
-        if !heights.isEmpty || restoring != nil || reflow != nil {
+        if reposition || !heights.isEmpty || restoring != nil || reflow != nil {
             layout.frames.resize(heights)
             applyPosition()
         }
@@ -706,7 +719,13 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             }
             if batch.count == 4 { break }
         }
-        guard !batch.isEmpty else { readyWindow = window; return }
+        guard !batch.isEmpty else {
+            for id in previousWidths.keys where indices[.item(id)].map(window.contains) != true {
+                previousWidths[id] = nil
+            }
+            readyWindow = window
+            return
+        }
         if texts.count > 192 { trimTextCache(keeping: window) }
         let metrics = self.metrics
         let work = batch.map { ($0, texts[$0.id]) }
@@ -721,7 +740,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             guard self.metrics == metrics else { renderNearby(); return }
             for (id, text) in results {
                 evictedHeights[id] = nil
-                texts[id] = text
+                let previous = texts.updateValue(text, forKey: id)
+                previousWidths[id] = previous?.canKeepAlongside(text) == true ? previous : nil
             }
             refresh(measured: results.compactMap { self.indices[.item($0.0)] })
         }
@@ -729,6 +749,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
+        previousWidths.removeAll()
         trimTextCache(keeping: nearby, count: texts.count)
     }
 
@@ -740,6 +761,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
         for (id, _) in candidates.sorted(by: { $0.1 > $1.1 }).prefix(count) {
             if let index = indices[.item(id)] { evictedHeights[id] = layout.frames.height(index) }
+            previousWidths[id] = nil
             texts[id] = nil
         }
     }
@@ -767,7 +789,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         cell.quote = onQuote
         cell.activate = { [weak self] in self?.activate(row.id) }
         let text = item.flatMap { texts[$0.id] }
-        var header = row.header(in: items, loading: loading != nil && loading == row.id.request)
+        var header = row.header(in: items, loading: loading != nil && loading == row.id.request, cwd: cwd)
         if row.id.request != nil { header?.enabled = loading == nil && !isCached }
         cell.openSender = nil
         if let sender = item?.sender, let source = sender.source {

@@ -10,8 +10,6 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     private var selected: WorkspaceAction?
     private var context: Context?
     private var buttons: [UIBarButtonItem] = []
-    private weak var input: UIView?
-    private weak var movingInput: UIView?
     private(set) var isVisible = false
 
     struct Context: Equatable {
@@ -36,20 +34,11 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     @objc private func beganTyping(_ notification: Notification) {
         guard let input = notification.object as? UIView, input.isDescendant(of: view) else { return }
-        self.input = input
-        workspace?.editingTool(self)
-    }
-
-    // Moving the stack from the cover to the other column temporarily removes
-    // its input from the window. Keep the keyboard only if it was in use.
-    func keepInputForMove() {
-        if input?.isFirstResponder == true { movingInput = input }
+        workspace?.editingTool(self, input: input)
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if let movingInput, movingInput.isDescendant(of: view) { movingInput.becomeFirstResponder() }
-        movingInput = nil
         isVisible = true
         NotificationCenter.default.post(name: FileRecoveryButton.editorChanged, object: self)
     }
@@ -104,7 +93,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     }
 
     func updateButtons() {
-        let available = workspace?.availableActions(for: source ?? workspace?.chat) ?? []
+        let available = workspace?.availableActions(for: source ?? workspace?.commandChat) ?? []
         buttons = []
         for action in Self.tools where available.contains(action) || action == selected {
             let label = action.label
@@ -186,6 +175,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     }
 
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        workspace?.updatePairIndicators()
         NotificationCenter.default.post(name: FileRecoveryButton.editorChanged, object: self)
     }
 
@@ -197,7 +187,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     override var keyCommands: [UIKeyCommand]? {
         guard presentedViewController == nil else { return nil }
         var keys = [UIKeyCommand(title: String(localized: "Close"), action: #selector(close), input: "w", modifierFlags: .command)]
-        let available = workspace?.availableActions(for: source ?? workspace?.chat) ?? []
+        let available = workspace?.availableActions(for: source ?? workspace?.commandChat) ?? []
         for action in Self.tools where available.contains(action) {
             guard let (input, modifiers) = action.shortcut else { continue }
             keys.append(UIKeyCommand(title: action.label.title, action: #selector(switchTool(_:)),

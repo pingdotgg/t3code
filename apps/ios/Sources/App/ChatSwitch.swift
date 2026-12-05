@@ -2,21 +2,19 @@ import UIKit
 
 struct ChatDestination: Equatable {
     let machine: String
-    let title: String
-    let name: String
+    var title: String
     let status: String
     let color: UIColor
     let badge: String?
 
     var detail: String { [machine, title, status].joined(separator: ", ") }
 
-    init(machine: String, sameMachine: Bool, thread fallback: ThreadSummary?, shell: ShellSnapshot,
+    init(machine: String, thread fallback: ThreadSummary?, shell: ShellSnapshot,
          connected: Bool, needsAccount: Bool) {
         // A parked chat can stop its detail subscription. Its machine still receives the shell.
         let thread = fallback.flatMap { row in shell.threads.first { $0.id == row.id } } ?? fallback
         self.machine = machine
         title = thread?.title ?? String(localized: "New thread")
-        name = sameMachine ? title : machine
         if needsAccount {
             (status, color, badge) = (String(localized: "Sign in"), .systemOrange, "!")
         } else if !connected || shell.isCached {
@@ -39,44 +37,52 @@ struct ChatDestination: Equatable {
 
 @MainActor
 final class ChatSwitch {
-    let item: UIBarButtonItem
-    private let button = UIButton(type: .system)
+    let button = UIButton(type: .system)
+    private let name = UILabel()
+    private let status = UILabel()
     private let select: () -> Void
     private var destination: ChatDestination?
 
     init(select: @escaping () -> Void) {
         self.select = select
-        item = UIBarButtonItem(customView: button)
-        // Leave room for the active title beside the cover's clock. Both
-        // directions keep the same target even when the status changes.
         button.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 66),
-            button.heightAnchor.constraint(equalToConstant: 44)
-        ])
+        button.isAccessibilityElement = true
+        button.accessibilityTraits.insert(.button)
         button.accessibilityIdentifier = "chat.switch"
         button.addAction(UIAction { _ in select() }, for: .touchUpInside)
+        let arrows = UIImageView(image: UIImage(systemName: "arrow.left.arrow.right"))
+        arrows.setContentHuggingPriority(.required, for: .horizontal)
+        name.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
+        name.font = .preferredFont(forTextStyle: .subheadline)
+        name.adjustsFontForContentSizeCategory = true
+        name.lineBreakMode = .byTruncatingMiddle
+        status.font = .preferredFont(forTextStyle: .footnote)
+        status.adjustsFontForContentSizeCategory = true
+        status.setContentCompressionResistancePriority(.defaultHigh + 1, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [arrows, name, status])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 10
+        row.isUserInteractionEnabled = false
+        row.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -16),
+            row.topAnchor.constraint(equalTo: button.topAnchor, constant: 6),
+            row.bottomAnchor.constraint(equalTo: button.bottomAnchor, constant: -6),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            button.heightAnchor.constraint(greaterThanOrEqualTo: name.heightAnchor, constant: 12)
+        ])
     }
 
     func show(_ next: ChatDestination) {
         guard destination != next else { return }
         destination = next
-        let label = String(localized: "Switch to \(next.detail)")
-        item.accessibilityLabel = label
-        button.accessibilityLabel = label
-        var config = UIButton.Configuration.plain()
-        config.contentInsets = .init(top: 0, leading: 5, bottom: 0, trailing: 5)
-        config.baseForegroundColor = .label
-        config.titleAlignment = .center
-        config.titleLineBreakMode = .byTruncatingTail
-        config.subtitleLineBreakMode = .byTruncatingTail
-        config.attributedTitle = AttributedString("⇄ " + next.name, attributes: AttributeContainer()
-            .font(.systemFont(ofSize: 13, weight: .semibold)))
-        config.attributedSubtitle = AttributedString(next.status, attributes: AttributeContainer()
-            .font(.systemFont(ofSize: 11)).foregroundColor(next.color))
-        button.configuration = config
-
-        // Hold for the full destination when either line has to truncate.
+        button.accessibilityLabel = String(localized: "Switch to \(next.detail)")
+        name.text = next.machine + " · " + next.title
+        status.text = next.status
+        status.textColor = next.color
         let action = UIAction(title: next.title) { [select] _ in select() }
         action.subtitle = next.machine + " · " + next.status
         button.menu = UIMenu(children: [action])

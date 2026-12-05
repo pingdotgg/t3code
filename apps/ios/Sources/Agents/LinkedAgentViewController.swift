@@ -137,6 +137,7 @@ final class LinkedAgentViewController: UIViewController {
             guard let self, !Task.isCancelled else { return }
             contentUnavailableConfiguration = nil
             title = detail.thread.title
+            timeline.cwd = detail.thread.worktreePath
             timeline.display(detail, loading: loading ? .earlier : nil)
         }
         timeline.loadItem = { try await feed.item($0) }

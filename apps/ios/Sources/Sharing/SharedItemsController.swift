@@ -2,14 +2,14 @@ import UIKit
 
 extension WorkspaceController {
     func checkSharedItems() {
-        guard SharedItemsController.available, viewIfLoaded?.window != nil,
+        guard SharedItemsController.available, pairedRoot.viewIfLoaded?.window != nil,
               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         if let sharedItems { sharedItems.reload(); return }
-        guard presentedViewController == nil || presentedViewController === sideChat?.navigationController else { return }
+        guard presentedViewController == nil else { return }
         Task { [weak self] in
-            guard let ids = try? await SharedItemsController.pending(), let self, viewIfLoaded?.window != nil,
+            guard let ids = try? await SharedItemsController.pending(), let self, pairedRoot.viewIfLoaded?.window != nil,
                   let id = ids.first(where: { !self.seenShares.contains($0) }), sharedItems == nil,
-                  presentedViewController == nil || presentedViewController === sideChat?.navigationController else { return }
+                  presentedViewController == nil else { return }
             showSharedItems(start: id)
         }
     }
@@ -23,23 +23,19 @@ extension WorkspaceController {
         sharedItems = page
         let nav = UINavigationController(rootViewController: page)
         nav.sheetPresentationController?.prefersGrabberVisible = true
-        frontController.present(nav, animated: true)
+        pairedRoot.frontController.present(nav, animated: true)
     }
 
     func revealImport(_ page: ChatController) {
         cancelOpening()
         skipRestoration()
-        if let nav = page.navigationController, ownsInspector(nav) {
+        let owner = page.workspace ?? self
+        if let nav = page.navigationController, owner.openChats.contains(page) {
             nav.popToViewController(page, animated: false)
-        } else if let side = sideChat?.navigationController, presentedViewController === side {
-            closeInspector { self.revealImport(page) }
-            return
-        } else if let nav = page.navigationController, openChats.contains(page) {
-            nav.popToViewController(page, animated: false)
-            revealChat()
         } else {
-            showChat(page, linked: false)
+            owner.showChat(page, linked: false)
         }
+        owner.revealConversation(page)
         page.composer.focus()
     }
 }
@@ -331,7 +327,7 @@ final class SharedItemsController: SettingsList {
             }
             do {
                 let page = try await Self.importEntry(entry, files: files) {
-                    guard workspace.viewIfLoaded?.window != nil || workspace.presentedViewController != nil,
+                    guard workspace.pairedRoot.viewIfLoaded?.window != nil || workspace.pairedRoot.presentedViewController != nil,
                           self.viewIfLoaded?.window != nil || nav?.viewIfLoaded?.window != nil else { throw WorkspaceError.unavailable }
                     return try destination(workspace)
                 }

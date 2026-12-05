@@ -3,10 +3,10 @@ import UIKit
 final class FileComparisonViewController: UITableViewController {
     private typealias Choice = FileComparison.Choice
 
-    private enum Row: Sendable {
-        case instructions
+    private enum Row: Sendable, Equatable {
+        case instructions, result
         case choice(Choice)
-        case line(Int, Choice?, String)
+        case line(Int, Choice?, FileComparison.Line, String)
     }
 
     private let path: String
@@ -15,6 +15,8 @@ final class FileComparisonViewController: UITableViewController {
     private var comparison = FileComparison(server: "", draft: "")
     private var sections: [[Row]] = []
     private var choices: [Choice?] = []
+    private var resultOffsets: [Int] = []
+    private var choiceRevision = 0
     private var task: Task<Void, Never>?
     private lazy var action = UIBarButtonItem(title: nil, style: .done, target: self, action: #selector(advance))
     private lazy var codeFont = currentFont()
@@ -76,36 +78,46 @@ final class FileComparisonViewController: UITableViewController {
     @concurrent private static func review(server: String, draft: String, canResolve: Bool) async -> (FileComparison, [[Row]]) {
         let diff = FileComparison(server: server, draft: draft)
         var sections: [[Row]] = []
-        for (index, change) in diff.changes.enumerated() {
-            var rows: [Row] = []
-            func appendLine(_ number: Int, _ side: Choice?) {
-                var bytes = (side == .server ? diff.server[number] : diff.draft[number]).bytes
-                let terminated = bytes.last == 10
-                if terminated { bytes.removeLast() }
-                var text = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "\r", with: "␍")
-                if !terminated { text += "  [" + String(localized: "No final newline") + "]" }
-                // A differing suffix may be past the Git cell's preview limit.
-                var rest = text[...]
-                repeat {
-                    let part = rest.prefix(GitLineCell.previewLimit)
-                    rows.append(.line(number, side, String(part)))
-                    rest = rest[part.endIndex...]
-                } while !rest.isEmpty
-            }
-            if canResolve, index == 0 { rows.append(.instructions) }
-            let previousEnd = index == 0 ? -1 : diff.changes[index - 1].draft.upperBound
-            if change.draft.lowerBound > previousEnd + 1 {
-                appendLine(change.draft.lowerBound - 1, nil)
-            }
-            rows.append(.choice(.draft))
-            for line in change.draft { appendLine(line, .draft) }
-            rows.append(.choice(.server))
-            for line in change.server { appendLine(line, .server) }
-            if canResolve, change.canKeepBoth { rows.append(.choice(.both)) }
-            if change.draft.upperBound < diff.draft.count { appendLine(change.draft.upperBound, nil) }
-            sections.append(rows)
+        for index in diff.changes.indices {
+            sections.append(await rows(in: diff, index: index, canResolve: canResolve, combined: false))
         }
         return (diff, sections)
+    }
+
+    @concurrent private static func rows(in diff: FileComparison, index: Int, canResolve: Bool, combined: Bool) async -> [Row] {
+        let change = diff.changes[index]
+        var rows: [Row] = []
+        func appendLine(_ number: Int, _ side: Choice?, _ source: FileComparison.Line) {
+            var bytes = source.bytes
+            let terminated = bytes.last == 10
+            if terminated { bytes.removeLast() }
+            var text = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "\r", with: "␍")
+            if !terminated { text += "  [" + String(localized: "No final newline") + "]" }
+            // A differing suffix may be past the Git cell's preview limit.
+            var rest = text[...]
+            repeat {
+                let part = rest.prefix(GitLineCell.previewLimit)
+                rows.append(.line(number, side, source, String(part)))
+                rest = rest[part.endIndex...]
+            } while !rest.isEmpty
+        }
+        if canResolve, index == 0 { rows.append(.instructions) }
+        let start = change.draft.lowerBound, end = change.draft.upperBound
+        let result = combined ? diff.combined(change) : nil
+        if result != nil { rows += [.choice(.draft), .choice(.server), .choice(.both), .result] }
+        let previousEnd = index == 0 ? -1 : diff.changes[index - 1].draft.upperBound
+        if start > previousEnd + 1 { appendLine(start - 1, nil, diff.draft[start - 1]) }
+        if let lines = result {
+            for (offset, line) in lines.enumerated() { appendLine(start + offset, .both, line) }
+        } else {
+            rows.append(.choice(.draft))
+            for line in change.draft { appendLine(line, .draft, diff.draft[line]) }
+            rows.append(.choice(.server))
+            for line in change.server { appendLine(line, .server, diff.server[line]) }
+            if canResolve, change.canKeepBoth { rows.append(.choice(.both)) }
+        }
+        if end < diff.draft.count { appendLine(start + (result?.count ?? change.draft.count), nil, diff.draft[end]) }
+        return rows
     }
 
     private func display() {
@@ -116,12 +128,23 @@ final class FileComparisonViewController: UITableViewController {
             contentUnavailableConfiguration = empty
         } else if canResolve {
             navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [action], representativeItem: nil)
-            updateAction()
+            updateChoices()
         }
         tableView.reloadData()
     }
 
-    private func updateAction() {
+    private func updateChoices() {
+        choiceRevision += 1
+        var offset = 0
+        resultOffsets = zip(comparison.changes, choices).map { change, choice in
+            let start = offset
+            switch choice {
+            case .server: offset += change.server.count - change.draft.count
+            case .both: offset += change.server.count
+            case .draft, nil: break
+            }
+            return start
+        }
         let pending = choices.contains(nil)
         action.title = pending && choices.count > 1 ? String(localized: "Next") : String(localized: "Apply")
         action.isEnabled = !pending || choices.count > 1
@@ -157,23 +180,38 @@ final class FileComparisonViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let identifier: String
+        if case .line = sections[indexPath.section][indexPath.row] { identifier = "line" }
+        else { identifier = "label" }
+        let cell = tableView.dequeueReusableCell(withIdentifier: identifier, for: indexPath)
+        configure(cell, at: indexPath)
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        // A choice can shift result numbers after UIKit has prepared an offscreen cell.
+        if cell.tag != choiceRevision { configure(cell, at: indexPath) }
+    }
+
+    private func configure(_ cell: UITableViewCell, at indexPath: IndexPath) {
+        cell.tag = choiceRevision
         let section = indexPath.section
         let row = sections[section][indexPath.row]
         let selected = choices[section]
-        if case let .line(number, side, text) = row {
-            let cell = tableView.dequeueReusableCell(withIdentifier: "line", for: indexPath) as! GitLineCell
-            cell.display(.init(kind: .context, number: number + 1, text: text[...]),
+        if case let .line(number, side, _, text) = row {
+            let cell = cell as! GitLineCell
+            let offset = selected == .both ? resultOffsets[section] : 0
+            cell.display(.init(kind: .context, number: number + offset + 1, text: text[...]),
                          fonts: (codeFont, codeFont.withSize(codeFont.pointSize * 11 / 13)))
-            let kept = side != nil && (selected == side || selected == .both)
+            let kept = side != nil && selected == side
             cell.backgroundColor = kept ? UIColor.systemBlue.withAlphaComponent(0.16) : .black
             cell.selectionStyle = .none
             if cell.needsHighlight {
                 let language = (path as NSString).pathExtension
                 Task { [weak cell] in await cell?.highlight(language) }
             }
-            return cell
+            return
         }
-        let cell = tableView.dequeueReusableCell(withIdentifier: "label", for: indexPath)
         var content = cell.defaultContentConfiguration()
         content.textProperties.numberOfLines = 0
         cell.backgroundColor = .black
@@ -200,12 +238,15 @@ final class FileComparisonViewController: UITableViewController {
                 cell.selectionStyle = .default
                 cell.accessibilityTraits = selected == choice ? [.button, .selected] : .button
             }
+        } else if case .result = row {
+            content.text = String(localized: "Result")
+            content.textProperties.font = .preferredFont(forTextStyle: .headline)
+            cell.accessibilityTraits = .header
         } else {
             content.text = String(localized: "Choose what to keep for each change. Apply updates only your draft.")
             content.textProperties.font = .preferredFont(forTextStyle: .subheadline)
         }
         cell.contentConfiguration = content
-        return cell
     }
 
     override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
@@ -214,17 +255,43 @@ final class FileComparisonViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        guard canResolve, case .choice(let choice) = sections[indexPath.section][indexPath.row] else { return }
+        let index = indexPath.section
+        guard canResolve, task == nil, case .choice(let choice) = sections[index][indexPath.row] else { return }
         tableView.deselectRow(at: indexPath, animated: false)
-        choices[indexPath.section] = choice
-        updateAction()
-        tableView.reconfigureRows(at: (tableView.indexPathsForVisibleRows ?? []).filter { $0.section == indexPath.section })
+        guard choices[index] != choice else { return }
+        if choices[index] != .both, choice != .both {
+            let previousOffsets = resultOffsets
+            choices[index] = choice
+            updateChoices()
+            let visible = tableView.indexPathsForVisibleRows ?? []
+            tableView.reconfigureRows(at: visible.filter { path in
+                let section = path.section
+                return section == index || (choices[section] == .both && previousOffsets[section] != resultOffsets[section])
+            })
+            return
+        }
+        action.isEnabled = false
+        tableView.isUserInteractionEnabled = false
+        task = Task { [weak self, comparison] in
+            let rows = await Self.rows(in: comparison, index: index, canResolve: true, combined: choice == .both)
+            guard let self, !Task.isCancelled else { return }
+            task = nil
+            sections[index] = rows
+            choices[index] = choice
+            updateChoices()
+            tableView.isUserInteractionEnabled = true
+            tableView.reloadData()
+            if let row = rows.firstIndex(of: .choice(choice)) {
+                let target = IndexPath(row: row, section: index)
+                tableView.scrollToRow(at: target, at: choice == .both ? .top : .none, animated: false)
+                UIAccessibility.post(notification: .layoutChanged, argument: tableView.cellForRow(at: target))
+            }
+        }
     }
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
                             point: CGPoint) -> UIContextMenuConfiguration? {
-        guard case let .line(number, side, _) = sections[indexPath.section][indexPath.row] else { return nil }
-        let source = side == .server ? comparison.server[number] : comparison.draft[number]
+        guard case let .line(_, _, source, _) = sections[indexPath.section][indexPath.row] else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
             UIMenu(children: [
                 UIAction(title: String(localized: "Copy line"), image: UIImage(systemName: "doc.on.doc")) { _ in

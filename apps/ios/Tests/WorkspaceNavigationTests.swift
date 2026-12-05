@@ -270,6 +270,8 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
                 owner.showTool(.files, from: source) { file }
                 await layout(root)
                 XCTAssertNotNil(file.viewIfLoaded?.window)
+                XCTAssertTrue(root.shortcutWorkspace === owner)
+                XCTAssertTrue(other.shortcutWorkspace === owner)
                 XCTAssertNotNil(source.viewIfLoaded?.window)
                 XCTAssertNil(covered.viewIfLoaded?.window)
                 XCTAssertEqual(source.navigationItem.rightBarButtonItems?.count, 1)
@@ -315,26 +317,21 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             root.showTool(.terminal, from: original) { terminal }
             await layout(root)
             XCTAssertNotNil(terminal.viewIfLoaded?.window)
+            XCTAssertTrue(root.visibleWorkspace === root, "A tool keeps its source machine on the cover")
             let close = try XCTUnwrap(terminal.navigationItem.leftBarButtonItem)
             XCTAssertTrue(close.accessibilityLabel?.contains(original.environment.name) == true)
             let input = UITextView()
             input.inputView = UIView(frame: .zero)
             terminal.view.addSubview(input)
             XCTAssertTrue(input.becomeFirstResponder())
-            // UIKit also restores focus briefly in the original column as the split expands.
-            // Wait for the input in its destination before checking that typing can continue.
-            let resumed = expectation(forNotification: UITextView.textDidBeginEditingNotification, object: input) { _ in
-                MainActor.assumeIsolated {
-                    guard let page = terminal.navigationController?.parent as? PairedToolPage else { return false }
-                    return page.navigationController === second.navigationController
-                }
-            }
+            let toolColumn = terminal.navigationController?.parent?.navigationController
             await resize(root, .regular)
-            await fulfillment(of: [resumed], timeout: 3)
+            XCTAssertTrue(toolColumn === second.navigationController)
+            XCTAssertTrue(terminal.navigationController?.parent?.navigationController === toolColumn)
             XCTAssertTrue(root.besideMachine?.chat === second)
             XCTAssertNotNil(original.viewIfLoaded?.window)
             XCTAssertNotNil(terminal.viewIfLoaded?.window)
-            XCTAssertEqual(terminal.view.bounds.width, second.view.bounds.width, accuracy: 1)
+            XCTAssertEqual(terminal.view.bounds.width, try XCTUnwrap(toolColumn).view.bounds.width, accuracy: 1)
             XCTAssertTrue(input.isFirstResponder, "Keep typing when a cover tool moves beside its chat")
             XCTAssertNil(second.viewIfLoaded?.window)
             XCTAssertTrue(close.accessibilityLabel?.contains(second.environment.name) == true)
@@ -371,7 +368,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             await fulfillment(of: [opened], timeout: 3)
             observer.onAppear = nil
             await layout(root)
-            XCTAssertTrue(root.isShowing(.inspector))
+            XCTAssertTrue(root.canShowBesideChat)
             XCTAssertNotNil(original.viewIfLoaded?.window)
             XCTAssertNotNil(second.viewIfLoaded?.window)
             XCTAssertTrue(other.parentMachine === root)
@@ -387,28 +384,30 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertNil(root.presentedViewController)
             await resize(root, .regular)
             XCTAssertNil(root.foldedChatButton)
-            XCTAssertTrue(root.isShowing(.inspector))
+            XCTAssertTrue(root.canShowBesideChat)
+            second.composer.focus()
+            XCTAssertTrue(second.composer.hasFocus)
+            root.reading(original)
+            let stack = second.navigationController
+            observer.onDisappear = { XCTFail("The active chat must stay attached during the fold") }
+            await resize(root, .compact)
+            XCTAssertTrue(root.visibleWorkspace === other)
+            XCTAssertNil(original.viewIfLoaded?.window)
+            XCTAssertTrue(second.composer.hasFocus, "Continue typing in the second chat on the cover")
+            await resize(root, .regular)
+            XCTAssertTrue(second.navigationController === stack)
+            XCTAssertTrue(second.composer.hasFocus, "Continue typing after reopening")
+            observer.onDisappear = nil
             original.composer.focus()
             await resize(root, .compact)
-            let sheet = expectation(description: "Show second chat presents the borrowed conversation")
-            observer.onAppear = { [weak root] in
-                if root?.presentedViewController != nil { sheet.fulfill() }
-            }
             root.showFoldedChat()
-            await fulfillment(of: [sheet], timeout: 3)
-            observer.onAppear = nil
+            await layout(root)
             XCTAssertFalse(original.composer.hasFocus, "The covered chat must release the keyboard")
             XCTAssertNotNil(second.viewIfLoaded?.window)
             XCTAssertTrue(other.chat === second)
             XCTAssertTrue(root.visibleWorkspace === other)
-            let column = expectation(description: "The borrowed chat returns from its sheet")
-            observer.onAppear = { [weak root] in
-                if root?.isShowing(.inspector) == true { column.fulfill() }
-            }
             await resize(root, .regular)
-            await fulfillment(of: [column], timeout: 3)
-            observer.onAppear = nil
-            XCTAssertTrue(root.isShowing(.inspector))
+            XCTAssertNotNil(original.viewIfLoaded?.window)
             XCTAssertNotNil(second.viewIfLoaded?.window)
             other.closeVisit()
             await layout(root)
@@ -514,6 +513,23 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
+    func testImportRevealsTheComposerUnderANarrowFile() async throws {
+        try await withDraft { workspace, _, chat in
+            await resize(workspace, .compact)
+            let file = UIViewController()
+            workspace.showTool(.files, from: chat) { file }
+            await layout(workspace)
+            XCTAssertNotNil(file.viewIfLoaded?.window)
+            XCTAssertNil(chat.viewIfLoaded?.window)
+            workspace.revealImport(chat)
+            await layout(workspace)
+            XCTAssertNil(file.viewIfLoaded?.window)
+            XCTAssertNotNil(chat.viewIfLoaded?.window)
+            XCTAssertTrue(chat.composer.hasFocus)
+        }
+    }
+
+    @MainActor
     func testInspectorKeepsTheOpenFileAcrossRegularWidthRotations() async throws {
         guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
         try await withDraft { workspace, _, chat in
@@ -525,30 +541,23 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             workspace.showTool(.files) { files }
             await layout(workspace)
             let nav = try XCTUnwrap(files.navigationController)
-            guard workspace.presentedViewController === nav else { return XCTFail("Expected a sheet in portrait") }
+            XCTAssertNil(chat.viewIfLoaded?.window)
             let file = AppearanceObserver()
             nav.pushViewController(file, animated: false)
-
-            let column = expectation(description: "The same file appears beside the chat")
-            file.onAppear = { [weak workspace, weak nav] in
-                if let nav, workspace?.viewController(for: .inspector) === nav { column.fulfill() }
-            }
+            await layout(workspace)
+            file.onDisappear = { XCTFail("A resize must keep the file attached") }
             await resize(workspace, .regular, viewport: landscape)
-            await fulfillment(of: [column], timeout: 3)
             XCTAssertTrue(workspace.canShowBesideChat)
+            XCTAssertNotNil(chat.viewIfLoaded?.window)
             XCTAssertEqual(nav.viewControllers, [files, file])
             XCTAssertFalse(workspace.isShowing(.primary))
 
-            let sheet = expectation(description: "The same file returns to a sheet")
-            file.onAppear = { [weak workspace, weak nav] in
-                if let nav, workspace?.presentedViewController === nav { sheet.fulfill() }
-            }
             await resize(workspace, .regular, viewport: portrait)
-            await fulfillment(of: [sheet], timeout: 3)
-            file.onAppear = nil
+            XCTAssertNil(chat.viewIfLoaded?.window)
+            file.onDisappear = nil
             XCTAssertEqual(nav.viewControllers, [files, file])
             XCTAssertNotNil(file.viewIfLoaded?.window)
-            // Close while the move back to the column is queued.
+            // Close during the return to landscape.
             workspace.view.frame.size = landscape
             workspace.view.layoutIfNeeded()
             await withCheckedContinuation { continuation in
@@ -556,7 +565,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             }
             await resize(workspace, .regular, viewport: landscape)
             XCTAssertNil(workspace.presentedViewController)
-            XCTAssertNil(workspace.viewController(for: .inspector))
+            XCTAssertFalse(workspace.hasInspector)
             XCTAssertTrue(workspace.isShowing(.primary))
             XCTAssertTrue(workspace.chat === chat)
         }
@@ -613,28 +622,16 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             tool.present(settings, animated: false)
             await layout(workspace)
             await resize(workspace, .compact)
-            let folded = expectation(description: "Inspector appears once settings close")
-            tool.onAppear = { [weak workspace, weak nav] in
-                if workspace?.presentedViewController === nav { folded.fulfill() }
-            }
-            settings.dismiss(animated: false)
-            await fulfillment(of: [folded], timeout: 3)
-            tool.onAppear = nil
-            XCTAssertTrue(workspace.presentedViewController === nav)
-            XCTAssertNotNil(tool.viewIfLoaded?.window)
-            guard workspace.presentedViewController === nav else { return }
-            tool.present(settings, animated: false)
-            await layout(workspace)
+            XCTAssertNotNil(settings.viewIfLoaded?.window)
+            XCTAssertTrue(tool.navigationController === nav)
             await resize(workspace, .regular)
-            let expanded = expectation(description: "Inspector returns to its column")
-            tool.onAppear = { [weak workspace, weak nav] in
-                if workspace?.viewController(for: .inspector) === nav { expanded.fulfill() }
+            XCTAssertNotNil(settings.viewIfLoaded?.window)
+            await withCheckedContinuation { done in
+                settings.dismiss(animated: false) { done.resume() }
             }
-            settings.dismiss(animated: false)
-            await fulfillment(of: [expanded], timeout: 3)
-            tool.onAppear = nil
+            await layout(workspace)
             XCTAssertNil(workspace.presentedViewController)
-            XCTAssertTrue(workspace.viewController(for: .inspector) === nav)
+            XCTAssertTrue(tool.navigationController === nav)
             XCTAssertNotNil(tool.viewIfLoaded?.window)
             XCTAssertFalse(workspace.isShowing(.primary))
             workspace.closeInspector()
@@ -644,7 +641,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
-    func testSystemInspectorDismissalAllowsAnotherVisibleLink() async throws {
+    func testClosingAPairRestoresTheListAndAllowsAnotherVisibleLink() async throws {
         guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
         try await withDraft { workspace, _, draft in
             @MainActor func show(_ id: String, linked: Bool) async {
@@ -655,7 +652,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             await show("parent", linked: false)
             await show("first", linked: true)
             XCTAssertNotNil(workspace.sideChat?.viewIfLoaded?.window)
-            workspace.hide(.inspector)
+            workspace.closeInspector()
             await layout(workspace)
             await layout(workspace)
             XCTAssertNil(workspace.sideChat)
@@ -668,7 +665,15 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             XCTAssertEqual(workspace.chat?.threadID, "parent")
             workspace.closeInspector()
             await layout(workspace)
-            XCTAssertFalse(workspace.isShowing(.primary))
+            // A bent display reserves the other half for the list. Flat displays
+            // restore the choice made before opening the second link.
+            var divided = false
+            #if canImport(UIKit, _version: 9127.0.85)
+            if #available(iOS 27.1, *) {
+                divided = workspace.view.reservedRegions(kind: .division).contains { $0.frame.height > $0.frame.width }
+            }
+            #endif
+            XCTAssertEqual(workspace.isShowing(.primary), divided)
         }
     }
 

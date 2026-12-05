@@ -93,6 +93,57 @@ final class InlineEditorTests: XCTestCase {
     }
 
     @MainActor
+    func testRecoveryNumbersVisibleLinesBeforeTyping() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        let text = InlineSourceTextView()
+        text.inputView = UIView(frame: .zero)
+        text.contentInsetAdjustmentBehavior = .never
+        text.frame = CGRect(x: 0, y: 0, width: 430, height: 560)
+        host.view.addSubview(text)
+        window.makeKeyAndVisible()
+        defer {
+            text.resignFirstResponder()
+            window.isHidden = true
+            previous?.makeKey()
+        }
+
+        let font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+        let source = String(repeating: "    4, // Request\n", count: 182)
+            + "]\n// " + String(repeating: "wrapped ", count: 12)
+        let starts = InlineSourceTextView.lines(in: source)
+        let saved = SourcePosition(selection: NSRange(location: source.utf16.count, length: 0),
+                                   anchor: starts[171], distance: 0, showsCaret: true)
+        text.font = font
+        text.text = source
+        XCTAssertTrue(text.becomeFirstResponder())
+        text.restore(saved)
+        text.preservingReadingPosition {
+            text.applyCodeStyle(ChatCode.highlight(source, language: "swift", font: font))
+            text.showLines(starts, font: font)
+        }
+        text.restore(saved)
+        // The keyboard shortens the editor after recovery has placed the caret.
+        text.frame.size.height = 280
+        text.layoutIfNeeded()
+
+        let numbers = text.subviews.compactMap { $0 as? UILabel }
+            .filter { !$0.isHidden && text.bounds.intersects($0.frame) }
+            .sorted { $0.frame.minY < $1.frame.minY }
+            .suffix(13)
+        XCTAssertEqual(numbers.compactMap(\.text), (172...184).map(String.init))
+        XCTAssertEqual(text.selectedRange, saved.selection)
+        XCTAssertTrue(text.bounds.contains(text.caretRect(for: text.endOfDocument)))
+        for (line, number) in zip(172...184, numbers) {
+            let start = try XCTUnwrap(text.position(from: text.beginningOfDocument, offset: starts[line - 1]))
+            XCTAssertEqual(number.frame.midY, text.caretRect(for: start).midY, accuracy: 1)
+        }
+    }
+
+    @MainActor
     func testColoringKeepsSelectionAndUndoAcrossWrappedUnicodeLines() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow

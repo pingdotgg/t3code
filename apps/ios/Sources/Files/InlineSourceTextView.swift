@@ -183,31 +183,56 @@ final class InlineSourceTextView: UITextView {
         caretWasVisible = bounds.intersects(caret)
     }
 
-    // Ask TextKit for the first caret on each visible logical line. A wrapped
-    // line gets one number, even when its first fragment has scrolled away.
+    private func topOffset() -> Int {
+        let top = bounds.minY - textContainerInset.top
+        guard top > 0 else { return 0 }
+
+        // After a jump, hit testing can still return the insertion point. Lay out
+        // only the new viewport and start at the fragment that contains its top.
+        if let layout = textLayoutManager, let content = layout.textContentManager {
+            let visible = CGRect(x: 0, y: top, width: textContainer.size.width, height: bounds.height)
+            layout.ensureLayout(for: visible)
+            let point = CGPoint(x: textContainer.lineFragmentPadding, y: top)
+            if let fragment = layout.textLayoutFragment(for: point) {
+                return content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+            }
+        }
+        let point = CGPoint(x: textContainerInset.left + textContainer.lineFragmentPadding, y: bounds.minY)
+        guard let first = closestPosition(to: point) else { return 0 }
+        return offset(from: beginningOfDocument, to: first)
+    }
+
+    private func lineRect(_ index: Int) -> CGRect? {
+        // Offsets can still describe the previous edit while highlighting runs.
+        guard lineStarts[index] <= textStorage.length,
+              let position = position(from: beginningOfDocument, offset: lineStarts[index]) else { return nil }
+        return caretRect(for: position)
+    }
+
+    private func firstVisibleLine() -> Int {
+        let start = topOffset()
+        var index = 0, end = lineStarts.count
+        while index < end {
+            let middle = (index + end) / 2
+            if lineStarts[middle] <= start { index = middle + 1 }
+            else { end = middle }
+        }
+        var first = max(0, index - 1)
+        while first > 0, let previous = lineRect(first - 1), previous.maxY >= bounds.minY {
+            first -= 1
+        }
+        return first
+    }
+
+    // Only number the first fragment of a wrapped line.
     override func layoutSubviews() {
         super.layoutSubviews()
         keepPosition()
         var used = 0
         defer { for label in labels.dropFirst(used) { label.isHidden = true } }
         guard !lineStarts.isEmpty, bounds.height > 0, bounds.width > 0 else { return }
-        var index = 0
-        if bounds.minY > textContainerInset.top,
-           let first = closestPosition(to: CGPoint(x: textContainerInset.left + 5, y: bounds.minY)) {
-            let start = offset(from: beginningOfDocument, to: first)
-            var end = lineStarts.count
-            while index < end {
-                let middle = (index + end) / 2
-                if lineStarts[middle] <= start { index = middle + 1 }
-                else { end = middle }
-            }
-        }
-        for i in max(0, index - 1)..<lineStarts.count {
-            // Offsets can still describe the previous edit while highlighting runs.
-            guard lineStarts[i] <= textStorage.length,
-                  let position = position(from: beginningOfDocument, offset: lineStarts[i]) else { break }
-            let rect = caretRect(for: position)
-            guard rect.height > 0, rect.minY <= bounds.maxY else { break }
+        for i in firstVisibleLine()..<lineStarts.count {
+            guard let rect = lineRect(i), rect.height > 0, rect.minY <= bounds.maxY else { break }
             guard rect.maxY >= bounds.minY else { continue }
             if used == labels.count {
                 let label = UILabel()

@@ -26,6 +26,9 @@ final class TerminalViewController: UIViewController {
     private let status = UILabel()
     private let retry = UIButton(configuration: .plain())
     private lazy var notice = UIStackView(arrangedSubviews: [status, retry])
+    // A system input accessory spans both panes. VoiceOver needs the keys outside the output element.
+    private lazy var stack = UIStackView(arrangedSubviews: [notice, surface, surface.keys])
+    private lazy var bottomLimit = stack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor)
 
     init(rpc: RPCClient, environment: SavedEnvironment, cwd: String, threadID: String, worktreePath: String? = nil) {
         self.rpc = rpc
@@ -77,19 +80,33 @@ final class TerminalViewController: UIViewController {
             present(UINavigationController(rootViewController: controller), animated: true)
         }
         surface.onResize = { [weak self] _ in self?.sendSizeIfNeeded() }
-        let stack = UIStackView(arrangedSubviews: [notice, surface])
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         let safe = view.safeAreaLayoutGuide
+        let bottom = stack.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+        bottom.priority = .init(999)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 6),
             stack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -6),
             stack.topAnchor.constraint(equalTo: safe.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            bottom, bottomLimit,
         ])
         show(String(localized: "Connecting…"))
     }
+
+    #if canImport(UIKit, _version: 9127.0.85)
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard #available(iOS 27.1, *), view.window != nil else { return }
+        let clearance = WorkspaceGeometry.composerInsets(
+            bounds: view.bounds, safe: view.safeAreaInsets,
+            divisions: view.reservedRegions(kind: .division).map(\.frame), occlusions: [],
+            controlsHeight: surface.keys.isHidden ? 0 : surface.keys.bounds.height,
+            keyboardTop: view.keyboardLayoutGuide.layoutFrame.minY)
+        if bottomLimit.constant != -clearance.bottom { bottomLimit.constant = -clearance.bottom }
+    }
+    #endif
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)

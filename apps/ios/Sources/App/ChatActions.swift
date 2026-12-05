@@ -21,16 +21,16 @@ extension ChatController {
             self?.timeline.findInThread()
         }
         guard let workspace else { return [] }
-        var common: [UIMenuElement] = [workspace.paletteAction(), settings]
+        var common: [UIMenuElement] = [workspace.paletteAction(from: self), settings]
         if workspace.parent is MachinePane {
             common.insert(UIAction(title: String(localized: "Open in main column"), image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak workspace] _ in
                 guard let workspace else { return }
                 workspace.sessions?.select(workspace.environment.id)
             }, at: 0)
         } else if workspace.sideChat === self {
-            common = [UIAction(title: String(localized: "Open in main column"), image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak self] _ in
+            common.insert(UIAction(title: String(localized: "Open in main column"), image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak self] _ in
                 if let self { workspace.moveToMain(self) }
-            }]
+            }, at: 0)
         }
         if showingCache { return [find] + common }
         var threads: [UIMenuElement] = []
@@ -189,8 +189,8 @@ extension ChatController {
                 sheet.addAction(action)
             }
             sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-            sheet.popoverPresentationController?.sourceItem = navigationItem.pinnedTrailingGroup?.barButtonItems.first
-                ?? navigationItem.rightBarButtonItem
+            if let switchControl { sheet.popoverPresentationController?.sourceView = switchControl }
+            else { sheet.popoverPresentationController?.sourceItem = navigationItem.rightBarButtonItem }
             present(sheet, animated: true)
         }
     }

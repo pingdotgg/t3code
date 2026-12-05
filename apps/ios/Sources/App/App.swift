@@ -180,7 +180,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                   rootWorkspace.openWorkspaces.contains(where: { self.sessions.machine($0.environment.id) !== $0 }) else { return }
             activate(sessions.preferred)
         }
-        workspace.frontController.present(nav, animated: true) {
+        workspace.pairedRoot.frontController.present(nav, animated: true) {
             if let reconnect { accounts.openConnection(cloud: reconnect) }
         }
     }

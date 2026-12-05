@@ -3,6 +3,21 @@ import XCTest
 @testable import T3Code
 
 final class ScrollPerformanceTests: XCTestCase {
+    func testReflowKeepsWidthDependentMarkdownInSyncWithFreshRendering() {
+        for source in ["- Parent\n    - Nested item", "![Diagram](./diagram.png)"] {
+            let item = TimelineItem(id: UUID().uuidString, kind: .assistant, text: source)
+            let narrow = TimelineMetrics(width: 80, category: .large, workspacePreviews: true, sizes: ReadingSizes())
+            let wide = TimelineMetrics(width: 700, category: .large, workspacePreviews: true, sizes: ReadingSizes())
+            let first = TimelineText(item: item, metrics: narrow)
+            let resized = TimelineText(item: item, metrics: wide, previous: first)
+            // A new stream bypasses the completed-message cache.
+            let fresh = ChatMarkdown.render(source, category: wide.category, width: wide.width, streamingID: item.id,
+                                            interactive: true, previews: true, sizes: wide.sizes)
+            XCTAssertNotEqual(first.string, fresh)
+            XCTAssertEqual(resized.string, fresh)
+        }
+    }
+
     @MainActor
     func testScrollWhileNewStepsArrive() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -233,6 +248,12 @@ final class ScrollPerformanceTests: XCTestCase {
         XCTAssertEqual(list.numberOfItems(inSection: 0), initialRows + 30)
         await sample("resize", count: 20, controller: controller) { step in
             controller.view.frame = step.isMultiple(of: 2) ? wide : compact
+        } check: {
+            XCTAssertEqual(list.bounds.width, controller.view.bounds.width, accuracy: 1)
+            XCTAssertEqual(readingRow(), row)
+        }
+        await sample("resize through new widths", count: 20, controller: controller) { step in
+            controller.view.frame.size.width = compact.width + CGFloat(step + 1) * 15
         } check: {
             XCTAssertEqual(list.bounds.width, controller.view.bounds.width, accuracy: 1)
             XCTAssertEqual(readingRow(), row)

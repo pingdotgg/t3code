@@ -241,7 +241,7 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
     private var resultsReady = false
     private var submitWhenReady = false
 
-    convenience init(active: WorkspaceController, machines: [WorkspaceController], beside: Bool = false,
+    convenience init(active: WorkspaceController, machines: [WorkspaceController], chat: ChatController?, beside: Bool = false,
                      run: @escaping (String, PaletteIndex.Target) -> Void) {
         let all = [active] + machines.filter { $0.environment.id != active.environment.id }
         let environments = all.map(\.environment)
@@ -252,16 +252,16 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
             let ready = workspace.sidebar.hasTagSettings
             var shell = readable ? workspace.snapshot : ShellSnapshot()
             if !ready { shell.threads = [] }
+            let current = workspace === active ? chat?.threadID : nil
             var source = PaletteIndex.Source(name: all.count > 1 ? MachineInbox.name(machine, among: environments) : nil,
                                              shell: shell, tags: workspace.sidebar.tagVisibility, canCreate: !beside && live && workspace.canWrite,
-                                             current: workspace === active ? workspace.chat?.threadID : nil,
-                                             excludedThread: beside && workspace === active ? workspace.chat?.threadID : nil)
+                                             current: current, excludedThread: beside ? current : nil)
             if live && ready {
                 source.search = { [data = workspace.data] in try await data.search($0) }
             }
             return source
         }
-        self.init(actions: beside ? [] : active.availableActions.filter { $0 != .nextMachine },
+        self.init(actions: beside ? [] : active.availableActions(for: chat).filter { $0 != .nextMachine },
                   machines: beside ? [] : Array(environments.dropFirst()),
                   sources: sources, choosingDraft: false, run: run)
         self.beside = beside

@@ -253,38 +253,20 @@ final class WorkspaceIntegrationTests: XCTestCase {
         capture.lifetime = .keepAlways
         add(capture)
 
-        // The split can finish resizing before UIKit attaches the chat to its new parent.
-        let appearance = AppearanceObserver()
-        opened.addChild(appearance)
-        appearance.view.frame = .zero
-        opened.view.addSubview(appearance.view)
-        appearance.didMove(toParent: opened)
         let nav = try XCTUnwrap(opened.navigationController)
-        let sheet = expectation(description: "The side chat appears in its sheet")
-        appearance.onAppear = { [weak appearance, weak workspace, weak nav] in
-            guard let nav, workspace?.presentedViewController === nav else { return }
-            appearance?.onAppear = nil
-            sheet.fulfill()
-        }
         await resize(669, .regular)
-        await fulfillment(of: [sheet], timeout: 3)
         XCTAssertFalse(workspace.isCollapsed)
-        XCTAssertTrue(workspace.presentedViewController === nav)
+        XCTAssertTrue(workspace.showingSecond)
         XCTAssertNotNil(opened.viewIfLoaded?.window)
+        XCTAssertNil(chat.viewIfLoaded?.window)
         await resize(390, .compact)
         XCTAssertTrue(workspace.sideChat === opened)
         XCTAssertNotNil(opened.viewIfLoaded?.window)
-        let column = expectation(description: "The side chat returns to its column")
-        appearance.onAppear = { [weak appearance, weak workspace, weak nav] in
-            guard let nav, workspace?.viewController(for: .inspector) === nav else { return }
-            appearance?.onAppear = nil
-            column.fulfill()
-        }
         await resize(960, .regular)
-        await fulfillment(of: [column], timeout: 3)
         XCTAssertTrue(workspace.sideChat === opened)
-        XCTAssertTrue(workspace.viewController(for: .inspector) === nav)
+        XCTAssertTrue(opened.navigationController === nav)
         XCTAssertNotNil(opened.viewIfLoaded?.window)
+        XCTAssertNotNil(chat.viewIfLoaded?.window)
         XCTAssertTrue(workspace.chat === chat)
         XCTAssertEqual(ComposerDrafts.read(environment.id + "/thread/" + childID).text, "What would you change here?")
     }

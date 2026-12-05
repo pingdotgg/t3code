@@ -50,6 +50,13 @@ final class TimelineText {
     let unchangedPrefix: (revision: UInt64, length: Int)?
     private let liveLayout: TextMeasurement?
 
+    // Keep only geometry for a return fold. Never pin a second formatted
+    // message, a streaming TextKit stack, or an unbounded list of controls.
+    func canKeepAlongside(_ other: TimelineText) -> Bool {
+        revision == other.revision && metrics.width != other.metrics.width && string === other.string
+            && liveLayout == nil && accessories.count <= 32 && other.accessories.count <= 32
+    }
+
     init(item: TimelineItem, metrics: TimelineMetrics, previous: TimelineText? = nil) {
         revision = item.revision
         self.metrics = metrics
@@ -74,7 +81,8 @@ final class TimelineText {
             ])
         }
         let reusable = previous?.metrics == metrics ? previous?.liveLayout : nil
-        if let previous, previous.string.length == rendered.length, previous.string.isEqual(to: rendered) {
+        if let previous, previous.string === rendered ||
+            (previous.string.length == rendered.length && previous.string.isEqual(to: rendered)) {
             string = previous.string
             if previous.metrics == metrics {
                 size = previous.size

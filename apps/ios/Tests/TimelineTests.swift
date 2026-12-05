@@ -199,6 +199,7 @@ final class TimelineTests: XCTestCase {
         XCTAssertLessThan(list.contentOffset.y, before)
         timeline.view.frame.size.width = 390
         timeline.view.layoutIfNeeded()
+        XCTAssertNil(timeline.rendering)
         while let work = timeline.rendering { await work.value }
         XCTAssertEqual(list.contentOffset.y, before, accuracy: 1)
     }

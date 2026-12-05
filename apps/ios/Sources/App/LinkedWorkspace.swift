@@ -11,7 +11,7 @@ extension WorkspaceController {
 
     var visibleWorkspace: WorkspaceController {
         if let modal = presentedViewController as? WorkspaceController { return modal.visibleWorkspace }
-        if let nav = presentedViewController as? UINavigationController, ownsInspector(nav), let besideMachine {
+        if !canShowBesideChat, paneToRestore == .second, let besideMachine {
             return besideMachine.visibleWorkspace
         }
         return self
@@ -26,12 +26,8 @@ extension WorkspaceController {
             next.followInPane(route)
             return
         }
-        if let sideChat, presentedViewController === sideChat.navigationController {
+        if let sideChat, showingSecond {
             moveToMain(sideChat) { self.visit(target, route: route, make: make) }
-            return
-        }
-        if let presented = presentedViewController as? UINavigationController, ownsInspector(presented) {
-            closeInspector { self.visit(target, route: route, make: make) }
             return
         }
         var ancestor = parentMachine
@@ -94,8 +90,11 @@ extension WorkspaceController {
     }
 
     private func endVisit(completion: (() -> Void)? = nil) {
-        if besideMachine != nil { closeInspector(completion: completion); return }
-        guard let next = presentedViewController as? WorkspaceController, !next.isBeingDismissed else { return }
+        guard let next = presentedViewController as? WorkspaceController else {
+            if besideMachine != nil { closeInspector(completion: completion) }
+            return
+        }
+        guard !next.isBeingDismissed else { return }
         let visits = next.openWorkspaces
         for controller in visits { controller.saveReadingPosition() }
         dismiss(animated: UIView.areAnimationsEnabled) {
@@ -125,8 +124,7 @@ extension WorkspaceController {
     }
 }
 
-// Keep the second machine's own navigation stack intact when UIKit moves
-// the inspector between a column and a sheet.
+// The second machine keeps its own navigation and connection while paired.
 final class MachinePane: UIViewController {
     let machine: WorkspaceController
 

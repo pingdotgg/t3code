@@ -236,12 +236,8 @@ final class WorkspaceSessions {
             defaults.set(singleMachine, forKey: "showOneMachine")
             if target === active, target.presentedViewController == nil || target.hasChatPair {
                 updateInbox()
-                if let sheet = target.presentedViewController as? UINavigationController, target.ownsInspector(sheet) {
-                    target.returnFromSecondChat()
-                    if sheet.transitionCoordinator?.animate(alongsideTransition: nil, completion: { [weak self] _ in
-                        if self?.active === target { then(target) }
-                    }) == true { return }
-                } else if target.presentedViewController != nil {
+                if target.showingSecond { target.returnFromSecondChat() }
+                if target.presentedViewController != nil {
                     target.dismiss(animated: false) { [weak self] in
                         if self?.active === target { then(target) }
                     }
