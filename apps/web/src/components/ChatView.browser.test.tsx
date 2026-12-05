@@ -410,6 +410,102 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
+it("a PM draft names its session, drops the notice once set back to standard, and sends under the thread id it read", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-pm-session");
+  const threadId = ThreadId.make("thread-pm-session");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
+  const policy = {
+    maxConcurrentWorkers: 4,
+    requireWorktreeIsolation: true,
+    allowNestedDelegation: false,
+    allowedTargets: [],
+    maxDelegatedTurns: 32,
+    directEditSuppressedProviders: [],
+  };
+  const record = { role: "pm", metaProjectId: "meta-platform" };
+  const boardReads: ThreadId[] = [];
+  using _board = answerRpc(WS_METHODS.pmGetBoard, (input: { readonly pmThreadId: ThreadId }) => {
+    boardReads.push(input.pmThreadId);
+    return Effect.succeed({
+      pmThreadId: input.pmThreadId,
+      ...record,
+      policy,
+      killSwitchActive: false,
+      delegatedTurnCount: 0,
+      workers: [],
+      generatedAt: "2026-03-17T19:12:28.000Z",
+      pendingQuestions: [],
+    });
+  });
+  const roleWrites: Array<{ readonly threadId: ThreadId; readonly role: string }> = [];
+  using _setRole = answerRpc(
+    WS_METHODS.pmSetRole,
+    (input: { readonly threadId: ThreadId; readonly role: string }) => {
+      roleWrites.push({ threadId: input.threadId, role: input.role });
+      record.role = input.role;
+      return Effect.succeed({
+        threadId: input.threadId,
+        ...record,
+        delegationDepth: 0,
+        policy,
+        killSwitchActive: false,
+        delegatedTurnCount: 0,
+        createdAt: "2026-03-17T19:12:28.000Z",
+        updatedAt: "2026-03-17T19:12:28.000Z",
+      });
+    },
+  );
+  using _workspaces = answerRpc(WS_METHODS.metaProjectsList, () =>
+    Effect.succeed({
+      metaProjects: [
+        {
+          id: "meta-platform",
+          title: "Platform",
+          instructionsMd: "",
+          members: [],
+          threadLinks: [],
+          createdAt: "2026-03-17T19:12:28.000Z",
+          updatedAt: "2026-03-17T19:12:28.000Z",
+        },
+      ],
+    }),
+  );
+  using launch = holdRpc<{ readonly threadId?: ThreadId }>(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.interrupt,
+  );
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+
+  await expect.element(page.getByText("PM session for Platform")).toBeVisible();
+  await expect.element(page.getByText("Starts in render on Render scenarios")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Start a standard thread instead" }));
+  await expect.element(page.getByText("PM session for Platform")).not.toBeInTheDocument();
+  expect(roleWrites).toEqual([{ threadId, role: "standard" }]);
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("plan the release{Enter}");
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  // The notice and the send must agree on the thread, or the notice describes another one.
+  expect(launch.calls[0]?.threadId).toBe(threadId);
+  expect(new Set(boardReads)).toEqual(new Set([threadId]));
+  launch.release();
+});
+
 it("a failed image-only first send of a new thread keeps the new draft", async () => {
   using _environment = installFakeEnvironment([]);
   __setClientSettingsForTests({
