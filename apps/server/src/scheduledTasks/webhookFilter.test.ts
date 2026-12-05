@@ -28,6 +28,18 @@ describe("findFailedWebhookFilter", () => {
     );
   });
 
+  it("agrees on a repeated parameter whether it is read from the query or a form body", () => {
+    const request: WebhookRequest = {
+      ...issueComment,
+      query: "event=push&event=ping",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      bodyText: "event=push&event=ping",
+    };
+    for (const path of ["query.event", "body.event"]) {
+      assert.isNull(findFailedWebhookFilter([{ path, op: "equals", value: "push" }], request));
+    }
+  });
+
   it("rejects exists when wildcard values are all null or missing", () => {
     assert.deepEqual(
       findFailedWebhookFilter([{ path: "body.issues[].labels", op: "exists" }], {
