@@ -9,7 +9,8 @@ const MARKDOWN_SYNTAX = /[\\`*_~[\]<>#|&$]/g;
 // A label is literal text, so one that opens like a list item (`1. `, `- `) has that marker escaped.
 const LIST_MARKER = /^(\s*)(?:(\d+)([.)])|([-+]))(?=\s)/;
 // Also a fence inside a blockquote or a list item.
-const FENCE = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[ \t>]*(`{3,}|~{3,})/;
+// The second prefix run belongs to the list marker, so the two cannot share a line of `>`.
+const FENCE = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+[ \t>]*)?(`{3,}|~{3,})/;
 // Also inside a blockquote, where the indent follows the `>` markers.
 const INDENTED_CODE = /^(?:[ \t]{0,3}>[ \t]?)*(?: {4}|\t)/;
 // A code span: a backtick run that is not escaped, up to the same run within its paragraph.
