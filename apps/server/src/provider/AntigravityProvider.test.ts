@@ -775,10 +775,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
         yield* harness.initialize;
         expect((yield* published)?.usageLimits).toEqual(limits);
-        // A health check inside the refresh interval does not launch agy again.
-        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
-        yield* harness.provider.snapshot.refresh;
-        expect(yield* Ref.get(reads)).toBe(1);
         yield* TestClock.adjust("5 minutes");
         // The second health check is the one the failed background read triggers.
         const checks = yield* Ref.make(0);
@@ -820,6 +816,43 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* harness.provider.snapshot.refresh;
         expect((yield* unsupported)?.usageLimits?.windows).toEqual([]);
       }),
+  );
+
+  it.effect("reads limits again when asked, after a sign-in made outside T3", () =>
+    Effect.gen(function* () {
+      const signIn: ServerProviderUsageLimits = {
+        checkedAt: "2026-10-09T12:00:00.000Z",
+        windows: [],
+        unavailable: { reason: "unsupported", message: "Sign in with Google to see limits." },
+      };
+      const limits: ServerProviderUsageLimits = {
+        checkedAt: "2026-10-09T12:01:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 }],
+      };
+      const usage = yield* Ref.make(signIn);
+      const reads = yield* Ref.make(0);
+      const thirdRead = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        probeUsage: Ref.updateAndGet(reads, (count) => count + 1).pipe(
+          Effect.tap((count) =>
+            count === 3 ? Deferred.succeed(thirdRead, undefined) : Effect.void,
+          ),
+          Effect.andThen(Ref.get(usage)),
+        ),
+      });
+      const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      yield* harness.initialize;
+      expect((yield* published)?.usageLimits).toEqual(signIn);
+      yield* Ref.set(usage, limits);
+      // Usage → Refresh, inside the background read throttle.
+      yield* harness.provider.snapshot.refreshUsage!;
+      expect(yield* Ref.get(reads)).toBe(2);
+      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
+      // Settings → Refresh provider status reads again too.
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      yield* harness.provider.snapshot.refresh;
+      yield* Deferred.await(thirdRead);
+    }),
   );
 
   it.effect("reports ready and starts sessions while one shared quota read is pending", () =>
