@@ -1,6 +1,7 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import {
   GitCommandError,
+  IssueOperationError,
   ProjectId,
   type PullRequestCheck,
   type PullRequestComment,
@@ -2203,6 +2204,14 @@ describe("readableFailure", () => {
     expect(readableFailure(new Error("Branch is protected."), "Try again.")).toBe(
       "Branch is protected.",
     );
+  });
+
+  it("strips an issue operation's prefix like a pull request's", () => {
+    const failure = (detail: string) => new IssueOperationError({ operation: "comment", detail });
+    expect(readableFailure(failure("Comments are locked."), "Try again.")).toBe(
+      "Comments are locked.",
+    );
+    expect(readableFailure(failure("GitHub CLI failed."), "Try again.")).toBe("Try again.");
   });
 });
 
