@@ -33,7 +33,6 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
-import * as Analytics from "../telemetry/AnalyticsService.ts";
 import {
   FEEDBACK_AWAITING_APPROVAL_NOTE,
   FeedbackInput,
@@ -285,16 +284,15 @@ const harness = Effect.gen(function* () {
               Effect.andThen(settingsLock.withPermits(1)(readSettings.pipe(Effect.flatMap(use)))),
             ),
         }),
-        Layer.mock(Analytics.AnalyticsService)({
-          record: (event, properties) =>
-            Ref.get(telemetry).pipe(
-              Effect.tap((on) =>
-                on
-                  ? Ref.update(events, (rows) => [...rows, [event, properties] as const])
-                  : Effect.void,
-              ),
+        Layer.succeed(Store.FeedbackDelivery, (properties) =>
+          Ref.get(telemetry).pipe(
+            Effect.tap((on) =>
+              on
+                ? Ref.update(events, (rows) => [...rows, ["agent.feedback", properties] as const])
+                : Effect.void,
             ),
-        }),
+          ),
+        ),
         Layer.mock(Projects.ProjectService)({
           getById: () =>
             Effect.succeedSome({
@@ -465,8 +463,6 @@ it.effect("scrubs the caller's private values and sends only the event contract"
             userRequested: false,
             trace: null,
             source: "mcp",
-            provider: "codex",
-            model: "gpt-5.5",
           },
         ],
       ]);
@@ -792,7 +788,7 @@ it.effect("returns as the card is shown, and stores and sends it only on Send, o
           trace: kept?.trace,
         }).toEqual(card.preview);
       }
-      expect(properties).toMatchObject({ userRequested: true, provider: "codex" });
+      expect(properties).toMatchObject({ userRequested: true });
 
       // Two answers at once, from two clients or a double tap: exactly one takes effect.
       for (const [turn, replies] of [
