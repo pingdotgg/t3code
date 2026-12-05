@@ -17,12 +17,15 @@ import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -165,6 +168,45 @@ const readRegularFile = Effect.fnUntraced(function* (filePath: string) {
   );
 });
 
+// A listing blocked in opendir() (a macOS privacy prompt, a hung mount) pins a libuv thread that
+// interruption cannot free. So a folder has one listing at a time, callers stop waiting at a
+// deadline, and child folders take one of two slots shared by all scans. A project's own folder
+// takes none, so its repositories still show while two children are stuck.
+const LISTING_DEADLINE = "2 seconds";
+const CHILD_LISTINGS_MAX = 2;
+// Per file system rather than module-wide so a test's file system that never answers holds only
+// its own slots; a server or CLI process builds one.
+const listingGuards = new WeakMap<
+  FileSystem.FileSystem,
+  {
+    readonly childSlots: Semaphore.Semaphore;
+    readonly running: Map<string, Deferred.Deferred<ReadonlyArray<string>, PlatformError>>;
+  }
+>();
+
+const listDirectory = Effect.fnUntraced(function* (folder: string, kind: "root" | "child") {
+  const fileSystem = yield* FileSystem.FileSystem;
+  let guard = listingGuards.get(fileSystem);
+  if (guard === undefined) {
+    guard = { childSlots: Semaphore.makeUnsafe(CHILD_LISTINGS_MAX), running: new Map() };
+    listingGuards.set(fileSystem, guard);
+  }
+  const { childSlots, running } = guard;
+  let listing = running.get(folder);
+  if (listing === undefined) {
+    const started = Deferred.makeUnsafe<ReadonlyArray<string>, PlatformError>();
+    running.set(folder, started);
+    const read = fileSystem.readDirectory(folder);
+    yield* (kind === "child" ? childSlots.withPermit(read) : read).pipe(
+      Deferred.into(started),
+      Effect.ensuring(Effect.sync(() => running.delete(folder))),
+      Effect.forkDetach,
+    );
+    listing = started;
+  }
+  return yield* Deferred.await(listing).pipe(Effect.timeout(LISTING_DEADLINE));
+});
+
 // Built once per operation: the probes share the caller's file system and path services.
 const folderProbes = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -194,7 +236,8 @@ const folderProbes = Effect.gen(function* () {
     );
 
   const childFolders = (folder: string) =>
-    fileSystem.readDirectory(folder).pipe(
+    listDirectory(folder, "child").pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
       Effect.map((names) =>
         names
@@ -243,19 +286,16 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   WorkspaceFoldersError,
   FileSystem.FileSystem | Path.Path
 > {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { exists, realPath, classify, ownsHistory, childFolders } = yield* folderProbes;
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
   );
-  const names = (yield* fileSystem
-    .readDirectory(root)
-    .pipe(
-      Effect.mapError(
-        () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
-      ),
-    )).toSorted();
+  const names = (yield* listDirectory(root, "root").pipe(
+    Effect.mapError(
+      () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
+    ),
+  )).toSorted();
   // The first workspace file that reads is used: a broken one must not hide a valid one after it.
   let codeWorkspaceFile: string | null = null;
   let listed: ReadonlyArray<{ readonly path: string; readonly name: string }> | null = null;
