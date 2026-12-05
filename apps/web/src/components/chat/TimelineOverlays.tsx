@@ -2,6 +2,8 @@ import { T } from "gt-react";
 import { ChevronDownIcon, PaperclipIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
+import { ComposerBanner } from "./ComposerBanner";
 
 export function WorkspaceFileDropOverlay() {
   return (
@@ -51,6 +53,31 @@ export function ScrollToEndButton(props: {
           </span>
         )}
       </Button>
+    </div>
+  );
+}
+
+/** Announces rewind progress outside the inert composer. */
+export function TimelineRewindStatus(props: {
+  readonly label: string | null;
+  readonly bottom: number;
+}) {
+  return (
+    <div
+      role="status"
+      className="chat-banner-lane pointer-events-none absolute z-30 flex justify-center px-3"
+      style={{ bottom: props.bottom }}
+    >
+      {props.label !== null ? (
+        <ComposerBanner.Root detached width="content">
+          <ComposerBanner.Row>
+            <ComposerBanner.Icon>
+              <Spinner size="xs" />
+            </ComposerBanner.Icon>
+            <ComposerBanner.Content>{props.label}</ComposerBanner.Content>
+          </ComposerBanner.Row>
+        </ComposerBanner.Root>
+      ) : null}
     </div>
   );
 }
