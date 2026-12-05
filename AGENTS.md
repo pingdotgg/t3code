@@ -90,7 +90,7 @@ Keep hard-rule definitions here; linked documents explain their application.
 We need to be on the same page with terminology. When communicating, use this language:
 
 - **you** means the agent reading this file and changing T3 Code.
-- **we, us, and maintainers** mean YmSaki and r-fallingstar, the maintainers of T3CodeJP. Design and hard-rule exception approvals belong to these fork maintainers. The separate requirement for YmSaki's approval before merging into `main` still applies.
+- **we, us, and maintainers** mean YmSaki and r-fallingstar, the maintainers of T3CodeJP. Design and hard-rule exception approvals belong to these fork maintainers.
 - **user** means the person using T3 Code to direct coding agents.
 - **agent** means the coding agent a user runs inside T3 Code. Depending on context, that may also include you.
 - **provider** means the agent runtime or harness T3 Code talks to, such as Codex, Claude, Cursor, or OpenCode.
@@ -197,6 +197,7 @@ For mobile verification, a missing or outdated native client is an install step,
 
 - In this fork, use a dedicated branch and a draft PR while implementation or verification is in progress. Mark the PR ready only when the work is complete and awaiting review.
 - A task completed in a single commit may start with a ready PR.
+- Merge into `main` once a review of the current HEAD reaches the Accept verdict in [Merge review](#merge-review). Passing checks alone are not a review.
 - `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/development.md#forge-mirror-optional).
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. End with the model and harness that did the work.
@@ -232,7 +233,7 @@ Lead with the verdict and reviewed HEAD. For each actionable finding give the co
 
 ### Re-review and merge
 
-On a new HEAD, inspect the additional diff and apply the original failure condition to the revised path. Check callers affected by the fix and record which findings the new evidence resolves. Before posting or opening an issue, read existing reviews and tracking links so another reviewer's work is reused. Immediately before merging into `main`, confirm that the PR is open and ready, the current HEAD is the reviewed SHA, required checks have passed, blockers are resolved, and YmSaki has reviewed and approved the PR. Bind the merge to that SHA. If it changes, review the new revision before merging.
+On a new HEAD, inspect the additional diff and apply the original failure condition to the revised path. Check callers affected by the fix and record which findings the new evidence resolves. Before posting or opening an issue, read existing reviews and tracking links so another reviewer's work is reused. Immediately before merging into `main`, confirm that the PR is open and ready, the current HEAD is the reviewed SHA, required checks have passed, blockers are resolved, and a review of that HEAD reached the Accept verdict. Bind the merge to that SHA. If it changes, review the new revision before merging.
 
 ## Documentation
 
