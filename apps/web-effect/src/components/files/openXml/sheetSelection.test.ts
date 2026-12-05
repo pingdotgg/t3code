@@ -113,7 +113,24 @@ it("a jump that reaches hidden edge rows or columns lands on the nearest visible
   );
 });
 
-it("clicking a merged cell selects its first cell unless that cell is hidden", () => {
+it("arrowing down from a linked merged cell with every column hidden steps through the visible grid", () => {
+  const a1a2 = { top: 0, bottom: 1, left: 0, right: 0 };
+  const hidden = { rows: [], columns: [{ start: 0, end: 0 }] };
+  const { focus } = selectCell({ row: 0, col: 0 }, [a1a2], hidden);
+  const previous = selectionAt(focus);
+  const next = settleMerges(
+    previous,
+    selectionAt({ row: focus.row + 1, col: focus.col }),
+    [a1a2],
+    hidden,
+  );
+  assert.deepStrictEqual(
+    skipHidden(previous.focus, next, hidden, [a1a2]),
+    selectionAt({ row: 1, col: 1 }),
+  );
+});
+
+it("clicking a merged cell selects its first visible cell, or the nearest visible cell past a hidden one", () => {
   const b2c2 = { top: 1, bottom: 1, left: 1, right: 2 };
   const none = { rows: [], columns: [] };
   assert.deepStrictEqual(
@@ -130,6 +147,43 @@ it("clicking a merged cell selects its first cell unless that cell is hidden", (
       columns: [],
     }),
     selectionAt({ row: 2, col: 1 }),
+  );
+  assert.deepStrictEqual(
+    selectCell({ row: 1, col: 1 }, [b2c2], { rows: [], columns: [{ start: 1, end: 1 }] }),
+    selectionAt({ row: 1, col: 2 }),
+  );
+  assert.deepStrictEqual(
+    selectCell({ row: 1, col: 1 }, [{ top: 1, bottom: 3, left: 1, right: 1 }], {
+      rows: [{ start: 1, end: 2 }],
+      columns: [],
+    }),
+    selectionAt({ row: 3, col: 1 }),
+  );
+  assert.deepStrictEqual(
+    selectCell({ row: 1, col: 1 }, [b2c2], { rows: [], columns: [{ start: 1, end: 2 }] }),
+    selectionAt({ row: 1, col: 3 }),
+  );
+  assert.deepStrictEqual(
+    selectCell({ row: 0, col: 0 }, [{ top: 0, bottom: 1, left: 0, right: 0 }], {
+      rows: [],
+      columns: [{ start: 0, end: 0 }],
+    }),
+    selectionAt({ row: 0, col: 1 }),
+  );
+  assert.deepStrictEqual(
+    selectCell({ row: 1, col: LAST_CELL.col }, [], {
+      rows: [],
+      columns: [{ start: LAST_CELL.col - 1, end: LAST_CELL.col }],
+    }),
+    selectionAt({ row: 1, col: LAST_CELL.col - 2 }),
+  );
+  assert.deepStrictEqual(
+    selectCell({ row: 0, col: 0 }, [], { rows: [{ start: 0, end: LAST_CELL.row }], columns: [] }),
+    selectionAt({ row: 0, col: 0 }),
+  );
+  assert.deepStrictEqual(
+    selectCell({ row: 2, col: 2 }, [b2c2], none),
+    selectionAt({ row: 2, col: 2 }),
   );
   assert.deepStrictEqual(selectCell({ row: 2, col: 2 }, [], none), selectionAt({ row: 2, col: 2 }));
 });

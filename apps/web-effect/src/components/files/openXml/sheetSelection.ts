@@ -76,14 +76,41 @@ export function coverMerges(range: CellRange, merges: ReadonlyArray<CellRange>):
   return grown;
 }
 
-/** The selection's cell, or the first cell of the merged cell it lands in unless that cell is hidden. */
+/**
+ * Selects a cell, or the first visible cell of the merged cell holding it. A hidden row or column the cell cannot
+ * leave within its merge gives way to the nearest visible one after it, then before it.
+ */
 export function selectCell(
   cell: CellAddr,
   merges: ReadonlyArray<CellRange>,
   hidden: HiddenSpans,
 ): Selection {
-  const merge = merges.find((item) => contains(item, cell));
-  return selectionAt(mergeFocus(cell, merge, hidden));
+  const merge = merges.find((item) => contains(item, cell)) ?? {
+    top: cell.row,
+    bottom: cell.row,
+    left: cell.col,
+    right: cell.col,
+  };
+  return selectionAt({
+    row: visible(merge.top, merge.bottom, hidden.rows, LAST_CELL.row),
+    col: visible(merge.left, merge.right, hidden.columns, LAST_CELL.col),
+  });
+}
+
+function visible(start: number, end: number, spans: ReadonlyArray<Span>, last: number) {
+  let index = start;
+  while (index <= last) {
+    const span = hiddenSpan(index, spans);
+    if (!span) return index;
+    index = span.end + 1;
+  }
+  index = start - 1;
+  while (index >= 0) {
+    const span = hiddenSpan(index, spans);
+    if (!span) return index;
+    index = span.start - 1;
+  }
+  return start;
 }
 
 /**
