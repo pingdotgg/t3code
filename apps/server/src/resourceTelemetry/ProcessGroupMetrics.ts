@@ -40,7 +40,7 @@ export interface ProcessGroupTotals {
   readonly count: number;
 }
 
-export function groupProcesses(
+function groupProcesses(
   processes: ReadonlyArray<ResourceTelemetryProcess>,
 ): ReadonlyMap<string, ProcessGroupTotals> {
   const byPid = new Map(processes.map((process) => [process.identity.pid, process]));

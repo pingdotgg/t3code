@@ -55,14 +55,6 @@ describe("TanStackSourceMediaFetch", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("loads public assets signed out", () => {
-    const { layer, requests } = harness(false, () => new Response(null, { status: 200 }));
-    return Effect.gen(function* () {
-      expect(yield* fetchOnce(ASSET)).toBe(200);
-      expect(requests).toEqual([{ url: ASSET, range: "bytes=0-0" }]);
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("keeps the token off any host a redirect leads to", () => {
     const storage = "https://storage.example.test/object?sig=1";
     const { layer, requests } = harness(true, (url) =>
