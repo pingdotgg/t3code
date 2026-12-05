@@ -31,9 +31,9 @@ const INTERACTIVE_PAUSE_TOOL_RE = /(?:^|[._:/-])(?:askuserquestion|ask_question|
 const HOUSEKEEPING_TOOL_RE =
   /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
 const MAX_HOUSEKEEPING_TOOLS = 4;
-const MIN_ANSWER_LENGTH = 180;
+export const MIN_ANSWER_LENGTH = 180;
 
-function isShortInterimNarration(text: string): boolean {
+export function isShortInterimNarration(text: string): boolean {
   return (
     text.length < 320 &&
     !text.includes("\n\n") &&
@@ -44,7 +44,7 @@ function isShortInterimNarration(text: string): boolean {
 }
 
 /** A short sign-off with no headings, code, tables, or real list. */
-function isThinReply(text: string): boolean {
+export function isThinReply(text: string): boolean {
   return (
     text.length <= 260 &&
     !RICH_STRUCTURE_RE.test(text) &&
@@ -93,21 +93,30 @@ function replyBefore(
   return null;
 }
 
+export interface RetainedTurnFoldReplies {
+  readonly all: ReadonlySet<string>;
+  readonly questionContext: ReadonlySet<string>;
+}
+
 /**
  * Replies a collapsed turn keeps visible besides its last one: the reply before
  * an answered question, the reply a steer responded to, and the answer a short
  * sign-off followed.
  */
-export function selectRetainedTurnFoldAssistantIds(
+export function selectRetainedTurnFoldReplies(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
-): ReadonlySet<string> {
+): RetainedTurnFoldReplies {
   const retained = new Set<string>();
+  const questionContext = new Set<string>();
   for (const [index, entry] of entries.entries()) {
     if (entry.kind === "question-answer") {
       const reply = replyBefore(entries, index, (skipped) =>
         toolMatches(skipped, QUESTION_TOOL_RE),
       );
-      if (reply !== null && reply.phase !== "commentary") retained.add(reply.id);
+      if (reply !== null && reply.phase !== "commentary") {
+        retained.add(reply.id);
+        questionContext.add(reply.id);
+      }
     }
     if (entry.kind === "steer") {
       let crossedPause = false;
@@ -129,9 +138,9 @@ export function selectRetainedTurnFoldAssistantIds(
 
   const terminalIndex = entries.findLastIndex((entry) => entry.kind === "assistant");
   const terminal = entries[terminalIndex];
-  if (terminal?.kind !== "assistant") return retained;
+  if (terminal?.kind !== "assistant") return { all: retained, questionContext };
   const terminalText = terminal.text.trim();
-  if (!isThinReply(terminalText)) return retained;
+  if (!isThinReply(terminalText)) return { all: retained, questionContext };
   let housekeepingTools = 0;
   const reply = replyBefore(entries, terminalIndex, (skipped) => {
     if (skipped.kind === "assistant") return skipped.text.trim().length < MIN_ANSWER_LENGTH;
@@ -139,10 +148,10 @@ export function selectRetainedTurnFoldAssistantIds(
     housekeepingTools += 1;
     return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
   });
-  if (reply === null || reply.phase !== undefined) return retained;
+  if (reply === null || reply.phase !== undefined) return { all: retained, questionContext };
   const text = reply.text.trim();
   if (text.length >= terminalText.length * 1.5 && !isShortInterimNarration(text)) {
     retained.add(reply.id);
   }
-  return retained;
+  return { all: retained, questionContext };
 }

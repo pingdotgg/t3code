@@ -12800,5 +12800,32 @@
         "other": ["MCP サーバーの確認を ", ["count"], " 回試みました"]
       }
     ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["前のステップ ", ["count"], "件"]
+      }
+    ]
+  ],
+  "50e9f44e38679658": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["duration"], "作業しました · ", ["count"], "ステップ"]
+      }
+    ]
+  ],
+  "c134bbfab03e98bd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["作業しました · ", ["count"], "ステップ"]
+      }
+    ]
   ]
 }

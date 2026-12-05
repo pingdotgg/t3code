@@ -22750,5 +22750,35 @@
         "other": ["Tentou verificar os servidores MCP ", ["count"], " vezes"]
       }
     ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " etapa anterior"],
+        "other": [["count"], " etapas anteriores"]
+      }
+    ]
+  ],
+  "50e9f44e38679658": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Trabalhou por ", ["duration"], " · ", ["count"], " etapa"],
+        "other": ["Trabalhou por ", ["duration"], " · ", ["count"], " etapas"]
+      }
+    ]
+  ],
+  "c134bbfab03e98bd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Trabalhou · ", ["count"], " etapa"],
+        "other": ["Trabalhou · ", ["count"], " etapas"]
+      }
+    ]
   ]
 }

@@ -12706,5 +12706,32 @@
         "other": ["MCP 서버 확인을 ", ["count"], "회 시도함"]
       }
     ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["이전 단계 ", ["count"], "개"]
+      }
+    ]
+  ],
+  "50e9f44e38679658": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["duration"], " 동안 작업함 · ", ["count"], "단계"]
+      }
+    ]
+  ],
+  "c134bbfab03e98bd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["작업함 · ", ["count"], "단계"]
+      }
+    ]
   ]
 }

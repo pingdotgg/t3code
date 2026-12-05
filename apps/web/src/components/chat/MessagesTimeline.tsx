@@ -620,15 +620,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
         revealedMessageId,
       })
     : null;
-  const activeFindRunId =
+  const activeFindRunIds =
     findActive && activeFindMatch ? findFoldRunIds?.get(activeFindMatch.entryId) : undefined;
-  const [expandedFindRunId, setExpandedFindRunId] = useState<RunId | undefined>();
-  if (expandedFindRunId !== activeFindRunId) {
-    setExpandedFindRunId(activeFindRunId);
-    if (activeFindRunId) {
-      setExpandedRunIds((previous) =>
-        previous.has(activeFindRunId) ? previous : new Set(previous).add(activeFindRunId),
-      );
+  const activeFindRunIdsKey = activeFindRunIds ? activeFindRunIds.join("\0") : undefined;
+  const [expandedFindRunIdsKey, setExpandedFindRunIdsKey] = useState<string | undefined>();
+  if (expandedFindRunIdsKey !== activeFindRunIdsKey) {
+    setExpandedFindRunIdsKey(activeFindRunIdsKey);
+    if (activeFindRunIds && activeFindRunIds.length > 0) {
+      setExpandedRunIds((previous) => {
+        if (activeFindRunIds.every((runId) => previous.has(runId))) return previous;
+        const next = new Set(previous);
+        for (const runId of activeFindRunIds) next.add(runId);
+        return next;
+      });
     }
   }
   // A cited response folded inside a turn opens its fold once per activation;
@@ -653,7 +657,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         )
       : undefined;
   if (citationRequest && citedEntry) {
-    const citedRunId = (
+    const citedRunIds = (
       findFoldRunIds ??
       timelineTurnFoldRunIdsByEntryId({
         timelineEntries,
@@ -666,10 +670,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
       })
     ).get(citedEntry.id);
     setCitationExpandedFor(citationRequest.key);
-    if (citedRunId) {
-      setExpandedRunIds((previous) =>
-        previous.has(citedRunId) ? previous : new Set(previous).add(citedRunId),
-      );
+    if (citedRunIds && citedRunIds.length > 0) {
+      setExpandedRunIds((previous) => {
+        if (citedRunIds.every((runId) => previous.has(runId))) return previous;
+        const next = new Set(previous);
+        for (const runId of citedRunIds) next.add(runId);
+        return next;
+      });
     }
     const citedAttempt = citedEntry.attempt;
     if (citedAttempt?.status === "superseded") {
@@ -679,9 +686,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   }
   const visibleExpandedRunIds =
-    !activeFindRunId || paintedExpandedRunIds.has(activeFindRunId)
-      ? paintedExpandedRunIds
-      : new Set(paintedExpandedRunIds).add(activeFindRunId);
+    activeFindRunIds && activeFindRunIds.some((runId) => !paintedExpandedRunIds.has(runId))
+      ? new Set([...paintedExpandedRunIds, ...activeFindRunIds])
+      : paintedExpandedRunIds;
 
   const activeFindAttemptId = activeFindMatch
     ? timelineEntries.find((entry) => entry.id === activeFindMatch.entryId)?.attempt?.id

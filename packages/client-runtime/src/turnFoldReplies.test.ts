@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  selectRetainedTurnFoldAssistantIds,
+  selectRetainedTurnFoldReplies,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "./turnFoldReplies.ts";
@@ -34,7 +34,9 @@ describe("turnFoldReplies", () => {
       { kind: "work" },
       { kind: "assistant", id: "final", text: "Sol round 2 is running." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(entries)]).toEqual(["context"]);
+    const retained = selectRetainedTurnFoldReplies(entries);
+    expect([...retained.all]).toEqual(["context"]);
+    expect([...retained.questionContext]).toEqual(["context"]);
   });
 
   it("keeps the assistant message right before a steer after an interactive pause or direct reply", () => {
@@ -50,14 +52,14 @@ describe("turnFoldReplies", () => {
       { kind: "work" },
       { kind: "assistant", id: "m2", text: "DNS is live over HTTPS." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(pauseSteer)]).toEqual(["m1"]);
+    expect([...selectRetainedTurnFoldReplies(pauseSteer).all]).toEqual(["m1"]);
 
     const noisySteer: TurnFoldReplyEntry[] = [
       { kind: "assistant", id: "m1", text: "Checking the files now." },
       { kind: "steer" },
       { kind: "assistant", id: "m2", text: "Updated." },
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(noisySteer)]).toEqual([]);
+    expect([...selectRetainedTurnFoldReplies(noisySteer).all]).toEqual([]);
   });
 
   describe("a short sign-off after an answer", () => {
@@ -68,10 +70,10 @@ describe("turnFoldReplies", () => {
     } as const;
     const watch = { kind: "work", toolName: "mcp__t3-code__watch_pull_request" } as const;
     const retained = (...entries: TurnFoldReplyEntry[]) => [
-      ...selectRetainedTurnFoldAssistantIds([
+      ...selectRetainedTurnFoldReplies([
         ...entries,
         { kind: "assistant", id: "final", text: "Watching #25632." },
-      ]),
+      ]).all,
     ];
 
     it("keeps the answer when only housekeeping separates them", () => {
@@ -123,11 +125,11 @@ describe("turnFoldReplies", () => {
 
     it("keeps nothing extra when the last reply is a full answer", () => {
       expect([
-        ...selectRetainedTurnFoldAssistantIds([
+        ...selectRetainedTurnFoldReplies([
           answer,
           watch,
           { kind: "assistant", id: "final", text: `### Final review\n\n${answer.text}` },
-        ]),
+        ]).all,
       ]).toEqual([]);
     });
   });

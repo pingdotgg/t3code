@@ -13536,5 +13536,35 @@
         "other": ["Intentó revisar los servidores MCP ", ["count"], " veces"]
       }
     ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " paso anterior"],
+        "other": [["count"], " pasos anteriores"]
+      }
+    ]
+  ],
+  "50e9f44e38679658": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Trabajó durante ", ["duration"], " · ", ["count"], " paso"],
+        "other": ["Trabajó durante ", ["duration"], " · ", ["count"], " pasos"]
+      }
+    ]
+  ],
+  "c134bbfab03e98bd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Trabajó · ", ["count"], " paso"],
+        "other": ["Trabajó · ", ["count"], " pasos"]
+      }
+    ]
   ]
 }

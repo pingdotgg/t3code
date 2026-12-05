@@ -22442,5 +22442,35 @@
         "other": ["Tried to check MCP servers ", ["count"], " times"]
       }
     ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " earlier step"],
+        "other": [["count"], " earlier steps"]
+      }
+    ]
+  ],
+  "50e9f44e38679658": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Worked for ", ["duration"], " · ", ["count"], " step"],
+        "other": ["Worked for ", ["duration"], " · ", ["count"], " steps"]
+      }
+    ]
+  ],
+  "c134bbfab03e98bd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Worked · ", ["count"], " step"],
+        "other": ["Worked · ", ["count"], " steps"]
+      }
+    ]
   ]
 }

@@ -12406,5 +12406,32 @@
         "other": ["尝试检查 MCP 服务器 ", ["count"], " 次"]
       }
     ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["前 ", ["count"], " 个步骤"]
+      }
+    ]
+  ],
+  "50e9f44e38679658": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["工作了 ", ["duration"], " · ", ["count"], " 个步骤"]
+      }
+    ]
+  ],
+  "c134bbfab03e98bd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已工作 · ", ["count"], " 个步骤"]
+      }
+    ]
   ]
 }

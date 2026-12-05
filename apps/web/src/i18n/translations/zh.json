@@ -21104,7 +21104,15 @@
   "f52e87345a345e4a": [["server"], " 需要在 T3 Code 中登录"],
   "8c543c73a3b7c3f5": "移除 MCP 服务器",
   "97c5edf5963a188d": "列出 MCP 服务器",
-  "aef5df95b3f3c660": [["count", "plural", { "other": ["已检查 MCP 服务器 ", ["count"], " 次"] }]],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已检查 MCP 服务器 ", ["count"], " 次"]
+      }
+    ]
+  ],
   "51963f5d0bd9ccdf": [
     [
       "status",
@@ -21119,7 +21127,15 @@
       }
     ]
   ],
-  "b4bd920198f2446f": [["count", "plural", { "other": ["已移除 ", ["count"], " 个 MCP 服务器"] }]],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已移除 ", ["count"], " 个 MCP 服务器"]
+      }
+    ]
+  ],
   "eb9a5eca00ab1289": "设置 MCP 服务器",
   "e6cda34a73899236": [
     [
@@ -21135,7 +21151,15 @@
       }
     ]
   ],
-  "e9b9f9db57cc859f": [["count", "plural", { "other": ["已设置 ", ["count"], " 个 MCP 服务器"] }]],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已设置 ", ["count"], " 个 MCP 服务器"]
+      }
+    ]
+  ],
   "5ab61492f25b40ff": [
     [
       "status",
@@ -21151,10 +21175,57 @@
     ]
   ],
   "f80b4b6d124f8863": [
-    ["count", "plural", { "other": ["尝试设置 ", ["count"], " 个 MCP 服务器"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试设置 ", ["count"], " 个 MCP 服务器"]
+      }
+    ]
   ],
   "b9a1b086b2f18ed6": [
-    ["count", "plural", { "other": ["尝试移除 ", ["count"], " 个 MCP 服务器"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试移除 ", ["count"], " 个 MCP 服务器"]
+      }
+    ]
   ],
-  "888e374f90f72c5c": [["count", "plural", { "other": ["尝试检查 MCP 服务器 ", ["count"], " 次"] }]]
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试检查 MCP 服务器 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "15d953ca7b8f98ab": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["前 ", ["count"], " 个步骤"]
+      }
+    ]
+  ],
+  "50e9f44e38679658": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["工作了 ", ["duration"], " · ", ["count"], " 个步骤"]
+      }
+    ]
+  ],
+  "c134bbfab03e98bd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已工作 · ", ["count"], " 个步骤"]
+      }
+    ]
+  ]
 }
