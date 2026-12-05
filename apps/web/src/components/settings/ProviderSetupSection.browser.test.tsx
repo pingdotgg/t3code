@@ -280,5 +280,8 @@ describe("Antigravity setup", () => {
     });
     expect(screen.button("Sign in")?.disabled).toBe(true);
     expect(setup.startAuth).not.toHaveBeenCalled();
+    expect(screen.button("Update Antigravity")).toBeNull();
+    expect(screen.button("Reinstall Antigravity")).toBeNull();
+    expect(screen.button("Install Antigravity")).toBeNull();
   });
 });
