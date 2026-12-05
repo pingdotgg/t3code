@@ -16,6 +16,7 @@ final class InlineSourceTextView: UITextView {
     private var caretWasVisible = false
     private var followedInsertion: NSRange?
     private var reading: SourcePosition?
+    private var positioning = false
 
     init() {
         // UITextView's class factory can bypass Swift subclass initialization.
@@ -239,13 +240,29 @@ final class InlineSourceTextView: UITextView {
         return first
     }
 
-    // Only number the first fragment of a wrapped line.
     override func layoutSubviews() {
         super.layoutSubviews()
+        positionLines()
+    }
+
+    #if canImport(UIKit, _version: 9127.0.85)
+    // TextKit can replace several estimated heights after the view has laid out.
+    @available(iOS 27.0, *)
+    override func textViewportLayoutControllerDidLayout(_ controller: NSTextViewportLayoutController) {
+        super.textViewportLayoutControllerDidLayout(controller)
+        positionLines()
+    }
+    #endif
+
+    private func positionLines() {
+        guard !positioning else { return }
+        positioning = true
+        defer { positioning = false }
         keepPosition()
         var used = 0
         defer { for label in labels.dropFirst(used) { label.isHidden = true } }
         guard !lineStarts.isEmpty, bounds.height > 0, bounds.width > 0 else { return }
+        // Only number the first fragment of a wrapped line.
         for i in firstVisibleLine()..<lineStarts.count {
             guard let rect = lineRect(i), rect.height > 0, rect.minY <= bounds.maxY else { break }
             guard rect.maxY >= bounds.minY else { continue }

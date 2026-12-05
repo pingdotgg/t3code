@@ -141,6 +141,22 @@ final class InlineEditorTests: XCTestCase {
             let start = try XCTUnwrap(text.position(from: text.beginningOfDocument, offset: starts[line - 1]))
             XCTAssertEqual(number.frame.midY, text.caretRect(for: start).midY, accuracy: 1)
         }
+
+        // Fold with the recovered editor focused. Check the visible line before another key can reveal it.
+        for size in [CGSize(width: 598, height: 104), CGSize(width: 455, height: 270)] {
+            text.frame.size = size
+            window.layoutIfNeeded()
+            CATransaction.flush()
+            let last = try XCTUnwrap(text.subviews.compactMap { $0 as? UILabel }.first {
+                !$0.isHidden && $0.text == "184"
+            })
+            let start = try XCTUnwrap(text.position(from: text.beginningOfDocument, offset: starts[183]))
+            XCTAssertEqual(last.frame.midY, text.caretRect(for: start).midY, accuracy: 1)
+            XCTAssertTrue(text.bounds.intersects(last.frame))
+            XCTAssertTrue(text.bounds.contains(text.caretRect(for: text.endOfDocument)))
+            XCTAssertEqual(text.selectedRange, saved.selection)
+            XCTAssertEqual(text.text, source)
+        }
     }
 
     @MainActor
