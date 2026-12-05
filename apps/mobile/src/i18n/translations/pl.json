@@ -14586,5 +14586,11 @@
   "1ab119761e56e578": "Ustawia zarówno jasny, jak i ciemny wygląd",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "206e7ded56e57bd0": "Zapisano w Zdjęciach",
+  "3ddbe29369a0f958": "Wideo jest za duże, aby udostępnić je jako plik",
+  "83eb023509d8d7e6": "Nie można bezpośrednio udostępniać filmów większych niż 50 MB. Zapisz je w Zdjęciach lub udostępnij tymczasowy link (odbiorcy muszą mieć dostęp do tego serwera).",
+  "9c628cb3fde9da73": "Nie można bezpośrednio udostępniać filmów większych niż 50 MB. Zapisz je na urządzeniu lub udostępnij tymczasowy link (odbiorcy muszą mieć dostęp do tego serwera).",
+  "c8e72948aaef7156": "Zapisano",
+  "d7607321ec3bd1a8": "Zapisz"
 }
