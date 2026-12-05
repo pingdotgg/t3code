@@ -1,6 +1,6 @@
 import UIKit
 
-final class ToolOutputTextView: AccessibleTextView {
+final class ToolOutputTextView: AccessibleTextView, FindText {
     weak var searchBar: ToolFindBar?
     weak var parts: OutputParts?
     var isAttachment = false

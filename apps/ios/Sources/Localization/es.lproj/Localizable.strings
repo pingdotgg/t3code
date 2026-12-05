@@ -982,12 +982,14 @@
 "Repair" = "Reparar";
 "Repeated requests" = "Solicitudes repetidas";
 "Replace" = "Reemplazar";
+"Replace All" = "Reemplazar todo";
 "Replace guest link" = "Sustituir enlace de invitado";
 "Replace guest link?" = "¿Sustituir el enlace de invitado?";
 "Replace selection" = "Reemplazar selección";
 "Replace the server file with your draft?" = "¿Reemplazar el archivo del servidor por tu borrador?";
 "Replace the webhook?" = "¿Sustituir el webhook?";
 "Replace with server version" = "Reemplazar por la versión del servidor";
+"Replacement" = "Texto de reemplazo";
 "Reply" = "Responder";
 "Reply to customer" = "Responder al cliente";
 "Report preview" = "Vista previa del informe";
@@ -1180,6 +1182,7 @@
 "Show in model picker" = "Mostrar en el selector de modelos";
 "Show keyboard" = "Mostrar teclado";
 "Show less" = "Mostrar menos";
+"Show Match" = "Ver resultado";
 "Show Preview" = "Mostrar vista previa";
 "Show replies" = "Mostrar respuestas";
 "Show skipped" = "Mostrar omitidos";

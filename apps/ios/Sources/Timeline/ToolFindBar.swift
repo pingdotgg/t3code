@@ -1,8 +1,16 @@
 import UIKit
 
+@MainActor
+protocol FindText: UITextView {
+    var searchSource: String { get }
+    var searchOffset: Int { get }
+    func showMatch(_ result: NSRange, follow: Bool)
+    func clearHighlight(keepPosition: Bool)
+}
+
 // A one-letter query can produce millions of matches. Keep enough positions
 // to reach any result with a short scan, even when matches are far apart.
-private struct OutputMatches: Sendable {
+private struct TextMatches: Sendable {
     let query: TimelineQuery
     let source: String
     var anchors: [(index: Int, range: NSRange)] = []
@@ -38,12 +46,13 @@ private struct OutputMatches: Sendable {
     }
 }
 
-// Keep the field in the same pane as the output when the phone changes displays.
+// Keep the field in the same pane as the text when the phone changes displays.
 final class ToolFindBar: UIView, UITextFieldDelegate {
-    private let text: ToolOutputTextView
+    private let text: any FindText
+    private var parts: OutputParts? { (text as? ToolOutputTextView)?.parts }
     private var method: UITextSearchOptions.WordMatchMethod = .contains
     private var matchCase = false
-    private var matches: OutputMatches?
+    private var matches: TextMatches?
     private var current = 0
     private(set) var searching: Task<Void, Never>?
     private var revealResult = true
@@ -53,10 +62,13 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     private let settings = UIButton(type: .system)
     private let previous = UIButton(type: .system)
     private let nextButton = UIButton(type: .system)
+    private var replacement: SourceReplacement?
+    private var replacingAll: Task<Void, Never>?
     var onRead: (() -> Void)?
     var onVisibilityChange: ((Bool) -> Void)?
+    var onReplacementError: ((String) -> Void)?
 
-    init(text: ToolOutputTextView) {
+    init(text: any FindText) {
         self.text = text
         super.init(frame: .zero)
         isHidden = true
@@ -99,7 +111,10 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit { searching?.cancel() }
+    deinit {
+        searching?.cancel()
+        replacingAll?.cancel()
+    }
 
     private func updateMenu() {
         let methods: [(UITextSearchOptions.WordMatchMethod, String)] = [
@@ -125,14 +140,15 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     }
 
     private var rowHeight: CGFloat {
-        max(44, field.intrinsicContentSize.height, count.font.lineHeight * (text.parts == nil ? 1 : 2))
+        max(44, field.intrinsicContentSize.height, count.font.lineHeight * (parts == nil ? 1 : 2))
     }
     private func stacks(_ width: CGFloat) -> Bool {
         width < 390 || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        CGSize(width: size.width, height: rowHeight * (stacks(size.width) ? 2 : 1))
+        let rows: CGFloat = stacks(size.width) ? 2 : 1
+        return CGSize(width: size.width, height: rowHeight * (rows + (replacement?.isHidden == false ? 1 : 0)))
     }
 
     override func layoutSubviews() {
@@ -141,10 +157,21 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         let width = stack ? bounds.width : min(bounds.width - 140, 176 + max(72, count.intrinsicContentSize.width + 12))
         field.frame = CGRect(x: 0, y: 0, width: stack ? bounds.width : bounds.width - width, height: rowHeight)
         controls.frame = CGRect(x: bounds.width - width, y: stack ? rowHeight : 0, width: width, height: rowHeight)
+        replacement?.frame = CGRect(x: 0, y: controls.frame.maxY, width: bounds.width, height: rowHeight)
     }
 
-    func open() {
+    func open(replacing: Bool = false) {
         onRead?()
+        if replacing, text.isEditable, replacement == nil {
+            let row = SourceReplacement { [weak self] all in self?.replace(all: all) }
+            row.field.delegate = self
+            row.field.addTarget(self, action: #selector(updateEditing), for: .editingChanged)
+            addSubview(row)
+            replacement = row
+        }
+        replacement?.isHidden = !replacing || !text.isEditable
+        updateEditing()
+        superview?.setNeedsLayout()
         if isHidden {
             isHidden = false
             onVisibilityChange?(true)
@@ -157,9 +184,12 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     }
 
     @objc func close() {
-        field.resignFirstResponder()
+        guard !isHidden else { return }
+        endEditing(true)
         searching?.cancel()
         searching = nil
+        replacingAll?.cancel()
+        replacingAll = nil
         matches = nil
         text.clearHighlight(keepPosition: true)
         isHidden = true
@@ -176,22 +206,27 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
 
     @objc private func queryChanged() { search(keepingPosition: false) }
 
-    func beganReading() { revealResult = false }
+    func beganReading() {
+        guard revealResult, !isHidden else { return }
+        revealResult = false
+        updateEditing()
+    }
 
-    func search(keepingPosition: Bool) {
-        guard !isHidden, field.markedTextRange == nil else { return }
+    func search(keepingPosition: Bool, from offset: Int? = nil) {
+        guard !isHidden else { return }
         searching?.cancel()
         searching = nil
         matches = nil
-        let start = text.searchOffset
+        let start = offset ?? text.searchOffset
         text.clearHighlight(keepPosition: false)
         revealResult = !keepingPosition
-        guard let value = field.text, !value.isEmpty else { updateResults(); return }
+        guard field.markedTextRange == nil, text.markedTextRange == nil,
+              let value = field.text, !value.isEmpty else { updateResults(); return }
         let query = TimelineQuery(text: value, options: matchCase ? [] : .caseInsensitive,
                                   matchStart: method != .contains, matchEnd: method == .fullWord)
         let source = text.searchSource
         searching = Task { [weak self] in
-            let (results, index) = await OutputMatches.find(query, in: source, from: start)
+            let (results, index) = await TextMatches.find(query, in: source, from: start)
             guard let self, !Task.isCancelled else { return }
             searching = nil
             matches = results
@@ -213,7 +248,59 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
         if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: count.text) }
     }
 
+    @objc func updateEditing() {
+        replacingAll?.cancel()
+        replacingAll = nil
+        let editable = text.isEditable && field.markedTextRange == nil && text.markedTextRange == nil
+        replacement?.enable(editable ? matches?.count ?? 0 : 0, showFirst: !revealResult)
+    }
+
+    private func replace(all: Bool) {
+        guard let replacement, !replacement.isHidden, replacement.field.markedTextRange == nil,
+              let matches, matches.count > 0, text.isEditable else { return }
+        let value = replacement.field.text ?? ""
+        let selected = matches[current]
+        if !all {
+            // A scroll or Undo can leave the current match outside the pane.
+            guard revealResult else {
+                revealResult = true
+                updateResults()
+                return
+            }
+            apply(value, in: selected, original: matches.source)
+            return
+        }
+        replacement.enable(0, showFirst: false)
+        replacingAll = Task { [weak self] in
+            let result = await matches.query.replacingAll(in: matches.source, with: value, current: selected)
+            guard let self, !Task.isCancelled else { return }
+            updateEditing()
+            guard let result else {
+                onReplacementError?(String(localized: "This file would exceed the 1 MiB limit."))
+                return
+            }
+            apply(result.text, in: NSRange(location: 0, length: matches.source.utf16.count),
+                  original: matches.source, returnTo: result.position)
+        }
+    }
+
+    private func apply(_ value: String, in span: NSRange, original: String, returnTo position: Int? = nil) {
+        // An edit, Undo or a save can finish while the replacement is being prepared.
+        guard !isHidden, text.isEditable, text.markedTextRange == nil, field.markedTextRange == nil,
+              replacement?.field.markedTextRange == nil, text.searchSource.utf8.elementsEqual(original.utf8),
+              let start = text.position(from: text.beginningOfDocument, offset: span.location),
+              let end = text.position(from: start, offset: span.length),
+              let range = text.textRange(from: start, to: end) else { return }
+        text.replace(range, withText: value)
+        if let position {
+            text.selectedRange = NSRange(location: position, length: 0)
+            text.scrollRangeToVisible(text.selectedRange)
+        }
+        search(keepingPosition: position != nil, from: position ?? (span.location + value.utf16.count))
+    }
+
     private func updateResults() {
+        updateEditing()
         let total = matches?.count ?? 0
         previous.isEnabled = total > 0
         nextButton.isEnabled = total > 0
@@ -224,7 +311,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
             text.showMatch(result, follow: revealResult)
             let index = current + 1
             let progress = String(localized: "\(index) of \(total)")
-            count.text = text.parts.map { progress + "\n" + $0.title(at: result.location) } ?? progress
+            count.text = parts.map { progress + "\n" + $0.title(at: result.location) } ?? progress
         } else {
             count.text = field.hasText ? String(localized: "No matches") : nil
         }
@@ -232,7 +319,7 @@ final class ToolFindBar: UIView, UITextFieldDelegate {
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        guard !isHidden, field.markedTextRange == nil else { return nil }
+        guard !isHidden, field.markedTextRange == nil, replacement?.field.markedTextRange == nil else { return nil }
         return [
             UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(forward)),
             UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(back)),

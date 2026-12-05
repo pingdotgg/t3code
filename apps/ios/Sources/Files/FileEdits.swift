@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 
 actor FileEdits {
+    static let maximumBytes = 1024 * 1024
     static let shared = FileEdits(root: URL.applicationSupportDirectory.appending(path: "FileEdits"))
     static let didChange = Notification.Name("FileEdits.didChange")
 
@@ -79,7 +80,7 @@ actor FileEdits {
         func saveIssue(retainingBOM: Bool) -> String? {
             let bom = WorkspaceDocument.bom
             let extra = retainingBOM && !text.utf8.starts(with: bom) ? bom.count : 0
-            if text.utf8.count + extra > 1024 * 1024 {
+            if text.utf8.count + extra > FileEdits.maximumBytes {
                 return String(localized: "This file would exceed the 1 MiB limit.")
             }
             if text.utf8.contains(0) { return String(localized: "This draft contains a NUL byte.") }

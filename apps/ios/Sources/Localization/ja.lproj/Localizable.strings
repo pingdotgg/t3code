@@ -982,12 +982,14 @@
 "Repair" = "修復";
 "Repeated requests" = "重複リクエスト";
 "Replace" = "置き換え";
+"Replace All" = "すべてを置き換え";
 "Replace guest link" = "ゲストリンクを置換";
 "Replace guest link?" = "ゲストリンクを置き換えますか？";
 "Replace selection" = "選択範囲を置き換え";
 "Replace the server file with your draft?" = "サーバー上のファイルを下書きで置き換えますか？";
 "Replace the webhook?" = "Webhook を置き換えますか？";
 "Replace with server version" = "サーバーの内容に置き換える";
+"Replacement" = "置き換え後のテキスト";
 "Reply" = "返信";
 "Reply to customer" = "顧客に返信";
 "Report preview" = "レポートのプレビュー";
@@ -1180,6 +1182,7 @@
 "Show in model picker" = "モデル選択に表示";
 "Show keyboard" = "キーボードを表示";
 "Show less" = "表示を減らす";
+"Show Match" = "結果を表示";
 "Show Preview" = "プレビューを表示";
 "Show replies" = "返信を表示";
 "Show skipped" = "スキップした項目を表示";

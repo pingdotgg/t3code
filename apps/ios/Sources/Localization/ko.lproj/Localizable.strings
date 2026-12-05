@@ -982,12 +982,14 @@
 "Repair" = "복구";
 "Repeated requests" = "반복 요청";
 "Replace" = "바꾸기";
+"Replace All" = "모두 바꾸기";
 "Replace guest link" = "게스트 링크 교체";
 "Replace guest link?" = "게스트 링크를 교체할까요?";
 "Replace selection" = "선택한 텍스트 바꾸기";
 "Replace the server file with your draft?" = "서버 파일을 초안으로 바꿀까요?";
 "Replace the webhook?" = "웹훅을 교체할까요?";
 "Replace with server version" = "서버 버전으로 교체";
+"Replacement" = "바꿀 내용";
 "Reply" = "답글";
 "Reply to customer" = "고객에게 답변";
 "Report preview" = "보고서 미리보기";
@@ -1180,6 +1182,7 @@
 "Show in model picker" = "모델 선택기에 표시";
 "Show keyboard" = "키보드 표시";
 "Show less" = "간략히 보기";
+"Show Match" = "결과 보기";
 "Show Preview" = "미리 보기 표시";
 "Show replies" = "답글 표시";
 "Show skipped" = "건너뛴 항목 표시";

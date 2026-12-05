@@ -982,12 +982,14 @@
 "Repair" = "修复";
 "Repeated requests" = "重复请求";
 "Replace" = "替换";
+"Replace All" = "全部替换";
 "Replace guest link" = "替换访客链接";
 "Replace guest link?" = "替换访客链接？";
 "Replace selection" = "替换所选内容";
 "Replace the server file with your draft?" = "用你的草稿替换服务器上的文件？";
 "Replace the webhook?" = "替换 Webhook？";
 "Replace with server version" = "替换为服务器版本";
+"Replacement" = "替换文本";
 "Reply" = "回复";
 "Reply to customer" = "回复客户";
 "Report preview" = "报告预览";
@@ -1180,6 +1182,7 @@
 "Show in model picker" = "在模型列表中显示";
 "Show keyboard" = "显示键盘";
 "Show less" = "收起";
+"Show Match" = "显示匹配项";
 "Show Preview" = "显示预览";
 "Show replies" = "显示回复";
 "Show skipped" = "显示已跳过的步骤";

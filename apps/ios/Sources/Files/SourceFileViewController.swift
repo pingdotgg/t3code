@@ -124,6 +124,8 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     private var editKey: FileEdits.Key
     private var line: Int?
     private let text = InlineSourceTextView()
+    private lazy var search = ToolFindBar(text: text)
+    private lazy var searchHeight = search.heightAnchor.constraint(equalToConstant: 0)
     private var resumeEdit: Bool
     private var focusOnReturn = false
     private var serverCopy = false
@@ -197,13 +199,27 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         notice.isHidden = true
         notice.clipsToBounds = true
         view.addSubview(notice)
+        search.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(search)
+        text.searchBar = search
+        text.accessibilityBeginReading = { [weak text] in text?.beginReadingScroll() }
+        search.onReplacementError = { [weak self] message in
+            // A replacement error must leave any recovery or conflict notice available.
+            let alert = UIAlertController(title: String(localized: "Replace"), message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
+            self?.present(alert, animated: true)
+        }
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             notice.topAnchor.constraint(equalTo: safe.topAnchor),
             notice.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             notice.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             noNotice,
-            text.topAnchor.constraint(equalTo: notice.bottomAnchor),
+            search.topAnchor.constraint(equalTo: notice.bottomAnchor),
+            search.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 8),
+            search.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -8),
+            searchHeight,
+            text.topAnchor.constraint(equalTo: search.bottomAnchor),
             text.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             text.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             text.keyboardConstraint(in: view),
@@ -247,6 +263,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         if changed || writing != nil { persist(immediate: true) }
         super.viewWillTransition(to: size, with: coordinator)
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let size = view.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 8, dy: 0).size
+        searchHeight.constant = search.isHidden ? 0 : search.sizeThatFits(size).height
     }
 
     override func viewDidLayoutSubviews() {
@@ -366,7 +388,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
         let find = UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) {
             [weak self] _ in
-            self?.text.findInteraction?.presentFindNavigator(showingReplace: false)
+            self?.search.open()
         }
         let refresh = UIAction(title: String(localized: "Reload"), image: UIImage(systemName: "arrow.clockwise")) {
             [weak self] _ in
@@ -412,8 +434,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 sizes: sizes, category: category, width: available)
             guard let self, !Task.isCancelled, text.markedTextRange == nil else { return }
             text.preservingReadingPosition {
-                if self.edit == nil { self.text.attributedText = styled }
-                else { self.text.applyCodeStyle(styled) }
+                if self.edit != nil || (!self.search.isHidden && self.text.text.utf8.elementsEqual(styled.string.utf8)) {
+                    self.text.applyCodeStyle(styled)
+                } else {
+                    self.text.attributedText = styled
+                }
                 if styled.length == 0 { self.text.font = font }
                 self.text.showLines(starts, font: font)
             }
@@ -520,7 +545,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             // Removing a navigation prompt on the cover can leave the bar over line one.
             showNotice(String(localized: "Recovered unsaved edits"), recovery: true)
         }
-        text.findInteraction?.dismissFindNavigator()
+        search.close()
         let replace = !text.text.utf8.elementsEqual(draft.text.utf8) || renderedMarkdown
         if replace || !text.hasLineNumbers {
             let font = ReadingSizes.current.codeFont(for: traitCollection.preferredContentSizeCategory, base: 14)
@@ -611,11 +636,11 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         guard let edit else { return [] }
         var actions: [UIMenuElement] = []
         actions.append(UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) {
-            [weak self] _ in self?.text.findInteraction?.presentFindNavigator(showingReplace: false)
+            [weak self] _ in self?.search.open()
         })
         if canEditDraft {
             actions.append(UIAction(title: String(localized: "Replace"), image: UIImage(systemName: "arrow.left.arrow.right")) {
-                [weak self] _ in self?.text.findInteraction?.presentFindNavigator(showingReplace: true)
+                [weak self] _ in self?.search.open(replacing: true)
             })
         }
         if let undo = text.undoManager, canEditDraft {
@@ -773,9 +798,24 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        guard edit != nil, canEditDraft else { return nil }
-        return [UIKeyCommand(input: "s", modifierFlags: .command, action: #selector(save))]
+        var keys = [UIKeyCommand(input: "f", modifierFlags: .command, action: #selector(findInFile))]
+        if !search.isHidden {
+            keys.append(UIKeyCommand(input: "g", modifierFlags: .command, action: #selector(nextMatch)))
+            keys.append(UIKeyCommand(input: "g", modifierFlags: [.command, .shift], action: #selector(previousMatch)))
+        }
+        if text.isEditable {
+            keys.append(UIKeyCommand(input: "f", modifierFlags: [.command, .alternate], action: #selector(replaceInFile)))
+        }
+        if edit != nil, canEditDraft {
+            keys.append(UIKeyCommand(input: "s", modifierFlags: .command, action: #selector(save)))
+        }
+        return keys
     }
+
+    @objc private func findInFile() { search.open() }
+    @objc private func replaceInFile() { search.open(replacing: true) }
+    @objc private func nextMatch() { search.forward() }
+    @objc private func previousMatch() { search.back() }
 
     func textViewDidChange(_ textView: UITextView) {
         guard edit != nil, !saving else { return }
@@ -855,6 +895,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         let enabled = canEditDraft && !saving
         if text.isEditable != enabled {
             text.isEditable = enabled
+            search.updateEditing()
             notifyEditorChanged()
         }
     }
@@ -878,7 +919,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         request?.cancel()
         request = nil
         text.resignFirstResponder()
-        text.findInteraction?.dismissFindNavigator()
+        search.close()
         text.isEditable = false
         Self.editors.remove(self)
         edit = nil

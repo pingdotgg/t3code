@@ -982,12 +982,14 @@
 "Repair" = "Reparera";
 "Repeated requests" = "Upprepade anrop";
 "Replace" = "Ersätt";
+"Replace All" = "Ersätt allt";
 "Replace guest link" = "Ersätt gästlänk";
 "Replace guest link?" = "Ersätta gästlänken?";
 "Replace selection" = "Ersätt markering";
 "Replace the server file with your draft?" = "Ersätta filen på servern med ditt utkast?";
 "Replace the webhook?" = "Ersätta webhooken?";
 "Replace with server version" = "Ersätt med serverversionen";
+"Replacement" = "Ersättningstext";
 "Reply" = "Svara";
 "Reply to customer" = "Svara kunden";
 "Report preview" = "Förhandsvisning av rapporten";
@@ -1180,6 +1182,7 @@
 "Show in model picker" = "Visa i modellväljaren";
 "Show keyboard" = "Visa tangentbordet";
 "Show less" = "Visa mindre";
+"Show Match" = "Visa träff";
 "Show Preview" = "Visa förhandsvisning";
 "Show replies" = "Visa svar";
 "Show skipped" = "Visa överhoppade";

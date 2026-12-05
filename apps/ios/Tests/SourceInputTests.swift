@@ -117,6 +117,41 @@ final class SourceInputTests: XCTestCase {
     }
 
     @MainActor
+    func testReplaceEditsTheChosenMatchAndUndoRestoresTheDraftWhileSearchHasFocus() async throws {
+        let editor = InlineSourceTextView()
+        editor.frame = CGRect(x: 0, y: 100, width: 400, height: 240)
+        try await editor.show(in: self)
+        let draft = Draft()
+        editor.delegate = draft
+        let original = "// 🗺️\r\nlet map = load(map)"
+        editor.text = original
+        editor.selectedRange = NSRange(location: 0, length: 0)
+        let find = ToolFindBar(text: editor)
+        editor.searchBar = find
+        editor.superview?.addSubview(find)
+        find.open(replacing: true)
+        let query = try XCTUnwrap(find.subviews.compactMap { $0 as? UISearchTextField }.first)
+        query.text = "map"
+        query.sendActions(for: .editingChanged)
+        await find.searching?.value
+        find.forward()
+        let row = try XCTUnwrap(find.subviews.compactMap { $0 as? SourceReplacement }.first)
+        XCTAssertTrue(row.field.becomeFirstResponder())
+        row.field.text = "savedMap"
+        let replace = try XCTUnwrap(row.arrangedSubviews.compactMap { $0 as? UIButton }.first)
+        // After a manual scroll, the first tap must show the target before changing it.
+        editor.beginReadingScroll()
+        replace.sendActions(for: .touchUpInside)
+        XCTAssertEqual(editor.text, original)
+        replace.sendActions(for: .touchUpInside)
+        await find.searching?.value
+        XCTAssertEqual(draft.text, "// 🗺️\r\nlet map = load(savedMap)")
+        try XCTUnwrap(editor.undoManager).undo()
+        await find.searching?.value
+        XCTAssertEqual(draft.text, original)
+    }
+
+    @MainActor
     func testRestoringAfterReflowKeepsTheSameTextAtTheTopAndTheSelection() throws {
         let editor = InlineSourceTextView()
         editor.font = .monospacedSystemFont(ofSize: 14, weight: .regular)

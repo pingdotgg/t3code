@@ -7,7 +7,8 @@ struct SourcePosition: Codable, Sendable, Equatable {
     var showsCaret: Bool?
 }
 
-final class InlineSourceTextView: AccessibleTextView {
+final class InlineSourceTextView: AccessibleTextView, FindText {
+    weak var searchBar: ToolFindBar?
     private var lineStarts: [Int] = []
     var hasLineNumbers: Bool { !lineStarts.isEmpty }
     private var labels: [UILabel] = []
@@ -17,7 +18,9 @@ final class InlineSourceTextView: AccessibleTextView {
     private var lastSize = CGSize.zero
     private var caretWasVisible = false
     private var followedInsertion: (range: NSRange, atTop: Bool, distance: CGFloat?)?
-    private var findSelection: NSRange?
+    private var match: NSRange?
+    private var followsMatch = false
+    private var markers: [UIView] = []
     private var reading: SourcePosition?
     private var positioning = false
     private var repairedViewport = false
@@ -33,7 +36,7 @@ final class InlineSourceTextView: AccessibleTextView {
         textColor = .label
         textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 24, right: 12)
         keyboardDismissMode = .interactive
-        isFindInteractionEnabled = true
+        accessibilityBeginReading = { [weak self] in self?.beginReadingScroll() }
         accessibilityIdentifier = "file.contents"
         autocapitalizationType = .none
         autocorrectionType = .no
@@ -70,36 +73,81 @@ final class InlineSourceTextView: AccessibleTextView {
 
     func rememberReadingPosition() {
         // A deliberate scroll chooses the top line even if the caret is still visible.
-        reading = isEditable && selectedRange.length == 0 ? sourcePosition : nil
+        reading = sourcePosition
         reading?.showsCaret = false
     }
 
     // Reattaching a focused editor can animate back to the caret after layout.
     func finishAutomaticScroll() {
-        guard isEditable, !isTracking, !isDecelerating,
-              let reading, reading.selection == selectedRange, findInteraction?.isFindNavigatorVisible != true else { return }
+        guard !isTracking, !isDecelerating, let reading, reading.selection == selectedRange else { return }
         showAnchor(reading)
     }
 
     func beginReadingScroll() {
         highlight = nil
         followedInsertion = nil
-        findSelection = nil
+        followsMatch = false
+        searchBar?.beganReading()
         reading = nil
     }
 
-    override func scrollRangeToVisible(_ range: UITextRange, inDocument document: (any NSCopying & NSObjectProtocol)?) {
-        super.scrollRangeToVisible(range, inDocument: document)
-        let start = offset(from: beginningOfDocument, to: range.start)
-        findSelection = NSRange(location: start, length: offset(from: range.start, to: range.end))
+    override func find(_ sender: Any?) { searchBar?.open() }
+    override func findAndReplace(_ sender: Any?) { if isEditable { searchBar?.open(replacing: true) } }
+    override func findNext(_ sender: Any?) { searchBar?.forward() }
+    override func findPrevious(_ sender: Any?) { searchBar?.back() }
+
+    var searchSource: String { textStorage.string }
+    var searchOffset: Int { match?.location ?? selectedRange.location }
+
+    func clearHighlight(keepPosition: Bool) {
+        if keepPosition, searchBar?.isHidden == false { rememberReadingPosition() }
+        match = nil
+        followsMatch = false
+        for marker in markers { marker.isHidden = true }
+    }
+
+    func showMatch(_ result: NSRange, follow: Bool) {
+        guard NSMaxRange(result) <= textStorage.length else { return }
+        highlight = nil
+        match = result
+        followsMatch = follow
+        setNeedsLayout()
+        guard follow else { return }
+        reading = nil
+        followedInsertion = nil
+        selectedRange = result
         repairedViewport = false
         // A distant match can have the same estimated rectangle as a visible line.
         if let layout = textLayoutManager, let content = layout.textContentManager,
-           let location = content.location(content.documentRange.location, offsetBy: start),
+           let location = content.location(content.documentRange.location, offsetBy: result.location),
            let visible = layout.textViewportLayoutController.viewportRange, !visible.contains(location) {
             layout.textViewportLayoutController.relocateViewport(to: location)
         }
-        setNeedsLayout()
+    }
+
+    // Draw only the visible part. Changing the document's attributes would
+    // mix the search highlight into syntax updates, copied text and Undo.
+    private func positionMatch() {
+        var used = 0
+        defer { for marker in markers.dropFirst(used) { marker.isHidden = true } }
+        guard let match, let visibleCharacters else { return }
+        let part = NSIntersectionRange(match, visibleCharacters)
+        guard part.length > 0, let from = position(from: beginningOfDocument, offset: part.location),
+              let to = position(from: from, offset: part.length), let range = textRange(from: from, to: to) else { return }
+        for piece in selectionRects(for: range) where piece.rect.intersects(bounds) && !piece.rect.isEmpty {
+            if used == markers.count {
+                let marker = UIView()
+                marker.isUserInteractionEnabled = false
+                marker.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.25)
+                marker.layer.borderColor = UIColor.systemOrange.cgColor
+                marker.layer.borderWidth = 1
+                addSubview(marker)
+                markers.append(marker)
+            }
+            markers[used].frame = piece.rect
+            markers[used].isHidden = false
+            used += 1
+        }
     }
 
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
@@ -261,6 +309,8 @@ final class InlineSourceTextView: AccessibleTextView {
         guard textStorage.editedMask.contains(.editedCharacters) else { return }
         highlight = nil
         reading = nil
+        match = nil
+        searchBar?.search(keepingPosition: true)
         guard hasLineNumbers else { return }
         guard isEditable, textStorage.length <= WorkspaceDocument.formattingLimit else {
             lineStarts = []
@@ -303,20 +353,19 @@ final class InlineSourceTextView: AccessibleTextView {
         lastSize = bounds.size
         if reading?.selection != selectedRange { reading = nil }
         if followedInsertion?.range != selectedRange { followedInsertion = nil }
-        let finding = findInteraction?.isFindNavigatorVisible == true
-        // On the cover UIKit can move Find above the keyboard while still
-        // reporting its inset at the top. Let the last line clear either edge.
-        let top = adjustedContentInset.top
-        let bottom = adjustedContentInset.bottom - contentInset.bottom
-        let extra = finding ? max(0, top - bottom) : 0
-        if contentInset.bottom != extra { contentInset.bottom = extra }
-        if finding {
-            reading = nil
-            followedInsertion = nil
+        if reading != nil {
+            finishAutomaticScroll()
+            return
+        }
+        if followsMatch, match != selectedRange {
+            followsMatch = false
+            searchBar?.beganReading()
+        }
+        if followsMatch {
             caretWasVisible = false
+            let top = adjustedContentInset.top, bottom = adjustedContentInset.bottom
             let height = bounds.height - top - bottom
-            guard findSelection == selectedRange, !isTracking, !isDecelerating,
-                  height > 0, let range = selectedTextRange else { return }
+            guard !isTracking, !isDecelerating, height > 0, let range = selectedTextRange else { return }
             let first = caretRect(for: range.start)
             let span = first.union(caretRect(for: range.end))
             let match = span.height <= height ? span : first
@@ -328,10 +377,9 @@ final class InlineSourceTextView: AccessibleTextView {
             if abs(contentOffset.y - target) > 0.5 { contentOffset.y = target }
             return
         }
-        findSelection = nil
         // Closing the Duo resigns keyboard focus. Keep the edited or manually
         // chosen line through the resize even when the keyboard stays down.
-        guard isEditable, isFirstResponder || followedInsertion != nil || reading != nil,
+        guard isEditable, isFirstResponder || followedInsertion != nil,
               bounds.height > 0, var caret = insertion else {
             caretWasVisible = false
             return
@@ -339,11 +387,8 @@ final class InlineSourceTextView: AccessibleTextView {
         // A display change can adjust the offset again after the last resize.
         // Follow the insertion until the user scrolls or moves the selection.
         let follow = followedInsertion != nil || (resized && caretWasVisible)
-        // TextKit can rewrap the anchor after the final size change.
-        if let reading, !isTracking, !isDecelerating {
-            showAnchor(reading)
-        } else if followedInsertion?.atTop == true, !isTracking, !isDecelerating,
-                  caret.maxY <= bounds.height - adjustedContentInset.top - adjustedContentInset.bottom {
+        if followedInsertion?.atTop == true, !isTracking, !isDecelerating,
+           caret.maxY <= bounds.height - adjustedContentInset.top - adjustedContentInset.bottom {
             // UIKit can center the caret when the keyboard splits, even if the
             // first line and insertion still fit together.
             let top = -adjustedContentInset.top
@@ -385,7 +430,7 @@ final class InlineSourceTextView: AccessibleTextView {
     // out the span between them together, once for this size.
     private func scheduleViewportCheck() {
         guard !repairedViewport, !checkingViewport,
-              reading != nil || followedInsertion != nil || findSelection != nil else { return }
+              reading != nil || followedInsertion != nil || followsMatch else { return }
         checkingViewport = true
         DispatchQueue.main.async { [weak self] in self?.checkViewport() }
     }
@@ -393,7 +438,7 @@ final class InlineSourceTextView: AccessibleTextView {
     private func checkViewport() {
         checkingViewport = false
         guard !isTracking, !isDecelerating,
-              let index = reading?.anchor ?? followedInsertion?.range.location ?? findSelection?.location,
+              let index = reading?.anchor ?? followedInsertion?.range.location ?? (followsMatch ? match?.location : nil),
               let layout = textLayoutManager, let content = layout.textContentManager,
               layout.textViewportLayoutController.viewportBounds.intersects(
                 bounds.offsetBy(dx: -textContainerInset.left, dy: -textContainerInset.top)),
@@ -425,17 +470,22 @@ final class InlineSourceTextView: AccessibleTextView {
         return index
     }
 
+    private var visibleCharacters: NSRange? {
+        guard let layout = textLayoutManager, let content = layout.textContentManager,
+              let visible = layout.textViewportLayoutController.viewportRange else { return nil }
+        let start = content.offset(from: content.documentRange.location, to: visible.location)
+        return NSRange(location: start, length: content.offset(from: visible.location, to: visible.endLocation))
+    }
+
     // Only number paragraphs in the laid-out page. Estimated rectangles for
     // nearby offscreen lines can land on top of these labels after a resize.
     private var visibleLines: Range<Int> {
-        guard let layout = textLayoutManager, let content = layout.textContentManager,
-              let visible = layout.textViewportLayoutController.viewportRange else {
+        guard let visible = visibleCharacters else {
             let point = CGPoint(x: textContainerInset.left, y: bounds.minY)
             guard let first = closestPosition(to: point) else { return lineStarts.indices }
             return max(0, firstLine(after: offset(from: beginningOfDocument, to: first)) - 1)..<lineStarts.count
         }
-        let start = content.offset(from: content.documentRange.location, to: visible.location)
-        let end = content.offset(from: content.documentRange.location, to: visible.endLocation)
+        let start = visible.location, end = NSMaxRange(visible)
         let first = max(0, firstLine(after: start) - 1)
         return first..<firstLine(after: end == textStorage.length ? end : max(start, end - 1))
     }
@@ -461,6 +511,7 @@ final class InlineSourceTextView: AccessibleTextView {
         defer { positioning = false }
         keepPosition()
         scheduleViewportCheck()
+        if match != nil { positionMatch() }
         if let highlight,
            let start = position(from: beginningOfDocument, offset: highlight.start),
            let end = position(from: beginningOfDocument, offset: highlight.end) {

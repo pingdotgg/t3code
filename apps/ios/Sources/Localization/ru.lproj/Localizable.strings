@@ -982,12 +982,14 @@
 "Repair" = "Исправить";
 "Repeated requests" = "Повторные запросы";
 "Replace" = "Заменить";
+"Replace All" = "Заменить все";
 "Replace guest link" = "Заменить гостевую ссылку";
 "Replace guest link?" = "Заменить гостевую ссылку?";
 "Replace selection" = "Заменить выделенное";
 "Replace the server file with your draft?" = "Заменить файл на сервере вашим черновиком?";
 "Replace the webhook?" = "Заменить вебхук?";
 "Replace with server version" = "Заменить версией с сервера";
+"Replacement" = "Текст замены";
 "Reply" = "Ответить";
 "Reply to customer" = "Ответить клиенту";
 "Report preview" = "Предпросмотр отчёта";
@@ -1180,6 +1182,7 @@
 "Show in model picker" = "Показывать при выборе модели";
 "Show keyboard" = "Показать клавиатуру";
 "Show less" = "Показать меньше";
+"Show Match" = "К совпадению";
 "Show Preview" = "Показать предпросмотр";
 "Show replies" = "Показать ответы";
 "Show skipped" = "Показать пропущенные";
