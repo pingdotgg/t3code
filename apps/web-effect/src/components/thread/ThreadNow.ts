@@ -53,7 +53,7 @@ import { LinkedThreadTarget } from "../panel/panelRequest.ts";
 import { threadApiErrorText, ThreadApi } from "../../services/ThreadApi.ts";
 import { Button, Dialog, InlineButton, inlineButtonClass, Popover, Toast } from "../../ui/index.ts";
 import { LucideIcon } from "../../ui/Lucide.ts";
-import { FollowOutputEnd } from "./mounts.ts";
+import { FollowOutputEnd, MarkTextCutOff } from "./mounts.ts";
 import {
   linkedThreadOpenOf,
   LiveLinkedThreadOpen,
@@ -84,6 +84,8 @@ function nowLine<Msg, R>(
     readonly title: View.Input<Msg, R>;
     readonly description?: View.Input<Msg, R>;
     readonly actions?: View.Input<Msg, R>;
+    /** Marks the line `data-text-cut-off` while its text does not fit; see `MarkTextCutOff`. */
+    readonly measureCutOff?: boolean;
   },
 ) {
   return h.div
@@ -96,7 +98,7 @@ function nowLine<Msg, R>(
         .attr("aria-hidden", "true")
         .class("flex size-3.5 shrink-0 self-center items-center justify-center")
         .children(line.icon),
-      h.span
+      (line.measureCutOff === true ? h.span.onMount(MarkTextCutOff({})) : h.span)
         .class("min-w-0 truncate")
         .children(
           line.title,
@@ -311,6 +313,8 @@ export const BackgroundWorkLineMessage = UiSchema.TaggedEnum({
   ElapsedStopRetry: {},
   PressedDetails: {},
   ClosedDetails: {},
+  /** The probed command printed its first output. */
+  SawCommandOutput: {},
   PressedOpenSubagent: { threadId: ThreadId },
   PressedOpenRemoteSubagent: { child: RemoteSubagent, intent: SideThreadIntent },
   RightClickedRemoteSubagent: { child: RemoteSubagent, x: Schema.Number, y: Schema.Number },
@@ -403,28 +407,74 @@ function label(h: LineH, entry: Entry, text: string) {
 }
 
 /**
+ * apps/web BackgroundWorkDetails' sections, and whether each adds anything to the line, whose lone
+ * task reads `lineLabel`.
+ */
+function detailSectionsOf(
+  work: BackgroundWork,
+  m: M,
+  streamsOutput: boolean,
+  lineLabel: string | undefined,
+) {
+  return work.map(({ task, detail }) => {
+    const command = task.command ?? detail?.command ?? undefined;
+    const description = task.description?.trim();
+    const describedApart = !!description && description !== command?.trim();
+    const title = describedApart
+      ? description
+      : command
+        ? m(msg({ context: "title of a background shell command" })`Command`)
+        : kindLabel(task.kind, m);
+    const itemId = task.itemId ?? detail?.commandItemId ?? null;
+    const outputItemId =
+      itemId !== null && streamsOutput && detail?.running === true ? itemId : null;
+    const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
+    const remoteChild = task.kind === "subagent" ? (detail?.remoteChild ?? null) : null;
+    const addsToLine =
+      (describedApart && description !== lineLabel) ||
+      (!!command && command.trim() !== lineLabel) ||
+      childThreadId !== undefined ||
+      remoteChild !== null;
+    return { task, detail, command, title, outputItemId, childThreadId, remoteChild, addsToLine };
+  });
+}
+
+/** The line's lone task, and the running command's output to watch until it prints anything. */
+function loneSection(
+  work: BackgroundWork,
+  m: M,
+  streamsOutput: boolean,
+  outputSeenFor: TurnItemId | null,
+) {
+  const presentation = presentPendingBackgroundWork(
+    work.map((entry) => entry.task),
+    m,
+  );
+  const lineLabel = presentation?.items.length === 1 ? presentation.items[0]?.label : undefined;
+  const sections = detailSectionsOf(work, m, streamsOutput, lineLabel);
+  const [only] = sections.length === 1 ? sections : [];
+  const probedItemId =
+    only && !only.addsToLine && only.outputItemId !== outputSeenFor ? only.outputItemId : null;
+  // Opening a dialog that only repeats the line is noise, unless the line is cut off.
+  const repeatsLine =
+    !!only &&
+    !only.addsToLine &&
+    (only.outputItemId === null || only.outputItemId !== outputSeenFor);
+  return { sections, only, probedItemId, repeatsLine };
+}
+
+/**
  * apps/web BackgroundWorkDetails: one section per task, with its highlighted command, the live
  * output of a command still running, and its subagent link.
  */
 function detailSections(
   h: LineH,
   m: M,
-  work: BackgroundWork,
+  sections: ReturnType<typeof detailSectionsOf>,
   props: typeof BackgroundWorkLineProps.Type,
 ) {
   return h.div.class("space-y-5").children(
-    work.map(({ task, detail }) => {
-      const command = task.command ?? detail?.command ?? undefined;
-      const description = task.description?.trim();
-      const title =
-        description && description !== command?.trim()
-          ? description
-          : command
-            ? m(msg({ context: "title of a background shell command" })`Command`)
-            : kindLabel(task.kind, m);
-      const itemId = task.itemId ?? detail?.commandItemId ?? null;
-      const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
-      const remoteChild = task.kind === "subagent" ? (detail?.remoteChild ?? null) : null;
+    sections.map(({ task, detail, command, title, outputItemId, childThreadId, remoteChild }) => {
       return h.section
         .key(task.taskId)
         .class("space-y-2 text-sm")
@@ -452,16 +502,14 @@ function detailSections(
                   props: { command, appearance: props.appearance },
                 }),
               ),
-          itemId !== null &&
-            props.streamsOutput &&
-            detail?.running === true &&
+          outputItemId !== null &&
             h.div.class("font-mono text-xs whitespace-pre-wrap break-words").children(
               CommandOutputPanel(h, {
-                key: `output:${task.taskId}:${itemId}`,
+                key: `output:${task.taskId}:${outputItemId}`,
                 props: {
                   environmentId: props.environmentId,
-                  threadId: task.sourceThreadId ?? detail.threadId,
-                  itemId,
+                  threadId: task.sourceThreadId ?? detail?.threadId ?? props.threadId,
+                  itemId: outputItemId,
                   appearance: props.appearance,
                 },
               }),
@@ -504,6 +552,8 @@ export const BackgroundWorkLine = Html.component({
   model: Schema.Struct({
     stop: Schema.NullOr(StopRequest),
     detailsOpen: Schema.Boolean,
+    /** The lone running command whose output has printed something, which Details then adds. */
+    outputSeenFor: Schema.NullOr(TurnItemId),
   }),
   message: BackgroundWorkLineMessage,
   events: BackgroundWorkLineEvents,
@@ -513,6 +563,33 @@ export const BackgroundWorkLine = Html.component({
       query: LiveBackgroundWork,
       args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
       restore: false,
+    },
+    // Only the output says whether a running command has printed anything, so watch it until the
+    // first text arrives, then stop. A silent command sends nothing after the first frame.
+    probe: {
+      query: LiveCommandOutput,
+      args: ({ props, model, queries, reads }) => {
+        const { only, probedItemId } = loneSection(
+          workOf(queries.work),
+          messagesFor(reads.i18n.locale),
+          props.streamsOutput,
+          model.outputSeenFor,
+        );
+        return only === undefined || probedItemId === null
+          ? undefined
+          : {
+              environmentId: props.environmentId,
+              threadId: only.task.sourceThreadId ?? only.detail?.threadId ?? props.threadId,
+              itemId: probedItemId,
+            };
+      },
+      restore: false,
+      onChange: (result) => {
+        const output = Option.getOrNull(AsyncResult.value(result));
+        return output !== null && output.text.length > 0
+          ? BackgroundWorkLineMessage.SawCommandOutput()
+          : undefined;
+      },
     },
     // Where each remote task's thread opens, read while Details shows its buttons.
     remoteOpens: {
@@ -533,7 +610,7 @@ export const BackgroundWorkLine = Html.component({
   restore: (model) => ({ ...model, detailsOpen: false }),
 })
   .make({
-    init: () => ({ stop: null, detailsOpen: false }),
+    init: () => ({ stop: null, detailsOpen: false, outputSeenFor: null }),
     update: {
       PressedStop: ($) => {
         const work = workOf($.queries.work);
@@ -549,6 +626,15 @@ export const BackgroundWorkLine = Html.component({
       ElapsedStopRetry: ($) => $.evolve({ stop: null }),
       PressedDetails: ($) => $.evolve({ detailsOpen: true }),
       ClosedDetails: ($) => $.evolve({ detailsOpen: false }),
+      SawCommandOutput: ($) => {
+        const { probedItemId } = loneSection(
+          workOf($.queries.work),
+          messagesFor($.reads.i18n.locale),
+          $.props.streamsOutput,
+          $.model.outputSeenFor,
+        );
+        return probedItemId === null ? $ : $.evolve({ outputSeenFor: probedItemId });
+      },
       PressedOpenSubagent: ($, { threadId }) =>
         $.evolve({ detailsOpen: false }).emit(
           BackgroundWorkLineEvents.RequestedOpenThread({ threadId }),
@@ -632,6 +718,12 @@ export const BackgroundWorkLine = Html.component({
         )[0];
       const startedAtMs = only?.entry.line?.startedAtMs ?? null;
       const isStopping = stopping(model.stop, work);
+      const { sections, repeatsLine } = loneSection(
+        work,
+        m,
+        h.props.streamsOutput,
+        model.outputSeenFor,
+      );
       // apps/web styles a lone command label inside its title; the title splits around it.
       const styledOnly =
         only !== undefined &&
@@ -671,7 +763,10 @@ export const BackgroundWorkLine = Html.component({
               .trigger(h.button)
               .attr("type", "button")
               .attr("data-slot", "inline-button")
-              .class(inlineButtonClass())
+              .class(
+                inlineButtonClass(),
+                repeatsLine ? "hidden in-data-text-cut-off:inline-flex" : "",
+              )
               .children(m(msg("Details"))),
             Dialog.Content(h, dialog, {
               resolve: m,
@@ -679,7 +774,7 @@ export const BackgroundWorkLine = Html.component({
                 Dialog.Header(h).children(
                   Dialog.Title(h, dialog).children(m(msg("Background work"))),
                 ),
-                Dialog.Panel(h).children(detailSections(h, m, work, h.props)),
+                Dialog.Panel(h).children(detailSections(h, m, sections, h.props)),
               ],
             }),
           ),
@@ -695,6 +790,7 @@ export const BackgroundWorkLine = Html.component({
               rows.every((row) => row.item.kind !== "subagent") ? Terminal : CircleDashed,
             ),
             title,
+            measureCutOff: repeatsLine,
             description:
               description !== null && (typeof description !== "object" || description.length > 0)
                 ? description
@@ -719,6 +815,7 @@ export const BackgroundWorkLine = Html.component({
   .pipe(
     Component.provide([
       LiveBackgroundWork.layer,
+      LiveCommandOutput.layer,
       StopBackgroundWork.layer,
       LiveLinkedThreadOpen.layer,
       ShowNativeMenu.layer,

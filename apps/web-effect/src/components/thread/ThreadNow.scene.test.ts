@@ -20,7 +20,7 @@ import {
   ThreadNowMessage,
   ThreadSyncStatus,
 } from "./ThreadNow.ts";
-import { FollowOutputEnd } from "./mounts.ts";
+import { FollowOutputEnd, MarkTextCutOff } from "./mounts.ts";
 
 const environmentId = EnvironmentId.make("env-1");
 const threadId = ThreadId.make("thread-1");
@@ -80,6 +80,7 @@ describe("BackgroundWorkLine", () => {
       });
       s.shared(I18n, { locale: "en" })
         .loaded("work", shell)
+        .expectMount(MarkTextCutOff({}))
         .expect(Locator.text("Running · pnpm dev"))
         .toExist()
         .click(button("Stop"))
@@ -208,6 +209,66 @@ describe("BackgroundWorkLine", () => {
             threadId: remoteThreadId,
           }),
         );
+    }),
+  );
+
+  it.effect("Details shows only when it adds to the line or the line is cut off (#49162)", () =>
+    Effect.gen(function* () {
+      const details = button("Details");
+      const lone = yield* HtmlScene.make(BackgroundWorkLine, {
+        environmentId,
+        threadId,
+        stopDisabled: false,
+        streamsOutput: false,
+        appearance: "dark",
+        hidden: false,
+      });
+      lone
+        .shared(I18n, { locale: "en" })
+        .loaded("work", shell)
+        .expectMount(MarkTextCutOff({}))
+        .expect(details.pipe(Locator.and(Locator.className("hidden"))))
+        .toExist()
+        .expect(details.pipe(Locator.and(Locator.className("in-data-text-cut-off:inline-flex"))))
+        .toExist();
+
+      const several = yield* HtmlScene.make(BackgroundWorkLine, {
+        environmentId,
+        threadId,
+        stopDisabled: true,
+        streamsOutput: false,
+        appearance: "dark",
+        hidden: false,
+      });
+      several
+        .shared(I18n, { locale: "en" })
+        .loaded("work", subagents)
+        .expect(details.pipe(Locator.and(Locator.className("hidden"))))
+        .toBeAbsent();
+
+      // A running command's Details shows once its output printed something.
+      const itemId = TurnItemId.make("bash-1");
+      const running: BackgroundWork = shell.map((entry) => ({
+        ...entry,
+        detail: entry.line === null ? null : { ...entry.line, commandItemId: itemId },
+      }));
+      const printing = yield* HtmlScene.make(BackgroundWorkLine, {
+        environmentId,
+        threadId,
+        stopDisabled: false,
+        streamsOutput: true,
+        appearance: "dark",
+        hidden: false,
+      });
+      printing
+        .shared(I18n, { locale: "en" })
+        .loaded("work", running)
+        .expectMount(MarkTextCutOff({}))
+        .expect(details.pipe(Locator.and(Locator.className("hidden"))))
+        .toExist()
+        .loaded("probe", { text: "ready", truncated: false, running: true })
+        .expect(details.pipe(Locator.and(Locator.className("hidden"))))
+        .toBeAbsent();
     }),
   );
 

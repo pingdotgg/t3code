@@ -675,6 +675,36 @@ export const FollowOutputEnd = Mount.make("FollowOutputEnd", { args: {} }, (node
 );
 
 /**
+ * apps/web ThreadNowLine's measure: marks the line `data-text-cut-off` while its text does not
+ * fit, so actions that only repeat the text show then. New text can overflow without a resize.
+ */
+export const MarkTextCutOff = Mount.make("MarkTextCutOff", { args: {} }, (node: HTMLElement) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const measure = () =>
+        node.parentElement?.toggleAttribute(
+          "data-text-cut-off",
+          node.scrollWidth > node.clientWidth,
+        );
+      measure();
+      if (typeof ResizeObserver === "undefined" || typeof MutationObserver === "undefined") {
+        return null;
+      }
+      const resize = new ResizeObserver(measure);
+      resize.observe(node);
+      const mutation = new MutationObserver(measure);
+      mutation.observe(node, { childList: true, subtree: true, characterData: true });
+      return { resize, mutation };
+    }),
+    (observers) =>
+      Effect.sync(() => {
+        observers?.resize.disconnect();
+        observers?.mutation.disconnect();
+      }),
+  ).pipe(Effect.as(Component.noop)),
+);
+
+/**
  * apps/web's focus on entering a thread: the composer or terminal last focused in it, else the
  * open drawer's terminal, else the composer. A coarse pointer, a sidebar row being renamed, or
  * focus already inside the thread keeps focus where it is, as does a phone-width window, where
