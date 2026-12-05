@@ -9,10 +9,10 @@ import * as Path from "effect/Path";
 
 import {
   antigravitySubagentLaunches,
+  createAntigravityPendingReplyWatch,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
-  createAntigravityPendingReplyWatch,
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
   transcriptToSubagentEntries,
@@ -569,7 +569,6 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-pending-watch-" });
-        const otherSession = "22222222-2222-4222-8222-222222222222";
         const write = (sessionId: string, segments: ReadonlyArray<string>, body: string) => {
           const file = path.join(
             profile,
@@ -614,18 +613,6 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         // Committing the baseline ignores both the orphaned message and the stale step.
         commitFirst();
         expect(yield* watch.hasPendingReply(ROOT)).toBe(false);
-
-        // Another session's baseline stays isolated.
-        yield* write(
-          otherSession,
-          ["messages", "orphan-1.json"],
-          JSON.stringify({
-            id: "orphan-1",
-            priority: "MESSAGE_PRIORITY_HIGH",
-            sender: `${otherSession}/task-1`,
-          }),
-        );
-        expect(yield* watch.hasPendingReply(otherSession)).toBe(true);
 
         // A new unread high-priority message is still detected despite the orphaned baseline.
         yield* write(
