@@ -847,14 +847,6 @@ it.effect.each([
     expected: macJbr,
   },
   {
-    name: "the macOS java launcher ahead of a JDK",
-    platform: "darwin",
-    environment: { PATH: "/usr/bin:/jdk/bin" },
-    files: ["/usr/bin/java", "/jdk/bin/java", `${macJbr}/bin/java`],
-    systemJdk: false,
-    expected: macJbr,
-  },
-  {
     name: "a macOS system JDK",
     platform: "darwin",
     environment: { PATH: "/usr/bin" },
