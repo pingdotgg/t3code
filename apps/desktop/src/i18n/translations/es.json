@@ -1,6 +1,13 @@
 {
   "eb8939d7f18bd058": "T3 Code no pudo iniciarse",
   "eb7a98801da6a8d7": "Este directorio de T3 no está disponible",
+  "16d8ef819cd71e68": [
+    "Para mantener ese servidor en ejecución, elige Usar el servidor en ejecución. T3 Code se reinicia sin su propio servidor. Después ejecuta `t3 pair --base-dir ",
+    ["home"],
+    "` y abre el enlace que muestra para conectarte."
+  ],
+  "36376190a4b2e0fa": "Salir",
+  "c22c72ab0f1db325": "Usar el servidor en ejecución",
   "0d4569fb5cff90e0": "Buscando una versión más reciente…",
   "be924a534cb8ecc5": [
     "La versión ",
@@ -31,7 +38,6 @@
   "d9798df2bfdb7606": "La política gestionada de tu organización impidió que T3 Code se iniciara. Envía los detalles de abajo a tu administrador de TI.",
   "c92718b6fe31d19d": "T3 Code no pudo iniciarse",
   "2a1bb6d6e945a5e9": "Copiar detalles",
-  "36376190a4b2e0fa": "Salir",
   "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
   "c7854618856ecd2f": [
     "Versión ",
