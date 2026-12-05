@@ -559,7 +559,14 @@ export function usePendingThreadRequests(input: {
         )
       : null;
     // Moved, they would be released by a full composer; left, they would be sent with the option.
-    if (questionTarget && !questionAttachmentsFit(questionTarget, composerDraftTarget)) {
+    if (
+      activeThreadId &&
+      questionTarget &&
+      !questionAttachmentsFit(questionTarget, composerDraftTarget, {
+        environmentId,
+        threadId: activeThreadId,
+      })
+    ) {
       toastManager.add({
         type: "error",
         title: m(msg("Make room for this answer's attachments in the composer first.")),

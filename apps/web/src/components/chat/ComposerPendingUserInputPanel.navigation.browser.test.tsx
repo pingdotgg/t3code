@@ -7,6 +7,7 @@ import {
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -25,6 +26,10 @@ import { formatInlineContextReference } from "../../lib/composerContextReference
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
+import {
+  addPreparingComposerImages,
+  countPreparingComposerImages,
+} from "./preparingComposerImages";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -392,6 +397,46 @@ it("refuses the option, without selecting or sending, while the composer has no 
   expect(store.getComposerDraft(threadDraft)?.images).toHaveLength(
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   );
+});
+
+it("refuses the option while the full composer has no slot for an answer image still compressing", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("compressing-environment");
+  const projection = questionProjection(threadRef.threadId, ["compressing"]);
+  const threadDraft = { environmentId, threadId: projection.thread.id };
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    projection.thread.id,
+    "compressing",
+    "question-0",
+  );
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={projection} />,
+  );
+  useComposerDraftStore.getState().addImages(
+    threadDraft,
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => ({
+      type: "image" as const,
+      id: `full-${index}`,
+      name: `full-${index}.png`,
+      mimeType: "image/png",
+      sizeBytes: 5,
+      previewUrl: `blob:full-${index}`,
+      file: new File([`full-${index}`], `full-${index}.png`, { type: "image/png" }),
+    })),
+  );
+  addPreparingComposerImages(questionDraft, [
+    { id: "shade", name: "shade.png", file: new File(["shade"], "shade.png"), hidden: false },
+  ]);
+
+  let taken = true;
+  await act(() => {
+    taken = requests.onSelectActivePendingUserInputOption("question-0", "Incremental");
+  });
+
+  expect(taken).toBe(false);
+  expect(countPreparingComposerImages(questionDraft)).toBe(1);
+  expect(countPreparingComposerImages(scopedThreadKey(threadDraft))).toBe(0);
 });
 
 it("gives the image back to a custom answer restored with undo, which keeps its thread chip", async () => {

@@ -16,8 +16,8 @@ import {
 } from "@t3tools/contracts";
 import { create } from "zustand";
 import {
-  type ComposerThreadDraftState,
   type ComposerThreadTarget,
+  composerTargetKey,
   DraftId,
   useComposerDraftStore,
 } from "./composerDraftStore";
@@ -161,14 +161,31 @@ export function moveDraftAttachments(
   return attachments.filter(({ id }) => arrived.has(id)).map(({ id }) => id);
 }
 
-/** Whether `target` has room for every file and image attached to the question draft `key`. */
-export function questionAttachmentsFit(key: DraftId, target: ComposerThreadTarget): boolean {
+/**
+ * Whether every file and image on the question draft `key` has room where it would go: settled
+ * ones to `target`, ones still compressing to `thread`. Images compressing hold slots too.
+ */
+export function questionAttachmentsFit(
+  key: DraftId,
+  target: ComposerThreadTarget,
+  thread: ScopedThreadRef,
+): boolean {
   const store = useComposerDraftStore.getState();
-  const count = (draft: ComposerThreadDraftState | null) =>
-    (draft?.images.length ?? 0) + (draft?.files.length ?? 0);
+  const settled = (draft: ComposerThreadTarget) => {
+    const current = store.getComposerDraft(draft);
+    return (current?.images.length ?? 0) + (current?.files.length ?? 0);
+  };
+  const reserved = (draft: ComposerThreadTarget) =>
+    settled(draft) + countPreparingComposerImages(composerTargetKey(draft));
+  const preparing = countPreparingComposerImages(key);
+  const targetKey = composerTargetKey(target);
+  const threadKey = scopedThreadKey(thread);
+  if (targetKey === threadKey) {
+    return reserved(target) + settled(key) + preparing <= PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
+  }
   return (
-    count(store.getComposerDraft(target)) + count(store.getComposerDraft(key)) <=
-    PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+    reserved(target) + settled(key) <= PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
+    reserved(thread) + preparing <= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
   );
 }
 
