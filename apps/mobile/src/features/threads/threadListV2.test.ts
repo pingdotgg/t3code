@@ -2005,3 +2005,50 @@ describe("queued messages keep a settled thread active", () => {
     expect(layout.settledCount).toBe(1);
   });
 });
+
+describe("thread list search filtering and multi-environment metadata", () => {
+  it("excludes remote delegates and departed copies when searching and matches project/environment labels", () => {
+    const envBee = EnvironmentId.make("env-bee");
+    const listed = makeThread({
+      environmentId: envBee,
+      id: ThreadId.make("listed"),
+      title: "Fix compaction",
+    });
+    const remoteDelegate = makeThread({
+      environmentId: envBee,
+      id: ThreadId.make("delegate"),
+      title: "Fix compaction",
+      delegatedFrom: {
+        environmentId,
+        threadId: ThreadId.make("parent"),
+        title: "Fix compaction",
+      },
+    });
+    const departed = makeThread({
+      environmentId: envBee,
+      id: ThreadId.make("departed"),
+      title: "Fix compaction",
+      handoff: {
+        handoffId: "h-1",
+        state: "departed",
+        environmentId,
+        label: "Local",
+        threadId: ThreadId.make("moved"),
+      },
+    });
+
+    const layout = buildThreadListV2Items({
+      threads: [listed, remoteDelegate, departed],
+      environmentId: null,
+      searchQuery: "beebox compaction",
+      now: NOW,
+      projectTitleByKey: new Map([[`${envBee}:${listed.projectId}`, "t3code"]]),
+      environmentLabelById: new Map([
+        [environmentId, "MacBook"],
+        [envBee, "BeeBox"],
+      ]),
+    });
+
+    expect(layout.items.map((item) => item.thread.id)).toEqual(["listed"]);
+  });
+});

@@ -432,3 +432,113 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
   await userEvent.hover(screen.getByRole("button", { name: "Outside" }));
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
 });
+
+it("keeps a shared hover card open during diagonal travel across a lower sibling row", async () => {
+  const onSelectBottom = vi.fn();
+  await using screen = await render(
+    <div className="p-2">
+      <SharedTooltipProvider>
+        <div className="flex w-36 flex-col gap-1">
+          <SharedTooltipTrigger
+            side="right"
+            align="start"
+            sideOffset={4}
+            variant="glass"
+            label={<div>Top row details</div>}
+            render={<div className="flex h-12 items-center justify-between px-2" />}
+          >
+            <span>Top row</span>
+            <SharedTooltipTrigger
+              side="right"
+              align="start"
+              sideOffset={0}
+              variant="glass"
+              label={
+                <div className="flex w-44 flex-col gap-2 py-2">
+                  <div>PR #7583</div>
+                  <div className="h-32" />
+                  <button type="button" onClick={onSelectBottom}>
+                    PR #7580
+                  </button>
+                </div>
+              }
+              render={<button type="button">+5</button>}
+            />
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            side="right"
+            align="start"
+            sideOffset={4}
+            variant="glass"
+            label={<div>Second row details</div>}
+            render={<div className="flex h-12 items-center px-2" />}
+          >
+            Second row
+          </SharedTooltipTrigger>
+        </div>
+      </SharedTooltipProvider>
+    </div>,
+  );
+
+  const badge = screen.getByRole("button", { name: "+5" });
+  await userEvent.hover(badge);
+  const bottomLink = page.getByRole("button", { name: "PR #7580" });
+  await expect.element(bottomLink).toBeVisible();
+
+  const popup = bottomLink.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  const badgeRect = badge.element().getBoundingClientRect();
+  const secondRow = screen.getByText("Second row").element();
+  const secondRect = secondRow.getBoundingClientRect();
+  const bottomRect = bottomLink.element().getBoundingClientRect();
+
+  const startX = badgeRect.left + badgeRect.width / 2;
+  const startY = badgeRect.bottom + 2;
+  const midX = (startX + bottomRect.left) / 2;
+  const midY = secondRect.top + secondRect.height / 2;
+
+  {
+    using _timers = fakeTimers();
+    badge.element().dispatchEvent(
+      new PointerEvent("pointerout", {
+        bubbles: true,
+        clientX: startX,
+        clientY: startY,
+        relatedTarget: secondRow,
+      }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(15));
+    secondRow.dispatchEvent(
+      new PointerEvent("pointerover", {
+        bubbles: true,
+        pointerType: "mouse",
+        clientX: midX,
+        clientY: midY,
+        relatedTarget: badge.element(),
+      }),
+    );
+    document.dispatchEvent(
+      new PointerEvent("pointermove", {
+        bubbles: true,
+        pointerType: "mouse",
+        clientX: midX,
+        clientY: midY,
+      }),
+    );
+
+    expect(page.getByText("Second row details").query()).toBeNull();
+    expect(bottomLink.element().isConnected).toBe(true);
+
+    await act(() => vi.advanceTimersByTimeAsync(15));
+    popup.dispatchEvent(
+      new MouseEvent("mouseover", {
+        bubbles: true,
+        clientX: bottomRect.left + 8,
+        clientY: bottomRect.top + 4,
+        relatedTarget: secondRow,
+      }),
+    );
+  }
+
+  await userEvent.click(bottomLink);
+  expect(onSelectBottom).toHaveBeenCalledOnce();
+});

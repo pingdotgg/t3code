@@ -367,6 +367,27 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
           ["r3", { threadId: "thread-3", environmentId: null }],
         ]),
       );
+
+      // A list's progress: steps done and failed, and the one started last, for every run asked.
+      yield* store.stepEnded("r2", "write", "completed", null);
+      yield* store.stepStarted("r1", "@pool:release", "queue");
+      const progress = yield* store.progress(["r1", "r2"]);
+      assert.deepStrictEqual(
+        { ...progress.get("r2"), step: { ...progress.get("r2")?.step, startedAt: "" } },
+        {
+          done: 1,
+          failed: 0,
+          step: { name: "review", kind: "agent", status: "running", startedAt: "" },
+        },
+      );
+      assert.isFalse(progress.has("r1"));
+
+      // A parallel step that started later and already finished is not the current one.
+      yield* store.stepStarted("r2", "tags/verify", "step");
+      yield* store.stepEnded("r2", "tags/verify", "completed", null);
+      const parallel = (yield* store.progress(["r2"])).get("r2");
+      assert.strictEqual(parallel?.step?.name, "review");
+      assert.strictEqual(parallel?.done, 2);
     }),
   ),
 );
@@ -515,6 +536,22 @@ it.effect("one buffered signal goes to one wait, and a claimed wait keeps what w
       assert.deepStrictEqual(
         (yield* store.mailNext([{ workflow: "gate", channel: "ready" }]))?.sender,
         sender,
+      );
+      // A wait on a channel takes the oldest signal, sent to the channel or straight to the wait.
+      yield* store.mailPut({
+        signalId: "later",
+        address: { runId: "r1", wait: "go" },
+        valueJson: '"no"',
+        expiresAt: "2999-01-01T00:00:00.000Z",
+        sender,
+      });
+      const oldest = yield* store.mailNext([
+        { runId: "r1", wait: "go" },
+        { workflow: "gate", channel: "ready" },
+      ]);
+      assert.deepStrictEqual(
+        [oldest?.signalId, oldest?.address],
+        ["s1", { workflow: "gate", channel: "ready" }],
       );
       const woke = { expired: false, value: "yes" };
       assert.equal(yield* store.mailDeliver("s1", "r1", "go", woke), "delivered");
@@ -1078,6 +1115,33 @@ it.effect("a run waiting on you is listed however many runs started after it", (
       const listed = new Set((yield* store.runs(undefined)).map((run) => run.run_id));
       assert.isTrue(listed.has("old"));
       assert.isTrue(listed.has("paused"));
+    }),
+  ),
+);
+
+it.effect("the list holds only the newest runs waiting on you, and counts them all", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      for (let index = 0; index <= WorkflowStore.WAITING_LISTED; index++) {
+        yield* TestClock.adjust("1 second");
+        yield* store.runStarted({
+          runId: `paused-${index}`,
+          workflow: "ask",
+          version: 1,
+          engineTag: "ask@1",
+          idempotencyKey: `paused-${index}`,
+          input: {},
+        });
+        yield* store.runPaused(`paused-${index}`, "gave up", true);
+      }
+      const listed = new Set((yield* store.runs(undefined)).map((run) => run.run_id));
+      assert.strictEqual(listed.size, WorkflowStore.WAITING_LISTED);
+      assert.isFalse(listed.has("paused-0"));
+      assert.deepStrictEqual(yield* store.waitingOnPerson, {
+        runs: WorkflowStore.WAITING_LISTED + 1,
+        questions: 0,
+      });
     }),
   ),
 );

@@ -264,6 +264,10 @@ it("accepts account plan slugs newer than the pinned protocol", () => {
   }
 });
 
+it("accepts a Google Cloud account, which the pinned protocol does not list", () => {
+  assert.equal(isGetAccountResponse({ account: { type: "gcp" }, requiresOpenaiAuth: false }), true);
+});
+
 it("accepts Codex model-request hook runs", () => {
   for (const eventName of ["preModelRequest", "postModelRequest"]) {
     const notification = {

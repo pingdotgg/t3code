@@ -40,6 +40,7 @@ import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSe
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -497,6 +498,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         ),
       );
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "shows clients saved OTLP URLs redacted and keeps them when the redacted form is saved back",
+    () =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const tracesUrl = "https://user:otlp-password@otel.example/v1/traces?api_key=otlp-key";
+        const metricsUrl = "http://localhost:4318/v1/metrics";
+        const saved = yield* serverSettings.updateSettings({
+          observability: { otlpTracesUrl: tracesUrl, otlpMetricsUrl: metricsUrl },
+        });
+
+        const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+          secretReferences: true,
+        });
+        assert.notInclude(JSON.stringify(client), "otlp-password");
+        assert.notInclude(JSON.stringify(client), "otlp-key");
+        assert.equal(client.observability.otlpMetricsUrl, metricsUrl);
+        // The same form the server config reports for a running endpoint, so Settings can compare them.
+        assert.equal(client.observability.otlpTracesUrl, redactConfiguredUrl(tracesUrl));
+
+        const echoed = yield* serverSettings.updateSettings({
+          observability: client.observability,
+        });
+        assert.equal(echoed.observability.otlpTracesUrl, tracesUrl);
+        assert.equal(echoed.observability.otlpMetricsUrl, metricsUrl);
+
+        const edited = yield* serverSettings.updateSettings({
+          observability: { otlpTracesUrl: "https://otel.example/v1/traces" },
+        });
+        assert.equal(edited.observability.otlpTracesUrl, "https://otel.example/v1/traces");
+      }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("keeps an external settings edit that the watcher has not reloaded yet", () =>
@@ -1118,6 +1152,51 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isDefined(unused);
       assert.isFalse(resolveProviderInstanceEnabled(unused));
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "renames old default provider names once, so a later rename back survives a restart",
+    () =>
+      Effect.gen(function* () {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const cursorWork = ProviderInstanceId.make("cursor_work");
+        const grokWork = ProviderInstanceId.make("grok_work");
+        yield* fileSystem.writeFileString(
+          serverConfig.settingsPath,
+          JSON.stringify({
+            providerInstances: {
+              cursor_work: { driver: "cursor", displayName: "Cursor" },
+              grok_work: { driver: "grok", displayName: "Grok" },
+            },
+          }),
+        );
+
+        const migrated = yield* serverSettings.getSettings;
+        assert.equal(migrated.providerInstances[cursorWork]?.displayName, "Grok Build");
+        assert.equal(migrated.providerInstances[grokWork]?.displayName, "Grok Build (legacy ACP)");
+
+        const renamed = yield* serverSettings.updateProviderInstance({
+          operation: "upsert",
+          instanceId: cursorWork,
+          instance: { driver: ProviderDriverKind.make("cursor"), displayName: "Cursor" },
+        });
+        assert.equal(renamed.providerInstances[cursorWork]?.displayName, "Cursor");
+
+        const restarted = yield* Effect.gen(function* () {
+          const fresh = yield* ServerSettingsModule.ServerSettingsService;
+          return yield* fresh.getSettings;
+        }).pipe(
+          Effect.provide(
+            Layer.fresh(ServerSettingsModule.layer).pipe(
+              Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
+            ),
+          ),
+        );
+        assert.equal(restarted.providerInstances[cursorWork]?.displayName, "Cursor");
+        assert.equal(restarted.providerInstances[grokWork]?.displayName, "Grok Build (legacy ACP)");
+      }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("keeps explicit legacy disables even when provider history shows use", () =>
