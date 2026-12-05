@@ -1008,11 +1008,12 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     guard !isApplyingControlledValue else {
       return
     }
-    restoreBaseTypingAttributes()
+    let displayedValue = self.textView.serializedText()
+    restoreBaseTypingAttributes(displayedValue: displayedValue)
     // UIKit moves the selection before textViewDidChange runs. Emitting here
     // would pair the post-edit text with a pre-edit revision counter, so let
     // the change event that follows carry both; only pure caret moves emit.
-    guard self.textView.serializedText().utf16.elementsEqual(value.utf16) else {
+    guard displayedValue.utf16.elementsEqual(value.utf16) else {
       return
     }
     emitSelection()
@@ -1351,13 +1352,14 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     applyPlaceholder()
   }
 
-  private func restoreBaseTypingAttributes() {
+  private func restoreBaseTypingAttributes(displayedValue: String? = nil) {
     guard textView.markedTextRange == nil else {
       return
     }
     var attributes = baseAttributes()
     let caret = textView.sourceOffset(forDisplayOffset: textView.selectedRange.location)
-    if paragraphDirectionValue.utf16.elementsEqual(value.utf16),
+    if !paragraphDirections.isEmpty,
+       paragraphDirectionValue.utf16.elementsEqual((displayedValue ?? textView.serializedText()).utf16),
        let paragraph = paragraphDirections.last(where: { $0.start <= caret }) {
       attributes[.paragraphStyle] = paragraphStyle(paragraph.direction.writingDirection)
     } else if let current = textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle {

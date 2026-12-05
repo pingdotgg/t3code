@@ -63,6 +63,33 @@ func replace(_ view: T3ComposerEditorView, _ target: String, with replacement: S
   editor.replace(editor.textRange(from: start, to: end)!, withText: replacement)
 }
 
+do {
+  let view = T3ComposerEditorView()
+  view.frame = CGRect(x: 0, y: 0, width: 350, height: 200)
+  let text = "א\nEnglish"
+  let payload: [String: Any] = [
+    "value": text, "tokensJson": "[]", "mostRecentEventCount": 0, "isNativeEcho": false,
+    "resetGeneration": 0, "selection": ["start": 0, "end": 0],
+    "paragraphDirections": [
+      ["start": 0, "end": 2, "direction": "rtl"],
+      ["start": 2, "end": text.utf16.count, "direction": "ltr"],
+    ],
+  ]
+  view.setControlledDocumentJson(String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!)
+  let input = view.editor
+  input.selectedRange = NSRange(location: 2, length: 0)
+  view.textViewDidChangeSelection(input)
+  let englishStyle = input.typingAttributes[.paragraphStyle] as? NSParagraphStyle
+  check(englishStyle?.baseWritingDirection == .leftToRight, "Moving into an unchanged English paragraph must switch direction")
+  input.selectedRange = NSRange(location: 0, length: 0)
+  view.textViewDidChangeSelection(input)
+  input.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "אבג")
+  input.selectedRange = NSRange(location: 3, length: 0)
+  view.textViewDidChangeSelection(input)
+  let hebrewStyle = input.typingAttributes[.paragraphStyle] as? NSParagraphStyle
+  check(hebrewStyle?.baseWritingDirection == .rightToLeft, "A selection callback after a native edit must keep the current writing direction")
+}
+
 func mention(_ label: String, at start: Int, source: String = "@README.md") -> String {
   #"[{"type":"mention","source":"\#(source)","label":"\#(label)","start":\#(start),"end":\#(start + source.utf16.count)}]"#
 }
