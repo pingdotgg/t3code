@@ -80,16 +80,44 @@ describe("uiStateStore pure functions", () => {
     expect(setProjectExpanded(next, keys, false)).toBe(next);
   });
 
-  it("moves grouped project members together", () => {
+  it("moves grouped project members together, below the target going down and above it going up", () => {
     const keyALocal = "env-local:proj-a";
     const keyARemote = "env-remote:proj-a";
     const keyB = "env-local:proj-b";
-    const keyC = "env-local:proj-c";
-    const currentOrder = [keyALocal, keyARemote, keyB, keyC];
+    const keyCLocal = "env-local:proj-c";
+    const keyCRemote = "env-remote:proj-c";
+    const disconnected = "env-disconnected:proj-d";
+    const currentOrder = [keyALocal, keyARemote, keyB, keyCLocal, keyCRemote];
 
-    const next = reorderProjects(makeUiState(), currentOrder, [keyALocal, keyARemote], [keyC]);
+    const next = reorderProjects(
+      makeUiState({
+        projectOrder: [keyALocal, keyARemote, disconnected, keyB, keyCLocal, keyCRemote],
+      }),
+      currentOrder,
+      [keyALocal, keyARemote],
+      [keyCLocal, keyCRemote],
+    );
 
-    expect(next.projectOrder).toEqual([keyB, keyC, keyALocal, keyARemote]);
+    expect(next.projectOrder).toEqual([
+      keyB,
+      keyCLocal,
+      disconnected,
+      keyCRemote,
+      keyALocal,
+      keyARemote,
+    ]);
+    expect(
+      reorderProjects(makeUiState(), currentOrder, [keyCLocal, keyCRemote], [keyALocal, keyARemote])
+        .projectOrder,
+    ).toEqual([keyCLocal, keyCRemote, keyALocal, keyARemote, keyB]);
+    expect(
+      reorderProjects(
+        makeUiState({ projectOrder: [keyALocal, disconnected, keyB, keyCLocal] }),
+        [keyALocal, keyB, keyCLocal],
+        [keyB],
+        [keyCLocal],
+      ).projectOrder,
+    ).toEqual([keyALocal, disconnected, keyCLocal, keyB]);
   });
 });
 
