@@ -21078,7 +21078,7 @@
   "5d79960ab601b701": "Choisir un raccourci",
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
-  "18600b36873c0a35": "Accueil T3 Code",
+  "9e9cf54808a7ff24": ["Accueil ", ["app"]],
   "aba2fe3ecdb4e1ed": [
     [
       "count",

@@ -405,6 +405,7 @@ function CommandInput({
           {addon}
         </div>
         <CommandInputPrimitive
+          aria-label={props["aria-label"] ?? (props["aria-labelledby"] ? undefined : placeholder)}
           autoFocus={autoFocus}
           className={cn(
             "data-[size=sm]:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(7.5)-1px)] *:data-[slot=autocomplete-input]:ps-[calc(--spacing(8.5)-1px)] sm:data-[size=sm]:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(7)-1px)] sm:*:data-[slot=autocomplete-input]:ps-[calc(--spacing(8)-1px)]",

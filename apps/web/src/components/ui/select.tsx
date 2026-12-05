@@ -16,21 +16,27 @@ import {
 } from "@ui-sdk/react/select";
 import { cva, type VariantProps } from "class-variance-authority";
 import { ChevronDownIcon } from "lucide-react";
-import { useImperativeHandle, useRef, useState } from "react";
+import { use, useImperativeHandle, useRef, useState } from "react";
 import type * as React from "react";
 
 import {
+  CaptureActiveBeforeOpen,
+  composeRefs,
+  createFinalFocusTracker,
   defaultPortalContainer,
   definedProps,
+  FinalFocusTrackerContext,
   mergeProps,
   renderElement,
   toUiSdkAnchor,
+  useCompatFinalFocus,
   withCompatChangeDetails,
   withDataSlot,
   withPopupTriggerAttrs,
   type AllowUndefinedOptional,
   type CompatAnchor,
   type CompatChangeDetails,
+  type CompatFinalFocus,
   type PartProps,
   type UiSdkProps,
 } from "~/components/ui/primitive";
@@ -120,6 +126,7 @@ function Select<Value = string, Multiple extends boolean | undefined = false>({
 }: SelectProps<Value, Multiple>) {
   const [ownController] = useState(() => createSelectController<Value, Multiple>());
   const controller = controllerProp ?? ownController;
+  const [finalFocusTracker] = useState(createFinalFocusTracker);
   const popupActionsRef = useRef<SelectActions | null>(null);
   useImperativeHandle(
     popupActionsRef,
@@ -153,33 +160,47 @@ function Select<Value = string, Multiple extends boolean | undefined = false>({
 
   return (
     <PopupActionsProvider value={popupActionsRef}>
-      <SelectPrimitive<Value, Multiple>
-        {...(primitiveProps as unknown as React.ComponentProps<
-          typeof SelectPrimitive<Value, Multiple>
-        >)}
-        {...(onOpenChange
-          ? {
-              onOpenChange: (open, details) => {
-                onOpenChange(open, withCompatChangeDetails(details));
-              },
+      <FinalFocusTrackerContext value={finalFocusTracker}>
+        <CaptureActiveBeforeOpen
+          open={props.open ?? props.defaultOpen}
+          tracker={finalFocusTracker}
+        />
+        <SelectPrimitive<Value, Multiple>
+          {...(primitiveProps as unknown as React.ComponentProps<
+            typeof SelectPrimitive<Value, Multiple>
+          >)}
+          onOpenChange={(open, details) => {
+            if (open) {
+              finalFocusTracker.capture(
+                document.activeElement instanceof HTMLElement ? document.activeElement : null,
+              );
             }
-          : {})}
-        {...(onValueChange
-          ? {
-              onValueChange: (
-                nextValue: unknown,
-                details: Parameters<NonNullable<SelectOptions<Value, false>["onValueChange"]>>[1],
-              ) => {
-                (
-                  onValueChange as (
-                    value: unknown,
-                    details: CompatChangeDetails<SelectValueChangeReason>,
-                  ) => void
-                )(nextValue, withCompatChangeDetails(details));
-              },
+            onOpenChange?.(open, withCompatChangeDetails(details));
+            if (!open && !details.canceled) {
+              if (props.open !== undefined) {
+                finalFocusTracker.recordCloseRequest(details);
+              } else {
+                finalFocusTracker.runOnClose(details);
+              }
             }
-          : {})}
-      />
+          }}
+          {...(onValueChange
+            ? {
+                onValueChange: (
+                  nextValue: unknown,
+                  details: Parameters<NonNullable<SelectOptions<Value, false>["onValueChange"]>>[1],
+                ) => {
+                  (
+                    onValueChange as (
+                      value: unknown,
+                      details: CompatChangeDetails<SelectValueChangeReason>,
+                    ) => void
+                  )(nextValue, withCompatChangeDetails(details));
+                },
+              }
+            : {})}
+        />
+      </FinalFocusTrackerContext>
     </PopupActionsProvider>
   );
 }
@@ -286,7 +307,23 @@ function SelectValue<Value = any>({
 type SelectPopupProps = Omit<UiSdkProps<typeof SelectContentPrimitive>, "anchor"> & {
   matchTriggerWidth?: boolean | undefined;
   anchor?: CompatAnchor;
+  finalFocus?: CompatFinalFocus;
 };
+
+function toSelectFinalFocusCallback(
+  focus: CompatFinalFocus,
+): ((closeType: string) => HTMLElement | boolean | null | undefined) | undefined {
+  if (focus === undefined) return undefined;
+  if (typeof focus === "function") return focus;
+  if (focus === false || focus === "none" || focus === null) return () => false;
+  if (focus === true || focus === "trigger") return () => true;
+  if (typeof focus === "string") {
+    return () =>
+      typeof document !== "undefined" ? document.querySelector<HTMLElement>(focus) : null;
+  }
+  if ("current" in focus) return () => focus.current ?? false;
+  return () => focus;
+}
 
 function SelectPopup({
   className,
@@ -298,9 +335,13 @@ function SelectPopup({
   alignItemWithTrigger = true,
   matchTriggerWidth = true,
   anchor,
+  finalFocus,
+  ref,
   render,
   ...props
 }: SelectPopupProps) {
+  const finalFocusTracker = use(FinalFocusTrackerContext);
+  useCompatFinalFocus(toSelectFinalFocusCallback(finalFocus), finalFocusTracker);
   const primitiveProps = definedProps({
     ...props,
     align,
@@ -314,6 +355,9 @@ function SelectPopup({
 
   return (
     <SelectContentPrimitive
+      ref={composeRefs((node) => {
+        finalFocusTracker?.setPopup(node);
+      }, ref)}
       // Electron drag hit-testing ignores z-index; items over a drag region would swallow clicks.
       className="z-[130] select-none origin-(--transform-origin) rounded-lg text-foreground outline-none [-webkit-app-region:no-drag]"
       render={withDataSlot("select-popup", render)}
