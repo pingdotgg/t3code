@@ -549,27 +549,29 @@ export function usePendingThreadRequests(input: {
     const currentPrompt =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
     const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
-    if (nextPrompt !== currentPrompt) {
-      const questionTarget = activeThreadId
-        ? questionAttachmentDraftId(
+    const questionTarget = activeThreadId
+      ? questionAttachmentDraftId(
+          environmentId,
+          activeThreadId,
+          activePendingUserInput.requestId,
+          questionId,
+        )
+      : null;
+    // An image-only answer leaves the prompt unchanged but must still leave the question.
+    const attachmentIds =
+      activeThreadId && questionTarget
+        ? setQuestionAttachmentsAside(questionTarget, composerDraftTarget, {
             environmentId,
-            activeThreadId,
-            activePendingUserInput.requestId,
-            questionId,
-          )
-        : null;
+            threadId: activeThreadId,
+          })
+        : [];
+    if (nextPrompt !== currentPrompt) {
       setComposerDraftPrompt(composerDraftTarget, nextPrompt);
       displacedAnswers.current.push({
         draft: displacedDraftKey,
         key: `${activePendingRequestKey}:${questionId}`,
         text: displacedAnswer ?? "",
-        attachmentIds:
-          activeThreadId && questionTarget
-            ? setQuestionAttachmentsAside(questionTarget, composerDraftTarget, {
-                environmentId,
-                threadId: activeThreadId,
-              })
-            : [],
+        attachmentIds,
       });
       toastManager.add({
         type: "info",
