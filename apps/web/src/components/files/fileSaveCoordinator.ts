@@ -7,6 +7,8 @@ export interface FileSaveCoordinatorOptions<A, E> {
   readonly onPendingChange: (pending: boolean) => void;
   /** Return false when another editor has newer unsaved contents. */
   readonly onConfirmed: (contents: string) => boolean | void;
+  /** Called for every write that does not succeed; the draft stays pending. */
+  readonly onFailed?: (result: AtomCommandResult<A, E>) => void;
   /** Called when a write pass ends with nothing further scheduled. */
   readonly onSettled?: () => void;
 }
@@ -84,6 +86,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     if (succeeded) {
       this.confirmedRevision = revision;
       confirmed = this.options.onConfirmed(contents) !== false;
+    } else {
+      this.options.onFailed?.(result);
     }
 
     this.saving = false;

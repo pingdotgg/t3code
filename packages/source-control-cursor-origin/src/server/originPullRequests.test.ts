@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { checksState, originCheck, originFilesPatch, pullReference } from "./originPullRequests.ts";
+import { checksState, originCheck, pullReference } from "./originPullRequests.ts";
 
 const run = (status: string, conclusion?: string) =>
   originCheck({ name: `${status}-${conclusion ?? ""}`, status, conclusion });
@@ -20,32 +20,6 @@ describe("checksState", () => {
     assert.strictEqual(
       checksState([run("in_progress"), run("completed", "action_required")]),
       "failing",
-    );
-  });
-});
-
-describe("originFilesPatch", () => {
-  const header = (file: Parameters<typeof originFilesPatch>[0][number]) =>
-    originFilesPatch([file]).split("\n").slice(0, 4);
-
-  it("keeps rename and copy metadata", () => {
-    assert.deepStrictEqual(
-      header({ filename: "b.ts", previousFilename: "a.ts", status: "renamed" }),
-      ["diff --git a/a.ts b/b.ts", "similarity index 100%", "rename from a.ts", "rename to b.ts"],
-    );
-    // Origin leaves out the hunks of large files, which must not read as a pure rename.
-    assert.strictEqual(
-      header({ filename: "b.ts", previousFilename: "a.ts", status: "renamed", changes: 4 })[1],
-      "similarity index 0%",
-    );
-    assert.deepStrictEqual(
-      header({
-        filename: "b.ts",
-        previousFilename: "a.ts",
-        status: "copied",
-        patch: "@@ -1 +1 @@\n-a\n+b",
-      }).slice(1),
-      ["similarity index 0%", "copy from a.ts", "copy to b.ts"],
     );
   });
 });

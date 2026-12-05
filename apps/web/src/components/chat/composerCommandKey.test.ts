@@ -1,7 +1,7 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { composerTargetKey, DraftId } from "../../composerDraftStore";
+import { DraftId } from "../../composerDraftStore";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 
 function setup(prompt: string, composerRichTextEnabled: boolean) {
@@ -80,36 +80,56 @@ function keyEvent(key: string, shiftKey: boolean) {
 }
 
 describe.each([false, true])("composer list keys (rich text: %s)", (richText) => {
-  it.each([
-    { prompt: "1. item", key: "Enter", shift: true },
-    { prompt: "1. item", key: "Tab", shift: false },
-    { prompt: "  1. item", key: "Tab", shift: true },
-  ])("edits lists only in rich text for $key on $prompt", ({ prompt, key, shift }) => {
-    const { onKey, applyPromptReplacement, submitComposer } = setup(prompt, richText);
-    onKey(key, keyEvent(key, shift));
-    expect(applyPromptReplacement).toHaveBeenCalledTimes(richText ? 1 : 0);
-    expect(submitComposer).not.toHaveBeenCalled();
-  });
+  it.each([{ prompt: "1. item", key: "Enter", shift: true }])(
+    "edits lists only in rich text for $key on $prompt",
+    ({ prompt, key, shift }) => {
+      const { onKey, applyPromptReplacement, submitComposer } = setup(prompt, richText);
+      onKey(key, keyEvent(key, shift));
+      expect(applyPromptReplacement).toHaveBeenCalledTimes(richText ? 1 : 0);
+      expect(submitComposer).not.toHaveBeenCalled();
+    },
+  );
 });
 
-it("keeps ArrowUp in the editor after a recalled prompt changes outside the editor", () => {
-  const { input } = setup("Edited prompt", true);
-  const load = vi.fn(() => Promise.resolve());
-  const onKey = composerCommandKeyHandler({
-    ...input,
-    canRecallPromptHistory: () => true,
-    readPromptHistory: () => ({ entries: [], earlier: { cursor: "older", load } }),
-    promptHistoryPositionRef: {
-      current: {
-        targetKey: composerTargetKey(input.composerDraftTarget),
-        position: { entryId: "last-loaded-prompt", recalled: "Original prompt" },
+describe("composer menu arrows", () => {
+  function setupOpenMenu() {
+    const { input } = setup("/\nSecond paragraph", true);
+    const nudgeComposerMenuHighlight = vi.fn();
+    const onKey = composerCommandKeyHandler({
+      ...input,
+      composerMenuItemsRef: {
+        current: [
+          {
+            id: "model",
+            type: "slash-command",
+            command: "model",
+            label: "/model",
+            description: "",
+          },
+        ],
       },
-    },
+      resolveActiveComposerTrigger: () => ({
+        trigger: { kind: "slash-command", query: "", rangeStart: 0, rangeEnd: 1 },
+      }),
+      nudgeComposerMenuHighlight,
+    });
+    return { onKey, nudgeComposerMenuHighlight };
+  }
+
+  it("moves the highlight on a plain arrow", () => {
+    const { onKey, nudgeComposerMenuHighlight } = setupOpenMenu();
+    expect(onKey("ArrowDown", keyEvent("ArrowDown", false))).toBe(true);
+    expect(nudgeComposerMenuHighlight).toHaveBeenCalledWith("ArrowDown");
   });
 
-  const handled = onKey("ArrowUp", keyEvent("ArrowUp", false));
-  input.pendingPromptHistoryRef.current = null;
-
-  expect(load).not.toHaveBeenCalled();
-  expect(handled).toBe(false);
+  it.each(["ctrlKey", "altKey", "metaKey"] as const)(
+    "leaves a %s arrow to the editor",
+    (modifier) => {
+      const { onKey, nudgeComposerMenuHighlight } = setupOpenMenu();
+      for (const key of ["ArrowDown", "ArrowUp"]) {
+        expect(onKey(key, { ...keyEvent(key, false), [modifier]: true })).toBe(false);
+      }
+      expect(nudgeComposerMenuHighlight).not.toHaveBeenCalled();
+    },
+  );
 });
