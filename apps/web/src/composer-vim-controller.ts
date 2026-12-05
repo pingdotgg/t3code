@@ -529,7 +529,8 @@ export function createComposerVimController(
     if (destroyed || editor.isDestroyed) return;
     const next: ComposerVimState = {
       mode: readVimMode(host),
-      pending: readVimPendingKeys(host),
+      // An open `:` or `/` prompt shows those keys itself.
+      pending: host.state.dialog ? "" : readVimPendingKeys(host),
       search: readComposerVimState(editor.state).search,
     };
     const current = readComposerVimState(editor.state);
@@ -551,6 +552,8 @@ export function createComposerVimController(
   };
 
   const returnToInsert = () => {
+    // A message about the last command no longer applies.
+    if (!host.state.dialog?.querySelector("input")) host.state.currentNotificationClose?.();
     if (readVimMode(host) === "insert") return;
     handling = true;
     try {
@@ -567,8 +570,9 @@ export function createComposerVimController(
     // An insert is one change however many keys it took; the mode change closes it.
     if (readVimMode(host) !== "insert") buffer.checkpoint();
   });
-  host.on("vim-mode-change", () => {
-    buffer.checkpoint();
+  host.on("vim-mode-change", (event: { mode: string }) => {
+    // `cw` and what is typed after it are one change, so entering insert mode keeps it open.
+    if (event.mode !== "insert" && event.mode !== "replace") buffer.checkpoint();
     // A mouse selection can start visual mode outside any key.
     if (!handling) queueMicrotask(publish);
   });
@@ -595,7 +599,7 @@ export function createComposerVimController(
       );
       if (!transactions.some(isHistoryTransaction)) buffer.clearRedoTargets();
       // A sent or replaced draft starts over in insert mode.
-      if (!handling && after.text === "" && readVimMode(host) !== "insert") {
+      if (!handling && after.text === "") {
         queueMicrotask(returnToInsert);
       }
     }

@@ -152,6 +152,13 @@ it.each([
   { value: "- one", keys: "otwo{Escape}", expected: "- one\n- two" },
   { value: "```\na\nb\n```", keys: "ggjdd", expected: "```\na\n```" },
   { value: "one two", keys: "0cwthree{Escape}w.", expected: "three three" },
+  { value: "one two", keys: "0cwthree{Escape}u", expected: "one two" },
+  { value: "a **bold** c", keys: "0wcwnew{Escape}ux", expected: "a **old** c" },
+  {
+    value: "a **bold** c",
+    keys: "0wcwnew{Escape}u{Control>}r{/Control}uu",
+    expected: "a **bold** c",
+  },
 ])(
   "edits $value with $keys as shown, keeping its Markdown whole",
   async ({ value, keys, expected }) => {
