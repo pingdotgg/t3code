@@ -13,7 +13,6 @@ import {
   ProviderInstanceId,
   ServerSettingsError,
 } from "@t3tools/contracts";
-import { expect } from "vite-plus/test";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -260,9 +259,9 @@ it.effect("a retry finishes saving project actions after a settings write failur
       scripts,
     };
     const error = yield* service.update(input).pipe(Effect.flip);
-    expect(error._tag).toBe("ProjectOperationError");
+    assert.equal(error._tag, "ProjectOperationError");
     const retried = yield* service.update(input);
-    expect(resolveProjectScripts(yield* settings.getSettings, retried)).toEqual(scripts);
+    assert.deepEqual(resolveProjectScripts(yield* settings.getSettings, retried), scripts);
   }).pipe(
     Effect.provide(
       Layer.merge(

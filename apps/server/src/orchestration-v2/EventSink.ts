@@ -938,12 +938,13 @@ const layerBase: Layer.Layer<
       );
     });
 
+    const usedByThreadCommand = (commandId: CommandId) =>
+      Effect.fail(`Command ${commandId} was already used by a thread command.` as const);
     const existingProjectReceipt = (commandId: CommandId) =>
       commandReceipts.getProjectByCommandId(commandId).pipe(
         Effect.flatMap(
           Option.match({
-            onNone: () =>
-              Effect.fail(`Command ${commandId} was already used by a thread command.` as const),
+            onNone: () => usedByThreadCommand(commandId),
             onSome: Effect.succeed,
           }),
         ),
@@ -954,6 +955,9 @@ const layerBase: Layer.Layer<
         if (input.beforeCommit !== undefined) {
           const existing = yield* commandReceipts.getProjectByCommandId(input.commandId);
           if (Option.isSome(existing)) return { receipt: existing.value, committed: false };
+          if (Option.isSome(yield* commandReceipts.getByCommandId(input.commandId))) {
+            return yield* usedByThreadCommand(input.commandId);
+          }
           yield* input.beforeCommit;
         }
         const result = yield* commitThenPublish(
