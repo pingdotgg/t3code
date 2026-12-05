@@ -1,9 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import { Session } from "@opencode/client/effect";
+import { Session, SessionMessage } from "@opencode/client/effect";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -79,7 +81,7 @@ describe("OpenCode2Client event subscription", () => {
       assert.strictEqual(error._tag, "HttpClientError");
       assert.strictEqual(error.reason._tag, "TransportError");
       assert.isTrue(Cause.isTimeoutError(error.cause));
-    }).pipe(Effect.scoped),
+    }),
   );
 });
 
@@ -155,6 +157,37 @@ describe("OpenCode2Client message history", () => {
     }),
   );
 
+  it.effect("decodes a native compaction read by id", () =>
+    Effect.gen(function* () {
+      const transport = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            assert.include(request.url, "/api/session/ses_repro/message/msg_repro089");
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(JSON.stringify({ data: compaction({ status: "completed" }) }), {
+                headers: { "content-type": "application/json" },
+              }),
+            );
+          }),
+        ),
+      );
+      const opencode = yield* OpenCode2Client.OpenCode2Client.pipe(
+        Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(transport))),
+      );
+      const { client } = yield* opencode.connect({
+        baseUrl: "http://127.0.0.1:4096",
+        password: "test-password",
+      });
+      const message = yield* client.session.message.get({
+        sessionID: Session.ID.make("ses_repro"),
+        messageID: SessionMessage.ID.make("msg_repro089"),
+      });
+      assert.deepInclude(message, { type: "compaction", status: "completed", recent: "" });
+    }),
+  );
+
   it.effect.each([
     { field: "recent", fields: { status: "completed", recent: 42 } },
     { field: "reason", fields: { status: "completed", reason: "scheduled", recent: previous.id } },
@@ -168,6 +201,36 @@ describe("OpenCode2Client message history", () => {
     }),
   );
 });
+it.effect("closes an event subscription that recovery has not started reading", () =>
+  Effect.gen(function* () {
+    const signals: Array<AbortSignal> = [];
+    const http = HttpClient.make((request, _url, signal) =>
+      Effect.sync(() => {
+        signals.push(signal);
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response(": connected\n\n", {
+            headers: { "content-type": "text/event-stream" },
+          }),
+        );
+      }),
+    );
+    const opencode = yield* OpenCode2Client.make.pipe(
+      Effect.provideService(HttpClient.HttpClient, http),
+    );
+    const connection = yield* opencode.connect({
+      baseUrl: "http://127.0.0.1:4096",
+      password: "test",
+    });
+    const scope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
+      Scope.close(scope, Exit.void),
+    );
+    yield* connection.events.pipe(Effect.provideService(Scope.Scope, scope), Effect.asVoid);
+    assert.isFalse(signals[0]!.aborted);
+    yield* Scope.close(scope, Exit.void);
+    assert.isTrue(signals[0]!.aborted);
+  }),
+);
 
 describe("OpenCode2Client native image jobs", () => {
   it.effect.each([
@@ -377,9 +440,21 @@ describe("OpenCode2Client usage limits", () => {
       assert.deepStrictEqual(first?.windows[3]?.providerIds, ["opencode", "console-custom"]);
       assert.deepStrictEqual(first?.windows[7]?.modelIds, []);
       assert.include(first?.windows[7]?.label ?? "", "Most used model");
-      assert.strictEqual(first?.credentialFingerprint, undefined);
+      // OpenCode reports no account email, so the workspace is what lets environments share a row.
+      assert.isString(first?.credentialFingerprint);
       workspace = "wrk_switched";
       const next = yield* api.usageLimits("/remote/project");
+      assert.notStrictEqual(next?.credentialFingerprint, first?.credentialFingerprint);
+      workspace = "wrk_remote";
+      const otherEnvironment = yield* opencode.connect({
+        baseUrl: "https://remote.example/prefix",
+        password: "remote-password",
+      });
+      assert.strictEqual(
+        (yield* otherEnvironment.usageLimits("/remote/project"))?.credentialFingerprint,
+        first?.credentialFingerprint,
+      );
+      workspace = "wrk_switched";
       assert.strictEqual(next?.externalUsage?.label, "wrk_switched");
       assert.strictEqual(next?.externalUsage?.url, "https://opencode.ai/console/wrk_switched");
       for (const url of [
@@ -426,7 +501,25 @@ describe("OpenCode2Client usage limits", () => {
         [404, {}, undefined],
         [405, {}, undefined],
         [200, { location: { directory: "/remote" }, data: null }, "unsupported"],
+        [
+          200,
+          {
+            location: { directory: "/remote" },
+            data: { workspace: { id: "wrk_zen", usageURL: "https://opencode.ai" }, budgets: [] },
+          },
+          "unsupported",
+        ],
         [503, {}, "probeFailed"],
+        [
+          503,
+          {
+            _tag: "ServiceUnavailableError",
+            message:
+              "OpenCode Console budgets are unavailable: StatusCode: non 2xx status code (401 GET https://opencode.ai/console/api/policies/current-budgets)",
+            service: "opencode",
+          },
+          "probeFailed",
+        ],
         [401, {}, "probeFailed"],
         [200, { data: { workspace: {} } }, "probeFailed"],
       ] as const) {
@@ -445,8 +538,9 @@ describe("OpenCode2Client usage limits", () => {
         const result = yield* api.usageLimits("/remote");
         if (reason === undefined) assert.strictEqual(result, undefined);
         else assert.strictEqual(result?.unavailable?.reason, reason);
-        if (status === 200 && reason === "unsupported")
-          assert.include(result?.unavailable?.message ?? "", "signed in");
+        if (reason === "unsupported") assert.strictEqual(result?.unavailable?.message, undefined);
+        if ("message" in body)
+          assert.include(result?.unavailable?.message ?? "", "OpenCode Console budgets");
       }
     }),
   );

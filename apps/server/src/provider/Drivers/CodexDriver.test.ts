@@ -25,6 +25,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { vi } from "vite-plus/test";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
@@ -38,10 +39,12 @@ import {
   createProviderVersionAdvisory,
   resolveLatestProviderVersion,
 } from "@t3tools/provider-core/server/maintenanceResolver";
+import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import { CodexDriver } from "./CodexDriver.ts";
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProviderCredentialStore from "../ProviderCredentialStore.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 
@@ -51,6 +54,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
+  Layer.provideMerge(PortScanner.layerTest),
   Layer.provideMerge(
     Layer.mock(CodexAdapterV2.CodexAppServerClientFactory)({
       open: () => Effect.die("Maintenance resolution must not open a Codex session"),
@@ -104,6 +108,27 @@ const noSpawn = ChildProcessSpawner.make(() =>
   Effect.die("Disabled Codex must not spawn a process"),
 );
 const encodeCredentials = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+// An adjust waits for the work its timers wake, so an event sent from a timer reaches the
+// debounce within the same adjust, however many fibers the watch pipeline hands it through.
+const fromTimer = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.delay("1 millis"), Effect.forkChild);
+
+// Parent folders registered here are watched silently; a test reports their changes itself.
+const parentWatches = vi.hoisted(
+  () => new Map<string, ((event: string, filename: string | null) => void) | undefined>(),
+);
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const watch = (...args: Parameters<typeof actual.watch>) => {
+    const [path, listener] = args;
+    if (typeof path !== "string" || !parentWatches.has(path)) return actual.watch(...args);
+    parentWatches.set(path, listener as (event: string, filename: string | null) => void);
+    return { on: () => undefined, close: () => undefined };
+  };
+  return { ...actual, watch };
+});
 
 it.layer(layerTest)("CodexDriver", (it) => {
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
@@ -374,10 +399,73 @@ it.layer(layerTest)("CodexDriver", (it) => {
           lockKey: "codex-native",
           env: { CODEX_HOME: sharedHome },
         });
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
+  );
+
+  it.effect("points a shadow home's bundled marketplace at the shadow CODEX_HOME", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-driver-" });
+      const sharedHome = NodePath.join(tempDir, "codex home");
+      const shadowHome = NodePath.join(tempDir, "codex shadow");
+      const launches: Array<
+        Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
+      > = [];
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-shadow"),
+        displayName: "Codex test",
+        enabled: false,
+        environment: [],
+        config: {
+          ...CodexDriver.defaultConfig(),
+          homePath: sharedHome,
+          shadowHomePath: shadowHome,
+          launchArgs: "-c model_auto_compact_token_limit=250000",
+        },
       }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-        Effect.scoped,
-      ),
+        Effect.provideService(
+          CodexAdapterV2.CodexAppServerClientFactory,
+          CodexAdapterV2.CodexAppServerClientFactory.of({
+            open: (launch) =>
+              Effect.sync(() => launches.push(launch)).pipe(
+                Effect.andThen(Effect.die("The fixture stops after recording the launch")),
+              ),
+          }),
+        ),
+      );
+
+      yield* instance.orchestrationAdapter
+        .openSession({
+          threadId: ThreadId.make("shadow-home-thread"),
+          providerSessionId: ProviderSessionId.make("shadow-home-session"),
+          modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: tempDir,
+          }),
+        })
+        .pipe(Effect.scoped, Effect.exit);
+
+      expect(launches).toHaveLength(1);
+      const settings = launches[0]!.settings;
+      expect(settings.homePath).toBe(shadowHome);
+      const bundledSource = NodePath.join(
+        shadowHome,
+        ".tmp",
+        "bundled-marketplaces",
+        "openai-bundled",
+      );
+      expect(codexAppServerArgs(settings.launchArgs)).toEqual([
+        "app-server",
+        "-c",
+        "thread_unload_delay_secs=0",
+        "-c",
+        `marketplaces.openai-bundled.source=${JSON.stringify(bundledSource)}`,
+        "-c",
+        "model_auto_compact_token_limit=250000",
+      ]);
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
   );
 
   it.effect.skipIf(windowsHost)(
@@ -431,10 +519,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
             env: { CODEX_HOME: installHome },
           });
         }
-      }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-        Effect.scoped,
-      ),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
   );
 
   it.effect.skipIf(windowsHost)("derives the standalone update home from either command path", () =>
@@ -478,7 +563,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           CODEX_HOME: fixture.home,
         });
       }
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
   );
 
   // regression: #23937 `codex update` installs the native channel's release, which can lag npm.
@@ -504,6 +589,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
@@ -556,10 +642,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
             maintenanceCapabilities: capabilities,
           }).status,
         ).not.toBe("behind_latest");
-      }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-        Effect.scoped,
-      ),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
   );
 
   it.effect("uses each instance's environment CODEX_HOME for continuation", () =>
@@ -577,7 +660,36 @@ it.layer(layerTest)("CodexDriver", (it) => {
         });
         expect(instance.continuationIdentity.continuationKey).toBe(`codex:home:${codexHome}`);
       }
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "shares state from the environment CODEX_HOME in a shadow home",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tempDir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-codex-driver-" })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        const codexHome = NodePath.join(tempDir, "custom-codex");
+        const shadowHome = NodePath.join(tempDir, "shadow");
+        yield* fs.makeDirectory(codexHome, { recursive: true });
+        yield* fs.writeFileString(NodePath.join(codexHome, "config.toml"), 'model = "custom"\n');
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("env-shadow"),
+          displayName: "env-shadow",
+          enabled: false,
+          environment: [{ name: "CODEX_HOME", value: codexHome, sensitive: false }],
+          config: { ...CodexDriver.defaultConfig(), shadowHomePath: shadowHome },
+        }).pipe(Effect.provideService(HostProcess.HomeDirectory, NodePath.join(tempDir, "user")));
+        expect(instance.continuationIdentity.continuationKey).toBe(`codex:home:${codexHome}`);
+        expect(yield* fs.readLink(NodePath.join(shadowHome, "config.toml"))).toBe(
+          NodePath.join(codexHome, "config.toml"),
+        );
+        expect(yield* fs.readLink(NodePath.join(shadowHome, "sessions"))).toBe(
+          NodePath.join(codexHome, "sessions"),
+        );
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
   );
 
   for (const fixture of [
@@ -653,10 +765,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         } else {
           expect(update).toBeNull();
         }
-      }).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
-        Effect.scoped,
-      ),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
     );
   }
 
@@ -710,6 +819,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         const shimDir = NodePath.join(tempDir, fixture.dataRoot, "shims");
         const npmPrefix = NodePath.join(tempDir, "mise", "installs", "node", "24.13.0");
         const npmBin = NodePath.join(npmPrefix, "bin");
+        const npmPath = NodePath.join(npmBin, "npm");
         const npmEntry = NodePath.join(
           npmPrefix,
           "lib",
@@ -719,7 +829,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           "bin",
           "codex.js",
         );
-        for (const file of [brewPath, misePath, npmEntry]) {
+        for (const file of [brewPath, misePath, npmPath, npmEntry]) {
           yield* fs.makeDirectory(NodePath.dirname(file), { recursive: true });
           yield* fs.writeFileString(file, "#!/bin/sh\n");
           yield* fs.chmod(file, 0o755);
@@ -734,18 +844,27 @@ it.layer(layerTest)("CodexDriver", (it) => {
         ].join(NodePath.delimiter);
         const probes: Array<ReadonlyArray<string>> = [];
         const metadataSpawner = ChildProcessSpawner.make((command) => {
-          if (!ChildProcess.isStandardCommand(command) || command.command !== brewPath) {
+          const isNpmOutdated =
+            ChildProcess.isStandardCommand(command) &&
+            command.command === npmPath &&
+            command.args[0] === "outdated";
+          if (
+            !ChildProcess.isStandardCommand(command) ||
+            (command.command !== brewPath && !isNpmOutdated)
+          ) {
             return Effect.die("Provider resolution must not execute a provider or updater");
           }
-          probes.push(command.args.map(String));
-          const stdout =
-            command.args[0] === "--prefix"
+          if (!isNpmOutdated) probes.push(command.args.map(String));
+          const stdout = isNpmOutdated
+            ? JSON.stringify({ "@openai/codex": { latest: "0.153.4" } })
+            : command.args[0] === "--prefix"
               ? brewPrefix
               : JSON.stringify({ formulae: [{ versions: { stable: "2026.9.1" } }] });
           return Effect.succeed(
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
@@ -805,7 +924,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         } else {
           expect(capabilities.update).toBeNull();
         }
-      }).pipe(Effect.scoped),
+      }),
     { skip: windowsHost },
   );
 
@@ -852,10 +971,170 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect(yield* Deferred.await(watchedPath)).toBe(codexHome);
       yield* Queue.take(probes);
 
-      yield* Queue.offer(homeEvents, { _tag: "Update", path: "auth.json" });
-      yield* TestClock.adjust("250 millis");
+      yield* fromTimer(Queue.offer(homeEvents, { _tag: "Update", path: "auth.json" }));
+      yield* TestClock.adjust("251 millis");
 
       yield* Queue.take(probes);
-    }).pipe(Effect.scoped),
+    }),
+  );
+
+  it.effect("probes again and rewatches when the Codex home is replaced", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-home-swap-" });
+      const codexHome = NodePath.join(parent, "home");
+      yield* fs.makeDirectory(codexHome);
+      parentWatches.set(parent, undefined);
+      const watches = yield* Queue.unbounded<{
+        readonly events: Queue.Queue<FileSystem.WatchEvent>;
+        readonly ready: Deferred.Deferred<void>;
+      }>();
+      const probes = yield* Queue.unbounded<void>();
+      yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-home-swap"),
+        displayName: "Codex home swap",
+        enabled: true,
+        environment: [],
+        config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          watch: (path, options) =>
+            Stream.unwrap(
+              Effect.gen(function* () {
+                const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+                const ready = yield* Deferred.make<void>();
+                yield* Queue.offer(watches, { events, ready });
+                yield* Deferred.await(ready).pipe(
+                  Effect.andThen(Effect.sync(() => options?.onReady?.())),
+                  Effect.forkDetach,
+                );
+                return Stream.fromQueue(events);
+              }),
+            ),
+        }),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")
+              ? Queue.offer(probes, undefined)
+              : Effect.void
+            ).pipe(
+              Effect.andThen(
+                PlatformError.badArgument({
+                  module: "ChildProcessSpawner",
+                  method: "spawn",
+                  description: "The fixture has no Codex executable",
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const original = yield* Queue.take(watches);
+      yield* Deferred.succeed(original.ready, undefined);
+      yield* Queue.take(probes);
+
+      // The original watch follows the moved folder and reports nothing about auth.json at the path.
+      parentWatches.get(parent)?.("rename", "home");
+      const replacement = yield* Queue.take(watches);
+
+      // A login written before the new watch is ready has no event, so readiness rechecks.
+      yield* fromTimer(Deferred.succeed(replacement.ready, undefined));
+      yield* TestClock.adjust("251 millis");
+      yield* Queue.take(probes);
+
+      yield* fromTimer(Queue.offer(replacement.events, { _tag: "Update", path: "auth.json" }));
+      yield* TestClock.adjust("251 millis");
+      yield* Queue.take(probes);
+    }),
+  );
+
+  it.effect("probes again once a missing Codex home is created and watched", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-missing-home-" });
+      const codexHome = NodePath.join(parent, "fresh");
+      parentWatches.set(parent, undefined);
+      const homeChecks = yield* Queue.unbounded<boolean>();
+      const watchedPath = yield* Deferred.make<string>();
+      const watchRegistered = yield* Deferred.make<void>();
+      let registered = false;
+      const probes = yield* Queue.unbounded<boolean>();
+      yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-missing-home"),
+        displayName: "Codex missing home",
+        enabled: true,
+        environment: [],
+        config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          exists: (path) =>
+            path === codexHome
+              ? fs.exists(path).pipe(Effect.tap((exists) => Queue.offer(homeChecks, exists)))
+              : fs.exists(path),
+          // The test controls when the watch is ready; a login written before then has no event.
+          watch: (path, options) =>
+            Stream.unwrap(
+              fs.exists(path).pipe(
+                Effect.flatMap((exists) =>
+                  exists
+                    ? Deferred.await(watchRegistered).pipe(
+                        Effect.andThen(
+                          Effect.sync(() => {
+                            registered = true;
+                            options?.onReady?.();
+                          }),
+                        ),
+                        Effect.forkDetach,
+                        Effect.andThen(Deferred.succeed(watchedPath, path)),
+                        Effect.as(Stream.never),
+                      )
+                    : Effect.succeed(
+                        Stream.fail(
+                          PlatformError.systemError({
+                            _tag: "NotFound",
+                            module: "FileSystem",
+                            method: "watch",
+                            pathOrDescriptor: path,
+                          }),
+                        ),
+                      ),
+                ),
+              ),
+            ),
+        }),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")
+              ? Queue.offer(probes, registered)
+              : Effect.void
+            ).pipe(
+              Effect.andThen(
+                PlatformError.badArgument({
+                  module: "ChildProcessSpawner",
+                  method: "spawn",
+                  description: "The fixture has no Codex executable",
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(yield* Queue.take(probes)).toBe(false);
+      expect(yield* Queue.take(homeChecks)).toBe(false);
+
+      yield* fs.makeDirectory(codexHome);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Queue.take(homeChecks)).toBe(true);
+      expect(yield* Deferred.await(watchedPath)).toBe(codexHome);
+      yield* TestClock.adjust("250 millis");
+
+      yield* Deferred.succeed(watchRegistered, undefined);
+      yield* TestClock.adjust("250 millis");
+      expect(yield* Queue.take(probes)).toBe(true);
+    }),
   );
 });

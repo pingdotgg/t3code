@@ -61,6 +61,9 @@ const makePiSpawner = Effect.fnUntraced(function* (
         // Outside the valid PID range, so transport cleanup cannot signal a real process.
         pid: ChildProcessSpawner.ProcessId(999_999_999),
         exitCode: version ? Effect.succeed(ChildProcessSpawner.ExitCode(0)) : Effect.never,
+        exitStatus: version
+          ? Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) })
+          : Effect.never,
         isRunning: Effect.succeed(!version),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -75,7 +78,7 @@ const makePiSpawner = Effect.fnUntraced(function* (
               ? {
                   commands: [
                     personalSkill,
-                    ...(cwd === "/machine"
+                    ...(cwd?.endsWith("/pi-status-probe")
                       ? []
                       : [
                           {
@@ -171,16 +174,20 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
       assert.equal(workspaceLaunch!.options.env?.PI_CODING_AGENT_DIR, "/isolated-pi");
       // Discovery processes are stopped as soon as they answer, so neither may start Pi's
       // network refresh at launch.
-      for (const cwd of ["/machine", "/first"]) {
+      assert.isFalse(launches.some((launch) => launch.options.cwd === "/machine"));
+      for (const isLaunch of [
+        (cwd: string | undefined) => cwd?.endsWith("/pi-status-probe") === true,
+        (cwd: string | undefined) => cwd === "/first",
+      ]) {
         const discovery = launches.find(
-          (launch) => launch.options.cwd === cwd && launch.args.includes("--mode"),
+          (launch) => isLaunch(launch.options.cwd) && launch.args.includes("--mode"),
         );
         assert.deepEqual(
           discovery?.args.filter((arg) => arg === "--offline"),
           ["--offline"],
         );
       }
-    }).pipe(Effect.scoped),
+    }),
   );
 
   it.effect("does not run a disabled provider's workspace probe", () =>
@@ -195,7 +202,7 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
       const workspace = yield* instance.snapshotForCwd!("/first");
       assert.isFalse(workspace.enabled);
       assert.deepEqual(workspace.skills, []);
-    }).pipe(Effect.scoped),
+    }),
   );
 
   it.effect.each([true, false])(
@@ -234,7 +241,7 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
             ["test/other", []],
           ],
         );
-      }).pipe(Effect.scoped),
+      }),
   );
 
   it.effect(
@@ -254,6 +261,6 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
           (yield* instance.snapshot.getSnapshot).skills.map((skill) => skill.name),
           ["personal"],
         );
-      }).pipe(Effect.scoped),
+      }),
   );
 });

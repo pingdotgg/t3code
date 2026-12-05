@@ -126,6 +126,34 @@ describe("projectThreadAwarenessV2", () => {
     ).toBeNull();
   });
 
+  it("leaves a linked environment's task outcome to its parent", () => {
+    const delegatedFrom = {
+      environmentId: "env-parent" as EnvironmentId,
+      threadId: "parent" as ThreadId,
+      title: "Parent",
+    };
+    const phaseFor = (status: "running" | "completed" | "failed") =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: { ...v2Thread({ status }), delegatedFrom },
+      })?.phase ?? null;
+    expect(phaseFor("running")).toBe("running");
+    expect(phaseFor("completed")).toBeNull();
+    expect(phaseFor("failed")).toBeNull();
+  });
+
+  it("still reports outcomes for threads stored with a null delegatedFrom", () => {
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        // MCP-launched threads store `delegatedFrom: null` at runtime.
+        thread: { ...v2Thread({ status: "completed" }), delegatedFrom: null as never },
+      })?.phase,
+    ).toBe("completed");
+  });
+
   it("keeps an older activity run visible over a newer cancelled run", () => {
     expect(
       projectThreadAwarenessV2({

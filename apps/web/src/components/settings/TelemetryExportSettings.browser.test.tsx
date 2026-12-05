@@ -1,7 +1,7 @@
 import { render } from "../../../test/render";
 import { DEFAULT_SERVER_SETTINGS, type ServerObservability } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const { state, updateSettings, checkOtlpEndpoint, checkOtlpEndpointCommand } = vi.hoisted(() => ({
   state: {
@@ -59,11 +59,12 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
   useScopedSettings: ((select: (settings: typeof state) => unknown) => select(state)) as never,
 }));
 
+import { StatBlock } from "./DiagnosticsSettings";
 import { TelemetryExportSettings } from "./TelemetryExportSettings";
 
 function setup() {
   updateSettings.mockClear();
-  checkOtlpEndpoint.mockClear();
+  checkOtlpEndpoint.mockReset();
   state.serverConfig = { environment: { capabilities: {} } };
 }
 
@@ -139,4 +140,50 @@ describe("TelemetryExportSettings", () => {
       input: { signal: "traces", url: "http://collector/v1/traces" },
     });
   });
+
+  it("can test a corrected URL and reports only the latest attempt when a URL is reused", async () => {
+    setup();
+    state.observability = { ...DEFAULT_SERVER_SETTINGS.observability, otlpTracesUrl: "" };
+    state.serverConfig = { environment: { capabilities: { otlpEndpointCheck: true } } };
+    const first = Promise.withResolvers<Awaited<ReturnType<typeof checkOtlpEndpoint>>>();
+    const corrected = Promise.withResolvers<Awaited<ReturnType<typeof checkOtlpEndpoint>>>();
+    const latest = Promise.withResolvers<Awaited<ReturnType<typeof checkOtlpEndpoint>>>();
+    checkOtlpEndpoint
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(corrected.promise)
+      .mockReturnValueOnce(latest.promise);
+    await using screen = await render(<TelemetryExportSettings />);
+
+    const traces = screen.getByLabelText("Traces endpoint");
+    const testTraces = screen.getByRole("button", { name: "Test" }).first();
+    await userEvent.fill(traces, "http://first/v1/traces");
+    await userEvent.click(testTraces);
+    await expect.element(testTraces).toBeDisabled();
+
+    await userEvent.fill(traces, "http://corrected/v1/traces");
+    await expect.element(testTraces).toBeEnabled();
+    await userEvent.click(testTraces);
+    await expect.element(testTraces).toBeDisabled();
+
+    await userEvent.fill(traces, "http://first/v1/traces");
+    await userEvent.click(testTraces);
+    await expect.element(testTraces).toBeDisabled();
+
+    corrected.resolve({ _tag: "Success", value: { _tag: "Accepted", latencyMs: 22 } });
+    first.resolve({ _tag: "Success", value: { _tag: "Accepted", latencyMs: 11 } });
+    latest.resolve({ _tag: "Success", value: { _tag: "Accepted", latencyMs: 33 } });
+
+    await expect.element(screen.getByText("Connected · 33 ms")).toBeInTheDocument();
+  });
+});
+
+it("names diagnostics stat details buttons in the selected language", async () => {
+  await using _screen = await render(
+    <StatBlock label="Arbeitsspeicher" value="1 GB" tooltip="Gesamter Arbeitsspeicher" />,
+    { locale: "de" },
+  );
+
+  await expect
+    .element(page.getByRole("button", { name: /Arbeitsspeicher/ }))
+    .toHaveAccessibleName("Details zu Arbeitsspeicher");
 });

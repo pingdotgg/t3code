@@ -73,6 +73,13 @@ const image = {
   mimeType: "image/png",
   sizeBytes: 7,
   attachmentId: "source-file",
+  source: {
+    kind: "snap-shot" as const,
+    capturedAt: "2026-01-01T00:00:00.000Z",
+    appName: "Finder",
+    windowTitle: "Downloads",
+    accessibleText: "Downloads",
+  },
 };
 const terminal = {
   version: 1 as const,
@@ -146,7 +153,11 @@ describe("mobile context clipboard imports", () => {
     const signal = { aborted: false } as AbortSignal;
     const result = await importComposerContextClipboard(clipboard, 0, signal);
     expect(result?.failures).toEqual([]);
-    expect(result?.attachments[0]).toMatchObject({ fileUri: "file:///owned.png", sizeBytes: 42 });
+    expect(result?.attachments[0]).toMatchObject({
+      fileUri: "file:///owned.png",
+      sizeBytes: 42,
+      source: image.source,
+    });
     expect(result?.context.records[0]).toMatchObject({
       contextId: "import-1",
       attachmentId: result?.attachments[0]?.id,
@@ -154,6 +165,23 @@ describe("mobile context clipboard imports", () => {
     expect(result?.context.records[1]).toMatchObject({ text: "Build failed" });
     expect(result?.text).toContain("/image/import-1)");
     expect(mocks.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("reuses an attachment the destination already sends instead of copying it", async () => {
+    mocks.download.mockRejectedValue(new Error("source disconnected"));
+    const result = await importComposerContextClipboard(
+      clipboard,
+      0,
+      new AbortController().signal,
+      0,
+      EnvironmentId.make("source"),
+      new Map(),
+      new Set([image.attachmentId]),
+    );
+    expect(mocks.download).not.toHaveBeenCalled();
+    expect(result?.failures).toEqual([]);
+    expect(result?.attachments).toEqual([]);
+    expect(result?.context.records[0]).toMatchObject({ attachmentId: image.attachmentId });
   });
 
   it("keeps failed attachment references visibly unavailable without dropping text context", async () => {

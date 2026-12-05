@@ -64,6 +64,33 @@ describe("buildFileLinkParentSuffixByPath", () => {
         ["//two/share/src/index.ts", "two/share/src"],
       ],
     },
+    { paths: [String.raw`/C:/repo/src\index.ts`, "/C:/repo/src/index.ts"], suffixes: [] },
+    {
+      paths: [String.raw`//one/share/src\index.ts`, String.raw`\\one\share\src\index.ts`],
+      suffixes: [],
+    },
+    {
+      paths: [String.raw`/repo/D:\notes/report.md`, "/repo/D:/notes/report.md"],
+      suffixes: [
+        [String.raw`/repo/D:\notes/report.md`, String.raw`repo/D:\notes`],
+        ["/repo/D:/notes/report.md", "D:/notes"],
+      ],
+    },
+    { paths: [String.raw`/repo/a/build\log.txt`, "/repo/b/log.txt"], suffixes: [] },
+    {
+      paths: ["/repo/draft/Café.md", "/repo/published/Cafe\u0301.md"],
+      suffixes: [
+        ["/repo/draft/Café.md", "repo/draft"],
+        ["/repo/published/Cafe\u0301.md", "repo/published"],
+      ],
+    },
+    {
+      paths: ["/repo/one/Caf\u00e9/notes/Caf\u00e9.md", "/repo/two/Cafe\u0301/notes/Cafe\u0301.md"],
+      suffixes: [
+        ["/repo/one/Caf\u00e9/notes/Caf\u00e9.md", "one/Caf\u00e9/notes"],
+        ["/repo/two/Cafe\u0301/notes/Cafe\u0301.md", "two/Caf\u00e9/notes"],
+      ],
+    },
   ])("preserves suffixes for $paths", ({ paths, suffixes }) => {
     expect([...buildFileLinkParentSuffixByPath(paths)]).toEqual(suffixes);
   });
@@ -87,10 +114,21 @@ describe("parseFileUrlHref", () => {
       "D:/Programme/t3code/OpenInPicker.tsx",
       "#L69",
     ],
-    ["file://server/share/workspace-image.svg", "\\\\server\\share\\workspace-image.svg", ""],
+    [
+      "file://server/share/workspace-image.svg",
+      "\\\\server\\share\\workspace-image.svg",
+      "",
+      "box-node",
+    ],
     ["file://localhost/home/me/notes.md", "/home/me/notes.md", ""],
-  ])("parses %s", (href, path, hash) => {
-    expect(parseFileUrlHref(href)).toEqual({ path, hash });
+    // GNU `ls --hyperlink` names the machine's own hostname.
+    ["file://box-node/var/tmp/report.txt", "/var/tmp/report.txt", "", "Box-Node"],
+    ["file://1234/var/tmp/report.txt", "/var/tmp/report.txt", "", "1234"],
+    ["file://böx/var/tmp/report.txt", "/var/tmp/report.txt", "", "böx"],
+    ["file://server/share/report.txt", "\\\\server\\share\\report.txt", "", "09"],
+    ["file://a/share/report.txt", "\\\\a\\share\\report.txt", "", "a#b"],
+  ])("parses %s", (href, path, hash, localHostname?: string) => {
+    expect(parseFileUrlHref(href, localHostname)).toEqual({ path, hash });
   });
 
   it("keeps percent-encoding so the caller decodes once", () => {
@@ -102,6 +140,17 @@ describe("parseFileUrlHref", () => {
 
   it.each(["https://example.com/a.ts", "file://%", "/Users/julius/a.ts"])("rejects %s", (href) => {
     expect(parseFileUrlHref(href)).toBeNull();
+  });
+
+  it("rejects one-letter schemes that Chromium on Windows reads as drive letters", () => {
+    const NativeURL = URL;
+    using _url = vi.spyOn(globalThis, "URL").mockImplementation(function (input: string | URL) {
+      const drive = /^([a-z]):/i.exec(String(input));
+      return drive
+        ? new NativeURL(`file:///${drive[1]!.toUpperCase()}:/${String(input).slice(2)}`)
+        : new NativeURL(input);
+    });
+    expect(parseFileUrlHref("d:x")).toBeNull();
   });
 });
 
@@ -133,6 +182,10 @@ describe("resolvePathLinkTarget", () => {
       String.raw`\\server\share\project\.\src\index.ts:12`,
     ],
     ["src/index.ts:12", "/home/jane/project", "/home/jane/project/src/index.ts:12"],
+    ["./reports/draft.md:2", "/home/jane/project", "/home/jane/project/reports/draft.md:2"],
+    ["./note.txt", "/tmp/photos\\", "/tmp/photos\\/note.txt"],
+    ["./note.txt", "/tmp/C:\\files", "/tmp/C:\\files/note.txt"],
+    ["~\\note.txt", "/tmp/C:\\files", "/tmp/C:\\files/~\\note.txt"],
   ])("resolves %s using the connected environment cwd %s", (path, cwd, expected) => {
     expect(resolvePathLinkTarget(path, cwd)).toBe(expected);
   });
@@ -161,7 +214,36 @@ describe("fileLinkLabel", () => {
   it.each([
     [{ path: "/repo/src/http.ts", line: 42, column: 7 }, "http.ts · L42:C7"],
     [{ path: "/repo/src/http.ts", line: 42, endLine: 64 }, "http.ts · L42–64"],
+    // macOS file names can be NFD (decomposed Hangul jamo); the label shows composed syllables.
+    [{ path: "/repo/\u1109\u1175\u110b\u1161\u11ab" }, "\uc2dc\uc548"],
   ])("labels %o", (file, label) => {
     expect(fileLinkLabel(file, new Map())).toBe(label);
+  });
+
+  it("composes an NFD parent-folder suffix", () => {
+    const path = "/repo/\u1109\u1175\u110b\u1161\u11ab/a.txt";
+    expect(
+      fileLinkLabel({ path }, buildFileLinkParentSuffixByPath([path, "/repo/other/a.txt"])),
+    ).toBe("a.txt · repo/\uc2dc\uc548");
+  });
+
+  it("disambiguates POSIX parent folders with literal backslashes", () => {
+    const backslashParent = String.raw`/repo/D:\notes/report.md`;
+    const nestedParent = "/repo/D:/notes/report.md";
+    const suffixes = buildFileLinkParentSuffixByPath([backslashParent, nestedParent]);
+
+    expect(fileLinkLabel({ path: backslashParent }, suffixes)).toBe(
+      String.raw`report.md · repo/D:\notes`,
+    );
+    expect(fileLinkLabel({ path: nestedParent }, suffixes)).toBe("report.md · D:/notes");
+    expect(
+      fileLinkLabel(
+        { path: String.raw`C:\repo\src\index.ts` },
+        buildFileLinkParentSuffixByPath([
+          String.raw`C:\repo\src\index.ts`,
+          String.raw`D:\repo\src\index.ts`,
+        ]),
+      ),
+    ).toBe("index.ts · C:/repo/src");
   });
 });

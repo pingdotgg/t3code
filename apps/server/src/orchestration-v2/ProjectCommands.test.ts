@@ -19,10 +19,12 @@ const row = (overrides: Partial<ProjectRow> = {}): ProjectRow => ({
   workspaceRoot: "/tmp/scripts",
   defaultModelSelection: null,
   defaultThreadEnvMode: null,
+  hasCustomTitle: false,
   autoPull: false,
   faviconPath: null,
   projectIcon: null,
   scripts: [],
+  trackedFolders: [],
   pinnedAt: null,
   archivedAt: null,
   createdAt: "2026-01-01T00:00:00.000Z",
@@ -58,7 +60,21 @@ const failureOf = (result: ReturnType<typeof plan>) => {
 };
 
 describe("planProjectCommand", () => {
-  it("keeps legacy scripts editable and removable while rejecting new invalid ones", () => {
+  it("validates script IDs on create and keeps legacy scripts editable on update", () => {
+    const createWith = (scripts: ReadonlyArray<ProjectScript>) =>
+      plan({
+        type: "project.create",
+        commandId: CommandId.make("cmd-create-script"),
+        projectId,
+        title: "Scripts",
+        workspaceRoot: "/tmp/scripts",
+        scripts,
+      });
+    assert.deepEqual(payloadOf(createWith([script("lint")])).scripts, [script("lint")]);
+    const rejectedCreate = failureOf(createWith([script("bad.id")]));
+    assert.equal(rejectedCreate._tag, "ProjectCommandInvariantError");
+    assert.include(rejectedCreate.message, "Script IDs must be 1-24 lowercase letters");
+
     const legacy = script("install-javascript-dependencies");
     const withLegacy = (scripts: ReadonlyArray<ProjectScript>) =>
       plan(
@@ -109,6 +125,37 @@ describe("planProjectCommand", () => {
     const untouched = update(organized, {});
     assert.notProperty(untouched, "pinnedAt");
     assert.notProperty(untouched, "archivedAt");
+  });
+
+  it("records tracked folders on create and replaces them on update", () => {
+    const trackedFolders = [{ path: "/tmp/shared", name: "Shared" }];
+    const create = (folders?: typeof trackedFolders) =>
+      payloadOf(
+        plan({
+          type: "project.create",
+          commandId: CommandId.make("cmd-create-tracked"),
+          projectId,
+          title: "Tracked",
+          workspaceRoot: "/tmp/scripts",
+          ...(folders === undefined ? {} : { trackedFolders: folders }),
+        }),
+      );
+    const update = (folders?: typeof trackedFolders) =>
+      payloadOf(
+        plan(
+          {
+            type: "project.meta.update",
+            commandId: CommandId.make("cmd-update-tracked"),
+            projectId,
+            ...(folders === undefined ? {} : { trackedFolders: folders }),
+          },
+          { project: row({ trackedFolders }) },
+        ),
+      );
+    assert.deepEqual(create(trackedFolders).trackedFolders, trackedFolders);
+    assert.notProperty(create(), "trackedFolders");
+    assert.deepEqual(update([]).trackedFolders, []);
+    assert.notProperty(update(), "trackedFolders");
   });
 
   it("rejects a workspace root held by another active project", () => {

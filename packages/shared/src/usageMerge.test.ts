@@ -43,6 +43,7 @@ function summary(
     hostId: string;
     homePath: string;
     volumeId?: string;
+    physicalSourceId?: string;
     distinctSessions?: number;
   }[],
   contractVersion: number = USAGE_CONTRACT_VERSION,
@@ -60,6 +61,9 @@ function summary(
         provider: source.provider,
         resolvedHomePath: source.homePath,
         volumeId: source.volumeId ?? `vol-${source.hostId}`,
+        ...(source.physicalSourceId === undefined
+          ? {}
+          : { physicalSourceId: source.physicalSourceId }),
       },
       status: "ok" as const,
       scannedFiles: 1,
@@ -186,6 +190,47 @@ describe("mergeUsage", () => {
     );
     expect(merged.costUsd).toBe(15);
     expect(merged.sessions).toBe(3);
+  });
+
+  it("keeps transcript directories that differ by a trailing space distinct after a wire round trip", () => {
+    const shared = {
+      provider: "pi" as const,
+      hostId: "host",
+      homePath: "/sessions",
+      volumeId: "1:10",
+    };
+    const unique = { ...shared, homePath: "/sessions ", volumeId: "1:11" };
+    const usage = (sourcePath: string, uncachedInputTokens: number) =>
+      bucket({
+        provider: "pi",
+        model: "gpt-5.4",
+        sourcePath,
+        totals: {
+          uncachedInputTokens,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+        },
+      });
+    const sharedBucket = usage(shared.homePath, 10);
+    const encodeSummary = Schema.encodeSync(UsageSummary);
+    const roundTrip = (value: UsageSummary) => decodeSummary(encodeSummary(value));
+    const second = roundTrip(summary([sharedBucket, usage(unique.homePath, 50)], [shared, unique]));
+    const merged = mergeUsage(
+      [environment("a", roundTrip(summary([sharedBucket], [shared]))), environment("b", second)],
+      USAGE_CONTRACT_VERSION,
+    );
+
+    expect(merged.totalTokens).toBe(60);
+    expect(second.buckets.map((entry) => entry.sourcePath)).toEqual([
+      shared.homePath,
+      unique.homePath,
+    ]);
+    expect(second.sources.map((entry) => entry.fingerprint.resolvedHomePath)).toEqual([
+      shared.homePath,
+      unique.homePath,
+    ]);
   });
 
   it("uses the newest scan when environments share the same transcript directory", () => {
@@ -542,6 +587,140 @@ describe("mergeUsage", () => {
 
     expect(merged.costUsd).toBe(20);
     expect(merged.duplicateSources).toHaveLength(0);
+  });
+
+  describe("one directory seen from both sides of a Windows and WSL boundary", () => {
+    // Fingerprints the reporter captured for one NTFS directory, read natively by
+    // Windows and through the drvfs mount by WSL. Path and dev:ino both differ.
+    const physicalSourceId = "physical-claude-projects";
+    const windows = {
+      provider: "claude" as const,
+      hostId: "MainPC",
+      homePath: "C:\\Users\\user\\.claude\\projects",
+      volumeId: "1280555009:3659174697951285",
+      physicalSourceId,
+      distinctSessions: 142,
+    };
+    const wsl = {
+      provider: "claude" as const,
+      hostId: "MainPC",
+      homePath: "/mnt/c/Users/user/.claude/projects",
+      volumeId: "112:3659174697951287",
+      physicalSourceId,
+      distinctSessions: 142,
+    };
+
+    it("counts it once, whichever scan is newer", () => {
+      const environments = [
+        environment(
+          "windows",
+          summary([bucket({ sourcePath: windows.homePath, records: 22433 })], [windows]),
+        ),
+        environment("wsl", {
+          ...summary([bucket({ sourcePath: wsl.homePath, records: 22432 })], [wsl]),
+          readAt: "2026-08-07T00:05:00.000Z",
+        }),
+      ];
+
+      for (const ordered of [environments, environments.toReversed()]) {
+        const merged = mergeUsage(ordered, USAGE_CONTRACT_VERSION);
+        expect(merged.sessions).toBe(142);
+        expect(merged.records).toBe(22432);
+        expect(merged.costUsd).toBe(10);
+        expect(merged.contributingEnvironments).toEqual(["wsl"]);
+        expect(merged.duplicateSources).toEqual([`windows: ${windows.homePath}`]);
+      }
+    });
+
+    it("keeps only new cells from a later partial scan through the other side", () => {
+      const complete = environment(
+        "windows",
+        summary([bucket({ sourcePath: windows.homePath })], [windows]),
+      );
+      const partialSummary = summary(
+        [
+          bucket({ sourcePath: wsl.homePath, costUsd: 4, records: 2 }),
+          bucket({ day: "2026-08-08" as UsageDay, sourcePath: wsl.homePath, costUsd: 3 }),
+        ],
+        [{ ...wsl, distinctSessions: 143 }],
+      );
+      const partial = environment("wsl", {
+        ...partialSummary,
+        readAt: "2026-08-08T01:00:00.000Z",
+        sources: partialSummary.sources.map((entry) => ({ ...entry, status: "partial" as const })),
+      });
+
+      const merged = mergeUsage([complete, partial], USAGE_CONTRACT_VERSION);
+      expect(merged.costUsd).toBe(13);
+      expect(merged.sessions).toBe(143);
+      expect(merged.daily.map(({ day, costUsd }) => [day, costUsd])).toEqual([
+        ["2026-08-07", 10],
+        ["2026-08-08", 3],
+      ]);
+    });
+
+    it("counts it once when one server reaches it through two mounts", () => {
+      const secondMount = { ...wsl, homePath: "/mnt/win/Users/user/.claude/projects" };
+      const merged = mergeUsage(
+        [
+          environment(
+            "wsl",
+            summary(
+              [
+                bucket({ sourcePath: wsl.homePath }),
+                bucket({
+                  day: "2026-08-08" as UsageDay,
+                  sourcePath: secondMount.homePath,
+                  costUsd: 3,
+                }),
+              ],
+              [wsl, secondMount],
+            ),
+          ),
+        ],
+        USAGE_CONTRACT_VERSION,
+      );
+
+      expect(merged.costUsd).toBe(10);
+      expect(merged.sessions).toBe(142);
+      expect(merged.daily.map(({ day }) => day)).toEqual(["2026-08-07"]);
+      expect(merged.duplicateSources).toEqual([`wsl: ${secondMount.homePath}`]);
+    });
+
+    it("still counts a shared directory once when only one server reports physical identity", () => {
+      const { physicalSourceId: _omitted, ...legacy } = windows;
+      const merged = mergeUsage(
+        [
+          environment("desktop", summary([bucket({ sourcePath: windows.homePath })], [windows])),
+          environment("standalone", summary([bucket({ sourcePath: legacy.homePath })], [legacy])),
+        ],
+        USAGE_CONTRACT_VERSION,
+      );
+
+      expect(merged.costUsd).toBe(10);
+      expect(merged.sessions).toBe(142);
+      expect(merged.duplicateSources).toHaveLength(1);
+    });
+
+    it("counts it once when two desktop installs with different scopes read it", () => {
+      const merged = mergeUsage(
+        [
+          environment("packaged", summary([bucket({ sourcePath: windows.homePath })], [windows])),
+          environment(
+            "dev-build",
+            summary(
+              [bucket({ sourcePath: windows.homePath })],
+              [{ ...windows, physicalSourceId: "physical-other-scope" }],
+            ),
+          ),
+        ],
+        USAGE_CONTRACT_VERSION,
+      );
+
+      expect(merged.costUsd).toBe(10);
+      expect(merged.sessions).toBe(142);
+      expect(merged.duplicateSources).toHaveLength(1);
+    });
   });
 
   it("totals sessions from per-directory distinct counts, not per-bucket sums", () => {

@@ -28,7 +28,7 @@ const resetAsr = () => {
   stream = session = undefined;
 };
 const newAudio = (filterSilence) => createSpeechAudio({
-  frameSamples: 512, filterSilence, nativeStreaming: model.capabilities.supportsStreaming,
+  frameSamples: 512, filterSilence, nativeStreaming,
   longForm: model.supports("long_form"), maxAudioMs: model.capabilities.maxAudioMs,
 });
 const openAsr = async () => {
@@ -45,7 +45,7 @@ const begin = async (message, live) => {
   scored = revision = 0;
   heardAudio = false;
   useVad = Boolean(message.vadPath) && (message.filterSilence ||
-    (!model.capabilities.supportsStreaming && !model.supports("long_form")));
+    (!nativeStreaming && !model.supports("long_form")));
   if (useVad) {
     try {
       if (!vadModel) {
@@ -182,7 +182,8 @@ process.on("message", async (message) => {
       error: error instanceof Error ? error.stack ?? error.message : String(error) });
   }
 });
-process.on("disconnect", () => process.exit(0));
+// Exit teardown under in-flight native inference segfaults, so terminate without it.
+process.on("disconnect", () => process.kill(process.pid, "SIGKILL"));
 `;
 
 type Reply = {
@@ -257,11 +258,28 @@ function speechWorkerArgs(mode: "discover" | "model", moduleUrl?: string) {
   ];
 }
 
+// A native library reports its failures on stderr. Read it through a pipe rather than inheriting
+// the server's stderr, which would make the server's own writes block, and keep a short tail.
+// The tail is the error's cause, never its message: native output stays out of messages.
+const STDERR_TAIL_CHARS = 2000;
+function keepStderrTail(stderr: NodeJS.ReadableStream | null): () => Error | undefined {
+  let tail = "";
+  stderr?.setEncoding("utf8");
+  stderr?.on("data", (chunk: string) => {
+    tail = (tail + chunk).slice(-STDERR_TAIL_CHARS);
+  });
+  return () => {
+    const text = tail.trim();
+    return text === "" ? undefined : new Error(text);
+  };
+}
+
 export async function listNativeSpeechGpuDevices(moduleUrl?: string) {
   const child = NodeChildProcess.spawn(process.execPath, speechWorkerArgs("discover", moduleUrl), {
-    stdio: ["ignore", "ignore", "inherit", "ipc"],
+    stdio: ["ignore", "ignore", "pipe", "ipc"],
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
   });
+  const stderrTail = keepStderrTail(child.stderr);
   return await new Promise<{ id: string; name: string }[]>((resolve, reject) => {
     const timer = setTimeout(() => {
       child.kill();
@@ -290,9 +308,10 @@ export async function listNativeSpeechGpuDevices(moduleUrl?: string) {
       child.kill();
       reject(error);
     });
-    child.once("exit", (code) => {
+    // "close" follows the last stderr chunk; "exit" can come first and drop the final diagnostics.
+    child.once("close", (code) => {
       clearTimeout(timer);
-      reject(new Error(`Speech device discovery exited (${code}).`));
+      reject(new Error(`Speech device discovery exited (${code}).`, { cause: stderrTail() }));
     });
   });
 }
@@ -320,7 +339,7 @@ async function loadNativeSpeechModelOnce(
 ) {
   signal.throwIfAborted();
   const child = NodeChildProcess.spawn(process.execPath, speechWorkerArgs("model"), {
-    stdio: ["ignore", "ignore", "inherit", "ipc"],
+    stdio: ["ignore", "ignore", "pipe", "ipc"],
     serialization: "advanced",
     env: {
       ...process.env,
@@ -341,8 +360,10 @@ async function loadNativeSpeechModelOnce(
     fail(error);
     exited.resolve();
   });
-  child.on("exit", (code, exitSignal) => {
-    fail(new Error(`Speech process exited (${exitSignal ?? code}).`));
+  const stderrTail = keepStderrTail(child.stderr);
+  // "close" follows the last stderr chunk; "exit" can come first and drop the final diagnostics.
+  child.on("close", (code, exitSignal) => {
+    fail(new Error(`Speech process exited (${exitSignal ?? code}).`, { cause: stderrTail() }));
     signal.removeEventListener("abort", stop);
     exited.resolve();
   });

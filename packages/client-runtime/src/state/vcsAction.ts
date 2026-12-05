@@ -1,3 +1,6 @@
+import { mFallback, msg, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import {
   EnvironmentId,
   type EnvironmentId as EnvironmentIdType,
@@ -78,6 +81,7 @@ export interface RunVcsStackedActionInput {
   readonly action: GitStackedAction;
   readonly commitMessage?: string;
   readonly featureBranch?: boolean;
+  readonly expectedBranch?: string;
   readonly filePaths?: ReadonlyArray<string>;
   readonly threadId?: ThreadId;
   readonly projectId?: ProjectId;
@@ -93,7 +97,13 @@ export class VcsActionUnavailableError extends Schema.TaggedError<VcsActionUnava
   },
 ) {
   override get message(): string {
-    return `Source control operation '${this.operation.replaceAll("_", " ")}' is unavailable.`;
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
+      msg`Source control operation '${{ operation: this.operation.replaceAll("_", " ") }}' is unavailable.`,
+    ];
   }
 }
 
@@ -110,8 +120,15 @@ export class VcsActionRemoteFailureError extends Schema.TaggedError<VcsActionRem
   },
 ) {
   override get message(): string {
-    const phase = this.phase === null ? "execution" : this.phase;
-    return `Source control action '${this.action}' failed during ${phase}.`;
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
+      this.phase === null
+        ? msg`Source control action '${{ action: this.action }}' failed during execution.`
+        : msg`Source control action '${{ action: this.action }}' failed during ${{ phase: this.phase }}.`,
+    ];
   }
 }
 
@@ -126,7 +143,13 @@ export class VcsActionMissingTerminalEventError extends Schema.TaggedError<VcsAc
   },
 ) {
   override get message(): string {
-    return `Source control action '${this.action}' ended without a terminal result.`;
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
+      msg`Source control action '${{ action: this.action }}' ended without a terminal result.`,
+    ];
   }
 }
 
@@ -222,6 +245,38 @@ export function beginVcsActionState(
   };
 }
 
+const RUN_ACTION_LABEL = msg("Running source control action");
+const ACTION_FAILED_ERROR = msg("Source control action failed.");
+
+function hookRunningText(hookName: string): string | Msg {
+  return msg`Running ${{ hook: hookName }}...`;
+}
+
+/**
+ * The action's progress label in the active language. Labels this module wrote translate;
+ * phase labels from the server stay as they are.
+ * @public
+ */
+export function vcsActionLabelText(
+  state: Pick<VcsActionState, "currentLabel" | "hookName">,
+  resolve: M = mFallback,
+): string | null {
+  const label = state.currentLabel;
+  if (label === RUN_ACTION_LABEL) return resolve(RUN_ACTION_LABEL);
+  if (state.hookName !== null && label === markedTextEnglish([hookRunningText(state.hookName)])) {
+    return resolve(hookRunningText(state.hookName));
+  }
+  return label;
+}
+
+/** @public The action's error in the active language; messages from the server stay as they are. */
+export function vcsActionErrorText(
+  state: Pick<VcsActionState, "error">,
+  resolve: M = mFallback,
+): string | null {
+  return state.error === ACTION_FAILED_ERROR ? resolve(ACTION_FAILED_ERROR) : state.error;
+}
+
 function failVcsActionState(
   operation: VcsActionOperation,
   actionId: string,
@@ -231,7 +286,7 @@ function failVcsActionState(
     ...EMPTY_VCS_ACTION_STATE,
     operation,
     actionId,
-    error: error instanceof Error ? error.message : "Source control action failed.",
+    error: error instanceof Error ? error.message : ACTION_FAILED_ERROR,
   };
 }
 
@@ -286,6 +341,10 @@ export function consumeVcsActionProgress<E, R>(
         }
         return input.onProgress(normalized);
       }),
+      // A finished action's result stands even if the connection drops before the closing reply.
+      Effect.catchCause((cause) =>
+        terminalEvent?.kind === "action_finished" ? Effect.void : Effect.failCause(cause),
+      ),
       Effect.flatMap(() => {
         if (terminalEvent?.kind === "action_finished") {
           return Effect.succeed(terminalEvent.result);
@@ -362,7 +421,7 @@ export function applyVcsActionProgressEvent(
         actionId: event.actionId,
         action: event.action,
         operation: "run_change_request",
-        currentLabel: `Running ${event.hookName}...`,
+        currentLabel: markedTextEnglish([hookRunningText(event.hookName)]),
         hookName: event.hookName,
         hookStartedAtMs: now,
         lastOutputLine: null,
@@ -460,7 +519,7 @@ export function createVcsActionManager<R, E>(
           stateAtom,
           beginVcsActionState({
             operation: "run_change_request",
-            label: "Running source control action",
+            label: RUN_ACTION_LABEL,
             actionId: input.actionId,
           }),
         );
@@ -471,6 +530,7 @@ export function createVcsActionManager<R, E>(
           action: input.action,
           ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
           ...(input.featureBranch ? { featureBranch: true } : {}),
+          ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
           ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
           ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),

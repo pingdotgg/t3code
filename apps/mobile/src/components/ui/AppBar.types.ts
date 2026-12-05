@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import type { ColorValue } from "react-native";
+import type { ReactNode, RefObject } from "react";
+import type { ColorValue, TextInputInstance } from "react-native";
 import type { AppSymbolName } from "./AppSymbol";
 
 export interface AppBarAction {
@@ -13,6 +13,8 @@ export interface AppBarAction {
   /** Android overflow menu: the row's second line. */
   readonly subtitle?: string;
   readonly destructive?: boolean;
+  /** Android: scales the toolbar glyph, for one that overshoots its neighbours' bounds. */
+  readonly iconScale?: number;
   /** Android: always in the overflow menu, never a toolbar button. */
   readonly overflowOnly?: boolean;
   /** iOS: false shares one glass capsule with neighbouring items. Defaults to true. */
@@ -56,8 +58,11 @@ export interface AppBarConfirm {
 }
 
 export interface AppBarSearch {
+  readonly inputRef?: RefObject<TextInputInstance | null>;
   readonly value: string;
   readonly onChangeText: (value: string) => void;
+  readonly onSubmit?: () => void;
+  readonly onClear?: () => void;
   readonly placeholder: string;
   /** Defaults to the placeholder. */
   readonly accessibilityLabel?: string;
@@ -78,7 +83,10 @@ export interface AppBarProps {
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
   readonly actions?: ReadonlyArray<AppBarAction>;
-  /** Pull-to-refresh is the gesture on both platforms; Android also lists this in the overflow menu. */
+  /**
+   * Pull-to-refresh is the gesture on both platforms. Android also lists this in the overflow
+   * menu, or shows it as a button in a bottom sheet, where the sheet owns the pull.
+   */
   readonly refresh?: Pick<AppBarAction, "accessibilityLabel" | "disabled" | "onPress">;
   readonly menus?: ReadonlyArray<AppBarMenu>;
   readonly search?: AppBarSearch;

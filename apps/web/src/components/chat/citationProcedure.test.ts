@@ -1,4 +1,4 @@
-import { MessageId, RunId } from "@t3tools/contracts";
+import { MessageId, PlanId, RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import type { TimelineEntry } from "../../session-logic";
 import {
@@ -181,12 +181,52 @@ describe("resolveCitationPhase", () => {
     });
   });
 
+  it("finds text an agent sent with send_to_user by its item id", () => {
+    const sent: TimelineEntry = {
+      kind: "sent-message",
+      id: messageId,
+      createdAt: at,
+      runId,
+      text: "Draft",
+    };
+    expect(phase({ entries: [sent] })).toEqual({ _tag: "expanding" });
+    expect(
+      phase({
+        entries: [sent],
+        rows: [{ kind: "sent-message", id: messageId, createdAt: at, text: "Draft" }],
+      }),
+    ).toEqual({ _tag: "ready", rowId: messageId });
+  });
+
   it("fails for a citation that names a user message", () => {
     const userEntry: TimelineEntry = {
       ...entry,
       message: { ...entry.message, role: "user" },
     } as TimelineEntry;
     expect(phase({ entries: [userEntry] })).toEqual({ _tag: "failed" });
+  });
+
+  it("finds a proposed plan by its item id and waits for its folded row", () => {
+    const plan: Extract<TimelineEntry, { kind: "proposed-plan" }> = {
+      kind: "proposed-plan",
+      id: messageId,
+      createdAt: at,
+      proposedPlan: {
+        id: PlanId.make("plan"),
+        runId,
+        planMarkdown: "Release checklist",
+        status: "active",
+        createdAt: at,
+        updatedAt: at,
+      },
+    };
+    expect(phase({ entries: [plan] })).toEqual({ _tag: "expanding" });
+    expect(
+      phase({
+        entries: [plan],
+        rows: [plan],
+      }),
+    ).toEqual({ _tag: "ready", rowId: messageId });
   });
 
   it("fails when the history procedure failed", () => {

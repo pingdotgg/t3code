@@ -172,6 +172,7 @@ describe("previewStateStore (single-tab)", () => {
     applyPreviewServerSnapshot(ref, snapshot);
     const overlay = {
       hasWebContents: true,
+      navStatus: { _tag: "Idle" as const },
       canGoBack: true,
       canGoForward: false,
       loading: false,
@@ -181,6 +182,7 @@ describe("previewStateStore (single-tab)", () => {
       audioMuted: false,
       audible: false,
       controller: "none" as const,
+      viewerSize: null,
       favicon: {
         dataUrl: "data:image/png;base64,AA==",
         pageUrl: "https://example.com",
@@ -194,9 +196,30 @@ describe("previewStateStore (single-tab)", () => {
 
     applyPreviewDesktopState(ref, snapshot.tabId, overlay);
     applyPreviewDesktopState(ref, snapshot.tabId, { ...overlay, favicon: { ...overlay.favicon } });
+    applyPreviewDesktopState(ref, snapshot.tabId, {
+      ...overlay,
+      viewerSize: { width: 1200, height: 900 },
+    });
+    applyPreviewDesktopState(ref, snapshot.tabId, {
+      ...overlay,
+      viewerSize: { width: 1200, height: 900 },
+    });
+    const loaded = {
+      ...overlay,
+      navStatus: { _tag: "Success" as const, url: "https://example.com/", title: "Example" },
+    };
+    applyPreviewDesktopState(ref, snapshot.tabId, loaded);
+    applyPreviewDesktopState(ref, snapshot.tabId, {
+      ...loaded,
+      navStatus: { ...loaded.navStatus },
+    });
+    applyPreviewDesktopState(ref, snapshot.tabId, {
+      ...loaded,
+      navStatus: { ...loaded.navStatus, url: "https://example.com/next" },
+    });
     unsubscribe();
 
-    expect(updateCount).toBe(1);
+    expect(updateCount).toBe(4);
   });
 
   it("retains multiple tabs and switches active desktop state", () => {
@@ -206,6 +229,7 @@ describe("previewStateStore (single-tab)", () => {
     applyPreviewServerSnapshot(ref, second);
     applyPreviewDesktopState(ref, first.tabId, {
       hasWebContents: true,
+      navStatus: { _tag: "Idle" as const },
       canGoBack: true,
       canGoForward: false,
       loading: false,
@@ -215,6 +239,7 @@ describe("previewStateStore (single-tab)", () => {
       audioMuted: false,
       audible: false,
       controller: "none",
+      viewerSize: null,
       favicon: null,
     });
     setActivePreviewTab(ref, first.tabId);
@@ -235,6 +260,7 @@ describe("previewStateStore (single-tab)", () => {
     applyPreviewServerSnapshot(ref, active);
     applyPreviewDesktopState(ref, stale.tabId, {
       hasWebContents: true,
+      navStatus: { _tag: "Idle" as const },
       canGoBack: false,
       canGoForward: false,
       loading: false,
@@ -244,6 +270,7 @@ describe("previewStateStore (single-tab)", () => {
       audioMuted: false,
       audible: false,
       controller: "none",
+      viewerSize: null,
       favicon: null,
     });
 
@@ -366,6 +393,7 @@ describe("previewStateStore (single-tab)", () => {
     beginPreviewSessionClose(ref, previous.tabId);
     applyPreviewDesktopState(ref, previous.tabId, {
       hasWebContents: true,
+      navStatus: { _tag: "Idle" as const },
       canGoBack: false,
       canGoForward: false,
       loading: false,
@@ -375,6 +403,7 @@ describe("previewStateStore (single-tab)", () => {
       audioMuted: false,
       audible: false,
       controller: "none",
+      viewerSize: null,
       favicon: null,
     });
     const restarted = makeSnapshot({

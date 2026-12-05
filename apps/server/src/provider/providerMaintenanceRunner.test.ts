@@ -8,12 +8,14 @@ import {
 } from "@t3tools/contracts";
 import { ServerProviderUpdateError } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -37,10 +39,18 @@ import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
+  makeManualOnlyProviderMaintenanceCapabilities,
   makeProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 const isServerProviderUpdateError = Schema.is(ServerProviderUpdateError);
+class ManagedInstallError extends Schema.TaggedError<ManagedInstallError>()("ManagedInstallError", {
+  detail: Schema.String,
+}) {
+  override get message() {
+    return this.detail;
+  }
+}
 
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 const NATIVE_CLI_DRIVER = ProviderDriverKind.make("nativeCli");
@@ -120,9 +130,12 @@ function mockHandle(result: {
   readonly code?: number;
   readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
 }) {
+  const exitCode =
+    result.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(result.code ?? 0));
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
-    exitCode: result.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(result.code ?? 0)),
+    exitCode,
+    exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -177,17 +190,18 @@ function makeRegistry(
     const setProviderMaintenanceActionState = Effect.fn(
       "providerMaintenanceRunner.test.setProviderMaintenanceActionState",
     )(function* (input: {
-      readonly instanceId: ProviderInstanceId;
+      readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
       readonly action: "update";
       readonly state: ServerProviderUpdateState | null;
     }) {
+      const targetIds = new Set(input.instanceIds);
       const updateState = input.state;
       if (updateState) {
         yield* Ref.update(updateStatesRef, (states) => [...states, updateState]);
       }
       return yield* Ref.updateAndGet(providersRef, (providers) =>
         providers.map((candidate) => {
-          if (candidate.instanceId !== input.instanceId) {
+          if (!targetIds.has(candidate.instanceId)) {
             return candidate;
           }
           if (!updateState) {
@@ -207,6 +221,7 @@ function makeRegistry(
       refresh: () => Ref.get(providersRef),
       refreshInstance: () => Ref.get(providersRef),
       reloadSecretsAndRefresh: () => Ref.get(providersRef),
+      rebuildMissingAndRefresh: Ref.get(providersRef),
       applySecretAndRefresh: () => Ref.get(providersRef),
       refreshAfterUpdate: () => {
         const version = options?.installedVersionAfterUpdate;
@@ -221,8 +236,10 @@ function makeRegistry(
         );
       },
       refreshWorkspaceSnapshot: () => Ref.get(providersRef),
+      runtimeModeLimits: () => Effect.succeed([]),
       invalidateModelCaches: () => Effect.void,
       refreshModelCatalog: Effect.void,
+      refreshUsageLimits: () => Effect.void,
       getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
         Effect.succeed(lifecycleFor(provider)),
       setProviderMaintenanceActionState,
@@ -250,27 +267,25 @@ const makeTestRunner = (
   },
   latestVersions: Layer.Layer<ProviderLatestVersions.ProviderLatestVersions> = ProviderLatestVersions.layer,
 ) =>
-  Effect.service(ProviderMaintenanceRunner.ProviderMaintenanceRunner).pipe(
-    Effect.provide(
-      ProviderMaintenanceRunner.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.succeed(ProviderRegistry.ProviderRegistry, registry),
-            Layer.succeed(ModelManifest.ModelManifest, {
-              current: Effect.succeed(manifest),
-              refresh: Effect.succeed(manifest),
-              forceRefresh: Effect.succeed(manifest),
-              refreshOnDemand: Effect.succeed(manifest),
-              refreshInBackground: Effect.void,
-            }),
-            latestVersions,
-            // Layers memoize by reference, so a test that provides the gate shares it.
-            ProviderInstallationGate.layer,
-          ),
+  Layer.build(
+    ProviderMaintenanceRunner.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(ProviderRegistry.ProviderRegistry, registry),
+          Layer.succeed(ModelManifest.ModelManifest, {
+            current: Effect.succeed(manifest),
+            refresh: Effect.succeed(manifest),
+            forceRefresh: Effect.succeed(manifest),
+            refreshOnDemand: Effect.succeed(manifest),
+            refreshInBackground: Effect.void,
+          }),
+          latestVersions,
+          // Layers memoize by reference, so a test that provides the gate shares it.
+          ProviderInstallationGate.layer,
         ),
       ),
     ),
-  );
+  ).pipe(Effect.map(Context.get(ProviderMaintenanceRunner.ProviderMaintenanceRunner)));
 
 function layerFailingLatestLookupAfterFirst() {
   let lookups = 0;
@@ -283,6 +298,7 @@ function layerFailingLatestLookupAfterFirst() {
         }
         return yield* lookup;
       }),
+    lastKnown: () => Effect.succeed(null),
     invalidate: () => Effect.void,
     invalidateAll: Effect.void,
   });
@@ -327,6 +343,267 @@ describe("providerMaintenanceRunner", () => {
       ),
     );
   });
+
+  it.effect.each([
+    { name: "succeeds", failure: undefined, status: "succeeded", message: "Provider updated." },
+    { name: "fails", failure: "Download failed.", status: "failed", message: "Download failed." },
+  ] as const)("runs a managed runtime update without a command: $name", (testCase) => {
+    const spawned: Array<string> = [];
+    let managedRuns = 0;
+    return Effect.gen(function* () {
+      const { registry, updateStatesRef } = yield* makeRegistry(
+        { ...baseProvider, version: "1.0.0" },
+        { installedVersionAfterUpdate: "1.1.0" },
+      );
+      const updater = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
+          Effect.succeed({
+            ...makeManualOnlyProviderMaintenanceCapabilities({ provider, packageName: null }),
+            latestVersion: "1.1.0",
+            managedUpdate: {
+              lockKey: "codex-managed",
+              run: (onProgress) =>
+                onProgress("Downloading the runtime.").pipe(
+                  Effect.andThen(() => {
+                    managedRuns += 1;
+                    return testCase.failure === undefined
+                      ? Effect.void
+                      : Effect.fail(new ManagedInstallError({ detail: testCase.failure }));
+                  }),
+                ),
+            },
+          }),
+      });
+      // Open sessions keep the runtime they started on, so a managed update must not wait for them.
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+      yield* gate.execute(CODEX_INSTANCE_ID, Effect.never).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+      assert.strictEqual(managedRuns, 1);
+      assert.deepStrictEqual(spawned, []);
+      assert.strictEqual(result.providers[0]?.updateState?.status, testCase.status);
+      assert.strictEqual(result.providers[0]?.updateState?.message, testCase.message);
+      assert.include(
+        (yield* Ref.get(updateStatesRef)).map((state) => state.message),
+        "Downloading the runtime.",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ProviderInstallationGate.layer,
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("9.9.9"),
+          layerMockSpawner((command) => {
+            spawned.push(command);
+            return {};
+          }),
+        ),
+      ),
+    );
+  });
+
+  it.effect(
+    "shares managed update state across enabled siblings on the same runtime and rejects duplicate sibling updates",
+    () => {
+      const ANTIGRAVITY_DRIVER = ProviderDriverKind.make("antigravity");
+      const AG_1 = ProviderInstanceId.make("antigravity_1");
+      const AG_2 = ProviderInstanceId.make("antigravity_2");
+      const AG_CUSTOM = ProviderInstanceId.make("antigravity_custom");
+      const AG_DISABLED = ProviderInstanceId.make("antigravity_disabled");
+      const progressShown = Deferred.makeUnsafe<void>();
+      const releaseInstall = Deferred.makeUnsafe<void>();
+      const baseAg: ServerProvider = {
+        ...baseProvider,
+        instanceId: AG_1,
+        driver: ANTIGRAVITY_DRIVER,
+        version: "1.5.16",
+      };
+      return Effect.gen(function* () {
+        const { registry, providersRef } = yield* makeRegistry(
+          [
+            baseAg,
+            { ...baseAg, instanceId: AG_2 },
+            { ...baseAg, instanceId: AG_CUSTOM },
+            { ...baseAg, instanceId: AG_DISABLED, enabled: false },
+          ],
+          { installedVersionAfterUpdate: "1.5.18" },
+        );
+        const manualCapabilities = makeManualOnlyProviderMaintenanceCapabilities({
+          provider: ANTIGRAVITY_DRIVER,
+          packageName: null,
+        });
+        const managedCapabilities: ProviderMaintenanceCapabilities = {
+          ...manualCapabilities,
+          latestVersion: "1.5.18",
+          managedUpdate: {
+            lockKey: "antigravity-managed",
+            run: (onProgress) =>
+              onProgress("Downloading Google's official Antigravity runtime.").pipe(
+                Effect.andThen(Deferred.succeed(progressShown, undefined)),
+                Effect.andThen(Deferred.await(releaseInstall)),
+              ),
+          },
+        };
+        const updater = yield* makeTestRunner({
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: (id) =>
+            Effect.succeed(id === AG_CUSTOM ? manualCapabilities : managedCapabilities),
+        });
+
+        const running = yield* updater
+          .updateProvider({ provider: ANTIGRAVITY_DRIVER, instanceId: AG_1 })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(progressShown);
+
+        const midProviders = yield* Ref.get(providersRef);
+        const byId = (providers: ReadonlyArray<ServerProvider>, id: ProviderInstanceId) =>
+          providers.find((candidate) => candidate.instanceId === id);
+
+        assert.strictEqual(byId(midProviders, AG_1)?.updateState?.status, "running");
+        assert.strictEqual(
+          byId(midProviders, AG_1)?.updateState?.message,
+          "Downloading Google's official Antigravity runtime.",
+        );
+        assert.strictEqual(byId(midProviders, AG_2)?.updateState?.status, "running");
+        assert.strictEqual(
+          byId(midProviders, AG_2)?.updateState?.message,
+          "Downloading Google's official Antigravity runtime.",
+        );
+        assert.strictEqual(byId(midProviders, AG_CUSTOM)?.updateState, undefined);
+        assert.strictEqual(byId(midProviders, AG_DISABLED)?.updateState, undefined);
+
+        const duplicate = yield* updater
+          .updateProvider({ provider: ANTIGRAVITY_DRIVER, instanceId: AG_2 })
+          .pipe(Effect.exit);
+        assert.strictEqual(Exit.isFailure(duplicate), true);
+        if (Exit.isFailure(duplicate)) {
+          const error = Cause.squash(duplicate.cause);
+          assert.strictEqual(isServerProviderUpdateError(error), true);
+          if (isServerProviderUpdateError(error)) {
+            assert.include(error.reason, "already running");
+          }
+        }
+
+        yield* Deferred.succeed(releaseInstall, undefined);
+        const finished = yield* Fiber.join(running);
+        assert.strictEqual(byId(finished.providers, AG_1)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(finished.providers, AG_2)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(finished.providers, AG_CUSTOM)?.updateState, undefined);
+        assert.strictEqual(byId(finished.providers, AG_DISABLED)?.updateState, undefined);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ProviderInstallationGate.layer,
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("9.9.9"),
+            layerMockSpawner(() => ({})),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "isolates Homebrew instances across different prefixes and queues them behind the shared lock",
+    () => {
+      const ARM_1 = ProviderInstanceId.make("codex_arm_1");
+      const ARM_2 = ProviderInstanceId.make("codex_arm_2");
+      const INTEL = ProviderInstanceId.make("codex_intel");
+      const armStarted = Deferred.makeUnsafe<void>();
+      const releaseArm = Deferred.makeUnsafe<void>();
+      const intelQueued = Deferred.makeUnsafe<void>();
+      const spawnedExecutables: Array<string> = [];
+      return Effect.gen(function* () {
+        const { registry, providersRef } = yield* makeRegistry(
+          [
+            { ...baseProvider, instanceId: ARM_1, version: "0.9.0" },
+            { ...baseProvider, instanceId: ARM_2, version: "0.9.0" },
+            { ...baseProvider, instanceId: INTEL, version: "0.9.0" },
+          ],
+          { installedVersionAfterUpdate: "1.0.0" },
+        );
+        const capabilitiesFor = (id: ProviderInstanceId) =>
+          makeProviderMaintenanceCapabilities({
+            provider: CODEX_DRIVER,
+            packageName: "@openai/codex",
+            updateExecutable: id === INTEL ? "/usr/local/bin/brew" : "/opt/homebrew/bin/brew",
+            updateArgs: ["upgrade", "--cask", "codex"],
+            updateLockKey: "homebrew",
+          });
+        const updater = yield* makeTestRunner({
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: (id) =>
+            Effect.succeed(capabilitiesFor(id)),
+          setProviderMaintenanceActionState: Effect.fn(
+            "providerMaintenanceRunner.test.trackIntelQueued",
+          )(function* (input) {
+            const providers = yield* registry.setProviderMaintenanceActionState(input);
+            if (input.instanceIds.includes(INTEL) && input.state?.status === "queued") {
+              yield* Deferred.succeed(intelQueued, undefined);
+            }
+            return providers;
+          }),
+        });
+
+        const armRun = yield* updater
+          .updateProvider({ provider: CODEX_DRIVER, instanceId: ARM_1 })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(armStarted);
+
+        const byId = (providers: ReadonlyArray<ServerProvider>, id: ProviderInstanceId) =>
+          providers.find((candidate) => candidate.instanceId === id);
+        const midProviders = yield* Ref.get(providersRef);
+        assert.strictEqual(byId(midProviders, ARM_1)?.updateState?.status, "running");
+        assert.strictEqual(byId(midProviders, ARM_2)?.updateState?.status, "running");
+        assert.strictEqual(byId(midProviders, INTEL)?.updateState, undefined);
+
+        const intelRun = yield* updater
+          .updateProvider({ provider: CODEX_DRIVER, instanceId: INTEL })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(intelQueued);
+        assert.strictEqual(
+          byId(yield* Ref.get(providersRef), INTEL)?.updateState?.status,
+          "queued",
+        );
+
+        yield* Deferred.succeed(releaseArm, undefined);
+        const [armResult, intelResult] = yield* Effect.all([
+          Fiber.join(armRun),
+          Fiber.join(intelRun),
+        ]);
+        assert.strictEqual(byId(armResult.providers, ARM_1)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(armResult.providers, ARM_2)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(intelResult.providers, INTEL)?.updateState?.status, "succeeded");
+        assert.deepStrictEqual(spawnedExecutables, [
+          "/opt/homebrew/bin/brew",
+          "/usr/local/bin/brew",
+        ]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ProviderInstallationGate.layer,
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("1.0.0"),
+            layerMockSpawner((command) => {
+              spawnedExecutables.push(command);
+              if (command === "/opt/homebrew/bin/brew") {
+                return {
+                  stdout: "updated",
+                  exitCode: Deferred.succeed(armStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseArm)),
+                    Effect.as(ChildProcessSpawner.ExitCode(0)),
+                  ),
+                };
+              }
+              return { stdout: "updated" };
+            }),
+          ),
+        ),
+      );
+    },
+  );
 
   it.effect.each([
     { name: "current", probe: {}, skip: true },
@@ -538,6 +815,42 @@ describe("providerMaintenanceRunner", () => {
     },
   );
 
+  it.effect("an update that leaves the provider unable to start reports the probe's reason", () => {
+    const probeMessage =
+      "Codex app-server provider probe failed: Codex App Server process exited with code 1: Error: Missing optional dependency @openai/codex-linux-x64. Reinstall Codex: npm install -g @openai/codex@latest.";
+    return Effect.gen(function* () {
+      const { registry, providersRef } = yield* makeRegistry(baseProvider);
+      const updater = yield* makeTestRunner({
+        ...registry,
+        refreshAfterUpdate: () =>
+          Ref.updateAndGet(providersRef, (providers) =>
+            providers.map((provider) => ({
+              ...provider,
+              installed: true,
+              version: null,
+              status: "error" as const,
+              auth: { status: "unknown" as const },
+              message: probeMessage,
+            })),
+          ),
+      });
+
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+      assert.include(
+        result.providers[0]?.updateState?.message ?? "",
+        "Missing optional dependency",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({ stdout: "updated" })),
+        ),
+      ),
+    );
+  });
+
   it.effect("spawns the updater with the environment its capabilities declare", () => {
     const seen: Array<NodeJS.ProcessEnv | undefined> = [];
     return Effect.gen(function* () {
@@ -645,6 +958,50 @@ describe("providerMaintenanceRunner", () => {
             calls.push({ command, args });
             return { stdout: "updated" };
           }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("moves update state to the siblings of a re-resolved installation", () => {
+    const BARE = ProviderInstanceId.make("codex_bare");
+    const KEG = ProviderInstanceId.make("codex_keg");
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry(
+        [
+          { ...baseProvider, version: "0.9.0" },
+          { ...baseProvider, instanceId: BARE, version: "0.9.0" },
+          { ...baseProvider, instanceId: KEG, version: "0.9.0" },
+        ],
+        { installedVersionAfterUpdate: "1.0.0" },
+      );
+      const updater = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider, options) =>
+          Effect.succeed(
+            makeProviderMaintenanceCapabilities({
+              provider,
+              packageName: "@openai/codex",
+              updateExecutable:
+                options?.fresh || instanceId === KEG ? "/opt/homebrew/bin/brew" : "brew",
+              updateArgs: ["upgrade", "--cask", "codex"],
+              updateLockKey: "homebrew",
+            }),
+          ),
+      });
+
+      const { providers } = yield* updater.updateProvider(CODEX_DRIVER);
+      const stateOf = (id: ProviderInstanceId) =>
+        providers.find((candidate) => candidate.instanceId === id)?.updateState?.status;
+      assert.strictEqual(stateOf(CODEX_INSTANCE_ID), "succeeded");
+      assert.strictEqual(stateOf(BARE), undefined);
+      assert.strictEqual(stateOf(KEG), "succeeded");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({ stdout: "updated" })),
         ),
       ),
     );
@@ -875,7 +1232,7 @@ describe("providerMaintenanceRunner", () => {
   // binary behind that later updates mistake for an install.
   it.effect.each([
     { runFor: "6 minutes", status: "succeeded", message: "Provider updated." },
-    { runFor: "31 minutes", status: "failed", message: "Update timed out after 30 minutes." },
+    { runFor: "2 hours", status: "succeeded", message: "Provider updated." },
   ] as const)("lets a slow installer run for $runFor", ({ runFor, status, message }) => {
     const started = Deferred.makeUnsafe<void>();
     return Effect.gen(function* () {
@@ -905,14 +1262,15 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  it.effect("an interrupted update ends failed instead of running forever", () => {
+  it.effect("an update stopped by server shutdown ends failed instead of running forever", () => {
     const started = Deferred.makeUnsafe<void>();
     return Effect.gen(function* () {
       const { registry, updateStatesRef } = yield* makeRegistry(baseNativeCliProvider);
-      const updater = yield* makeTestRunner(registry);
-      const update = yield* updater.updateProvider(NATIVE_CLI_DRIVER).pipe(Effect.forkScoped);
+      const serverScope = yield* Scope.make();
+      const updater = yield* makeTestRunner(registry).pipe(Scope.provide(serverScope));
+      yield* updater.updateProvider(NATIVE_CLI_DRIVER).pipe(Effect.forkScoped);
       yield* Deferred.await(started);
-      yield* Fiber.interrupt(update);
+      yield* Scope.close(serverScope, Exit.void);
       const last = (yield* Ref.get(updateStatesRef)).at(-1);
       assert.deepStrictEqual(
         [last?.status, last?.message],
@@ -931,11 +1289,12 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  it.effect("a request dropped while the final state is written still records it", () => {
+  it.effect("a shutdown while the final state is written still records it", () => {
     const writing = Deferred.makeUnsafe<void>();
     const release = Deferred.makeUnsafe<void>();
     return Effect.gen(function* () {
       const { registry, updateStatesRef } = yield* makeRegistry(baseNativeCliProvider);
+      const serverScope = yield* Scope.make();
       const updater = yield* makeTestRunner({
         ...registry,
         setProviderMaintenanceActionState: (input) =>
@@ -945,13 +1304,13 @@ describe("providerMaintenanceRunner", () => {
                 Effect.andThen(registry.setProviderMaintenanceActionState(input)),
               )
             : registry.setProviderMaintenanceActionState(input),
-      });
+      }).pipe(Scope.provide(serverScope));
 
-      const update = yield* updater.updateProvider(NATIVE_CLI_DRIVER).pipe(Effect.forkScoped);
+      yield* updater.updateProvider(NATIVE_CLI_DRIVER).pipe(Effect.forkScoped);
       yield* Deferred.await(writing);
-      update.interruptUnsafe();
+      const shutdown = yield* Scope.close(serverScope, Exit.void).pipe(Effect.forkScoped);
       yield* Deferred.succeed(release, undefined);
-      yield* Fiber.await(update);
+      yield* Fiber.join(shutdown);
 
       assert.strictEqual((yield* Ref.get(updateStatesRef)).at(-1)?.status, "succeeded");
     }).pipe(
@@ -1150,58 +1509,195 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
+  it.effect("finishes a queued update whose caller is interrupted", () =>
+    Effect.gen(function* () {
+      const { registry } = yield* makeRegistry(baseProvider, {
+        installedVersionAfterUpdate: "1.0.0",
+      });
+      const firstFinished = yield* Deferred.make<void>();
+      let blockQueuedState = true;
+      const queuedStateWrittenLatch: { resolve: () => void } = { resolve: () => {} };
+      const releaseQueuedStateLatch: { resolve: () => void } = { resolve: () => {} };
+      const queuedStateWritten = new Promise<void>((resolve) => {
+        queuedStateWrittenLatch.resolve = resolve;
+      });
+      const releaseQueuedState = new Promise<void>((resolve) => {
+        releaseQueuedStateLatch.resolve = resolve;
+      });
+
+      const updater = yield* makeTestRunner({
+        ...registry,
+        setProviderMaintenanceActionState: Effect.fn(
+          "providerMaintenanceRunner.test.blockQueuedState",
+        )(function* (input) {
+          const providers = yield* registry.setProviderMaintenanceActionState(input);
+          if (input.state?.status === "queued" && blockQueuedState) {
+            queuedStateWrittenLatch.resolve();
+            yield* Effect.promise(() => releaseQueuedState);
+          }
+          if (input.state?.status === "succeeded") {
+            yield* Deferred.succeed(firstFinished, undefined);
+          }
+          return providers;
+        }),
+      });
+
+      const first = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => queuedStateWritten);
+      blockQueuedState = false;
+
+      yield* Fiber.interrupt(first);
+      releaseQueuedStateLatch.resolve();
+      yield* Deferred.await(firstFinished);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({ stdout: "updated" })),
+        ),
+      ),
+    ),
+  );
+
   it.effect(
-    "releases the running-provider marker when interrupted after queuing but before the lock run starts",
+    "keeps the update command running and records its result when the caller is interrupted",
     () =>
       Effect.gen(function* () {
-        const { registry } = yield* makeRegistry(baseProvider, {
-          installedVersionAfterUpdate: "1.0.0",
-        });
-        let blockQueuedState = true;
-        const queuedStateWrittenLatch: { resolve: () => void } = { resolve: () => {} };
-        const releaseQueuedStateLatch: { resolve: () => void } = { resolve: () => {} };
-        const queuedStateWritten = new Promise<void>((resolve) => {
-          queuedStateWrittenLatch.resolve = resolve;
-        });
-        const releaseQueuedState = new Promise<void>((resolve) => {
-          releaseQueuedStateLatch.resolve = resolve;
-        });
+        const kills: Array<string> = [];
+        const spawned = yield* Deferred.make<void>();
+        const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+        const finished = yield* Deferred.make<ServerProviderUpdateState>();
+        const spawner = ChildProcessSpawner.make(() =>
+          Deferred.succeed(spawned, undefined).pipe(
+            Effect.as(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1),
+                exitCode: Deferred.await(exit),
+                exitStatus: Effect.map(Deferred.await(exit), (code) => ({
+                  _tag: "Exited",
+                  code,
+                })),
+                isRunning: Effect.succeed(true),
+                kill: () => Effect.sync(() => kills.push("kill")),
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.make(encoder.encode("added 1 package")),
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            ),
+          ),
+        );
 
-        const updater = yield* makeTestRunner({
-          ...registry,
-          setProviderMaintenanceActionState: Effect.fn(
-            "providerMaintenanceRunner.test.blockQueuedState",
-          )(function* (input) {
-            const providers = yield* registry.setProviderMaintenanceActionState(input);
-            if (input.state?.status === "queued" && blockQueuedState) {
-              queuedStateWrittenLatch.resolve();
-              yield* Effect.promise(() => releaseQueuedState);
-            }
-            return providers;
-          }),
-        });
+        yield* Effect.gen(function* () {
+          const { registry } = yield* makeRegistry(baseOpenCodeProvider);
+          const updater = yield* makeTestRunner({
+            ...registry,
+            setProviderMaintenanceActionState: Effect.fn(
+              "providerMaintenanceRunner.test.recordFinishedState",
+            )(function* (input) {
+              const providers = yield* registry.setProviderMaintenanceActionState(input);
+              const status = input.state?.status;
+              if (input.state && status !== "queued" && status !== "running") {
+                yield* Deferred.succeed(finished, input.state);
+              }
+              return providers;
+            }),
+          });
 
-        const first = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
-        yield* Effect.promise(() => queuedStateWritten);
-        blockQueuedState = false;
+          const caller = yield* updater.updateProvider(OPENCODE_DRIVER).pipe(Effect.forkChild);
+          yield* Deferred.await(spawned);
+          yield* Fiber.interrupt(caller);
 
-        yield* Fiber.interrupt(first);
-        releaseQueuedStateLatch.resolve();
+          assert.deepStrictEqual(
+            kills,
+            [],
+            "interrupting the updateProvider caller killed the running npm install",
+          );
 
-        const second = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.exit);
-        assert.strictEqual(Exit.isSuccess(second), true);
-        if (Exit.isSuccess(second)) {
-          assert.strictEqual(second.value.providers[0]?.updateState?.status, "succeeded");
-        }
+          yield* Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0));
+          const finalState = yield* Deferred.await(finished);
+          assert.strictEqual(finalState.status, "succeeded");
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerNonWindowsPlatform,
+              layerLatestVersionHttpClient("0.0.0"),
+              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            ),
+          ),
+        );
+      }),
+  );
+
+  // npm moves the working package and its bin shims aside before it downloads
+  // the new version; a forced kill then (taskkill /F on Windows) leaves no CLI.
+  it.effect("does not force-kill an npm global update still running at the timeout", () =>
+    Effect.gen(function* () {
+      const kills: Array<string> = [];
+      let spawns = 0;
+      const spawned = yield* Deferred.make<void>();
+      const respawned = yield* Deferred.make<void>();
+      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const spawner = ChildProcessSpawner.make(() =>
+        Deferred.succeed((spawns += 1) === 1 ? spawned : respawned, undefined).pipe(
+          Effect.as(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Deferred.await(exit),
+              exitStatus: Effect.map(Deferred.await(exit), (code) => ({
+                _tag: "Exited",
+                code,
+              })),
+              isRunning: Effect.succeed(true),
+              kill: () => Effect.sync(() => kills.push("kill")),
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.empty,
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const { registry } = yield* makeRegistry(baseOpenCodeProvider);
+        const updater = yield* makeTestRunner(registry);
+        yield* updater.updateProvider(OPENCODE_DRIVER).pipe(Effect.forkScoped);
+        yield* Deferred.await(spawned);
+        yield* TestClock.adjust("31 minutes");
+
+        assert.deepStrictEqual(
+          kills,
+          [],
+          "the update timeout force-killed npm while it was replacing the installed CLI",
+        );
+        // npm is still replacing the install, so a retry must not start a second installer.
+        yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
+        const retry = yield* Effect.raceFirst(
+          updater.updateProvider(OPENCODE_DRIVER).pipe(
+            Effect.flip,
+            Effect.map((error) => error.reason),
+          ),
+          Deferred.await(respawned).pipe(Effect.as("a second installer started")),
+        );
+        assert.include(retry, "already running");
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
             layerNonWindowsPlatform,
-            layerLatestVersionHttpClient("1.0.0"),
-            layerMockSpawner(() => ({ stdout: "updated" })),
+            layerLatestVersionHttpClient("9.9.9"),
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
           ),
         ),
-      ),
+      );
+    }),
   );
 
   it.effect("resolves npm to a .cmd shim from the provider's PATH on win32", () => {

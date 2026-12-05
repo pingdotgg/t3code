@@ -225,6 +225,49 @@ describe("Codex App Server stderr excerpt", () => {
     assert.isAtMost(excerpt.length, 512);
   });
 
+  it("keeps the Rust fatal cause ahead of the trailing backtrace hint", () => {
+    const excerpt = stderrExcerpt(
+      [
+        "thread 'tokio-rt-worker' (51304) has overflowed its stack",
+        "memory allocation of 45408 bytes failed",
+        "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
+      ].join("\n"),
+    );
+
+    assert.include(excerpt, "memory allocation of 45408 bytes failed");
+  });
+
+  it("keeps the Rust panic location ahead of the trailing backtrace hint", () => {
+    const excerpt = stderrExcerpt(
+      [
+        "thread 'main' panicked at codex-rs/core/src/codex.rs:120:5:",
+        "called `Option::unwrap()` on a `None` value",
+        "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
+      ].join("\n"),
+    );
+
+    assert.include(excerpt, "thread 'main' panicked at");
+  });
+
+  it("drops a whole emoji when clipping the end of an oversized line", () => {
+    const excerpt = stderrExcerpt(`Error: ${"a".repeat(503)}😀 tail more words here\n`);
+
+    assert.equal(excerpt, `Error: ${"a".repeat(503)}…`);
+  });
+
+  it("drops a whole emoji when clipping the start of an oversized context", () => {
+    const excerpt = stderrExcerpt(`Error: ${"😀".repeat(300)}\nexit code 1\n`);
+
+    assert.equal(excerpt, `…${"😀".repeat(248)} | exit code 1`);
+  });
+
+  it("drops a whole emoji when the stderr tail drops older output", () => {
+    const tail = appendStderrTail("", `Error: 😀${"a".repeat(8_190)}\n`);
+
+    assert.isTrue(tail.isWellFormed());
+    assert.equal(stderrExcerpt(tail), `${"a".repeat(511)}…`);
+  });
+
   it("returns nothing for blank stderr", () => {
     assert.isUndefined(stderrExcerpt("\n \t\r\n\u001b[0m\n"));
   });

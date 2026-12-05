@@ -31,6 +31,7 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
   private val onToggleViewedFile by EventDispatcher()
   private val onPressLine by EventDispatcher()
   private val onToggleComment by EventDispatcher()
+  private val onPressNotice by EventDispatcher()
   private var rows: List<DiffRow> = emptyList()
   private var visibleRows: List<DiffRow> = emptyList()
   private var visibleRowIndices = IntArray(0)
@@ -196,6 +197,13 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
         rows = decodedRows
         lastVisibleFileId = null
         rebuildVisibleRows()
+        onDebug(
+          mapOf(
+            "message" to "rows-decoded",
+            "contentResetKey" to contentResetKey,
+            "rows" to decodedRows.size,
+          ),
+        )
       }
     }
   }
@@ -432,6 +440,9 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
         }
       }
       "comment" -> onToggleComment(mapOf("commentId" to row.id))
+      "notice" -> if (gesture == "tap" && row.actionable) {
+        onPressNotice(mapOf("rowId" to row.id, "fileId" to row.resolvedFileId))
+      }
       "line" -> {
         val payload = mutableMapOf<String, Any>(
           "rowId" to row.id,
@@ -534,7 +545,13 @@ internal data class DiffRow(
   val wordDiffRanges: List<DiffWordDiffRange>,
   val commentText: String,
   val commentRangeLabel: String,
-  val commentSectionTitle: String
+  val commentSectionTitle: String,
+  /** A notice drawn in the warning colors. */
+  val tone: String = "",
+  /** A notice that reports taps through `onPressNotice`. */
+  val actionable: Boolean = false,
+  /** Where a cut line's note starts in `content`. */
+  val noteStart: Int? = null
 ) {
   val resolvedFileId: String get() = fileId.ifEmpty { id }
   val isPlainAscii: Boolean = content.all { it in ' '..'~' }
@@ -564,7 +581,9 @@ internal data class DiffTheme(
   val addBar: Int,
   val deleteBar: Int,
   val addText: Int,
-  val deleteText: Int
+  val deleteText: Int,
+  val warningText: Int,
+  val warningBackground: Int
 ) {
   companion object {
     fun fallback(scheme: String): DiffTheme = if (scheme == "dark") {
@@ -582,6 +601,8 @@ internal data class DiffTheme(
         deleteBar = Color.rgb(255, 46, 63),
         addText = Color.rgb(94, 204, 113),
         deleteText = Color.rgb(255, 103, 98),
+        warningText = Color.rgb(250, 204, 102),
+        warningBackground = Color.rgb(51, 38, 13),
       )
     } else {
       DiffTheme(
@@ -598,6 +619,8 @@ internal data class DiffTheme(
         deleteBar = Color.rgb(213, 44, 54),
         addText = Color.rgb(25, 130, 67),
         deleteText = Color.rgb(190, 38, 48),
+        warningText = Color.rgb(140, 92, 0),
+        warningBackground = Color.rgb(255, 245, 214),
       )
     }
 
@@ -617,6 +640,8 @@ internal data class DiffTheme(
         deleteBar = color(json, "deleteBar", fallback.deleteBar),
         addText = color(json, "addText", fallback.addText),
         deleteText = color(json, "deleteText", fallback.deleteText),
+        warningText = color(json, "warningText", fallback.warningText),
+        warningBackground = color(json, "warningBackground", fallback.warningBackground),
       )
     } catch (_: Exception) {
       fallback
@@ -646,7 +671,10 @@ internal data class DiffStyle(
   val fileHeaderMetaFontSizePx: Float,
   val fileHeaderMetaFontWeight: String,
   val fileHeaderSubtextFontSizePx: Float,
-  val fileHeaderSubtextFontWeight: String
+  val fileHeaderSubtextFontWeight: String,
+  val codeFontFamily: String,
+  val uiFontFamily: String,
+  val uiBoldFontFamily: String
 ) {
   companion object {
     fun defaults(density: Float): DiffStyle = DiffStyle(
@@ -669,6 +697,9 @@ internal data class DiffStyle(
       fileHeaderMetaFontWeight = "semibold",
       fileHeaderSubtextFontSizePx = 11f * density,
       fileHeaderSubtextFontWeight = "medium",
+      codeFontFamily = "monospace",
+      uiFontFamily = "sans-serif",
+      uiBoldFontFamily = "sans-serif",
     )
 
     fun fromJson(value: String, fallback: DiffStyle, density: Float): DiffStyle = try {
@@ -725,6 +756,9 @@ internal data class DiffStyle(
           "fileHeaderSubtextFontWeight",
           fallback.fileHeaderSubtextFontWeight,
         ),
+        codeFontFamily = json.optString("codeFontFamily", fallback.codeFontFamily),
+        uiFontFamily = json.optString("uiFontFamily", fallback.uiFontFamily),
+        uiBoldFontFamily = json.optString("uiBoldFontFamily", fallback.uiBoldFontFamily),
       )
     } catch (_: Exception) {
       fallback
@@ -748,7 +782,7 @@ private class DiffCanvasView(context: Context) : View(context) {
         rowHitAt(event.y)?.let { hit ->
           val target = if (
             hit.row.kind == "file" &&
-            drawing.fileHeaderCheckboxRect(
+            drawing.fileHeaderCheckboxHitRect(
               hit.top,
               hit.bottom,
               width,
@@ -780,11 +814,13 @@ private class DiffCanvasView(context: Context) : View(context) {
 
   private var contentWidthPx = 0
   private val headerPathOffsetsByFileId = mutableMapOf<String, Int>()
+  private val headerCounts = FileHeaderCountCache(FILE_HEADER_COUNT_GAP_DP * density)
   private var lastVisibleRange: Pair<Int, Int>? = null
   private var viewportEventsPaused = true
   var rows: List<DiffRow> = emptyList()
     set(value) {
       field = value
+      headerCounts.clear()
       fileHeaderIndices = indexFileHeaders(value)
       headerPathOffsetsByFileId.keys.retainAll(
         fileHeaderIndices.map { value[it].resolvedFileId }.toSet(),
@@ -836,6 +872,8 @@ private class DiffCanvasView(context: Context) : View(context) {
   var style: DiffStyle = DiffStyle.defaults(density)
     set(value) {
       field = value
+      headerCounts.clear()
+      drawing.applyFonts(value)
       rebuildOffsets()
     }
   var onRowTap: ((DiffRow, String, RowTapTarget) -> Unit)? = null
@@ -1060,22 +1098,19 @@ private class DiffCanvasView(context: Context) : View(context) {
       viewedFileIds.contains(row.resolvedFileId),
     )
 
-    drawing.configureUiPaint(
-      paint = boldTextPaint,
-      color = theme.deleteText,
-      size = style.fileHeaderMetaFontSizePx,
-      weight = style.fileHeaderMetaFontWeight,
-    )
-    val deleteText = "-${row.deletions}"
-    val deleteWidth = boldTextPaint.measureText(deleteText)
-    val addText = "+${row.additions}"
-    val addWidth = boldTextPaint.measureText(addText)
-    val countGap = 4f * density
-    val countsX = checkboxRect.left - 10f * density - deleteWidth - countGap - addWidth
+    val counts = fileHeaderCounts(row)
+    val countsX = checkboxRect.left - 10f * density - counts.width
     val baseline = centeredBaseline(top, bottom, boldTextPaint)
-    canvas.drawText(deleteText, countsX, baseline, boldTextPaint)
-    boldTextPaint.color = theme.addText
-    canvas.drawText(addText, countsX + deleteWidth + countGap, baseline, boldTextPaint)
+    var countX = countsX
+    counts.additions?.let { text ->
+      boldTextPaint.color = theme.addText
+      canvas.drawText(text, countX, baseline, boldTextPaint)
+      countX += counts.additionsWidth + FILE_HEADER_COUNT_GAP_DP * density
+    }
+    counts.deletions?.let { text ->
+      boldTextPaint.color = theme.deleteText
+      canvas.drawText(text, countX, baseline, boldTextPaint)
+    }
 
     val pathLayout = fileHeaderPathLayout(row, top, bottom, iconRect, countsX)
     val maxPathOffset = maxHeaderPathOffset(pathLayout)
@@ -1135,16 +1170,19 @@ private class DiffCanvasView(context: Context) : View(context) {
     val bottom = rowHeight(row)
     val iconRect = drawing.fileHeaderIconRect(top, bottom, style)
     val checkboxRect = drawing.fileHeaderCheckboxRect(top, bottom, width, style)
+    val countsX = checkboxRect.left - 10f * density - fileHeaderCounts(row).width
+    return maxHeaderPathOffset(fileHeaderPathLayout(row, top, bottom, iconRect, countsX))
+  }
+
+  /** Nonzero counts, additions first; drawing and path layout share it so the path ends where counts start. */
+  private fun fileHeaderCounts(row: DiffRow): FileHeaderCounts {
     drawing.configureUiPaint(
       paint = boldTextPaint,
-      color = theme.deleteText,
+      color = theme.addText,
       size = style.fileHeaderMetaFontSizePx,
       weight = style.fileHeaderMetaFontWeight,
     )
-    val countsX = checkboxRect.left - 10f * density -
-      boldTextPaint.measureText("-${row.deletions}") - 4f * density -
-      boldTextPaint.measureText("+${row.additions}")
-    return maxHeaderPathOffset(fileHeaderPathLayout(row, top, bottom, iconRect, countsX))
+    return headerCounts.get(row, boldTextPaint)
   }
 
   private fun maxHeaderPathOffset(layout: FileHeaderPathLayout): Int = max(
@@ -1189,7 +1227,7 @@ private class DiffCanvasView(context: Context) : View(context) {
   }
 
   private fun drawNoticeRow(canvas: Canvas, row: DiffRow, top: Int, bottom: Int) {
-    fill(canvas, theme.background, 0f, top.toFloat(), width.toFloat(), bottom.toFloat())
+    fill(canvas, drawing.noticeFill(row), 0f, top.toFloat(), width.toFloat(), bottom.toFloat())
     val iconSize = 16f * density
     val iconRect = RectF(
       style.fileHeaderHorizontalPaddingPx + 2f * density,
@@ -1197,10 +1235,10 @@ private class DiffCanvasView(context: Context) : View(context) {
       style.fileHeaderHorizontalPaddingPx + 2f * density + iconSize,
       (top + bottom + iconSize) / 2f,
     )
-    drawing.drawNoticeIcon(canvas, iconRect, theme.mutedText)
+    drawing.drawNoticeIcon(canvas, iconRect, drawing.noticeColor(row))
     drawing.configureUiPaint(
       paint = textPaint,
-      color = theme.mutedText,
+      color = drawing.noticeColor(row),
       size = style.fileHeaderSubtextFontSizePx,
       weight = style.fileHeaderSubtextFontWeight,
     )
@@ -1296,12 +1334,13 @@ private class DiffCanvasView(context: Context) : View(context) {
     }
     val selected = selectedRowIds.contains(row.id)
     if (selected) {
+      // Source files hide the change bar (width 0); the selection marker still needs to show.
       fill(
         canvas,
         withAlpha(theme.hunkText, 242),
         0f,
         top.toFloat(),
-        style.changeBarWidthPx,
+        maxOf(style.changeBarWidthPx, 4f * density),
         bottom.toFloat()
       )
     }
@@ -1311,9 +1350,10 @@ private class DiffCanvasView(context: Context) : View(context) {
     val firstLineBottom = top + lines.firstHeight(style.rowHeightPx.toInt())
     drawScrollableCode(canvas, top, bottom) { codeX ->
       drawing.configureCodePaint(theme.text, 0, style)
-      drawing.drawWordDiffRanges(canvas, row, codeX, top, firstLineBottom, lines)
       val baseline = lines.baseline(top, firstLineBottom, textPaint)
-      drawing.drawCode(canvas, row.content, tokensByRowId[row.id], codeX, baseline, style, lines)
+      val tokens = tokensByRowId[row.id]
+      drawing.drawWordDiffRanges(canvas, row, tokens, codeX, top, firstLineBottom, lines, style)
+      drawing.drawCode(canvas, row, tokens, codeX, baseline, style, lines)
     }
 
     drawLineNumber(canvas, row, top, firstLineBottom)
@@ -1433,6 +1473,7 @@ private fun centeredBaseline(top: Int, bottom: Int, paint: Paint): Float {
 
 // A single-line preview never shows this many characters, so longer text is cut before measuring.
 private const val ELLIPSIZE_MAX_CHARS = 500
+private const val FILE_HEADER_COUNT_GAP_DP = 4f
 
 private fun ellipsize(value: String, paint: Paint, width: Float): String {
   val truncated = value.length > ELLIPSIZE_MAX_CHARS
@@ -1488,6 +1529,9 @@ private fun parseRows(value: String, isCancelled: () -> Boolean): List<DiffRow> 
         commentText = row.optString("commentText"),
         commentRangeLabel = row.optString("commentRangeLabel"),
         commentSectionTitle = row.optString("commentSectionTitle"),
+        tone = row.optString("tone"),
+        actionable = row.optBoolean("actionable"),
+        noteStart = row.optNullableInt("noteStart"),
       )
     }
   } catch (_: Exception) {

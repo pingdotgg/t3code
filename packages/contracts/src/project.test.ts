@@ -3,26 +3,117 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
+import { CommandId, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { VcsStatusInput } from "./git.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
+import {
+  TaskFolderRepository,
+  WorkspaceAddTaskFolderRepositoryInput,
+  WorkspaceListFoldersResult,
+} from "./workspaceFolders.ts";
 
 import {
   ProjectFaviconPath,
   ReceivedProjectIcon,
   StoredProjectIcon,
   ProjectReadFileError,
+  ProjectReadFileInput,
+  ProjectReadFileResult,
   ProjectCreatePayload,
   ProjectUpdatePayload,
   ProjectMutation,
+  ProjectTrackedFolders,
   ProjectSearchContentsError,
   ProjectSearchEntriesError,
   ProjectWriteFileError,
+  ProjectWriteFileInput,
+  ProjectWriteFileResult,
 } from "./project.ts";
 
 const decodeProjectCreatePayload = Schema.decodeUnknownSync(ProjectCreatePayload);
 const decodeProjectUpdatePayload = Schema.decodeUnknownSync(ProjectUpdatePayload);
 const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
+const decodeProjectReadFileInput = Schema.decodeUnknownSync(ProjectReadFileInput);
+const decodeProjectWriteFileInput = Schema.decodeUnknownSync(ProjectWriteFileInput);
 
 describe("project RPC errors", () => {
+  it("accepts deeply nested file paths longer than 512 characters", () => {
+    const relativePath = ["a".repeat(200), "b".repeat(200), "c".repeat(110), "demo.txt"].join("/");
+    expect(relativePath).toHaveLength(521);
+    const cwd = "/workspace";
+    expect(decodeProjectReadFileInput({ cwd, relativePath })).toEqual({
+      cwd,
+      relativePath,
+    });
+    expect(decodeProjectWriteFileInput({ cwd, relativePath, contents: "edited" })).toEqual({
+      cwd,
+      relativePath,
+      contents: "edited",
+    });
+  });
+
+  it("keeps whitespace in file paths across the wire", () => {
+    const roundTrip = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: S["Type"]) =>
+      Schema.decodeUnknownSync(schema)(Schema.encodeSync(schema)(value));
+    const storedRepositories = Schema.fromJsonString(Schema.Array(TaskFolderRepository));
+
+    for (const relativePath of [" ", " report.txt", "report.txt\t"]) {
+      const cwd = "/workspace";
+      const resolvedPath = `${cwd}/${relativePath}`;
+      expect(roundTrip(ProjectReadFileInput, { cwd, relativePath }).relativePath).toBe(
+        relativePath,
+      );
+      expect(
+        roundTrip(ProjectWriteFileInput, { cwd, relativePath, contents: "" }).relativePath,
+      ).toBe(relativePath);
+      expect(
+        roundTrip(ProjectReadFileResult, {
+          relativePath,
+          contents: "",
+          byteLength: 0,
+          truncated: false,
+        }).relativePath,
+      ).toBe(relativePath);
+      expect(roundTrip(ProjectWriteFileResult, { relativePath }).relativePath).toBe(relativePath);
+      const folderPath = `${cwd}/${relativePath}`;
+      const folder = { path: folderPath, name: "deps" };
+      expect(roundTrip(ProjectTrackedFolders, [folder])).toEqual([folder]);
+      const listing = { folders: [{ ...folder, state: "plain" as const }] };
+      expect(roundTrip(WorkspaceListFoldersResult, listing)).toEqual(listing);
+      const addRepository = { threadId: ThreadId.make("thread-1"), repositoryPath: folderPath };
+      expect(roundTrip(WorkspaceAddTaskFolderRepositoryInput, addRepository)).toEqual(
+        addRepository,
+      );
+      const repositories = [
+        { repositoryPath: folderPath, worktreePath: `/task/${relativePath}`, name: folder.name },
+      ];
+      expect(roundTrip(storedRepositories, repositories)).toEqual(repositories);
+      const status = { cwd: repositories[0]!.worktreePath };
+      expect(roundTrip(VcsStatusInput, status)).toEqual(status);
+      const untrack = {
+        type: "project.update" as const,
+        commandId: CommandId.make("untrack-folder"),
+        projectId: ProjectId.make("project-1"),
+        untrackFolders: [folderPath],
+      };
+      expect(roundTrip(ProjectMutation, untrack)).toEqual(untrack);
+      for (const FileError of [ProjectReadFileError, ProjectWriteFileError]) {
+        const error = new FileError({
+          cwd,
+          relativePath,
+          failure: "operation_failed",
+          resolvedPath,
+          operationPath: resolvedPath,
+        });
+        expect(roundTrip(FileError, error)).toMatchObject({
+          relativePath,
+          resolvedPath,
+          operationPath: resolvedPath,
+        });
+      }
+    }
+  });
+
   it("derives stable messages from structured request context while retaining causes", () => {
     const cause = new Error("sensitive platform detail");
     const searchError = new ProjectSearchEntriesError({

@@ -7,11 +7,13 @@ import * as TestClock from "effect/testing/TestClock";
 import type { CursorSettings } from "../settings.ts";
 import { CursorSettings as CursorSettingsSchema } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
 
 import {
   buildCursorCapabilitiesFromSdkModel,
   buildCursorDiscoveredModelsFromSdk,
   buildCursorProviderSnapshot,
+  buildInitialCursorProviderSnapshot,
   checkCursorProviderStatus,
 } from "./status.ts";
 import * as CursorSdkCatalog from "./CursorSdkCatalog.ts";
@@ -96,6 +98,19 @@ const sdkParameterizedModel = {
   ],
 } satisfies SDKModel;
 
+describe("buildInitialCursorProviderSnapshot", () => {
+  it.effect.each([true, false])("advertises manual compaction only when enabled (%s)", (enabled) =>
+    Effect.gen(function* () {
+      const provider = yield* buildInitialCursorProviderSnapshot({
+        ...baseCursorSettings,
+        enabled,
+      });
+
+      expect(provider.slashCommands).toEqual(enabled ? [COMPACT_SLASH_COMMAND] : []);
+    }),
+  );
+});
+
 describe("buildCursorProviderSnapshot", () => {
   it("downgrades ready status to warning when SDK model discovery returns no models", () => {
     expect(
@@ -105,7 +120,7 @@ describe("buildCursorProviderSnapshot", () => {
         parsed: {
           version: null,
           status: "ready",
-          auth: { status: "authenticated", type: "api-key", label: "Cursor API key" },
+          auth: { status: "authenticated", type: "api-key", label: "Grok Build API key" },
         },
         discoveryWarning: "Cursor SDK model discovery returned no built-in models.",
       }),
@@ -113,7 +128,8 @@ describe("buildCursorProviderSnapshot", () => {
       status: "warning",
       message: "Cursor SDK model discovery returned no built-in models.",
       models: [],
-      supportsConversationRollback: false,
+      slashCommands: [COMPACT_SLASH_COMMAND],
+      supportsConversationRollback: true,
     });
   });
 });
@@ -138,19 +154,32 @@ describe("Cursor SDK model discovery", () => {
     );
   });
 
-  it("filters invalid and duplicate SDK model entries", () => {
+  it("keeps catalog aliases and filters invalid and duplicate SDK model entries", () => {
+    const composer = {
+      id: "composer-2",
+      displayName: "Composer 2",
+      aliases: [" composer-latest ", "", "composer"],
+    } satisfies SDKModel;
     expect(
       buildCursorDiscoveredModelsFromSdk([
         sdkParameterizedModel,
         { ...sdkParameterizedModel, displayName: "Duplicate" },
         { id: "", displayName: "Invalid" },
+        composer,
       ]),
-    ).toEqual([
+    ).toStrictEqual([
       {
         slug: "claude-opus-4-8",
         name: "Opus 4.8",
         isCustom: false,
         capabilities: buildCursorCapabilitiesFromSdkModel(sdkParameterizedModel),
+      },
+      {
+        slug: "composer-2",
+        name: "Composer 2",
+        aliases: ["composer-latest", "composer"],
+        isCustom: false,
+        capabilities: buildCursorCapabilitiesFromSdkModel(composer),
       },
     ]);
   });
@@ -183,10 +212,11 @@ describe("checkCursorProviderStatus", () => {
 
       expect(provider).toMatchObject({
         status: "ready",
+        slashCommands: [COMPACT_SLASH_COMMAND],
         auth: {
           status: "authenticated",
           type: "api-key",
-          label: "Cursor API key (test-key)",
+          label: "Grok Build API key (test-key)",
           email: "cursor@example.com",
         },
         models: [
@@ -194,6 +224,33 @@ describe("checkCursorProviderStatus", () => {
           { slug: "internal/cursor-model", isCustom: true },
         ],
       });
+    }),
+  );
+
+  it.effect("allows slow SDK discovery with a configured readiness timeout", () =>
+    Effect.gen(function* () {
+      const fiber = yield* checkCursorProviderStatus(baseCursorSettings, {
+        CURSOR_API_KEY: "test-key",
+        T3CODE_CURSOR_PROBE_TIMEOUT_MS: "30000",
+      }).pipe(
+        Effect.provide(
+          CursorSdkCatalog.layerTest(() =>
+            Effect.sleep("20 seconds").pipe(
+              Effect.as({
+                user: {
+                  apiKeyName: "test",
+                  userEmail: "cursor@example.com",
+                  createdAt: "2026-01-01",
+                },
+                models: [sdkParameterizedModel],
+              }),
+            ),
+          ),
+        ),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("20 seconds");
+      expect((yield* Fiber.join(fiber)).status).toBe("ready");
     }),
   );
 
@@ -226,12 +283,12 @@ describe("checkCursorProviderStatus", () => {
     {
       authenticationType: "browser" as const,
       message:
-        "Cursor needs a paid plan to run in T3 Code. Upgrade this account or sign in with a different one.",
+        "Grok Build needs a paid plan to run in T3 Code. Upgrade this account or sign in with a different one.",
     },
     {
       authenticationType: "api-key" as const,
       message:
-        "Cursor needs a paid plan to run in T3 Code. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.",
+        "Grok Build needs a paid plan to run in T3 Code. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.",
     },
   ])(
     "explains a rejected plan for $authenticationType authentication",
@@ -275,7 +332,7 @@ describe("checkCursorProviderStatus", () => {
       }),
       expected: {
         status: "ready",
-        auth: { status: "authenticated", type: "api-key", label: "Cursor API key" },
+        auth: { status: "authenticated", type: "api-key", label: "Grok Build API key" },
         models: [{ slug: "claude-opus-4-8", isCustom: false }],
       },
     },
@@ -284,7 +341,7 @@ describe("checkCursorProviderStatus", () => {
       meFailure: new CursorSdkError("[unknown] Forbidden", { code: "unknown", status: 403 }),
       expected: {
         status: "ready",
-        auth: { status: "authenticated", type: "api-key", label: "Cursor API key" },
+        auth: { status: "authenticated", type: "api-key", label: "Grok Build API key" },
         models: [{ slug: "claude-opus-4-8", isCustom: false }],
       },
     },
@@ -298,7 +355,7 @@ describe("checkCursorProviderStatus", () => {
         status: "error",
         auth: { status: "unknown" },
         message:
-          "Cursor needs a paid plan to run in T3 Code. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.",
+          "Grok Build needs a paid plan to run in T3 Code. Upgrade the account that owns CURSOR_API_KEY or use a key from a paid account.",
       },
     },
     {
@@ -400,7 +457,7 @@ describe("checkCursorProviderStatus", () => {
         installed: true,
         status: "error",
         auth: { status: "unauthenticated" },
-        message: "Sign in with Cursor or add CURSOR_API_KEY in provider settings.",
+        message: "Sign in with Grok Build or add CURSOR_API_KEY in provider settings.",
       });
     }),
   );
