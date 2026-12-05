@@ -68,7 +68,7 @@ class CompleteSignIn extends Command.Service<CompleteSignIn>()("t3/thread/McpSig
   );
 }
 
-const OpenPage = Command.make(
+export const OpenPage = Command.make(
   "t3/thread/McpSignInOpenPage",
   { args: { url: Schema.String } },
   ({ url }) =>
@@ -78,7 +78,7 @@ const OpenPage = Command.make(
     }),
 );
 
-const CopyLink = Command.make(
+export const CopyLink = Command.make(
   "t3/thread/McpSignInCopyLink",
   { args: { url: Schema.String } },
   ({ url }) =>

@@ -44,6 +44,9 @@ const AccessSettings = Component.lazy("AccessSettings", () =>
 const DevicesSettings = Component.lazy("DevicesSettings", () =>
   import("./DevicesSettings.ts").then((module) => module.DevicesSettings),
 );
+const ToolsSettings = Component.lazy("ToolsSettings", () =>
+  import("./ToolsSettings.ts").then((module) => module.ToolsSettings),
+);
 const SecretsSettings = Component.lazy("SecretsSettings", () =>
   import("./SecretsSettings.ts").then((module) => module.SecretsSettings),
 );
@@ -123,6 +126,8 @@ export function renderSettingsSection<Msg>(
       return DevicesSettings(h, { props });
     case "secrets":
       return SecretsSettings(h, { props });
+    case "tools":
+      return ToolsSettings(h, { props });
     case "source-control":
       return SourceControlSettings(h, { props });
     case "browser":

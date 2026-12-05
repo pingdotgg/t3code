@@ -125,7 +125,7 @@ export type SettingsProps = typeof SettingsProps.Type;
 
 // Pages that act on one environment, so they offer no "All environments" (apps/web's singleEnvironment).
 // Sharing & access shows one machine at a time, as apps/web's "Showing access for".
-const SINGLE_ENVIRONMENT_SECTIONS = new Set(["providers", "secrets", "access"]);
+const SINGLE_ENVIRONMENT_SECTIONS = new Set(["providers", "tools", "secrets", "access"]);
 
 const PRIMARY_SCOPE = "\u0000primary";
 type ScopeKey = "" | typeof PRIMARY_SCOPE | EnvironmentId;
@@ -219,6 +219,7 @@ const SettingsAvailabilityModel = Schema.Struct({
   fastWorktreeCheckout: Schema.Boolean,
   textGenerators: Schema.Boolean,
   secretProviders: Schema.Boolean,
+  mcpGateway: Schema.Boolean,
 });
 
 export const SettingsModel = Schema.Struct({
@@ -855,10 +856,11 @@ const SettingsViewBase = SettingsDef.make({
     ReceivedAvailability: ($, { availability }) => {
       const next = $.evolve({ availability });
       // apps/web's secrets route sends a server without secret providers to General once it
-      // has reported.
+      // has reported, and Tools does the same without the Labs MCP gateway.
+      const section = resolveActiveSection($.props.section);
       return availability.hasEnvironment &&
-        !availability.secretProviders &&
-        resolveActiveSection($.props.section) === "secrets"
+        ((!availability.secretProviders && section === "secrets") ||
+          (!availability.mcpGateway && section === "tools"))
         ? next.run(
             Router.replace(
               AppRoute,
@@ -965,6 +967,7 @@ const SettingsViewBase = SettingsDef.make({
                   fastWorktreeCheckout: state.fastWorktreeCheckout,
                   textGenerators: state.textGenerators,
                   secretProviders: state.secretProviders,
+                  mcpGateway: state.settings.mcpGatewayEnabled,
                 },
               }),
             ),

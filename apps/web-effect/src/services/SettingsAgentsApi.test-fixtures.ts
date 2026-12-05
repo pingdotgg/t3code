@@ -16,6 +16,7 @@ import {
 import * as AgentsDevicesApiFixtures from "./settings/AgentsDevicesApi.test-fixtures.ts";
 import * as AgentsProvidersApiFixtures from "./settings/AgentsProvidersApi.test-fixtures.ts";
 import * as AgentsSourceControlApiFixtures from "./settings/AgentsSourceControlApi.test-fixtures.ts";
+import * as AgentsMcpToolsApiFixtures from "./settings/AgentsMcpToolsApi.test-fixtures.ts";
 import { SettingsAgentsApi } from "./SettingsAgentsApi.ts";
 
 const MEMORY_NOW = "2026-01-01T00:00:00.000Z";
@@ -473,6 +474,7 @@ export const makeMemory = (options: SettingsAgentsMemoryOptions = {}) =>
           ),
         ...(yield* AgentsDevicesApiFixtures.makeMemory),
         ...(yield* AgentsSourceControlApiFixtures.makeMemory),
+        ...(yield* AgentsMcpToolsApiFixtures.makeMemory),
         ...(yield* AgentsProvidersApiFixtures.makeMemory),
       } satisfies SettingsAgentsApi["Service"];
     }),

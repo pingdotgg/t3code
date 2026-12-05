@@ -15,6 +15,7 @@ import { ConnectionsSettings } from "./components/settings/ConnectionsSettings.t
 import { DevicesSettings } from "./components/settings/DevicesSettings.ts";
 import { SecretsSettings } from "./components/settings/SecretsSettings.ts";
 import { SourceControlSettings } from "./components/settings/SourceControlSettings.ts";
+import { ToolsSettings } from "./components/settings/ToolsSettings.ts";
 import { ProvidersSettings } from "./components/settings/ProvidersSettings.ts";
 import { TERMINAL_OPERATE_SCOPE } from "./components/settings/AgentsScopes.ts";
 import { SettingsSectionProps } from "./components/settings/SettingsSectionProps.ts";
@@ -34,7 +35,8 @@ type SectionName =
   | "devices"
   | "providers"
   | "secrets"
-  | "sourceControl";
+  | "sourceControl"
+  | "tools";
 
 /** Mounts one section under the I18n owner App provides, as the settings page does. */
 const HostedSection = Html.component({
@@ -70,6 +72,8 @@ const HostedSection = Html.component({
             return SecretsSettings(h, { props: sectionProps });
           case "sourceControl":
             return SourceControlSettings(h, { props: sectionProps });
+          case "tools":
+            return ToolsSettings(h, { props: sectionProps });
         }
       }
     },
@@ -192,6 +196,39 @@ it.effect("access: create a pairing link and revoke other clients", () =>
 
     yield* play.click(HtmlLocator.role("button", { name: "Use in another app (MCP)" }));
     yield* play.expect(Locator.text("Use T3 Code in another app (MCP)")).toExist();
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("tools: sign in to a server, and add one an agent uses", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("tools");
+    const dialogButton = (name: string) =>
+      Locator.inside(
+        Locator.attr("data-slot", "dialog-footer"),
+        HtmlLocator.role("button", { name }),
+      );
+
+    yield* play.click(HtmlLocator.role("button", { name: "Sign in to tracker" }));
+    yield* play.expect(Locator.text("Open sign-in page")).toExist();
+    yield* play.type(
+      HtmlLocator.label("Address of the page your browser opened"),
+      "http://localhost:1455/callback?code=abc",
+    );
+    yield* play.click(dialogButton("Finish sign-in"));
+    yield* play.expect(HtmlLocator.role("button", { name: "Sign out of tracker" })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Add Linear to T3 Code" }));
+    yield* play.expect(Locator.text("Add linear to T3 Code")).toExist();
+    yield* play.click(dialogButton("Add server"));
+    // A server added at an address starts its sign-in once the environment says it offers one.
+    yield* play.expect(Locator.text("Sign in to linear")).toExist();
+    yield* play.click(dialogButton("Cancel"));
+    yield* play
+      .expect(Locator.text("Already in T3 Code. From Claude.", { exact: false }))
+      .toExist();
+    const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+    const { configs } = yield* api.mcpServerSettings;
+    assert.deepStrictEqual(Object.keys(configs).toSorted(), ["linear", "tracker"]);
   }).pipe(Effect.provide(makeTestLayer())),
 );
 

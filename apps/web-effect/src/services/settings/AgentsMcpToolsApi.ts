@@ -1,0 +1,156 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isManagedSettingPath,
+  McpServerConfig,
+  WS_METHODS,
+  type AgentMcpServers,
+  type McpGatewayServers,
+} from "@t3tools/contracts";
+import { mFallback } from "gt-i18n";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import * as ServerConfig from "../ServerConfig.ts";
+import * as T3Rpc from "../T3Rpc.ts";
+import {
+  AgentsConnectionError,
+  makeAgentsServerConfig,
+  type AgentsSettingsUnavailableError,
+} from "../../domain/settings/AgentsServerConfig.ts";
+
+/** The environment's own MCP servers, and what an administrator's policy keeps as it is. */
+export const McpServerSettings = Schema.Struct({
+  configs: Schema.Record(Schema.String, McpServerConfig),
+  /** The organization whose policy locks servers, or null without one. */
+  managedBy: Schema.NullOr(Schema.String),
+  /** No server can be added. */
+  addLocked: Schema.Boolean,
+  /** Servers the policy keeps as they are. */
+  locked: Schema.Array(Schema.String),
+});
+export type McpServerSettings = typeof McpServerSettings.Type;
+
+export class AgentsMcpToolsRequestError extends Schema.TaggedError<AgentsMcpToolsRequestError>()(
+  "AgentsMcpToolsRequestError",
+  {
+    operation: Schema.Literals([
+      "mcpGatewayServers",
+      "agentMcpServers",
+      "saveMcpServer",
+      "mcpSignInStart",
+      "mcpSignInComplete",
+      "mcpSignOut",
+    ]),
+    server: Schema.optional(Schema.String),
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    const server = this.server === undefined ? "" : ` for ${this.server}`;
+    return `MCP tools request '${this.operation}' failed${server}`;
+  }
+}
+
+/** apps/web shows the environment's own message for these, as formatEnvironmentQueryError does. */
+export const agentsMcpToolsRequestErrorText = (error: AgentsMcpToolsRequestError) =>
+  thrownErrorMessage(error.cause, mFallback) ?? String(error.cause);
+
+type McpToolsError = AgentsMcpToolsRequestError | AgentsConnectionError;
+
+/** Settings → Tools' half of SettingsAgentsApi. */
+export interface AgentsMcpToolsApi {
+  readonly mcpServerSettings: Effect.Effect<
+    McpServerSettings,
+    AgentsConnectionError | AgentsSettingsUnavailableError
+  >;
+  /** The servers as the Labs MCP gateway sees them, sign-ins included. */
+  readonly mcpGatewayServers: Effect.Effect<McpGatewayServers, McpToolsError>;
+  /** Servers the environment's agents load from their own configs. */
+  readonly agentMcpServers: Effect.Effect<AgentMcpServers, McpToolsError>;
+  /** Saves a server under `name`, or removes it with null. */
+  readonly saveMcpServer: (
+    name: string,
+    config: McpServerConfig | null,
+  ) => Effect.Effect<void, McpToolsError>;
+  /** The page to approve the sign-in on. */
+  readonly mcpSignInStart: (server: string) => Effect.Effect<string, McpToolsError>;
+  readonly mcpSignInComplete: (
+    server: string,
+    callbackUrl: string,
+  ) => Effect.Effect<void, McpToolsError>;
+  readonly mcpSignOut: (server: string) => Effect.Effect<void, McpToolsError>;
+}
+
+export const make = Effect.gen(function* () {
+  const rpc = yield* T3Rpc.T3Rpc;
+  const serverConfig = makeAgentsServerConfig((yield* ServerConfig.ServerConfig).config);
+  const getClient = rpc.client.pipe(
+    Effect.mapError((cause) => new AgentsConnectionError({ source: "rpc", cause })),
+  );
+  const fail =
+    (operation: AgentsMcpToolsRequestError["operation"], server?: string) => (cause: unknown) =>
+      new AgentsMcpToolsRequestError({
+        operation,
+        cause,
+        ...(server === undefined ? {} : { server }),
+      });
+  const api: AgentsMcpToolsApi = {
+    mcpServerSettings: Effect.map(serverConfig.current, (config) => {
+      const policy = config.managedPolicy;
+      const configs = config.settings.mcpServers;
+      return {
+        configs,
+        managedBy: policy?.organization ?? null,
+        addLocked: policy?.lockedSettings.includes("mcpServers") === true,
+        locked:
+          policy === undefined
+            ? []
+            : Object.keys(configs).filter((name) =>
+                isManagedSettingPath(policy, `mcpServers.${name}`),
+              ),
+      };
+    }),
+    mcpGatewayServers: Effect.gen(function* () {
+      const client = yield* getClient;
+      return yield* client[WS_METHODS.mcpGatewayServers]({}).pipe(
+        Effect.mapError(fail("mcpGatewayServers")),
+      );
+    }),
+    agentMcpServers: Effect.gen(function* () {
+      const client = yield* getClient;
+      return yield* client[WS_METHODS.toolsAgentMcpServers]({}).pipe(
+        Effect.mapError(fail("agentMcpServers")),
+      );
+    }),
+    saveMcpServer: Effect.fn("SettingsAgentsApi.saveMcpServer")(function* (name, config) {
+      const client = yield* getClient;
+      yield* serverConfig.saved(
+        client[WS_METHODS.serverUpdateSettings]({ patch: { mcpServers: { [name]: config } } }).pipe(
+          Effect.mapError(fail("saveMcpServer", name)),
+        ),
+      );
+    }),
+    mcpSignInStart: Effect.fn("SettingsAgentsApi.mcpSignInStart")(function* (server) {
+      const client = yield* getClient;
+      const result = yield* client[WS_METHODS.mcpGatewaySignInStart]({ server }).pipe(
+        Effect.mapError(fail("mcpSignInStart", server)),
+      );
+      return result.authorizationUrl;
+    }),
+    mcpSignInComplete: Effect.fn("SettingsAgentsApi.mcpSignInComplete")(
+      function* (server, callbackUrl) {
+        const client = yield* getClient;
+        yield* client[WS_METHODS.mcpGatewaySignInComplete]({ server, callbackUrl }).pipe(
+          Effect.mapError(fail("mcpSignInComplete", server)),
+        );
+      },
+    ),
+    mcpSignOut: Effect.fn("SettingsAgentsApi.mcpSignOut")(function* (server) {
+      const client = yield* getClient;
+      yield* client[WS_METHODS.mcpGatewaySignOut]({ server }).pipe(
+        Effect.mapError(fail("mcpSignOut", server)),
+      );
+    }),
+  };
+  return api;
+});

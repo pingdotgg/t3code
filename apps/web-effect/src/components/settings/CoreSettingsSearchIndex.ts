@@ -905,6 +905,18 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
   },
   { id: "scheduled-tasks", title: msg("Scheduled tasks"), to: "scheduled-tasks" },
   {
+    id: "mcp-servers",
+    title: msg("MCP servers"),
+    to: "tools",
+    scope: "environment",
+    requires: ["mcpGatewayOnly"],
+    // One entry: Found in your agents is hidden from connections that can't add servers.
+    searchTerms: [
+      msg("tools mcp server add edit remove sign in sign out oauth gateway connector token revoke"),
+      msg("import mcp servers claude codex grok cursor kiro antigravity config"),
+    ],
+  },
+  {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "browser",

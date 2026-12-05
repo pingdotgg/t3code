@@ -68,6 +68,8 @@ export const Section = <M, C extends View.Children<M>>(
     /** Next to the title, such as a count or an info button. */
     readonly titleAction?: View.Input<M> | undefined;
     readonly headerAction?: View.Input<M> | undefined;
+    /** A line under the title on what the section is for, when its rows don't say. */
+    readonly description?: View.Input<M> | undefined;
     /** Rows without the card, for a section of free-form content. */
     readonly plain?: boolean | undefined;
     readonly children: C;
@@ -101,6 +103,9 @@ export const Section = <M, C extends View.Children<M>>(
                 : h.div
                     .class("flex min-h-7 min-w-7 items-center justify-end gap-2")
                     .children(options.headerAction),
+              options.description === undefined || options.description === null
+                ? null
+                : h.p.class("w-full text-xs text-muted-foreground").children(options.description),
             ),
       h.div
         .attr("data-slot", "settings-group")

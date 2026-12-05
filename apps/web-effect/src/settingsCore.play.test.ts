@@ -215,6 +215,18 @@ it.effect("labs' MCP gateway switch saves the server setting and is searchable",
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("Tools shows in the rail and search once the MCP gateway is on", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("labs"));
+    const tools = HtmlLocator.role("button", { name: "Tools" });
+    yield* play.expect(tools).toBeAbsent();
+    yield* play.click(HtmlLocator.label("MCP gateway"));
+    yield* play.expect(tools).toExist();
+    yield* play.type(HtmlLocator.label("Search settings"), "mcp servers");
+    yield* play.expect(Locator.text("MCP servers")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("appearance's thread details menu toggles an item and resets to the default", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));

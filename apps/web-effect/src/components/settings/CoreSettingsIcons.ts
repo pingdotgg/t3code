@@ -28,6 +28,7 @@ function maskIcon<Msg>(h: Html.H<Msg>, markup: string, size: number) {
 }
 
 const MARKUP = {
+  plug: "<path d='M12 22v-5'/><path d='M9 8V2'/><path d='M15 8V2'/><path d='M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z'/>",
   pause:
     "<rect x='14' y='3' width='5' height='18' rx='1'/><rect x='5' y='3' width='5' height='18' rx='1'/>",
   settings2:
@@ -109,6 +110,8 @@ export function SettingsSectionIcon<Msg>(h: Html.H<Msg>, section: string, size =
       return CoreIcon(h, "snapShot", size);
     case "providers":
       return CoreIcon(h, "bot", size);
+    case "tools":
+      return CoreIcon(h, "plug", size);
     case "threads":
       return CoreIcon(h, "messagesSquare", size);
     case "browser":

@@ -47,6 +47,7 @@ import {
   type AgentsSourceControlItem,
 } from "../domain/settings/AgentsModel.ts";
 import * as AgentsDevicesApi from "./settings/AgentsDevicesApi.ts";
+import * as AgentsMcpToolsApi from "./settings/AgentsMcpToolsApi.ts";
 import * as AgentsProvidersApi from "./settings/AgentsProvidersApi.ts";
 import * as AgentsSourceControlApi from "./settings/AgentsSourceControlApi.ts";
 import { secretProviderUses } from "../domain/settings/AgentsSecretUses.ts";
@@ -148,6 +149,7 @@ export const SettingsAgentsError = Schema.Union([
   AgentsDevicesApi.AgentsClipboardError,
   AgentsProvidersApi.AgentsProvidersRequestError,
   AgentsSourceControlApi.AgentsSourceControlRequestError,
+  AgentsMcpToolsApi.AgentsMcpToolsRequestError,
   AgentsConnectionError,
   AgentsSettingsUnavailableError,
   AgentsProviderSettingUnsupportedError,
@@ -165,6 +167,8 @@ export const settingsAgentsErrorText = (error: SettingsAgentsError): string => {
       return AgentsProvidersApi.agentsProvidersRequestErrorText(error);
     case "AgentsSourceControlRequestError":
       return AgentsSourceControlApi.agentsSourceControlRequestErrorText(error);
+    case "AgentsMcpToolsRequestError":
+      return AgentsMcpToolsApi.agentsMcpToolsRequestErrorText(error);
     case "AgentsClipboardError":
       return error.message;
     case "AgentsProviderSettingUnsupportedError":
@@ -183,6 +187,7 @@ export class SettingsAgentsApi extends Context.Service<
   SettingsAgentsApi,
   AgentsDevicesApi.AgentsDevicesApi &
     AgentsSourceControlApi.AgentsSourceControlApi &
+    AgentsMcpToolsApi.AgentsMcpToolsApi &
     AgentsProvidersApi.AgentsProvidersApi & {
       readonly environment: Effect.Effect<
         AgentsEnvironment,
@@ -912,6 +917,7 @@ const make = Effect.gen(function* () {
     checkSecretSource,
     ...(yield* AgentsDevicesApi.make),
     ...(yield* AgentsSourceControlApi.make),
+    ...(yield* AgentsMcpToolsApi.make),
     ...(yield* AgentsProvidersApi.make),
   } satisfies SettingsAgentsApi["Service"];
 });
