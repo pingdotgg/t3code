@@ -270,8 +270,6 @@ it("keeps diff pages from mixing revisions when the connection returns", async (
   await screen.succeed(2, patch("first.ts", "second", "after-reconnect"));
   await screen.succeed(3, patch("second.ts", null, "after-reconnect"));
 
-  expect(
-    screen.current.patch.includes("+before-reconnect") &&
-      screen.current.patch.includes("+after-reconnect"),
-  ).toBe(false);
+  expect(screen.current.patch).toContain("+after-reconnect");
+  expect(screen.current.patch).not.toContain("+before-reconnect");
 });
