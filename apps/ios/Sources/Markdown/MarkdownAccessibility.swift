@@ -85,6 +85,8 @@ private final class ReadingWindow: NSObject {
             if last != 10 && last != 13 && last != 0x2028 && last != 0x2029 { continuation = section }
         }
 
+        // A request during the resize can precede layout of the new viewport.
+        if pieces.isEmpty { page = nil }
         for (range, link, lines) in pieces {
             let label = storage.mutableString.substring(with: range).trimmingCharacters(in: .newlines)
             guard !label.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
@@ -133,8 +135,22 @@ private final class ReadingWindow: NSObject {
         let region = rect.offsetBy(dx: -inset.left, dy: -inset.top)
         layout.ensureLayout(for: region)
         let point = CGPoint(x: view.textContainer.lineFragmentPadding, y: max(0, region.minY))
-        guard let first = layout.textLayoutFragment(for: point) else { return }
-        layout.enumerateTextLayoutFragments(from: first.rangeInElement.location, options: .ensuresLayout) { fragment in
+        let first: any NSTextLocation
+        if let fragment = layout.textLayoutFragment(for: point) {
+            first = fragment.rangeInElement.location
+        } else {
+            // After a fold, TextKit can have visible lines but no fragment in
+            // the extra half page above them. Walk back from the visible text.
+            let viewport = layout.textViewportLayoutController
+            guard viewport.viewportBounds.intersects(region), let start = viewport.viewportRange?.location else { return }
+            var leading = start
+            layout.enumerateTextLayoutFragments(from: start, options: [.reverse, .ensuresLayout]) { fragment in
+                leading = fragment.rangeInElement.location
+                return fragment.layoutFragmentFrame.minY > region.minY
+            }
+            first = leading
+        }
+        layout.enumerateTextLayoutFragments(from: first, options: .ensuresLayout) { fragment in
             let origin = fragment.layoutFragmentFrame.origin
             guard origin.y < region.maxY else { return false }
             let start = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
