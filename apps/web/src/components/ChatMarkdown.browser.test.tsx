@@ -530,6 +530,7 @@ describe("ChatMarkdown details", () => {
     await expect.element(screen.getByRole("button", { name: "First" })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(hiddenOne).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "First" })).toHaveFocus();
 
     const second = screen.getByRole("button", { name: "Second" });
     await vi.waitFor(() => {
@@ -541,26 +542,6 @@ describe("ChatMarkdown details", () => {
 
     await expect.element(screen.getByText("Hidden two")).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Second" })).toHaveFocus();
-  });
-
-  it("keeps focus on the summary when collapsing an initially open details block", async () => {
-    setup();
-    await using screen = await renderText(
-      "<details open><summary>Notes</summary>\n\nShown\n\n</details>",
-    );
-    const summary = screen.getByRole("button", { name: "Notes" });
-    await expect.element(screen.getByText("Shown")).toBeVisible();
-    await expect.element(summary).not.toHaveFocus();
-
-    await userEvent.tab();
-    await expect.element(summary).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("Shown")).not.toBeInTheDocument();
-    await expect.element(summary).toHaveFocus();
-
-    await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("Shown")).toBeVisible();
-    await expect.element(summary).toHaveFocus();
   });
 });
 
