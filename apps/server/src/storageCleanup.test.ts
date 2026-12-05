@@ -871,6 +871,29 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
     ),
 );
 
+it.live("removes a worktree whose ignored build folder holds SwiftPM package checkouts", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
+      setPolicy("tracked-changes");
+      yield* fs.writeFileString(`${repo}/.git/info/exclude`, ".build/\n");
+      // `swift build` and `xcodebuild -derivedDataPath .build/xcode` clone each dependency.
+      for (const checkout of [
+        `${worktree}/.build/checkouts/swift-argument-parser`,
+        `${worktree}/.build/xcode/SourcePackages/checkouts/swift-argument-parser`,
+      ]) {
+        yield* command(repo, ["clone", "--no-hardlinks", repo, checkout]);
+      }
+      expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+      const report = yield* service.runNow;
+      expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+        outcome: "removed",
+      });
+      expect(yield* fs.exists(worktree)).toBe(false);
+    }),
+  ),
+);
+
 const submoduleCleanupFixture = () =>
   Effect.gen(function* () {
     const fixture = yield* cleanupFixture();
