@@ -474,6 +474,31 @@ describe("npmNodeShimScript", () => {
       script,
       bundledNode: `${directory}\\node.exe`,
     });
+    // cmd-shim 9 resets PATHEXT on the launch line instead.
+    const cmdShim9 = nodeShim
+      .replace("  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n", "")
+      .replace(
+        'title %COMSPEC% & "%_prog%"',
+        'title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & "%_prog%"',
+      );
+    expect(
+      npmNodeShimScript(
+        shimPath,
+        () => cmdShim9,
+        (file) => file === script,
+      ),
+    ).toEqual({
+      script,
+      bundledNode: undefined,
+    });
+    const mixed = cmdShim9.replace(") ELSE (", ") ELSE (\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%");
+    expect(
+      npmNodeShimScript(
+        shimPath,
+        () => mixed,
+        () => true,
+      ),
+    ).toBeUndefined();
   });
 
   it("keeps shims that pass node arguments or run something else", () => {

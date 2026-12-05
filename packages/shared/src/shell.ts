@@ -1199,17 +1199,24 @@ export function npmShimExecutable(
   return isFile(executable) ? executable : undefined;
 }
 
-// npm cmd-shim format for `#!/usr/bin/env node` scripts without extra node arguments.
+// npm cmd-shim formats for `#!/usr/bin/env node` scripts without extra node arguments.
+// cmd-shim 9 moved the PATHEXT reset onto the launch line.
 const NPM_NODE_SHIM_PROGRAM = [
   'IF EXIST "%dp0%\\node.exe" (',
   '  SET "_prog=%dp0%\\node.exe"',
   ") ELSE (",
   '  SET "_prog=node"',
-  "  SET PATHEXT=%PATHEXT:;.JS;=;%",
-  ")",
 ];
-const NPM_NODE_SHIM_RUN =
-  /^endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & "%_prog%" {2}"%dp0%\\([^"%]+)" %\*$/;
+const NPM_NODE_SHIM_FORMATS = [
+  {
+    program: [...NPM_NODE_SHIM_PROGRAM, "  SET PATHEXT=%PATHEXT:;.JS;=;%", ")"],
+    run: /^endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & "%_prog%" {2}"%dp0%\\([^"%]+)" %\*$/,
+  },
+  {
+    program: [...NPM_NODE_SHIM_PROGRAM, ")"],
+    run: /^endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & set PATHEXT=%PATHEXT:;\.JS;=;% & "%_prog%" {2}"%dp0%\\([^"%]+)" %\*$/,
+  },
+];
 
 /**
  * The script npm's shim runs with node, and the node.exe beside the shim when present
@@ -1225,10 +1232,13 @@ export function npmNodeShimScript(
   const lines = readFile(shimPath)
     ?.split(/\r?\n/)
     .filter((line) => line.length > 0);
-  const expected = [...NPM_EXECUTABLE_SHIM_PREFIX, ...NPM_NODE_SHIM_PROGRAM];
-  if (lines?.length !== expected.length + 1) return undefined;
-  if (expected.some((line, index) => lines[index] !== line)) return undefined;
-  const target = NPM_NODE_SHIM_RUN.exec(lines.at(-1)!)?.[1];
+  if (lines === undefined) return undefined;
+  const target = NPM_NODE_SHIM_FORMATS.map(({ program, run }) => {
+    const expected = [...NPM_EXECUTABLE_SHIM_PREFIX, ...program];
+    if (lines.length !== expected.length + 1) return undefined;
+    if (expected.some((line, index) => lines[index] !== line)) return undefined;
+    return run.exec(lines.at(-1)!)?.[1];
+  }).find((match) => match !== undefined);
   if (target === undefined) return undefined;
   const directory = path.dirname(shimPath);
   const script = path.join(directory, target);

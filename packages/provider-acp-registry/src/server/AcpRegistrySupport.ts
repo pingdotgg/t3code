@@ -2054,7 +2054,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     if (platform !== "win32" || !/\.(?:cmd|bat)$/iu.test(command)) {
       return { command, args: [] as ReadonlyArray<string> };
     }
-    const shim = npmNodeShimScript(command);
+    // The child runs in the workspace, so a relative shim must not leave a relative script path.
+    const shim = npmNodeShimScript(path.resolve(command));
     const node =
       shim === undefined
         ? undefined
