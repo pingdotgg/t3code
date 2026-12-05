@@ -3917,6 +3917,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     viewportWidth,
     contentWidth,
     skills: props.skills,
+    htmlRenderAnswers: props.htmlRenderAnswers,
     workflowOpening,
   };
   const reportHeaderMaterialVisibility = (visible: boolean) => {
