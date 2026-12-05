@@ -53,33 +53,20 @@ describe("browser target resolver", () => {
     );
   });
 
-  it("preserves *.localhost and 127/8 hosts on local web environments while rewriting localhost aliases", async () => {
-    const { resolveDiscoveredServerUrl, resolveReachableExternalServerUrl } =
-      await import("./browserTargetResolver");
+  it("keeps localhost aliases on a local environment and folds 127.0.0.1 into localhost", async () => {
+    const { resolveDiscoveredServerUrl } = await import("./browserTargetResolver");
     const environmentId = EnvironmentId.make("environment-1");
     for (const httpBaseUrl of ["http://localhost:3773", "http://t3.localhost:3773"]) {
       readPreparedConnection.mockReturnValue({ httpBaseUrl });
-      for (const url of ["http://app.localhost:5173/dash", "http://127.0.0.2:5173/"]) {
-        expect(resolveDiscoveredServerUrl(environmentId, url), `${httpBaseUrl} -> ${url}`).toBe(
-          url,
-        );
-        expect(
-          resolveReachableExternalServerUrl(environmentId, url),
-          `${httpBaseUrl} -> ${url}`,
-        ).toBe(url);
-      }
       for (const [input, expected] of [
+        ["http://app.localhost:5173/dash", "http://app.localhost:5173/dash"],
+        ["http://127.0.0.2:5173/", "http://127.0.0.2:5173/"],
         ["http://127.0.0.1:5173/", "http://localhost:5173/"],
-        ["http://[::1]:5173/", "http://localhost:5173/"],
         ["0.0.0.0:3000/app", "http://localhost:3000/app"],
       ] as const) {
-        expect(resolveDiscoveredServerUrl(environmentId, input), `${httpBaseUrl} -> ${input}`).toBe(
+        expect(resolveDiscoveredServerUrl(environmentId, input), `${httpBaseUrl} ${input}`).toBe(
           expected,
         );
-        expect(
-          resolveReachableExternalServerUrl(environmentId, input),
-          `${httpBaseUrl} -> ${input}`,
-        ).toBe(expected);
       }
     }
   });

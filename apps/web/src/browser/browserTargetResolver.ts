@@ -51,6 +51,7 @@ const resolveEnvironmentPortTarget = (
     ? new URL(sourceUrl)
     : new URL(path, `${protocol}://${resolvedHost}:${target.port}`);
   if (sourceUrl) {
+    // Locally, *.localhost and other 127/8 names already reach the server, and dev servers may route by host.
     if (
       !isLocalEnvironment ||
       isWildcardHost(sourceUrl.hostname) ||

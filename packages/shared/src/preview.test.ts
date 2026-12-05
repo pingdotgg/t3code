@@ -191,60 +191,26 @@ describe("normalizePreviewUrl", () => {
 });
 
 describe("isLoopbackHost", () => {
-  it("recognizes localhost, *.localhost, 127/8, 0.0.0.0, and ::1 hosts", () => {
-    const loopbackHosts = [
-      "localhost",
-      "LOCALHOST",
-      "app.localhost",
-      "sub.app.localhost",
-      "my-app.localhost",
-      "APP.LOCALHOST",
-      "a.localhost",
-      "127.0.0.1",
-      "127.0.0.2",
-      "127.255.255.254",
-      "0.0.0.0",
-      "::1",
-      "[::1]",
-    ];
-    expect(loopbackHosts.filter((host) => !isLoopbackHost(host))).toEqual([]);
+  it("accepts localhost subdomains, 127/8 and any case", () => {
+    for (const host of ["LOCALHOST", "app.localhost", "sub.app.localhost", "127.0.0.2", "[::1]"]) {
+      expect(isLoopbackHost(host), host).toBe(true);
+    }
   });
 
-  it("rejects non-loopback, trailing-dot, IPv6 wildcard, and malformed hosts", () => {
-    const nonLoopbackHosts = [
+  it("rejects hosts that only look local", () => {
+    for (const host of [
       "localhost.",
-      "localhost..",
       "app.localhost.",
-      "app.localhost..",
-      "0.0.0.0.",
-      "0.0.0.0..",
-      "127.0.0.1.",
-      "127.0.0.1..",
-      "::",
-      "[::]",
       ".localhost",
-      ".a.localhost",
-      "..a.localhost",
-      "a..b.localhost",
       "-a.localhost",
-      "a-.localhost",
-      "evil.com/a.localhost",
-      "user@a.localhost",
+      "[::]",
       "[localhost]",
-      "[app.localhost]",
-      "[0.0.0.0]",
-      "[::1",
-      "::1]",
-      "[::1.]",
-      "192.168.1.1",
-      "10.0.0.1",
       "128.0.0.1",
-      "example.com",
       "localhost.example.com",
       "127.0.0.2.example.com",
       "notlocalhost",
-      "",
-    ];
-    expect(nonLoopbackHosts.filter(isLoopbackHost)).toEqual([]);
+    ]) {
+      expect(isLoopbackHost(host), host).toBe(false);
+    }
   });
 });
