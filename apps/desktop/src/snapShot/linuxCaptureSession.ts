@@ -1,9 +1,14 @@
+// @effect-diagnostics globalTimers:off -- The resize renderer deadline runs at a native async boundary.
 // @effect-diagnostics nodeBuiltinImport:off -- Reads portal-owned screenshot files at the native boundary.
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import type { SnapShotKeyChord } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { nativeImage } from "electron";
+import { BrowserWindow, nativeImage } from "electron";
+
+import { LINUX_CAPTURE_RESIZE_CHANNEL } from "../ipc/channels.ts";
+import { linuxCaptureTargetSize } from "./linuxCaptureSize.ts";
 
 // Keep dbus-next out of desktop detection and PNG reads in the main process.
 
@@ -119,24 +124,61 @@ export function portalShortcutTrigger(shortcut: SnapShotKeyChord): string {
 
 const PNG_HEADER = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const MAX_PNG_BYTES = 32 * 1024 * 1024;
+const RESIZE_RENDERER_TIMEOUT_MS = 10_000;
 
-export function resizeLinuxCapture(png: Buffer): Buffer {
+/**
+ * Shrinks a capture with nativeImage in a hidden sandboxed renderer, so the decode, resize and
+ * encode of a 4K+ capture do not block the main loop. Resolves to the preload's reply; rejects
+ * when the renderer itself fails.
+ */
+function resizeInRenderer(png: Buffer): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const window = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        preload: NodePath.join(__dirname, "linux-capture-resize-preload.cjs"),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    const { webContents } = window;
+    // A renderer that stays alive without replying would otherwise stall the capture forever.
+    const deadline = setTimeout(() => fail(), RESIZE_RENDERER_TIMEOUT_MS);
+    const finish = (settle: () => void) => {
+      clearTimeout(deadline);
+      settle();
+      if (!window.isDestroyed()) window.destroy();
+    };
+    let sent = false;
+    webContents.ipc.on(LINUX_CAPTURE_RESIZE_CHANNEL, (_event, reply?: string | null) => {
+      if (sent) return finish(() => resolve(reply ?? null));
+      sent = true;
+      webContents.send(LINUX_CAPTURE_RESIZE_CHANNEL, png);
+    });
+    const fail = () => finish(() => reject(new Error("The capture resize renderer failed.")));
+    webContents.once("render-process-gone", fail);
+    webContents.once("preload-error", fail);
+    window.loadURL("about:blank").catch(fail);
+  });
+}
+
+export async function resizeLinuxCapture(png: Buffer): Promise<Buffer> {
   if (png.length > MAX_PNG_BYTES || !png.subarray(0, 8).equals(PNG_HEADER)) {
     throw new Error("Invalid or oversized window screenshot.");
   }
+  const oversized =
+    png.length >= 24 &&
+    png.toString("latin1", 12, 16) === "IHDR" &&
+    linuxCaptureTargetSize({ width: png.readUInt32BE(16), height: png.readUInt32BE(20) });
+  const reply = oversized ? await resizeInRenderer(png).catch(() => undefined) : undefined;
+  if (reply === "") throw new Error("The window screenshot is empty.");
+  if (reply === null) return png;
+  if (reply !== undefined) return Buffer.from(reply.slice(reply.indexOf(",") + 1), "base64");
   const image = nativeImage.createFromBuffer(png);
   if (image.isEmpty()) throw new Error("The window screenshot is empty.");
-  const { width, height } = image.getSize();
-  const scale = Math.min(2_560 / width, 1_600 / height, 1);
-  return scale < 1
-    ? image
-        .resize({
-          width: Math.max(1, Math.round(width * scale)),
-          height: Math.max(1, Math.round(height * scale)),
-          quality: "best",
-        })
-        .toPNG()
-    : png;
+  const size = linuxCaptureTargetSize(image.getSize());
+  return size ? image.resize({ ...size, quality: "best" }).toPNG() : png;
 }
 
 export async function readPortalPng(uri: string): Promise<Buffer> {
@@ -152,7 +194,7 @@ export async function readPortalPng(uri: string): Promise<Buffer> {
       if (!bytesRead) throw new Error("Incomplete screenshot file.");
       offset += bytesRead;
     }
-    return resizeLinuxCapture(buffer);
+    return await resizeLinuxCapture(buffer);
   } finally {
     await file.close();
   }
