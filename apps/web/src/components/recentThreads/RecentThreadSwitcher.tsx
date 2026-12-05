@@ -23,6 +23,8 @@ import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { resolveShortcutCommand } from "../../keybindings";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { registerCommands } from "../../shortcuts/dispatcher";
@@ -103,7 +105,6 @@ function createRecentThreadSwitcher(
 ) {
   let state: SwitcherState = null;
   let now = "";
-  let opener = { code: "", backwards: false };
   let showTimer: ReturnType<typeof setTimeout> | null = null;
   let releaseKeys: (() => void) | null = null;
 
@@ -154,7 +155,14 @@ function createRecentThreadSwitcher(
 
   const onKeyDown = (event: KeyboardEvent) => {
     takeEvent(event);
-    const switcherEvent = switcherKeyEvent(event, opener);
+    const command = resolveShortcutCommand(
+      event,
+      appAtomRegistry.get(primaryServerKeybindingsAtom),
+      {
+        context: threadShortcutContext(routeThreadRef()),
+      },
+    );
+    const switcherEvent = switcherKeyEvent(event, command);
     if (switcherEvent !== null) dispatch(switcherEvent);
     return true;
   };
@@ -169,7 +177,6 @@ function createRecentThreadSwitcher(
       if (target !== null) navigateTo(target);
       return;
     }
-    opener = { code: event.code, backwards };
     now = new Date().toISOString();
     apply(openSwitcher(list.keys, list.options));
     if (state === null) return;

@@ -1,3 +1,5 @@
+import type { KeybindingCommand } from "@t3tools/contracts";
+
 export interface SwitcherOpen {
   readonly order: readonly string[];
   readonly highlight: number;
@@ -75,17 +77,17 @@ function choose(state: SwitcherOpen, index: number): SwitcherResult {
 export function switcherKeyEvent(
   press: {
     readonly key: string;
-    readonly code: string;
     readonly ctrlKey: boolean;
     readonly shiftKey: boolean;
   },
-  opener: { readonly code: string; readonly backwards: boolean },
+  command: KeybindingCommand | null,
 ): SwitcherEvent | null {
   if (press.key === "Escape") return { type: "cancel" };
   // Ctrl's key-up was missed, such as when it was released over another window.
   if (!press.ctrlKey) return { type: "commit" };
+  if (command === "thread.recent.next") return { type: "tab", backwards: false };
+  if (command === "thread.recent.previous") return { type: "tab", backwards: true };
   if (press.key === "Tab") return { type: "tab", backwards: press.shiftKey };
-  if (press.code === opener.code) return { type: "tab", backwards: opener.backwards };
   if (press.key === "Enter") return { type: "commit" };
   return null;
 }
