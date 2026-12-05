@@ -28,8 +28,8 @@ import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
   /**
-   * A sent user message: a single `~` stays text, and a written list number that breaks the
-   * sequence stays, so the bubble shows what the composer showed.
+   * A sent user message: a written list number that breaks the sequence stays, so the bubble
+   * shows what the composer showed.
    */
   readonly userMessage?: boolean;
   /** Spaces typed at the start of a line show, as the composer showed them (keepLeadingWhitespace). */
@@ -45,6 +45,8 @@ export interface MarkdownExtensions {
   };
   /** Expand GitHub `:alias:` emoji shortcodes in prose outside code. */
   readonly githubEmoji?: boolean;
+  /** GitHub's `~one~` strikethrough. Elsewhere a single `~` is a range or path (`1~3月`, `~/a`). */
+  readonly singleTilde?: boolean;
   /**
    * Chunked Markdown footnote rendering mode:
    * - `"omit"` hides the per-chunk `<section data-footnotes>`.
@@ -1345,7 +1347,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
-    singleTilde: !extensions.userMessage,
+    singleTilde: extensions.singleTilde === true,
     leadingWhitespace: extensions.leadingWhitespace === true,
     windowsPaths: true,
     codeMeta: true,

@@ -100,6 +100,12 @@ it.each([
     expected: ["已返回总部工作。据美联社报道 and 删除。后续"],
   },
   {
+    source: "assistant",
+    cwd: undefined,
+    text: "1~3月和4~9月",
+    expected: ["1~3月和4~9月"],
+  },
+  {
     source: "user",
     cwd: "/workspace/repo",
     text: "See [src/notes.ts](src/notes.ts#L42-L64) and [src/notes.ts](src/notes.ts#L42-L70)",

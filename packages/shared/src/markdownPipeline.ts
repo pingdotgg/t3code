@@ -114,10 +114,11 @@ function rehypePreserveBareAnchorPlaceholders() {
 }
 
 // CJK emphasis and strikethrough close next to CJK punctuation, as the web renderer's `cjk` option does.
+// Single tildes are ranges and paths (`1~3月`, `~/a`), not strikethrough; `~~double~~` still strikes.
 export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
-  remarkGfm,
+  [remarkGfm, { singleTilde: false }],
   remarkCjkFriendly,
-  remarkCjkFriendlyGfmStrikethrough,
+  [remarkCjkFriendlyGfmStrikethrough, { singleTilde: false }],
   remarkEndAutolinksAtScriptPunctuation,
   remarkKeepAutolinkSuffixes,
   remarkKeepWindowsPaths,
@@ -133,9 +134,9 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
 
 // Leading whitespace is kept only where each line renders as a line.
 export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
-  remarkGfm,
+  [remarkGfm, { singleTilde: false }],
   remarkCjkFriendly,
-  remarkCjkFriendlyGfmStrikethrough,
+  [remarkCjkFriendlyGfmStrikethrough, { singleTilde: false }],
   remarkEndAutolinksAtScriptPunctuation,
   remarkKeepAutolinkSuffixes,
   remarkKeepLeadingWhitespace,
@@ -151,14 +152,8 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
   remarkNormalizeLinksAndTagInlineCode,
 ];
 
-// Users type paths like ~/a and (~/b, which GFM's single-tilde strikethrough hides as <del>.
-// Appended after the base list, this reconfigures its remark-gfm entry; ~~double~~ still strikes.
-// Users also indent lines with spaces, which CommonMark drops from a paragraph.
-export const CHAT_USER_MARKDOWN_REMARK_PLUGINS: PluggableList = [
-  [remarkGfm, { singleTilde: false }],
-  [remarkCjkFriendlyGfmStrikethrough, { singleTilde: false }],
-  remarkEnableLeadingWhitespace,
-];
+// Users indent lines with spaces, which CommonMark drops from a paragraph.
+export const CHAT_USER_MARKDOWN_REMARK_PLUGINS: PluggableList = [remarkEnableLeadingWhitespace];
 
 // Start tags an HTML parser closes an open `<p>` for.
 const CLOSES_PARAGRAPH = new Set(

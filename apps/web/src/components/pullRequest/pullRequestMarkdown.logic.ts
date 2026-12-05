@@ -118,6 +118,7 @@ export function pullRequestMarkdownExtensions(
         autolinks: changeRequestReferenceAutolinker(changeRequest),
       },
       githubEmoji: changeRequest.provider === "github",
+      singleTilde: changeRequest.provider === "github",
     };
     markdownExtensions.set(key, extensions);
   }
@@ -133,7 +134,7 @@ const PREVIEW_MARKDOWN = {
 };
 const GITHUB_PREVIEW_MARKDOWN = {
   ...PREVIEW_MARKDOWN,
-  extensions: { githubEmoji: true },
+  extensions: { githubEmoji: true, singleTilde: true },
 };
 
 const PREVIEW_BLOCK_TAGS = new Set([
