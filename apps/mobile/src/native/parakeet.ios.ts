@@ -57,6 +57,12 @@ export function parakeetDictationError(error: unknown): VoiceTranscriptionError 
     case "ERR_PARAKEET_NOT_DOWNLOADED":
     case "ERR_PARAKEET_DAMAGED":
       return new VoiceTranscriptionError({ code: "unavailable", message: downloadMessage() });
+    case "ERR_PARAKEET_LOAD_FAILED":
+      return new VoiceTranscriptionError({
+        code: "transcription-failed",
+        message: m(msg("Parakeet could not be loaded. Try again.")),
+        cause: error,
+      });
     case "ERR_PARAKEET_UNSUPPORTED":
       return new VoiceTranscriptionError({
         code: "unavailable",

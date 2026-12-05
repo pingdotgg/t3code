@@ -11732,6 +11732,7 @@
   "e9c18681375fd219": "无法在此设备上准备 Parakeet。请尝试重新下载。",
   "de9996aeadba7dec": "Parakeet 需要更新的设备。",
   "e13f15eefd3f1e3c": "无法下载 Parakeet。请检查网络连接后重试。",
+  "f92be5a9eea7202d": "无法加载 Parakeet。请重试。",
   "31d7b075d1248052": "无法下载 Parakeet",
   "ed12572ac14e6c59": ["移除 ", ["model"], "？"],
   "ac2fb2d63b5f3d84": ["释放约 480 MB。此设备上的听写将重新使用 ", ["engine"], "。"],

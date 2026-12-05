@@ -29,6 +29,7 @@ actor ParakeetEngine {
     case unsupportedDevice
     case notDownloaded
     case damaged
+    case loadFailed
     case insufficientStorage
     case downloadFailed
     case interrupted
@@ -222,15 +223,19 @@ actor ParakeetEngine {
     }
   }
 
+  /// Deletes the download only when a file is missing or the vocabulary is unusable. CoreML's
+  /// load errors can't tell corrupt weights from memory pressure, so those keep the files and
+  /// the next dictation loads again; Remove in Settings deletes a download that keeps failing.
   private func loadForDictation() async throws {
     do {
       try await loadIfNeeded()
-    } catch {
-      // Damaged files are only found on load; the row goes back to "not downloaded".
+    } catch AsrModelsError.modelNotFound, AsrModelsError.loadingFailed {
       await unloadNow()
       removeFiles()
       publishDiskStatus()
       throw Failure.damaged
+    } catch {
+      throw Failure.loadFailed
     }
   }
 

@@ -12620,6 +12620,7 @@
   "e9c18681375fd219": "Parakeet could not be prepared on this device. Try downloading it again.",
   "de9996aeadba7dec": "Parakeet needs a newer device.",
   "e13f15eefd3f1e3c": "Parakeet could not be downloaded. Check your connection and try again.",
+  "f92be5a9eea7202d": "Parakeet could not be loaded. Try again.",
   "31d7b075d1248052": "Could not download Parakeet",
   "ed12572ac14e6c59": ["Remove ", ["model"], "?"],
   "ac2fb2d63b5f3d84": ["Frees about 480 MB. Dictation on this device uses ", ["engine"], " again."],

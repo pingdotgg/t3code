@@ -78,6 +78,11 @@ describe("Parakeet native errors", () => {
     ["ERR_PARAKEET_NOT_DOWNLOADED", "unavailable", "Download Parakeet in Settings → Voice."],
     ["ERR_PARAKEET_DAMAGED", "unavailable", "Download Parakeet in Settings → Voice."],
     [
+      "ERR_PARAKEET_LOAD_FAILED",
+      "transcription-failed",
+      "Parakeet could not be loaded. Try again.",
+    ],
+    [
       "ERR_PARAKEET_UNSUPPORTED",
       "unavailable",
       "Parakeet needs a newer device. See Settings → Voice.",
@@ -152,6 +157,23 @@ describe("Parakeet dictation", () => {
     expect(dictation.controller.currentState).toMatchObject({
       phase: "error",
       error: "Download Parakeet in Settings → Voice.",
+    });
+    expect(dictation.commits).toEqual([]);
+  });
+
+  // A19: a load failure that is not corruption keeps the download, so it never asks for one.
+  it("asks to try again when a kept download fails to load", async () => {
+    mocks.prepare.mockRejectedValue(nativeError("ERR_PARAKEET_LOAD_FAILED"));
+    mocks.transcribe.mockRejectedValue(nativeError("ERR_PARAKEET_LOAD_FAILED"));
+    const dictation = createDictation();
+
+    await dictation.controller.start();
+    await dictation.controller.stop();
+
+    expect(dictation.controller.currentState).toMatchObject({
+      phase: "error",
+      error: "Parakeet could not be loaded. Try again.",
+      errorAction: "retry",
     });
     expect(dictation.commits).toEqual([]);
   });

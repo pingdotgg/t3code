@@ -2,7 +2,7 @@
 // Run through apps/mobile/scripts/parakeet-harness.mts, which builds this and owns the phases:
 //
 //   parakeet-harness rule                       device rule table (D5)
-//   parakeet-harness offline <dir>              missing and damaged files fail locally
+//   parakeet-harness offline <dir>              missing, damaged and unloadable files fail locally
 //   parakeet-harness stop <dir>                 cancel deletes, interrupt keeps (registry stubbed)
 //   parakeet-harness download <dir>             downloads and prepares the real model
 //   parakeet-harness transcribe <dir> <audio> <expected words>
@@ -75,6 +75,29 @@ struct ParakeetHarness {
     await expect(.damaged) { try await reopened.prepare() }
     check(reopened.snapshot.status == .notDownloaded, "damaged files should leave not-downloaded")
     check(!fileManager.fileExists(atPath: repo.path), "damaged files should be deleted")
+
+    // CoreML refusing a model it finds is not taken as corruption: the files and the marker stay,
+    // the next dictation tries again, and Remove still deletes them.
+    let unloadableRoot = directory.appendingPathComponent("unloadable")
+    let unloadableRepo = ParakeetEngine(policy: .neuralEngine, modelsDirectory: unloadableRoot).repoDirectory
+    for bundle in ["Preprocessor", "Encoder", "Decoder", "JointDecisionv3"] {
+      try fileManager.createDirectory(
+        at: unloadableRepo.appendingPathComponent("\(bundle).mlmodelc"), withIntermediateDirectories: true)
+    }
+    let vocabulary = Dictionary(uniqueKeysWithValues: (0..<8192).map { ("\($0)", "t\($0)") })
+    try JSONSerialization.data(withJSONObject: vocabulary)
+      .write(to: unloadableRepo.appendingPathComponent("parakeet_vocab.json"))
+    let marker = unloadableRepo.appendingPathComponent(".mtalk-ready")
+    fileManager.createFile(atPath: marker.path, contents: nil)
+    let unloadable = ParakeetEngine(policy: .neuralEngine, modelsDirectory: unloadableRoot)
+    check(unloadable.snapshot.status == .ready, "an unloadable cache should read as ready")
+    await expect(.loadFailed) { try await unloadable.prepare() }
+    await expect(.loadFailed) { _ = try await unloadable.transcribe(directory) }
+    check(unloadable.snapshot.status == .ready, "a load failure should leave ready")
+    check(fileManager.fileExists(atPath: marker.path), "a load failure should keep the files")
+    await unloadable.remove()
+    check(unloadable.snapshot.status == .notDownloaded, "remove should delete an unloadable cache")
+    check(!fileManager.fileExists(atPath: unloadableRepo.path), "remove should delete the files")
 
     // A cache without its ready marker (killed while preparing) is incomplete, never used.
     try fileManager.createDirectory(at: repo, withIntermediateDirectories: true)

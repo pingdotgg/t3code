@@ -164,6 +164,7 @@ private final class ParakeetException: Exception, @unchecked Sendable {
       case .unsupportedDevice: "ERR_PARAKEET_UNSUPPORTED"
       case .notDownloaded: "ERR_PARAKEET_NOT_DOWNLOADED"
       case .damaged: "ERR_PARAKEET_DAMAGED"
+      case .loadFailed: "ERR_PARAKEET_LOAD_FAILED"
       case .insufficientStorage: "ERR_PARAKEET_STORAGE"
       case .downloadFailed: "ERR_PARAKEET_DOWNLOAD_FAILED"
       case .interrupted: "ERR_PARAKEET_INTERRUPTED"
