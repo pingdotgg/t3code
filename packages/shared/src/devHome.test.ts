@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - builds real worktree layouts on disk.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -41,6 +42,17 @@ const makeRepo = (
     ({ root }) => Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
   );
 
+const makeTempDir = Effect.acquireRelease(
+  Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-devhome-"))),
+  (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+);
+
+const runGit = (args: ReadonlyArray<string>) =>
+  NodeChildProcess.execFileSync("git", args, {
+    encoding: "utf8",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: NodeOS.devNull, GIT_CONFIG_NOSYSTEM: "1" },
+  });
+
 describe("resolveGitWorktreePath", () => {
   it.effect("finds a worktree root from a nested directory", () =>
     Effect.gen(function* () {
@@ -67,6 +79,46 @@ describe("resolveGitWorktreePath", () => {
     Effect.gen(function* () {
       const { root, nested } = yield* makeRepo("bare-repo-worktree");
       assert.equal(yield* resolveGitWorktreePath(nested), NodePath.resolve(root));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("finds a real linked worktree whose Git directory exists", () =>
+    Effect.gen(function* () {
+      const root = yield* makeTempDir;
+      const main = NodePath.join(root, "main");
+      const linked = NodePath.join(root, "linked");
+      runGit(["init", "-q", main]);
+      runGit([
+        "-C",
+        main,
+        "-c",
+        "user.name=t3",
+        "-c",
+        "user.email=t3@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "init",
+      ]);
+      runGit(["-C", main, "worktree", "add", "-q", "--detach", linked]);
+      assert.equal(yield* resolveGitWorktreePath(linked), linked);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("ignores a main checkout whose separate Git directory is under worktrees", () =>
+    Effect.gen(function* () {
+      const root = yield* makeTempDir;
+      const checkout = NodePath.join(root, "main");
+      NodeFS.mkdirSync(NodePath.join(root, "worktrees"));
+      runGit([
+        "init",
+        "-q",
+        "--separate-git-dir",
+        NodePath.join(root, "worktrees", "main"),
+        checkout,
+      ]);
+      assert.equal(yield* resolveGitWorktreePath(checkout), undefined);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
