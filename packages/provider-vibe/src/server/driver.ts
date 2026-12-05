@@ -7,7 +7,9 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import type { VibeAppServerClient } from "@t3tools/vibe-app-server/client";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -125,7 +127,27 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
     );
 
     const account = yield* Ref.make<VibeAccountStatus | undefined>(undefined);
-    const checkProvider = Ref.get(account).pipe(
+    const attachedSessions = new Map<VibeAppServerClient["Service"], () => string | undefined>();
+    const accountReadLock = yield* Semaphore.make(1);
+    const readLiveAccount = Effect.fn("VibeDriver.readLiveAccount")(function* () {
+      for (const [client, getSessionId] of Array.from(attachedSessions).reverse()) {
+        const sessionId = getSessionId();
+        if (sessionId === undefined) continue;
+        const status = yield* readVibeAccountStatus(client, sessionId).pipe(
+          Effect.timeoutOption("5 seconds"),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (status?._tag !== "Some") return undefined;
+        if (attachedSessions.get(client) !== getSessionId || getSessionId() !== sessionId) {
+          return undefined;
+        }
+        yield* Ref.set(account, status.value);
+        return status.value;
+      }
+      return undefined;
+    }, accountReadLock.withPermits(1));
+    const checkProvider = readLiveAccount().pipe(
+      Effect.andThen(Ref.get(account)),
       Effect.flatMap((cachedAccount) =>
         checkVibeProviderStatus(effectiveConfig, processEnv, cwd, cachedAccount),
       ),
@@ -142,6 +164,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       initialSnapshot: (settings) =>
         buildInitialVibeProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider,
+      checkUsageLimits: readLiveAccount().pipe(Effect.map((status) => status?.usageLimits)),
       enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
           Effect.flatMap((maintenanceCapabilities) =>
@@ -169,16 +192,20 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       instanceId,
       settings: effectiveConfig,
       environment: processEnv,
-      onSessionAttached: (client, sessionId) =>
-        readVibeAccountStatus(client, sessionId).pipe(
-          Effect.timeoutOption("5 seconds"),
-          Effect.flatMap((status) =>
-            status._tag === "Some"
-              ? Ref.set(account, status.value).pipe(Effect.andThen(snapshot.refresh), Effect.asVoid)
-              : Effect.void,
-          ),
-          Effect.ignore,
-        ),
+      onSessionAttached: Effect.fn("VibeDriver.onSessionAttached")(
+        function* (client, getSessionId) {
+          if (attachedSessions.has(client)) {
+            attachedSessions.delete(client);
+            attachedSessions.set(client, getSessionId);
+          } else {
+            yield* Effect.acquireRelease(
+              Effect.sync(() => attachedSessions.set(client, getSessionId)),
+              () => Effect.sync(() => void attachedSessions.delete(client)),
+            );
+          }
+          yield* snapshot.refresh.pipe(Effect.forkScoped);
+        },
+      ),
     }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(SecureRandom.SecureRandom, random),

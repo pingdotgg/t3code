@@ -4,7 +4,7 @@ import {
   type ServerProviderModel,
   type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
-import type { VibeSettings } from "../settings.ts";
+import { DEFAULT_VIBE_LOCAL_MODEL_ID, type VibeSettings } from "../settings.ts";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -44,6 +44,19 @@ const FALLBACK_MODELS: ReadonlyArray<ServerProviderModel> = [
     capabilities: EMPTY_CAPABILITIES,
   },
 ];
+
+const fallbackModelsFor = (settings: VibeSettings): ReadonlyArray<ServerProviderModel> =>
+  settings.localModelEnabled
+    ? [
+        {
+          slug: "local",
+          name: settings.localModelId.trim() || DEFAULT_VIBE_LOCAL_MODEL_ID,
+          isCustom: false,
+          isDefault: true,
+          capabilities: EMPTY_CAPABILITIES,
+        },
+      ]
+    : FALLBACK_MODELS;
 
 const PROBE_TIMEOUT_MS = 30_000;
 
@@ -126,7 +139,7 @@ export const buildInitialVibeProviderSnapshot = Effect.fn(
 )(function* (settings: VibeSettings) {
   const checkedAt = yield* Effect.map(DateTime.now, DateTime.formatIso);
   const models = providerModelsFromSettings(
-    FALLBACK_MODELS,
+    fallbackModelsFor(settings),
     settings.customModels ?? [],
     EMPTY_CAPABILITIES,
   );
@@ -219,11 +232,12 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
   cachedAccount?: VibeAccountStatus,
 ): Effect.fn.Return<VibeProbeResult, never, ChildProcessSpawner.ChildProcessSpawner> {
   let version: string | null = null;
+  const fallbackModels = fallbackModelsFor(settings);
   const fallback = (message: string): VibeProbeResult => ({
     version,
     auth: cachedAccount?.auth ?? { status: "unknown" },
     usageLimits: cachedAccount?.usageLimits,
-    models: FALLBACK_MODELS,
+    models: fallbackModels,
     installed: version !== null,
     message,
   });
@@ -243,7 +257,7 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
             version,
             auth: cachedAccount?.auth ?? { status: "unknown" },
             usageLimits: cachedAccount?.usageLimits,
-            models: vibeModelsFromConfig(config),
+            models: vibeModelsFromConfig(config, fallbackModels),
             installed: true,
           } satisfies VibeProbeResult;
         }),
@@ -268,19 +282,15 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
   cachedAccount?: VibeAccountStatus,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const fallbackModels = providerModelsFromSettings(
-    FALLBACK_MODELS,
-    settings.customModels ?? [],
-    EMPTY_CAPABILITIES,
-  );
   if (!settings.enabled) {
     return yield* buildInitialVibeProviderSnapshot(settings);
   }
   const probe = yield* probeVibeAppServer(settings, environment, probeCwd, cachedAccount);
-  const models =
-    probe.models.length > 0
-      ? providerModelsFromSettings(probe.models, settings.customModels ?? [], EMPTY_CAPABILITIES)
-      : fallbackModels;
+  const models = providerModelsFromSettings(
+    probe.models,
+    settings.customModels ?? [],
+    EMPTY_CAPABILITIES,
+  );
   const status = !probe.installed
     ? "error"
     : probe.auth.status === "authenticated"

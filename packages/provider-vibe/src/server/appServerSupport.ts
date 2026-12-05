@@ -4,7 +4,7 @@ import {
   ProviderDriverKind,
   type RuntimeMode,
 } from "@t3tools/contracts";
-import type { VibeSettings } from "../settings.ts";
+import { DEFAULT_VIBE_LOCAL_MODEL_ID, type VibeSettings } from "../settings.ts";
 import { vibeQuestionResult } from "./callbacks.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -151,7 +151,7 @@ export function buildVibeEnvironment(
 ): NodeJS.ProcessEnv | undefined {
   if (!settings?.localModelEnabled) return environment;
   const apiBase = settings.localModelBaseUrl.trim() || "http://127.0.0.1:11434/v1";
-  const model = settings.localModelId.trim() || "devstral-small-2";
+  const model = settings.localModelId.trim() || DEFAULT_VIBE_LOCAL_MODEL_ID;
   return {
     ...environment,
     VIBE_PROVIDERS: JSON.stringify([

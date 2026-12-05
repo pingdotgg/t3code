@@ -7,6 +7,8 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+export const DEFAULT_VIBE_LOCAL_MODEL_ID = "devstral-small-2";
+
 export const VibeSettings = makeProviderSettingsSchema(
   {
     enabled: Schema.Boolean.pipe(
@@ -42,13 +44,13 @@ export const VibeSettings = makeProviderSettingsSchema(
       }),
     ),
     localModelId: TrimmedString.pipe(
-      Schema.withDecodingDefault(Effect.succeed("devstral-small-2")),
+      Schema.withDecodingDefault(Effect.succeed(DEFAULT_VIBE_LOCAL_MODEL_ID)),
       Schema.annotateKey({
         title: "Local model ID",
         description:
           "Model ID exposed by your server, for example mistralai/Devstral-Small-2-24B-Instruct-2512 or an Ollama model name.",
         providerSettingsForm: {
-          placeholder: "devstral-small-2",
+          placeholder: DEFAULT_VIBE_LOCAL_MODEL_ID,
           clearWhenEmpty: "omit",
         },
       }),

@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -33,6 +34,7 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -40,12 +42,19 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { VibeSettings } from "../settings.ts";
 import { makeVibeAdapterV2 } from "./adapter.ts";
+import { VibeDriver } from "./driver.ts";
 import { withVibeAppServerClient } from "./appServerSupport.ts";
 import { readVibeUsage } from "./usage.ts";
 import { makeVibeTextGeneration } from "./textGeneration.ts";
-import { checkVibeProviderStatus, readVibeAccountStatus } from "./status.ts";
+import {
+  buildInitialVibeProviderSnapshot,
+  checkVibeProviderStatus,
+  readVibeAccountStatus,
+} from "./status.ts";
 
 const decodeSettings = Schema.decodeSync(VibeSettings);
 
@@ -318,18 +327,29 @@ describe("Vibe adapter against an in-memory app-server", () => {
   it.effect("probes models without starting a session and preserves the initialized version", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        const methods: string[] = [];
         const { spawner } = yield* fakeVibeProcess((method) => {
-          expect(["session/start", "account/read", "identity/read"]).not.toContain(method);
+          methods.push(method);
           if (method === "config/read") {
             return { error: { code: "internal_error", message: "Configuration unavailable" } };
           }
           return undefined;
         });
-        const status = yield* checkVibeProviderStatus(
-          decodeSettings({ enabled: true }),
-          {},
-          process.cwd(),
-        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        const settings = decodeSettings({
+          enabled: true,
+          localModelEnabled: true,
+          localModelId: "devstral-custom",
+        });
+        const initial = yield* buildInitialVibeProviderSnapshot(settings);
+        const status = yield* checkVibeProviderStatus(settings, {}, process.cwd()).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        expect(methods).toEqual(["initialize", "config/read"]);
+        for (const snapshot of [initial, status]) {
+          expect(snapshot.models).toMatchObject([
+            { slug: "local", name: "devstral-custom", isDefault: true },
+          ]);
+        }
         expect(status).toMatchObject({
           installed: true,
           version: "3.1.0",
@@ -337,6 +357,94 @@ describe("Vibe adapter against an in-memory app-server", () => {
           showInteractionModeToggle: false,
         });
       }),
+    ),
+  );
+
+  it.effect("refreshes the allowance on the attached session and keeps the last good sample", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let usage: number | undefined = 25;
+        const accountReads: unknown[] = [];
+        let sessionStarts = 0;
+        const { spawner } = yield* fakeVibeProcess((method, params) => {
+          if (method === "session/start") sessionStarts++;
+          if (method === "account/read") {
+            accountReads.push(params["sessionId"]);
+            return usage === undefined
+              ? { error: { code: "internal_error", message: "Account temporarily unavailable" } }
+              : { result: { account: { status: "ready", budget: { usagePercentage: usage } } } };
+          }
+          if (method === "identity/read") {
+            return { result: { identity: { id: "vibe-test-user" } } };
+          }
+          return undefined;
+        });
+        const instanceId = ProviderInstanceId.make("vibe");
+        const threadId = ThreadId.make("vibe-thread");
+        const { snapshot, orchestrationAdapter } = yield* VibeDriver.create({
+          instanceId,
+          displayName: undefined,
+          enabled: true,
+          environment: [],
+          config: decodeSettings({ binaryPath: "test-vibe-app-server" }),
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(null, { status: 404 })),
+              ),
+            ),
+          ),
+        );
+        const readUsage = snapshot.getSnapshot.pipe(
+          Effect.map((provider) => provider.usageLimits?.windows[0]?.usedPercent),
+        );
+        yield* snapshot.refresh;
+        yield* snapshot.refreshUsage!;
+        expect(accountReads).toEqual([]);
+        const modelSelection = { instanceId, model: "mistral-large" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: null,
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const firstSample = yield* snapshot.streamChanges.pipe(
+              Stream.filter((provider) => provider.usageLimits?.windows[0]?.usedPercent === 25),
+              Stream.runHead,
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            const runtime = yield* orchestrationAdapter!.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("session"),
+              modelSelection,
+              runtimePolicy,
+            });
+            yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+            expect(Option.isSome(yield* Fiber.join(firstSample))).toBe(true);
+
+            usage = 40;
+            yield* snapshot.refreshUsage!;
+            expect(yield* readUsage).toBe(40);
+
+            usage = 55;
+            yield* snapshot.refresh;
+            expect(yield* readUsage).toBe(55);
+
+            usage = undefined;
+            yield* snapshot.refreshUsage!;
+            expect(yield* readUsage).toBe(55);
+          }),
+        );
+        const readsBeforeRefresh = accountReads.length;
+        yield* snapshot.refreshUsage!;
+        expect(accountReads).toHaveLength(readsBeforeRefresh);
+        expect(accountReads.every((id) => id === "native-session")).toBe(true);
+        expect(sessionStarts).toBe(1);
+      }).pipe(Effect.provide(Layer.mergeAll(layerTest, ProviderLatestVersions.layer))),
     ),
   );
 
@@ -715,28 +823,40 @@ describe("Vibe adapter against an in-memory app-server", () => {
           generationStatus: "completed",
           updatedAt: 1_700_000_000_000,
         };
-        const { runtime, providerThread, notify, takeEvent } = yield* openFakeVibe((method) => {
-          if (method === "session/resume") {
-            return {
-              result: {
-                state: {
-                  session,
-                  eventId: 10,
-                  turns: [{ id: turnId, sessionId: session.id, status: "completed" }],
-                  history: [
-                    entry("old-answer", "earlier-turn", "Earlier", "completed"),
-                    reasoning,
-                    entry("answer", turnId, "Hello", "completed"),
-                  ],
+        const { runtime, providerThread, notify, takeEvent, takeNextEvent } = yield* openFakeVibe(
+          (method) => {
+            if (method === "session/resume") {
+              return {
+                result: {
+                  state: {
+                    session,
+                    eventId: 10,
+                    turns: [{ id: turnId, sessionId: session.id, status: "completed" }],
+                    history: [
+                      entry("old-answer", "earlier-turn", "Earlier", "completed"),
+                      reasoning,
+                      entry("answer", turnId, "Hello", "completed"),
+                    ],
+                  },
                 },
-              },
-            };
-          }
-          if (method === "session/history/list") {
-            return { result: { items: [] }, notifications: [patch(9, "lo"), patch(11, "!")] };
-          }
-          return undefined;
-        });
+              };
+            }
+            if (method === "session/history/list") {
+              return {
+                result: { items: [] },
+                notifications: [
+                  patch(9, "lo"),
+                  patch(11, "!"),
+                  {
+                    method: "turn/started",
+                    params: { sessionId: session.id, eventId: 12, turn: { id: "next-turn" } },
+                  },
+                ],
+              };
+            }
+            return undefined;
+          },
+        );
         yield* notify("turn/started", { turn: { id: turnId } });
         yield* takeEvent("provider_turn.updated");
         yield* notify("history/entryAdded", { entry: reasoning });
@@ -757,7 +877,65 @@ describe("Vibe adapter against an in-memory app-server", () => {
           streaming: false,
         });
         expect((yield* takeEvent("message.updated")).message.text).toBe("Hello!");
-        expect((yield* takeEvent("turn.terminal")).status).toBe("completed");
+        while (true) {
+          const event = yield* takeNextEvent;
+          if (event.type === "provider_turn.updated") {
+            expect(event.providerTurn.nativeTurnRef?.nativeId).toBe(turnId);
+          }
+          if (event.type === "turn.terminal") {
+            expect(event.status).toBe("completed");
+            break;
+          }
+        }
+        expect(
+          (yield* takeEvent("provider_turn.updated")).providerTurn.nativeTurnRef?.nativeId,
+        ).toBe("next-turn");
+      }).pipe(Effect.provide(layerTest)),
+    ),
+  );
+
+  it.effect("projects completed output from a running turn when a fresh runtime resumes it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const vibe = yield* openFakeVibe((method) => {
+          if (method === "session/resume") {
+            return {
+              result: {
+                state: {
+                  session: { id: "native-session" },
+                  eventId: 10,
+                  turns: [
+                    { id: "running-turn", sessionId: "native-session", status: "in_progress" },
+                  ],
+                  history: [
+                    {
+                      id: "answer",
+                      turnId: "running-turn",
+                      type: "message",
+                      role: "assistant",
+                      content: [{ type: "text", text: "Recovered answer" }],
+                      generationStatus: "completed",
+                    },
+                  ],
+                },
+              },
+            };
+          }
+          if (method === "session/history/list") return { result: { items: [] } };
+          return undefined;
+        });
+        yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
+        const { providerTurn } = yield* vibe.takeEvent("provider_turn.updated");
+        expect(providerTurn.nativeTurnRef?.nativeId).toBe("running-turn");
+        yield* vibe.notify("turn/completed", { turn: { id: "running-turn" } });
+        while (true) {
+          const event = yield* vibe.takeNextEvent;
+          expect(event.type).not.toBe("turn.terminal");
+          if (event.type === "message.updated") {
+            expect(event.message).toMatchObject({ text: "Recovered answer", streaming: false });
+            break;
+          }
+        }
       }).pipe(Effect.provide(layerTest)),
     ),
   );
@@ -769,17 +947,6 @@ describe("Vibe adapter against an in-memory app-server", () => {
         const vibe = yield* openFakeVibe((method) => {
           if (method === "turn/interrupt" && interruptCalls++ === 0) {
             return { error: { code: "conflict", message: "Cannot interrupt this turn" } };
-          }
-          if (method === "callback/result") {
-            return {
-              result: {},
-              notifications: [
-                {
-                  method: "turn/completed",
-                  params: { sessionId: "native-session", turn: { id: "question-turn" } },
-                },
-              ],
-            };
           }
           return undefined;
         });
@@ -821,10 +988,30 @@ describe("Vibe adapter against an in-memory app-server", () => {
         expect(card.turnItem.requestId).toBe(pending.runtimeRequest.id);
 
         yield* TestClock.adjust("1 second");
-        yield* runtime.respondToRuntimeRequest({
-          requestId: pending.runtimeRequest.id,
-          answers: { "question-0": "Yes" },
-        });
+        const recordingAnswer = yield* Deferred.make<void>();
+        const finishRecording = yield* Deferred.make<void>();
+        const clock = yield* Clock.Clock;
+        const response = yield* runtime
+          .respondToRuntimeRequest({
+            requestId: pending.runtimeRequest.id,
+            answers: { "question-0": "Yes" },
+          })
+          .pipe(
+            Effect.provideService(Clock.Clock, {
+              ...clock,
+              currentTimeMillis: Deferred.succeed(recordingAnswer, undefined).pipe(
+                Effect.andThen(Deferred.await(finishRecording)),
+                Effect.andThen(clock.currentTimeMillis),
+              ),
+            }),
+            Effect.forkScoped,
+          );
+        yield* Deferred.await(recordingAnswer);
+        yield* vibe.notify("turn/completed", { turn: { id: "question-turn" } });
+        yield* vibe.send({ jsonrpc: "2.0", id: 101, method: "test/barrier", params: {} });
+        expect((yield* Queue.take(vibe.responses))["id"]).toBe(101);
+        yield* Deferred.succeed(finishRecording, undefined);
+        yield* Fiber.join(response);
         expect(yield* takeRequest("callback/result")).toEqual({
           sessionId: "native-session",
           result: {
@@ -838,10 +1025,12 @@ describe("Vibe adapter against an in-memory app-server", () => {
             },
           },
         });
-        expect(yield* takeEvent("turn_item.updated")).toMatchObject({
+        expect(yield* vibe.takeNextEvent).toMatchObject({
+          type: "turn_item.updated",
           turnItem: { id: card.turnItem.id, status: "completed" },
         });
-        expect(yield* takeEvent("runtime_request.updated")).toMatchObject({
+        expect(yield* vibe.takeNextEvent).toMatchObject({
+          type: "runtime_request.updated",
           runtimeRequest: {
             id: pending.runtimeRequest.id,
             kind: "user_input",
