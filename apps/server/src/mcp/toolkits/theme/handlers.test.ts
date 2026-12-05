@@ -30,9 +30,11 @@ const AGENT_THEME = {
   accent: "#7aa2f7",
   css: "[data-chat-header] { border-bottom: 1px solid red; }",
 } satisfies EnvironmentThemeFile;
+const SYNTAX = { dark: { keyword: { color: "#c586c0" } } };
 
 it.effect("applies the theme through the service and reports a refusal as an invalid request", () =>
   Effect.gen(function* () {
+    const applied: Array<unknown> = [];
     const layerDependencies = Layer.mergeAll(
       ThreadCommandExecutor.layer,
       Layer.succeed(McpInvocationContext.McpInvocationContext, {
@@ -59,7 +61,7 @@ it.effect("applies the theme through the service and reports a refusal as an inv
                   problem: "is not a built-in or published theme.",
                 }),
               )
-            : Effect.void,
+            : Effect.sync(() => applied.push(input)),
       }),
     );
     yield* Effect.gen(function* () {
@@ -71,10 +73,12 @@ it.effect("applies the theme through the service and reports a refusal as an inv
           Effect.map((parts) => parts.at(-1)?.result),
         );
 
-      expect(yield* call({ themeId: "agent-look", theme: AGENT_THEME })).toEqual({
+      const withSyntax = { ...AGENT_THEME, syntax: SYNTAX };
+      expect(yield* call({ themeId: "agent-look", theme: withSyntax })).toEqual({
         themeId: "agent-look",
         published: true,
       });
+      expect(applied.at(-1)).toEqual({ themeId: "agent-look", theme: withSyntax });
       expect(yield* call({ themeId: "grove" })).toEqual({ themeId: "grove", published: false });
       expect(yield* call({ appearance: "dark" })).toEqual({
         appearance: "dark",

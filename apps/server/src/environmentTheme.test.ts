@@ -520,6 +520,28 @@ describe("environment theme", () => {
     ),
   );
 
+  it.effect("keeps the syntax colors of an exported theme file", () => {
+    const syntax = {
+      dark: { keyword: { color: "#c586c0" }, string: { color: "#ce9178" } },
+    };
+    return withEnvironmentThemes(
+      {
+        "dark-modern.json": JSON.stringify({
+          version: 1,
+          name: "Dark Modern",
+          appearance: "dark",
+          canvas: "#121212",
+          accent: "#0078d4",
+          syntax,
+        }),
+      },
+      Effect.gen(function* () {
+        const [theme] = yield* currentThemes;
+        assert.deepEqual((theme as { readonly syntax?: unknown } | undefined)?.syntax, syntax);
+      }),
+    );
+  });
+
   it.effect("puts the previous theme back when the new one cannot be selected", () =>
     withEnvironmentThemes(
       { [`${REFUSED_THEME_ID}.json`]: encodeThemeFile(NIGHTFALL_THEME) },

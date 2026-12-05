@@ -724,6 +724,21 @@ describe("context chip colors", () => {
 });
 
 describe("stored theme preferences", () => {
+  it("keeps the syntax colors of a published theme", () => {
+    const syntax = { dark: { keyword: { color: "#c586c0" } } };
+    const [publishedTheme] = publishedThemeDefinitions([
+      {
+        id: "dark-modern",
+        name: "Dark Modern",
+        appearance: "dark",
+        canvas: "#121212",
+        accent: "#0078d4",
+        syntax,
+      },
+    ]);
+    expect(publishedTheme?.syntax).toEqual(syntax);
+  });
+
   it("lets built-in and published halves unlock an appearance the base theme lacks", () => {
     const lightOnly = parseThemeFile({
       version: THEME_FILE_VERSION,
