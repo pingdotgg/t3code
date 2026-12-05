@@ -40,7 +40,7 @@ interface SharedTooltipContent {
   readonly render: () => ReactNode;
   /** Comparable key that changes whenever `render()` output changes while open. */
   readonly contentKey?: unknown;
-  readonly side?: "top" | "bottom" | "left" | "right";
+  readonly side?: "top" | "bottom" | "left" | "right" | "inline-start" | "inline-end";
   readonly align?: "start" | "center" | "end";
   readonly sideOffset?: number;
   readonly holdPositionOnExit?: boolean;
@@ -81,12 +81,18 @@ interface SharedTooltipApi {
   stopSafePolygon(): void;
 }
 
-function resolvePopupSide(popup: HTMLElement, fallback: SafePolygonSide): SafePolygonSide {
-  const side = popup.dataset.side;
+function resolvePopupSide(
+  popup: HTMLElement,
+  fallback: NonNullable<SharedTooltipContent["side"]>,
+): SafePolygonSide {
+  const side = popup.dataset.side ?? fallback;
   if (side === "top" || side === "bottom" || side === "left" || side === "right") {
     return side;
   }
-  return fallback;
+  const rtl = getComputedStyle(popup).direction === "rtl";
+  if (side === "inline-start") return rtl ? "right" : "left";
+  if (side === "inline-end") return rtl ? "left" : "right";
+  return "top";
 }
 
 function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) {
