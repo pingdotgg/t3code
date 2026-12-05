@@ -844,7 +844,7 @@ export const make = Effect.gen(function* () {
     boundOverlayToCaptureDisplays: environment.platform !== "linux",
     alwaysOnTopLevel: environment.platform === "linux" ? undefined : "pop-up-menu",
   });
-  let linuxFeedback: { id: string; feedback: LinuxCaptureFeedback } | undefined;
+  let linuxFeedback: { id: string; feedback: LinuxCaptureFeedback; flying?: boolean } | undefined;
   const closeLinuxFeedback = (id?: string) => {
     if (!linuxFeedback || (id !== undefined && linuxFeedback.id !== id)) return;
     linuxFeedback.feedback.close();
@@ -1053,7 +1053,7 @@ export const make = Effect.gen(function* () {
 
   const captureFromShortcut = Effect.gen(function* () {
     // Repeated shortcuts must not replace a capture during its flight.
-    if (shortcutSuppressed || transition.isAnimating) return;
+    if (shortcutSuppressed || transition.isAnimating || linuxFeedback?.flying) return;
     shortcutVerified = true;
     const now = yield* Clock.currentTimeNanos;
     if (lastShortcutAt !== undefined && now - lastShortcutAt < SHORTCUT_COOLDOWN_NS) return;
@@ -1769,10 +1769,15 @@ export const make = Effect.gen(function* () {
     setAnimationDestination: Effect.fn("DesktopSnapShot.setAnimationDestination")(
       function (id, destination) {
         return Effect.promise(async () => {
-          if (linuxFeedback?.id === id && destination.relativeFrame) {
-            await linuxFeedback.feedback
+          const pending = linuxFeedback;
+          if (pending?.id === id && destination.relativeFrame) {
+            pending.flying = true;
+            await pending.feedback
               .animateTo(destination.relativeFrame)
-              .catch(() => closeLinuxFeedback(id));
+              .catch(() => closeLinuxFeedback(id))
+              .finally(() => {
+                pending.flying = false;
+              });
             return;
           }
           transition.animateTo(id, destination);
