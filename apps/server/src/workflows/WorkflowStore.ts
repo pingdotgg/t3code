@@ -1574,26 +1574,26 @@ export const make = Effect.gen(function* () {
     }),
     mailNext: Effect.fn("WorkflowStore.mailNext")(function* (addresses, passed = new Set()) {
       const at = yield* now;
-      for (const address of addresses) {
-        const rows = yield* sql<{
-          signal_id: string;
-          value_json: string;
-          sender_json: string | null;
-        }>`
-          SELECT signal_id, value_json, sender_json FROM workflow_mail
-          WHERE address = ${mailAddress(address)} AND expires_at > ${at} ORDER BY rowid
-        `.pipe(Effect.orDie);
-        const mail = rows.find((row) => !passed.has(row.signal_id));
-        if (mail !== undefined) {
-          return {
-            signalId: mail.signal_id,
-            valueJson: mail.value_json,
-            address,
-            sender: mail.sender_json === null ? undefined : senderOf(mail.sender_json),
-          };
-        }
-      }
-      return undefined;
+      // One query, so a newer signal to one address does not go before an older one to another.
+      const rows = yield* sql<{
+        signal_id: string;
+        address: string;
+        value_json: string;
+        sender_json: string | null;
+      }>`
+        SELECT signal_id, address, value_json, sender_json FROM workflow_mail
+        WHERE ${sql.in("address", addresses.map(mailAddress))} AND expires_at > ${at}
+        ORDER BY rowid
+      `.pipe(Effect.orDie);
+      const mail = rows.find((row) => !passed.has(row.signal_id));
+      const address = addresses.find((each) => mailAddress(each) === mail?.address);
+      if (mail === undefined || address === undefined) return undefined;
+      return {
+        signalId: mail.signal_id,
+        valueJson: mail.value_json,
+        address,
+        sender: mail.sender_json === null ? undefined : senderOf(mail.sender_json),
+      };
     }),
     mailSender: Effect.fn("WorkflowStore.mailSender")(function* (signalId) {
       const rows = yield* sql<{ sender_json: string | null }>`
