@@ -818,6 +818,7 @@
 "Only the first results are shown. Refine your search to see more." = "还有更多搜索结果。请细化搜索以查看。";
 "Open" = "打开";
 "Open a writable draft first." = "请先打开可编辑的草稿。";
+"Open beside" = "在旁边打开";
 "Open file" = "打开文件";
 "Open in another environment" = "在其他环境中打开";
 "   Open in browser" = "   在浏览器中打开";
@@ -1144,6 +1145,7 @@
 "Show less" = "收起";
 "Show Preview" = "显示预览";
 "Show replies" = "显示回复";
+"Show second chat" = "显示第二个会话";
 "Show skipped" = "显示已跳过的步骤";
 "Show Source" = "显示源码";
 "Show the full range" = "显示整个时间段";

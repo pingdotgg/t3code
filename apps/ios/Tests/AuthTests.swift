@@ -3,6 +3,56 @@ import XCTest
 @testable import T3Code
 
 final class AuthTests: XCTestCase {
+    @MainActor
+    func testCloudRemovalDetachesBeforeCleanupAndSurvivesFailedWritesAndRelaunch() async throws {
+        let key = UUID().uuidString
+        let pending = key + ".pendingCloudRemoval"
+        defer {
+            for name in [key, pending] { UserDefaults.standard.removeObject(forKey: name) }
+        }
+        func session(_ id: String, cloud: Bool) -> EnvironmentAuth.Session {
+            let host = SavedEnvironment(id: id, name: id, baseURL: URL(string: "https://example.invalid")!,
+                                        isCloud: cloud, permissions: [])
+            return .init(environment: host, token: "fixture", expires: .distantFuture)
+        }
+        let direct = session("both", cloud: false)
+        let entries = [session("both", cloud: true), direct, session("cloud", cloud: true)]
+        UserDefaults.standard.set(try JSONEncoder().encode(entries), forKey: key)
+        let failing = EnvironmentAuth(storageKey: key, read: { UserDefaults.standard.data(forKey: $0) },
+                                      write: { _, _ in throw EnvironmentAuthError.keychain },
+                                      discard: { id in
+                                          XCTAssertEqual(id, "cloud")
+                                          throw CocoaError(.fileWriteNoPermission)
+                                      })
+        let initial = try await failing.saved()
+        XCTAssertEqual(initial.map(\.id), ["both", "cloud"])
+        var detached: [SavedEnvironment]?
+        do {
+            try await failing.removeCloud { detached = $0 }
+            XCTFail("A failed write must be reported")
+        } catch EnvironmentAuthError.keychain {}
+        XCTAssertEqual(detached, [direct.environment])
+
+        let relaunched = EnvironmentAuth(storageKey: key, read: { UserDefaults.standard.data(forKey: $0) },
+            write: { UserDefaults.standard.set($0, forKey: $1) },
+            discard: { id in
+                XCTAssertEqual(id, "cloud")
+                throw CocoaError(.fileWriteNoPermission)
+            })
+        let remaining = try await relaunched.saved()
+        XCTAssertEqual(remaining, [direct.environment])
+        XCTAssertEqual(UserDefaults.standard.stringArray(forKey: pending), ["cloud"])
+        let repaired = EnvironmentAuth(storageKey: key, read: { UserDefaults.standard.data(forKey: $0) },
+            write: { UserDefaults.standard.set($0, forKey: $1) },
+            discard: { XCTAssertEqual($0, "cloud") })
+        let restored = try await repaired.saved()
+        XCTAssertEqual(restored, [direct.environment])
+        XCTAssertNil(UserDefaults.standard.object(forKey: pending))
+        let data = try XCTUnwrap(UserDefaults.standard.data(forKey: key))
+        XCTAssertEqual(try JSONDecoder().decode([EnvironmentAuth.Session].self, from: data).map(\.environment),
+                       [direct.environment])
+    }
+
     func testHostedPairingInsideAppLinkUsesTheBackendAndDecodesTheCodeOnce() throws {
         let inner = "https://app.t3.codes/pair?host=https%3A%2F%2FMac.example%3A443%2F#token=ABC%2B123"
         for scheme in ["t3code", "t3code-native"] {

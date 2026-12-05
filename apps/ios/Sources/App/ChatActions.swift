@@ -4,7 +4,7 @@ import UIKit
 extension ChatController {
     func tools() -> [UIMenuElement] {
         guard let workspace else { return [] }
-        return workspace.menuActions([.files, .changes, .terminal, .browser, .devices, .agents, .pulls, .issues], from: self) + reviewActions()
+        return workspace.menuActions([.beside, .files, .changes, .terminal, .browser, .devices, .agents, .pulls, .issues], from: self) + reviewActions()
     }
 
     func terminal() {
@@ -22,7 +22,12 @@ extension ChatController {
         }
         guard let workspace else { return [] }
         var common: [UIMenuElement] = [workspace.paletteAction(), settings]
-        if workspace.sideChat === self {
+        if workspace.parent is MachinePane {
+            common.insert(UIAction(title: String(localized: "Open in main column"), image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak workspace] _ in
+                guard let workspace else { return }
+                workspace.sessions?.select(workspace.environment.id)
+            }, at: 0)
+        } else if workspace.sideChat === self {
             common = [UIAction(title: String(localized: "Open in main column"), image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { [weak self] _ in
                 if let self { workspace.moveToMain(self) }
             }]

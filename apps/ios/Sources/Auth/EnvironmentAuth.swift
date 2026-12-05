@@ -45,9 +45,8 @@ final class RejectRedirects: NSObject, URLSessionTaskDelegate, Sendable {
 
 actor EnvironmentAuth {
     static let shared = EnvironmentAuth()
-    private init() {}
 
-    private struct Session: Codable {
+    struct Session: Codable, Sendable {
         let environment: SavedEnvironment
         let token: String
         let expires: Date
@@ -61,12 +60,35 @@ actor EnvironmentAuth {
         config.timeoutIntervalForRequest = 30
         return URLSession(configuration: config, delegate: RejectRedirects(), delegateQueue: nil)
     }()
-    private let storageKey = "environment-sessions"
+    private let storageKey: String
+    private let read: @Sendable (String) throws -> Data?
+    private let write: @Sendable (Data?, String) throws -> Void
+    private let discard: @Sendable (String) async throws -> Void
     private var cached: [Session]?
     private var deviceKey: ProofKey?
     private var renewals: [String: Task<Session, Error>] = [:]
     private var verified: [URL: String] = [:]
     private var cloudGeneration = 0
+    private var removingCloud = false
+
+    init(storageKey: String = "environment-sessions",
+         read: @escaping @Sendable (String) throws -> Data? = { try Keychain.read($0) },
+         write: @escaping @Sendable (Data?, String) throws -> Void = { try Keychain.write($0, for: $1) },
+         discard: @escaping @Sendable (String) async throws -> Void = { try await discardLocalData($0) }) {
+        self.storageKey = storageKey
+        self.read = read
+        self.write = write
+        self.discard = discard
+        pendingCloudRemoval = UserDefaults.standard.stringArray(forKey: storageKey + ".pendingCloudRemoval")
+    }
+
+    // Keep the reset pending across launches if the Keychain is locked or a preview cannot be deleted.
+    // An empty list still blocks cloud credentials until we can read the affected IDs.
+    private var pendingCloudRemoval: [String]? {
+        didSet { UserDefaults.standard.set(pendingCloudRemoval, forKey: storageKey + ".pendingCloudRemoval") }
+    }
+
+    var needsCloudRemoval: Bool { pendingCloudRemoval != nil }
 
     private func key() throws -> ProofKey {
         if let deviceKey { return deviceKey }
@@ -82,14 +104,20 @@ actor EnvironmentAuth {
     }
 
     private func sessions() throws -> [Session] {
-        if let cached { return cached }
-        let entries = try Keychain.read(storageKey).map { try JSONDecoder().decode([Session].self, from: $0) } ?? []
+        if let cached, !needsCloudRemoval { return cached }
+        var entries = try cached ?? read(storageKey).map { try JSONDecoder().decode([Session].self, from: $0) } ?? []
+        if let pending = pendingCloudRemoval, entries.contains(where: { $0.environment.isCloud }) {
+            let cloud = Set(entries.filter { $0.environment.isCloud }.map(\.environment.id))
+            for id in cloud { renewals.removeValue(forKey: id)?.cancel() }
+            entries.removeAll { $0.environment.isCloud }
+            pendingCloudRemoval = Array(cloud.union(pending).subtracting(entries.map(\.environment.id)))
+        }
         cached = entries
         return entries
     }
 
     private func save(_ entries: [Session]) throws {
-        try Keychain.write(entries.isEmpty ? nil : JSONEncoder().encode(entries), for: storageKey)
+        try write(entries.isEmpty ? nil : JSONEncoder().encode(entries), storageKey)
         cached = entries
     }
 
@@ -100,7 +128,8 @@ actor EnvironmentAuth {
         return entry
     }
 
-    func saved() throws -> [SavedEnvironment] {
+    func saved() async throws -> [SavedEnvironment] {
+        if needsCloudRemoval && !removingCloud { try? await removeCloud { _ in } }
         // The most recently paired route wins. A direct pairing survives Connect sign-out.
         var seen = Set<String>()
         return try sessions().map(\.environment).filter { seen.insert($0.id).inserted }
@@ -108,24 +137,35 @@ actor EnvironmentAuth {
 
     func remove(_ id: String) async throws {
         renewals.removeValue(forKey: id)?.cancel()
-        try await discardLocalData(id)
+        try await discard(id)
         try save(sessions().filter { $0.environment.id != id })
     }
 
-    func removeCloud() async throws {
+    func removeCloud(detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws {
+        guard !removingCloud else { throw CancellationError() }
+        removingCloud = true
+        defer { removingCloud = false }
         cloudGeneration += 1
-        let all = try sessions()
-        let direct = Set(all.filter { !$0.environment.isCloud }.map(\.environment.id))
-        for entry in all where entry.environment.isCloud {
-            let id = entry.environment.id
-            renewals.removeValue(forKey: id)?.cancel()
-            if !direct.contains(id) { try await discardLocalData(id) }
+        pendingCloudRemoval = pendingCloudRemoval ?? []
+        let direct: [SavedEnvironment]
+        do { direct = try sessions().map(\.environment) }
+        catch {
+            await detach([])
+            throw error
         }
-        try save(sessions().filter { !$0.environment.isCloud })
+        await detach(direct)
+        var failure: Error?
+        do { try save(sessions()) } catch { failure = error }
+        for id in pendingCloudRemoval ?? [] {
+            do { try await discard(id) }
+            catch { failure = failure ?? error }
+        }
+        if let failure { throw failure }
+        pendingCloudRemoval = nil
     }
 
-    private func discardLocalData(_ id: String) async throws {
-        try await WorkspaceData.purgeCache(environmentID: id)
+    private static func discardLocalData(_ id: String) async throws {
+        async let purge: Void = WorkspaceData.purgeCache(environmentID: id)
         await ComposerViewController.removeDrafts(environmentID: id)
         ReviewDrafts.remove(environmentID: id)
         ReviewSavedViews.remove(environmentID: id)
@@ -133,6 +173,7 @@ actor EnvironmentAuth {
         ReadingPositions.remove(environmentID: id)
         await HomeShortcuts.update(removing: id)
         UserDefaults.standard.removeObject(forKey: "openThread/" + id)
+        try await purge
     }
 
     func pair(_ link: String) async throws -> SavedEnvironment {
@@ -155,6 +196,11 @@ actor EnvironmentAuth {
         let code = credential.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !code.isEmpty else { throw EnvironmentAuthError.missingCode }
         let descriptor = try await descriptor(at: baseURL, expectedID: expectedID)
+        // Finish a failed local cleanup before spending a one-use grant for the same host.
+        if let pending = pendingCloudRemoval {
+            guard expectedID == nil else { throw CancellationError() }
+            if pending.contains(descriptor.environmentId) { try await removeCloud { _ in } }
+        }
         let entry = try await exchange(
             baseURL: baseURL, id: descriptor.environmentId, name: descriptor.label,
             isCloud: expectedID != nil, credential: code, renewing: false
@@ -163,6 +209,9 @@ actor EnvironmentAuth {
         guard expectedID == nil || generation == cloudGeneration else { throw CancellationError() }
         if !entry.environment.isCloud { renewals.removeValue(forKey: entry.environment.id)?.cancel() }
         var entries = try sessions()
+        if let pending = pendingCloudRemoval, entry.environment.isCloud || pending.contains(entry.environment.id) {
+            throw CancellationError()
+        }
         entries.removeAll {
             $0.environment.id == entry.environment.id && $0.environment.isCloud == entry.environment.isCloud
         }

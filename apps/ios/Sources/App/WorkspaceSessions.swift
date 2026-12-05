@@ -27,7 +27,6 @@ final class WorkspaceSessions {
         inbox.onThread = { [weak self] id, target in self?.select(id) { $0.openThread(target) } }
         inbox.onCompose = { [weak self] in self?.compose() }
         inbox.onSettings = { [weak self] in self?.active?.onSettings?() }
-        inbox.onPalette = { [weak self] in self?.active?.showPalette() }
         return inbox
     }
 
@@ -82,7 +81,10 @@ final class WorkspaceSessions {
             configure?(controller)
             return controller
         }
-        for machine in machines { machine.start() }
+        for machine in machines {
+            machine.start()
+            for chat in machine.openChats where chat.isViewLoaded { chat.updateHeading() }
+        }
         updateInbox()
         onStatus?()
     }

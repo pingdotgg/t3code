@@ -46,7 +46,7 @@ final class SidebarArrangement: UITableViewController {
         navigationItem.leftBarButtonItem?.isEnabled = false
         navigationItem.rightBarButtonItem?.isEnabled = false
         tableView.isUserInteractionEnabled = false
-        Task {
+        Task { [self] in
             do {
                 try await save(sections)
                 dismiss(animated: true)

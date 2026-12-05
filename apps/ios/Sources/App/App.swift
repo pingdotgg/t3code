@@ -128,7 +128,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     private func configure(_ controller: WorkspaceController) {
         controller.onSwitch = { [weak self, weak controller] next, route in
-            guard let self, let controller, workspace === controller else { return }
+            guard let self, let controller, rootWorkspace?.openWorkspaces.contains(controller) == true else { return }
             if !sessions.isEnabled(next.id) { sessions.setEnabled(next.id, true) }
             guard let target = sessions.machine(next.id) else { controller.reportFailure(WorkspaceError.missingMachine); return }
             controller.saveReadingPosition()
@@ -139,10 +139,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 activate(target) { if let route { target.follow(route) } }
             }
         }
-        controller.onSettings = { [weak self] in self?.showSettings() }
+        controller.onSettings = { [weak self, weak controller] in self?.showSettings(for: controller) }
         controller.onReconnect = { [weak self, weak controller] in
             guard let controller else { return }
-            self?.showSettings(reconnect: controller.environment.isCloud)
+            self?.showSettings(for: controller, reconnect: controller.environment.isCloud)
         }
     }
 
@@ -151,8 +151,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         activate(sessions.machine(environment.id))
     }
 
-    private func showSettings(reconnect: Bool? = nil) {
-        guard let workspace else { return }
+    private func showSettings(for source: WorkspaceController?, reconnect: Bool? = nil) {
+        guard let workspace = source ?? workspace else { return }
         let accounts = accounts(for: workspace)
         let nav = SettingsNavigation(rootViewController: accounts)
         nav.onClose = { [weak self] in
@@ -170,6 +170,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         for controller in previous { controller.saveReadingPosition() }
         let show = { [weak self] in
             guard let self else { return }
+            for controller in previous.reversed() where controller.besideMachine != nil { controller.closeInspector() }
             for controller in previous.dropFirst() { controller.finishVisit() }
             sessions.display(target)
             if let target {
@@ -195,13 +196,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             onRemoved: { [weak self] in self?.restore() },
             onChangedAccount: { [weak self] in
                 guard let self else { return }
-                Task {
+                Task { [self] in
                     do {
                         self.sessions.restore(try await EnvironmentAuth.shared.saved())
                         self.activate(nil) { [weak self] in self?.settings?.openConnection(cloud: true) }
                     } catch { self.window?.rootViewController?.reportFailure(error) }
                 }
             })
+        page.onCloudReset = { [weak self] direct in self?.sessions.restore(direct) }
         page.isEnabled = { [weak self] in self?.sessions.isEnabled($0) ?? false }
         page.onSetEnabled = { [weak self] in self?.sessions.setEnabled($0, $1) }
         page.onSaved = { [weak self] in self?.sessions.save($0, reconnect: true) }

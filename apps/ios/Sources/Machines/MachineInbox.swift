@@ -29,6 +29,7 @@ struct MachineInbox: Sendable {
         let pinOrder: String?
         let query: String?
         let messageID: String?
+        var search: (query: String, messageID: String?)? { query.map { ($0, messageID) } }
     }
 
     var entries: [Entry] = []

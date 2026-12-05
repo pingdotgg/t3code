@@ -818,6 +818,7 @@
 "Only the first results are shown. Refine your search to see more." = "Fler sökresultat finns. Förfina sökningen för att se dem.";
 "Open" = "Öppna";
 "Open a writable draft first." = "Öppna först ett redigerbart utkast.";
+"Open beside" = "Öppna bredvid";
 "Open file" = "Öppna fil";
 "Open in another environment" = "Öppna i en annan miljö";
 "   Open in browser" = "   Öppna i webbläsaren";
@@ -1144,6 +1145,7 @@
 "Show less" = "Visa mindre";
 "Show Preview" = "Visa förhandsvisning";
 "Show replies" = "Visa svar";
+"Show second chat" = "Visa den andra chatten";
 "Show skipped" = "Visa överhoppade";
 "Show Source" = "Visa källa";
 "Show the full range" = "Visa hela perioden";

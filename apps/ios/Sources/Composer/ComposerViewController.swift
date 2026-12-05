@@ -263,6 +263,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
         }
     }
 
+    var hasFocus: Bool { editor.isFirstResponder }
     func focus() { editor.becomeFirstResponder() }
 
     func insertQuote(_ text: String) {

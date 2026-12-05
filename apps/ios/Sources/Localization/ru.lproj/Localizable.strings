@@ -818,6 +818,7 @@
 "Only the first results are shown. Refine your search to see more." = "Есть ещё результаты поиска. Уточните запрос, чтобы увидеть их.";
 "Open" = "Открыть";
 "Open a writable draft first." = "Сначала откройте доступный для записи черновик.";
+"Open beside" = "Открыть рядом";
 "Open file" = "Открыть файл";
 "Open in another environment" = "Открыть в другом окружении";
 "   Open in browser" = "   Открыть в браузере";
@@ -1144,6 +1145,7 @@
 "Show less" = "Показать меньше";
 "Show Preview" = "Показать предпросмотр";
 "Show replies" = "Показать ответы";
+"Show second chat" = "Показать второй чат";
 "Show skipped" = "Показать пропущенные";
 "Show Source" = "Показать исходник";
 "Show the full range" = "Показать весь период";

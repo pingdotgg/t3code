@@ -237,7 +237,7 @@ final class SharedItemsController: SettingsList {
             result.append(Section(String(localized: "New draft on \(workspace.environment.name)"), newRows))
         }
         let others = machines.filter { $0.id != workspace.environment.id }.map { machine in
-            Row(String(localized: "Switch to \(machine.name)"), detail: machine.address, symbol: "arrow.left.arrow.right") { [weak self] in
+            Row(String(localized: "Switch to \(machine.name)"), detail: machine.address, symbol: "arrow.left.arrow.right") { [weak self, weak workspace] in
                 self?.dismiss(animated: true) { [weak workspace] in workspace?.onSwitch?(machine, .sharedItem(entry.id)) }
             }
         }

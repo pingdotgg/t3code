@@ -26,9 +26,20 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             insets: UIEdgeInsets(top: 0, left: 54, bottom: 0, right: 0), hinge: true,
             division: CGRect(x: 462, y: 0, width: 6, height: 744))
         XCTAssertFalse(landscape.overlay)
-        XCTAssertEqual(landscape.sidebar, 465)
+        XCTAssertEqual(landscape.sidebar, 411)
         XCTAssertEqual(landscape.inspector, 465)
         XCTAssertFalse(landscape.roomForThree)
+    }
+
+    func testDuoUsesTheSpaceBetweenTheHingeAndSystemBar() {
+        let size = CGSize(width: 951, height: 669)
+        let safe = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 84)
+        let book = WorkspaceGeometry(size: size, insets: safe, hinge: true,
+            division: CGRect(x: 455, y: 0, width: 40, height: 669))
+        XCTAssertEqual(book.inspector, 392)
+        let flat = WorkspaceGeometry(size: size, insets: safe, hinge: true, division: nil)
+        XCTAssertEqual(flat.inspector, 434)
+        XCTAssertGreaterThanOrEqual(flat.sidebar, 320)
     }
 
     func testColumnClearsOnlyThePartOfTheFoldOutsideItsSafeArea() {
@@ -154,13 +165,17 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         for returnByLink in [true, false] {
             root.visit(second, route: route, make: WorkspaceController.init(environment:))
             await layout(root)
-            let child = root.visibleWorkspace
+            let child = try XCTUnwrap(root.openWorkspaces.last)
             XCTAssertTrue(child.parentMachine === root)
             XCTAssertEqual(child.environment.id, second.id)
             XCTAssertEqual(child.sidebar.returnButton?.accessibilityIdentifier, "workspace.return")
             child.newThread(Project(id: "other", title: "Other"))
             await layout(child)
             XCTAssertEqual(child.chat?.navigationItem.leftBarButtonItem?.accessibilityIdentifier, "workspace.return")
+            let closed = expectation(description: "The visited conversation leaves the window")
+            let observer = AppearanceObserver()
+            observer.attach(to: try XCTUnwrap(child.chat))
+            observer.onDisappear = { closed.fulfill() }
             if returnByLink {
                 child.visit(first, route: .thread(ThreadDestination(id: "parent", linked: true))) { _ in
                     XCTFail("Returning to an open machine must reuse it")
@@ -169,13 +184,8 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             } else {
                 child.closeVisit()
             }
-            if let transition = child.transitionCoordinator {
-                await withCheckedContinuation { continuation in
-                    if !transition.animate(alongsideTransition: nil, completion: { _ in continuation.resume() }) {
-                        continuation.resume()
-                    }
-                }
-            }
+            await fulfillment(of: [closed], timeout: 3)
+            observer.onDisappear = nil
             await layout(root)
             XCTAssertTrue(root.visibleWorkspace === root)
             XCTAssertTrue(root.chat === draft)
@@ -235,6 +245,75 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         workspace.view.setNeedsLayout()
         await layout(workspace)
         XCTAssertEqual(workspace.isCollapsed, size == .compact)
+    }
+
+    @MainActor
+    func testTwoMachinesShareTheDisplayAndKeepTheirDraftsAcrossAFold() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
+        try await withDraft { root, _, original in
+            let remote = SavedEnvironment(id: UUID().uuidString, name: "Laptop",
+                baseURL: URL(string: "https://example.invalid")!, isCloud: false,
+                permissions: ["orchestration:read", "orchestration:operate"])
+            let other = WorkspaceController(environment: remote)
+            defer {
+                other.stop()
+                ComposerViewController.removeDrafts(environmentID: remote.id)
+            }
+            other.newThread(original.project, text: "Laptop draft")
+            let second = try XCTUnwrap(other.chat)
+            root.visit(remote, route: .thread(ThreadDestination(id: "pending", linked: true))) { _ in other }
+            await layout(root)
+            XCTAssertTrue(root.isShowing(.inspector))
+            XCTAssertNotNil(original.viewIfLoaded?.window)
+            XCTAssertNotNil(second.viewIfLoaded?.window)
+            XCTAssertTrue(other.parentMachine === root)
+            XCTAssertTrue(root.visibleWorkspace === root)
+            original.composer.focus()
+            await layout(root)
+            XCTAssertTrue(original.composer.hasFocus)
+            XCTAssertTrue(second.view.constraints.contains { $0.identifier == "chat.followKeyboard" && $0.isActive })
+            await resize(root, .compact)
+            XCTAssertNotNil(root.foldedChatButton)
+            XCTAssertTrue(original.composer.hasFocus)
+            XCTAssertNotNil(original.viewIfLoaded?.window)
+            XCTAssertNil(root.presentedViewController)
+            await resize(root, .regular)
+            XCTAssertNil(root.foldedChatButton)
+            XCTAssertTrue(root.isShowing(.inspector))
+            original.composer.focus()
+            await resize(root, .compact)
+            let observer = AppearanceObserver()
+            observer.attach(to: second)
+            let sheet = expectation(description: "Show second chat presents the borrowed conversation")
+            observer.onAppear = { [weak root] in
+                if root?.presentedViewController != nil { sheet.fulfill() }
+            }
+            root.showFoldedChat()
+            await fulfillment(of: [sheet], timeout: 3)
+            observer.onAppear = nil
+            XCTAssertFalse(original.composer.hasFocus, "The covered chat must release the keyboard")
+            XCTAssertNotNil(second.viewIfLoaded?.window)
+            XCTAssertTrue(other.chat === second)
+            XCTAssertTrue(root.visibleWorkspace === other)
+            let column = expectation(description: "The borrowed chat returns from its sheet")
+            observer.onAppear = { [weak root] in
+                if root?.isShowing(.inspector) == true { column.fulfill() }
+            }
+            await resize(root, .regular)
+            await fulfillment(of: [column], timeout: 3)
+            observer.onAppear = nil
+            XCTAssertTrue(root.isShowing(.inspector))
+            XCTAssertNotNil(second.viewIfLoaded?.window)
+            other.closeVisit()
+            await layout(root)
+            XCTAssertNil(other.parent)
+            XCTAssertNil(other.parentMachine)
+            XCTAssertNil(other.pendingThread)
+            XCTAssertEqual(other.preferredDisplayMode, .oneBesideSecondary)
+            XCTAssertTrue(root.chat === original)
+            XCTAssertEqual(ComposerDrafts.read(original.draftID).text, "Keep this draft")
+            XCTAssertEqual(ComposerDrafts.read(second.draftID).text, "Laptop draft")
+        }
     }
 
     @MainActor
@@ -467,8 +546,12 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
                 XCTAssertEqual(item.title, "Side chat")
                 XCTAssertEqual(item.subtitle, chat.project.title)
                 let menu = try XCTUnwrap(item.titleMenuProvider?([]))
-                XCTAssertEqual(menu.children.map(\.title), [String(localized: "Your messages"), String(localized: "Find in thread")])
-                XCTAssertNil(chat.navigationItem.titleMenuProvider)
+                XCTAssertEqual(menu.children.map(\.title), [
+                    String(localized: "Your messages"), String(localized: "Find in thread"),
+                    String(localized: "Workspace tools"), String(localized: "Thread actions")
+                ])
+                let draftMenu = try XCTUnwrap(chat.navigationItem.titleMenuProvider?([]))
+                XCTAssertTrue(draftMenu.children.contains { $0.title == String(localized: "Thread actions") })
             }
 
             // UIKit can update the stack before attaching the previous view, even without animation.

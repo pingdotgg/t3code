@@ -4,6 +4,18 @@ import XCTest
 
 final class AppearanceObserver: UIViewController {
     var onAppear: (() -> Void)?
+    var onDisappear: (() -> Void)?
+
+    func attach(to page: UIViewController) {
+        page.addChild(self)
+        page.view.addSubview(view)
+        didMove(toParent: page)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        onDisappear?()
+    }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)

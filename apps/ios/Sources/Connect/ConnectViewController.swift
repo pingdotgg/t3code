@@ -17,6 +17,7 @@ final class ConnectViewController: UITableViewController {
     private var operation: Task<Void, Never>?
     private var started = false
     private var listing = false
+    private var resettingAccount = false
     private var accountEmail: String?
     private var pendingEmail: String?
 
@@ -70,8 +71,9 @@ final class ConnectViewController: UITableViewController {
     }
 
     private func loadEnvironments() async throws {
-        if try await client.removePreviousAccountIfNeeded() {
-            requests.cancelAll()
+        let changed = try await client.removePreviousAccountIfNeeded { self.detachCloud($0) }
+        resettingAccount = false
+        if changed {
             accounts.onChangedAccount()
             return
         }
@@ -84,6 +86,12 @@ final class ConnectViewController: UITableViewController {
         try await accounts.reloadSaved()
         try Task.checkCancellation()
         show(environments, email: client.email)
+    }
+
+    private func detachCloud(_ direct: [SavedEnvironment]) {
+        resettingAccount = true
+        requests.cancelAll()
+        accounts.didResetCloud(direct)
     }
 
     func show(_ environments: [LinkedEnvironment], email: String?) {
@@ -128,6 +136,15 @@ final class ConnectViewController: UITableViewController {
             do {
                 try await action(self)
             } catch {
+                if self.resettingAccount {
+                    self.resettingAccount = false
+                    let close = self.accounts.onRemoved
+                    guard self.viewIfLoaded?.window != nil else { close(); return }
+                    let alert = UIAlertController(title: "T3 Connect", message: error.localizedDescription, preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { _ in close() })
+                    self.present(alert, animated: true)
+                    return
+                }
                 guard !Task.isCancelled else { return }
                 if !self.client.hasSession {
                     await self.showSignInOptions()
@@ -178,7 +195,8 @@ final class ConnectViewController: UITableViewController {
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(UIAlertAction(title: String(localized: "Sign Out"), style: .destructive) { [weak self] _ in
             self?.run(String(localized: "Signing out…")) { controller in
-                try await controller.client.signOut()
+                try await controller.client.signOut { controller.detachCloud($0) }
+                controller.resettingAccount = false
                 controller.pendingEmail = nil
                 controller.accounts.onRemoved()
                 await controller.showSignInOptions()

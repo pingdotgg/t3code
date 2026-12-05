@@ -83,12 +83,16 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     var historyTarget: String? { findSession?.historyTarget ?? restoring?.entryID }
 
+    private func visibleCell(for id: TimelineRow.ID) -> TimelineCell? {
+        guard let index = indices[id] else { return nil }
+        return list.cellForItem(at: IndexPath(item: index, section: 0)) as? TimelineCell
+    }
+
     private var readingAnchor: Anchor? {
         if let reflow { return reflow }
         guard var position = anchor else { return nil }
-        if let index = indices[position.id],
-           let cell = list.cellForItem(at: IndexPath(item: index, section: 0)) as? TimelineCell {
-            position.line = cell.readingLine(at: position.offset)
+        if let cell = visibleCell(for: position.id) {
+            position.line = cell.readingLine(at: position.offset, keeping: position.line?.character)
         }
         return position
     }
@@ -491,6 +495,9 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
         updating = false
         rememberPosition(at: !followsEnd && requested > bottom ? requested : nil)
+        // Two narrow lines can merge when unfolding. Keep the original word
+        // until the reader scrolls, so folding back selects the same line.
+        if let position, anchor?.id == position.id { anchor?.line = position.line }
         renderNearby()
         if !isCached, !items.isEmpty, let saved = restoring, let id = saved.anchor?.id, index(for: id, nearest: true) == nil {
             guard let request = pages.request(for: saved.entryID, ordinal: saved.ordinal, run: saved.run) else {
@@ -530,17 +537,22 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     func jumpToMessage(_ id: String) {
         guard let index = indices[.item(id)] else { return }
-        restoring = nil
-        reflow = nil
-        jumpingToMatch = false
-        jumping = false
-        followsEnd = false
-        list.setContentOffset(CGPoint(x: 0, y: min(bottom, layout.frames.top(index) - list.contentInset.top)), animated: false)
-        list.layoutIfNeeded()
-        rememberPosition()
-        renderNearby()
+        beginReading()
+        jump(to: layout.frames.top(index) - list.contentInset.top)
         onReadingStopped?()
         UIAccessibility.post(notification: .layoutChanged, argument: list.cellForItem(at: IndexPath(item: index, section: 0)))
+    }
+
+    private func jump(to requested: CGFloat) {
+        // A short reply can clamp a jump to the bottom. Keep the requested line
+        // as the reply grows, without mistaking the jump for a drag to the end.
+        updating = true
+        let target = max(-list.contentInset.top, min(bottom, requested))
+        list.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+        list.layoutIfNeeded()
+        updating = false
+        rememberPosition(at: requested > bottom ? requested : nil)
+        renderNearby()
     }
 
     func followAfterSend() {
@@ -790,7 +802,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         guard case .item = row.id else { return nil }
         let item = items[row.range.lowerBound]
         let cell = collectionView.cellForItem(at: indexPath) as? TimelineCell
-        let code = cell?.code(at: point)
+        let code = cell?.code(at: point, in: collectionView)
         let selectable = row.body(in: items) != nil
         let title = item.createdAt?.formatted(date: .abbreviated, time: .shortened) ?? ""
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
@@ -810,15 +822,15 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                     UIPasteboard.general.string = item.text
                 })
                 if selectable {
-                    actions.append(UIAction(title: String(localized: "Select text"), image: UIImage(systemName: "character.cursor.ibeam")) { [weak cell] _ in
-                        cell?.selectMessage()
+                    actions.append(UIAction(title: String(localized: "Select text"), image: UIImage(systemName: "character.cursor.ibeam")) { [weak self] _ in
+                        self?.visibleCell(for: .item(item.id))?.selectMessage()
                     })
                 }
                 if let quote = self?.onQuote {
                     actions.append(UIAction(title: String(localized: "Quote"), image: UIImage(systemName: "text.quote")) { _ in quote(item.text) })
                 }
-                actions.append(UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self, weak cell] _ in
-                    guard let self, let cell else { return }
+                actions.append(UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+                    guard let self, let cell = visibleCell(for: .item(item.id)) else { return }
                     let sheet = UIActivityViewController(activityItems: [item.text], applicationActivities: nil)
                     sheet.popoverPresentationController?.sourceView = cell
                     sheet.popoverPresentationController?.sourceRect = cell.bounds
@@ -928,10 +940,7 @@ extension TimelineViewController: UIFindInteractionDelegate {
             rebuild()
         }
         guard let id = target, let index = index(for: .item(id)) else { configureVisibleCells(); return }
-        restoring = nil
-        reflow = nil
-        jumping = false
-        followsEnd = false
+        beginReading()
         let row = rows[index]
         var changed = false
         if case .group = row.id { changed = open.insert(row.id).inserted }
@@ -940,12 +949,10 @@ extension TimelineViewController: UIFindInteractionDelegate {
         }
         if changed { rebuild() }
         guard let destination = indices[.item(id)] else { return }
-        list.contentOffset.y = min(bottom, layout.frames.top(destination) - list.contentInset.top)
-        list.layoutIfNeeded()
+        jump(to: layout.frames.top(destination) - list.contentInset.top)
         configureVisibleCells()
         jumpingToMatch = result != nil
         jumpToMatchIfReady()
-        renderNearby()
     }
 
     private func jumpToMatchIfReady() {
@@ -956,8 +963,6 @@ extension TimelineViewController: UIFindInteractionDelegate {
         jumpingToMatch = false
         let visibleHeight = viewport.height - list.contentInset.top - list.contentInset.bottom
         let target = layout.frames.top(index) + top - list.contentInset.top - visibleHeight / 3
-        list.contentOffset.y = max(-list.contentInset.top, min(bottom, target))
-        followsEnd = false
-        rememberPosition()
+        jump(to: target)
     }
 }

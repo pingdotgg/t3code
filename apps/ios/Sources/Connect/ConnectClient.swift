@@ -58,22 +58,23 @@ final class ConnectClient {
             .sorted { $0.name < $1.name } ?? []
     }
 
-    func signOut() async throws {
+    func signOut(detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws {
         if clerk.session != nil { try await clerk.auth.signOut() }
         approvals = ConnectApprovals()
-        try await auth.removeCloud()
+        try await auth.removeCloud(detach: detach)
         try Keychain.write(nil, for: "connect-account")
     }
 
     // Clerk sessions can expire between launches. Never retain the last user's
     // environment credentials if the next sign-in belongs to a different account.
-    func removePreviousAccountIfNeeded() async throws -> Bool {
+    func removePreviousAccountIfNeeded(detach: @MainActor @Sendable ([SavedEnvironment]) -> Void) async throws -> Bool {
         guard let id = clerk.user?.id else { throw ConnectError.signedOut }
         let account = Data(id.utf8)
         let previous = try Keychain.read("connect-account")
-        guard previous != account else { return false }
+        let pending = await auth.needsCloudRemoval
+        guard previous != account || pending else { return false }
         approvals = ConnectApprovals()
-        try await auth.removeCloud()
+        try await auth.removeCloud(detach: detach)
         try Keychain.write(account, for: "connect-account")
         return previous != nil
     }

@@ -44,6 +44,7 @@ extension WorkspaceController {
             case .usage: return live && scopes.contains("diagnostics:read")
             case .sharedItems: return SharedItemsController.available
             case .sidebar: return !isCollapsed || chat != nil
+            case .beside: return canShowBesideChat && chat != nil && chat === self.chat
             case .settings, .machines, .nextMachine, .search, .openLink: return true
             }
         }
@@ -122,14 +123,31 @@ extension WorkspaceController {
             editor.onChange = { [weak self] in self?.updateWorkspaceButtons() }
             self?.present(UINavigationController(rootViewController: editor), animated: true)
         }
-        return UIMenu(children: [paletteAction()] + menuActions([.machines, .openLink, .sharedItems, .pulls, .issues, .triage, .workflows, .schedules, .usage]) +
+        return UIMenu(children: [paletteAction()] + menuActions((inbox == nil ? [.machines] : []) + [.openLink, .sharedItems, .pulls, .issues, .triage, .workflows, .schedules, .usage]) +
             [UIMenu(options: .displayInline, children: [customize])])
     }
 
     @objc func showPalette() {
+        presentPalette(beside: false)
+    }
+
+    private func presentPalette(beside: Bool) {
         guard presentedViewController == nil else { return }
-        let palette = CommandPalette(active: self, machines: sessions?.machines ?? [self]) { [weak self] id, target in
+        let palette = CommandPalette(active: self, machines: sessions?.machines ?? [self], beside: beside) { [weak self] id, target in
             guard let self else { return }
+            if beside {
+                guard let machine = id == environment.id ? self : sessions?.machine(id) else {
+                    reportFailure(WorkspaceError.missingMachine)
+                    return
+                }
+                switch target {
+                case .thread(let id): openBeside(.init(id: id), on: machine)
+                case .message(let thread, let query):
+                    openBeside(.init(id: thread.id, search: (query, thread.searchMessageID)), on: machine)
+                default: break
+                }
+                return
+            }
             if case .action(let action) = target { run(action); return }
             if case .machine(let id) = target {
                 sessions?.select(id, combined: false) { $0.show(.primary) }
@@ -169,6 +187,7 @@ extension WorkspaceController {
             if let inbox { inbox.focusSearch() } else { sidebar.focusSearch() }
         case .find: chat?.timeline.findInThread()
         case .messages: chat?.timeline.showMessageIndex()
+        case .beside: presentPalette(beside: true)
         case .files: chat?.files()
         case .changes: chat?.changes()
         case .terminal: chat?.terminal()

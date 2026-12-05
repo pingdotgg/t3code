@@ -516,7 +516,7 @@ private final class WorkflowRunViewController: WorkflowDetailList {
         let previous = pendingReason.flatMap { $0.question == question && $0.choice == choice ? $0.text : nil }
         sendAction.isEnabled = previous?.isEmpty == false
         alert.addAction(sendAction)
-        alert.addTextField { field in
+        alert.addTextField { [weak sendAction] field in
             field.placeholder = String(localized: "Reason")
             field.accessibilityLabel = field.placeholder
             field.text = previous

@@ -818,6 +818,7 @@
 "Only the first results are shown. Refine your search to see more." = "Há mais resultados de pesquisa. Refine sua pesquisa para vê-los.";
 "Open" = "Abrir";
 "Open a writable draft first." = "Primeiro, abra um rascunho editável.";
+"Open beside" = "Abrir ao lado";
 "Open file" = "Abrir arquivo";
 "Open in another environment" = "Abrir em outro ambiente";
 "   Open in browser" = "   Abrir no navegador";
@@ -1144,6 +1145,7 @@
 "Show less" = "Mostrar menos";
 "Show Preview" = "Mostrar pré-visualização";
 "Show replies" = "Mostrar respostas";
+"Show second chat" = "Mostrar o segundo chat";
 "Show skipped" = "Mostrar ignorados";
 "Show Source" = "Mostrar código-fonte";
 "Show the full range" = "Mostrar o período completo";

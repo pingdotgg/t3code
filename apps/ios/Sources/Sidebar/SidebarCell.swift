@@ -47,16 +47,17 @@ final class SidebarCell: UITableViewCell {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ label: SidebarList.Label) {
+    func show(_ label: SidebarList.Label, inlineTime: Bool = false) {
+        let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let appearance = label.state.appearance
         var content = UIListContentConfiguration.subtitleCell()
         content.text = label.title
         content.textProperties.font = .preferredFont(forTextStyle: label.unread ? .headline : .body)
-        content.textProperties.numberOfLines = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 0 : (label.wrapTitle ? 2 : 1)
+        content.textProperties.numberOfLines = largeText ? 0 : (label.wrapTitle ? 2 : 1)
         content.secondaryText = label.detail.isEmpty ? nil : label.detail
         content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote)
         content.secondaryTextProperties.color = .secondaryLabel
-        content.secondaryTextProperties.numberOfLines = 1
+        content.secondaryTextProperties.numberOfLines = largeText ? 2 : 1
         content.image = UIImage(systemName: appearance.symbol)
         content.imageProperties.tintColor = appearance.color
         content.imageProperties.preferredSymbolConfiguration = .init(textStyle: label.state == .unread ? .caption2 : .subheadline)
@@ -69,10 +70,9 @@ final class SidebarCell: UITableViewCell {
             if Calendar.current.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
             return date.formatted(.dateTime.month(.abbreviated).day())
         }
-        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+        if inlineTime || largeText {
             let detail = [date, content.secondaryText].compactMap { $0 }.joined(separator: " · ")
             content.secondaryText = detail.isEmpty ? nil : detail
-            content.secondaryTextProperties.numberOfLines = 2
             accessoryView = nil
         } else {
             timestamp.text = date

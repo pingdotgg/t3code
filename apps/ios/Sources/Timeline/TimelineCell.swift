@@ -215,7 +215,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
 
     // Look up a glyph only when saving a position or changing width. A fraction
     // of the message height drifts when prose wraps but code keeps its lines.
-    func readingLine(at offset: CGFloat) -> ReadingLine? {
+    func readingLine(at offset: CGFloat, keeping character: Int?) -> ReadingLine? {
         guard text != nil, !body.isHidden, offset >= body.frame.minY, offset < body.frame.maxY else { return nil }
         let y = offset - body.frame.minY + body.bounds.minY
         let manager = body.layoutManager
@@ -223,7 +223,9 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
                                         in: body.textContainer)
         guard glyphs.length > 0 else { return nil }
         let top = manager.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
-        return ReadingLine(character: manager.characterIndexForGlyph(at: glyphs.location), offset: y - top)
+        let range = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let start = character.flatMap { range.contains($0) ? $0 : nil } ?? range.location
+        return ReadingLine(character: start, offset: y - top)
     }
 
     var overflowHeight: CGFloat {
@@ -315,8 +317,8 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         return UIMenu(children: actions)
     }
 
-    func code(at point: CGPoint) -> String? {
-        let local = body.convert(point, from: self)
+    func code(at point: CGPoint, in collection: UICollectionView) -> String? {
+        let local = body.convert(point, from: collection)
         guard !body.isHidden, body.bounds.contains(local),
               let position = body.closestPosition(to: local) else { return nil }
         let index = body.offset(from: body.beginningOfDocument, to: position)

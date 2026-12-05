@@ -80,6 +80,12 @@ final class ChatController: UIViewController {
         focusOnAppear = thread == nil
         super.init(nibName: nil, bundle: nil)
         navigationItem.largeTitleDisplayMode = .never
+        #if canImport(UIKit, _version: 9127.0.85)
+        if #available(iOS 27.1, *) {
+            // Keep the destination visible when scrolling before a send.
+            navigationItem.navigationBarMinimization.minimizationBehavior = .never
+        }
+        #endif
         navigationItem.backButtonDisplayMode = .minimal
     }
 
@@ -182,7 +188,10 @@ final class ChatController: UIViewController {
 
     @objc private func editingBegan(_ notification: Notification) {
         guard let input = notification.object as? UIView, let window = view.window, input.window === window else { return }
-        otherPaneInput = input.isDescendant(of: view) ? nil : input
+        // Both chats need to stay editable when either composer has focus.
+        var owner: UIResponder? = input
+        while let current = owner, !(current is ChatController) { owner = current.next }
+        otherPaneInput = owner == nil ? input : nil
         updateKeyboardAnchor()
     }
 
@@ -199,7 +208,7 @@ final class ChatController: UIViewController {
             && (view.bounds.width >= 500 || workspace?.hasHinge == true)
         let mainRoot = workspace?.isMainRoot(self) == true
         let closeVisit = mainRoot ? workspace?.detailReturnButton : nil
-        let leading = workspace?.sideChat === self ? sideClose : closeVisit ?? (showCompose ? composeButton : nil)
+        let leading = workspace?.sideChat === self ? sideClose : closeVisit ?? workspace?.foldedChatButton ?? (showCompose ? composeButton : nil)
         if navigationItem.leftBarButtonItem !== leading {
             navigationItem.leftItemsSupplementBackButton = closeVisit == nil
             navigationItem.leftBarButtonItem = leading
@@ -544,10 +553,12 @@ final class ChatController: UIViewController {
         timeline.display(detail, loading: request)
     }
 
-    private func updateHeading() {
+    func updateHeading() {
         let title = thread?.title ?? String(localized: "New thread")
         let branch = thread?.branch.map { " · " + $0 } ?? ""
-        let subtitle = project.title + branch + (thread?.isRunning == true ? " · " + String(localized: "Working") : "")
+        let machines = workspace?.sessions?.machines.map(\.environment) ?? []
+        let host = machines.count > 1 ? MachineInbox.name(environment, among: machines) + " · " : ""
+        let subtitle = host + project.title + branch + (thread?.isRunning == true ? " · " + String(localized: "Working") : "")
         if detail == nil {
             empty.text = String(localized: "Loading thread…")
             empty.isHidden = thread == nil
@@ -557,16 +568,27 @@ final class ChatController: UIViewController {
         if #available(iOS 26, *) {
             navigationItem.title = title
             navigationItem.subtitle = subtitle
-            if thread != nil, navigationItem.titleMenuProvider == nil {
+            if navigationItem.titleMenuProvider == nil {
                 navigationItem.titleMenuProvider = { [weak self] _ in
-                    UIMenu(children: [
+                    guard let self else { return nil }
+                    var items: [UIMenuElement] = thread == nil ? [] : [
                         UIAction(title: String(localized: "Your messages"), image: UIImage(systemName: "list.bullet")) { [weak self] _ in
                             self?.timeline.showMessageIndex()
                         },
                         UIAction(title: String(localized: "Find in thread"), image: UIImage(systemName: "text.magnifyingglass")) { [weak self] _ in
                             self?.timeline.findInThread()
                         }
-                    ])
+                    ]
+                    // On Duo the system can move the main chat's buttons off
+                    // the bar when a second stack takes the trailing column.
+                    if thread == nil || workspace?.canShowBesideChat == true || workspace?.parent is MachinePane {
+                        let tools = tools()
+                        if !tools.isEmpty {
+                            items.append(UIMenu(title: String(localized: "Workspace tools"), image: UIImage(systemName: "sidebar.right"), children: tools))
+                        }
+                        items.append(UIMenu(title: String(localized: "Thread actions"), image: UIImage(systemName: "ellipsis"), children: actions()))
+                    }
+                    return UIMenu(children: items)
                 }
             }
             return

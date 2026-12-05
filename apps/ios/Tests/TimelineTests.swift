@@ -109,6 +109,36 @@ final class TimelineTests: XCTestCase {
     }
 
     @MainActor
+    func testFoldingBackKeepsTheSameWordWhenTwoLinesJoin() async throws {
+        let timeline = makeTimeline()
+        let list = try XCTUnwrap(timeline.scrollView as? UICollectionView)
+        let text = String(repeating: "Read this sentence carefully as the paragraph wraps across the display. ", count: 80)
+        timeline.display([TimelineItem(id: "reply", kind: .assistant, text: text)])
+        while let work = timeline.rendering { await work.value }
+        timeline.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = -list.contentInset.top
+        list.layoutIfNeeded()
+        let cell = try XCTUnwrap(list.cellForItem(at: IndexPath(item: 0, section: 0)))
+        let body = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
+        var first = NSRange()
+        _ = body.layoutManager.lineFragmentRect(forGlyphAt: 0, effectiveRange: &first)
+        let second = body.layoutManager.lineFragmentRect(forGlyphAt: NSMaxRange(first), effectiveRange: nil)
+        list.contentOffset.y = body.convert(second, to: list).minY + 4 - list.contentInset.top
+        timeline.scrollViewDidEndDragging(list, willDecelerate: false)
+        let before = list.contentOffset.y
+
+        // Both line starts land on the same line when unfolded.
+        timeline.view.frame.size.width = 740
+        timeline.view.layoutIfNeeded()
+        while let work = timeline.rendering { await work.value }
+        XCTAssertLessThan(list.contentOffset.y, before)
+        timeline.view.frame.size.width = 390
+        timeline.view.layoutIfNeeded()
+        while let work = timeline.rendering { await work.value }
+        XCTAssertEqual(list.contentOffset.y, before, accuracy: 1)
+    }
+
+    @MainActor
     func testFoldAndReopenKeepTheLineInsideAMixedWidthReply() async throws {
         let prose = String(repeating: "A paragraph that wraps very differently on a narrow screen. ", count: 60)
         let lines = (0..<75).map { "let value\($0) = \($0)" }.joined(separator: "\n")
@@ -249,6 +279,54 @@ final class TimelineTests: XCTestCase {
         XCTAssertNotNil(timeline.bookmark)
         timeline.scrollToBottom(animated: false)
         XCTAssertNil(timeline.bookmark)
+    }
+
+    @MainActor
+    func testCodeMenuFindsTheTouchedBlockInAScrolledReply() async throws {
+        let timeline = makeTimeline()
+        let list = try XCTUnwrap(timeline.scrollView as? UICollectionView)
+        let previous = (0..<60).map { TimelineItem(id: String($0), kind: .assistant, text: "Reply \($0)") }
+        let code = "let value = 42"
+        let reply = TimelineItem(id: "answer", kind: .assistant, text: "Example\n\n~~~swift\n\(code)\n~~~")
+        timeline.display(previous + [reply])
+        while let work = timeline.rendering { await work.value }
+        let path = IndexPath(item: previous.count, section: 0)
+        let cell = try XCTUnwrap(list.cellForItem(at: path) as? TimelineCell)
+        cell.layoutIfNeeded()
+        let body = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
+        let range = NSRange(try XCTUnwrap(body.text.range(of: "value")), in: body.text)
+        let glyphs = body.layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let rect = body.layoutManager.boundingRect(forGlyphRange: glyphs, in: body.textContainer)
+        let point = body.convert(CGPoint(x: rect.midX, y: rect.midY), to: list)
+        XCTAssertEqual(cell.code(at: point, in: list), code)
+    }
+
+    @MainActor
+    func testJumpToRecentPromptStaysOnPromptAsReplyGrows() async throws {
+        let timeline = makeTimeline()
+        let list = try XCTUnwrap(timeline.scrollView as? UICollectionView)
+        let order = UUID()
+        var items = (0..<60).map { TimelineItem(id: String($0), kind: .user, text: "Question \($0)") }
+        items.append(TimelineItem(id: "reply", kind: .assistant, text: "Starting", isStreaming: true))
+        timeline.display(items, order: order)
+        while let work = timeline.rendering { await work.value }
+        timeline.jumpToMessage("10")
+        timeline.jumpToMessage("59")
+        // There is not enough text below the selected prompt to put it at the top yet.
+        let path = IndexPath(item: 59, section: 0)
+        let prompt = try XCTUnwrap(list.layoutAttributesForItem(at: path))
+        XCTAssertGreaterThan(prompt.frame.minY, list.contentOffset.y + list.contentInset.top)
+        XCTAssertNotNil(timeline.bookmark)
+
+        timeline.view.frame.size.width = 740
+        timeline.view.layoutIfNeeded()
+        items[60] = TimelineItem(id: "reply", kind: .assistant,
+                                 text: String(repeating: "Here is the next part. ", count: 300), isStreaming: true)
+        timeline.display(items, order: order)
+        while let work = timeline.rendering { await work.value }
+        let top = try XCTUnwrap(list.layoutAttributesForItem(at: path)).frame.minY
+        XCTAssertEqual(top, list.contentOffset.y + list.contentInset.top, accuracy: 1)
+        XCTAssertNotNil(timeline.bookmark)
     }
 
     @MainActor

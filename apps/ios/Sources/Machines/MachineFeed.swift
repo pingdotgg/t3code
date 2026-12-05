@@ -10,6 +10,7 @@ import Foundation
     private var wake: Task<Void, Never>?
     private var renderAgain = false
     private var resumeSearch = false
+    private var paused = true
     private var searchFailure: String?
     private var query = ""
     private var online = false
@@ -23,12 +24,30 @@ import Foundation
         self.name = name
         self.changed = changed
         tags = workspace.sidebar.tagVisibility
+        workspace.sidebar.onArchiveChange = { [weak self] ids in
+            guard let self, query.count >= 2 else { return }
+            if paused { resumeSearch = true; return }
+            searchMessages(afterArchive: ids)
+            refresh()
+        }
     }
 
     deinit {
         search?.cancel()
         render?.cancel()
         wake?.cancel()
+    }
+
+    static func canEdit(_ workspace: WorkspaceController) -> Bool {
+        workspace.sessions?.machine(workspace.environment.id) === workspace &&
+            workspace.connected && workspace.canWrite && !workspace.showingCache
+    }
+
+    func thread(_ id: String) -> ThreadSummary? {
+        guard let workspace, inbox.entries.contains(where: { $0.id.thread == id }),
+              let thread = workspace.snapshot.threads.first(where: { $0.id == id })
+                ?? matches.first(where: { $0.id == id }), thread.archivedAt == nil else { return nil }
+        return workspace.sidebar.visibleThreads([thread]).first
     }
 
     var notice: String? {
@@ -54,6 +73,7 @@ import Foundation
     }
 
     func pause() {
+        paused = true
         render?.cancel()
         render = nil
         wake?.cancel()
@@ -64,6 +84,7 @@ import Foundation
 
     func update(query: String) {
         guard let workspace, workspace.environment.permissions.contains("orchestration:read") else { return }
+        paused = false
         let tags = workspace.sidebar.tagVisibility
         let online = workspace.connected && workspace.receivedShell && !workspace.showingCache && tags.hidden != nil
         let visibilityChanged = tags.hidden != self.tags.hidden || tags.revealed != self.tags.revealed
@@ -80,10 +101,11 @@ import Foundation
         refresh()
     }
 
-    private func searchMessages() {
+    private func searchMessages(afterArchive ids: Set<String>? = nil) {
         search?.cancel()
         search = nil
-        matches = []
+        if let ids { matches.removeAll { ids.contains($0.id) } }
+        else { matches = [] }
         searchFailure = nil
         defer { changed() }
         guard online, query.count >= 2, let data = workspace?.data else { return }

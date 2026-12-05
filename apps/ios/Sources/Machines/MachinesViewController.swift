@@ -5,7 +5,6 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     var onThread: ((String, ThreadDestination) -> Void)?
     var onCompose: (() -> Void)?
     var onSettings: (() -> Void)?
-    var onPalette: (() -> Void)?
 
     private enum Row: Hashable {
         case thread(MachineInbox.ID)
@@ -13,6 +12,13 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     }
 
     private final class Source: UITableViewDiffableDataSource<MachineInbox.Section, Row> {
+        var canEdit: ((MachineInbox.ID) -> Bool)?
+
+        override func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool {
+            guard case .thread(let id) = itemIdentifier(for: indexPath) else { return false }
+            return canEdit?(id) == true
+        }
+
         override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
             sectionIdentifier(for: section)?.title
         }
@@ -28,6 +34,8 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     private var restoreTop = true
     private var pendingJump: Int?
     private var toolbarActions: [WorkspaceAction]?
+    private var shortcuts: [UIBarButtonItem] = []
+    private lazy var undo = SidebarUndo(presenter: self) { [weak self] in self?.updateToolbar() }
     private var display = MachineInbox.Display()
     private var notices: [String: String] = [:]
     private var rendering: Task<Void, Never>?
@@ -38,7 +46,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         switch row {
         case .thread(let id):
             let cell = table.dequeueReusableCell(withIdentifier: "thread", for: path) as! SidebarCell
-            if let entry = display.entries[id] { cell.show(entry.label) }
+            if let entry = display.entries[id] { cell.show(entry.label, inlineTime: true) }
             return cell
         case .notice(let id):
             let cell = table.dequeueReusableCell(withIdentifier: "machine", for: path)
@@ -94,7 +102,11 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         title = String(localized: "All machines")
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.backButtonDisplayMode = .minimal
-        navigationItem.titleMenuProvider = { [weak self] _ in self?.active?.destinations() }
+        navigationItem.titleMenuProvider = { [weak self] _ in
+            guard let self, let active else { return nil }
+            let machines = UIMenu(title: String(localized: "Filter by machine"), options: .displayInline, children: machineActions())
+            return UIMenu(children: [machines] + active.destinations().children)
+        }
         clearsSelectionOnViewWillAppear = false
         tableView.accessibilityIdentifier = "machines.threads"
         tableView.backgroundColor = .black
@@ -103,11 +115,13 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         tableView.keyboardDismissMode = .interactive
         tableView.register(SidebarCell.self, forCellReuseIdentifier: "thread")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "machine")
+        source.canEdit = { [weak self] in self?.canEdit($0) == true }
         tableView.dataSource = source
         let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 60))
         search.translatesAutoresizingMaskIntoConstraints = false
         search.accessibilityIdentifier = "machines.search"
-        search.placeholder = String(localized: "Search threads and messages")
+        search.placeholder = String(localized: "Search")
+        search.accessibilityLabel = String(localized: "Search threads and messages")
         search.autocapitalizationType = .none
         search.autocorrectionType = .no
         search.clearButtonMode = .whileEditing
@@ -122,15 +136,10 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
             search.heightAnchor.constraint(equalToConstant: 44)
         ])
         tableView.tableHeaderView = header
-        let menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] complete in
-            complete(self?.machineActions() ?? [])
-        }])
-        let picker = UIBarButtonItem(title: String(localized: "Filter by machine"), image: UIImage(systemName: "network"), menu: menu)
-        picker.accessibilityIdentifier = "machines.filter"
         let compose = UIBarButtonItem(systemItem: .compose, primaryAction: UIAction { [weak self] _ in self?.onCompose?() })
         compose.accessibilityIdentifier = "sidebar.compose"
         compose.accessibilityLabel = String(localized: "New thread")
-        navigationItem.rightBarButtonItems = [compose, picker]
+        navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [compose], representativeItem: nil)
     }
 
     private func machineActions() -> [UIAction] {
@@ -146,26 +155,25 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
 
     func updateButtons() {
         guard isViewLoaded, let active else { return }
-        navigationItem.rightBarButtonItems?.first?.isEnabled = feeds.values.contains { $0.workspace?.canWrite == true }
+        navigationItem.pinnedTrailingGroup?.barButtonItems.first?.isEnabled = feeds.values.contains { $0.workspace?.canWrite == true }
         let available = active.availableActions
         let actions = WorkspaceToolbar().visible.filter { $0 != .machines && available.contains($0) }
         guard toolbarActions != actions else { return }
         toolbarActions = actions
-        let palette = UIAction(title: String(localized: "Command palette"), image: UIImage(systemName: "command")) { [weak self] _ in
-            self?.onPalette?()
+        let settings = UIAction(title: String(localized: "Settings and environments"), image: UIImage(systemName: "gearshape")) { [weak self] _ in
+            self?.onSettings?()
         }
-        toolbarItems = active.menuActions(actions).map { UIBarButtonItem(primaryAction: $0) }
-            + [.flexibleSpace(), UIBarButtonItem(primaryAction: palette)]
+        shortcuts = [UIBarButtonItem(primaryAction: settings), .flexibleSpace()]
+            + active.menuActions(actions).map { UIBarButtonItem(primaryAction: $0) }
+        updateToolbar()
+    }
+
+    private func updateToolbar() {
+        toolbarItems = undo.items ?? shortcuts
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // The split view can replace the leading item when this list moves to another machine.
-        let settings = UIBarButtonItem(image: UIImage(systemName: "gearshape"), primaryAction: UIAction { [weak self] _ in
-            self?.onSettings?()
-        })
-        settings.accessibilityLabel = String(localized: "Settings and environments")
-        navigationItem.leftBarButtonItem = settings
         visible = true
         navigationController?.setToolbarHidden(false, animated: animated)
         updateAll()
@@ -193,6 +201,9 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     private func updateAll() {
         updateButtons()
         for feed in feeds.values { feed.update(query: query) }
+        // A feed can request a refresh before its neighbors receive the new search.
+        rendering?.cancel()
+        rendering = nil
         refresh()
         selectCurrent()
     }
@@ -292,7 +303,8 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         let anchors = tableView.indexPathsForVisibleRows?.compactMap { path -> (row: Row, delta: CGFloat, stable: Bool)? in
             guard let row = source.itemIdentifier(for: path), case .thread(let id) = row,
                   let entry = fresh.entries[id] else { return nil }
-            return (row, tableView.rectForRow(at: path).minY - offset, entry.updated == display.entries[id]?.updated)
+            let old = display.entries[id]
+            return (row, tableView.rectForRow(at: path).minY - offset, entry.section == old?.section && entry.updated == old?.updated)
         } ?? []
         notices = status
         display = fresh
@@ -353,49 +365,71 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
     private func open(_ id: MachineInbox.ID) {
         guard let entry = feeds[id.machine]?.inbox.entries.first(where: { $0.id == id }) else { return }
         search.resignFirstResponder()
-        onThread?(id.machine, ThreadDestination(id: id.thread, search: entry.query.map { ($0, entry.messageID) }))
+        onThread?(id.machine, ThreadDestination(id: id.thread, search: entry.search))
     }
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt path: IndexPath,
                             point: CGPoint) -> UIContextMenuConfiguration? {
-        guard case .thread(let id) = source.itemIdentifier(for: path) else { return nil }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            self?.threadMenu(id)
+        guard case .thread(let id) = source.itemIdentifier(for: path), let feed = feeds[id.machine] else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, weak feed] _ in
+            guard let self, let feed, feeds[id.machine] === feed else { return nil }
+            return threadMenu(id, feed: feed)
         }
     }
 
-    private func threadMenu(_ id: MachineInbox.ID) -> UIMenu? {
-        guard let feed = feeds[id.machine], let entry = feed.inbox.entries.first(where: { $0.id == id }),
-              let workspace = feed.workspace else { return nil }
-        var actions = [UIAction(title: feed.name, image: UIImage(systemName: "desktopcomputer")) { [weak self] _ in
+    private func threadMenu(_ id: MachineInbox.ID, feed: MachineFeed) -> UIMenu? {
+        guard let entry = display.entries[id], let workspace = feed.workspace else { return nil }
+        let machine = UIAction(title: feed.name, image: UIImage(systemName: "desktopcomputer")) { [weak self] _ in
             self?.onMachine?(id.machine)
-        }]
-        actions.append(UIAction(title: String(localized: "Copy title"), image: UIImage(systemName: "doc.on.doc")) { _ in
+        }
+        var items: [UIMenuElement] = [machine]
+        let thread = feed.thread(id.thread)
+        if let thread, let beside = active?.besideAction(for: workspace, thread: thread, search: entry.search) {
+            items.insert(beside, at: 0)
+        }
+        items.append(UIAction(title: String(localized: "Copy title"), image: UIImage(systemName: "doc.on.doc")) { _ in
             UIPasteboard.general.string = entry.label.title
         })
         if let url = ThreadLinks.hosted(environmentID: id.machine, threadID: id.thread) {
-            actions.append(UIAction(title: String(localized: "Copy thread link"), image: UIImage(systemName: "link")) { _ in
+            items.append(UIAction(title: String(localized: "Copy thread link"), image: UIImage(systemName: "link")) { _ in
                 UIPasteboard.general.string = url.absoluteString
             })
         }
-        if let thread = editableThread(id, in: workspace) {
-            func action(_ title: String, _ symbol: String, _ change: SidebarTriage) -> UIAction {
-                UIAction(title: title, image: UIImage(systemName: symbol)) { [weak self, weak workspace] _ in
-                    guard let self, let workspace, let current = editableThread(id, in: workspace) else { return }
-                    performAction { try await workspace.sidebar.onTriage?(current, change) }
-                }
-            }
-            actions.append(thread.isPinned ? action(String(localized: "Unpin"), "pin.slash", .pin(false))
-                                           : action(String(localized: "Pin"), "pin", .pin(true)))
-            if thread.isUnread { actions.append(action(String(localized: "Mark read"), "envelope.open", .markRead)) }
-            else if thread.canMarkUnread { actions.append(action(String(localized: "Mark unread"), "envelope.badge", .markUnread)) }
+        if let thread, canEdit(id) {
+            let actions = SidebarTriage.menu([thread], snoozed: entry.label.state == .snoozed, perform: triage(id, feed: feed))
+            items.append(UIMenu(options: .displayInline, children: actions))
         }
-        return UIMenu(children: actions)
+        return UIMenu(children: items)
     }
 
-    private func editableThread(_ id: MachineInbox.ID, in workspace: WorkspaceController) -> ThreadSummary? {
-        guard feeds[id.machine]?.workspace === workspace, workspace.connected, workspace.canWrite,
-              !workspace.showingCache else { return nil }
-        return workspace.snapshot.threads.first { $0.id == id.thread && $0.archivedAt == nil }
+    private func canEdit(_ id: MachineInbox.ID) -> Bool {
+        guard let entry = display.entries[id], entry.section != .saved, let workspace = feeds[id.machine]?.workspace else { return false }
+        return MachineFeed.canEdit(workspace)
+    }
+
+    private func triage(_ id: MachineInbox.ID, feed: MachineFeed) -> (SidebarTriage) -> Void {
+        { [weak self, weak feed] action in
+            guard let self, let feed, feeds[id.machine] === feed, let workspace = feed.workspace,
+                  canEdit(id), let thread = feed.thread(id.thread) else { return }
+            workspace.sidebar.triage([thread], action, undo: undo, machine: feed.name) { [weak workspace] in
+                guard let workspace else { return false }
+                return MachineFeed.canEdit(workspace)
+            }
+        }
+    }
+
+    private func swipes(at path: IndexPath, leading: Bool) -> UISwipeActionsConfiguration? {
+        guard case .thread(let id) = source.itemIdentifier(for: path), canEdit(id),
+              let feed = feeds[id.machine], let thread = feed.thread(id.thread) else { return nil }
+        let perform = triage(id, feed: feed)
+        return leading ? SidebarTriage.leading(thread, perform: perform) : SidebarTriage.trailing(thread, perform: perform)
+    }
+
+    override func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
+        swipes(at: path, leading: true)
+    }
+
+    override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
+        swipes(at: path, leading: false)
     }
 }

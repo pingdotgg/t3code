@@ -2,6 +2,7 @@ import UIKit
 
 final class AccountsViewController: UITableViewController {
     var onSaved: ((SavedEnvironment) -> Void)?
+    var onCloudReset: (([SavedEnvironment]) -> Void)?
     var isEnabled: ((String) -> Bool)?
     var onSetEnabled: ((String, Bool) -> Void)?
     var status: ((String) -> String?)?
@@ -60,6 +61,7 @@ final class AccountsViewController: UITableViewController {
             header.frame.size.height = header.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height
             tableView.tableHeaderView = header
             navigationItem.backButtonTitle = String(localized: "Back")
+            updateWelcomeButton()
         }
     }
 
@@ -76,8 +78,20 @@ final class AccountsViewController: UITableViewController {
 
     func refreshConnections() {
         guard isViewLoaded else { return }
+        updateWelcomeButton()
         tableView.reloadData()
         (navigationController?.topViewController as? ConnectViewController)?.refreshConnections()
+    }
+
+    private func updateWelcomeButton() {
+        guard original == nil else { return }
+        if !saved.contains(where: { enabled($0.id) }) {
+            navigationItem.rightBarButtonItem = nil
+        } else if navigationItem.rightBarButtonItem == nil {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+                self?.finishConnecting()
+            })
+        }
     }
 
     func enabled(_ id: String) -> Bool { isEnabled?(id) ?? true }
@@ -95,6 +109,12 @@ final class AccountsViewController: UITableViewController {
         saved.removeAll { $0.id == environment.id }
         saved.insert(environment, at: 0)
         onSaved?(environment)
+        refreshConnections()
+    }
+
+    func didResetCloud(_ direct: [SavedEnvironment]) {
+        saved = direct
+        onCloudReset?(direct)
         refreshConnections()
     }
 

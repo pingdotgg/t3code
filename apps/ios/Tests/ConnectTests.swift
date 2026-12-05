@@ -64,6 +64,26 @@ final class ConnectTests: XCTestCase {
     }
 
     @MainActor
+    func testWelcomeOffersDoneWhenASavedMachineIsEnabledAgain() throws {
+        var opened: [String] = []
+        var enabled = false
+        let accounts = AccountsViewController(workspace: nil, onConnected: { opened.append($0.id) },
+                                              onRemoved: {}, onChangedAccount: {})
+        accounts.isEnabled = { _ in enabled }
+        accounts.onSetEnabled = { _, value in enabled = value }
+        accounts.loadViewIfNeeded()
+        accounts.didSave(machine("a"))
+        XCTAssertNil(accounts.navigationItem.rightBarButtonItem)
+        accounts.setEnabled("a", true)
+        XCTAssertTrue(opened.isEmpty)
+        let done = try XCTUnwrap(accounts.navigationItem.rightBarButtonItem?.primaryAction)
+        UIButton(primaryAction: done).sendActions(for: .primaryActionTriggered)
+        XCTAssertEqual(opened, ["a"])
+        accounts.setEnabled("a", false)
+        XCTAssertNil(accounts.navigationItem.rightBarButtonItem)
+    }
+
+    @MainActor
     func testSettingsAddsEachMachineImmediatelyAndOnlyOpensOnDone() throws {
         var opened: [String] = []
         var enabled: Set<String> = []

@@ -17,13 +17,15 @@ struct WorkspaceGeometry: Equatable {
             let left = fold.minX - insets.left
             let right = size.width - fold.maxX - insets.right
             (leading, trailing) = rightToLeft ? (right, left) : (left, right)
-            seam = rightToLeft ? size.width - fold.midX : fold.midX
+            // Split widths exclude the system bar. Fold coordinates include it.
+            seam = rightToLeft ? size.width - insets.right - fold.midX : fold.midX - insets.left
         }
         overlay = width < 600 || leading < 280 || trailing < 320 || (hinge && size.width < size.height)
         pinsSidebar = seam != nil && !overlay
-        sidebar = overlay ? min(350, width) : seam ?? min(380, max(280, (width * 0.32).rounded()))
+        sidebar = overlay ? min(350, width) : seam ?? min(380, max(320, (width * 0.38).rounded()))
         supportsInspectorColumn = size.width >= 820 && width >= 600 && leading >= 320 && trailing >= 260
-        inspector = max(260, min(width - 320, seam.map { size.width - $0 } ?? (width * 0.40).rounded()))
+        let share = hinge ? 0.50 : 0.40
+        inspector = max(260, min(width - 320, seam.map { width - $0 } ?? (width * share).rounded()))
         roomForThree = width - sidebar - inspector >= 320
     }
 

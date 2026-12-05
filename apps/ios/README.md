@@ -4,7 +4,7 @@ This Swift and UIKit prototype installs as **T3 Native** alongside the released 
 
 ## Run it
 
-1. Open [T3Code.xcodeproj](T3Code.xcodeproj) in **Xcode 27.1 or later**. Let Swift Package Manager resolve the pinned packages. Install the iOS 27.1 simulator runtime to test on iPhone Duo.
+1. Open [T3Code.xcodeproj](T3Code.xcodeproj) in **Xcode 27.1 or later**. Let Swift Package Manager resolve the pinned packages. In Xcode Settings, install the separate iPhone Duo simulator runtime. For Xcode 27.2, check that `xcrun simctl list runtimes` includes `iOS-27-2-iPhone19-4`.
 2. Choose a scheme and destination.
    - **Simulator** — Use **T3Code** on Apple silicon.
    - **iPhone, simplest setup** — Use **T3CodePersonal**. Select your team under **Signing & Capabilities** on the matching target. If the bundle ID is unavailable, choose a unique one. This scheme omits the share extension and needs no App Group.
@@ -19,7 +19,11 @@ The prototype uses the T3 Connect service and the [development mobile callback](
 
 The app keeps enabled machines connected together. You can mix direct connections and T3 Connect. In **Settings → Environments**, check each connection or turn it off to disconnect and keep its drafts. To add machines, use **Manage T3 Connect** or **Pair with a link**.
 
-With two or more machines enabled, **All machines** combines their threads and search results. Compose groups projects and drafts by machine. Tap the globe to see one machine. Tap the globe again to return to **All machines**. Changing the list leaves other connections open.
+With two or more machines enabled, **All machines** combines their threads and search results. Compose groups projects and drafts by machine. Tap the list title to see one machine. Choose **All machines** to return. You can pin, snooze, settle or archive threads from the combined list. Changing the list leaves other connections open.
+
+On an unfolded Duo or a wide iPad, open a chat. Hold another thread and choose **Open beside**, even if it lives on another machine. You can also choose **Open beside** from the workspace tools menu or press Shift-Command-O to search. Each title shows its machine. Tap a title for that chat’s tools and actions.
+
+Bend the Duo and the two chats line up with the fold. If you close it while typing in the main chat, keep typing on the outside display. Tap **Show second chat** to see the other conversation. Otherwise the second chat moves to a sheet. Unfold to see both again. Choose **Open in main column** from the second chat’s actions to work there on its own.
 
 ## Try the app
 
@@ -37,7 +41,7 @@ With two or more machines enabled, **All machines** combines their threads and s
 - Tap the title above the thread list for **Open T3 Code link** and **Customize toolbar**. Review a linked prompt before adding it to a draft.
 - In a single machine’s thread list, use the filter button to arrange threads, change grouping or select several threads. Undo appears at the bottom after a change.
 - Open the right sidebar button in a conversation for files, Git changes, the terminal, the browser, agents and devices already open in the thread. Switch tools along the bottom to keep your place in each one. Tap the active tool again to return to its first screen.
-- Use the ellipsis for thread settings, sharing and related threads. On a narrow screen, Back returns to the parent. On a wide screen, open a linked thread or side chat beside the parent. Each chat keeps its draft and reading position. If you fold the phone or rotate to a narrower window, the open side chat or tool moves into a sheet. Widen the window to put it back beside the conversation.
+- Use the ellipsis for thread settings, sharing and related threads. On a narrow screen, Back returns to the parent. On a wide screen, open a linked thread or side chat beside the parent. Each chat keeps its draft and reading position. Tools move into a sheet when the window gets narrow. Widen it to put them back beside the conversation.
 - Follow a link to another saved machine from a chat. Close the sheet or press Command-W to return.
 - Open **Usage** to compare cost or tokens by provider. Drag across the chart to inspect a day or hour. Tap the selected bar or the close button beside the total to see the full range.
 - Tap an attached image to zoom or swipe through the other images in that message. HTML results can run offline in a separate viewer. MCP apps ask before opening external links, calling tools or sending messages.

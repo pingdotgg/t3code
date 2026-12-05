@@ -91,7 +91,7 @@ final class ThreadSettingsViewController: SettingsList {
             self?.send(.tag(name, true))
         }
         add.isEnabled = false
-        alert.addTextField { [weak self] field in
+        alert.addTextField { [weak self, weak add] field in
             field.placeholder = String(localized: "Tag name")
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
