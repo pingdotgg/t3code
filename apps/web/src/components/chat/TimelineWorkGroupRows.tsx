@@ -1591,7 +1591,13 @@ function workingWindowHasActiveCompaction(window: WorkingWindow | undefined): bo
 }
 
 /** A command sent on its own: the action's icon, what happened, and the command as a chip. */
-export function SlashCommandTimelineRow({ command }: { command: TimelineSlashCommand }) {
+export function SlashCommandTimelineRow({
+  command,
+  actions,
+}: {
+  command: TimelineSlashCommand;
+  actions?: ReactNode;
+}) {
   const ctx = use(TimelineRowCtx);
   const { activeTurnStartedAt } = use(TimelineRowActivityCtx);
   const messages = useMessages();
@@ -1632,16 +1638,23 @@ export function SlashCommandTimelineRow({ command }: { command: TimelineSlashCom
         </span>
       }
       trailing={
-        command.skill ? (
-          <SkillChipPopover
-            label={formatProviderSkillDisplayName(skill ?? { name: command.name })}
-            description={skill ? skillPopoverDescription(skill) : null}
-            copyMarkdown={`${command.sigil}${command.name}`}
-            onViewInstructions={skillInstructionsOpener(ctx.threadRef, skill)}
-          />
-        ) : (
-          <SlashCommandChip name={command.name} />
-        )
+        <span className="relative flex shrink-0 items-center">
+          {actions ? (
+            <span className="pointer-events-none absolute end-full top-1/2 me-2 flex w-max shrink-0 -translate-y-1/2 group-focus-within/user-row:pointer-events-auto group-hover/user-row:pointer-events-auto pointer-coarse:pointer-events-auto">
+              {actions}
+            </span>
+          ) : null}
+          {command.skill ? (
+            <SkillChipPopover
+              label={formatProviderSkillDisplayName(skill ?? { name: command.name })}
+              description={skill ? skillPopoverDescription(skill) : null}
+              copyMarkdown={`${command.sigil}${command.name}`}
+              onViewInstructions={skillInstructionsOpener(ctx.threadRef, skill)}
+            />
+          ) : (
+            <SlashCommandChip name={command.name} />
+          )}
+        </span>
       }
     />
   );

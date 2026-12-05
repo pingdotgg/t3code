@@ -43,7 +43,6 @@ import {
 import {
   BackgroundActivityTimelineRow,
   LiveWorkEntryTimelineRow,
-  SlashCommandTimelineRow,
   ThinkingTimelineRow,
   WorkGroupSection,
   WorkGroupToggleTimelineRow,
@@ -2318,10 +2317,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
           {row.kind === "work-toggle" ? <WorkGroupToggleTimelineRow row={row} /> : null}
           {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
           {command && row.kind === "message" ? (
-            <UserMessageRow
-              row={row}
-              compactContent={<SlashCommandTimelineRow command={command} />}
-            />
+            <UserMessageRow row={row} compactCommand={command} />
           ) : null}
         </WorkLogBlock>
       ) : null}
