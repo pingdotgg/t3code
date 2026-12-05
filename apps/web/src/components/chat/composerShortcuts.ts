@@ -1,5 +1,6 @@
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import { closeOpenPopups } from "../ui/open-popups";
 import type { ChatComposerHandle } from "./ChatComposer";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 
@@ -16,7 +17,9 @@ export function composerShortcutCommands(
 ): ChatShortcutCommands {
   return {
     "modelPicker.toggle": ({ event }) => {
-      if (!event.repeat) composerRef.current?.toggleModelPicker();
+      if (event.repeat || !composerRef.current) return;
+      if (!composerRef.current.isModelPickerOpen()) closeOpenPopups();
+      composerRef.current.toggleModelPicker();
     },
     "composer.increaseEffort": ({ event }) => {
       if (!event.repeat) composerRef.current?.stepReasoningEffort(1);
