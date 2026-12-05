@@ -259,6 +259,17 @@ export const make = Effect.gen(function* () {
       {
         label: m(msg({ context: "menu bar title" })`File`),
         submenu: [
+          {
+            label: m(msg("New Window")),
+            click: () =>
+              runMenuEffect(
+                "new-window",
+                Effect.gen(function* () {
+                  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+                  yield* desktopWindow.createMain;
+                }),
+              ),
+          },
           ...(environment.platform === "darwin"
             ? []
             : [
