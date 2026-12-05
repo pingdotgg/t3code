@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { fetchLatestRelease } from "./releases";
+import { channelForArrowKey, fetchLatestRelease } from "./releases";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -34,5 +34,15 @@ describe("fetchLatestRelease", () => {
     vi.stubGlobal("fetch", async () => Response.json(release));
 
     await expect(fetchLatestRelease("stable")).resolves.toEqual(release);
+  });
+});
+
+describe("channelForArrowKey", () => {
+  it("moves between the stable and nightly tabs with Left and Right Arrow, wrapping around", () => {
+    expect(channelForArrowKey("stable", "ArrowRight")).toBe("nightly");
+    expect(channelForArrowKey("nightly", "ArrowRight")).toBe("stable");
+    expect(channelForArrowKey("stable", "ArrowLeft")).toBe("nightly");
+    expect(channelForArrowKey("nightly", "ArrowLeft")).toBe("stable");
+    expect(channelForArrowKey("stable", "Enter")).toBeUndefined();
   });
 });
