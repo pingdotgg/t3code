@@ -354,6 +354,7 @@ const cleanupFixture = (
     let sessionLive = true;
     let sessionLiveChecks = 0;
     let onLiveCheck: Effect.Effect<void> = Effect.void;
+    let afterGit: (args: ReadonlyArray<string>) => Effect.Effect<void> = () => Effect.void;
     let outboxStatus: string | null = null;
     let scheduledThreadIds: string[] = [];
     let branchPullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
@@ -383,7 +384,9 @@ const cleanupFixture = (
               (input.args.includes("remove") || input.args.includes("--porcelain"))
             )
               yield* fs.writeFileString(`${worktree}/tracked.txt`, "late edit\n");
-            return yield* git.execute(input);
+            const result = yield* git.execute(input);
+            yield* afterGit(input.args);
+            return result;
           }),
         statusDetailsLocal: (...args) => {
           fullStatusCalls++;
@@ -600,6 +603,9 @@ const cleanupFixture = (
         branchPullRequests = next;
       },
       threadBranches: () => threads.map((thread) => thread.branch),
+      setAfterGit: (hook: typeof afterGit) => {
+        afterGit = hook;
+      },
       setOnLiveCheck: (hook: Effect.Effect<void>) => {
         onLiveCheck = hook;
       },
@@ -893,30 +899,44 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
 it.live.each([
   "clean",
   "reflog-only commit",
+  "local tag",
   "assume-unchanged edit",
   "dirty inner clone",
+  "stored submodule",
+  "uppercase marker",
+  "edit after measuring",
 ] as const)("removes a worktree only when its ignored clone holds no work (%s)", (kind) =>
   runCleanupTest(
     Effect.gen(function* () {
-      const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
+      const fixture = yield* cleanupFixture();
+      const { service, fs, repo, worktree, command, setPolicy } = fixture;
       setPolicy("tracked-changes");
+      // The parent's own history is on a remote, so only the clone can keep the worktree.
+      yield* command(repo, ["update-ref", "refs/remotes/origin/main", "main"]);
       // SwiftPM and xcodebuild clone every dependency as a full repository inside .build/.
       const checkouts = `${worktree}/dist/checkouts`;
       yield* fs.makeDirectory(checkouts, { recursive: true });
       const checkout = `${checkouts}/package`;
       yield* command(repo, ["clone", "--no-hardlinks", repo, checkout]);
+      const commitLocally = command(checkout, [
+        "-c",
+        "user.email=cleanup@example.test",
+        "-c",
+        "user.name=Cleanup test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "local only",
+      ]);
       if (kind === "reflog-only commit") {
-        yield* command(checkout, [
-          "-c",
-          "user.email=cleanup@example.test",
-          "-c",
-          "user.name=Cleanup test",
-          "commit",
-          "--allow-empty",
-          "-m",
-          "local only",
-        ]);
+        yield* commitLocally;
         yield* command(checkout, ["reset", "--hard", "HEAD~1"]);
+      }
+      if (kind === "local tag") {
+        yield* commitLocally;
+        yield* command(checkout, ["tag", "local-only"]);
+        yield* command(checkout, ["reset", "--hard", "HEAD~1"]);
+        yield* command(checkout, ["reflog", "expire", "--expire=all", "--all"]);
       }
       if (kind === "assume-unchanged edit") {
         yield* command(checkout, ["update-index", "--assume-unchanged", "tracked.txt"]);
@@ -927,8 +947,33 @@ it.live.each([
         yield* command(repo, ["clone", "--no-hardlinks", repo, `${checkout}/inner`]);
         yield* fs.writeFileString(`${checkout}/inner/uncommitted.txt`, "irreplaceable work\n");
       }
+      if (kind === "stored submodule") {
+        // A deinitialized submodule leaves its history only in the clone's `.git/modules`.
+        yield* command(repo, [
+          "clone",
+          "--bare",
+          "--no-hardlinks",
+          repo,
+          `${checkout}/.git/modules/sub`,
+        ]);
+      }
+      if (kind === "uppercase marker") {
+        // On a case-sensitive disk Git does not read `.GIT` and finds the parent worktree instead.
+        yield* commitLocally;
+        yield* fs.rename(`${checkout}/.git`, `${checkout}/.GIT`);
+      }
+      if (kind === "edit after measuring") {
+        let measured = false;
+        fixture.setAfterGit((args) =>
+          args[0] === "rev-list" && args.includes("--reflog") && !measured
+            ? Effect.andThen(
+                Effect.sync(() => (measured = true)),
+                fs.writeFileString(`${checkout}/uncommitted.txt`, "irreplaceable work\n"),
+              ).pipe(Effect.orDie)
+            : Effect.void,
+        );
+      }
       expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
-      expect((yield* command(checkout, ["status", "--porcelain"])).stdout).toBe("");
       const report = yield* service.runNow;
       expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject(
         kind === "clean"

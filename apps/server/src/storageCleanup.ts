@@ -486,6 +486,59 @@ const make = Effect.gen(function* () {
     return changed === undefined ? null : reason(changed.file);
   });
 
+  // Complete clones inside one of the worktree's ignored folders (SwiftPM checkouts, vendored
+  // dependencies) are regenerable: no local changes, and every commit, reflog included, is on a
+  // remote-tracking ref. Local tags do not count; they can be the only copy of a commit.
+  const regenerableClone = Effect.fn("storageCleanup.regenerableClone")(
+    function* (root: string, target: string) {
+      const relative = path.relative(root, target);
+      if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return false;
+      const inspect = (operation: string, cwd: string, args: string[]) =>
+        git.execute({
+          operation: `StorageCleanup.${operation}`,
+          cwd,
+          args,
+          allowNonZeroExit: true,
+          maxOutputBytes: 64 * 1024,
+        });
+      const ignored = yield* inspect("ignoredPath", root, [
+        "check-ignore",
+        "-q",
+        "--no-index",
+        "--",
+        relative.split(path.sep).join("/"),
+      ]);
+      if (ignored.exitCode !== 0) return false;
+      // Git skips a marker it does not recognize (`.GIT` on a case-sensitive disk) and would
+      // otherwise answer for the enclosing worktree.
+      const toplevel = yield* inspect("nestedRepositoryToplevel", target, [
+        "rev-parse",
+        "--show-toplevel",
+      ]);
+      if (toplevel.exitCode !== 0 || pathKey(toplevel.stdout.trim()) !== pathKey(target))
+        return false;
+      const status = yield* inspect("nestedRepositoryStatus", target, [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+      ]);
+      if (status.exitCode !== 0 || status.stdoutTruncated || status.stdout.length > 0) return false;
+      if ((yield* hiddenTrackedChange(target)) !== null) return false;
+      const unpushed = yield* inspect("nestedRepositoryUnpushed", target, [
+        "rev-list",
+        "--all",
+        "--reflog",
+        "--not",
+        "--remotes",
+        "--count",
+      ]);
+      return unpushed.exitCode === 0 && unpushed.stdout.trim() === "0";
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const measureWorktree = Effect.fn("storageCleanup.measureWorktree")(
     function* (
       worktreePath: string,
@@ -553,66 +606,16 @@ const make = Effect.gen(function* () {
         },
         Effect.orElseSucceed(() => false),
       );
-      // Complete clones inside one of the worktree's ignored folders (SwiftPM checkouts,
-      // vendored dependencies) are regenerable; only work of their own keeps the worktree.
-      const isIgnoredPath = (target: string) => {
-        const relative = path.relative(root, target);
-        if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative))
-          return Effect.succeed(false);
-        return git
-          .execute({
-            operation: "StorageCleanup.ignoredPath",
-            cwd: root,
-            args: ["check-ignore", "-q", "--no-index", "--", relative.split(path.sep).join("/")],
-            allowNonZeroExit: true,
-            maxOutputBytes: 1024,
-          })
-          .pipe(
-            Effect.map((result) => result.exitCode === 0),
-            Effect.orElseSucceed(() => false),
-          );
-      };
-      // A clone with no local changes and no commits outside its remotes, reflog included, can be
-      // cloned again.
-      const nestedRepositoryHoldsNoWork = Effect.fn("storageCleanup.nestedRepositoryHoldsNoWork")(
-        function* (target: string) {
-          if (inspectRepositories !== true) return false;
-          if (!(yield* isIgnoredPath(target))) return false;
-          const status = yield* git.execute({
-            operation: "StorageCleanup.nestedRepositoryStatus",
-            cwd: target,
-            args: [
-              "status",
-              "--porcelain=v1",
-              "-z",
-              "--untracked-files=all",
-              "--ignore-submodules=none",
-            ],
-            allowNonZeroExit: true,
-            maxOutputBytes: 64 * 1024,
-          });
-          if (status.exitCode !== 0 || status.stdoutTruncated || status.stdout.length > 0)
-            return false;
-          if ((yield* hiddenTrackedChange(target)) !== null) return false;
-          const unpushed = yield* git.execute({
-            operation: "StorageCleanup.nestedRepositoryUnpushed",
-            cwd: target,
-            args: ["rev-list", "--all", "--reflog", "--not", "--remotes", "--tags", "--count"],
-            allowNonZeroExit: true,
-            maxOutputBytes: 1024,
-          });
-          return (
-            unpushed.exitCode === 0 && !unpushed.stdoutTruncated && unpushed.stdout.trim() === "0"
-          );
-        },
-        Effect.orElseSucceed(() => false),
-      );
       // The walk continues through a regenerable clone to count its bytes. Its own `.git` is
-      // covered by the check above; any other repository beneath it is checked on its own.
+      // covered by the clone's check; any other repository beneath it, including submodule
+      // stores in `.git/modules`, is checked on its own.
+      const clones: string[] = [];
       const regenerableGitDirs: string[] = [];
       const insideRegenerableGitDir = (target: string) =>
         regenerableGitDirs.some(
-          (gitDir) => pathKey(target) === pathKey(gitDir) || inside(gitDir, target),
+          (gitDir) =>
+            (pathKey(target) === pathKey(gitDir) || inside(gitDir, target)) &&
+            !inside(path.join(gitDir, "modules"), target),
         );
       const pending = [root];
       let entries = 1;
@@ -668,8 +671,9 @@ const make = Effect.gen(function* () {
                 : Effect.succeed(true),
             );
             if (isNestedRepository(result.target, names)) {
-              if (!(yield* nestedRepositoryHoldsNoWork(result.target)))
+              if (inspectRepositories !== true || !(yield* regenerableClone(root, result.target)))
                 return { bytes: null, reason: "contains a nested Git repository" };
+              clones.push(result.target);
               for (const name of names)
                 if (name.toLowerCase() === ".git")
                   regenerableGitDirs.push(path.join(result.target, name));
@@ -685,7 +689,7 @@ const make = Effect.gen(function* () {
           }
         }
       }
-      return { bytes, reason: null };
+      return { bytes, reason: null, root, clones };
     },
     // No time limit: the entry cap bounds the walk, and a removal that timed out would
     // repeat the whole walk on every sweep without ever deleting the worktree.
@@ -2206,6 +2210,10 @@ const make = Effect.gen(function* () {
               return keep("commit changed since check");
             const finalChanges = yield* localChangesReason(worktreePath, settings);
             if (finalChanges !== null) return keep(finalChanges);
+            // Status above skips ignored folders, so a clone accepted while measuring is checked again.
+            for (const clone of inspection.clones)
+              if (!(yield* regenerableClone(inspection.root, clone)))
+                return keep("contains a nested Git repository");
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
             const submodules = yield* submoduleRemoval(worktreePath, settings);
             if (submodules.reason !== null) return keep(submodules.reason);
