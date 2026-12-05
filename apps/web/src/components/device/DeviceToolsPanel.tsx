@@ -21,6 +21,7 @@ import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { cn } from "~/lib/utils";
 import type { DeviceControls } from "./useDeviceControls";
 import { deviceEventLogAtom } from "./deviceHubAtoms";
+import { coverDeviceTouch } from "./bindDirectTouch";
 
 const TEXT_SIZES: ReadonlyArray<{ value: DeviceTextSize; label: string }> = [
   { value: "small", label: msg("Small") },
@@ -99,6 +100,7 @@ export function DeviceToolsPanel(props: {
 
   return (
     <div
+      ref={coverDeviceTouch}
       className={cn("flex min-h-0 flex-col border-border bg-background text-sm", props.className)}
     >
       <div className="flex h-9 shrink-0 items-center gap-2 border-b px-3">
