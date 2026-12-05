@@ -18,6 +18,7 @@ vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { questionAttachmentDraftId } from "../../questionAttachments";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { toastManager } from "../ui/toast";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
@@ -210,6 +211,45 @@ it("tells the user when an option click moves their typed answer into the hidden
   useComposerDraftStore.getState().setPrompt(draftTarget, "foo");
   await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "foo"));
   expect(draftPrompt()).toBe("foo");
+});
+
+it("sets the custom answer's image aside with its text when an option is chosen", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("displaced-image-environment");
+  const draftTarget = { environmentId, threadId: threadRef.threadId };
+  const store = useComposerDraftStore.getState();
+  await using _screen = await render(
+    <PendingRequestsProbe
+      environmentId={environmentId}
+      projection={questionProjection(threadRef.threadId)}
+    />,
+  );
+  const questionDraft = questionAttachmentDraftId(
+    environmentId,
+    threadRef.threadId,
+    RuntimeRequestId.make("first"),
+    "question-0",
+  );
+  store.addImages(questionDraft, [
+    {
+      type: "image",
+      id: "photo",
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 5,
+      previewUrl: "blob:photo",
+      file: new File(["photo"], "photo.png", { type: "image/png" }),
+    },
+  ]);
+
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "see this"));
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+
+  const draft = useComposerDraftStore.getState().getComposerDraft;
+  expect(draft(draftTarget)?.prompt).toBe("see this");
+  // regression: #49325 the image stayed on the question and was sent with the option answer
+  expect(draft(draftTarget)?.images.map((image) => image.id)).toEqual(["photo"]);
+  expect(draft(questionDraft)?.images ?? []).toEqual([]);
 });
 
 function QuestionPositionProbe(props: ProbeProps) {
