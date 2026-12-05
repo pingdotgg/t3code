@@ -2,6 +2,7 @@ import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
   ThreadId,
@@ -152,7 +153,10 @@ type PendingBackgroundWorkPullRequest = Pick<
 type PendingBackgroundWorkProviderThread = Pick<
   OrchestrationV2ProviderThread,
   "id" | "pendingBackgroundTasks"
-> & { readonly providerInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"] };
+> & {
+  readonly providerInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"];
+  readonly ownerNodeId?: OrchestrationV2ProviderThread["ownerNodeId"];
+};
 
 type PendingBackgroundWorkTurnItem = {
   readonly id: OrchestrationV2TurnItem["id"] | string;
@@ -161,6 +165,7 @@ type PendingBackgroundWorkTurnItem = {
   readonly title: string | null;
   /** Shell readers join the owner, even when its provider thread belongs to a child app thread. */
   readonly owningProviderInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"];
+  readonly providerThreadId?: OrchestrationV2ProviderThread["id"] | string | null | undefined;
   readonly runId?: OrchestrationV2Run["id"] | string | null;
   readonly nativeItemRef?: {
     readonly nativeId: string | null;
@@ -169,8 +174,19 @@ type PendingBackgroundWorkTurnItem = {
   readonly monitor?: boolean | undefined;
   readonly prompt?: string | undefined;
   readonly childThreadId?: ThreadId | null;
-  readonly origin?: string;
-  readonly subagentId?: string;
+  readonly origin?: OrchestrationV2Subagent["origin"] | undefined;
+  readonly subagentId?: OrchestrationV2Subagent["id"] | string | undefined;
+};
+
+type PendingBackgroundWorkSubagent = Pick<
+  OrchestrationV2Subagent,
+  "id" | "origin" | "status" | "title" | "prompt"
+> & {
+  readonly runId?: OrchestrationV2Run["id"] | string | null;
+  readonly childThreadId?: ThreadId | null;
+  readonly nativeTaskRef?: {
+    readonly nativeId: string | null;
+  } | null;
 };
 
 function isLatestRunSettledForBackgroundWait(
@@ -252,6 +268,35 @@ function nativeTaskIdFromTurnItem(item: PendingBackgroundWorkTurnItem): string {
   return String(item.id);
 }
 
+function descriptionFromSubagent(subagent: PendingBackgroundWorkSubagent): string | undefined {
+  if (typeof subagent.title === "string" && subagent.title.trim().length > 0) {
+    return subagent.title.trim();
+  }
+  const prompt = subagent.prompt.trim();
+  return prompt.length > 0 ? prompt : undefined;
+}
+
+function nativeTaskIdFromSubagent(subagent: PendingBackgroundWorkSubagent): string {
+  const nativeId = subagent.nativeTaskRef?.nativeId;
+  if (typeof nativeId === "string" && nativeId.length > 0) {
+    return nativeId;
+  }
+  return String(subagent.id);
+}
+
+function pendingTaskFromSubagent(
+  taskId: string,
+  subagent: PendingBackgroundWorkSubagent,
+): PendingBackgroundWorkTask {
+  const description = descriptionFromSubagent(subagent);
+  return {
+    taskId,
+    ...(description === undefined ? {} : { description }),
+    kind: "subagent",
+    ...(subagent.childThreadId == null ? {} : { childThreadId: subagent.childThreadId }),
+  };
+}
+
 /** Items Stop ends, without the pending list's settled-run gate. */
 export function pendingBackgroundTurnItems<Item extends PendingBackgroundWorkTurnItem>(input: {
   readonly turnItems: ReadonlyArray<Item>;
@@ -275,6 +320,7 @@ export function derivePendingBackgroundWork(input: {
   readonly latestRun: PendingBackgroundWorkRun | null | undefined;
   readonly providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>;
   readonly turnItems: ReadonlyArray<PendingBackgroundWorkTurnItem>;
+  readonly subagents?: ReadonlyArray<PendingBackgroundWorkSubagent> | undefined;
   readonly activeProviderThreadId?: string | null;
   readonly hasActiveRun?: boolean;
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
@@ -291,44 +337,109 @@ export function derivePendingBackgroundWork(input: {
     return [];
   }
   // A rewind leaves the thread's pull request watches in place.
-  if (input.latestRun == null || input.latestRun.status === "rolled_back") {
+  if (input.latestRun?.status === "rolled_back") {
     return pullRequestWatchTasks(input.pullRequests);
   }
-  if (!isLatestRunSettledForBackgroundWait(input.latestRun)) {
+  const latestRunSettled = isLatestRunSettledForBackgroundWait(input.latestRun);
+  if (input.latestRun != null && !latestRunSettled) {
     return [];
+  }
+
+  const rolledBackRunIds = new Set(
+    (input.runs ?? []).filter((run) => run.status === "rolled_back").map((run) => String(run.id)),
+  );
+  const settledAppOwnedSubagentIds = new Set<string>();
+  for (const subagent of input.subagents ?? []) {
+    if (subagent.origin === "app_owned" && !isOrchestrationV2WorkActive(subagent.status)) {
+      settledAppOwnedSubagentIds.add(String(subagent.id));
+    }
   }
 
   const byTaskId = new Map<string, PendingBackgroundWorkTask>();
 
-  const providerThreads =
-    input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
-      ? input.providerThreads
-      : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
+  if (latestRunSettled) {
+    const providerThreads =
+      input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
+        ? input.providerThreads
+        : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
 
-  for (const providerThread of providerThreads) {
-    for (const task of providerThread.pendingBackgroundTasks ?? []) {
-      if (task.taskId.length === 0 || byTaskId.has(task.taskId)) {
-        continue;
+    for (const providerThread of providerThreads) {
+      for (const task of providerThread.pendingBackgroundTasks ?? []) {
+        if (task.taskId.length === 0 || byTaskId.has(task.taskId)) {
+          continue;
+        }
+        const { description: rawDescription, ...named } = task;
+        const description = rawDescription?.trim();
+        byTaskId.set(task.taskId, {
+          ...named,
+          ...(task.kind === "subagent"
+            ? { providerInstanceId: providerThread.providerInstanceId }
+            : {}),
+          ...(description === undefined || description.length === 0 ? {} : { description }),
+        });
       }
-      const { description: rawDescription, ...named } = task;
-      const description = rawDescription?.trim();
-      byTaskId.set(task.taskId, {
-        ...named,
-        ...(task.kind === "subagent"
-          ? { providerInstanceId: providerThread.providerInstanceId }
-          : {}),
-        ...(description === undefined || description.length === 0 ? {} : { description }),
-      });
     }
   }
 
+  const inactiveParentProviderThreadIds =
+    input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
+      ? null
+      : new Set(
+          input.providerThreads
+            .filter(
+              (thread) =>
+                thread.id !== input.activeProviderThreadId &&
+                (thread.ownerNodeId === undefined || thread.ownerNodeId === null),
+            )
+            .map((thread) => String(thread.id)),
+        );
+
+  const coveredSubagentIds = new Set<string>();
   for (const item of pendingBackgroundTurnItems(input)) {
+    const isAppOwnedSubagent = item.type === "subagent" && item.origin === "app_owned";
+    if (!latestRunSettled && !isAppOwnedSubagent) {
+      continue;
+    }
+    if (
+      item.type === "subagent" &&
+      item.origin === "provider_native" &&
+      item.providerThreadId != null &&
+      inactiveParentProviderThreadIds?.has(String(item.providerThreadId))
+    ) {
+      continue;
+    }
+    if (
+      isAppOwnedSubagent &&
+      item.subagentId !== undefined &&
+      settledAppOwnedSubagentIds.has(String(item.subagentId))
+    ) {
+      continue;
+    }
+    if (item.type === "subagent" && item.subagentId !== undefined) {
+      coveredSubagentIds.add(String(item.subagentId));
+    }
     const taskId = nativeTaskIdFromTurnItem(item);
     if (byTaskId.has(taskId)) {
       continue;
     }
 
     byTaskId.set(taskId, pendingTaskFromTurnItem(taskId, item));
+  }
+
+  for (const subagent of input.subagents ?? []) {
+    if (
+      subagent.origin !== "app_owned" ||
+      !isOrchestrationV2WorkActive(subagent.status) ||
+      (subagent.runId != null && rolledBackRunIds.has(String(subagent.runId))) ||
+      coveredSubagentIds.has(String(subagent.id))
+    ) {
+      continue;
+    }
+    const taskId = nativeTaskIdFromSubagent(subagent);
+    if (byTaskId.has(taskId)) {
+      continue;
+    }
+    byTaskId.set(taskId, pendingTaskFromSubagent(taskId, subagent));
   }
 
   for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);

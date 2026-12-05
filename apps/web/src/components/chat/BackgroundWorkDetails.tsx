@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { resolvePendingBackgroundWorkTask } from "@t3tools/client-runtime/state/thread-execution";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
@@ -60,6 +61,7 @@ export function BackgroundWorkDetails(props: {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
+  readonly subagents?: ThreadStructure["subagents"] | undefined;
   readonly onOpenThread: (threadId: ThreadId) => void;
   /** The single task's text as the line shows it; without it, Details is always offered. */
   readonly lineLabel: string | undefined;
@@ -83,10 +85,10 @@ export function BackgroundWorkDetails(props: {
   const streamsOutput = useCommandOutputStreaming(props.environmentId);
   const parentRef = scopeThreadRef(props.environmentId, props.threadId);
   const sections = props.tasks.map((task) => {
-    const item = props.turnItems.findLast((candidate) =>
-      task.itemId === undefined
-        ? (candidate.nativeItemRef?.nativeId || candidate.id) === (task.nativeItemId ?? task.taskId)
-        : candidate.id === task.itemId,
+    const { item, subagent, remoteChild } = resolvePendingBackgroundWorkTask(
+      task,
+      props.turnItems,
+      props.subagents,
     );
     const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
     const description = task.description?.trim();
@@ -98,9 +100,10 @@ export function BackgroundWorkDetails(props: {
         : kindLabel(task.kind);
     const itemId = task.itemId ?? (item?.type === "command_execution" ? item.id : undefined);
     const outputItemId = itemId && streamsOutput && item?.status === "running" ? itemId : undefined;
-    const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
-    const remoteChild =
-      task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
+    const childThreadId =
+      task.kind === "subagent"
+        ? (task.childThreadId ?? subagent?.childThreadId ?? undefined)
+        : undefined;
     const addsToLine =
       (describedApart && description !== props.lineLabel) ||
       (!!command && command.trim() !== props.lineLabel) ||

@@ -169,13 +169,14 @@ export function mergeOlderHistoryIntoProjection(
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id)
     ) {
       const currentItem = turnItemById.get(String(row.sourceItemId));
-      // Hidden live items stay hidden. Snapshots also retain interrupt requests and
-      // pending request cards outside the visible window; their history page shows them.
+      // Hidden live items stay hidden. Snapshots also retain interrupt requests, pending
+      // request cards, and active delegated subagents outside the visible window.
       if (currentItem !== undefined) {
         if (
           (currentItem.type !== "run_interrupt_request" &&
             currentItem.type !== "approval_request" &&
-            currentItem.type !== "user_input_request") ||
+            currentItem.type !== "user_input_request" &&
+            !(currentItem.type === "subagent" && currentItem.origin === "app_owned")) ||
           !isOrchestrationV2TurnItemVisible({
             item: currentItem,
             runs: projection.runs,

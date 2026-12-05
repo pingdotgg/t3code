@@ -9,6 +9,7 @@ import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-ru
 import {
   presentPendingBackgroundWork,
   presentProviderGoal,
+  resolvePendingBackgroundWorkTask,
   type RunStopPresentation,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
@@ -201,6 +202,7 @@ export function backgroundWorkNowItem(
     readonly threadId: ThreadId;
     readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
     readonly turnItems: ThreadStructure["turnItems"];
+    readonly subagents?: ThreadStructure["subagents"] | undefined;
     readonly stopDisabled: boolean;
     readonly stopping: boolean;
     readonly onStop: () => Promise<void>;
@@ -212,13 +214,13 @@ export function backgroundWorkNowItem(
   const presentation = presentPendingBackgroundWork(input.tasks, resolve);
   if (presentation === null) return null;
   const rows = presentation.items.map((task) => {
-    const itemKey =
-      input.tasks.find((pending) => pending.taskId === task.taskId)?.nativeItemId ?? task.taskId;
-    // Same key derivePendingBackgroundWork gives turn-item tasks; subagent items carry progress.
-    const item = input.turnItems.findLast(
-      (candidate) => (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey,
+    const pending = input.tasks.find((candidate) => candidate.taskId === task.taskId);
+    const resolved = resolvePendingBackgroundWorkTask(
+      pending ?? task,
+      input.turnItems,
+      input.subagents,
     );
-    const subagent = item?.type === "subagent" ? item : undefined;
+    const { item } = resolved;
     return {
       task,
       label:
@@ -231,9 +233,9 @@ export function backgroundWorkNowItem(
         ) : (
           task.label
         ),
-      activity: subagent?.progress?.replace(/\s+/gu, " ").trim() || null,
-      startedAtMs: item?.startedAt ? DateTime.toEpochMillis(item.startedAt) : null,
-      updatedAtMs: subagent ? DateTime.toEpochMillis(subagent.updatedAt) : 0,
+      activity: resolved.progress?.replace(/\s+/gu, " ").trim() || null,
+      startedAtMs: resolved.startedAt ? DateTime.toEpochMillis(resolved.startedAt) : null,
+      updatedAtMs: resolved.updatedAt ? DateTime.toEpochMillis(resolved.updatedAt) : 0,
     };
   });
   const [only] = rows.length === 1 ? rows : [];
@@ -291,6 +293,7 @@ export function backgroundWorkNowItem(
           threadId={input.threadId}
           tasks={input.tasks}
           turnItems={input.turnItems}
+          subagents={input.subagents}
           onOpenThread={onOpenThread}
           lineLabel={only?.task.label}
         />
