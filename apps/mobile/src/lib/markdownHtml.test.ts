@@ -38,6 +38,28 @@ describe("HTML in native Markdown", () => {
     }
   });
 
+  it.each(["---", "***", " _ _ _"])(
+    "keeps a Codex follow-up label %j as text instead of a divider",
+    async (label) => {
+      const markdown = renderCodexInlineDirectivesAsMarkdown(
+        `:codex-followup[${label}]{prompt="Keep going"}`,
+      );
+      for (const native of [
+        markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+        markdownForNativeParsing(markdown),
+      ]) {
+        const tree = await parseMarkdown(native);
+        expect(tree.children?.map(({ type }) => type)).toEqual(["Paragraph"]);
+        expect(
+          tree.children?.[0]?.children
+            ?.filter(({ type }) => type === "Text")
+            .map(({ content }) => content)
+            .join(""),
+        ).toBe(label.trim());
+      }
+    },
+  );
+
   it("preserves screenshot URLs and captions from GitHub HTML image embeds", () => {
     expect(
       markdownHtmlContent(
