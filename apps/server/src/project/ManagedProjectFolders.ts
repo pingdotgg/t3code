@@ -497,7 +497,7 @@ const make = Effect.gen(function* () {
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
       })
       .pipe(
-        // Re-check ownership before deleting rejected creations; interruption after commit or conflicts can leave an owner.
+        // Re-check ownership (deleted projects included) before removing the folder; interruption after commit can leave an owner.
         Effect.onExit((exit) =>
           Exit.isSuccess(exit) ||
           Option.exists(
@@ -505,7 +505,7 @@ const make = Effect.gen(function* () {
             (error) => error._tag === "ProjectConflictError",
           )
             ? Effect.void
-            : projects.getByWorkspaceRoot(workspaceRoot).pipe(
+            : projects.getByWorkspaceRoot(workspaceRoot, { includeDeleted: true }).pipe(
                 Effect.flatMap((owner) => (Option.isNone(owner) ? removeFolder : Effect.void)),
                 Effect.ignoreCause,
               ),
