@@ -1670,7 +1670,7 @@ export const LAYOUT_TAB_SLOT_CLASS =
 export const LAYOUT_TAB_ICON_CLASS = "contents [visibility:var(--tab-icon-visibility)]";
 
 /**
- * A notch tab's close button: a 12px x over the tab's icon, shown while the
+ * A notch tab's close button: a 12px x in a 24px target over the tab's icon, shown while the
  * pointer is on the tab or the button has keyboard focus. Render it after
  * the tab inside `LAYOUT_TAB_SLOT_CLASS`, with the tab's icon wrapped in
  * `LAYOUT_TAB_ICON_CLASS`.
@@ -1687,7 +1687,7 @@ export function LayoutTabCloseButton({ tabId, title }: { tabId: string; title: s
             variant="tab-close"
             type="button"
             aria-label={gt`Close ${{ title }}`}
-            className="absolute start-2.25 top-1/2 -translate-y-1/2"
+            className="absolute start-1.25 top-1/2 -translate-y-1/2"
             data-tab-close=""
             onClick={() => closeLayoutTabOrSelectionByUser(tabId)}
           />
