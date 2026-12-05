@@ -43,6 +43,7 @@ export function ComposerInlineControl(props: {
   readonly maxWidth?: ViewStyle["maxWidth"];
   readonly onPress?: () => void;
   readonly onLongPress?: () => void;
+  readonly longPressAccessibilityLabel?: string;
   readonly selected?: boolean;
   readonly static?: boolean;
   readonly chevronDirection?: "down" | "right";
@@ -71,6 +72,16 @@ export function ComposerInlineControl(props: {
         disabled={props.disabled || props.static}
         onPress={props.onPress}
         onLongPress={props.onLongPress}
+        accessibilityActions={
+          props.onLongPress && props.longPressAccessibilityLabel && !props.disabled && !props.static
+            ? [{ name: "longPressMenu", label: props.longPressAccessibilityLabel }]
+            : undefined
+        }
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === "longPressMenu" && !props.disabled && !props.static) {
+            props.onLongPress?.();
+          }
+        }}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
       >
         {props.renderIcon ? (

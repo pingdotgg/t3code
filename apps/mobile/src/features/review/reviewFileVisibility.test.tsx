@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
 
 import { buildReviewParsedDiff, type ReviewRenderableFile } from "./reviewModel";
-import { useReviewFileVisibility } from "./reviewFileVisibility";
+import { createInitialReviewFileJump, useReviewFileVisibility } from "./reviewFileVisibility";
 
 const stored = vi.hoisted(() => ({
   expanded: undefined as ReadonlyArray<string> | undefined,
@@ -106,4 +106,37 @@ it("keeps the marks of files a repository filter hides", () => {
   stored.viewed = undefined;
   visibility(apiOnly, all).toggleViewedFile(otherApiFile!.id);
   expect(visibility(all).collapsedFileIds).toEqual([otherApiFile!.id]);
+});
+
+it("opens a timeline target after the diff loads and lets the reader collapse it until a new selection", () => {
+  stored.expanded = undefined;
+  stored.viewed = undefined;
+  const current = files(patch("a.ts", "one") + patch("b.ts", "two"));
+  const [targetFile, otherFile] = current;
+  visibility(current).toggleViewedFile(targetFile!.id);
+  visibility(current).toggleExpandedFile(otherFile!.id);
+
+  const jump = createInitialReviewFileJump();
+  const request = { sectionId: "turn:3", path: "a.ts" };
+  const select = vi.fn((fileId: string) => {
+    const state = visibility(current);
+    if (state.collapsedFileIds.includes(fileId)) state.toggleExpandedFile(fileId);
+  });
+
+  jump(request, () => undefined, select);
+  expect(select).not.toHaveBeenCalled();
+  jump(request, () => targetFile!.id, select);
+  expect(visibility(current).collapsedFileIds).toEqual([otherFile!.id]);
+  expect(visibility(current).viewedFileIds).toEqual([targetFile!.id]);
+
+  visibility(current).toggleExpandedFile(targetFile!.id);
+  const resolveAgain = vi.fn(() => targetFile!.id);
+  jump(request, resolveAgain, select);
+  expect(resolveAgain).not.toHaveBeenCalled();
+  expect(visibility(current).collapsedFileIds).toEqual(current.map((file) => file.id));
+  expect(select).toHaveBeenCalledOnce();
+
+  jump({ ...request }, () => targetFile!.id, select);
+  expect(visibility(current).collapsedFileIds).toEqual([otherFile!.id]);
+  expect(select).toHaveBeenCalledTimes(2);
 });

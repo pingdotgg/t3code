@@ -5719,5 +5719,14 @@
   "a9218da024e536dd": "Arbre de travail",
   "5aa2551f76aadd12": "Modifications du tour",
   "795854feef8d2f52": "Navigateur",
-  "fe3f109e0692b917": "Aperçus des appareils"
+  "fe3f109e0692b917": "Aperçus des appareils",
+  "a1d16297f9bfc054": "A exploré {files, plural, one {{files} fichier} other {{files} fichiers}}, {searches, plural, one {{searches} recherche} other {{searches} recherches}}",
+  "af951e985f999421": "A exploré {count, plural, one {{count} fichier} other {{count} fichiers}}",
+  "e7197077dbf18f37": "A exploré avec {count, plural, one {{count} recherche} other {{count} recherches}}",
+  "e28cd6e47543eec7": "A exploré les fichiers",
+  "393d7bfc71efec5c": "Raisonnement",
+  "b70205dbc8b32d20": "A exécuté des tests",
+  "bfb4d6c0899ca814": "Exécution des tests",
+  "42cce71308122e86": "Tests",
+  "f7673c220b3db359": "Exploration en cours"
 }

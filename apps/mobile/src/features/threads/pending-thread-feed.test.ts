@@ -5,12 +5,14 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
   appendAcceptedThreadMessages,
   appendPendingThreadMessages,
+  appendThreadTurnChanges,
   createPendingTurnAppender,
   createThreadFeedGrouping,
   isCompactionCommandFeedEntry,
@@ -28,6 +30,33 @@ const pending = (id: string): QueuedThreadMessage => ({
 });
 
 describe("pending timeline messages", () => {
+  it("keeps one stable changes row beside its turn when unrelated rows stream", () => {
+    const runId = RunId.make("run-1");
+    const laterRunId = RunId.make("run-2");
+    const first = {
+      type: "run-fold" as const,
+      id: "run-fold:first",
+      createdAt: "2026-09-06T10:00:00.000Z",
+      runId,
+      label: "Worked",
+      expanded: false,
+    };
+    const later = { ...first, id: "run-fold:later", runId: laterRunId };
+    const summary = {
+      runId,
+      sectionId: null,
+      count: 3,
+      additions: null,
+      deletions: null,
+      groups: [],
+    };
+    const changes = new Map([[runId, summary]]);
+    const initial = appendThreadTurnChanges([first], changes);
+    const withLaterRun = appendThreadTurnChanges([first, later], changes);
+    expect(withLaterRun.map(({ id }) => id)).toEqual([first.id, "turn-changes:run-1", later.id]);
+    expect(withLaterRun[1]).toBe(initial[1]);
+  });
+
   it("keeps unchanged row identities while text streams and updates adjacent grouping", () => {
     const group = createThreadFeedGrouping();
     const [first, second, third] = appendPendingThreadMessages(

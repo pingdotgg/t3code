@@ -1,5 +1,5 @@
-export const SHIMMER_SWEEP_MS = 1_350;
-export const SHIMMER_PAUSE_MS = 1_450;
+export const SHIMMER_SWEEP_MS = 700;
+export const SHIMMER_PAUSE_MS = 1_000;
 export const SHIMMER_STEPS = 12;
 const SHIMMER_STEP_MS = SHIMMER_SWEEP_MS / SHIMMER_STEPS;
 

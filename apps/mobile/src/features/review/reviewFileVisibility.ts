@@ -67,6 +67,26 @@ function withStoredOutsideView(
   return outside.length === 0 ? next : [...outside, ...next];
 }
 
+export type ReviewInitialTurnFile = { readonly sectionId: string; readonly path: string };
+
+export function createInitialReviewFileJump() {
+  let consumed: ReviewInitialTurnFile | undefined;
+  return (
+    target: ReviewInitialTurnFile | undefined,
+    resolveFileId: () => string | undefined,
+    select: (fileId: string, target: ReviewInitialTurnFile) => void,
+  ) => {
+    if (target === undefined) {
+      consumed = undefined;
+    } else if (target !== consumed) {
+      const fileId = resolveFileId();
+      if (fileId === undefined) return;
+      consumed = target;
+      select(fileId, target);
+    }
+  };
+}
+
 export function useReviewFileVisibility(input: {
   readonly threadKey: string | null;
   readonly sectionId: string | null;

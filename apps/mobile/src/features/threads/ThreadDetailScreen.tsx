@@ -212,6 +212,7 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ModelSwitcherBackdrop } from "./ModelSwitcherBackdrop";
+import type { ModelPresetRailHandle } from "./ModelPresetRail";
 import { ThreadChangesPill } from "./ThreadChangesPill";
 import type { ThreadChangeSummary } from "./thread-changes-summary";
 import { setReviewSelectedSectionId } from "../review/reviewState";
@@ -1014,13 +1015,24 @@ function ThreadDetailBody(
   const showContent = props.showContent ?? true;
   const modelSwitcherDraftKey = props.composerDraftKey ?? selectedThreadKey;
   const [openModelSwitcherKey, setOpenModelSwitcherKey] = useState<string | null>(null);
+  const modelPresetRailActions = useRef<ModelPresetRailHandle | null>(null);
+  const registerModelPresetRailActions = useCallback((actions: ModelPresetRailHandle | null) => {
+    modelPresetRailActions.current = actions;
+  }, []);
   const canShowModelSwitcher =
     showContent && !composerSlotHidden && props.activePendingApproval === null;
   const showModelSwitcher = canShowModelSwitcher && openModelSwitcherKey === modelSwitcherDraftKey;
   if (openModelSwitcherKey !== null && !showModelSwitcher) setOpenModelSwitcherKey(null);
   const dismissModelSwitcher = () => setOpenModelSwitcherKey(null);
+  const confirmModelSwitcher = () => {
+    const rail = modelPresetRailActions.current;
+    if (rail) rail.confirm();
+    else dismissModelSwitcher();
+  };
   useHardwareBack(showModelSwitcher, () => {
-    dismissModelSwitcher();
+    const rail = modelPresetRailActions.current;
+    if (rail) rail.cancel();
+    else dismissModelSwitcher();
     return true;
   });
   useFocusEffect(useCallback(() => () => setOpenModelSwitcherKey(null), []));
@@ -1591,6 +1603,14 @@ function ThreadDetailBody(
                   contentPresentation={props.contentPresentation}
                   threadTitle={props.selectedThread.title}
                   latestRun={props.activityRun}
+                  activityPauseLabel={
+                    props.connectionStateLabel === "connected"
+                      ? null
+                      : props.connectionStateLabel === "reconnecting" ||
+                          props.connectionStateLabel === "connecting"
+                        ? gt("Reconnecting…")
+                        : gt("Offline")
+                  }
                   activeWorkStartedAt={props.activeWorkStartedAt}
                   runlessWorkActive={props.runlessWorkActive ?? false}
                   listRef={listRef}
@@ -1639,7 +1659,7 @@ function ThreadDetailBody(
         />
       ) : null}
 
-      {showModelSwitcher ? <ModelSwitcherBackdrop onDismiss={dismissModelSwitcher} /> : null}
+      {showModelSwitcher ? <ModelSwitcherBackdrop onPress={confirmModelSwitcher} /> : null}
 
       {showContent ? (
         <KeyboardStickyView
@@ -1989,6 +2009,8 @@ function ThreadDetailBody(
                         draftControls={props.draftMode?.controls(composerViewportHeight)}
                         onSelectDraftModelPreset={props.draftMode?.onSelectModelPreset}
                         modelSwitcherOpen={showModelSwitcher}
+                        registerModelPresetRailActions={registerModelPresetRailActions}
+                        onConfirmModelSwitcher={confirmModelSwitcher}
                         onModelSwitcherOpenChange={(open) =>
                           setOpenModelSwitcherKey(open ? modelSwitcherDraftKey : null)
                         }

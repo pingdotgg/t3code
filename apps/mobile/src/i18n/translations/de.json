@@ -5725,5 +5725,14 @@
   "a9218da024e536dd": "Arbeitsverzeichnis",
   "5aa2551f76aadd12": "Änderungen der Runde",
   "795854feef8d2f52": "Browser",
-  "fe3f109e0692b917": "Gerätevorschauen"
+  "fe3f109e0692b917": "Gerätevorschauen",
+  "a1d16297f9bfc054": "{files, plural, one {{files} Datei} other {{files} Dateien}} untersucht, {searches, plural, one {{searches} Suche} other {{searches} Suchen}}",
+  "af951e985f999421": "{count, plural, one {{count} Datei} other {{count} Dateien}} untersucht",
+  "e7197077dbf18f37": "Mit {count, plural, one {{count} Suche} other {{count} Suchen}} untersucht",
+  "e28cd6e47543eec7": "Dateien untersucht",
+  "393d7bfc71efec5c": "Überlegungen",
+  "b70205dbc8b32d20": "Tests ausgeführt",
+  "bfb4d6c0899ca814": "Tests werden ausgeführt",
+  "42cce71308122e86": "Tests",
+  "f7673c220b3db359": "Dateien werden erkundet"
 }

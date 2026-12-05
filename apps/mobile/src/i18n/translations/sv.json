@@ -5725,5 +5725,14 @@
   "a9218da024e536dd": "Arbetsträd",
   "5aa2551f76aadd12": "Ändringar i turen",
   "795854feef8d2f52": "Webbläsare",
-  "fe3f109e0692b917": "Förhandsvisningar av enheter"
+  "fe3f109e0692b917": "Förhandsvisningar av enheter",
+  "a1d16297f9bfc054": "Utforskade {files, plural, one {{files} fil} other {{files} filer}}, {searches, plural, one {{searches} sökning} other {{searches} sökningar}}",
+  "af951e985f999421": "Utforskade {count, plural, one {{count} fil} other {{count} filer}}",
+  "e7197077dbf18f37": "Utforskade med {count, plural, one {{count} sökning} other {{count} sökningar}}",
+  "e28cd6e47543eec7": "Utforskade filer",
+  "393d7bfc71efec5c": "Resonemang",
+  "b70205dbc8b32d20": "Körde tester",
+  "bfb4d6c0899ca814": "Kör tester",
+  "42cce71308122e86": "Tester",
+  "f7673c220b3db359": "Utforskar"
 }

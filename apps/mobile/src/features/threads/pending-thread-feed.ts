@@ -1,5 +1,6 @@
 import {
   isCompactionCommandMessage,
+  type RunId,
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import type { ThreadTurnChangeSummary } from "./thread-changes-summary";
 import type {
   AcknowledgedThreadMessage,
   QueuedThreadMessage,
@@ -66,7 +68,66 @@ export interface PendingFoldFeedEntry {
 }
 
 /** A row of the thread feed's list. */
-export type ThreadFeedRow = PendingThreadFeedEntry | GuestPendingFeedEntry | PendingFoldFeedEntry;
+export type ThreadFeedRow =
+  | PendingThreadFeedEntry
+  | GuestPendingFeedEntry
+  | PendingFoldFeedEntry
+  | TurnChangesFeedEntry;
+
+interface TurnChangesFeedEntry {
+  readonly type: "turn-changes";
+  readonly id: string;
+  readonly createdAt: string;
+  readonly summary: ThreadTurnChangeSummary;
+}
+
+const turnChangeRows = new WeakMap<ThreadTurnChangeSummary, TurnChangesFeedEntry>();
+
+export function appendThreadTurnChanges(
+  feed: ReadonlyArray<ThreadFeedRow>,
+  summaries: ReadonlyMap<RunId, ThreadTurnChangeSummary>,
+): ReadonlyArray<ThreadFeedRow> {
+  if (summaries.size === 0) return feed;
+  const anchorByRun = new Map<RunId, number>();
+  const answerByRun = new Map<RunId, number>();
+  for (const [index, entry] of feed.entries()) {
+    const runId =
+      entry.type === "message" ? entry.message.runId : "runId" in entry ? entry.runId : null;
+    if (runId == null || !summaries.has(runId)) continue;
+    anchorByRun.set(runId, index);
+    if (
+      entry.type === "message" &&
+      entry.message.role === "assistant" &&
+      !entry.message.streaming
+    ) {
+      const item = entry.message.projectedItem?.item;
+      if (item?.type === "assistant_message" && item.phase === "final_answer") {
+        answerByRun.set(runId, index);
+      }
+    }
+  }
+  if (anchorByRun.size === 0) return feed;
+  const summaryAtIndex = new Map(
+    Array.from(anchorByRun, ([runId, index]) => [
+      answerByRun.get(runId) ?? index,
+      summaries.get(runId)!,
+    ]),
+  );
+  return feed.flatMap((entry, index) => {
+    const summary = summaryAtIndex.get(index);
+    if (!summary) return [entry];
+    const previous = turnChangeRows.get(summary);
+    if (previous) return [entry, previous];
+    const row: TurnChangesFeedEntry = {
+      id: `turn-changes:${summary.runId}`,
+      type: "turn-changes",
+      createdAt: entry.createdAt,
+      summary,
+    };
+    turnChangeRows.set(summary, row);
+    return [entry, row];
+  });
+}
 
 export type GroupedThreadFeedRow = ThreadFeedRow & {
   readonly userMessageGrouping: ReturnType<typeof resolveUserMessageGrouping>;

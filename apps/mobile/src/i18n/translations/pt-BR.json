@@ -5719,5 +5719,14 @@
   "a9218da024e536dd": "Árvore de trabalho",
   "5aa2551f76aadd12": "Alterações do turno",
   "795854feef8d2f52": "Navegador",
-  "fe3f109e0692b917": "Pré-visualizações de dispositivos"
+  "fe3f109e0692b917": "Pré-visualizações de dispositivos",
+  "a1d16297f9bfc054": "Explorou {files, plural, one {{files} arquivo} other {{files} arquivos}}, {searches, plural, one {{searches} busca} other {{searches} buscas}}",
+  "af951e985f999421": "Explorou {count, plural, one {{count} arquivo} other {{count} arquivos}}",
+  "e7197077dbf18f37": "Explorou com {count, plural, one {{count} busca} other {{count} buscas}}",
+  "e28cd6e47543eec7": "Explorou arquivos",
+  "393d7bfc71efec5c": "Raciocínio",
+  "b70205dbc8b32d20": "Executou testes",
+  "bfb4d6c0899ca814": "Executando testes",
+  "42cce71308122e86": "Testes",
+  "f7673c220b3db359": "Explorando"
 }

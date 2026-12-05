@@ -9,7 +9,15 @@ import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import type { ReviewSectionItem } from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
 import { T, useGT, Var } from "gt-react-native";
-import { type Ref, type ReactElement, useImperativeHandle, useRef, useState } from "react";
+import {
+  type Ref,
+  type ReactElement,
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { Pressable, ScrollView, type NativeSyntheticEvent, StyleSheet, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -51,7 +59,11 @@ import { NATIVE_REVIEW_DIFF_CONTENT_WIDTH } from "./nativeReviewDiffAdapter";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
 import { useReviewDiffData } from "./useReviewDiffData";
 import { useReviewDiffPrewarming } from "./useReviewDiffPrewarming";
-import { useReviewFileVisibility } from "./reviewFileVisibility";
+import {
+  createInitialReviewFileJump,
+  type ReviewInitialTurnFile,
+  useReviewFileVisibility,
+} from "./reviewFileVisibility";
 import { useReviewSections } from "./useReviewSections";
 import { useNativeReviewDiffBridge } from "./useNativeReviewDiffBridge";
 import { useReviewCommentSelectionController } from "./useReviewCommentSelectionController";
@@ -395,6 +407,7 @@ type ReviewSheetProps = StaticScreenProps<{
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly repositoryCwd?: string;
+  readonly initialTurnFile?: ReviewInitialTurnFile;
 }>;
 
 export function ReviewSheet(props: ReviewSheetProps) {
@@ -508,6 +521,23 @@ export function ReviewSheet(props: ReviewSheetProps) {
       : undefined,
   });
   const { collapsedFileIds, toggleExpandedFile, toggleViewedFile, viewedFileIds } = fileVisibility;
+  const { initialTurnFile } = props.route.params;
+  const [applyInitialFileJump] = useState(createInitialReviewFileJump);
+  const [initialNativeSelection, setInitialNativeSelection] = useState<{
+    readonly target: ReviewInitialTurnFile;
+    readonly fileId: string;
+  } | null>(null);
+  const targetIsSelectedTurn =
+    initialTurnFile !== undefined &&
+    initialTurnFile.sectionId === selectedSection?.id &&
+    selectedSection.kind === "turn";
+  const initialFileId = targetIsSelectedTurn
+    ? nativeReviewDiffData.files.find((file) => file.path === initialTurnFile.path)?.id
+    : undefined;
+  const nativeInitialFileId =
+    targetIsSelectedTurn && initialNativeSelection?.target === initialTurnFile
+      ? initialNativeSelection.fileId
+      : initialFileId;
   // Thread actions lack the repository context required by a live diff in another checkout.
   const showThreadActions = gitRepository === undefined || selectedSection?.kind === "turn";
   const commentSelection = useReviewCommentSelectionController({
@@ -552,7 +582,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
       key === null || !selectedSection ? null : { sectionId: selectedSection.id, key },
     );
   };
-  const handleSelectFile = async (fileId: string | null) => {
+  const handleSelectFile = async (fileId: string | null, animated = !reduceMotion) => {
     loadVisibleFile(fileId, true);
     commentSelection.clearSelection();
     if (fileId !== null && collapsedFileIds.includes(fileId)) {
@@ -562,18 +592,37 @@ export function ReviewSheet(props: ReviewSheetProps) {
     if (!nativeView) return;
     const result = await settlePromise(() =>
       fileId === null
-        ? nativeView.scrollToTop(!reduceMotion)
-        : nativeView.scrollToFile(fileId, !reduceMotion),
+        ? nativeView.scrollToTop(animated)
+        : nativeView.scrollToFile(fileId, animated),
     );
     if (AsyncResult.isFailure(result)) {
       console.error("[review] Failed to navigate to diff file", squashAtomCommandFailure(result));
     }
   };
+  const jumpToInitialFile = useEffectEvent(
+    (target: ReviewInitialTurnFile | undefined, fileId: string | undefined) => {
+      applyInitialFileJump(
+        target,
+        () => fileId,
+        (id, request) => {
+          setInitialNativeSelection({ target: request, fileId: id });
+          void handleSelectFile(id, false);
+        },
+      );
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands the route destination once, as soon as its file has resolved
+  useEffect(
+    () => jumpToInitialFile(initialTurnFile, initialFileId),
+    [initialTurnFile, initialFileId],
+  );
+
   const handleVisibleFileChange = (
     event: NativeSyntheticEvent<{ readonly fileId?: string | null }>,
   ) => {
-    loadVisibleFile(event.nativeEvent.fileId ?? null);
-    reviewFileNavigatorRef.current?.setVisibleFile(event.nativeEvent.fileId ?? null);
+    const visibleFileId = event.nativeEvent.fileId ?? null;
+    loadVisibleFile(visibleFileId);
+    reviewFileNavigatorRef.current?.setVisibleFile(visibleFileId);
   };
   const renderInspector = () => (
     <ReviewFileNavigator
@@ -789,6 +838,9 @@ export function ReviewSheet(props: ReviewSheetProps) {
                     contentWidth={NATIVE_REVIEW_DIFF_CONTENT_WIDTH}
                     contentInsetTop={listHeader ? 0 : topContentInset}
                     contentInsetBottom={bottomContentInset}
+                    {...(nativeInitialFileId === undefined
+                      ? {}
+                      : { initialFileId: nativeInitialFileId })}
                     nativeViewRef={nativeReviewDiffViewRef}
                     rowHeight={nativeReviewDiffStyle.rowHeight}
                     rowsJson={nativeBridge.rowsJson}

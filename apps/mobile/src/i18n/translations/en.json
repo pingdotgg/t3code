@@ -5727,5 +5727,14 @@
   "a9218da024e536dd": "Working tree",
   "5aa2551f76aadd12": "Turn changes",
   "795854feef8d2f52": "Browser",
-  "fe3f109e0692b917": "Device previews"
+  "fe3f109e0692b917": "Device previews",
+  "a1d16297f9bfc054": "Explored {files, plural, one {{files} file} other {{files} files}}, {searches, plural, one {{searches} search} other {{searches} searches}}",
+  "af951e985f999421": "Explored {count, plural, one {{count} file} other {{count} files}}",
+  "e7197077dbf18f37": "Explored with {count, plural, one {{count} search} other {{count} searches}}",
+  "e28cd6e47543eec7": "Explored files",
+  "393d7bfc71efec5c": "Reasoning",
+  "b70205dbc8b32d20": "Ran tests",
+  "bfb4d6c0899ca814": "Running tests",
+  "42cce71308122e86": "Tests",
+  "f7673c220b3db359": "Exploring"
 }

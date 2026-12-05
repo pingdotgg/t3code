@@ -66,6 +66,7 @@ export function ComposerModelControl(props: {
       accessibilityHint={
         props.onLongPress ? gt("Touch and hold to open the full model library") : undefined
       }
+      longPressAccessibilityLabel={props.onLongPress ? gt("All models") : undefined}
       size={props.size}
       disabled={props.disabled}
       emphasized

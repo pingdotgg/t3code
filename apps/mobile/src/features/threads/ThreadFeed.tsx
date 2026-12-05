@@ -266,6 +266,7 @@ import {
 } from "./thread-work-log";
 import {
   appendGuestPendingMessages,
+  appendThreadTurnChanges,
   appendPendingThreadMessages,
   createPendingTurnAppender,
   createThreadFeedGrouping,
@@ -274,6 +275,7 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
+import { ThreadTurnChanges, useThreadTurnChanges } from "./ThreadTurnChanges";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
@@ -398,6 +400,7 @@ export interface ThreadFeedProps {
   readonly contentPresentation: ThreadContentPresentation;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
+  readonly activityPauseLabel?: string | null;
   readonly runlessWorkActive?: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
@@ -1844,9 +1847,13 @@ function compactionLabel(
 function RunFoldWorking(props: {
   environmentId: EnvironmentId;
   startedAt: string;
+  pausedLabel: string | null;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
-  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
+  const nowMs = toServerClock(
+    props.environmentId,
+    useVisibleSecondClock(props.pausedLabel === null),
+  );
   const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
   const gt = useGT();
   const messages = useMessages();
@@ -1860,12 +1867,13 @@ function RunFoldWorking(props: {
         numberOfLines={1}
         className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
       >
-        {gt("Working for {duration}", {
-          duration:
-            seconds > 0
-              ? formatDuration(seconds * 1_000, messages)
-              : gt("{seconds}s", { seconds: 0 }),
-        })}
+        {props.pausedLabel ??
+          gt("Working for {duration}", {
+            duration:
+              seconds > 0
+                ? formatDuration(seconds * 1_000, messages)
+                : gt("{seconds}s", { seconds: 0 }),
+          })}
       </Text>
     </View>
   );
@@ -1972,6 +1980,7 @@ function renderFeedEntry(
     | "workspaceRoot"
     | "worktreeSetup"
   > & {
+    readonly activityPauseLabel: string | null;
     /** The fold row of the turn the worktree setup handed off to. */
     readonly setupFoldRowId: string | null;
     readonly setupDetailsOpen: boolean;
@@ -1988,9 +1997,10 @@ function renderFeedEntry(
     readonly failedRunIds: ReadonlySet<RunId>;
     readonly onCopyWorkRow: (rowId: string, value: string) => void;
     readonly onToggleWorkGroup: (groupId: string, anchorKey?: string) => void;
-    readonly onToggleWorkRow: (rowId: string, anchorKey?: string, groupId?: string) => void;
+    readonly onToggleWorkRow: (rowId: string, anchorKey?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
+    readonly preserveDisclosurePosition: (rowId: string) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
@@ -2018,6 +2028,18 @@ function renderFeedEntry(
   const entry = info.item;
   const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
 
+  if (entry.type === "turn-changes") {
+    return (
+      <ThreadTurnChanges
+        key={entry.id}
+        summary={entry.summary}
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        onWillExpand={() => props.preserveDisclosurePosition(entry.id)}
+      />
+    );
+  }
+
   if (entry.type === "guest-pending") {
     return (
       <ThreadGuestPendingMessage
@@ -2039,7 +2061,7 @@ function renderFeedEntry(
 
   if (entry.type === "pending-fold") {
     return (
-      <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
+      <View className="mb-1 flex-row items-center px-2">
         <View
           className="min-h-11 min-w-0 flex-1 flex-row items-center"
           style={{
@@ -2060,11 +2082,12 @@ function renderFeedEntry(
 
   if (entry.type === "run-fold") {
     return (
-      <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
+      <View className="mb-1 flex-row items-center px-2">
         {entry.workingSince ? (
           <RunFoldWorking
             environmentId={props.environmentId}
             startedAt={entry.workingSince}
+            pausedLabel={props.activityPauseLabel}
             rowSizing={props.workRowSizing}
           />
         ) : (
@@ -2095,6 +2118,7 @@ function renderFeedEntry(
         rowSizing={props.workRowSizing}
         iconSubtleColor={iconSubtleColor}
         label={entry.label}
+        pausedLabel={props.activityPauseLabel}
         providerStartingLabel={entry.providerStartingLabel}
         providerStartingDriver={entry.providerStartingDriver}
       />
@@ -2185,8 +2209,8 @@ function renderFeedEntry(
         toolIcon={entry.toolIcon}
         summaryToolIcon={entry.summaryToolIcon}
         hasFailure={entry.hasFailure}
-        shimmer={entry.shimmer}
-        thought={entry.thought}
+        shimmer={entry.shimmer && props.activityPauseLabel === null}
+        currentOperation={props.activityPauseLabel === null ? entry.currentOperation : undefined}
         onToggle={() => props.onToggleWorkGroup(entry.groupId, entry.id)}
       />
     );
@@ -3103,6 +3127,7 @@ function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: st
 }
 
 export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
+  const activityPauseLabel = props.activityPauseLabel ?? null;
   const gt = useGT();
   const m = useMessages();
   const formatMessageTime = useMessageTimeFormatter();
@@ -3746,6 +3771,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const openSetupDetails = () => setSetupDetailsThreadId(props.threadId);
   const listAppearanceData = {
     gt,
+    activityPauseLabel,
     setupDetailsOpen,
     disclosureLayout,
     reduceMotion,
@@ -3840,14 +3866,22 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
-  const presentedFeed = appendGuestPendingMessages(
-    appendPendingTurn(
-      useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
-      { zen: props.toolCallVisibility === "zen" },
+  const turnChanges = useThreadTurnChanges(
+    props.detailRef,
+    props.feed,
+    props.workspaceRoot ?? null,
+  );
+  const presentedFeed = appendThreadTurnChanges(
+    appendGuestPendingMessages(
+      appendPendingTurn(
+        useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
+        { zen: props.toolCallVisibility === "zen" },
+        m,
+      ),
+      guestShare,
       m,
     ),
-    guestShare,
-    m,
+    turnChanges,
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
@@ -4080,19 +4114,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }));
   };
 
-  // Lone rows share their group's disclosure state so opened details survive a second call joining.
-  const onToggleWorkRow = (rowId: string, anchorKey?: string, groupId?: string) => {
+  const onToggleWorkRow = (rowId: string, anchorKey?: string) => {
     preserveDisclosurePosition(anchorKey ?? null);
-    setInteractionState((current) => {
-      const expanded = !(current.expandedWorkRows[rowId] ?? false);
-      return {
-        ...current,
-        expandedWorkRows: { ...current.expandedWorkRows, [rowId]: expanded },
-        ...(groupId === undefined
-          ? {}
-          : { expandedWorkGroups: { ...current.expandedWorkGroups, [groupId]: expanded } }),
-      };
-    });
+    setInteractionState((current) => ({
+      ...current,
+      expandedWorkRows: {
+        ...current.expandedWorkRows,
+        [rowId]: !(current.expandedWorkRows[rowId] ?? false),
+      },
+    }));
   };
 
   const onToggleUserMessage = (rowId: string, anchorKey: string) => {
@@ -4147,7 +4177,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       case "run-fold":
         return resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
-        return entry.thought ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
+        return entry.currentOperation && activityPauseLabel === null
+          ? undefined
+          : WORK_GROUP_TOGGLE_HEIGHT;
       case "thinking":
         return WORK_GROUP_TOGGLE_HEIGHT;
       case "activity-group":
@@ -4224,6 +4256,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ) : null}
           {renderFeedEntry(info, {
             m,
+            activityPauseLabel,
             userMessageGrouping: info.item.userMessageGrouping,
             formatMessageTime,
             environmentId: props.environmentId,
@@ -4250,6 +4283,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onToggleWorkRow,
             onToggleUserMessage,
             onToggleTurnFold,
+            preserveDisclosurePosition,
             onPressPreview,
             onPlaybackStart: onInlinePlaybackStart,
             markdownLinkHandlers,

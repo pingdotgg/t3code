@@ -25,6 +25,7 @@ import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useIsFocused } from "@react-navigation/native";
 import {
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -37,7 +38,6 @@ import {
 import {
   Animated as NativeAnimated,
   type ColorValue,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text as RNText,
@@ -101,12 +101,12 @@ import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText"
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { ThreadMarkdownImage } from "./ThreadMarkdownImage";
+import { ThreadMediaVisibleContext } from "./ThreadMarkdownVideo";
 import Animated, {
   FadeIn,
   FadeOut,
   LinearTransition,
   ReduceMotion,
-  useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
@@ -264,6 +264,7 @@ function ShimmerWorkContent(props: {
 }
 
 export function ShimmeringWorkContent(props: {
+  readonly animate?: boolean;
   readonly className?: string;
   readonly textClassName?: string;
   readonly compact?: boolean;
@@ -281,6 +282,7 @@ export function ShimmeringWorkContent(props: {
   const appIsActive = useAppActive();
   const reducedMotion = useReduceMotionEnabled();
   const screenIsFocused = useIsFocused();
+  const animate = props.animate !== false;
   // Native from creation, so each setValue updates the view without a React render.
   const progress = useAnimatedValue(0, { useNativeDriver: true });
   const gradientId = `work-shimmer-${useId().replaceAll(":", "")}`;
@@ -295,9 +297,9 @@ export function ShimmeringWorkContent(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- steps the native shimmer value on timers while visible and active, and stops them on cleanup
   useEffect(() => {
     progress.setValue(0);
-    if (contentWidth <= 0 || reducedMotion || !appIsActive || !screenIsFocused) return;
+    if (!animate || contentWidth <= 0 || reducedMotion || !appIsActive || !screenIsFocused) return;
     return startShimmerSteps(progress);
-  }, [appIsActive, contentWidth, progress, reducedMotion, screenIsFocused]);
+  }, [animate, appIsActive, contentWidth, progress, reducedMotion, screenIsFocused]);
 
   // The React Compiler memoizes these, so re-renders don't rebuild the native
   // animation nodes.
@@ -484,8 +486,7 @@ interface ThreadWorkLogProps {
   readonly edgeFadeColor: string;
   readonly themeAppearance: "light" | "dark";
   readonly onCopyRow: (rowId: string, value: string) => void;
-  /** `groupId` is the group a lone call stands in for; it opens and closes with the row. */
-  readonly onToggleRow: (rowId: string, anchorKey: string, groupId?: string) => void;
+  readonly onToggleRow: (rowId: string, anchorKey: string) => void;
   readonly renderImage: MarkdownImageRenderer;
   readonly renderReasoning: (text: string) => ReactNode;
   readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -530,21 +531,9 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
     return <ThreadSubagentGroup {...props} />;
   }
 
-  if (
-    props.activities[0]?.groupedToolDetail &&
-    props.activities.every((row) => row.projectedItem.item.type === "reasoning")
-  ) {
-    return (
-      <WorkLogBlock continues={props.continuesWorkLog}>
-        <ThreadReasoningGroup
-          activities={props.activities}
-          edgeFadeColor={props.edgeFadeColor}
-          renderReasoning={props.renderReasoning}
-        />
-      </WorkLogBlock>
-    );
-  }
-
+  const reasoningGroup = props.activities.every(
+    (row) => row.projectedItem.item.type === "reasoning",
+  );
   return (
     <WorkLogBlock continues={props.continuesWorkLog}>
       {props.activities[0]?.groupedToolDetail ? (
@@ -555,61 +544,21 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
           groupId={props.anchorKey}
           rowSizing={props.rowSizing}
           scrollPositions={props.scrollPositions}
-          renderRow={renderRow}
+          variableHeightRows={reasoningGroup}
+          renderRow={
+            reasoningGroup
+              ? (row) => (
+                  <View className="ml-7 py-0.5">
+                    {props.renderReasoning(row.workEntry.detail ?? "")}
+                  </View>
+                )
+              : renderRow
+          }
         />
       ) : (
         <WorkLogRows>{props.activities.map(renderRow)}</WorkLogRows>
       )}
     </WorkLogBlock>
-  );
-}
-
-function ThreadReasoningGroup(props: {
-  readonly activities: ReadonlyArray<ThreadFeedActivity>;
-  readonly edgeFadeColor: string;
-  readonly renderReasoning: (text: string) => ReactNode;
-}) {
-  const scrollOffset = useSharedValue(0);
-  const contentHeight = useSharedValue(0);
-  const viewportHeight = useSharedValue(0);
-  const onScroll = useAnimatedScrollHandler((event) => {
-    scrollOffset.set(event.contentOffset.y);
-  });
-  const bottomFadeStyle = useAnimatedStyle(() => ({
-    opacity: Math.min(
-      1,
-      Math.max(0, contentHeight.value - viewportHeight.value - scrollOffset.value) /
-        WORK_GROUP_EDGE_FADE_HEIGHT,
-    ),
-  }));
-
-  return (
-    <View className="ml-7">
-      <Animated.ScrollView
-        nestedScrollEnabled
-        className="max-h-96"
-        contentContainerClassName="py-1"
-        scrollEventThrottle={16}
-        onScroll={onScroll}
-        onLayout={(event) => {
-          viewportHeight.set(event.nativeEvent.layout.height);
-        }}
-        onContentSizeChange={(_width, height) => {
-          contentHeight.set(height);
-        }}
-      >
-        {props.activities.map((row) => (
-          <View key={row.id}>{props.renderReasoning(row.workEntry.detail ?? "")}</View>
-        ))}
-      </Animated.ScrollView>
-      <Animated.View
-        pointerEvents="none"
-        className="absolute inset-x-0 bottom-0"
-        style={[{ height: WORK_GROUP_EDGE_FADE_HEIGHT }, bottomFadeStyle]}
-      >
-        <EdgeFade color={props.edgeFadeColor} direction="up" />
-      </Animated.View>
-    </View>
   );
 }
 
@@ -625,6 +574,7 @@ function ThreadWorkGroupList(props: {
   readonly groupId: string;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly scrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
+  readonly variableHeightRows: boolean;
   readonly renderRow: (row: ThreadFeedActivity) => ReactNode;
 }) {
   const estimatedRowsHeight = workLogRowsHeight(
@@ -696,7 +646,9 @@ function ThreadWorkGroupList(props: {
     };
   }, [handleMetricsChange]);
   const getFixedItemSize = (row: ThreadFeedActivity, index: number) =>
-    props.expandedRows[row.id] || props.rowSizing.fixedRowHeight === undefined
+    props.variableHeightRows ||
+    props.expandedRows[row.id] ||
+    props.rowSizing.fixedRowHeight === undefined
       ? undefined
       : props.rowSizing.fixedRowHeight + (index < props.activities.length - 1 ? WORK_ROW_GAP : 0);
   const renderItem = ({ item, index }: { item: ThreadFeedActivity; index: number }) => (
@@ -1043,9 +995,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const isRead = toolGroupAction(row.workEntry) === "read";
   const shownItem = fetchedItem ?? row.projectedItem.item;
   const call =
-    expanded && !isRead && shownItem.type === "command_execution"
+    expanded && shownItem.type === "command_execution"
       ? toolCallLines({ command: shownItem.input })
-      : expanded && !isRead && shownItem.type === "dynamic_tool"
+      : expanded && shownItem.type === "dynamic_tool"
         ? toolCallLines({ args: shownItem.input })
         : expanded && shownItem.type === "file_search"
           ? toolCallLines({ args: { pattern: shownItem.pattern } })
@@ -1062,23 +1014,22 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         ? formatItemFullDetail(row.projectedItem, fetchedItem)
         : row.getFullDetail()
       : null;
-  const outputImages = expanded && fetchedItem ? turnItemOutputImages(fetchedItem) : [];
+  const outputImages = expanded ? turnItemOutputImages(shownItem) : [];
   const viewedImagePath = workEntryViewedImagePath(row.workEntry);
-  const fetchedOutput =
-    !expanded || streamsOutput
+  const output = expanded && !streamsOutput ? turnItemOutputText(shownItem) : null;
+  const outputText =
+    output ??
+    (!expanded || streamsOutput || outputImages.length > 0 || viewedImagePath
       ? null
-      : shownItem.type === "file_search" || shownItem.type === "web_search"
-        ? turnItemOutputText(shownItem)
-        : fetchedItem
-          ? (turnItemOutputText(fetchedItem) ??
-            (outputImages.length > 0 || viewedImagePath ? null : gt("No output.")))
-          : fetchedDetail.error
-            ? gt("Couldn't load output: {error}", { error: fetchedDetail.error })
-            : row.fetchesDetail
-              ? fetchedDetail.data
-                ? gt("Output is no longer available.")
-                : gt("Loading output…")
-              : null;
+      : fetchedItem
+        ? gt("No output.")
+        : fetchedDetail.error
+          ? gt("Couldn't load output: {error}", { error: fetchedDetail.error })
+          : row.fetchesDetail
+            ? fetchedDetail.data
+              ? gt("Output is no longer available.")
+              : gt("Loading output…")
+            : null);
   const exitLine =
     failedExitCode === null ? null : (
       <Text className="mt-1.5 font-mono text-2xs leading-normal text-danger-foreground">
@@ -1086,13 +1037,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </Text>
     );
   const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry, undefined, messages);
-  const previewText = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, false, messages);
+  const previewText = workEntryRowLabel(row.workEntry, false, messages);
   const answerPreview = row.workEntry.questionAnswer
     ? getQuestionAnswerPreview(row.workEntry.questionAnswer)
     : null;
   const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
-  const displayText =
-    row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, messages);
+  const displayText = workEntryRowLabel(row.workEntry, expanded, messages);
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&
@@ -1102,7 +1052,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     !isSystemNotice && !isUsageLimit && (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
-  const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
+  const icon = reasoning ? "ellipsis" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
 
   return (
     <Animated.View
@@ -1152,66 +1102,50 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           }
           if (canExpand) {
             void Haptics.selectionAsync();
-            props.onToggleRow(row.id, props.anchorKey, row.groupStandIn?.groupId);
+            props.onToggleRow(row.id, props.anchorKey);
           }
         }}
         onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
       >
-        {row.live && !expanded ? (
-          <ShimmeringWorkContent
-            environmentId={props.environmentId}
-            icon={icon}
-            iconSubtleColor={props.iconSubtleColor}
-            label={displayText}
-            showIcon
-            themeAppearance={props.themeAppearance}
-            toolIcon={toolIcon}
-          />
-        ) : (
-          <>
-            <WorkLogIconSlot>
-              {toolIcon ? (
-                <ToolActivityIconView
-                  environmentId={props.environmentId}
-                  icon={toolIcon}
-                  fallback={icon}
-                  fallbackColor={props.iconSubtleColor}
-                  themeAppearance={props.themeAppearance}
-                />
-              ) : (
-                <WorkLogIcon
-                  icon={icon}
-                  color={props.iconSubtleColor}
-                  colorClassName={
-                    isUsageLimit
-                      ? "accent-warning-foreground"
-                      : iconIsDestructive
-                        ? "accent-adaptive-rose-600-400"
-                        : failed
-                          ? "accent-danger-foreground/40"
-                          : undefined
-                  }
-                />
-              )}
-            </WorkLogIconSlot>
-            <WorkLogLabel
-              tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
-            >
-              {displayText}
-              {answerPreview ? (
-                <Text
-                  className={
-                    !expanded &&
-                    row.workEntry.questionAnswer &&
-                    hasQuestionAnswer(row.workEntry.questionAnswer)
-                      ? "text-foreground"
-                      : "text-foreground-muted"
-                  }
-                >{`  ${answerPreview}`}</Text>
-              ) : null}
-            </WorkLogLabel>
-          </>
-        )}
+        <WorkLogIconSlot>
+          {toolIcon ? (
+            <ToolActivityIconView
+              environmentId={props.environmentId}
+              icon={toolIcon}
+              fallback={icon}
+              fallbackColor={props.iconSubtleColor}
+              themeAppearance={props.themeAppearance}
+            />
+          ) : (
+            <WorkLogIcon
+              icon={icon}
+              color={props.iconSubtleColor}
+              colorClassName={
+                isUsageLimit
+                  ? "accent-warning-foreground"
+                  : iconIsDestructive
+                    ? "accent-adaptive-rose-600-400"
+                    : failed
+                      ? "accent-danger-foreground/40"
+                      : undefined
+              }
+            />
+          )}
+        </WorkLogIconSlot>
+        <WorkLogLabel tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}>
+          {displayText}
+          {answerPreview ? (
+            <Text
+              className={
+                !expanded &&
+                row.workEntry.questionAnswer &&
+                hasQuestionAnswer(row.workEntry.questionAnswer)
+                  ? "text-foreground"
+                  : "text-foreground-muted"
+              }
+            >{`  ${answerPreview}`}</Text>
+          ) : null}
+        </WorkLogLabel>
 
         <View className="shrink-0 flex-row items-center gap-px">
           {props.copied ? (
@@ -1266,7 +1200,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       (reasoning ||
         fullDetail ||
         call ||
-        fetchedOutput ||
+        outputText ||
         viewedImagePath ||
         outputImages.length > 0 ||
         row.workEntry.questionAnswer) ? (
@@ -1380,7 +1314,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 )}
               </Text>
             ) : null}
-            {fetchedOutput ? (
+            {outputText ? (
               <Text
                 selectable
                 className={cn(
@@ -1388,14 +1322,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   (!call || call.command || call.args || call.argsText) && "mt-1.5",
                 )}
               >
-                {isJsonToolText(fetchedOutput) ? (
-                  <ToolCodeText
-                    code={fetchedOutput}
-                    language="json"
-                    theme={props.themeAppearance}
-                  />
+                {isJsonToolText(outputText) ? (
+                  <ToolCodeText code={outputText} language="json" theme={props.themeAppearance} />
                 ) : (
-                  fetchedOutput
+                  outputText
                 )}
               </Text>
             ) : null}
@@ -1426,20 +1356,23 @@ export function ThreadWorkGroupToggle(props: {
   readonly iconSubtleColor: import("react-native").ColorValue;
   readonly summary: string;
   readonly summaryKind: ToolGroupSummaryKind;
-  readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request" | "brain";
+  readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request";
   readonly themeAppearance: "light" | "dark";
   readonly toolSurface?: import("@t3tools/contracts").ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
   readonly hasFailure: boolean;
   readonly shimmer: boolean;
-  readonly thought?: string | undefined;
+  readonly currentOperation?: string | undefined;
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
+  const visible = useContext(ThreadMediaVisibleContext);
   const statusLabel = props.hasFailure
     ? gt("{preview}, tool call failed", { preview: props.summary })
     : props.summary;
-  const accessibilityLabel = props.thought ? `${props.thought} ${statusLabel}` : statusLabel;
+  const accessibilityLabel = props.currentOperation
+    ? `${statusLabel}. ${props.currentOperation}`
+    : statusLabel;
   const icon =
     props.summaryToolIcon ??
     (props.toolSurface
@@ -1448,25 +1381,6 @@ export function ThreadWorkGroupToggle(props: {
 
   return (
     <WorkLogBlock layout="group-header">
-      {props.thought ? (
-        <Pressable
-          accessible={false}
-          onPress={props.onToggle}
-          className="flex-row items-start gap-1.5 rounded-md px-0.5 active:bg-subtle"
-        >
-          <WorkLogIconSlot>
-            <WorkLogIcon icon="brain" color={props.iconSubtleColor} />
-          </WorkLogIconSlot>
-          <Text
-            selectable={false}
-            numberOfLines={4}
-            ellipsizeMode="tail"
-            className="min-w-0 flex-1 py-0.5 text-sm text-foreground-muted"
-          >
-            {props.thought}
-          </Text>
-        </Pressable>
-      ) : null}
       <View className="flex-row items-center">
         <View className="min-w-0 flex-1">
           <WorkLogPressable
@@ -1490,30 +1404,37 @@ export function ThreadWorkGroupToggle(props: {
             }}
             rowSizing={props.rowSizing}
           >
-            {props.shimmer ? (
-              <ShimmeringWorkContent
+            <WorkLogIconSlot>
+              <ToolActivityIconView
                 environmentId={props.environmentId}
-                icon={icon}
-                iconSubtleColor={props.iconSubtleColor}
-                label={props.summary}
-                showIcon
+                icon={props.toolIcon}
+                fallback={icon}
+                fallbackColor={props.iconSubtleColor}
                 themeAppearance={props.themeAppearance}
-                toolIcon={props.toolIcon}
               />
-            ) : (
-              <>
-                <WorkLogIconSlot>
-                  <ToolActivityIconView
-                    environmentId={props.environmentId}
-                    icon={props.toolIcon}
-                    fallback={icon}
-                    fallbackColor={props.iconSubtleColor}
+            </WorkLogIconSlot>
+            <View className="min-w-0 flex-1">
+              <Text numberOfLines={1} className="text-sm text-foreground-muted">
+                {props.summary}
+              </Text>
+              {props.currentOperation ? (
+                props.shimmer ? (
+                  <ShimmeringWorkContent
+                    animate={visible}
+                    compact
+                    icon={icon}
+                    iconSubtleColor={props.iconSubtleColor}
+                    label={props.currentOperation}
+                    showIcon={false}
                     themeAppearance={props.themeAppearance}
                   />
-                </WorkLogIconSlot>
-                <WorkLogLabel>{props.summary}</WorkLogLabel>
-              </>
-            )}
+                ) : (
+                  <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                    {props.currentOperation}
+                  </Text>
+                )
+              ) : null}
+            </View>
             <ThreadDisclosureChevron
               expanded={props.expanded}
               collapsedDirection="down"
@@ -1531,13 +1452,15 @@ export function ThreadThinkingRow(props: {
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly iconSubtleColor: ColorValue;
   readonly label?: string;
+  readonly pausedLabel: string | null;
   /** Replaces "Thinking" while the provider has not started a turn. */
   readonly providerStartingLabel?: string | undefined;
-  /** The starting provider, whose logo replaces the thinking icon. */
+  /** The starting provider, whose logo replaces the activity marker. */
   readonly providerStartingDriver?: string | undefined;
 }) {
   const gt = useGT();
-  const label = props.providerStartingLabel ?? props.label ?? gt("Thinking");
+  const visible = useContext(ThreadMediaVisibleContext);
+  const label = props.pausedLabel ?? props.providerStartingLabel ?? props.label ?? gt("Thinking");
   const driver = props.providerStartingDriver;
   return (
     <View
@@ -1546,19 +1469,26 @@ export function ThreadThinkingRow(props: {
       className="-mx-1 min-h-8 flex-row items-center px-1.5 py-0"
       style={{ minHeight: props.rowSizing.estimatedRowHeight }}
     >
-      <ShimmeringWorkContent
-        icon="brain"
-        iconNode={
-          driver === undefined ? undefined : (
-            <View style={{ opacity: 0.7 }}>
-              <ProviderIcon provider={driver} size={14} />
-            </View>
-          )
-        }
-        iconSubtleColor={props.iconSubtleColor}
-        label={label}
-        showIcon
-      />
+      {props.pausedLabel ? (
+        <Text numberOfLines={1} className="text-sm text-foreground-muted">
+          {label}
+        </Text>
+      ) : (
+        <ShimmeringWorkContent
+          animate={visible}
+          icon="ellipsis"
+          iconNode={
+            driver === undefined ? undefined : (
+              <View style={{ opacity: 0.7 }}>
+                <ProviderIcon provider={driver} size={14} />
+              </View>
+            )
+          }
+          iconSubtleColor={props.iconSubtleColor}
+          label={label}
+          showIcon
+        />
+      )}
     </View>
   );
 }
@@ -1699,7 +1629,7 @@ function toolGroupSummarySymbolName(kind: ToolGroupSummaryKind): AppSymbolName {
     case "other":
       return { ios: "wrench", android: "build" };
     case "reasoning":
-      return { ios: "brain", android: "psychology" };
+      return "ellipsis";
     case "agent-tool":
       return "robot";
     case "tone-tool":

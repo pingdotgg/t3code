@@ -13,7 +13,11 @@ import {
   presetSelectionKey,
   resolveModelPreset,
 } from "../../lib/modelPresets";
-import { ModelPresetRail } from "./ModelPresetRail";
+import {
+  ModelPresetRail,
+  type ModelPresetChoice,
+  type ModelPresetRailHandle,
+} from "./ModelPresetRail";
 import { modelSupportsPresetRuntime, suggestedModelPresets } from "./model-preset-switcher";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
@@ -66,7 +70,7 @@ import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { useEnvironmentScopeDenied } from "../../state/session";
+import { readEnvironmentScopeDenied, useEnvironmentScopeDenied } from "../../state/session";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -157,6 +161,8 @@ export interface ThreadComposerProps {
   readonly draftControls?: ReactNode;
   readonly onSelectDraftModelPreset?: (selection: ModelSelection) => void;
   readonly modelSwitcherOpen: boolean;
+  readonly registerModelPresetRailActions: (actions: ModelPresetRailHandle | null) => void;
+  readonly onConfirmModelSwitcher: () => void;
   readonly onModelSwitcherOpenChange: (open: boolean) => void;
   readonly bottomInset?: number;
   readonly connectionState: RemoteClientConnectionState;
@@ -691,33 +697,55 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             presetCatalog.filter((option) => modelSupportsPresetRuntime(option, runtimeMode)),
           )
       : [];
-  const canApplyPreset = props.canOperateThread && !isSubmissionLocked && !props.redirectsApproval;
+  const canApplyPreset =
+    props.canOperateThread && !operateDenied && !isSubmissionLocked && !props.redirectsApproval;
   const stops = presets.map((preset) => {
     const option = resolveModelPreset(preset, presetCatalog);
+    const displayOption =
+      option ??
+      modelOptions.find(
+        (candidate) =>
+          candidate.selection.instanceId === preset.selection.instanceId &&
+          candidate.selection.model === preset.selection.model,
+      );
+    const provider = composerServerConfig?.providers.find(
+      (candidate) => candidate.instanceId === preset.selection.instanceId,
+    );
     return {
       id: preset.id,
+      selectionKey: presetSelectionKey(preset.selection),
       matchesCurrent:
         presetSelectionKey(preset.selection, option ?? currentPresetOption) === modelSelectionKey,
-      label: preset.label?.trim() || option?.shortName || option?.label || preset.selection.model,
-      effort: option ? describeModelPresetEffort(option, preset.selection) : "",
-      accentColor: option?.providerBadge?.accentColor,
+      label:
+        preset.label?.trim() ||
+        displayOption?.shortName ||
+        displayOption?.label ||
+        preset.selection.model,
+      effort: displayOption ? describeModelPresetEffort(displayOption, preset.selection) : "",
+      driver: displayOption?.providerDriver ?? provider?.driver,
+      iconUrl: displayOption?.providerIconUrl ?? provider?.iconUrl,
+      accentColor: displayOption?.providerBadge?.accentColor,
       available:
         canApplyPreset && option !== null && modelSupportsPresetRuntime(option, runtimeMode),
     };
   });
-  const currentPresetIndex = stops.findIndex((stop) => stop.matchesCurrent);
-  const applyModelPreset = (id: string) => {
-    const preset = presets.find((candidate) => candidate.id === id);
+  const currentPresetId = stops.find((stop) => stop.matchesCurrent)?.id;
+  const applyModelPreset = (choice: ModelPresetChoice) => {
+    const preset = presets.find(
+      (candidate) =>
+        candidate.id === choice.id &&
+        presetSelectionKey(candidate.selection) === choice.selectionKey,
+    );
     const option = preset && resolveModelPreset(preset, presetCatalog);
     if (
       !showPresetRail ||
       !canApplyPreset ||
+      readEnvironmentScopeDenied(props.environmentId, AuthOrchestrationOperateScope) ||
       !preset ||
       !option ||
       !modelSupportsPresetRuntime(option, runtimeMode)
     )
       return;
-    props.onModelSwitcherOpenChange(false);
     if (modelSelectionsEqual(currentModelSelection, preset.selection)) return;
     if (props.isDraft) {
       props.onSelectDraftModelPreset?.(preset.selection);
@@ -881,26 +909,28 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         {showPresetRail ? (
           <ComposerPopoverAnchor>
             <ModelPresetRail
-              key={JSON.stringify([modelSelectionKey, ...stops.map((stop) => stop.id)])}
-              currentLabel={
-                currentModelOption?.shortName ??
-                currentModelOption?.label ??
-                currentModelSelection.model
-              }
-              stops={stops}
-              currentEffort={
-                currentModelOption
+              key={composerDraftKey}
+              registerActions={props.registerModelPresetRailActions}
+              activeModel={{
+                label:
+                  currentModelOption?.shortName ??
+                  currentModelOption?.label ??
+                  currentModelSelection.model,
+                effort: currentModelOption
                   ? describeModelPresetEffort(
                       currentModelOption,
                       currentModelSelection,
                       props.reportedModelSelection,
                     )
-                  : ""
-              }
-              initialIndex={currentPresetIndex}
+                  : "",
+                driver: currentModelOption?.providerDriver ?? selectedProviderStatus?.driver,
+                iconUrl: currentModelOption?.providerIconUrl ?? selectedProviderStatus?.iconUrl,
+                accentColor: currentModelOption?.providerBadge?.accentColor,
+              }}
+              currentPresetId={currentPresetId}
+              stops={stops}
               onApply={applyModelPreset}
               onDismiss={() => props.onModelSwitcherOpenChange(false)}
-              onOpenLibrary={openSettings}
             />
           </ComposerPopoverAnchor>
         ) : !isSubmissionLocked &&
@@ -1358,7 +1388,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             focusable={false}
             importantForAccessibility="no-hide-descendants"
             className="absolute inset-0"
-            onPress={() => props.onModelSwitcherOpenChange(false)}
+            onPress={props.onConfirmModelSwitcher}
           />
         ) : null}
       </Animated.View>

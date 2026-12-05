@@ -1,18 +1,26 @@
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
-import { Pressable, View } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import { useLayoutEffect, useRef, useState } from "react";
+import { View } from "react-native";
+import {
+  GestureDetector,
+  useCompetingGestures,
+  usePanGesture,
+  useTapGesture,
+} from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { presetStopForPosition } from "./model-preset-switcher";
 
-const THUMB_SIZE = 32;
-const TRACK_PADDING = 6;
+const THUMB_SIZE = 26;
+const DOT_SIZE = 6;
+const TRACK_PADDING = 4;
+const DRAG_DISTANCE = 5;
 const RAIL_KEYBOARD_COMMANDS = [
   "paletteNext",
   "palettePrevious",
@@ -21,126 +29,195 @@ const RAIL_KEYBOARD_COMMANDS = [
   "back",
 ] as const;
 
-export interface ModelPresetStop {
-  readonly id: string;
+interface ModelPresetDisplay {
   readonly label: string;
   readonly effort: string;
-  readonly accentColor?: string;
+  readonly driver: string | undefined;
+  readonly iconUrl: string | undefined;
+  readonly accentColor: string | undefined;
+}
+
+export interface ModelPresetChoice {
+  readonly id: string;
+  readonly selectionKey: string;
+}
+
+interface ModelPresetStop extends ModelPresetDisplay, ModelPresetChoice {
   readonly available: boolean;
 }
 
+export interface ModelPresetRailHandle {
+  readonly confirm: () => void;
+  readonly cancel: () => void;
+}
+
 export function ModelPresetRail(props: {
-  readonly currentLabel: string;
-  readonly currentEffort: string;
+  readonly registerActions: (actions: ModelPresetRailHandle | null) => void;
+  readonly activeModel: ModelPresetDisplay;
+  readonly currentPresetId: string | undefined;
   readonly stops: ReadonlyArray<ModelPresetStop>;
-  readonly initialIndex: number;
-  readonly onApply: (id: string) => void;
+  readonly onApply: (choice: ModelPresetChoice) => void;
   readonly onDismiss: () => void;
-  readonly onOpenLibrary: () => void;
 }) {
   const gt = useGT();
+  const { stops } = props;
   const { themeVariables: theme } = useAppearancePreferences();
-  const { onDismiss } = props;
-  const [previewIndex, setPreviewIndex] = useState(props.initialIndex);
-  const previewStop = props.stops[previewIndex];
-  const count = props.stops.length;
+  const session = useRef<{
+    preview: ModelPresetChoice | null;
+    lastAvailable: ModelPresetChoice | null;
+    closed: boolean;
+  }>({ preview: null, lastAvailable: null, closed: false });
+  const [preview, setPreview] = useState<ModelPresetChoice | null>(null);
+  const previewIndex = stops.findIndex((stop) =>
+    preview
+      ? stop.id === preview.id && stop.selectionKey === preview.selectionKey
+      : stop.id === props.currentPresetId,
+  );
+  const previewStop = stops[previewIndex];
+  const count = stops.length;
   const width = useSharedValue(0);
-  const index = useSharedValue(props.initialIndex);
-  const preview = (next: number) => {
-    void Haptics.selectionAsync();
-    setPreviewIndex(next);
+  const gestureIndex = useSharedValue(-1);
+
+  const previewStopById = (id: string, selectionKey: string) => {
+    const state = session.current;
+    const stop = stops.find(
+      (candidate) => candidate.id === id && candidate.selectionKey === selectionKey,
+    );
+    if (state.closed || !stop) return;
+    if (state.preview?.id === id && state.preview.selectionKey === selectionKey) {
+      if (stop.available) state.lastAvailable = state.preview;
+      return;
+    }
+    if (id !== (state.preview?.id ?? props.currentPresetId)) void Haptics.selectionAsync();
+    const choice = { id, selectionKey };
+    state.preview = choice;
+    if (stop.available) state.lastAvailable = choice;
+    setPreview(choice);
   };
-  const applyStop = (next: number) => {
-    const stop = props.stops[next];
-    if (stop?.available) props.onApply(stop.id);
+
+  const close = (apply: boolean) => {
+    const state = session.current;
+    if (state.closed) return;
+    state.closed = true;
+    const choice = state.lastAvailable;
+    if (
+      apply &&
+      choice &&
+      stops.some(
+        (stop) =>
+          stop.available && stop.id === choice.id && stop.selectionKey === choice.selectionKey,
+      )
+    ) {
+      props.onApply(choice);
+    }
+    props.onDismiss();
   };
+  const confirm = () => close(true);
+  const cancel = () => close(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes the screen's outside taps to the latest validated rail preview
+  useLayoutEffect(() => {
+    props.registerActions({ confirm, cancel });
+    return () => props.registerActions(null);
+  });
+
   const updateStop = (x: number) => {
     "worklet";
     const trackWidth = width.get();
     if (trackWidth <= 0) return;
     const next = presetStopForPosition(x - TRACK_PADDING, trackWidth, count, THUMB_SIZE);
-    if (next !== index.get()) {
-      index.set(next);
-      runOnJS(preview)(next);
+    if (next !== gestureIndex.get()) {
+      gestureIndex.set(next);
+      const stop = stops[next];
+      if (stop) runOnJS(previewStopById)(stop.id, stop.selectionKey);
     }
   };
-  const gesture = usePanGesture({
-    minDistance: 0,
+  const pan = usePanGesture({
+    minDistance: DRAG_DISTANCE,
+    maxPointers: 1,
     shouldCancelWhenOutside: false,
-    onActivate: (event) => updateStop(event.x),
+    onActivate: (event) => {
+      gestureIndex.set(-1);
+      updateStop(event.x);
+    },
     onUpdate: (event) => updateStop(event.x),
     onDeactivate: (event) => {
-      if (event.canceled) {
-        runOnJS(onDismiss)();
-      } else if (width.get() > 0) {
-        updateStop(event.x);
-        runOnJS(applyStop)(index.get());
-      }
+      if (!event.canceled) updateStop(event.x);
     },
   });
-  const thumbStyle = useAnimatedStyle(() => {
-    const selected = index.get();
-    const travel = Math.max(0, width.get() - THUMB_SIZE);
-    return {
-      opacity: selected < 0 || width.get() === 0 ? 0 : 1,
-      transform: [
-        { translateX: count <= 1 ? travel / 2 : (Math.max(0, selected) * travel) / (count - 1) },
-      ],
-    };
+  const tap = useTapGesture({
+    maxDistance: DRAG_DISTANCE,
+    onDeactivate: (event) => {
+      if (event.canceled) return;
+      gestureIndex.set(-1);
+      updateStop(event.x);
+    },
   });
+  const gesture = useCompetingGestures(pan, tap);
+  const position = count < 2 ? 0.5 : Math.max(0, previewIndex) / (count - 1);
+  const thumbStyle = useAnimatedStyle(() => ({
+    opacity: previewIndex < 0 || width.get() === 0 ? 0 : 1,
+    transform: [{ translateX: position * Math.max(0, width.get() - THUMB_SIZE) }],
+  }));
   const fillStyle = useAnimatedStyle(() => {
-    const selected = index.get();
     const trackWidth = width.get();
-    if (selected < 0 || trackWidth <= 0) return { width: 0 };
+    if (previewIndex < 0 || trackWidth <= 0) return { width: 0 };
     const thumbWidth = Math.min(THUMB_SIZE, trackWidth);
-    const travel = trackWidth - thumbWidth;
-    return { width: thumbWidth + (count <= 1 ? travel / 2 : (selected * travel) / (count - 1)) };
+    return { width: thumbWidth + position * (trackWidth - thumbWidth) };
   });
   const step = (delta: number) => {
-    const next = Math.max(0, Math.min(count - 1, previewIndex + delta));
-    if (next === previewIndex) return;
-    index.set(next);
-    preview(next);
+    const choice = session.current.preview;
+    const index = choice
+      ? stops.findIndex(
+          (stop) => stop.id === choice.id && stop.selectionKey === choice.selectionKey,
+        )
+      : previewIndex;
+    const next = Math.max(0, Math.min(count - 1, index + delta));
+    const stop = stops[next];
+    if (stop) previewStopById(stop.id, stop.selectionKey);
   };
   useHardwareKeyboardCommand(RAIL_KEYBOARD_COMMANDS, (command) => {
     if (command === "paletteNext" || command === "palettePrevious") {
       if (count === 0) return false;
       step(command === "paletteNext" ? 1 : -1);
     } else if (command === "modelPresetConfirm") {
-      applyStop(previewIndex);
+      confirm();
     } else {
-      onDismiss();
+      cancel();
     }
     return true;
   });
 
-  const label = previewStop?.label ?? props.currentLabel;
-  const detail = previewStop
-    ? previewStop.available
-      ? previewStop.effort
-      : gt("Unavailable")
-    : props.currentEffort;
-  const accent = previewStop?.accentColor ?? theme["--color-update-foreground"];
+  const model = previewStop ?? props.activeModel;
+  const detail = previewStop?.available === false ? gt("Unavailable") : model.effort;
+  const accent = model.accentColor ?? theme["--color-update-foreground"];
+  const accessibilityText = detail ? `${model.label}, ${detail}` : model.label;
 
   return (
     <GlassSurface
       accessibilityViewIsModal
-      onAccessibilityEscape={props.onDismiss}
-      className="mx-2 border border-composer-border px-4 pb-1 pt-4"
+      onAccessibilityEscape={cancel}
+      className="w-full max-w-[360px] self-center border border-composer-border px-3 py-1.5"
       fallbackColor={theme["--color-composer-surface"]}
-      style={{ borderRadius: 26 }}
+      style={{ borderRadius: 22 }}
     >
-      <View className="min-h-12 items-center justify-center px-2 pb-2">
-        <Text
-          textRole="headline"
-          className="text-center font-t3-bold text-foreground"
-          numberOfLines={1}
-        >
-          {label}
+      <View
+        accessible={count === 0}
+        accessibilityLabel={count === 0 ? accessibilityText : undefined}
+        accessibilityElementsHidden={count > 0}
+        importantForAccessibility={count > 0 ? "no-hide-descendants" : "auto"}
+        className="min-h-7 flex-row items-center justify-center gap-1.5 px-1"
+      >
+        {model.driver ? (
+          <ProviderIcon provider={model.driver} iconUrl={model.iconUrl} size={14} />
+        ) : null}
+        <Text textRole="footnote" className="shrink font-t3-bold text-foreground" numberOfLines={1}>
+          {model.label}
         </Text>
         {detail ? (
           <Text
             textRole="footnote"
+            className="shrink"
+            numberOfLines={1}
             style={{
               color: previewStop?.available === false ? theme["--color-foreground-muted"] : accent,
             }}
@@ -161,35 +238,45 @@ export function ModelPresetRail(props: {
               min: 1,
               max: count,
               ...(previewIndex >= 0 ? { now: previewIndex + 1 } : {}),
-              text: detail ? `${label}, ${detail}` : label,
+              text: accessibilityText,
             }}
-            accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+            accessibilityActions={[
+              { name: "increment" },
+              { name: "decrement" },
+              { name: "activate", label: gt("Select") },
+              { name: "dismiss", label: gt("Cancel") },
+            ]}
             onAccessibilityAction={({ nativeEvent }) => {
               if (nativeEvent.actionName === "increment") step(1);
               if (nativeEvent.actionName === "decrement") step(-1);
+              if (nativeEvent.actionName === "activate") confirm();
+              if (nativeEvent.actionName === "dismiss") cancel();
             }}
-            className="h-12 justify-center rounded-full bg-subtle-strong"
+            className="h-11 justify-center"
             style={{ direction: "ltr", paddingHorizontal: TRACK_PADDING }}
           >
             <View
               pointerEvents="none"
-              className="h-8 justify-center overflow-hidden rounded-full"
+              className="h-8 justify-center overflow-hidden rounded-full bg-subtle-strong"
               onLayout={(event) => width.set(event.nativeEvent.layout.width)}
             >
               <Animated.View
-                className="absolute left-0 h-8 rounded-full opacity-80"
-                style={[{ backgroundColor: accent }, fillStyle]}
+                className="absolute left-0 rounded-full opacity-80"
+                style={[{ height: THUMB_SIZE, backgroundColor: accent }, fillStyle]}
               />
               <View
-                className={
-                  count === 1 ? "items-center" : "flex-row items-center justify-between px-3"
-                }
+                className={count === 1 ? "items-center" : "flex-row items-center justify-between"}
+                style={{ paddingHorizontal: (THUMB_SIZE - DOT_SIZE) / 2 }}
               >
-                {props.stops.map((stop) => (
+                {stops.map((stop) => (
                   <View
                     key={stop.id}
-                    className="size-2 rounded-full bg-foreground-muted"
-                    style={{ opacity: stop.available ? 0.68 : 0.26 }}
+                    className="rounded-full bg-foreground-muted"
+                    style={{
+                      height: DOT_SIZE,
+                      width: DOT_SIZE,
+                      opacity: stop.available ? 0.68 : 0.26,
+                    }}
                   />
                 ))}
               </View>
@@ -201,38 +288,6 @@ export function ModelPresetRail(props: {
           </View>
         </GestureDetector>
       ) : null}
-
-      <View className="min-h-11 flex-row flex-wrap items-center justify-between">
-        <Pressable
-          accessibilityRole="button"
-          className="min-h-11 justify-center rounded-full px-2 active:opacity-65"
-          onPress={props.onDismiss}
-        >
-          <Text textRole="footnote" className="text-foreground-muted">
-            {gt("Cancel")}
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          className="min-h-11 justify-center rounded-full px-2 active:opacity-65"
-          onPress={props.onOpenLibrary}
-        >
-          <Text textRole="footnote" className="text-foreground">
-            {gt("All models")}
-          </Text>
-        </Pressable>
-        {previewStop?.available ? (
-          <Pressable
-            accessibilityRole="button"
-            className="min-h-11 justify-center rounded-full px-2 active:opacity-65"
-            onPress={() => applyStop(previewIndex)}
-          >
-            <Text textRole="footnote" className="font-t3-bold text-foreground">
-              {gt("Select")}
-            </Text>
-          </Pressable>
-        ) : null}
-      </View>
     </GlassSurface>
   );
 }
