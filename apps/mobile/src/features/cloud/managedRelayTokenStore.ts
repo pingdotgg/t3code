@@ -52,15 +52,30 @@ function logStoreFailure(error: ManagedRelayTokenStoreError) {
   });
 }
 
-const loadManagedRelayAccessTokens = Effect.tryPromise({
-  try: () => SecureStore.getItemAsync(MANAGED_RELAY_TOKEN_CACHE_KEY),
-  catch: (cause) =>
+function readTokenCacheRaw(): Effect.Effect<string | null, ManagedRelayTokenStoreError> {
+  const onError = (cause: unknown) =>
     new ManagedRelayTokenStoreError({
       operation: "read",
       storageKey: MANAGED_RELAY_TOKEN_CACHE_KEY,
       cause,
-    }),
-}).pipe(
+    });
+  let getItemSync: ((key: string) => string | null) | null = null;
+  try {
+    const fn = SecureStore.getItem;
+    if (typeof fn === "function") getItemSync = fn;
+  } catch {
+    getItemSync = null;
+  }
+  return getItemSync
+    ? Effect.try({ try: () => getItemSync(MANAGED_RELAY_TOKEN_CACHE_KEY), catch: onError })
+    : Effect.tryPromise({
+        try: () => SecureStore.getItemAsync(MANAGED_RELAY_TOKEN_CACHE_KEY),
+        catch: onError,
+      });
+}
+
+// Synchronous when SecureStore.getItem is available: the relay client reads this during boot.
+const loadManagedRelayAccessTokens = Effect.suspend(readTokenCacheRaw).pipe(
   Effect.flatMap((encoded) =>
     encoded === null
       ? Effect.succeed<ReadonlyArray<ManagedRelay.ManagedRelayAccessTokenCacheEntry>>([])

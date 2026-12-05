@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
@@ -49,6 +50,16 @@ import {
 } from "./routes.ts";
 
 const RETRY_BASE_DELAY_MS = 1_000;
+
+interface GlobalConnectionPerfProbe {
+  readonly onEnvironmentConnected?: (environmentId: string) => void;
+}
+
+function notifyEnvironmentConnected(environmentId: string): void {
+  (
+    globalThis as { readonly __t3PerfProbe?: GlobalConnectionPerfProbe }
+  ).__t3PerfProbe?.onEnvironmentConnected?.(environmentId);
+}
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
@@ -188,6 +199,10 @@ type EstablishmentEvent =
 
 export interface EnvironmentSupervisorOptions {
   readonly initiallyDesired?: boolean;
+  readonly initialNetwork?: NetworkStatus;
+  /** The route that last reached a validated session, saved by `rememberRoute`. */
+  readonly lastRouteId?: string | undefined;
+  readonly rememberRoute?: (routeId: string) => Effect.Effect<void>;
   readonly learnRoutes?: (input: {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
@@ -309,6 +324,11 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
     /** Socket that is synchronizing initial config; lets shell sync pipeline on open. */
     readonly openingSession?: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
+    /**
+     * Emits the current live session after a wakeup probe confirms it is still healthy, so
+     * shell/thread subscriptions wait for verification instead of resubscribing onto a dead lease.
+     */
+    readonly leaseVerified?: Stream.Stream<RpcSession.RpcSession>;
     readonly prepared: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
     readonly connect: Effect.Effect<void>;
     readonly disconnect: Effect.Effect<void>;
@@ -349,10 +369,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     network === "offline" && target._tag === "PrimaryConnectionTarget" ? "unknown" : network;
   const initialIntent: SupervisorIntent = {
     desired: options?.initiallyDesired ?? false,
-    network: targetNetwork(yield* connectivity.status),
+    network: targetNetwork(options?.initialNetwork ?? (yield* connectivity.status)),
   };
   const intent = yield* Ref.make(initialIntent);
   const signals = yield* Queue.unbounded<SupervisorSignal>();
+  const leaseVerifiedPubSub = yield* PubSub.sliding<RpcSession.RpcSession>(16);
   const resetRetryState = yield* Ref.make(false);
   const probeUnanswered = yield* Ref.make(false);
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(
@@ -376,6 +397,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const currentEntry = yield* Ref.make(entry);
   const currentRoutes = Ref.get(currentEntry).pipe(Effect.map(connectionRoutes));
   const preferredRouteId = yield* Ref.make(Option.none<string>());
+  const lastRouteId = yield* Ref.make(options?.lastRouteId);
   const routeCooldowns = yield* Ref.make<ReadonlyMap<string, bigint>>(new Map());
   // Outlives sessions so a reconnect shows a refusal seen earlier; a route leaves once it connects.
   const refusedRoutes = yield* Ref.make(NO_REFUSED_ROUTES);
@@ -753,11 +775,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     synchronizedRoutes: Ref.Ref<number>,
   ) {
-    return yield* driver.connect(yield* attemptEntry, (progress) =>
-      (progress.stage === "synchronizing"
-        ? Ref.update(synchronizedRoutes, (count) => count + 1)
-        : Effect.void
-      ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
+    // A switch to a better route that answered must not also dial the route it leaves.
+    const switching = Option.isSome(yield* Ref.get(preferredRouteId));
+    return yield* driver.connect(
+      yield* attemptEntry,
+      (progress) =>
+        (progress.stage === "synchronizing"
+          ? Ref.update(synchronizedRoutes, (count) => count + 1)
+          : Effect.void
+        ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
+      { lastRouteId: switching ? undefined : yield* Ref.get(lastRouteId) },
     );
   });
 
@@ -894,10 +921,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
     const scope = yield* Scope.make();
     // Progress is not published, so the live session stays the one on screen.
-    const dial = driver.connect(yield* Ref.get(currentEntry), (progress) =>
-      progress.stage === "synchronizing"
-        ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
-        : Effect.void,
+    const dial = driver.connect(
+      yield* Ref.get(currentEntry),
+      (progress) =>
+        progress.stage === "synchronizing"
+          ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
+          : Effect.void,
+      { speculative: true },
     );
     return yield* traceEstablishment(dial, 1, lease.generation + 1, Option.none()).pipe(
       Scope.provide(scope),
@@ -1151,6 +1181,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (probeTimeout === undefined) {
         continue;
       }
+      const shouldResubscribeForSignal = (signal: ConnectedLeaseSignal) =>
+        signal._tag === "Wakeup" && ConnectionWakeups.shouldResubscribeAfterWakeup(signal.reason);
+      let needsResubscribe = shouldResubscribeForSignal(next);
       yield* Ref.set(probeUnanswered, true);
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
@@ -1277,6 +1310,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (Exit.isSuccess(probeEvent.exit)) {
             yield* Ref.set(probeUnanswered, false);
             yield* dropReplacement;
+            if (needsResubscribe) {
+              notifyEnvironmentConnected(lease.prepared.environmentId);
+              yield* PubSub.publish(leaseVerifiedPubSub, lease.session);
+            }
           }
           yield* probeEvent.exit;
           break;
@@ -1287,6 +1324,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           yield* dropReplacement;
           yield* stopSilentSocketCheck;
           return endDuringProbe === "reset";
+        }
+        if (shouldResubscribeForSignal(probeEvent.signal)) {
+          needsResubscribe = true;
         }
         const signalTimeout = probeTimeoutFor(probeEvent.signal, routeKind);
         if (signalTimeout !== undefined) {
@@ -1465,6 +1505,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
     const connectedAt = yield* Clock.currentTimeMillis;
     generation = nextGeneration;
+    if ((yield* Ref.getAndSet(lastRouteId, activeRouteId)) !== activeRouteId) {
+      yield* options?.rememberRoute?.(activeRouteId) ?? Effect.void;
+    }
+    if (adopting !== undefined) {
+      yield* driver.commitValidatedLease?.(connectedLease) ?? Effect.void;
+    }
     yield* Ref.set(activeLease, Option.some(connectedLease));
     yield* SubscriptionRef.set(prepared, Option.some(connectedLease.prepared));
     yield* SubscriptionRef.set(session, Option.some(connectedLease.session));
@@ -1472,6 +1518,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     if (learner !== undefined) {
       yield* learner.subscribe.pipe(Effect.forkScoped);
     }
+    notifyEnvironmentConnected(connectedLease.prepared.environmentId);
     yield* setState({
       desired: true,
       network: currentIntent.network,
@@ -1729,7 +1776,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // Registered before the fibers below so closing the scope interrupts them first.
   // A loop still running when the queue shuts down would report that as a failure.
   yield* Effect.addFinalizer(() =>
-    Queue.shutdown(signals).pipe(Effect.andThen(dropReplacement), Effect.andThen(clearLease)),
+    Queue.shutdown(signals).pipe(
+      Effect.andThen(PubSub.shutdown(leaseVerifiedPubSub)),
+      Effect.andThen(dropReplacement),
+      Effect.andThen(clearLease),
+    ),
   );
   // A defect in a background listener would otherwise end it for good, silently.
   // Untraced: a span here would stay open for the supervisor's whole lifetime.
@@ -1751,7 +1802,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         current = onRestart ? onRestart.pipe(Effect.andThen(effect)) : effect;
       }
     },
-    (self) => Effect.forkScoped(self),
+    (self) => Effect.forkScoped(self, { startImmediately: true }),
   );
 
   const applyNetwork = (network: NetworkStatus) =>
@@ -1866,6 +1917,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     state,
     session,
     openingSession,
+    leaseVerified: Stream.fromPubSub(leaseVerifiedPubSub),
     prepared,
     connect,
     disconnect,

@@ -45,6 +45,7 @@ import {
   CLAUDE_MODEL_SELECTION,
   CODEX_MODEL_SELECTION,
 } from "../orchestration-v2/testkit/fixtures/shared.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -64,7 +65,10 @@ const persistence = Layer.mergeAll(
   EventSink.layer.pipe(Layer.provide(stores)),
   ProviderSessionRuntime.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
   IdAllocator.layer,
-  ProjectionMaintenance.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+  ProjectionMaintenance.layer.pipe(
+    Layer.provide(OrchestrationEventStore.layer),
+    Layer.provide(SqlitePersistence.layerMemory),
+  ),
 );
 
 function candidate(

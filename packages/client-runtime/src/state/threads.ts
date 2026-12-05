@@ -1,21 +1,24 @@
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type {
+  EnvironmentId as EnvironmentIdType,
+  ThreadId as ThreadIdType,
+} from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
-  type EnvironmentId as EnvironmentIdType,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
-  type ThreadId as ThreadIdType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
@@ -73,6 +76,24 @@ import {
   type EnvironmentThreadState,
   type EnvironmentThreadStatus,
 } from "./threadState.ts";
+
+interface GlobalThreadPerfProbe {
+  readonly onThreadSynchronized?: (
+    environmentId: string,
+    threadId: string,
+    messageCount: number,
+  ) => void;
+}
+
+function notifyThreadSynchronized(
+  environmentId: string,
+  threadId: string,
+  messageCount: number,
+): void {
+  (
+    globalThis as { readonly __t3PerfProbe?: GlobalThreadPerfProbe }
+  ).__t3PerfProbe?.onThreadSynchronized?.(environmentId, threadId, messageCount);
+}
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
 
@@ -269,20 +290,31 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       : candidate;
   const owner = {};
   if (resumeCache) resumeCache.owner = owner;
+  const loadCachedThread = cache.loadThread(environmentId, threadId).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning("Could not load cached thread.").pipe(
+        Effect.annotateLogs({
+          environmentId,
+          threadId,
+          error: error.message,
+        }),
+        Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
+      ),
+    ),
+  );
+  const bootCursor =
+    retained === undefined ? cache.readBootSyncCursorSync?.(environmentId) : undefined;
+  const bootThreadSequence =
+    bootCursor?.threadSequences?.get(threadId) ??
+    (bootCursor?.activeThreadId === threadId ? bootCursor.threadSequence : undefined);
+  const hasBootThreadCursor =
+    retained === undefined &&
+    bootThreadSequence !== undefined &&
+    Number.isInteger(bootThreadSequence) &&
+    bootThreadSequence > 0;
   const loaded =
-    retained === undefined
-      ? yield* cache.loadThread(environmentId, threadId).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not load cached thread.").pipe(
-              Effect.annotateLogs({
-                environmentId,
-                threadId,
-                error: error.message,
-              }),
-              Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
-            ),
-          ),
-        )
+    retained === undefined && !hasBootThreadCursor
+      ? yield* loadCachedThread
       : Option.none<OrchestrationV2ThreadDetailSnapshot>();
   // Old bounded caches can omit a pending question's card; replay alone cannot restore it.
   const cached = Option.filter(
@@ -292,11 +324,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const cachedThread = Option.map(cached, (snapshot) =>
     restoreCachedProjectionVisibility(snapshot.projection),
   );
-  // Seed the resume cursor from the cached snapshot so a warm cache can catch up
-  // via `afterSequence` instead of re-downloading the full thread body.
+  // Seed the resume cursor from the cached snapshot (or lightweight boot cursor) so a warm
+  // cache can catch up via `afterSequence` instead of re-downloading the full thread body.
   const initialSequence =
     retained?.sequence ??
-    Option.match(cached, { onNone: () => 0, onSome: (snapshot) => snapshot.snapshotSequence });
+    (hasBootThreadCursor
+      ? bootThreadSequence
+      : Option.match(cached, { onNone: () => 0, onSome: (snapshot) => snapshot.snapshotSequence }));
   const initialState: EnvironmentThreadState = retained
     ? cachedThreadState(retained.state)
     : {
@@ -310,6 +344,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         sequence: initialSequence,
       };
   const state = yield* SubscriptionRef.make(initialState);
+  const stateScope = yield* Effect.scope;
+  const pendingBootCursor = yield* Ref.make(hasBootThreadCursor);
+  const cacheHydrationDone = hasBootThreadCursor ? yield* Deferred.make<void>() : undefined;
   const canLoadHistory = Option.isSome(httpClient) && Option.isSome(historyController);
   const acceptsBoundedSocketSnapshots = yield* Ref.make(canLoadHistory);
   const lastSequence = yield* SubscriptionRef.make(initialSequence);
@@ -688,18 +725,30 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   ) {
     if (item.kind === "synchronized") {
       yield* Ref.set(awaitingCompletion, false);
-      yield* SubscriptionRef.updateSome(state, (current) =>
+      const current = yield* SubscriptionRef.get(state);
+      if (
         Option.isSome(current.data) &&
         current.status !== "deleted" &&
-        current.status !== "live" &&
         Option.isNone(current.error)
-          ? Option.some({ ...current, status: "live" as const })
+      ) {
+        const messageCount = current.data.value.messages.length;
+        yield* Effect.sync(() => {
+          notifyThreadSynchronized(environmentId, threadId, messageCount);
+        });
+      }
+      yield* SubscriptionRef.updateSome(state, (latest) =>
+        Option.isSome(latest.data) &&
+        latest.status !== "deleted" &&
+        latest.status !== "live" &&
+        Option.isNone(latest.error)
+          ? Option.some({ ...latest, status: "live" as const })
           : Option.none(),
       );
       return;
     }
 
     if (item.kind === "snapshot") {
+      yield* Ref.set(pendingBootCursor, false);
       yield* Ref.set(forceSnapshot, false);
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
@@ -723,10 +772,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A new attempt drops the previous attempt's held and late items (unapplied, so its cursor
   // replays them). Both run under applyLock: each batch lands wholly before or after an attempt.
   let attempt: unknown;
+  let bootCursorAttempt: unknown;
   let catchUp: OrchestrationV2ThreadStreamItem[] = [];
   const startAttempt = applyLock.withPermits(1)(
     Effect.sync(() => {
       attempt = undefined;
+      bootCursorAttempt = undefined;
       catchUp = [];
     }),
   );
@@ -734,6 +785,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const receiveItems = Effect.fnUntraced(function* (
     received: ReadonlyArray<readonly [input: unknown, item: OrchestrationV2ThreadStreamItem]>,
   ) {
+    // Wait for background boot-cache hydration before applying deltas/synchronized; an
+    // authoritative full snapshot supersedes the cache so it can apply without waiting.
+    if (
+      cacheHydrationDone !== undefined &&
+      !received.some(([, item]) => item.kind === "snapshot")
+    ) {
+      yield* Deferred.await(cacheHydrationDone);
+    }
     yield* applyLock.withPermits(1)(
       Effect.gen(function* () {
         let completes = false;
@@ -1078,11 +1137,27 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     Effect.forkScoped,
   );
 
-  const foregroundResubscriptions = Option.match(wakeups, {
-    onNone: () => Stream.never,
-    onSome: (service) =>
-      service.changes.pipe(Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup)),
-  });
+  // When the supervisor exposes `leaseVerified`, wait for its wake probe to confirm the live
+  // lease before resyncing (or let the replacement session subscribe cleanly on probe failure),
+  // avoiding a resubscribe storm onto a dead suspended socket.
+  const foregroundResubscriptions: Stream.Stream<void> =
+    supervisor.leaseVerified !== undefined
+      ? supervisor.leaseVerified.pipe(
+          Stream.filterEffect((verifiedSession) =>
+            SubscriptionRef.get(supervisor.session).pipe(
+              Effect.map((current) => Option.getOrNull(current) === verifiedSession),
+            ),
+          ),
+          Stream.as(undefined),
+        )
+      : Option.match(wakeups, {
+          onNone: () => Stream.never,
+          onSome: (service) =>
+            service.changes.pipe(
+              Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup),
+              Stream.as(undefined),
+            ),
+        });
 
   // Only the first subscription after a warm live resume keeps the retained
   // status. A replacement session or foreground resubscribe on the same scope
@@ -1110,6 +1185,93 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
     ),
   );
+  if (cacheHydrationDone !== undefined && bootThreadSequence !== undefined) {
+    yield* loadCachedThread.pipe(
+      Effect.flatMap((loadedSnapshot) =>
+        applyLock.withPermits(1)(
+          Effect.gen(function* () {
+            yield* Ref.set(pendingBootCursor, false);
+            const current = yield* SubscriptionRef.get(state);
+            // An authoritative WS snapshot or deletion already landed; ignore the older cache.
+            if (Option.isSome(current.data) || current.status === "deleted") return;
+            const hydrated = Option.filter(
+              loadedSnapshot,
+              (snapshot) => !hasMissingPendingQuestionCard(snapshot.projection),
+            );
+            const usedBootCursor = attempt !== undefined && attempt === bootCursorAttempt;
+            if (Option.isNone(hydrated) || hydrated.value.snapshotSequence < bootThreadSequence) {
+              yield* Ref.set(forceSnapshot, true);
+              if (Option.isSome(hydrated)) {
+                const projection = restoreCachedProjectionVisibility(hydrated.value.projection);
+                const history = historyMetaFromSnapshot(hydrated.value);
+                const sequence = hydrated.value.snapshotSequence;
+                yield* SubscriptionRef.set(lastSequence, sequence);
+                queuedSnapshot = hydrated.value;
+                savedSnapshot = hydrated.value;
+                yield* SubscriptionRef.update(state, (latest) =>
+                  Option.isSome(latest.data) || latest.status === "deleted"
+                    ? latest
+                    : {
+                        ...latest,
+                        data: Option.some(projection),
+                        status: latest.status === "empty" ? "cached" : latest.status,
+                        history,
+                        sequence,
+                      },
+                );
+                yield* remember;
+                committed = { ...committed, persisted: true };
+                if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
+              } else {
+                yield* SubscriptionRef.set(lastSequence, 0);
+              }
+              if (usedBootCursor) {
+                attempt = undefined;
+                bootCursorAttempt = undefined;
+                catchUp = [];
+                yield* Queue.offer(resubscribes, undefined);
+              }
+              return;
+            }
+            const projection = restoreCachedProjectionVisibility(hydrated.value.projection);
+            const history = historyMetaFromSnapshot(hydrated.value);
+            const sequence = hydrated.value.snapshotSequence;
+            const hasLiveSubagent = projection.subagents.some((subagent) =>
+              isOrchestrationV2WorkActive(subagent.status),
+            );
+            yield* SubscriptionRef.set(lastSequence, sequence);
+            queuedSnapshot = hydrated.value;
+            savedSnapshot = hydrated.value;
+            yield* SubscriptionRef.update(state, (latest) =>
+              Option.isSome(latest.data) || latest.status === "deleted"
+                ? latest
+                : {
+                    ...latest,
+                    data: Option.some(projection),
+                    status: latest.status === "empty" ? "cached" : latest.status,
+                    history,
+                    sequence,
+                  },
+            );
+            yield* remember;
+            committed = { ...committed, persisted: true };
+            if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
+            if (hasLiveSubagent) {
+              yield* Ref.set(forceSnapshot, true);
+              if (usedBootCursor) {
+                attempt = undefined;
+                bootCursorAttempt = undefined;
+                catchUp = [];
+                yield* Queue.offer(resubscribes, undefined);
+              }
+            }
+          }),
+        ),
+      ),
+      Effect.ensuring(Deferred.succeed(cacheHydrationDone, undefined)),
+      Effect.forkIn(stateScope, { startImmediately: true }),
+    );
+  }
   const markSynchronizing = Effect.gen(function* () {
     if (yield* Ref.get(resumingLive)) return;
     yield* SubscriptionRef.update(state, (current) =>
@@ -1136,26 +1298,36 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         yield* startAttempt;
         let current = yield* SubscriptionRef.get(state);
+        const hasBootCursor = yield* Ref.get(pendingBootCursor);
         // Imports can restore a deleted thread under its id. Check once per attempt
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
         const recheckDeletion = current.status === "deleted" && httpMisses === 0;
 
-        const config = yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
         yield* markSynchronizing;
         yield* Ref.set(resumingLive, false);
+
+        // A thread with no data or boot cursor writes what HTTP answers, and a 404 removes its
+        // cache, so it waits for the config that validates the session. A session that fails
+        // validation stays here until the supervisor withdraws it. A held thread (or one with a
+        // boot sync cursor) subscribes without waiting.
+        const config =
+          Option.isNone(current.data) && !hasBootCursor
+            ? yield* session.initialConfig.pipe(Effect.catch(() => Effect.never))
+            : undefined;
 
         // A server that pages snapshots sends the same bounded window over the
         // socket, so a cold open can skip the HTTP round trip.
         const socketOnly =
           !recheckDeletion &&
           Option.isNone(current.data) &&
+          !hasBootCursor &&
           canLoadHistory &&
-          Option.exists(config, (value) => value.threadSnapshotPagination === true) &&
+          config?.threadSnapshotPagination === true &&
           !(yield* Ref.getAndSet(socketOpenTried, true));
         yield* Ref.set(socketOnlyOpen, socketOnly);
 
-        if (Option.isNone(current.data) && !socketOnly) {
+        if (Option.isNone(current.data) && !hasBootCursor && !socketOnly) {
           const prepared = yield* SubscriptionRef.get(supervisor.prepared).pipe(
             Effect.flatMap(
               Option.match({
@@ -1213,27 +1385,43 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
         }
 
-        const sequence = yield* SubscriptionRef.get(lastSequence);
-        const canResume = Option.isSome(current.data) && !(yield* Ref.get(forceSnapshot));
-        yield* Ref.set(resuming, canResume);
-        const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
+        const decided = yield* applyLock.withPermits(1)(
+          Effect.gen(function* () {
+            current = yield* SubscriptionRef.get(state);
+            const stillPendingBoot = yield* Ref.get(pendingBootCursor);
+            if (hasBootCursor && Option.isNone(current.data) && !stillPendingBoot) {
+              return null;
+            }
+            const sequence = yield* SubscriptionRef.get(lastSequence);
+            const forced = yield* Ref.get(forceSnapshot);
+            const canResume = (Option.isSome(current.data) || stillPendingBoot) && !forced;
+            yield* Ref.set(resuming, canResume);
+            const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
 
-        const input = {
-          threadId,
-          ...(canResume ? { afterSequence: sequence } : {}),
-          requestCompletionMarker: true as const,
-          ...(acceptBoundedSnapshot
-            ? {
-                acceptBoundedSnapshot: true as const,
-                acceptDeferredWork: true as const,
-                acceptCompactTurnItems: true as const,
-                acceptCompactIds: true as const,
-              }
-            : {}),
-          acceptDedupedBodies: true as const,
-        };
-        attempt = input;
-        return input;
+            const input = {
+              threadId,
+              ...(canResume ? { afterSequence: sequence } : {}),
+              requestCompletionMarker: true as const,
+              ...(acceptBoundedSnapshot
+                ? {
+                    acceptBoundedSnapshot: true as const,
+                    acceptDeferredWork: true as const,
+                    acceptCompactTurnItems: true as const,
+                    acceptCompactIds: true as const,
+                  }
+                : {}),
+              acceptDedupedBodies: true as const,
+            };
+            attempt = input;
+            bootCursorAttempt = stillPendingBoot && canResume ? input : undefined;
+            return input;
+          }),
+        );
+        if (decided === null) {
+          yield* Queue.offer(resubscribes, undefined);
+          return yield* Effect.never;
+        }
+        return decided;
       }),
       {
         // A socket-only open that fails retries over HTTP, which tells a
@@ -1259,6 +1447,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
+        includeOpeningSession: true,
+        holdUntilPublished: true,
       },
     ).pipe(
       Stream.runForEachArray((items) =>
@@ -1285,7 +1475,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ),
       ),
     );
-  yield* Effect.forkScoped(followThread());
+  yield* Effect.forkScoped(followThread(), { startImmediately: true });
 
   return state;
 });

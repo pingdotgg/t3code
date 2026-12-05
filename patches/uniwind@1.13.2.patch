@@ -1,0 +1,375 @@
+diff --git a/dist/common/components/ScopedVariables/utils.js b/dist/common/components/ScopedVariables/utils.js
+index 27319adce8ce67d00cca0c19a51038069813b60d..aa3edc6d46828d9318222500efa27ec8c80978cf 100644
+--- a/dist/common/components/ScopedVariables/utils.js
++++ b/dist/common/components/ScopedVariables/utils.js
+@@ -14,6 +14,24 @@ const validateVariables = variables => Object.fromEntries(Object.entries(variabl
+   }
+   return true;
+ }));
++const MAX_VARIABLES_CACHE_KEYS = 256;
++const variablesCacheKeyIds = /* @__PURE__ */new Map();
++let nextVariablesCacheKeyId = 1;
++const internVariablesCacheKey = serialized => {
++  const existing = variablesCacheKeyIds.get(serialized);
++  if (existing !== void 0) {
++    return existing;
++  }
++  if (variablesCacheKeyIds.size >= MAX_VARIABLES_CACHE_KEYS) {
++    const oldest = variablesCacheKeyIds.keys().next().value;
++    if (oldest !== void 0) {
++      variablesCacheKeyIds.delete(oldest);
++    }
++  }
++  const id = `v${nextVariablesCacheKeyId++}`;
++  variablesCacheKeyIds.set(serialized, id);
++  return id;
++};
+ const buildScopedVariablesContext = (parent, variables) => {
+   const mergedVariables = {
+     ...parent.variables,
+@@ -21,7 +39,7 @@ const buildScopedVariablesContext = (parent, variables) => {
+   };
+   delete mergedVariables.__uniwindVariablesCacheKey;
+   const variablesCacheKey = JSON.stringify(Object.entries(mergedVariables).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+-  mergedVariables.__uniwindVariablesCacheKey = variablesCacheKey;
++  mergedVariables.__uniwindVariablesCacheKey = internVariablesCacheKey(variablesCacheKey);
+   return {
+     ...parent,
+     variables: mergedVariables
+diff --git a/dist/common/core/native/native-utils.js b/dist/common/core/native/native-utils.js
+index 5cb229bb7eb7b55970cd85f012774b4359e8c98e..2406c38c661dd3dbba254d7b2aa83b1d357de61f 100644
+--- a/dist/common/core/native/native-utils.js
++++ b/dist/common/core/native/native-utils.js
+@@ -8,15 +8,18 @@ exports.lightDark = lightDark;
+ exports.parseColor = void 0;
+ var _culori = require("culori");
+ const scopedVarsCache = /* @__PURE__ */new WeakMap();
+-const createVarGetter = value => () => {
++const createVarGetter = value => {
+   if (typeof value === "number") {
+-    return value;
++    return () => value;
+   }
+-  const parsedColor = (0, _culori.parse)(value);
+-  if (parsedColor) {
+-    return parsedColor.alpha === void 0 || parsedColor.alpha === 1 ? (0, _culori.formatHex)(parsedColor) : (0, _culori.formatHex8)(parsedColor);
+-  }
+-  return value;
++  let normalized;
++  return () => {
++    if (normalized === void 0) {
++      const parsedColor = (0, _culori.parse)(value);
++      normalized = parsedColor ? parsedColor.alpha === void 0 || parsedColor.alpha === 1 ? (0, _culori.formatHex)(parsedColor) : (0, _culori.formatHex8)(parsedColor) : value;
++    }
++    return normalized;
++  };
+ };
+ exports.createVarGetter = createVarGetter;
+ const getScopedVars = variables => {
+diff --git a/dist/common/core/native/store.js b/dist/common/core/native/store.js
+index 5410b6b17d409a1e5249308e0930ed14b63f4d37..7cd26eb518bfaf4dfdf752206de954e54d1cae85 100644
+--- a/dist/common/core/native/store.js
++++ b/dist/common/core/native/store.js
+@@ -25,13 +25,14 @@ class UniwindStoreBuilder {
+       return emptyState;
+     }
+     const isScopedTheme = uniwindContext.scopedTheme !== null;
+-    const cacheKey = `${className}${state?.isDisabled ?? false}${state?.isFocused ?? false}${state?.isPressed ?? false}${isScopedTheme}${uniwindContext.rtl ?? ""}${uniwindContext.variables?.__uniwindVariablesCacheKey ?? ""}`;
++    const cacheKey = !state?.isDisabled && !state?.isFocused && !state?.isPressed && !isScopedTheme && uniwindContext.rtl === null && uniwindContext.variables === null ? className : `${className}\0${state?.isDisabled ? "1" : "0"}${state?.isFocused ? "1" : "0"}${state?.isPressed ? "1" : "0"}${isScopedTheme ? "1" : "0"}${uniwindContext.rtl ?? ""}\0${uniwindContext.variables?.__uniwindVariablesCacheKey ?? ""}`;
+     const cache = this.cache[uniwindContext.scopedTheme ?? this.runtime.currentThemeName];
+     if (!cache) {
+       return emptyState;
+     }
+-    if (cache.has(cacheKey)) {
+-      return cache.get(cacheKey);
++    const hit = cache.get(cacheKey);
++    if (hit !== void 0) {
++      return hit;
+     }
+     const result = this.resolveStyles(className, componentProps, state, uniwindContext);
+     if (!result.hasDataAttributes) {
+diff --git a/dist/common/hooks/useResolveClassNames.native.js b/dist/common/hooks/useResolveClassNames.native.js
+index 259d0610a62c661f8461b5e05874265a8055977f..a60ecd02d9331394ff3a8d51eb22d41f51b0aeec 100644
+--- a/dist/common/hooks/useResolveClassNames.native.js
++++ b/dist/common/hooks/useResolveClassNames.native.js
+@@ -11,7 +11,18 @@ var _native = require("../core/native");
+ const useResolveClassNames = className => {
+   const uniwindContext = (0, _context.useUniwindContext)();
+   const [uniwindState, recreate] = (0, _react.useReducer)(() => _native.UniwindStore.getStyles(className, void 0, void 0, uniwindContext), void 0, () => _native.UniwindStore.getStyles(className, void 0, void 0, uniwindContext));
++  const lastInputs = (0, _react.useRef)({
++    className,
++    uniwindContext
++  });
+   (0, _react.useLayoutEffect)(() => {
++    if (lastInputs.current.className === className && lastInputs.current.uniwindContext === uniwindContext) {
++      return;
++    }
++    lastInputs.current = {
++      className,
++      uniwindContext
++    };
+     if (className !== "") {
+       recreate();
+     }
+diff --git a/dist/module/components/ScopedVariables/utils.js b/dist/module/components/ScopedVariables/utils.js
+index 05fd47f1bc069cbc3fb161e77f04bdf338297fc4..5a7bf8a30032a828e57109a5507a047558e6bac4 100644
+--- a/dist/module/components/ScopedVariables/utils.js
++++ b/dist/module/components/ScopedVariables/utils.js
+@@ -10,6 +10,24 @@ const validateVariables = (variables) => Object.fromEntries(
+     return true;
+   })
+ );
++const MAX_VARIABLES_CACHE_KEYS = 256;
++const variablesCacheKeyIds = /* @__PURE__ */ new Map();
++let nextVariablesCacheKeyId = 1;
++const internVariablesCacheKey = (serialized) => {
++  const existing = variablesCacheKeyIds.get(serialized);
++  if (existing !== void 0) {
++    return existing;
++  }
++  if (variablesCacheKeyIds.size >= MAX_VARIABLES_CACHE_KEYS) {
++    const oldest = variablesCacheKeyIds.keys().next().value;
++    if (oldest !== void 0) {
++      variablesCacheKeyIds.delete(oldest);
++    }
++  }
++  const id = `v${nextVariablesCacheKeyId++}`;
++  variablesCacheKeyIds.set(serialized, id);
++  return id;
++};
+ export const buildScopedVariablesContext = (parent, variables) => {
+   const mergedVariables = {
+     ...parent.variables,
+@@ -19,7 +37,7 @@ export const buildScopedVariablesContext = (parent, variables) => {
+   const variablesCacheKey = JSON.stringify(
+     Object.entries(mergedVariables).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+   );
+-  mergedVariables.__uniwindVariablesCacheKey = variablesCacheKey;
++  mergedVariables.__uniwindVariablesCacheKey = internVariablesCacheKey(variablesCacheKey);
+   return {
+     ...parent,
+     variables: mergedVariables
+diff --git a/dist/module/core/native/native-utils.js b/dist/module/core/native/native-utils.js
+index 3d641c924a2652e4b2240ccd95f3b089bffad3ad..98d6c50de2eb208145bd0ebbdb16697857354a06 100644
+--- a/dist/module/core/native/native-utils.js
++++ b/dist/module/core/native/native-utils.js
+@@ -1,14 +1,17 @@
+ import { formatHex, formatHex8, interpolate, parse } from "culori";
+ const scopedVarsCache = /* @__PURE__ */ new WeakMap();
+-export const createVarGetter = (value) => () => {
++export const createVarGetter = (value) => {
+   if (typeof value === "number") {
+-    return value;
++    return () => value;
+   }
+-  const parsedColor = parse(value);
+-  if (parsedColor) {
+-    return parsedColor.alpha === void 0 || parsedColor.alpha === 1 ? formatHex(parsedColor) : formatHex8(parsedColor);
+-  }
+-  return value;
++  let normalized;
++  return () => {
++    if (normalized === void 0) {
++      const parsedColor = parse(value);
++      normalized = parsedColor ? parsedColor.alpha === void 0 || parsedColor.alpha === 1 ? formatHex(parsedColor) : formatHex8(parsedColor) : value;
++    }
++    return normalized;
++  };
+ };
+ export const getScopedVars = (variables) => {
+   const cachedVars = scopedVarsCache.get(variables);
+diff --git a/dist/module/core/native/store.js b/dist/module/core/native/store.js
+index 2c1cfe66e62a3cdbfa14abc59662a6c2a54518c5..4f50c7dd6e64764a94ae90f2a9f5250e93f217d3 100644
+--- a/dist/module/core/native/store.js
++++ b/dist/module/core/native/store.js
+@@ -22,13 +22,14 @@ class UniwindStoreBuilder {
+       return emptyState;
+     }
+     const isScopedTheme = uniwindContext.scopedTheme !== null;
+-    const cacheKey = `${className}${state?.isDisabled ?? false}${state?.isFocused ?? false}${state?.isPressed ?? false}${isScopedTheme}${uniwindContext.rtl ?? ""}${uniwindContext.variables?.__uniwindVariablesCacheKey ?? ""}`;
++    const cacheKey = !state?.isDisabled && !state?.isFocused && !state?.isPressed && !isScopedTheme && uniwindContext.rtl === null && uniwindContext.variables === null ? className : `${className}\0${state?.isDisabled ? "1" : "0"}${state?.isFocused ? "1" : "0"}${state?.isPressed ? "1" : "0"}${isScopedTheme ? "1" : "0"}${uniwindContext.rtl ?? ""}\0${uniwindContext.variables?.__uniwindVariablesCacheKey ?? ""}`;
+     const cache = this.cache[uniwindContext.scopedTheme ?? this.runtime.currentThemeName];
+     if (!cache) {
+       return emptyState;
+     }
+-    if (cache.has(cacheKey)) {
+-      return cache.get(cacheKey);
++    const hit = cache.get(cacheKey);
++    if (hit !== void 0) {
++      return hit;
+     }
+     const result = this.resolveStyles(className, componentProps, state, uniwindContext);
+     if (!result.hasDataAttributes) {
+diff --git a/dist/module/hooks/useResolveClassNames.native.js b/dist/module/hooks/useResolveClassNames.native.js
+index 58f5fa359cccc78aa70f73b329076f43a312334a..6f4bba2a5c9c04dd9c84991ffbfa58f70e19cabb 100644
+--- a/dist/module/hooks/useResolveClassNames.native.js
++++ b/dist/module/hooks/useResolveClassNames.native.js
+@@ -1,4 +1,4 @@
+-import { useLayoutEffect, useReducer } from "react";
++import { useLayoutEffect, useReducer, useRef } from "react";
+ import { useUniwindContext } from "../core/context.js";
+ import { UniwindListener } from "../core/listener.js";
+ import { UniwindStore } from "../core/native/index.js";
+@@ -9,7 +9,12 @@ export const useResolveClassNames = (className) => {
+     void 0,
+     () => UniwindStore.getStyles(className, void 0, void 0, uniwindContext)
+   );
++  const lastInputs = useRef({ className, uniwindContext });
+   useLayoutEffect(() => {
++    if (lastInputs.current.className === className && lastInputs.current.uniwindContext === uniwindContext) {
++      return;
++    }
++    lastInputs.current = { className, uniwindContext };
+     if (className !== "") {
+       recreate();
+     }
+diff --git a/src/components/ScopedVariables/utils.ts b/src/components/ScopedVariables/utils.ts
+index bff7ff59d9d3dc375b735c7ff6c39bd4dc0a8c36..c21094d4f84cafa463f8f2abcf3f88bbc507caba 100644
+--- a/src/components/ScopedVariables/utils.ts
++++ b/src/components/ScopedVariables/utils.ts
+@@ -20,6 +20,30 @@ const validateVariables = (variables: CSSVariables) =>
+         }),
+     )
+ 
++const MAX_VARIABLES_CACHE_KEYS = 256
++const variablesCacheKeyIds = new Map<string, string>()
++let nextVariablesCacheKeyId = 1
++
++const internVariablesCacheKey = (serialized: string) => {
++    const existing = variablesCacheKeyIds.get(serialized)
++
++    if (existing !== undefined) {
++        return existing
++    }
++
++    if (variablesCacheKeyIds.size >= MAX_VARIABLES_CACHE_KEYS) {
++        const oldest = variablesCacheKeyIds.keys().next().value
++        if (oldest !== undefined) {
++            variablesCacheKeyIds.delete(oldest)
++        }
++    }
++
++    const id = `v${nextVariablesCacheKeyId++}`
++    variablesCacheKeyIds.set(serialized, id)
++
++    return id
++}
++
+ export const buildScopedVariablesContext = (
+     parent: UniwindContextType,
+     variables: CSSVariables,
+@@ -34,7 +58,7 @@ export const buildScopedVariablesContext = (
+     const variablesCacheKey = JSON.stringify(
+         Object.entries(mergedVariables).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+     )
+-    mergedVariables.__uniwindVariablesCacheKey = variablesCacheKey
++    mergedVariables.__uniwindVariablesCacheKey = internVariablesCacheKey(variablesCacheKey)
+ 
+     return {
+         ...parent,
+diff --git a/src/core/native/native-utils.ts b/src/core/native/native-utils.ts
+index 85210af94f5980326eef24920732dc95ab80d439..16eec646daade95e48c96efb3e5b96fe4898bb38 100644
+--- a/src/core/native/native-utils.ts
++++ b/src/core/native/native-utils.ts
+@@ -3,21 +3,27 @@ import type { CSSVariables, UniwindRuntime, Var, Vars } from '../types'
+ 
+ const scopedVarsCache = new WeakMap<CSSVariables, Vars>()
+ 
+-// Normalizes a CSS variable value (numbers pass through, colors -> hex) and wraps it in a lazy getter
+-export const createVarGetter = (value: string | number): Var => () => {
++// Normalizes a CSS variable value once (numbers pass through, colors -> hex) and caches the result
++export const createVarGetter = (value: string | number): Var => {
+     if (typeof value === 'number') {
+-        return value
++        return () => value
+     }
+ 
+-    const parsedColor = parse(value)
++    let normalized: string | undefined
+ 
+-    if (parsedColor) {
+-        return parsedColor.alpha === undefined || parsedColor.alpha === 1
+-            ? formatHex(parsedColor)
+-            : formatHex8(parsedColor)
+-    }
++    return () => {
++        if (normalized === undefined) {
++            const parsedColor = parse(value)
++
++            normalized = parsedColor
++                ? (parsedColor.alpha === undefined || parsedColor.alpha === 1
++                    ? formatHex(parsedColor)
++                    : formatHex8(parsedColor))
++                : value
++        }
+ 
+-    return value
++        return normalized
++    }
+ }
+ 
+ export const getScopedVars = (variables: CSSVariables): Vars => {
+diff --git a/src/core/native/store.ts b/src/core/native/store.ts
+index 65c2314d92347f5b3fb77e1c9349aaf5017f1204..d17b98850d4cfffc631b9aef6867e9c7e245c77f 100644
+--- a/src/core/native/store.ts
++++ b/src/core/native/store.ts
+@@ -38,17 +38,26 @@ class UniwindStoreBuilder {
+         }
+ 
+         const isScopedTheme = uniwindContext.scopedTheme !== null
+-        const cacheKey = `${className}${state?.isDisabled ?? false}${state?.isFocused ?? false}${state?.isPressed ?? false}${isScopedTheme}${
+-            uniwindContext.rtl ?? ''
+-        }${uniwindContext.variables?.__uniwindVariablesCacheKey ?? ''}`
++        const cacheKey = (
++            !state?.isDisabled &&
++            !state?.isFocused &&
++            !state?.isPressed &&
++            !isScopedTheme &&
++            uniwindContext.rtl === null &&
++            uniwindContext.variables === null
++        )
++            ? className
++            : `${className}\0${state?.isDisabled ? '1' : '0'}${state?.isFocused ? '1' : '0'}${state?.isPressed ? '1' : '0'}${isScopedTheme ? '1' : '0'}${uniwindContext.rtl ?? ''}\0${uniwindContext.variables?.__uniwindVariablesCacheKey ?? ''}`
+         const cache = this.cache[uniwindContext.scopedTheme ?? this.runtime.currentThemeName]
+ 
+         if (!cache) {
+             return emptyState
+         }
+ 
+-        if (cache.has(cacheKey)) {
+-            return cache.get(cacheKey)!
++        const hit = cache.get(cacheKey)
++
++        if (hit !== undefined) {
++            return hit
+         }
+ 
+         const result = this.resolveStyles(className, componentProps, state, uniwindContext)
+diff --git a/src/hooks/useResolveClassNames.native.ts b/src/hooks/useResolveClassNames.native.ts
+index ad06891f79bd24a2a011272366430f052fba8cd7..19470f0677e8fbfffebd3ac9035c28ab321dca19 100644
+--- a/src/hooks/useResolveClassNames.native.ts
++++ b/src/hooks/useResolveClassNames.native.ts
+@@ -1,4 +1,4 @@
+-import { useLayoutEffect, useReducer } from 'react'
++import { useLayoutEffect, useReducer, useRef } from 'react'
+ import { useUniwindContext } from '../core/context'
+ import { UniwindListener } from '../core/listener'
+ import { UniwindStore } from '../core/native'
+@@ -10,8 +10,17 @@ export const useResolveClassNames = (className: string) => {
+         undefined,
+         () => UniwindStore.getStyles(className, undefined, undefined, uniwindContext),
+     )
++    const lastInputs = useRef({ className, uniwindContext })
+ 
+     useLayoutEffect(() => {
++        if (
++            lastInputs.current.className === className &&
++            lastInputs.current.uniwindContext === uniwindContext
++        ) {
++            return
++        }
++        lastInputs.current = { className, uniwindContext }
++
+         if (className !== '') {
+             recreate()
+         }

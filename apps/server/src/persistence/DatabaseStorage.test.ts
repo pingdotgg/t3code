@@ -16,6 +16,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import * as DatabaseStorage from "./DatabaseStorage.ts";
+import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
 import * as Sqlite from "./Sqlite.ts";
 
 const freePages = Effect.map(
@@ -31,6 +32,7 @@ const storageLayer = <E>(
 ) =>
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
+    Layer.provide(OrchestrationEventStore.layer),
     Layer.provideMerge(Sqlite.layerMemory),
     Layer.provideMerge(config),
     Layer.provide(NodeServices.layer),
@@ -145,6 +147,7 @@ const reclaimLayer = (
 ) =>
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
+    Layer.provide(OrchestrationEventStore.layer),
     Layer.provide(Layer.succeed(DatabaseStorage.ServerRestart, restart)),
     Layer.provide(
       Layer.effectDiscard(
@@ -259,6 +262,7 @@ it.effect(
         Effect.provide(
           DatabaseStorage.layer.pipe(
             Layer.provide(ProjectionMaintenance.layer),
+            Layer.provide(OrchestrationEventStore.layer),
             Layer.provideMerge(Sqlite.layerMemory),
           ),
         ),

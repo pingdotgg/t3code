@@ -29,7 +29,13 @@ import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
-import * as MobileDatabase from "./mobile-database";
+import { resolveComposerDraftEnvironment } from "../state/new-task-draft-key";
+import {
+  readBootSnapshotSync,
+  updateBootSnapshot,
+  type BootSnapshotPreferences,
+} from "./boot-snapshot";
+import * as MobileDatabase from "./mobile-database-service";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
 
@@ -122,6 +128,61 @@ const WorkspaceSelections = Schema.Struct({
   threadsDraft: Schema.optional(Schema.Struct({ key: Schema.String, params: Schema.Unknown })),
 });
 export type WorkspaceSelections = typeof WorkspaceSelections.Type;
+
+function firstStringParam(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value) && typeof value[0] === "string") return value[0];
+  return undefined;
+}
+
+function draftEnvironmentId(params: unknown): string | undefined {
+  if (params === null || typeof params !== "object") return undefined;
+  const record = params as {
+    readonly environmentId?: unknown;
+    readonly draft?: { readonly draftId?: unknown; readonly environmentId?: unknown } | null;
+  };
+  if (record.draft !== null && typeof record.draft === "object") {
+    const routeDraftId = firstStringParam(record.draft.draftId);
+    if (routeDraftId !== undefined) {
+      const fromDraft = resolveComposerDraftEnvironment(routeDraftId);
+      if (fromDraft !== undefined) return fromDraft;
+    }
+    return firstStringParam(record.draft.environmentId) ?? firstStringParam(record.environmentId);
+  }
+  return firstStringParam(record.environmentId);
+}
+
+export function stripWorkspaceSelectionsForEnvironment(
+  selections: WorkspaceSelections,
+  environmentId: string,
+): { readonly changed: boolean; readonly next: WorkspaceSelections } {
+  const next: {
+    threads?: WorkspaceSelections["threads"];
+    pullRequests?: WorkspaceSelections["pullRequests"];
+    issues?: WorkspaceSelections["issues"];
+    settings?: WorkspaceSelections["settings"];
+    settingsKey?: WorkspaceSelections["settingsKey"];
+    threadsDraft?: WorkspaceSelections["threadsDraft"];
+  } = { ...selections };
+  let changed = false;
+  if (next.threads?.environmentId === environmentId) {
+    delete next.threads;
+    changed = true;
+  }
+  if (next.pullRequests?.environmentId === environmentId) {
+    delete next.pullRequests;
+    changed = true;
+  }
+  if (next.issues?.environmentId === environmentId) {
+    delete next.issues;
+    changed = true;
+  }
+  if (draftEnvironmentId(next.threadsDraft?.params) === environmentId) {
+    delete next.threadsDraft;
+    changed = true;
+  }
+  return { changed, next };
+}
 
 const PullRequestActivityVisibility = Schema.Struct({
   bots: Schema.Boolean,
@@ -233,6 +294,10 @@ export class MobilePreferencesStore extends Context.Service<
   MobilePreferencesStore,
   {
     readonly load: Effect.Effect<Preferences, MobilePreferencesLoadError>;
+    readonly reconcileFallback: Effect.Effect<
+      Option.Option<Preferences>,
+      MobilePreferencesLoadError
+    >;
     readonly savePatch: (
       patch: Partial<Preferences>,
     ) => Effect.Effect<Preferences, MobilePreferencesSaveError>;
@@ -241,6 +306,13 @@ export class MobilePreferencesStore extends Context.Service<
     ) => Effect.Effect<Preferences, MobilePreferencesSaveError>;
   }
 >()("@t3tools/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
+
+let cacheResetEpoch = 0;
+
+/** Invalidates in-memory cached preferences across singleton test runtimes. */
+export function resetMobilePreferencesCacheForTests(): void {
+  cacheResetEpoch += 1;
+}
 
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
@@ -499,11 +571,127 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   return preferences;
 }
 
-const make = Effect.fn("MobilePreferencesStore.make")(function* () {
+export function extractBootSnapshotPreferences(preferences: Preferences): BootSnapshotPreferences {
+  const shelfPreferences = {
+    ...(preferences.workingShelfEnabled !== undefined
+      ? { workingShelfEnabled: preferences.workingShelfEnabled }
+      : {}),
+    ...(preferences.threadListSettledShelfExpanded !== undefined
+      ? { threadListSettledShelfExpanded: preferences.threadListSettledShelfExpanded }
+      : {}),
+    ...(preferences.threadListSnoozedShelfExpanded !== undefined
+      ? { threadListSnoozedShelfExpanded: preferences.threadListSnoozedShelfExpanded }
+      : {}),
+    ...(preferences.threadListWorkingShelfExpanded !== undefined
+      ? { threadListWorkingShelfExpanded: preferences.threadListWorkingShelfExpanded }
+      : {}),
+    ...(preferences.projectGroupingEnabled !== undefined
+      ? { projectGroupingEnabled: preferences.projectGroupingEnabled }
+      : {}),
+    ...(preferences.projectGroupingMode !== undefined
+      ? { projectGroupingMode: preferences.projectGroupingMode }
+      : {}),
+    ...(preferences.collapsedProjectGroups !== undefined
+      ? { collapsedProjectGroups: preferences.collapsedProjectGroups }
+      : {}),
+  };
+  const themeIds = {
+    ...(preferences.lightThemeId !== undefined ? { light: preferences.lightThemeId } : {}),
+    ...(preferences.darkThemeId !== undefined ? { dark: preferences.darkThemeId } : {}),
+  };
+  return {
+    ...(preferences.themeMode !== undefined ? { themeMode: preferences.themeMode } : {}),
+    ...(preferences.themeId !== undefined ? { themeId: preferences.themeId } : {}),
+    ...(preferences.lightThemeId !== undefined ? { lightThemeId: preferences.lightThemeId } : {}),
+    ...(preferences.darkThemeId !== undefined ? { darkThemeId: preferences.darkThemeId } : {}),
+    ...(Object.keys(themeIds).length > 0 ? { themeIds } : {}),
+    ...(preferences.fontId !== undefined ? { fontId: preferences.fontId } : {}),
+    ...(preferences.monoFontId !== undefined ? { monoFontId: preferences.monoFontId } : {}),
+    ...(preferences.baseFontSize !== undefined ? { baseFontSize: preferences.baseFontSize } : {}),
+    ...(preferences.language !== undefined ? { language: preferences.language } : {}),
+    ...(Object.keys(shelfPreferences).length > 0 ? { shelfPreferences } : {}),
+    ...(preferences.threadRowLayout !== undefined
+      ? { threadRowLayout: preferences.threadRowLayout }
+      : {}),
+    ...(preferences.workspaceSelections !== undefined
+      ? { workspaceSelections: preferences.workspaceSelections }
+      : {}),
+  };
+}
+
+/**
+ * Reads the Frame-0 appearance, language, shelf, and workspace preferences synchronously from
+ * the cached boot snapshot, without waiting for the Effect runtime.
+ */
+export function readInitialPreferencesSync(): Preferences | null {
+  const snapshotPrefs = readBootSnapshotSync()?.preferences;
+  if (!snapshotPrefs) return null;
+  const shelf = snapshotPrefs.shelfPreferences;
+  return sanitizePreferences({
+    ...(snapshotPrefs.themeMode !== undefined ? { themeMode: snapshotPrefs.themeMode } : {}),
+    ...(snapshotPrefs.themeId !== undefined ? { themeId: snapshotPrefs.themeId } : {}),
+    ...(snapshotPrefs.lightThemeId !== undefined
+      ? { lightThemeId: snapshotPrefs.lightThemeId }
+      : snapshotPrefs.themeIds?.light !== undefined
+        ? { lightThemeId: snapshotPrefs.themeIds.light }
+        : {}),
+    ...(snapshotPrefs.darkThemeId !== undefined
+      ? { darkThemeId: snapshotPrefs.darkThemeId }
+      : snapshotPrefs.themeIds?.dark !== undefined
+        ? { darkThemeId: snapshotPrefs.themeIds.dark }
+        : {}),
+    ...(snapshotPrefs.fontId !== undefined ? { fontId: snapshotPrefs.fontId } : {}),
+    ...(snapshotPrefs.monoFontId !== undefined ? { monoFontId: snapshotPrefs.monoFontId } : {}),
+    ...(snapshotPrefs.baseFontSize !== undefined
+      ? { baseFontSize: snapshotPrefs.baseFontSize }
+      : {}),
+    ...(snapshotPrefs.language !== undefined ? { language: snapshotPrefs.language } : {}),
+    ...(shelf?.workingShelfEnabled !== undefined
+      ? { workingShelfEnabled: shelf.workingShelfEnabled }
+      : {}),
+    ...(shelf?.threadListSettledShelfExpanded !== undefined
+      ? { threadListSettledShelfExpanded: shelf.threadListSettledShelfExpanded }
+      : {}),
+    ...(shelf?.threadListSnoozedShelfExpanded !== undefined
+      ? { threadListSnoozedShelfExpanded: shelf.threadListSnoozedShelfExpanded }
+      : {}),
+    ...(shelf?.threadListWorkingShelfExpanded !== undefined
+      ? { threadListWorkingShelfExpanded: shelf.threadListWorkingShelfExpanded }
+      : {}),
+    ...(shelf?.projectGroupingEnabled !== undefined
+      ? { projectGroupingEnabled: shelf.projectGroupingEnabled }
+      : {}),
+    ...(shelf?.projectGroupingMode !== undefined
+      ? { projectGroupingMode: shelf.projectGroupingMode as SidebarProjectGroupingMode }
+      : {}),
+    ...(shelf?.collapsedProjectGroups !== undefined
+      ? { collapsedProjectGroups: shelf.collapsedProjectGroups }
+      : {}),
+    ...(snapshotPrefs.threadRowLayout !== undefined
+      ? { threadRowLayout: snapshotPrefs.threadRowLayout }
+      : {}),
+    ...(snapshotPrefs.workspaceSelections !== undefined
+      ? { workspaceSelections: snapshotPrefs.workspaceSelections }
+      : {}),
+  });
+}
+
+export const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   const database = yield* MobileDatabase.MobileDatabase;
   const secureStorage = yield* MobileSecureStorage.MobileSecureStorage;
   const lock = yield* Semaphore.make(1);
   const lastUpdatedAt = yield* Ref.make(0);
+  // Only populated after an authoritative SQLite read or save; degraded fallback reads stay
+  // uncached so a later savePatch re-queries SQLite instead of clobbering saved preferences.
+  const cached = yield* Ref.make(Option.none<Preferences>());
+  let instanceCacheEpoch = cacheResetEpoch;
+
+  const syncCacheReset = Effect.gen(function* () {
+    if (instanceCacheEpoch === cacheResetEpoch) return;
+    instanceCacheEpoch = cacheResetEpoch;
+    yield* Ref.set(cached, Option.none());
+    yield* Ref.set(lastUpdatedAt, 0);
+  });
 
   const parsePayload = (raw: string | null): Preferences | null => {
     if (raw === null || !raw.trim()) return null;
@@ -577,7 +765,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       );
       const fallback = yield* encode(PREFERENCES_FALLBACK_KEY, { payload, updatedAt: timestamp });
       yield* secureStorage.setItem(PREFERENCES_FALLBACK_KEY, fallback);
-      return;
+      return false;
     }
     yield* secureStorage
       .removeItem(PREFERENCES_FALLBACK_KEY)
@@ -588,6 +776,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
           ),
         ),
       );
+    return true;
   });
 
   const loadUnlocked = Effect.gen(function* () {
@@ -600,6 +789,18 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       yield* Effect.logWarning("Database unavailable; loading fallback preferences.").pipe(
         Effect.annotateLogs({ cause: databaseResult.failure }),
       );
+    }
+
+    const storedPreferences = Option.isSome(storedJson)
+      ? parsePayload(storedJson.value.payload)
+      : null;
+
+    // Happy path: SQLite returned valid preferences, so skip the synchronous Keychain fallback
+    // lookup to avoid paying a Keychain IPC round-trip on every cold launch.
+    if (databaseAvailable && storedPreferences !== null && Option.isSome(storedJson)) {
+      yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, storedJson.value.updatedAt));
+      const sanitized = sanitizePreferences(storedPreferences);
+      return { preferences: sanitized, authoritative: true } as const;
     }
 
     const fallbackResult = yield* Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY));
@@ -615,9 +816,6 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     }
 
     const fallback = parseFallback(fallbackJson);
-    const storedPreferences = Option.isSome(storedJson)
-      ? parsePayload(storedJson.value.payload)
-      : null;
     const fallbackIsNewer =
       fallback !== null &&
       (storedPreferences === null ||
@@ -662,11 +860,87 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    return parsed === null ? {} : sanitizePreferences(parsed);
+    return {
+      preferences: parsed === null ? {} : sanitizePreferences(parsed),
+      authoritative: databaseAvailable,
+    } as const;
+  });
+
+  const loadCached = Effect.gen(function* () {
+    yield* syncCacheReset;
+    const current = yield* Ref.get(cached);
+    if (Option.isSome(current)) {
+      return { preferences: current.value, authoritative: true } as const;
+    }
+    const loaded = yield* loadUnlocked;
+    if (loaded.authoritative) {
+      yield* Ref.set(cached, Option.some(loaded.preferences));
+      updateBootSnapshot({ preferences: extractBootSnapshotPreferences(loaded.preferences) });
+    }
+    return loaded;
   });
 
   const load = lock
-    .withPermits(1)(loadUnlocked)
+    .withPermits(1)(loadCached.pipe(Effect.map((loaded) => loaded.preferences)))
+    .pipe(Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })));
+
+  // Post-splash reconciliation checks Keychain once for newer preferences written during a
+  // previous transient SQLite outage, keeping cold-launch SQLite reads free of Keychain IPC.
+  const reconcileFallback = lock
+    .withPermits(1)(
+      Effect.gen(function* () {
+        yield* syncCacheReset;
+        const fallbackResult = yield* Effect.result(
+          secureStorage.getItem(PREFERENCES_FALLBACK_KEY),
+        );
+        if (fallbackResult._tag === "Failure") {
+          yield* Effect.logWarning("Could not inspect the mobile preferences fallback.").pipe(
+            Effect.annotateLogs({ error: fallbackResult.failure }),
+          );
+          return Option.none<Preferences>();
+        }
+        const fallbackJson = fallbackResult.success;
+        if (fallbackJson === null) {
+          return Option.none<Preferences>();
+        }
+
+        const databaseResult = yield* Effect.result(database.loadPreferencesJson);
+        if (databaseResult._tag === "Failure") {
+          return Option.none<Preferences>();
+        }
+        const storedJson = databaseResult.success;
+        const storedPreferences = Option.isSome(storedJson)
+          ? parsePayload(storedJson.value.payload)
+          : null;
+        const fallback = parseFallback(fallbackJson);
+        const fallbackIsNewer =
+          fallback !== null &&
+          (storedPreferences === null ||
+            (Option.isSome(storedJson) && fallback.updatedAt > storedJson.value.updatedAt));
+
+        if (fallbackIsNewer) {
+          yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, fallback.updatedAt));
+          const saved = yield* saveJson(fallback.payload, fallback.updatedAt);
+          const sanitized = sanitizePreferences(fallback.preferences);
+          if (saved) {
+            yield* Ref.set(cached, Option.some(sanitized));
+            updateBootSnapshot({ preferences: extractBootSnapshotPreferences(sanitized) });
+          }
+          return Option.some(sanitized);
+        }
+
+        yield* secureStorage
+          .removeItem(PREFERENCES_FALLBACK_KEY)
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not remove a stale mobile preferences fallback.").pipe(
+                Effect.annotateLogs({ error }),
+              ),
+            ),
+          );
+        return Option.none<Preferences>();
+      }),
+    )
     .pipe(Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })));
 
   const update = Effect.fn("MobilePreferencesStore.update")(
@@ -674,14 +948,18 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       lock
         .withPermits(1)(
           Effect.gen(function* () {
-            const current = yield* loadUnlocked;
+            const loaded = yield* loadCached;
             const patch = yield* Effect.try({
-              try: () => transform(current),
+              try: () => transform(loaded.preferences),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
             });
-            const next: Preferences = { ...current, ...patch };
+            const next: Preferences = { ...loaded.preferences, ...patch };
             const payload = yield* encode(PREFERENCES_KEY, next);
-            yield* saveJson(payload);
+            const savedToDatabase = yield* saveJson(payload);
+            if (savedToDatabase && loaded.authoritative) {
+              yield* Ref.set(cached, Option.some(next));
+              updateBootSnapshot({ preferences: extractBootSnapshotPreferences(next) });
+            }
             return next;
           }),
         )
@@ -694,6 +972,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
 
   return MobilePreferencesStore.of({
     load,
+    reconcileFallback,
     update,
     savePatch: Effect.fn("MobilePreferencesStore.savePatch")((patch) => update(() => patch)),
   });

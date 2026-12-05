@@ -1,3 +1,4 @@
+import { Atom } from "effect/reactivity";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -94,5 +95,40 @@ it("/ ranks a skill whose name matches exactly above skills that only mention it
   await act(async () => root.render(<Probe />));
 
   expect(menu?.items[0]?.id).toBe("skill:review");
+  act(() => root.unmount());
+});
+
+it("subscribes to threadShellsAtom only while an @ mention trigger is active", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  let reads = 0;
+  const threadShellsAtom = Atom.make(() => {
+    reads += 1;
+    return [];
+  });
+  function Probe(props: { readonly draftMessage: string }) {
+    useComposerCommandMenu({
+      draftMessage: props.draftMessage,
+      ownerKey: "draft",
+      environmentId: null,
+      threadShellsAtom,
+      projectCwd: null,
+      selectedProviderStatus: null,
+      hasThread: true,
+      hasCompactableConversation: false,
+      onChangeDraftMessage: vi.fn(),
+      onOpenModelPicker: vi.fn(),
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Probe draftMessage="plain message" />));
+  expect(reads).toBe(0);
+
+  await act(async () => root.render(<Probe draftMessage="/mod" />));
+  expect(reads).toBe(0);
+
+  await act(async () => root.render(<Probe draftMessage="check @foo" />));
+  expect(reads).toBe(1);
   act(() => root.unmount());
 });

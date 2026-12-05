@@ -33,7 +33,13 @@ export function getProjectFaviconCacheKey(
 }
 
 export function isProjectFaviconFallbackUrl(url: string | null | undefined): boolean {
-  if (!url) return false;
+  if (!url || url.startsWith("data:")) {
+    return false;
+  }
+  // URL parsing strips ASCII tabs/newlines, so only skip URL construction when none are present.
+  if (!url.includes(PROJECT_FAVICON_FALLBACK_MARKER) && !/[\t\n\r]/.test(url)) {
+    return false;
+  }
 
   try {
     const pathname = new URL(url, "https://t3.invalid").pathname;
