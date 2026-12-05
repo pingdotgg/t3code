@@ -43,8 +43,8 @@ and the server log says which variable.
 A key an agent saved shows in the file as an empty value with `"valueRedacted": true`. Leave that
 line as it is to keep the key. Keys are stored under the server's name, so after renaming a server,
 ask an agent to set its keys again. T3 Code reads a value you write as written: a key typed into the
-file reaches the server as written. Header values show hidden in the app, and the next settings save
-moves them to the secret store.
+file reaches the server as written. Header values and OAuth client secrets show hidden in the app,
+and the next settings save moves them to the secret store.
 
 Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows
 a notice with a **Sign in** button. Some, such as Google's, only accept a client you registered with
