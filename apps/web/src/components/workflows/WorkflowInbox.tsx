@@ -170,6 +170,9 @@ const LETTER_WIDGETS =
 // run or linked item: those are another view's, whose own Enter must stay theirs.
 const KEY_AREAS: ReadonlySet<FocusArea> = new Set<FocusArea>(["list", "viewer", "control", "page"]);
 
+// The Workflows page in its pane; the pane host around it is the window's main landmark.
+const WORKFLOWS_PAGE = '[data-workspace-area="workflows"]';
+
 const rowId = (key: string) => `workflow-inbox-${encodeURIComponent(key)}`;
 
 interface Answered {
@@ -488,7 +491,8 @@ export function WorkflowInbox({
       if (isEditable(target)) return "field";
       return takesLetters(target) ? "widget" : "control";
     }
-    return root.current?.closest("main")?.contains(target) && !takesLetters(target)
+    // The page, not the window: other panes beside it keep their own keys.
+    return root.current?.closest(WORKFLOWS_PAGE)?.contains(target) && !takesLetters(target)
       ? "page"
       : "outside";
   };
@@ -932,7 +936,7 @@ export function WorkflowInbox({
     const idle =
       active === document.body ||
       (active instanceof Element &&
-        element.closest("main")?.contains(active) === true &&
+        element.closest(WORKFLOWS_PAGE)?.contains(active) === true &&
         !takesLetters(active));
     if (idle) element.focus({ preventScroll: true });
   };
@@ -1933,7 +1937,7 @@ function RunLayer({
     <div
       ref={boxRef}
       inert={covered}
-      className="absolute inset-0 isolate z-10 flex flex-col bg-background surface-grain"
+      className="absolute inset-0 isolate z-10 flex flex-col bg-(--background) surface-grain"
     >
       <div
         ref={scrollRef}
@@ -1987,7 +1991,7 @@ function LinkedViewer({
   return (
     <div
       ref={boxRef}
-      className="absolute inset-0 isolate z-20 flex flex-col bg-background surface-grain"
+      className="absolute inset-0 isolate z-20 flex flex-col bg-(--background) surface-grain"
     >
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-divider px-2">
         <Button size="compact" variant="ghost" onClick={onBack}>

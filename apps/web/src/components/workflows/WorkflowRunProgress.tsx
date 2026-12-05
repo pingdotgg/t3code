@@ -50,10 +50,13 @@ export function WorkflowRunTrack({
           className={cn(
             "relative rounded-full border",
             !ended && index === filled
-              ? cn("size-2 bg-background bg-clip-content p-px ring-2", DOT_TONE[tone])
+              ? cn("size-2 bg-(--background) bg-clip-content p-px ring-2", DOT_TONE[tone])
               : index < filled
-                ? cn("size-1.5", ended ? DOT_TONE[tone] : "border-foreground/70 bg-foreground/70")
-                : "size-1.5 border-border bg-background",
+                ? cn(
+                    "size-1.5",
+                    ended ? DOT_TONE[tone] : "border-muted-foreground bg-muted-foreground",
+                  )
+                : "size-1.5 border-divider bg-(--background)",
           )}
         />
       ))}
