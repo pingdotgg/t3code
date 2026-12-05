@@ -4,7 +4,6 @@ import {
   type EnvironmentId,
   ProjectId,
   type ProjectReadFileResult,
-  type ProjectReadFileRevision,
   type ScopedProjectRef,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -103,26 +102,6 @@ export function createProjectEnvironmentAtoms<R, E>(
     ),
   );
   type ReadFileInput = Omit<EnvironmentRpcInput<typeof WS_METHODS.projectsReadFile>, "ifRevision">;
-  const readFileRevisions = new WeakMap<ProjectReadFileResult, ProjectReadFileRevision>();
-  const sameReadFileResult = (left: ProjectReadFileResult, right: ProjectReadFileResult): boolean =>
-    left.relativePath === right.relativePath &&
-    left.contents === right.contents &&
-    left.byteLength === right.byteLength &&
-    left.truncated === right.truncated &&
-    left.exists === right.exists &&
-    left.readOnly === right.readOnly;
-  const rememberReadFileRevision = (
-    full: ProjectReadFileResult,
-    revision: ProjectReadFileRevision | undefined,
-    previousResult: ProjectReadFileResult | undefined,
-  ): ProjectReadFileResult => {
-    if (previousResult !== undefined && sameReadFileResult(previousResult, full)) {
-      if (revision !== undefined) readFileRevisions.set(previousResult, revision);
-      return previousResult;
-    }
-    if (revision !== undefined) readFileRevisions.set(full, revision);
-    return full;
-  };
   const readFile = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:projects:read-file",
     // A file can change outside this client, so reopening it reads it again. The idle TTL only
@@ -133,8 +112,7 @@ export function createProjectEnvironmentAtoms<R, E>(
       fileMetadata.seedAfterRead(
         Effect.gen(function* () {
           const previousResult = Option.getOrUndefined(previous);
-          const previousRevision =
-            previousResult === undefined ? null : (readFileRevisions.get(previousResult) ?? null);
+          const previousRevision = previousResult?.revision ?? null;
           const reply = yield* request(WS_METHODS.projectsReadFile, {
             ...input,
             ifRevision: previousRevision,
@@ -149,11 +127,9 @@ export function createProjectEnvironmentAtoms<R, E>(
                 new Error("Server returned unchanged without a revision hint."),
               );
             }
-            const { revision, ...full } = fullReply;
-            return rememberReadFileRevision(full, revision, previousResult);
+            return fullReply;
           }
-          const { revision, ...full } = reply;
-          return rememberReadFileRevision(full, revision, previousResult);
+          return reply;
         }),
         (result, isCurrent) =>
           result.exists === false

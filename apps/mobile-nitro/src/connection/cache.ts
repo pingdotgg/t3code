@@ -240,6 +240,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     removeVcsRefs: Effect.fn("NitroCache.removeVcsRefs")(() => Effect.void),
     clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
     clear: Effect.fn("NitroCache.clear")((environmentId) => {
+      threadWriteOrder.clearEnvironment(environmentId);
       sharedQueryStore.clearEnvironment(environmentId);
       return remove(paths.environment(environmentId), "clear-environment");
     }),

@@ -2236,6 +2236,62 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
+  it.effect("does not announce empty requests when confirmedDeleted races with loadEarlier", () =>
+    Effect.gen(function* () {
+      const announced: ThreadRequestsResolved[] = [];
+      yield* Effect.acquireRelease(
+        Effect.sync(() => onThreadRequestsResolved((event) => announced.push(event))),
+        (unsubscribe) => Effect.sync(unsubscribe),
+      );
+      const historyStarted = yield* Deferred.make<void>();
+      const releaseHistory = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        cached: PROJECTION_WITH_QUESTION,
+        cachedHistory: { historyCursor: "older", hasMoreHistory: true },
+        historyHttpClient: HttpClient.make((request) =>
+          Deferred.succeed(historyStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseHistory)),
+            Effect.as(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  JSON.stringify({
+                    items: [],
+                    subagents: [],
+                    nextCursor: null,
+                    hasMoreHistory: false,
+                  }),
+                  { status: 200, headers: { "content-type": "application/json" } },
+                ),
+              ),
+            ),
+          ),
+        ),
+        httpSnapshot: { _tag: "missing" },
+      });
+
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      announced.length = 0;
+
+      const loading = yield* harness.loadEarlier().pipe(Effect.forkScoped);
+      yield* Deferred.await(historyStarted);
+
+      yield* Queue.offer(
+        harness.inputs,
+        new OrchestrationV2GetThreadProjectionError({
+          threadId: THREAD_ID,
+          message: "Deleted on host",
+          confirmedDeleted: true,
+        }),
+      );
+      yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
+
+      yield* Deferred.succeed(releaseHistory, undefined);
+      expect(yield* Fiber.join(loading)).toEqual({ _tag: "noop" });
+      expect(announced).toEqual([]);
+    }),
+  );
+
   it.effect(
     "reloads a mounted deleted thread once when thread.created arrives without advancing cursor past ignored events",
     () =>

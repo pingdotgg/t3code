@@ -302,8 +302,13 @@ function writeDatabaseValueOnConnection(
   storeName: string,
   key: IDBValidKey,
   value: unknown,
+  shouldProceed?: () => boolean,
 ) {
   return Effect.callback<void, ConnectionTransientError>((resume) => {
+    if (shouldProceed !== undefined && !shouldProceed()) {
+      resume(Effect.void);
+      return;
+    }
     try {
       const transaction = database.transaction(storeName, "readwrite");
       // Commit failures can fire abort without error; every failed write fires abort.
@@ -328,8 +333,13 @@ function removeDatabaseValueOnConnection(
   database: IDBDatabase,
   storeName: string,
   key: IDBValidKey,
+  shouldProceed?: () => boolean,
 ) {
   return Effect.callback<void, ConnectionTransientError>((resume) => {
+    if (shouldProceed !== undefined && !shouldProceed()) {
+      resume(Effect.void);
+      return;
+    }
     try {
       const transaction = database.transaction(storeName, "readwrite");
       transaction.addEventListener("abort", () => {
@@ -473,15 +483,21 @@ function writeDatabaseValue(
   storeName: string,
   key: IDBValidKey,
   value: unknown,
+  shouldProceed?: () => boolean,
 ) {
   return withDatabase(database, (opened) =>
-    writeDatabaseValueOnConnection(opened, storeName, key, value),
+    writeDatabaseValueOnConnection(opened, storeName, key, value, shouldProceed),
   );
 }
 
-function removeDatabaseValue(database: DatabaseHandle, storeName: string, key: IDBValidKey) {
+function removeDatabaseValue(
+  database: DatabaseHandle,
+  storeName: string,
+  key: IDBValidKey,
+  shouldProceed?: () => boolean,
+) {
   return withDatabase(database, (opened) =>
-    removeDatabaseValueOnConnection(opened, storeName, key),
+    removeDatabaseValueOnConnection(opened, storeName, key, shouldProceed),
   );
 }
 
@@ -1017,8 +1033,9 @@ export const layer = Layer.effectContext(
           if (!isLatest()) return;
           // An older copy of a thread now too large to keep would paint stale on reopen.
           yield* Option.match(encoded, {
-            onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
-            onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
+            onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key, isLatest),
+            onSome: (payload) =>
+              writeDatabaseValue(database, THREAD_STORE_NAME, key, payload, isLatest),
           });
         },
         Effect.mapError((cause) =>

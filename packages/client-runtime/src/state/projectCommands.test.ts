@@ -265,6 +265,23 @@ describe("writeFile metadata", () => {
         expect(h.readInputs).toEqual([{ ifRevision: null }, { ifRevision: "rev-1" }]);
         expect(second).toBe(first);
         expect(h.registry.get(overlay)).toBeNull();
+
+        // After the file changes, structural sharing must retain the new revision for later refreshes.
+        h.readResponse.contents = "new";
+        h.readResponse.revision = "rev-2";
+        h.registry.refresh(query);
+        const third = yield* read();
+        expect(third.contents).toBe("new");
+
+        h.registry.refresh(query);
+        const fourth = yield* read();
+        expect(h.readInputs).toEqual([
+          { ifRevision: null },
+          { ifRevision: "rev-1" },
+          { ifRevision: "rev-1" },
+          { ifRevision: "rev-2" },
+        ]);
+        expect(fourth).toBe(third);
       }),
   );
 });

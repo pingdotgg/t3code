@@ -499,6 +499,7 @@ export const ProjectReadFileResult = Schema.Struct({
   exists: Schema.optional(Schema.Boolean),
   // True when a link takes a workspace path outside the root, where writes are refused.
   readOnly: Schema.optional(Schema.Boolean),
+  revision: Schema.optional(ProjectReadFileRevision),
 });
 export type ProjectReadFileResult = typeof ProjectReadFileResult.Type;
 
@@ -507,10 +508,7 @@ export const ProjectReadFileWireResult = Schema.Union([
     unchanged: Schema.Literal(true),
     revision: ProjectReadFileRevision,
   }),
-  Schema.Struct({
-    ...ProjectReadFileResult.fields,
-    revision: Schema.optional(ProjectReadFileRevision),
-  }),
+  ProjectReadFileResult,
 ]);
 export type ProjectReadFileWireResult = typeof ProjectReadFileWireResult.Type;
 
