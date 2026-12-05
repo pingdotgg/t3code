@@ -505,6 +505,17 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               aria-description={triggerTitle}
               onClick={() => openModelPickerFromQuickSettings()}
             >
+              {activeEntry ? (
+                <ProviderInstanceIcon
+                  driverKind={activeEntry.driverKind}
+                  displayName={activeEntry.displayName}
+                  accentColor={activeEntry.accentColor}
+                  acpRegistryAgentId={activeEntry.acpRegistryAgentId}
+                  acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
+                  className="size-5"
+                  iconClassName="size-5"
+                />
+              ) : null}
               <span className="flex min-w-0 flex-1 flex-col items-start">
                 <span className="text-xs text-muted-foreground">
                   <T>Model</T>

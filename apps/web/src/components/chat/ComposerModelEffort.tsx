@@ -348,38 +348,59 @@ export function ComposerQuickReasoningControl({ input }: { readonly input: Trait
     );
   }
   const label = resolveReasoningChoiceLabel(current.id, current.label, resolve);
+  const last = choices.length - 1;
+  // Track positions: the 2rem thumb sits inside a 2.25rem track with a 0.125rem inset.
+  const at = (step: number) => `calc((100% - 2.25rem) * ${step / last})`;
   return (
-    <div className="border-b border-border/70 px-1 py-2">
-      <div className="mb-2 flex items-center justify-between gap-3">
+    <div className="px-1 pt-1 pb-2">
+      <div className="sr-only">
         <PopoverTitle>
           <T>Reasoning effort</T>
         </PopoverTitle>
-        <span className="text-xs font-medium">{label}</span>
       </div>
-      <input
-        data-composer-quick-effort
-        type="range"
-        className="h-6 w-full cursor-pointer accent-foreground"
-        min={0}
-        max={choices.length - 1}
-        step={1}
-        value={index}
-        aria-label={gt("Reasoning effort")}
-        aria-valuetext={label}
-        onChange={(event) => {
-          const next = choices[event.currentTarget.valueAsNumber];
-          if (next && next.id !== selectedId) traits.changeSelect(descriptor, next.id);
-        }}
-      />
-      <div aria-hidden="true" className="flex justify-between gap-2 text-xs text-muted-foreground">
-        {choices.map((choice) => (
+      <p aria-hidden="true" className="mb-3 text-center text-lg font-medium text-primary">
+        {label}
+      </p>
+      <div className="relative h-9">
+        <input
+          data-composer-quick-effort
+          type="range"
+          className="peer absolute inset-0 z-10 m-0 size-full cursor-pointer appearance-none opacity-0 [&::-moz-range-thumb]:size-8 [&::-webkit-slider-thumb]:size-8 [&::-webkit-slider-thumb]:appearance-none"
+          min={0}
+          max={last}
+          step={1}
+          value={index}
+          aria-label={gt("Reasoning effort")}
+          aria-valuetext={label}
+          onChange={(event) => {
+            const next = choices[event.currentTarget.valueAsNumber];
+            if (next && next.id !== selectedId) traits.changeSelect(descriptor, next.id);
+          }}
+        />
+        <div aria-hidden="true" className="absolute inset-0 rounded-full bg-muted">
+          <div
+            className="absolute inset-y-0 left-0 rounded-full bg-primary"
+            style={{ width: `calc(${at(index)} + 2.25rem)` }}
+          />
+          {choices.map((choice, step) => (
+            <span
+              key={choice.id}
+              className={cn(
+                "absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full",
+                step < index ? "bg-primary-foreground/60" : "bg-muted-foreground/50",
+              )}
+              style={{ left: `calc(${at(step)} + 1.125rem)` }}
+            />
+          ))}
           <span
-            key={choice.id}
-            className={cn("truncate", choice.id === selectedId && "text-foreground")}
-          >
-            {resolveReasoningChoiceLabel(choice.id, choice.label, resolve)}
-          </span>
-        ))}
+            className="absolute top-0.5 size-8 rounded-full bg-white shadow-md ring-1 ring-black/5"
+            style={{ left: `calc(${at(index)} + 0.125rem)` }}
+          />
+        </div>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-inset"
+        />
       </div>
     </div>
   );
