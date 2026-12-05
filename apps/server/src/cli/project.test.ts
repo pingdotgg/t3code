@@ -160,6 +160,29 @@ it.live("uses the literal folder when a relative project path starts with a spac
   }).pipe(Effect.provide(layerCliRuntime)),
 );
 
+it.effect.each([
+  { basename: "deps ", name: "deps" },
+  { basename: "   ", name: "folder" },
+])("tracks the exact absolute folder with basename $basename", ({ basename, name }) =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+    const baseDir = NodePath.join(cwd, "state");
+    const workspaceRoot = NodePath.join(cwd, "proj");
+    const trackedPath = NodePath.join(cwd, basename);
+    yield* fs.makeDirectory(workspaceRoot);
+    yield* fs.makeDirectory(NodePath.join(cwd, "deps"));
+    yield* fs.makeDirectory(trackedPath);
+
+    yield* runCli(["project", "add", "--base-dir", baseDir, "--track", trackedPath, workspaceRoot]);
+
+    const project = (yield* readProjects(baseDir)).projects[0];
+    if (!project) return assert.fail("Expected the project to be stored.");
+    assert.deepEqual(project.trackedFolders, [{ path: trackedPath, name }]);
+  }).pipe(Effect.provide(layerCliRuntime)),
+);
+
 it.effect.each(["", "   "])(
   "refuses a blank project path (%j) instead of adding this folder",
   (path) =>
@@ -386,6 +409,33 @@ const makeProjectLookupFixture = Effect.fn("ProjectCliTest.makeProjectLookupFixt
   assert.isDefined(project);
   return { baseDir, workspaceRoot, project: project! };
 });
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+  "rejects adding the same Windows folder with different letter case",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+      const alternate = NodePath.join(NodePath.dirname(workspaceRoot), "Workspace");
+      assert.isTrue(yield* fs.exists(alternate));
+
+      const duplicate = yield* runCli(["project", "add", alternate, "--base-dir", baseDir]).pipe(
+        Effect.result,
+      );
+
+      assert.equal((yield* readProjects(baseDir)).projects.length, 1);
+      assert.equal(duplicate._tag, "Failure");
+      assert.include(
+        duplicate._tag === "Failure" ? duplicate.failure.message : "",
+        "An active project already exists",
+      );
+      yield* runCli(["project", "rename", alternate, "Renamed", "--base-dir", baseDir]);
+      assert.deepEqual(
+        (yield* readProjects(baseDir)).projects.map(({ id, title }) => ({ id, title })),
+        [{ id: project.id, title: "Renamed" }],
+      );
+    }).pipe(Effect.provide(layerCliRuntime)),
+);
 
 it.effect.each([
   { label: "keeps its title", args: [], expectedTitle: undefined, named: false },

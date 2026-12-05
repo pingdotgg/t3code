@@ -23,10 +23,20 @@ function citationLabel(path: string): string {
 const ABSOLUTE_OR_URI_PATH_PATTERN =
   /^(?:[a-z]:[\\/]|[\\/]|[a-z][a-z\d+.-]*:\/\/|(?:file|sandbox):\/)/i;
 const COLON_BEFORE_SLASH_PATTERN = /^[^/]*:/;
+const FILE_URL_PATTERN = /^file:\//i;
 
-function markdownDestinationPath(path: string): string {
-  const destination = path
-    .replaceAll("%", "%25")
+function decodeFileUrl(path: string): string | null {
+  if (!FILE_URL_PATTERN.test(path)) return null;
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return null;
+  }
+}
+
+function markdownDestinationPath(path: string, isEncoded: boolean): string {
+  // A file URL is already percent-encoded; escaping its `%` again would name a different file.
+  const destination = (isEncoded ? path : path.replaceAll("%", "%25"))
     .replaceAll("#", "%23")
     .replaceAll("?", "%3F")
     .replace(/^\s+|\s+$/g, (whitespace) => encodeURIComponent(whitespace));
@@ -47,17 +57,21 @@ export function resolveCodexFileCitationLink(
   if (!path?.trim()) return null;
 
   const lineRangeStart = positiveInteger(attributes?.line_range_start);
-  const destinationPath = markdownDestinationPath(path);
+  const decodedFileUrl = decodeFileUrl(path);
+  const destinationPath = markdownDestinationPath(path, decodedFileUrl !== null);
   return {
     path,
     href: lineRangeStart === undefined ? destinationPath : `${destinationPath}#L${lineRangeStart}`,
-    label: citationLabel(path),
+    label: citationLabel(decodedFileUrl ?? path),
     ...(lineRangeStart === undefined ? {} : { lineRangeStart }),
   };
 }
 
 function markdownLabel(value: string): string {
-  return value.replace(/[\\[\]*_`~<&|]/g, "\\$&");
+  return value
+    .replace(/[\\[\]*_`~<&|$^]/g, "\\$&")
+    .replaceAll("\r", "&#13;")
+    .replaceAll("\n", "&#10;");
 }
 
 function markdownDestination(value: string): string {

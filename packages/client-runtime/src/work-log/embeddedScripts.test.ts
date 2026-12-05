@@ -92,16 +92,34 @@ describe("embeddedScripts", () => {
   });
 
   it.each([
+    `fish -C 'echo init' -c 'echo hi'`,
+    `fish -d debug -D 3 -c 'echo hi'`,
+    `fish --profile-startup startup.log --debug-output=debug.log -ic 'echo hi'`,
+  ])("finds the fish inline script after value options: %s", (command) => {
+    expect(scriptsOf(command)).toEqual([["fish", "echo hi", "echo hi"]]);
+  });
+
+  it.each([
     [`bash -Ec 'echo hi'`, "shellscript", "echo hi"],
     [`bash -euo pipefail -c 'echo hi'`, "shellscript", "echo hi"],
     [`bash +x -c 'echo hi'`, "shellscript", "echo hi"],
     [`bash -c -- -e`, "shellscript", "-e"],
+    [`bash -s -c 'echo 1' <<'EOF'\necho 2\nEOF`, "shellscript", "echo 1"],
     [`sh --rcfile /dev/null -c 'echo SCRIPT'`, "shellscript", "echo SCRIPT"],
+    [`zsh -conoclobber 'echo hi'`, "shellscript", "echo hi"],
+    [`zsh -Oc 'echo hi'`, "shellscript", "echo hi"],
+    [`zsh -ofunctionargzero -c 'echo hi'`, "shellscript", "echo hi"],
+    [`zsh --emulate sh -c 'echo hi'`, "shellscript", "echo hi"],
     [`fish -c -e "python3 -c 'print(1)'"`, "fish", "-e"],
+    [`fish -lc 'echo hi'`, "fish", "echo hi"],
+    [`fish -iNc'echo hi'`, "fish", "echo hi"],
     [`python3 -c 'print(1)'`, "python", "print(1)"],
     [`py -3 -c 'print(1)'`, "python", "print(1)"],
     [`"C:\\Program Files\\Python312\\python.exe" -c 'print(1)'`, "python", "print(1)"],
     [`node --eval "process.exit(0)"`, "javascript", "process.exit(0)"],
+    [`node -p "1 + 2"`, "javascript", "1 + 2"],
+    [`node -p -e "1 + 2"`, "javascript", "1 + 2"],
+    [`node --print --eval "1 + 2"`, "javascript", "1 + 2"],
     [`bun -e 'console.log(Bun.version)'`, "typescript", "console.log(Bun.version)"],
     [`deno eval 'console.log(1)'`, "typescript", "console.log(1)"],
     [`deno eval --config deno.json 'console.log(1)'`, "typescript", "console.log(1)"],
@@ -119,13 +137,35 @@ describe("embeddedScripts", () => {
     ],
     [`node --env-file-if-exists .env.local -e 'console.log(1)'`, "javascript", "console.log(1)"],
     [`node --experimental-loader ./loader.mjs -e 'console.log(1)'`, "javascript", "console.log(1)"],
+    [`node --title 'build job' -e 'console.log(42)'`, "javascript", "console.log(42)"],
+    [`node --inspect-port 9234 -e 'console.log(42)'`, "javascript", "console.log(42)"],
+    [
+      `node --dns-result-order ipv4first --icu-data-dir /tmp --v8-pool-size 2 --trace-event-file-pattern /dev/null --test-name-pattern foo --test-reporter spec --heapsnapshot-signal SIGUSR2 -e 'console.log(42)'`,
+      "javascript",
+      "console.log(42)",
+    ],
+    [
+      `node --disable-warning ExperimentalWarning -e 'console.log(42)'`,
+      "javascript",
+      "console.log(42)",
+    ],
+    [`node --unhandled-rejections strict -e 'console.log(42)'`, "javascript", "console.log(42)"],
+    [`node --redirect-warnings /dev/null -e 'console.log(42)'`, "javascript", "console.log(42)"],
     [`ruby -e 'puts 1'`, "ruby", "puts 1"],
     [`ruby -I lib -e 'puts 1'`, "ruby", "puts 1"],
+    [`ruby -E UTF-8 -e 'puts 1'`, "ruby", "puts 1"],
+    [`ruby --encoding UTF-8 -e 'puts 1'`, "ruby", "puts 1"],
+    [`ruby --external-encoding UTF-8 -e 'puts 1'`, "ruby", "puts 1"],
+    [`ruby --internal-encoding UTF-8 -e 'puts 1'`, "ruby", "puts 1"],
+    [`ruby --enable frozen-string-literal -e 'puts 1'`, "ruby", "puts 1"],
+    [`ruby --disable gems -e 'puts 1'`, "ruby", "puts 1"],
+    [`ruby -wE UTF-8 -e 'puts 1'`, "ruby", "puts 1"],
     [`ruby -ne 'print if /foo/' input.txt`, "ruby", "print if /foo/"],
     [`python3 -uc 'print(1)'`, "python", "print(1)"],
     [`python3 -c'print(1)'`, "python", "print(1)"],
     [`python3 -uc'print(1)'`, "python", "print(1)"],
     [`python3 -uXdev -c'print(42)'`, "python", "print(42)"],
+    [`python3 --check-hash-based-pycs always -c 'print(42)'`, "python", "print(42)"],
     [`node -pe 'process.version'`, "javascript", "process.version"],
     [`perl -E 'say 1'`, "perl", "say 1"],
     [`perl -e'print 1'`, "perl", "print 1"],
@@ -142,9 +182,34 @@ describe("embeddedScripts", () => {
     [`ruby -Kue'puts 42'`, "ruby", "puts 42"],
     [`ruby -e'puts 1' -- -e'puts 2'`, "ruby", "puts 1"],
     [`sqlite3 app.db "select * from users"`, "sql", "select * from users"],
+    [`duckdb -s 'SELECT 42'`, "sql", "SELECT 42"],
+    [`duckdb -newline -s app.db 'SELECT 42'`, "sql", "SELECT 42"],
     [`pwsh -NoProfile -Command "Get-ChildItem"`, "powershell", "Get-ChildItem"],
+    [
+      `osascript -e 'tell application "Finder" to activate'`,
+      "applescript",
+      'tell application "Finder" to activate',
+    ],
+    [
+      `osascript -l JavaScript -e 'Application("Finder").activate()'`,
+      "javascript",
+      'Application("Finder").activate()',
+    ],
+    [
+      `osascript -lJavaScript <<'EOF'\nApplication("Finder").activate()\nEOF`,
+      "javascript",
+      'Application("Finder").activate()\n',
+    ],
+    [`osascript -l JavaScript -l AppleScript -e 'beep'`, "applescript", "beep"],
     [`env FOO=1 sudo -u bob python3 -c 'print(1)'`, "python", "print(1)"],
     [`env -- FOO=1 python3 -c 'print(1)'`, "python", "print(1)"],
+    [`env -iu UNUSED python3 -c 'print(42)'`, "python", "print(42)"],
+    [`env -iuUNUSED python3 -c 'print(42)'`, "python", "print(42)"],
+    [`sudo -Eu bob python3 -c 'print(1)'`, "python", "print(1)"],
+    [`sudo -nHu postgres psql -c 'select 1'`, "sql", "select 1"],
+    [`sudo -S -p '' python3 -c 'print(1)'`, "python", "print(1)"],
+    [`sudo -Sp '' python3 -c 'print(1)'`, "python", "print(1)"],
+    [`sudo -h localhost python3 -c 'print(1)'`, "python", "print(1)"],
     [`timeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
     [`gtimeout 30 python3 -c 'print(1)'`, "python", "print(1)"],
     [`timeout -k 5 30s node -e 'console.log(1)'`, "javascript", "console.log(1)"],
@@ -155,6 +220,7 @@ describe("embeddedScripts", () => {
     [`timeout 30 env FOO=1 python3 -c 'print(1)'`, "python", "print(1)"],
     [`node --eval="process.exit(0)"`, "javascript", "process.exit(0)"],
     [`psql --command='select 1'`, "sql", "select 1"],
+    [`psql -c 'select 1' <<'EOF'\nselect 2;\nEOF`, "sql", "select 1"],
     [`mysql -c -e 'select 1'`, "sql", "select 1"],
     [`psql -Atc 'select 1'`, "sql", "select 1"],
     [`mysql -Ne 'select 1'`, "sql", "select 1"],
@@ -180,6 +246,13 @@ describe("embeddedScripts", () => {
         ["ruby", "puts 2", "puts 2"],
       ],
     ],
+    [
+      `osascript -l JavaScript -e 'const app = Application("Finder")' -e 'app.activate()'`,
+      [
+        ["javascript", 'const app = Application("Finder")', 'const app = Application("Finder")'],
+        ["javascript", "app.activate()", "app.activate()"],
+      ],
+    ],
   ])("finds repeated inline scripts in %s", (command, expected) => {
     expect(scriptsOf(command)).toEqual(expected);
   });
@@ -195,10 +268,31 @@ describe("embeddedScripts", () => {
   );
 
   it.each([
+    [`psql -c 'select 1' -f - <<'EOF'\nselect 2;\nEOF`, ["select 1", "select 2;\n"]],
+    [`psql --command='select 1' -f - <<< 'select 2;'`, ["select 1", "select 2;"]],
+  ])("highlights both inline and stdin SQL in %s", (command, expected) => {
+    expect(scriptsOf(command).map(([language, text]) => [language, text])).toEqual(
+      expected.map((text) => ["sql", text]),
+    );
+  });
+
+  it.each([
     ["the file `cat` writes", `cat > src/app.ts <<'EOF'\nconst a = 1;\nEOF`, "typescript"],
     ["the file `tee` writes", `tee -a config.json <<EOF\n{}\nEOF`, "json"],
     ["its delimiter", `kubectl apply -f - <<'YAML'\nkind: Pod\nYAML`, "yaml"],
     ["the shell reading it", `bash <<'EOF'\necho hi\nEOF`, "shellscript"],
+    ["Node.js with -p", `node -p <<'EOF'\n1 + 2\nEOF`, "javascript"],
+    [
+      "a shell reading stdin with -s and operands",
+      `bash -euxs -- prod <<'EOF'\necho "$1"\nEOF`,
+      "shellscript",
+    ],
+    ["zsh with -onoclobber", `zsh -onoclobber <<'EOF'\necho hi\nEOF`, "shellscript"],
+    ["zsh with --emulate", `zsh --emulate sh <<'EOF'\necho hi\nEOF`, "shellscript"],
+    ["psql reading stdin with -f -", `psql -f - <<'EOF'\nselect 1;\nEOF`, "sql"],
+    ["psql reading stdin with --file=-", `psql --file=- <<'EOF'\nselect 1;\nEOF`, "sql"],
+    ["psql reading stdin with attached -f-", `psql -Atf- <<'EOF'\nselect 1;\nEOF`, "sql"],
+    ["psql mixing a file and -f -", `psql -f schema.sql -f - <<'EOF'\nselect 1;\nEOF`, "sql"],
   ])("takes a heredoc's language from %s", (_source, command, language) => {
     expect(scriptsOf(command).map(([lang]) => lang)).toEqual([language]);
   });
@@ -238,6 +332,10 @@ describe("embeddedScripts", () => {
     ["a bare psql -c before a heredoc", `psql -c <<'EOF'\nselect 1;\nEOF`],
     ["a psql -d database named c", `psql -dc 'select 1'`],
     ["a bundled psql -f script file", `psql -Atf query.sql <<'EOF'\nselect 1;\nEOF`],
+    ["a bare psql -f before a heredoc", `psql -f <<'EOF'\nselect 1;\nEOF`],
+    ["a psql -f - followed by a bare -f before a heredoc", `psql -f - -f <<'EOF'\nselect 1;\nEOF`],
+    ["a duckdb -f - before a heredoc", `duckdb -f - <<'EOF'\nselect 1;\nEOF`],
+    ["a fish -C init command named c", `fish -Cc 'echo hi'`],
     ["a shell whose -c has no script, before a heredoc", `sh -c -- <<'EOF'\necho hi\nEOF`],
     [
       "a shell whose -c has only trailing options before a heredoc",
@@ -251,6 +349,10 @@ describe("embeddedScripts", () => {
       "a shell with a GNU long option after -c",
       `bash -c --rcfile /dev/null "python3 -c 'print(1)'"`,
     ],
+    ["a shell with a GNU long option after -s", `bash -s --norc prod <<'EOF'\necho hi\nEOF`],
+    ["a zsh -o option name containing s", `zsh -oshwordsplit run.sh <<'EOF'\necho hi\nEOF`],
+    ["a ksh -o option name containing c", `ksh -onoclobber run.sh`],
+    ["a shell clearing -s with +s", `dash -s +s run.sh <<'EOF'\necho hi\nEOF`],
     ["a heredoc `cat` sends to stdout while stderr goes to a file", `cat 2>log.ts <<'EOF'\nx\nEOF`],
   ])("finds nothing for %s", (_case, command) => {
     expect(scriptsOf(command)).toEqual([]);
