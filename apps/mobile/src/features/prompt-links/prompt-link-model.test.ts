@@ -2,10 +2,24 @@ import { parseNewThreadLink } from "@t3tools/shared/promptLinks";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  promptLinkNotice,
   promptLinkSearchFromParams,
   stepPendingPromptLink,
   withoutPromptLinkParams,
 } from "./prompt-link-model";
+
+describe("promptLinkNotice", () => {
+  it("omits the prompt warning when the link carries no prompt", () => {
+    const input = { hasPrompt: false, hiddenCharacters: 0, pullRequestUnavailable: 123 };
+
+    expect(promptLinkNotice(input)).toBe(
+      "Pull request #123 could not be loaded, so this task starts from your default branch.",
+    );
+    expect(promptLinkNotice({ hiddenCharacters: 0, pullRequestUnavailable: 123 })).toBe(
+      "This prompt came from a link. Read it before you send.\n\nPull request #123 could not be loaded, so this task starts from your default branch.",
+    );
+  });
+});
 
 describe("promptLinkSearchFromParams", () => {
   it("round-trips decoded route params into the shared parser", () => {

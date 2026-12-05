@@ -278,6 +278,7 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
   if (request.prompt || pullRequestUnavailable !== null || modelUnavailable) {
     showPromptLinkNotice(
       promptLinkNotice({
+        hasPrompt: request.prompt !== null,
         hiddenCharacters: request.prompt?.hiddenCharacters ?? 0,
         modelUnavailable,
         pullRequestUnavailable,
