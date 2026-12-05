@@ -303,6 +303,11 @@ function SidebarRowLayoutEditor({
       onFinish: () => {
         sensorRef.current = null;
       },
+      // A quick release can come before its last move: the drop aims at the release point.
+      onDrop: (point) => {
+        pointerRef.current = point;
+        return false;
+      },
     }),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture Escape before child popups and release the sensor when the editor unmounts.
