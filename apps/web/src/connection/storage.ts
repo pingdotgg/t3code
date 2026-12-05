@@ -15,7 +15,7 @@ import {
   replaceCatalogValue,
   Persistence,
   ThreadTriageOutboxStore,
-  makeStoredShellSnapshotEncoder,
+  makeIncrementalShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
 } from "@t3tools/client-runtime/platform";
@@ -32,7 +32,13 @@ import {
   pullRequestRoutingPermissionFor,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
-import { EnvironmentId, ServerConfig, ThreadId, VcsListRefsResult } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type OrchestrationV2ThreadShell,
+  ServerConfig,
+  ThreadId,
+  VcsListRefsResult,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -48,9 +54,11 @@ import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
 const DATABASE_NAME = "t3code:connection-runtime";
-const DATABASE_VERSION = 5;
+const DATABASE_VERSION = 6;
 const CATALOG_STORE_NAME = "catalog";
 const SHELL_STORE_NAME = "shell";
+const SHELL_ROWS_STORE_NAME = "shell-rows";
+const SHELL_COLD_WRITE_BATCH_SIZE = 128;
 const THREAD_STORE_NAME = "thread";
 const SERVER_CONFIG_STORE_NAME = "server-config";
 const VCS_REFS_STORE_NAME = "vcs-refs";
@@ -91,7 +99,50 @@ const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDoc
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
 const encodeConnectionCatalogDocument = Schema.encodeEffect(ConnectionCatalogDocumentJson);
 const decodeStoredShellSnapshot = Schema.decodeUnknownEffect(StoredShellSnapshotJson);
+const decodeStoredShellSnapshotObject = Schema.decodeUnknownEffect(StoredShellSnapshot);
 const decodeStoredThreadSnapshot = Schema.decodeUnknownEffect(StoredThreadSnapshotJson);
+
+interface StoredIncrementalShellManifest {
+  readonly format: "incremental-v1";
+  readonly writerId: string;
+  readonly schemaVersion: typeof ORCHESTRATION_CACHE_SCHEMA_VERSION;
+  readonly environmentId: EnvironmentId;
+  readonly snapshot: {
+    readonly schemaVersion: number;
+    readonly snapshotSequence: number;
+    readonly projects: ReadonlyArray<unknown>;
+  };
+  readonly threadIds: ReadonlyArray<string>;
+  readonly archivedThreadIds: ReadonlyArray<string>;
+  readonly origin?: unknown;
+}
+
+const isIncrementalShellManifest = Schema.is(
+  Schema.Struct({
+    format: Schema.Literal("incremental-v1"),
+    writerId: Schema.String,
+    schemaVersion: Schema.Literal(ORCHESTRATION_CACHE_SCHEMA_VERSION),
+    environmentId: EnvironmentId,
+    snapshot: Schema.Struct({
+      schemaVersion: Schema.Number,
+      snapshotSequence: Schema.Number,
+      projects: Schema.Array(Schema.Unknown),
+    }),
+    threadIds: Schema.Array(Schema.String),
+    archivedThreadIds: Schema.Array(Schema.String),
+    origin: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+
+function shellRowKey(environmentId: EnvironmentId, bucket: "t" | "a", threadId: string): string {
+  return `${environmentId}\0${bucket}\0${threadId}`;
+}
+
+function shellRowKeyRange(environmentId: EnvironmentId): IDBKeyRange {
+  return IDBKeyRange.bound(`${environmentId}\0`, `${environmentId}\0\uffff`);
+}
+
+let nextWriterSequence = 0;
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(StoredServerConfigJson);
 const encodeStoredServerConfig = Schema.encodeEffect(StoredServerConfigJson);
 const decodeStoredVcsRefs = Schema.decodeUnknownEffect(StoredVcsRefsJson);
@@ -179,6 +230,9 @@ const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* (
         }
         if (!request.result.objectStoreNames.contains(SHELL_STORE_NAME)) {
           request.result.createObjectStore(SHELL_STORE_NAME);
+        }
+        if (!request.result.objectStoreNames.contains(SHELL_ROWS_STORE_NAME)) {
+          request.result.createObjectStore(SHELL_ROWS_STORE_NAME);
         }
         if (!request.result.objectStoreNames.contains(THREAD_STORE_NAME)) {
           request.result.createObjectStore(THREAD_STORE_NAME);
@@ -391,6 +445,157 @@ function removeDatabaseValuesInRangeOnConnection(
       resume(Effect.fail(catalogError("remove", cause)));
     }
   }).pipe(Effect.withSpan("web.connectionStorage.removeDatabaseValuesInRange"));
+}
+
+function readDatabaseEntriesInRangeOnConnection(
+  database: IDBDatabase,
+  storeName: string,
+  range: IDBKeyRange,
+) {
+  return Effect.callback<Map<string, unknown>, ConnectionTransientError>((resume) => {
+    try {
+      const store = database.transaction(storeName, "readonly").objectStore(storeName);
+      const keysRequest = store.getAllKeys(range);
+      const valuesRequest = store.getAll(range);
+      let keys: IDBValidKey[] | undefined;
+      let values: unknown[] | undefined;
+      let failed = false;
+      const fail = (cause: unknown) => {
+        if (failed) return;
+        failed = true;
+        resume(Effect.fail(catalogError("read", cause)));
+      };
+      const maybeFinish = () => {
+        if (failed || keys === undefined || values === undefined) return;
+        const entries = new Map<string, unknown>();
+        for (let index = 0; index < keys.length; index++) {
+          const key = keys[index];
+          if (typeof key === "string") entries.set(key, values[index]);
+        }
+        resume(Effect.succeed(entries));
+      };
+      keysRequest.addEventListener("error", () =>
+        fail(keysRequest.error ?? m(msg("Unknown IndexedDB read error"))),
+      );
+      valuesRequest.addEventListener("error", () =>
+        fail(valuesRequest.error ?? m(msg("Unknown IndexedDB read error"))),
+      );
+      keysRequest.addEventListener("success", () => {
+        keys = keysRequest.result;
+        maybeFinish();
+      });
+      valuesRequest.addEventListener("success", () => {
+        values = valuesRequest.result;
+        maybeFinish();
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("read", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.readDatabaseEntriesInRange"));
+}
+
+function writeShellRowBatchOnConnection(
+  database: IDBDatabase,
+  puts: ReadonlyArray<readonly [string, unknown]>,
+) {
+  return Effect.callback<void, ConnectionTransientError>((resume) => {
+    try {
+      const transaction = database.transaction(SHELL_ROWS_STORE_NAME, "readwrite");
+      transaction.addEventListener("abort", () => {
+        resume(
+          Effect.fail(
+            catalogError("write", transaction.error ?? m(msg("Unknown IndexedDB write error"))),
+          ),
+        );
+      });
+      transaction.addEventListener("complete", () => {
+        resume(Effect.void);
+      });
+      const store = transaction.objectStore(SHELL_ROWS_STORE_NAME);
+      for (const [key, value] of puts) store.put(value, key);
+    } catch (cause) {
+      resume(Effect.fail(catalogError("write", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.writeShellRowBatch"));
+}
+
+function commitIncrementalShellOnConnection(
+  database: IDBDatabase,
+  environmentId: EnvironmentId,
+  manifest: StoredIncrementalShellManifest,
+  puts: ReadonlyArray<readonly [string, unknown]>,
+  deletes: ReadonlyArray<string>,
+) {
+  return Effect.callback<void, ConnectionTransientError>((resume) => {
+    try {
+      const transaction = database.transaction(
+        [SHELL_STORE_NAME, SHELL_ROWS_STORE_NAME],
+        "readwrite",
+      );
+      transaction.addEventListener("abort", () => {
+        resume(
+          Effect.fail(
+            catalogError("write", transaction.error ?? m(msg("Unknown IndexedDB write error"))),
+          ),
+        );
+      });
+      transaction.addEventListener("complete", () => {
+        resume(Effect.void);
+      });
+      const rowsStore = transaction.objectStore(SHELL_ROWS_STORE_NAME);
+      for (const [key, value] of puts) rowsStore.put(value, key);
+      for (const key of deletes) rowsStore.delete(key);
+      transaction.objectStore(SHELL_STORE_NAME).put(manifest, environmentId);
+    } catch (cause) {
+      resume(Effect.fail(catalogError("write", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.commitIncrementalShell"));
+}
+
+function pruneOrphanShellRowsOnConnection(
+  database: IDBDatabase,
+  environmentId: EnvironmentId,
+  liveKeys: ReadonlySet<string>,
+) {
+  return Effect.callback<void, ConnectionTransientError>((resume) => {
+    try {
+      const transaction = database.transaction(SHELL_ROWS_STORE_NAME, "readwrite");
+      transaction.addEventListener("abort", () => {
+        resume(
+          Effect.fail(
+            catalogError("remove", transaction.error ?? m(msg("Unknown IndexedDB cursor error"))),
+          ),
+        );
+      });
+      transaction.addEventListener("complete", () => {
+        resume(Effect.void);
+      });
+      const request = transaction
+        .objectStore(SHELL_ROWS_STORE_NAME)
+        .openKeyCursor(shellRowKeyRange(environmentId));
+      request.addEventListener("error", () => {
+        resume(
+          Effect.fail(
+            catalogError("remove", request.error ?? m(msg("Unknown IndexedDB cursor error"))),
+          ),
+        );
+      });
+      request.addEventListener("success", () => {
+        const cursor = request.result;
+        if (cursor === null) return;
+        try {
+          if (typeof cursor.key === "string" && !liveKeys.has(cursor.key)) {
+            transaction.objectStore(SHELL_ROWS_STORE_NAME).delete(cursor.key);
+          }
+          cursor.continue();
+        } catch (cause) {
+          resume(Effect.fail(catalogError("remove", cause)));
+        }
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("remove", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.pruneOrphanShellRows"));
 }
 
 // Mirrors mobile's pull-request cache bounds, per environment.
@@ -770,10 +975,19 @@ export const layer = Layer.effectContext(
     );
     const catalog = yield* makeCatalogStore(makeCatalogBackend(database));
     const pullRequestRoutingPermissions = makeBrowserPullRequestRoutingPermissions();
-    // Remembers each thread row's encoding, so a save only encodes rows that changed.
-    const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
+    // Persists only changed thread rows to IndexedDB instead of re-stringifying the entire shell.
+    const incrementalShellEncoder = makeIncrementalShellSnapshotEncoder({
       yieldToHost: yieldToBrowserTask,
     });
+    const shellWriterId = `${yield* Clock.currentTimeMillis}-${++nextWriterSequence}`;
+    const persistedShellByEnv = new Map<
+      EnvironmentId,
+      {
+        writerId: string;
+        threads: Map<ThreadId, OrchestrationV2ThreadShell>;
+        archivedThreads: Map<ThreadId, OrchestrationV2ThreadShell>;
+      }
+    >();
     const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({
       format: "full",
       yieldToHost: yieldToBrowserTask,
@@ -894,26 +1108,105 @@ export const layer = Layer.effectContext(
     });
     const cacheStore = Persistence.EnvironmentCacheStore.of({
       loadShell: Effect.fn("Persistence.EnvironmentCacheStore.loadShell")(function (environmentId) {
+        const discardShell = Effect.all(
+          [
+            removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
+            removeDatabaseValuesInRange(
+              database,
+              SHELL_ROWS_STORE_NAME,
+              shellRowKeyRange(environmentId),
+            ),
+          ],
+          { concurrency: "unbounded", discard: true },
+        ).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              persistedShellByEnv.delete(environmentId);
+            }),
+          ),
+        );
         return readDatabaseValue(database, SHELL_STORE_NAME, environmentId).pipe(
           Effect.tap(() => Effect.promise(() => projectFaviconCache.hydrate())),
           Effect.flatMap((raw) => {
-            if (typeof raw !== "string") {
+            if (typeof raw === "string") {
+              return decodeOrDiscardOrchestrationCache(
+                decodeStoredShellSnapshot(raw).pipe(
+                  Effect.mapError((cause) => persistenceError("load-shell", cause)),
+                  Effect.map((stored) =>
+                    stored.environmentId === environmentId
+                      ? Option.some(
+                          stored.origin === undefined
+                            ? stored.snapshot
+                            : { ...stored.snapshot, origin: stored.origin },
+                        )
+                      : Option.none(),
+                  ),
+                ),
+                discardShell,
+              );
+            }
+            if (!isIncrementalShellManifest(raw) || raw.environmentId !== environmentId) {
               return Effect.succeedNone;
             }
             return decodeOrDiscardOrchestrationCache(
-              decodeStoredShellSnapshot(raw).pipe(
-                Effect.mapError((cause) => persistenceError("load-shell", cause)),
-                Effect.map((stored) =>
-                  stored.environmentId === environmentId
-                    ? Option.some(
-                        stored.origin === undefined
-                          ? stored.snapshot
-                          : { ...stored.snapshot, origin: stored.origin },
-                      )
-                    : Option.none(),
+              withDatabase(database, (opened) =>
+                readDatabaseEntriesInRangeOnConnection(
+                  opened,
+                  SHELL_ROWS_STORE_NAME,
+                  shellRowKeyRange(environmentId),
                 ),
+              ).pipe(
+                Effect.flatMap((rowsByKey) => {
+                  const threads: Array<unknown> = [];
+                  for (const id of raw.threadIds) {
+                    const key = shellRowKey(environmentId, "t", id);
+                    if (!rowsByKey.has(key)) {
+                      return Effect.fail(
+                        persistenceError("load-shell", `Missing cached shell row ${id}`),
+                      );
+                    }
+                    threads.push(rowsByKey.get(key));
+                  }
+                  const archivedThreads: Array<unknown> = [];
+                  for (const id of raw.archivedThreadIds) {
+                    const key = shellRowKey(environmentId, "a", id);
+                    if (!rowsByKey.has(key)) {
+                      return Effect.fail(
+                        persistenceError("load-shell", `Missing cached archived shell row ${id}`),
+                      );
+                    }
+                    archivedThreads.push(rowsByKey.get(key));
+                  }
+                  return decodeStoredShellSnapshotObject({
+                    schemaVersion: raw.schemaVersion,
+                    environmentId: raw.environmentId,
+                    snapshot: {
+                      ...raw.snapshot,
+                      threads,
+                      archivedThreads,
+                    },
+                    ...(raw.origin === undefined ? {} : { origin: raw.origin }),
+                  }).pipe(Effect.mapError((cause) => persistenceError("load-shell", cause)));
+                }),
+                Effect.map((stored) => {
+                  if (stored.environmentId !== environmentId) return Option.none();
+                  persistedShellByEnv.set(environmentId, {
+                    writerId: raw.writerId,
+                    threads: new Map(
+                      stored.snapshot.threads.map((thread) => [thread.id, thread] as const),
+                    ),
+                    archivedThreads: new Map(
+                      stored.snapshot.archivedThreads.map((thread) => [thread.id, thread] as const),
+                    ),
+                  });
+                  return Option.some(
+                    stored.origin === undefined
+                      ? stored.snapshot
+                      : { ...stored.snapshot, origin: stored.origin },
+                  );
+                }),
               ),
-              removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
+              discardShell,
             );
           }),
           Effect.mapError((cause) => persistenceError("load-shell", cause)),
@@ -921,13 +1214,115 @@ export const layer = Layer.effectContext(
       }),
       saveShell: Effect.fn("storage.saveShell")(
         function* (environmentId, snapshot, origin) {
-          const encoded = yield* encodeStoredShellSnapshot({
-            schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
+          const existingRaw = yield* readDatabaseValue(database, SHELL_STORE_NAME, environmentId);
+          const persisted = persistedShellByEnv.get(environmentId);
+          const canSaveIncrementally =
+            persisted !== undefined &&
+            isIncrementalShellManifest(existingRaw) &&
+            existingRaw.environmentId === environmentId &&
+            existingRaw.writerId === persisted.writerId;
+
+          const envelope = yield* incrementalShellEncoder
+            .encodeEnvelope({
+              schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
+              environmentId,
+              snapshot,
+              ...(origin === undefined ? {} : { origin }),
+            })
+            .pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
+
+          const nextThreads = new Map<ThreadId, OrchestrationV2ThreadShell>();
+          const changedThreads: Array<OrchestrationV2ThreadShell> = [];
+          for (const thread of snapshot.threads) {
+            nextThreads.set(thread.id, thread);
+            if (!canSaveIncrementally || persisted.threads.get(thread.id) !== thread) {
+              changedThreads.push(thread);
+            }
+          }
+          const nextArchivedThreads = new Map<ThreadId, OrchestrationV2ThreadShell>();
+          const changedArchivedThreads: Array<OrchestrationV2ThreadShell> = [];
+          for (const thread of snapshot.archivedThreads) {
+            nextArchivedThreads.set(thread.id, thread);
+            if (!canSaveIncrementally || persisted.archivedThreads.get(thread.id) !== thread) {
+              changedArchivedThreads.push(thread);
+            }
+          }
+
+          const encodedThreads = yield* incrementalShellEncoder
+            .encodeRows(changedThreads)
+            .pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
+          const encodedArchivedThreads = yield* incrementalShellEncoder
+            .encodeRows(changedArchivedThreads)
+            .pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
+
+          const puts: Array<readonly [string, unknown]> = [];
+          for (let index = 0; index < changedThreads.length; index++) {
+            puts.push([
+              shellRowKey(environmentId, "t", changedThreads[index]!.id),
+              encodedThreads[index],
+            ]);
+          }
+          for (let index = 0; index < changedArchivedThreads.length; index++) {
+            puts.push([
+              shellRowKey(environmentId, "a", changedArchivedThreads[index]!.id),
+              encodedArchivedThreads[index],
+            ]);
+          }
+
+          const manifest: StoredIncrementalShellManifest = {
+            format: "incremental-v1",
+            writerId: shellWriterId,
+            schemaVersion: envelope.schemaVersion,
             environmentId,
-            snapshot,
-            ...(origin === undefined ? {} : { origin }),
-          }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
-          yield* writeDatabaseValue(database, SHELL_STORE_NAME, environmentId, encoded);
+            snapshot: envelope.snapshot,
+            threadIds: snapshot.threads.map((thread) => thread.id),
+            archivedThreadIds: snapshot.archivedThreads.map((thread) => thread.id),
+            ...(envelope.origin === undefined ? {} : { origin: envelope.origin }),
+          };
+
+          if (canSaveIncrementally && puts.length <= SHELL_COLD_WRITE_BATCH_SIZE) {
+            const deletes: Array<string> = [];
+            for (const threadId of persisted.threads.keys()) {
+              if (!nextThreads.has(threadId)) {
+                deletes.push(shellRowKey(environmentId, "t", threadId));
+              }
+            }
+            for (const threadId of persisted.archivedThreads.keys()) {
+              if (!nextArchivedThreads.has(threadId)) {
+                deletes.push(shellRowKey(environmentId, "a", threadId));
+              }
+            }
+            yield* withDatabase(database, (opened) =>
+              commitIncrementalShellOnConnection(opened, environmentId, manifest, puts, deletes),
+            );
+          } else {
+            // Write rows in bounded transactions before updating the manifest so a crash leaves
+            // the prior manifest readable and large saves do not starve thread reads.
+            for (let offset = 0; offset < puts.length; offset += SHELL_COLD_WRITE_BATCH_SIZE) {
+              if (offset > 0) yield* yieldToBrowserTask;
+              const batch = puts.slice(offset, offset + SHELL_COLD_WRITE_BATCH_SIZE);
+              yield* withDatabase(database, (opened) =>
+                writeShellRowBatchOnConnection(opened, batch),
+              );
+            }
+            yield* withDatabase(database, (opened) =>
+              commitIncrementalShellOnConnection(opened, environmentId, manifest, [], []),
+            );
+            const liveKeys = new Set<string>();
+            for (const id of manifest.threadIds) liveKeys.add(shellRowKey(environmentId, "t", id));
+            for (const id of manifest.archivedThreadIds) {
+              liveKeys.add(shellRowKey(environmentId, "a", id));
+            }
+            yield* withDatabase(database, (opened) =>
+              pruneOrphanShellRowsOnConnection(opened, environmentId, liveKeys),
+            );
+          }
+
+          persistedShellByEnv.set(environmentId, {
+            writerId: shellWriterId,
+            threads: nextThreads,
+            archivedThreads: nextArchivedThreads,
+          });
         },
         Effect.mapError((cause) =>
           cause._tag === "ConnectionPersistenceError"
@@ -1106,10 +1501,16 @@ export const layer = Layer.effectContext(
       ),
       clear: Effect.fn("Persistence.EnvironmentCacheStore.clear")(function (environmentId) {
         threadWriteOrder.clearEnvironment(environmentId);
+        persistedShellByEnv.delete(environmentId);
         return Effect.all(
           [
             Effect.promise(() => projectFaviconCache.clearEnvironment(environmentId)),
             removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
+            removeDatabaseValuesInRange(
+              database,
+              SHELL_ROWS_STORE_NAME,
+              shellRowKeyRange(environmentId),
+            ),
             removeDatabaseValuesInRange(
               database,
               THREAD_STORE_NAME,
