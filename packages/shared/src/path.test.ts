@@ -11,7 +11,12 @@ describe("path helpers", () => {
   it.each([
     ["report:123", "/workspace", "/workspace/report:123"],
     ["src/file", "C:\\Workspace\\", "C:\\Workspace\\src\\file"],
-  ])("resolves literal path %s within %s", (path, root, expected) => {
+    [
+      "../operations/00_development.md",
+      "/repo/docs/internals",
+      "/repo/docs/operations/00_development.md",
+    ],
+  ])("resolves %s within %s", (path, root, expected) => {
     expect(resolveWorkspaceFilePath(path, root)).toBe(expected);
   });
 

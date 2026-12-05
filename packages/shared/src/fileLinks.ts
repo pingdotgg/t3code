@@ -1,7 +1,7 @@
 import {
+  collapsePathDotSegments,
   fileBasename,
   isAbsolutePath,
-  isNetworkPath,
   isPosixAbsolutePath,
   isWindowsAbsolutePath,
   stripSlashPrefixedWindowsDrive,
@@ -86,53 +86,6 @@ export function splitFilePathPosition(path: string, hash = ""): FilePathPosition
 export function formatFilePathPosition(position: FilePathPosition): string {
   if (!position.line) return position.path;
   return `${position.path}:${position.line}${position.column ? `:${position.column}` : ""}`;
-}
-
-const WINDOWS_ROOT_PATTERN =
-  /^(?:\\\\(?:[?.][\\/]UNC[\\/])?[^\\/]+(?:[\\/](?!\.{1,2}(?:[\\/]|$))[^\\/]+)?|[A-Za-z]:[\\/])/i;
-// Treat `//host/share/` (excluding `.`/`..`) as a root so forward-slash UNC paths clamp at the
-// share rather than escaping into `//host/`; POSIX `//a/b/..` shares that root trade-off.
-const POSIX_ROOT_PATTERN = /^(?:\/\/(?!\.{1,2}(?:\/|$))[^/]+\/(?!\.{1,2}(?:\/|$))[^/]+)?\//;
-
-function collapsePathDotSegments(path: string, separator: "/" | "\\"): string {
-  const isWindows = separator === "\\";
-  if (!(isWindows ? /(?:^|[\\/])\.\.?(?:[\\/]|$)/ : /(?:^|\/)\.\.?(?:\/|$)/).test(path)) {
-    return path;
-  }
-
-  const rootMatch = (isWindows ? WINDOWS_ROOT_PATTERN : POSIX_ROOT_PATTERN).exec(path)?.[0];
-  let root = "";
-  let rest = path;
-  if (rootMatch && !isWindows) {
-    root = rootMatch;
-    rest = path.slice(rootMatch.length);
-  } else if (rootMatch?.startsWith("\\\\")) {
-    root = `${rootMatch.replaceAll("/", "\\")}\\`;
-    rest = path.slice(rootMatch.length);
-  } else if (rootMatch) {
-    root = `${rootMatch.slice(0, 2)}\\`;
-    rest = path.slice(rootMatch.length);
-  }
-  const trailing = path.endsWith(separator);
-  const segments: string[] = [];
-
-  for (const segment of rest.split(isWindows ? /[\\/]/ : "/")) {
-    if (segment.length === 0 || segment === ".") continue;
-    if (segment === "..") {
-      if (segments.length > 0 && segments[segments.length - 1] !== "..") segments.pop();
-      else if (!rootMatch) segments.push("..");
-      continue;
-    }
-    segments.push(segment);
-  }
-
-  const collapsed =
-    segments.length === 0
-      ? root || (trailing ? `.${separator}` : ".")
-      : `${root}${segments.join(separator)}${trailing ? separator : ""}`;
-  // Preserve `isNetworkPath` classification both ways so collapse neither promotes non-network
-  // input into a UNC path nor strips network status from malformed `//` paths.
-  return isNetworkPath(collapsed) !== isNetworkPath(path) ? path : collapsed;
 }
 
 export function joinPath(base: string, next: string, separator: "/" | "\\"): string {
