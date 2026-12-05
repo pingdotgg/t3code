@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/pending-user-input";
 import { derivePendingUserInputProgress } from "../../../pendingUserInput";
 import { ComposerPendingUserInputPanel } from "../../chat/ComposerPendingUserInputPanel";
-import { ComposerSurface } from "../../chat/ComposerSurface";
+import { ComposerSurface, composerMainSurfaceClassName } from "../../chat/ComposerSurface";
 import { Text } from "../../ui/text";
 import { PLAYBACK_THREAD_ID, type playbackComposerRequests } from "./playback";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -67,13 +67,13 @@ export function PlaybackComposer({
       ) : null}
       <ComposerSurface.Shell>
         <ComposerSurface.Host>
-          <ComposerSurface.Main>
+          <div data-chat-composer-main-surface="true" className={composerMainSurfaceClassName()}>
             <div className="flex min-h-12 items-center gap-2 px-4 py-2">
               <Text variant="prompt" tone="dim" truncate>
                 {question ? "Write your own answer" : "The composer's request slot"}
               </Text>
             </div>
-          </ComposerSurface.Main>
+          </div>
         </ComposerSurface.Host>
       </ComposerSurface.Shell>
     </div>

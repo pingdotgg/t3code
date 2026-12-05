@@ -9464,7 +9464,6 @@
   "2d305326dda2e5da": "Systemstandard",
   "49cdf81a7cacba8c": "Juridiskt",
   "594e7e2af13a8e52": "Telefoner visar de fyra första aktiverade avsnitten; Android-surfplattors sidolist visar alla aktiverade avsnitt. Återstående avsnitt visas överst i Inställningar. Dolda avsnitt visas bara här. Inställningar ligger alltid sist. Sparas på den här enheten.",
-  "da0dc475b7661db3": "Anpassning av flikar blir tillgänglig när det finns sex avsnitt, inklusive Inställningar.",
   "55e1dbf06069a49a": "Flikordning",
   "2d1af586539c9b77": "Dold",
   "4679260d9418bfce": ["Flik ", ["position"]],
@@ -9893,13 +9892,10 @@
   "ce2136b36f87b655": "Anslut den här miljön för att ändra dess inställningar.",
   "982f001ae8ae0e6c": "Lägg till dynamiska arbetsflöden i mobilappen",
   "13bd2f6aaa42b18b": "Studio-Mac",
-  "0a1c9427cbd01f9d": "Snabb fråga om sidofältet",
   "a8c4fb20a2f35c12": "Fixa den instabila deploy-kontrollen",
   "a13bc493a12e15a3": "Förhandsvisning",
-  "c614c08c639817dd": "Exempeltrådar",
   "1b3952af39e1aec8": "Layout",
   "fd31bcfde2acb452": "Lägg till mellanrum",
-  "909dbf92f5234c01": "Tryck och håll på ett objekt för att dra det till en annan rad, eller till Dolda för att dölja det. Tryck på titeln, Gren eller Miljö för att ändra hur det visas.",
   "3d34e58fcc4397f3": "Radhöjd",
   "51b6768e2444e508": "Anpassa efter varje tråd",
   "6229a06c98d4204f": "Samma höjd",
@@ -11519,12 +11515,10 @@
   "e7de49df44a55333": "Kasta",
   "4eee0e126aaba815": "Stäng aviseringen Väckt",
   "3b5b5a99c61ce092": "Väckt",
-  "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
   "2901319785f41e37": ["Kasta ", ["title"]],
   "70989c70aca57392": "Ej skickade",
   "6ca37631ec036fbf": "Öppnar utkastet i inmatningsfältet för ny uppgift. Svep åt vänster för att kasta.",
   "2e185af8a72e4ed3": "Skickas när miljön återansluter. Öppnar uppgiften för redigering. Svep åt vänster för att ta bort.",
-  "9391c14f43d2300f": "Väntar på synkronisering",
   "9b51a3499fc09585": "Anpassat…",
   "44cce1ae2a0c6181": "Ordna trådar…",
   "08a29ac62ed7b44d": "Lossa",
@@ -12692,5 +12686,55 @@
   "adf5b34fa8c2558e": "Kunde inte spara videon",
   "803b8be95bc84f86": ["Sparad i ", ["folder"]],
   "bfea4e1c08096661": "Sparar videon…",
-  "aaa8d2ef5b9ce1ab": "Spara video"
+  "aaa8d2ef5b9ce1ab": "Spara video",
+  "b1b6544a2908aef6": "Ärenden",
+  "671bbeb40c37e051": "Lägg till dynamiska arbetsflöden i mobilappen",
+  "2e109cbe2e177777": "Snabb fråga om sidofältet",
+  "d55514f06c3526dd": "Byt namn på inställningsavsnitten",
+  "5a71c832489d5820": "Snabba upp byggcachen",
+  "b069ded57ef01684": "Granska introduktionstexterna",
+  "01f591cca48d38b4": "Uppgradera redigeraren till nya API:et",
+  "10205cfa484b5416": "Ta reda på varför sidofältet hoppar när fönstret ändrar storlek i delad vy",
+  "758c8f730c4e347f": "Arkiverade trådar kan inte ta emot meddelanden. Avarkivera tråden för att skicka detta.",
+  "e4ae57e5f7524e2b": "Välj länkarna i navigeringen. Inställningar visas alltid. Sparas på den här enheten.",
+  "36c7621ada1896ee": "Navigeringsposter",
+  "d5042c871aa6729a": "Aktiverad",
+  "21a55baa48b25330": "Arbetsstation",
+  "a5a2854d7f3271de": "Slumpa",
+  "5ad5aa4104cfe16f": "Flera miljöer",
+  "0d53796ea75b937d": "En miljö",
+  "68e78f511158f38e": "Tryck och håll på ett objekt för att dra det till en annan rad, eller till Dold för att dölja det. Tryck på titeln, Gren eller Miljö för att ändra hur det visas. En tråds status, till exempel Arbetar eller Klar, visas i stället för tiden. Om tiden är dold stannar statusen i slutet av översta raden.",
+  "3e329da54aafd2e2": "anpassa",
+  "632bb9aa6f51568a": "kort",
+  "49e19ccac406b144": "dator",
+  "9bc8966d1eed635d": "pull request",
+  "58482cb7c4347e82": "ärenden",
+  "951f03c1893551ea": "leverantör",
+  "b11b50911cfd025d": "agenter",
+  "517bce632fda3004": "subagenter",
+  "362e364a5e90281f": "mellanrum",
+  "543dbea675886ae9": "dölj",
+  "a7c7e020c4e22e3b": "Konfigurerar",
+  "9d9449dceadb1b2c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " till"],
+        "other": ["Visa ", ["count"], " till"]
+      }
+    ]
+  ],
+  "acc03b4574ee55a1": "Väntar",
+  "8006e6f0f5eca085": ["Öppna ärende ", ["key"]],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkat ärende"],
+        "other": [["count"], " länkade ärenden"]
+      }
+    ]
+  ]
 }

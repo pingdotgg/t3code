@@ -22672,15 +22672,6 @@
     ]
   ],
   "19ace67a44293eba": "Uso",
-  "5fce5b793c892c28": [
-    "A estimativa da API exclui",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " registros sem preço."
-  ],
   "6753deea17e91bf5": "Uso compartilhado do ChatGPT",
   "b3481abb98960bd9": "Totais",
   "8a86175b5560c0b4": "Detalhamento",
@@ -22821,11 +22812,7 @@
   "8e97cf734b4463e7": "Criar",
   "2ec0d5108fd6cebe": "Nenhum workflow ainda. Crie o primeiro arquivo aqui ou peça a um agente para escrever um nessa pasta.",
   "5601350626e8cfe9": "Não carrega",
-  "eea8f9ab48458d90": "Aberto ao lado da execução",
-  "fde4e843d123ffe2": "Fechar aba",
-  "4d5b104acfa26dae": "Abrir como thread completa",
   "e9fa2a9e07bc739a": "Abrir na própria página",
-  "8d190462c2dd9550": "Fechar o painel",
   "c39d3d15fe08b066": "Esta execução não o lista mais.",
   "115c69de3202f664": "Abrir",
   "a7cada74ffde72c4": [
@@ -23011,7 +22998,7 @@
   "8cebd63fc4c967d5": "Só a etapa que falhou é executada de novo; o que terminou antes dela é mantido.",
   "bc1e0a2a0f1e9552": "Precisam de você",
   "5609160185fd6322": [
-    "asked",
+    "perguntou",
     " ",
     {
       "i": 1,
@@ -23029,24 +23016,14 @@
     " precisa de um motivo."
   ],
   "7f9ba1635ae9dda1": "Execuções de workflow",
-  "695341c69ea20097": "Precisam de você",
-  "e26f7c696cf86423": "Em execução",
-  "f50d5677e8133490": "Todas",
   "faddd2cd3785f761": "Nada aguarda você.",
-  "d7f98b25055ea418": "Nada em execução.",
-  "bda714d03cbf0785": "Nenhuma execução ainda.",
   "e9afc8b777d5ad22": "Esta execução não está aqui",
   "4ac409f8bf70ce6e": "Outras",
-  "f299f44b785e5853": "Execução do fluxo de trabalho",
   "7d6347e616f3d1dd": "Não foi possível carregar as execuções de workflow",
   "fe37795066feca8e": "Nenhuma execução de workflow ainda",
-  "dad7e61158a4075a": "Quais execuções",
   "7a14fd27fb7d2023": "Workflow",
-  "a6db5719ad269d1a": ["Todos os workflows (", ["count"], ")"],
-  "6502b0bb43939849": "Tipo de pergunta",
   "543a3951db444a35": "Todos os tipos",
   "cbffef669b8d6c8f": "Ainda não foi executado.",
-  "343254bd9478dcea": "Nenhuma pergunta desse tipo aguarda você.",
   "63b544ca065ab8d5": "Ocultar puladas",
   "8ee0c7ef7b01eb58": ["Mostrar puladas (", ["count"], ")"],
   "cae5c3205c01d062": [
@@ -23087,17 +23064,13 @@
   ],
   "5d8d278ff828102d": "Todos os workflows",
   "3b0f1659172107e4": "Todos os tipos",
-  "9dfd96ff959515b2": "Agente",
-  "e2df683e34280c1c": [["step"], " transcript"],
   "16f1a3f1b6ae2035": "Esta thread não existe mais.",
   "4963c6955bddfb92": "Carregando a thread…",
   "11dd359b78813cb2": "Trilha de navegação de workflows",
   "6dee991a67aeabcf": "Ambiente",
-  "aef880ea5764d8c4": "Selecione uma execução primeiro",
   "97c2f81dfd3f97c7": "Os workflows estão desativados",
   "6b3d4937bd201f1a": "Nenhum ambiente conectado",
   "1f4cbbe2dbf718ea": "Conecte um ambiente para ver as execuções de workflow dele.",
-  "f88774b9dfd9adb3": "Ao lado da execução",
   "2d6107cb78382d08": "Workflows",
   "16f7df687349b399": "Definições",
   "f0a212aadfe1257b": "Carregando o editor…",
@@ -23356,5 +23329,141 @@
   "7a04546cd84a02fd": "O modelo será recarregado na próxima transcrição.",
   "dc6f407ba5e69d41": "Modelo na memória",
   "eeb001ea5e6cefc8": "Não foi possível liberar o modelo",
-  "adbdddea9a7ee3ec": "Liberar agora"
+  "adbdddea9a7ee3ec": "Liberar agora",
+  "cd4d7b3556bc9fdf": "A imagem colada ainda não terminou de ser copiada. Cole novamente em instantes.",
+  "36c7621ada1896ee": "Itens de navegação",
+  "6dc60d2bf74253b3": "Mostrar todos os itens de navegação",
+  "16e1ad980b8f2122": ["Mostrar ", ["entry"], " na navegação"],
+  "e164e8883d084536": "Escolha os links da barra lateral. Configurações fica sempre visível. Salvo neste dispositivo.",
+  "39194bef4bf64ce3": "ocultar mostrar barra lateral abas pull requests issues uso",
+  "735721dc1728e03f": [
+    "A estimativa da API exclui ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " registros sem preço."
+  ],
+  "7782481f5c90d8ae": "Perguntas esperando por você",
+  "929542200fbf35bf": "Filtrar",
+  "6ab17ee6d574224b": "Filtrar execuções",
+  "d3f471b112c784d1": "Filtrar perguntas",
+  "1f234f546c8cb9d5": "Todos os workflows",
+  "1678039af0cea7ea": "Tipo de pergunta",
+  "a38e1ea592180dcf": "Ordem",
+  "ac0aa5d12ede894b": "Carregando execuções de workflow",
+  "3c5913885f50099a": "Nenhuma execução corresponde ao filtro.",
+  "42db5ac20ca78625": "Nenhuma pergunta corresponde ao filtro.",
+  "9df234c85ea4dd13": "Execuções",
+  "cf89c8609f7d9be1": "Perguntas",
+  "ddb4eff81475fcdd": "Fechada em outro lugar",
+  "53df0600313b6fc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " execução"],
+        "many": [["count"], " execuções"],
+        "other": [["count"], " execuções"]
+      }
+    ]
+  ],
+  "6e273cbecdaed47a": [["count"], " esperando por você"],
+  "eea200a1bede92b3": [["count"], " aguardando"],
+  "417e75621733422e": [["count"], " respondidas"],
+  "db71c0643c33a4eb": "A execução selecionada",
+  "1a0156884c000be7": "A pergunta selecionada",
+  "e9a2106deb26d981": "Voltar para a lista",
+  "f12c220132c148da": "Motivo (r). Vai junto com a resposta que você escolher.",
+  "df319c2f329d9589": "A execução",
+  "43940245d18474c4": "Abrir na web",
+  "5b2d286c615193ef": "Item vinculado",
+  "3b1102df77761fb7": "Nada aqui está esperando por você.",
+  "6abe01667275d0ab": "Fila vazia.",
+  "98c3e3f0f7430d74": [["count"], " respondidas nesta sessão. "],
+  "032890dd9de2a6a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " outra aguarda fora deste filtro."],
+        "many": [["count"], " outras aguardam fora deste filtro."],
+        "other": [["count"], " outras aguardam fora deste filtro."]
+      }
+    ]
+  ],
+  "ca238566fb4e2e4a": "Atalhos de teclado",
+  "7934a79b6cf5cf3e": "Voltar para a lista",
+  "4af0894e3bf41cce": "Carregando a execução…",
+  "33f61ceb98a7f91d": "Mais antigos primeiro",
+  "fafb84c35e1cd95d": "Mais recentes primeiro",
+  "92b3fd4692be3196": "Esta pergunta foi fechada em outro lugar, então nada aqui pode respondê-la. Pressione J para ir à próxima.",
+  "4533c2667c3e567d": [
+    "Resposta: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". A execução continua sem você."
+  ],
+  "77073122a060f708": [
+    "Enviando ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "04d149d37bd64a45": [
+    "Não respondida: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Nada mudou; tente novamente."
+  ],
+  "0dba2de5d251a13e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " precisa de um motivo. Escreva-o e pressione"
+  ],
+  "6e6338dff630da85": [
+    "Responder ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "? Pressione"
+  ],
+  "5dcc608130058a91": "Você pode ler esta pergunta, mas não pode respondê-la aqui.",
+  "5a67b54b4d3b5e88": "Escolha com um número e confirme com Enter, ou clique em uma opção.",
+  "2c88228dcf68136f": "Clique em uma opção ou pressione Esc e escolha com um número.",
+  "a0853e7a9b995cd3": "Voltar para a decisão",
+  "1513a15edb785f58": "Voltar para a execução",
+  "a9daa49a2cea608e": "Voltar para a pergunta",
+  "b46c8cabe10d10dc": "O que a execução fez",
+  "fab2b840662befd1": "voltar para a decisão",
+  "10adc9b6e0f77f91": "voltar para a execução",
+  "63b70a451c08e1aa": "voltar para a lista",
+  "0bfd940ca0057c26": "rolar",
+  "4150fabf1c2ab1e0": "seus controles",
+  "80c048a9aa342fd6": "mover",
+  "ad54b42fb39e5444": "mover entre controles",
+  "88e1a60a5763ae49": "pressionar",
+  "6ae2c21c8ce9a9be": "escolher uma opção",
+  "ed21071d64e5b294": "confirmar",
+  "de36e8073b449873": "cancelar",
+  "de83551dc1d3e27f": "abrir item vinculado",
+  "0f2d3267c005ee86": "motivo",
+  "e5f0a740f34abf81": "abrir execução",
+  "b64bad46b0393fcc": "ler a execução",
+  "8779da9f65deb1b4": "filtrar",
+  "baafd874834e2074": "Ir para a decisão",
+  "5b89593fcd070edf": "pode estar travada",
+  "1cc2901cea59419c": "Como mostrar workflows",
+  "5a91caa9e89d9378": "Definições",
+  "bf25ea7a59cfa33d": "Precisam de você",
+  "ff20ebd6cbe36638": "Todas as execuções"
 }
