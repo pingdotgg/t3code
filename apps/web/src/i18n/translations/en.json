@@ -7479,6 +7479,7 @@
   "b06495be9eda6e6c": "Failed to reorder active threads",
   "dff11c9fb579760b": "Failed to reorder pinned threads",
   "28aac5ae57d05f80": "Failed to snooze thread",
+  "eef86042b35e9374": "Select threads",
   "4155b76a259950e4": ["Settle (", ["count"], ")"],
   "09c559484f1464e3": ["Snooze (", ["count"], ")"],
   "bc5ec5a92e253965": "Custom…",

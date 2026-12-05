@@ -7618,6 +7618,7 @@
   "b06495be9eda6e6c": "Falha ao reordenar as threads ativas",
   "dff11c9fb579760b": "Falha ao reordenar as threads fixadas",
   "28aac5ae57d05f80": "Falha ao adiar a thread",
+  "eef86042b35e9374": "Selecionar conversas",
   "4155b76a259950e4": ["Concluir (", ["count"], ")"],
   "09c559484f1464e3": ["Adiar (", ["count"], ")"],
   "bc5ec5a92e253965": "Personalizado…",

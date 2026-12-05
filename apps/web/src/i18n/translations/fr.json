@@ -7665,6 +7665,7 @@
   "b06495be9eda6e6c": "Échec du réordonnancement des fils actifs",
   "dff11c9fb579760b": "Échec du réordonnancement des fils épinglés",
   "28aac5ae57d05f80": "Échec du report du fil",
+  "eef86042b35e9374": "Sélectionner des fils",
   "4155b76a259950e4": ["Clore (", ["count"], ")"],
   "09c559484f1464e3": ["Reporter (", ["count"], ")"],
   "bc5ec5a92e253965": "Personnalisé…",
