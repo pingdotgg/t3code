@@ -310,7 +310,73 @@ it("keeps same-email Codex workspaces paired with their own limits, plan label a
   expect(usageRowLimits(team, 0).windows[0]?.usedPercent).toBe(90);
   expect(personal.account?.plan).toBe("ChatGPT Plus");
   expect(team.account?.plan).toBe("ChatGPT Business");
+  expect(personal.secondaryLabel).toBe("personal");
+  expect(team.secondaryLabel).toBe("team");
+  const samePlan = collectUsageAccountRows(
+    presentations({
+      ...snapshot,
+      accounts: snapshot.accounts.map((account) => ({ ...account, plan: "ChatGPT Business" })),
+    }),
+  );
+  expect(samePlan.map((row) => row.secondaryLabel)).toEqual(["personal", "team"]);
   expect(usageRowStatus(personal)).toBeNull();
   expect(usageRowStatus(team)).toBe("error");
   expect(rows.map((row) => row.account)).toEqual(collectLimitAccounts(selected));
+});
+
+it("labels only duplicate emails, without repeating a direct login or no-email hub name", () => {
+  expect(collectUsageAccountRows(presentations(source))[0]?.secondaryLabel).toBeUndefined();
+  const noEmail = collectUsageAccountRows(
+    presentations({
+      ...source,
+      accounts: [{ ...source.accounts[0]!, email: undefined }],
+      hubAccountStates: [
+        {
+          id: "account.json",
+          driver: "codex",
+          disabled: false,
+          unavailable: false,
+          priority: 0,
+          windows: [],
+        },
+      ],
+    }),
+  );
+  expect(noEmail).toHaveLength(1);
+  expect(noEmail[0]?.name).toBe("account.json");
+  expect(noEmail[0]?.secondaryLabel).toBeUndefined();
+  const provider = {
+    instanceId: ProviderInstanceId.make("personal"),
+    driver: ProviderDriverKind.make("codex"),
+    displayName: "Codex",
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated", email: "account@example.com", workspaceId: "ws-personal" },
+    checkedAt: source.checkedAt,
+    models: [],
+    skills: [],
+    slashCommands: [],
+    usageLimits: source.accounts[0]!.usageLimits,
+  } satisfies ServerProvider;
+  const selected = (providers: readonly ServerProvider[]): LimitPresentations =>
+    new Map([
+      [
+        EnvironmentId.make("mac"),
+        { entry: { target: { label: "Mac" } }, serverConfig: { providers } },
+      ],
+    ]);
+  expect(collectUsageAccountRows(selected([provider]))[0]?.secondaryLabel).toBeUndefined();
+  const workspaces = collectUsageAccountRows(
+    selected([
+      provider,
+      {
+        ...provider,
+        instanceId: ProviderInstanceId.make("team"),
+        auth: { ...provider.auth, workspaceId: "ws-team" },
+      },
+    ]),
+  );
+  expect(workspaces.map((row) => row.secondaryLabel)).toEqual(["ws-perso", "ws-team"]);
 });

@@ -14,6 +14,7 @@ export interface UsageAccountRow {
   readonly checkedAt: string;
   readonly sourceLabel: string;
   readonly name: string;
+  readonly secondaryLabel?: string | undefined;
   readonly driver: "claudeAgent" | "codex" | "antigravity";
 }
 
@@ -82,12 +83,30 @@ export function collectUsageAccountRows(presentations: Presentations): readonly 
     });
   }
   const rank = { claudeAgent: 0, codex: 1, antigravity: 2 };
-  return [...rows.values()].sort(
-    (a, b) =>
-      rank[a.driver] - rank[b.driver] ||
-      (b.state?.priority ?? 0) - (a.state?.priority ?? 0) ||
-      a.name.localeCompare(b.name),
-  );
+  const allRows = [...rows.values()];
+  const emailOf = (row: UsageAccountRow) =>
+    (row.state?.email ?? row.account?.email)?.trim().toLowerCase();
+  return allRows
+    .map((row) => {
+      const email = emailOf(row);
+      const duplicateEmail =
+        email &&
+        allRows.some(
+          (other) => other !== row && other.driver === row.driver && emailOf(other) === email,
+        );
+      return {
+        ...row,
+        secondaryLabel: duplicateEmail
+          ? row.state?.id.replace(/\.json$/i, "") || row.account?.workspaceId?.slice(0, 8)
+          : undefined,
+      };
+    })
+    .sort(
+      (a, b) =>
+        rank[a.driver] - rank[b.driver] ||
+        (b.state?.priority ?? 0) - (a.state?.priority ?? 0) ||
+        a.name.localeCompare(b.name),
+    );
 }
 
 export function usageRowLimits(row: UsageAccountRow, now: number) {

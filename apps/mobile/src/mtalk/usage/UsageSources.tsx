@@ -145,7 +145,11 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
         <T>Usage sources</T>
       </Text>
       {scanning ? (
-        <Text accessibilityRole="text" className="text-xs text-foreground-muted">
+        <Text
+          accessibilityRole="text"
+          accessibilityLiveRegion="polite"
+          className="text-xs text-foreground-muted"
+        >
           <T>Looking for hubs…</T>
         </Text>
       ) : null}

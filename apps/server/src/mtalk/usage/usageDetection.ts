@@ -14,6 +14,7 @@ import * as Context from "effect/Context";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as Settings from "../../serverSettings.ts";
 
@@ -56,10 +57,7 @@ export const makeUsageDetection = Effect.gen(function* () {
     Effect.timeout("3 seconds"),
     Effect.orElseSucceed(() => undefined),
   );
-  const findHub = Effect.fn("MtalkUsage.findHub")(function* (
-    port: number,
-    acceptedKeys: Set<string>,
-  ) {
+  const checkHub = Effect.fn("MtalkUsage.checkHub")(function* (port: number) {
     if (!isPort(port) || !(yield* net.hasListenerOnHost(port, "127.0.0.1"))) return;
     const unauthenticated = yield* request(port);
     const body = unauthenticated?.body;
@@ -75,6 +73,13 @@ export const makeUsageDetection = Effect.gen(function* () {
     const owners = yield* ownership.owners(port).pipe(Effect.catchCause(() => Effect.undefined));
     if (uid === undefined || !owners?.length || !owners.every((owner) => owner === uid))
       return { _tag: "UnverifiedOwner" } as const;
+    return { _tag: "VerifiedOwner" } as const;
+  });
+  const keyAttempts = yield* Semaphore.make(1);
+  const authorizeHub = Effect.fn("MtalkUsage.authorizeHub")(function* (
+    port: number,
+    acceptedKeys: Set<string>,
+  ) {
     const keys = yield* Effect.forEach(keyPaths, (location) =>
       fs.readFileString(location).pipe(
         Effect.map((key) => key.trim()),
@@ -114,7 +119,7 @@ export const makeUsageDetection = Effect.gen(function* () {
             : urlFor(port);
       return { _tag: "Hub", key, label } as const;
     }
-  });
+  }, keyAttempts.withPermits(1));
   const ownAgyAvailable = resolveCommandPath("agy", { env }).pipe(
     Effect.map((path) => path != null),
     Effect.orElseSucceed(() => false),
@@ -123,10 +128,20 @@ export const makeUsageDetection = Effect.gen(function* () {
     const current = yield* settings.getSettings;
     const accepted = new Set<string>();
     const scannedPorts = input.port === undefined ? scanPorts : [input.port];
-    const probes = yield* Effect.forEach(
+    const checked = yield* Effect.forEach(
       scannedPorts,
-      (port) => findHub(port, accepted).pipe(Effect.map((hub) => ({ port, hub }))),
+      (port) => checkHub(port).pipe(Effect.map((result) => ({ port, result }))),
       { concurrency: 2 },
+    );
+    const probes = yield* Effect.forEach(
+      checked,
+      ({ port, result }) =>
+        Effect.gen(function* () {
+          const hub =
+            result?._tag === "VerifiedOwner" ? yield* authorizeHub(port, accepted) : result;
+          return { port, hub };
+        }),
+      { concurrency: 1 },
     );
     const hubs = probes.flatMap(({ port, hub }) =>
       hub?._tag === "Hub"
@@ -156,7 +171,9 @@ export const makeUsageDetection = Effect.gen(function* () {
   const addDetected = Effect.fn("MtalkUsage.addDetected")(function* (input: {
     readonly port: number;
   }) {
-    const hub = yield* findHub(input.port, new Set());
+    const checked = yield* checkHub(input.port);
+    const hub =
+      checked?._tag === "VerifiedOwner" ? yield* authorizeHub(input.port, new Set()) : checked;
     if (hub?._tag === "UnverifiedOwner")
       return yield* new UsageHubDetectionError({
         reason: "ownership-unverified",

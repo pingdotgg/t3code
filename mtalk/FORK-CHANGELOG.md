@@ -178,14 +178,17 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   keychain-backed sign-ins. Discovery requires both management scopes and fingerprints a listener
   and verifies same-user listener ownership before sending a fleet-convention key; accepted keys
   are tried last on subsequent ports so hubs can share one key. Ownership probes allow 10 seconds
-  and distinguish unverifiable or other-user ownership from an absent hub; HTTP probes use the same
-  budget, and macOS checks each listener address. Mobile waits for settings before scanning;
-  mutations lock only their own controls. Default hub probes run concurrently, with 3-second HTTP
-  budgets and one probe per Add. Both clients show scan progress; scan and write failures are separate.
+  and distinguish unverifiable or other-user ownership from an absent hub; HTTP probes allow 3
+  seconds, and macOS checks each listener address. Mobile waits for settings before scanning;
+  mutations lock only their own controls. Default fingerprint and ownership checks run concurrently;
+  key attempts run in scan order under a single-permit semaphore, so accepted keys are tried last.
+  Add probes once. Both clients show scan progress; scan and write failures are separate.
   Account rows are compact, with a disclosure only for the full error. Hub per-model header readings
   are not carried or displayed, and undated headers emit no windows. Ownership notices remain keyed
   by port across scans and Look actions. Codex workspace ids stay attached to account states and rows,
-  using the same identity resolver and plan/display labels as the pooled view.
+  using the same identity resolver as the pooled view. Only rows sharing a driver and email get a
+  secondary auth-file name (or short workspace id for a direct login); other rows get no extra label.
+  Native scan progress uses a polite live region.
 - **Upstream files touched:**
   - Contracts: `packages/contracts/src/providerUsageLimits.ts` (optional sibling account states),
     `settings.ts` (default-off agy setting and scopes), `server.ts` (detection capability),

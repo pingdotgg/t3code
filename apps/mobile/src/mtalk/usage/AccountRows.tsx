@@ -34,7 +34,6 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
   const state = row.state;
   const email = row.driver === "antigravity" ? undefined : (state?.email ?? row.account?.email);
   const plan = row.account?.plan ?? state?.plan;
-  const workspaceLabel = row.driver === "codex" ? row.account?.displayName : null;
   const limits = usageRowLimits(row, rowNow);
   const status = usageRowStatus(row);
   const statusLabel =
@@ -69,8 +68,8 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
         <Text className="text-sm font-t3-medium text-foreground">{row.name}</Text>
       )}
       <View className="flex-row flex-wrap gap-x-2">
-        {workspaceLabel && workspaceLabel !== plan && workspaceLabel !== email ? (
-          <Text className="text-xs text-foreground-muted">{workspaceLabel}</Text>
+        {row.secondaryLabel ? (
+          <Text className="text-xs text-foreground-muted">{row.secondaryLabel}</Text>
         ) : null}
         {plan ? <Text className="text-xs text-foreground-muted">{plan}</Text> : null}
         {state?.creditBalance ? (

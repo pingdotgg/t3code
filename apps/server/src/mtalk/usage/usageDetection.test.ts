@@ -104,9 +104,7 @@ it.live(
       );
       const settings = yield* ServerSettings.ServerSettingsService;
       const detected = yield* api.detect({});
-      expect(auth[0]).toEqual(["Bearer first-key"]);
-      expect(auth[1]?.at(-1)).toBe("Bearer second-key");
-      expect(auth[1]!.length).toBeLessThanOrEqual(2);
+      expect(auth).toEqual([["Bearer first-key"], ["Bearer second-key"]]);
       expect(detected.hubs.map((hub) => hub.label).toSorted()).toEqual(["Claude hub", "Codex hub"]);
       expect(JSON.stringify(detected)).not.toContain("first-key");
       expect(Object.keys((yield* settings.getSettings).usageLimitSources)).toHaveLength(0);
@@ -158,9 +156,7 @@ it.live("detects both hubs when they share one management key", () =>
       ),
     );
     expect((yield* api.detect({})).hubs).toHaveLength(2);
-    expect(
-      auth.every((attempts) => attempts.at(-1) === "Bearer first-key" && attempts.length <= 2),
-    ).toBe(true);
+    expect(auth).toEqual([["Bearer first-key"], ["Bearer second-key", "Bearer first-key"]]);
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, ServerSettings.layerTest()])),
 );
 
