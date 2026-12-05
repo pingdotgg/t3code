@@ -365,7 +365,11 @@ const parseNpmTerminalBinVersion = (linkTarget: string, separator: string) => {
   ) {
     return undefined;
   }
-  return version;
+  try {
+    return decodeURIComponent(version);
+  } catch {
+    return undefined;
+  }
 };
 
 export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManagedBinaryDirectories")(
@@ -1941,8 +1945,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         : Exit.isSuccess(exit)
           ? fileSystem.remove(backupBin, { recursive: true, force: true }).pipe(Effect.ignore)
           : fileSystem
-              .remove(packageBin, { recursive: true, force: true })
-              .pipe(Effect.andThen(fileSystem.rename(backupBin, packageBin)), Effect.ignore);
+              .remove(packageRoot, { recursive: true, force: true })
+              .pipe(
+                Effect.andThen(fileSystem.makeDirectory(packageRoot, { recursive: true })),
+                Effect.andThen(fileSystem.rename(backupBin, packageBin)),
+                Effect.ignore,
+              );
 
     const packageEnvironment =
       distribution === "npx"

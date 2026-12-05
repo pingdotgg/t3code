@@ -504,7 +504,10 @@ describe("AcpRegistrySupport", () => {
         toolsDir,
         registryUrl,
       });
-      const install = (version: string, fail = false) =>
+      const install = (
+        version: string,
+        options?: { fail?: boolean; env?: Record<string, string> },
+      ) =>
         Effect.gen(function* () {
           agent = npmAgent(version);
           yield* catalog.refreshIndex();
@@ -515,10 +518,12 @@ describe("AcpRegistrySupport", () => {
               version,
               bin: { "example-agent": "dist/cli.js" },
             }),
-            ...(fail ? { FAKE_NPM_INSTALL_FAILURE_LINES: "1" } : {}),
+            ...(options?.fail ? { FAKE_NPM_INSTALL_FAILURE_LINES: "1" } : {}),
+            ...options?.env,
           });
         });
-      const prefix = (version: string) => path.join(toolsDir, "example-agent", version, "npm");
+      const prefix = (version: string) =>
+        path.join(toolsDir, "example-agent", encodeURIComponent(version), "npm");
       const packageAt = (version: string) => path.join(prefix(version), "lib");
       const command = (version: string) => path.join(prefix(version), "bin", "example-agent");
 
@@ -533,9 +538,9 @@ describe("AcpRegistrySupport", () => {
       // The session that resolves 1.2.4 stays open for the rest of the test.
       yield* install("1.2.4");
 
-      expect((yield* install("1.2.5", true).pipe(Effect.scoped, Effect.flip)).reason).toBe(
-        "install_failed",
-      );
+      expect(
+        (yield* install("1.2.5", { fail: true }).pipe(Effect.scoped, Effect.flip)).reason,
+      ).toBe("install_failed");
       expect(yield* fs.exists(packageAt("1.2.3"))).toBe(true);
 
       const current = yield* install("1.2.5").pipe(Effect.scoped);
@@ -548,9 +553,27 @@ describe("AcpRegistrySupport", () => {
         yield* fs.realPath(command("1.2.5")),
       );
 
-      yield* install("1.2.6").pipe(Effect.scoped);
+      // A failed reinstall of a pruned version clears partial lib/ state so retry succeeds.
+      expect(
+        (yield* install("1.2.3", { env: { npm_config_bin_links: "false" } }).pipe(
+          Effect.scoped,
+          Effect.flip,
+        )).reason,
+      ).toBe("install_failed");
+      expect(yield* fs.exists(packageAt("1.2.3"))).toBe(false);
+      expect(yield* fs.realPath(command("1.2.3"))).toBe(yield* fs.realPath(command("1.2.5")));
+      const reinstalled = yield* install("1.2.3").pipe(Effect.scoped);
+      expect(reinstalled.spawn.command).toBe(command("1.2.3"));
+      expect(yield* fs.exists(packageAt("1.2.3"))).toBe(true);
+
+      yield* install("1.2.6+build.1").pipe(Effect.scoped);
       expect(yield* fs.exists(packageAt("1.2.4"))).toBe(true); // Leased by the open session.
       expect(yield* fs.exists(packageAt("1.2.5"))).toBe(true); // Rollback.
+      // Resolving a cached older version does not downgrade a newer +build terminal link.
+      yield* install("1.2.5").pipe(Effect.scoped);
+      expect(yield* fs.realPath(path.join(terminalBin!, "example-agent"))).toBe(
+        yield* fs.realPath(command("1.2.6+build.1")),
+      );
     }).pipe(
       Effect.scoped,
       Effect.provide(
