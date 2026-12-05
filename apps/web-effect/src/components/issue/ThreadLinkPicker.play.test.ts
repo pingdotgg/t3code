@@ -1,12 +1,13 @@
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, TestHtmlHost } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { Router } from "effect/ui";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { IssuesView } from "../IssuesView.ts";
+import { RefocusEditTitle } from "./IssueDetailPanel.ts";
 import { ListIssues } from "./issueList.ts";
 import { underI18n } from "../../i18n/I18n.test-fixtures.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
@@ -54,4 +55,27 @@ it.effect(
       yield* play.keydown(input, "Enter");
       yield* play.expect(input).toBeAbsent();
     }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("a saved or unchanged issue title hands focus back to Edit title", () =>
+  Effect.gen(function* () {
+    const host = yield* TestHtmlHost.TestHtmlHost;
+    const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
+    const editTitle = HtmlLocator.label("Edit title");
+    const field = HtmlLocator.label("Issue title");
+
+    // Submitting the title unchanged closes the editor as Cancel does.
+    yield* play.click(editTitle);
+    yield* play.submit(field);
+    yield* play.expect(field).toBeAbsent();
+    assert.strictEqual(host.activeElement()?.attrs["aria-label"], "Edit title");
+
+    // A saved title brings back Edit title, which takes focus the save left on the page.
+    yield* play.click(editTitle);
+    yield* play.type(field, " renamed");
+    yield* play.submit(field);
+    yield* play.expect(field).toBeAbsent();
+    yield* play.mounted(editTitle, RefocusEditTitle);
+  }).pipe(Effect.provide(testLayer)),
 );

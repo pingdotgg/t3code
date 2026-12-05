@@ -88,6 +88,22 @@ const EditDescriptionButton = Html.ref("IssueEditDescription", "button");
 const focusEditButton = (ref: typeof EditTitleButton) =>
   HtmlCommand.focus(ref, () => Component.noop, { preventScroll: true });
 
+/**
+ * After a title save, Edit title takes focus back unless the user moved it on: the disabled field
+ * dropped it to the page while saving.
+ */
+export const RefocusEditTitle = Mount.make(
+  "IssueRefocusEditTitle",
+  { args: {} },
+  (button: HTMLButtonElement) =>
+    Effect.sync(() => {
+      const active = button.ownerDocument.activeElement;
+      if (active === null || active === button.ownerDocument.body) {
+        button.focus({ preventScroll: true });
+      }
+    }).pipe(Effect.as(Component.noop)),
+);
+
 // apps/web's IssueCommentComposer: the form holds focus while the box is disabled for a post.
 const CommentForm = Html.ref("IssueCommentForm", "form");
 
@@ -178,6 +194,8 @@ export const IssueDetailPanelModel = Schema.Struct({
   writeError: Schema.NullOr(Schema.String),
   pending: Schema.NullOr(Schema.String),
   editingTitle: Schema.NullOr(Schema.String),
+  /** A title save just closed the editor, so Edit title takes focus back as it mounts. */
+  titleSaved: Schema.Boolean,
   editingBody: Schema.NullOr(Schema.String),
   commentDraft: Schema.String,
   /** apps/web's comment audience, where the issue keeps internal notes apart (`commentAudiences`). */
@@ -587,6 +605,7 @@ export const IssueDetailPanel = Html.component({
         writeError: null,
         pending: null,
         editingTitle: null,
+        titleSaved: false,
         editingBody: null,
         commentDraft: "",
         audience: "internal",
@@ -669,7 +688,9 @@ export const IssueDetailPanel = Html.component({
           notice: writeNotice(write, messagesFor($.reads.i18n.locale)),
           writeError: null,
           ...(write._tag === "Comment" ? { commentDraft: "", audience: "internal" as const } : {}),
-          ...(write._tag === "Update" && write.title !== null ? { editingTitle: null } : {}),
+          ...(write._tag === "Update" && write.title !== null
+            ? { editingTitle: null, titleSaved: true }
+            : {}),
           ...(write._tag === "Update" && write.body !== null ? { editingBody: null } : {}),
         }).run(
           reload($.props.reference),
@@ -749,11 +770,16 @@ export const IssueDetailPanel = Html.component({
             return failure(m(msg("Could not link the issue")), message, m);
           })(),
         }),
-      PressedEditTitle: ($) => $.evolve({ editingTitle: issueOf($.queries.issue)?.title ?? "" }),
+      PressedEditTitle: ($) =>
+        $.evolve({ editingTitle: issueOf($.queries.issue)?.title ?? "", titleSaved: false }),
       UpdatedTitleDraft: ($, { value }) => $.evolve({ editingTitle: value }),
       PressedSaveTitle: ($) => {
         const title = $.model.editingTitle?.trim() ?? "";
-        if (title.length === 0 || $.model.pending !== null) return $;
+        if ($.model.pending !== null) return $;
+        // apps/web: an empty or unchanged title closes the editor as Cancel does.
+        if (title.length === 0 || title === issueOf($.queries.issue)?.title) {
+          return $.evolve({ editingTitle: null }).run(focusEditButton(EditTitleButton));
+        }
         return $.evolve({ pending: "title" }).run(
           WriteIssue.make({
             reference: $.props.reference,
@@ -1066,17 +1092,18 @@ export const IssueDetailPanel = Html.component({
         label: string,
         onPress: IssueDetailPanelMessage,
         ref: typeof EditTitleButton,
-      ) =>
-        h.span
+        refocus = false,
+      ) => {
+        const button = Button(h, { variant: "ghost-muted", size: "icon-xs", onPress })
+          .ref(ref)
+          .attr("aria-label", label)
+          .children(LucideIcon(h, Pencil, { size: 12 }));
+        return h.span
           .class(
             "flex shrink-0 opacity-0 transition-opacity pointer-coarse:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
           )
-          .children(
-            Button(h, { variant: "ghost-muted", size: "icon-xs", onPress })
-              .ref(ref)
-              .attr("aria-label", label)
-              .children(LucideIcon(h, Pencil, { size: 12 })),
-          );
+          .children(refocus ? button.onMount(RefocusEditTitle({})) : button);
+      };
 
       // apps/web's IssueLabelPicker / IssueAssigneePicker: a + trigger with the choices in a popover.
       const pickerButton = (picker: "labels" | "assignees") =>
@@ -1341,7 +1368,12 @@ export const IssueDetailPanel = Html.component({
                         .class("min-w-0 flex-1 text-base font-semibold leading-snug")
                         .children(detail.title),
                       access.edit
-                        ? editButton(m(msg("Edit title")), Msg.PressedEditTitle(), EditTitleButton)
+                        ? editButton(
+                            m(msg("Edit title")),
+                            Msg.PressedEditTitle(),
+                            EditTitleButton,
+                            model.titleSaved,
+                          )
                         : null,
                     ),
               h.span
