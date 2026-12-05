@@ -2,6 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import type {
+  HostDiskSnapshot,
   HostPressure,
   HostPressureAgent,
   HostPressureLevel,
@@ -319,6 +320,303 @@ export function heaviestAgents(
 }
 
 const CGROUP_ROOT = "/sys/fs/cgroup";
+const MAX_REPORTED_DISKS = 32;
+
+export interface DiscoveredMount {
+  readonly mount: string;
+  readonly label?: string;
+  readonly isT3Storage: boolean;
+}
+
+const LINUX_STORAGE_FS_TYPES = new Set([
+  "ext2",
+  "ext3",
+  "ext4",
+  "xfs",
+  "btrfs",
+  "zfs",
+  "f2fs",
+  "jfs",
+  "reiserfs",
+  "vfat",
+  "exfat",
+  "ntfs",
+  "ntfs3",
+  "fuseblk",
+  "bcachefs",
+  "apfs",
+  "hfs",
+  "hfsplus",
+  "ufs",
+  "nilfs2",
+  "drvfs",
+]);
+
+const LINUX_IGNORED_MOUNT_PREFIXES = [
+  "/boot",
+  "/efi",
+  "/recovery",
+  "/snap",
+  "/dev",
+  "/proc",
+  "/sys",
+  "/run",
+  "/etc",
+  "/usr",
+  "/var/lib/docker",
+  "/var/lib/containers",
+  "/var/lib/kubelet",
+  "/var/lib/snapd",
+  "/var/snap",
+] as const;
+
+const unescapeMountField = (value: string) =>
+  value.replace(/\\([0-7]{3})/g, (_, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)));
+
+const normalizePosixPath = (path: string) =>
+  path.length > 1 && path.endsWith("/") ? path.replace(/\/+$/, "") : path;
+
+const parentDirectory = (dir: string): string | null => {
+  const trimmed = dir.replace(/[\\/]+$/, "");
+  if (!trimmed || /^[A-Za-z]:$/.test(trimmed)) return null;
+  const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (slash < 0) return null;
+  if (slash === 0) return "/";
+  if (slash === 2 && /^[A-Za-z]:/.test(trimmed)) return `${trimmed.slice(0, 2)}\\`;
+  return trimmed.slice(0, slash);
+};
+
+const posixPathContains = (parent: string, target: string) => {
+  const base = normalizePosixPath(parent);
+  const child = normalizePosixPath(target);
+  return base === "/" || child === base || child.startsWith(`${base}/`);
+};
+
+const linuxMountDedupKey = (
+  majorMinor: string,
+  fsType: string,
+  mountSource: string,
+  mountPoint: string,
+) => {
+  if (fsType === "zfs") {
+    const pool = mountSource.split("/")[0];
+    if (pool) return `zfs:${pool}`;
+  }
+  if (majorMinor && !majorMinor.startsWith("0:")) return `dev:${majorMinor}`;
+  if (mountSource.startsWith("/dev/")) return `src:${mountSource}`;
+  return `mount:${mountPoint}`;
+};
+
+const prefersMountCandidate = (
+  candidate: { readonly mount: string; readonly root: string },
+  current: { readonly mount: string; readonly root: string },
+) => {
+  if ((candidate.mount === "/") !== (current.mount === "/")) return candidate.mount === "/";
+  if ((candidate.root === "/") !== (current.root === "/")) return candidate.root === "/";
+  if (candidate.mount.length !== current.mount.length) {
+    return candidate.mount.length < current.mount.length;
+  }
+  return candidate.mount < current.mount;
+};
+
+/**
+ * Local storage mounts from Linux `/proc/self/mountinfo`, deduplicated across bind mounts,
+ * btrfs subvolumes, and ZFS datasets. Resolves `t3Dirs` before deduplicating so a bind mount
+ * such as `~/.t3 -> /work/.t3` maps back to `/work`.
+ */
+export function parseLinuxMounts(
+  mountInfo: string,
+  t3Dirs: ReadonlyArray<string>,
+): ReadonlyArray<DiscoveredMount> {
+  interface RawLinuxMount {
+    readonly mount: string;
+    readonly root: string;
+    readonly fsType: string;
+    readonly source: string;
+    readonly options: ReadonlyArray<string>;
+    readonly superOptions: ReadonlyArray<string>;
+    readonly key: string;
+  }
+
+  const parsed: Array<RawLinuxMount> = [];
+  for (const line of mountInfo.split("\n")) {
+    if (!line.trim()) continue;
+    const fields = line.split(" ");
+    const separator = fields.indexOf("-", 6);
+    if (separator === -1) continue;
+    const majorMinor = fields[2] ?? "";
+    const root = unescapeMountField(fields[3] ?? "");
+    const mount = normalizePosixPath(unescapeMountField(fields[4] ?? ""));
+    if (!mount.startsWith("/")) continue;
+    const options = (fields[5] ?? "").split(",");
+    const fsType = fields[separator + 1] ?? "";
+    const source = unescapeMountField(fields[separator + 2] ?? "");
+    const superOptions = (fields[separator + 3] ?? "").split(/[,;]/);
+    parsed.push({
+      mount,
+      root,
+      fsType,
+      source,
+      options,
+      superOptions,
+      key: linuxMountDedupKey(majorMinor, fsType, source, mount),
+    });
+  }
+
+  const t3Keys = new Set<string>();
+  for (const dir of t3Dirs) {
+    let deepest: RawLinuxMount | null = null;
+    for (const entry of parsed) {
+      if (!posixPathContains(entry.mount, dir)) continue;
+      if (deepest === null || entry.mount.length > deepest.mount.length) deepest = entry;
+    }
+    if (deepest !== null) t3Keys.add(deepest.key);
+  }
+
+  const kept = new Map<string, RawLinuxMount>();
+  for (const entry of parsed) {
+    const isWslDrive =
+      entry.fsType === "9p" &&
+      entry.superOptions.includes("aname=drvfs") &&
+      entry.superOptions.some((option) => /^path=[A-Za-z]:\\?$/.test(option));
+    const isStorage =
+      LINUX_STORAGE_FS_TYPES.has(entry.fsType) ||
+      (entry.fsType === "overlay" && entry.mount === "/") ||
+      isWslDrive;
+    if (!isStorage) continue;
+    if (/^\/dev\/(?:loop|zram|ram|sr)\d*/.test(entry.source)) continue;
+    if (entry.options.includes("ro") && entry.mount !== "/") continue;
+    const isT3 = t3Keys.has(entry.key);
+    if (
+      !isT3 &&
+      LINUX_IGNORED_MOUNT_PREFIXES.some((prefix) => posixPathContains(prefix, entry.mount))
+    ) {
+      continue;
+    }
+    const existing = kept.get(entry.key);
+    if (existing === undefined || prefersMountCandidate(entry, existing)) {
+      kept.set(entry.key, entry);
+    }
+  }
+
+  return [...kept.values()].map((entry) => ({
+    mount: entry.mount,
+    isT3Storage: t3Keys.has(entry.key),
+  }));
+}
+
+const darwinMountDedupKey = (device: string, fsType: string) => {
+  if (fsType === "apfs") {
+    const container = /^\/dev\/(disk\d+)s\d+/.exec(device)?.[1];
+    if (container) return `apfs:${container}`;
+  }
+  return device;
+};
+
+/**
+ * Local storage mounts from macOS `/sbin/mount`. Excludes `nobrowse` system/simulator volumes
+ * and read-only disk images, and collapses volumes that share an APFS container.
+ */
+export function parseDarwinMounts(
+  output: string,
+  t3Dirs: ReadonlyArray<string>,
+): ReadonlyArray<DiscoveredMount> {
+  interface RawDarwinMount {
+    readonly device: string;
+    readonly mount: string;
+    readonly fsType: string;
+    readonly flags: ReadonlySet<string>;
+    readonly key: string;
+  }
+
+  const parsed: Array<RawDarwinMount> = [];
+  for (const line of output.split("\n")) {
+    const match = /^(.+?) on (\/.*) \(([^()]+)\)$/.exec(line.trim());
+    if (!match) continue;
+    const device = match[1]!;
+    const mount = normalizePosixPath(match[2]!);
+    const parts = match[3]!.split(",").map((part) => part.trim());
+    const fsType = parts[0] ?? "";
+    const flags = new Set(parts.slice(1));
+    parsed.push({
+      device,
+      mount,
+      fsType,
+      flags,
+      key: darwinMountDedupKey(device, fsType),
+    });
+  }
+
+  const t3Keys = new Set<string>();
+  for (const dir of t3Dirs) {
+    let deepest: RawDarwinMount | null = null;
+    for (const entry of parsed) {
+      if (!posixPathContains(entry.mount, dir)) continue;
+      if (deepest === null || entry.mount.length > deepest.mount.length) deepest = entry;
+    }
+    if (deepest !== null) t3Keys.add(deepest.key);
+  }
+
+  const kept = new Map<string, RawDarwinMount>();
+  for (const entry of parsed) {
+    if (!entry.device.startsWith("/dev/")) continue;
+    if (!entry.flags.has("local")) continue;
+    if (entry.flags.has("nobrowse")) continue;
+    if (entry.flags.has("read-only") && entry.mount !== "/") continue;
+    const isT3 = t3Keys.has(entry.key);
+    if (entry.mount !== "/" && !entry.mount.startsWith("/Volumes/") && !isT3) continue;
+    const existing = kept.get(entry.key);
+    if (
+      existing === undefined ||
+      prefersMountCandidate({ mount: entry.mount, root: "/" }, { mount: existing.mount, root: "/" })
+    ) {
+      kept.set(entry.key, entry);
+    }
+  }
+
+  return [...kept.values()].map((entry) => {
+    const volumeName = entry.mount.startsWith("/Volumes/")
+      ? entry.mount.slice("/Volumes/".length).trim()
+      : "";
+    return {
+      mount: entry.mount,
+      ...(volumeName ? { label: volumeName } : {}),
+      isT3Storage: t3Keys.has(entry.key),
+    };
+  });
+}
+
+const windowsDriveLetter = (path: string) => /^([A-Za-z]):/.exec(path.trim())?.[1]?.toUpperCase();
+
+/** Local fixed drives from PowerShell `[System.IO.DriveInfo]::GetDrives()` TSV output. */
+export function parseWindowsDrives(
+  output: string,
+  t3Dirs: ReadonlyArray<string>,
+): ReadonlyArray<DiscoveredMount> {
+  const t3Letters = new Set(
+    t3Dirs.flatMap((dir) => {
+      const letter = windowsDriveLetter(dir);
+      return letter ? [letter] : [];
+    }),
+  );
+  const kept = new Map<string, DiscoveredMount>();
+  for (const rawLine of output.split(/\r?\n/)) {
+    if (!rawLine.trim()) continue;
+    const tab = rawLine.indexOf("\t");
+    const rawMount = (tab === -1 ? rawLine : rawLine.slice(0, tab)).trim();
+    const rawLabel = tab === -1 ? "" : rawLine.slice(tab + 1).trim();
+    if (!/^[A-Za-z]:\\?$/.test(rawMount)) continue;
+    const letter = rawMount[0]!.toUpperCase();
+    const mount = `${letter}:\\`;
+    if (kept.has(letter)) continue;
+    kept.set(letter, {
+      mount,
+      ...(rawLabel ? { label: rawLabel } : {}),
+      isT3Storage: t3Letters.has(letter),
+    });
+  }
+  return [...kept.values()];
+}
 
 function cgroupNumber(text: string, pattern: RegExp): number | null {
   const value = pattern.exec(text)?.[1];
@@ -410,27 +708,24 @@ const make = Effect.fn("makeHostResources")(function* () {
     }).pipe(
       // A hung network mount must not hold the sample.
       Effect.timeoutOption("1 second"),
-      Effect.map((stats) =>
-        stats._tag === "Some" && stats.value !== null
-          ? {
-              free: stats.value.bavail * stats.value.bsize,
-              total: stats.value.blocks * stats.value.bsize,
-            }
-          : null,
-      ),
+      Effect.map((stats) => {
+        if (stats._tag !== "Some" || stats.value === null) return null;
+        const total = Math.round(stats.value.blocks * stats.value.bsize);
+        const free = Math.min(
+          total,
+          Math.max(0, Math.round(stats.value.bavail * stats.value.bsize)),
+        );
+        return { free, total };
+      }),
     );
 
-  // The volume under the most pressure decides, so a severe small volume is not hidden by a larger one.
-  const diskSpace = Effect.gen(function* () {
-    const previous = (yield* Ref.get(levels)).disk;
-    const volumes = yield* Effect.forEach(
-      [...new Set([config.baseDir, config.worktreesDir])],
-      readDiskSpace,
-      { concurrency: "unbounded" },
-    );
-    const rank = (volume: { free: number; total: number }) =>
+  const pickWorstDiskSpace = (
+    previous: HostPressureLevel,
+    volumes: ReadonlyArray<{ readonly free: number; readonly total: number } | null>,
+  ) => {
+    const rank = (volume: { readonly free: number; readonly total: number }) =>
       RANK[diskLevel(previous, volume.free, volume.total)];
-    return volumes.reduce<{ free: number; total: number } | null>(
+    return volumes.reduce<{ readonly free: number; readonly total: number } | null>(
       (chosen, volume) =>
         volume !== null &&
         (chosen === null ||
@@ -440,6 +735,131 @@ const make = Effect.fn("makeHostResources")(function* () {
           : chosen,
       null,
     );
+  };
+
+  // The volume under the most pressure decides, so a severe small volume is not hidden by a larger one.
+  const diskSpace = Effect.gen(function* () {
+    const previous = (yield* Ref.get(levels)).disk;
+    const volumes = yield* Effect.forEach(
+      [...new Set([config.baseDir, config.worktreesDir])],
+      readDiskSpace,
+      { concurrency: "unbounded" },
+    );
+    return pickWorstDiskSpace(previous, volumes);
+  });
+
+  const t3DiskDirs = [...new Set([config.baseDir, config.worktreesDir])];
+
+  // libuv cannot cancel a started `realpath`, so a hung mount gets at most one in flight.
+  const pendingRealPath = new Set<string>();
+  const readRealPath = (directory: string) =>
+    Effect.promise<string | null>(() => {
+      if (pendingRealPath.has(directory)) return Promise.resolve(null);
+      pendingRealPath.add(directory);
+      return NodeFSP.realpath(directory)
+        .catch(() => null)
+        .finally(() => pendingRealPath.delete(directory));
+    }).pipe(Effect.timeoutOption("500 millis"));
+
+  // Resolve symlinks (e.g. `~/.t3 -> /work/.t3`) before matching mounts; walk up when a directory does not exist yet.
+  const resolveStorageDir = Effect.fnUntraced(function* (dir: string) {
+    let current: string | null = dir;
+    for (let depth = 0; depth < 8 && current !== null; depth++) {
+      if (pendingRealPath.has(current)) return dir;
+      const result = yield* readRealPath(current);
+      if (result._tag === "None") return dir;
+      if (result.value !== null) return result.value;
+      current = parentDirectory(current);
+    }
+    return dir;
+  });
+
+  const discoverSubprocessMounts = Effect.fn("HostResources.discoverMounts")(function* () {
+    const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, {
+      concurrency: "unbounded",
+    });
+    if (platform === "darwin") {
+      const output = yield* spawner
+        .string(ChildProcess.make("/sbin/mount", [], { stdin: "ignore", stderr: "ignore" }))
+        .pipe(
+          Effect.timeout("1 second"),
+          Effect.orElseSucceed(() => ""),
+        );
+      return parseDarwinMounts(output, resolvedDirs);
+    }
+    if (platform === "win32") {
+      const output = yield* spawner
+        .string(
+          ChildProcess.make(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "[System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object { \"$($_.Name)`t$($_.VolumeLabel)\" }",
+            ],
+            { stdin: "ignore", stderr: "ignore" },
+          ),
+        )
+        .pipe(
+          Effect.timeout("2 seconds"),
+          Effect.orElseSucceed(() => ""),
+        );
+      return parseWindowsDrives(output, resolvedDirs);
+    }
+    return [] as ReadonlyArray<DiscoveredMount>;
+  });
+
+  // Discovering drives via a subprocess is cached so 5 s live polling stays light on macOS/Windows.
+  const subprocessMountCache = yield* Cache.make({
+    capacity: 1,
+    timeToLive: platform === "win32" ? "60 seconds" : "30 seconds",
+    lookup: (_key: "mounts") => discoverSubprocessMounts(),
+  });
+
+  const discoverMounts = Effect.gen(function* () {
+    if (platform === "linux") {
+      const resolvedDirs = yield* Effect.forEach(t3DiskDirs, resolveStorageDir, {
+        concurrency: "unbounded",
+      });
+      return parseLinuxMounts(yield* readFile("/proc/self/mountinfo"), resolvedDirs);
+    }
+    return yield* Cache.get(subprocessMountCache, "mounts");
+  });
+
+  const sampleDisks = Effect.gen(function* () {
+    const previous = (yield* Ref.get(levels)).disk;
+    const discovered = yield* discoverMounts;
+    const mounts = [
+      ...discovered.filter((entry) => entry.isT3Storage),
+      ...discovered.filter((entry) => !entry.isT3Storage),
+    ].slice(0, MAX_REPORTED_DISKS);
+    const paths = [...new Set([...t3DiskDirs, ...mounts.map((entry) => entry.mount)])];
+    const statsList = yield* Effect.forEach(paths, readDiskSpace, { concurrency: "unbounded" });
+    const statsByPath = new Map(paths.map((path, index) => [path, statsList[index] ?? null]));
+    const disk = pickWorstDiskSpace(
+      previous,
+      t3DiskDirs.map((dir) => statsByPath.get(dir) ?? null),
+    );
+    const disks: Array<HostDiskSnapshot> = [];
+    for (const entry of mounts) {
+      const stats = statsByPath.get(entry.mount) ?? null;
+      if (stats === null || stats.total <= 0) continue;
+      disks.push({
+        mount: entry.mount,
+        ...(entry.label ? { label: entry.label } : {}),
+        freeBytes: stats.free,
+        totalBytes: stats.total,
+        ...(entry.isT3Storage ? { isT3Storage: true } : {}),
+      });
+    }
+    disks.sort((left, right) => {
+      const t3Delta = Number(right.isT3Storage === true) - Number(left.isT3Storage === true);
+      if (t3Delta !== 0) return t3Delta;
+      if (right.totalBytes !== left.totalBytes) return right.totalBytes - left.totalBytes;
+      return left.mount.localeCompare(right.mount);
+    });
+    return { disk, disks };
   });
 
   // Untraced: it runs every few seconds while a client listens.
@@ -671,7 +1091,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         memoryMax - (memoryCurrent - reclaimable),
       );
     }
-    const disk = yield* diskSpace;
+    const { disk, disks } = yield* sampleDisks;
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
@@ -680,6 +1100,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       totalMemoryBytes,
       diskFreeBytes: disk?.free ?? null,
       diskTotalBytes: disk?.total ?? null,
+      ...(disks.length > 0 ? { disks } : {}),
     };
   });
 
