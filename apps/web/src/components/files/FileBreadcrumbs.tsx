@@ -65,6 +65,7 @@ function BreadcrumbLabel(props: {
         />
       }
       label={props.pathLabel}
+      variant="path"
     >
       {props.label}
     </SharedTooltipTrigger>
@@ -176,6 +177,7 @@ function BreadcrumbMenuContent(props: {
                     }
                     label={entry.path}
                     side="right"
+                    variant="path"
                   >
                     {entry.label}
                   </SharedTooltipTrigger>
@@ -295,6 +297,7 @@ function FolderBreadcrumb(props: {
         />
       }
       label={props.crumb.path || props.projectName}
+      variant={props.crumb.path ? "path" : "default"}
     >
       <span className="block truncate">{props.crumb.label}</span>
     </SharedTooltipTrigger>

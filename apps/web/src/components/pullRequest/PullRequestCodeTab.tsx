@@ -2041,6 +2041,7 @@ function PullRequestCodeTab({
                     <SharedTooltipTrigger
                       render={<p className="truncate px-3 text-xs text-muted-foreground">{path}</p>}
                       label={path}
+                      variant="path"
                     />
                     <div className="mt-1 space-y-2">
                       {threads.map((thread) => (

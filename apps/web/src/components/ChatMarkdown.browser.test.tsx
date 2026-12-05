@@ -1359,36 +1359,46 @@ describe("ChatMarkdown copy", () => {
 });
 
 describe("ChatMarkdown file chip tooltips", () => {
+  const waitForPathTooltip = (path: string) =>
+    vi.waitFor(() => {
+      const viewport = document.querySelector<HTMLElement>('[data-slot="tooltip-viewport"]');
+      expect(viewport?.textContent).toBe(path);
+      return viewport!;
+    });
+
   it("stays open while the pointer selects the path, then closes when it leaves", async () => {
     setup();
     await using screen = await renderText("[notes](/tmp/project/docs/notes.md)");
     await userEvent.hover(screen.container.querySelector(".chat-markdown-file-link")!);
-    const path = page.getByText("/tmp/project/docs/notes.md");
-    await expect.element(path).toBeVisible();
+    const path = "/tmp/project/docs/notes.md";
+    const tooltip = await waitForPathTooltip(path);
 
     // Forced so the pointer lands on the popup even when it ignores pointer events.
-    await userEvent.tripleClick(path, { force: true });
-    expect(window.getSelection()?.toString().trim()).toBe("/tmp/project/docs/notes.md");
-    await expect.element(path).toBeVisible();
+    await userEvent.tripleClick(tooltip, { force: true });
+    expect(window.getSelection()?.toString().trim()).toBe(path);
+    expect(tooltip.isConnected).toBe(true);
 
     await commands.resetPointer();
-    await expect.element(path).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(tooltip.isConnected).toBe(false));
   });
 
   it("wraps a long path so its file name stays inside the tooltip", async () => {
     setup();
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(390, 844);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
     const path =
       "/tmp/project/packages/client-runtime/src/state/generated/environment-connection-handshake-retry-policy-fixtures.ts";
     await using screen = await renderText(`See [the fixtures](${path}).`);
 
     await userEvent.hover(screen.container.querySelector(".chat-markdown-file-link")!);
-    const tooltip = page.getByText(path);
-    await expect.element(tooltip).toBeVisible();
-
-    const popup = tooltip.element().closest("[data-side]")!;
-    const pathEnd = document.createRange();
-    pathEnd.selectNodeContents(tooltip.element());
-    expect(pathEnd.getBoundingClientRect().right).toBeLessThanOrEqual(
+    const tooltip = await waitForPathTooltip(path);
+    const popup = tooltip.closest('[data-slot="tooltip-popup"]')!;
+    const pathText = document.createRange();
+    pathText.selectNodeContents(tooltip);
+    expect(pathText.getBoundingClientRect().right).toBeLessThanOrEqual(
       popup.getBoundingClientRect().right,
     );
   });

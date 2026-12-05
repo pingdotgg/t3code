@@ -499,6 +499,7 @@ function ProjectDetail({
                   <SharedTooltipTrigger
                     render={<span className="block truncate" />}
                     label={firstMember.workspaceRoot}
+                    variant="path"
                   >
                     {firstMember.workspaceRoot}
                   </SharedTooltipTrigger>
@@ -519,6 +520,7 @@ function ProjectDetail({
                         <span className="min-w-0 max-w-full truncate text-xs text-muted-foreground/80" />
                       }
                       label={member.workspaceRoot}
+                      variant="path"
                     >
                       {member.workspaceRoot}
                     </SharedTooltipTrigger>
