@@ -7987,54 +7987,54 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       });
     });
 
-    const materializeBoundedHistoryRows = Effect.fn("ProjectionStore.materializeBoundedHistoryRows")(
-      function* (
-        threadId: ThreadId,
-        candidates: ReadonlyArray<HistoryMaterializationRow>,
-        maxEncodedBytes: number,
-      ) {
-        const projectedBytes = new WeakMap<OrchestrationV2ProjectedTurnItem, number>();
-        const loaded: OrchestrationV2ProjectedTurnItem[] = [];
-        if (candidates.length === 0) return { items: loaded, projectedBytes };
-        const sources = yield* encodeHistorySources(candidates);
-        const sizes = yield* sql<{ thread_id: string; turn_item_id: string; bytes: number }>`
+    const materializeBoundedHistoryRows = Effect.fn(
+      "ProjectionStore.materializeBoundedHistoryRows",
+    )(function* (
+      threadId: ThreadId,
+      candidates: ReadonlyArray<HistoryMaterializationRow>,
+      maxEncodedBytes: number,
+    ) {
+      const projectedBytes = new WeakMap<OrchestrationV2ProjectedTurnItem, number>();
+      const loaded: OrchestrationV2ProjectedTurnItem[] = [];
+      if (candidates.length === 0) return { items: loaded, projectedBytes };
+      const sources = yield* encodeHistorySources(candidates);
+      const sizes = yield* sql<{ thread_id: string; turn_item_id: string; bytes: number }>`
           SELECT item.thread_id, item.turn_item_id, octet_length(item.payload_json) AS bytes
           FROM json_each(${sources}) AS wanted
           CROSS JOIN orchestration_v2_projection_turn_items AS item
             ON item.turn_item_id = json_extract(wanted.value, '$.id')
             AND item.thread_id = json_extract(wanted.value, '$.threadId')`;
-        const rawSizes = new Map(
-          sizes.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.bytes]),
-        );
-        let wireBytes = 0;
-        let exhaustedBudget = false;
-        let end = candidates.length;
-        while (end > 0 && !exhaustedBudget) {
-          const remainingBytes = maxEncodedBytes - wireBytes;
-          let start = end;
-          let rawBytes = 0;
-          while (start > 0) {
-            const row = candidates[start - 1]!;
-            const bytes = rawSizes.get(`${row.sourceThreadId}:${row.sourceItemId}`) ?? 0;
-            if (start < end && rawBytes + bytes > remainingBytes) break;
-            rawBytes += bytes;
-            start -= 1;
-          }
-          const batch = yield* materializeHistoryRows(threadId, candidates.slice(start, end));
-          for (const row of batch.reverse()) {
-            const bytes = projectedRowEncodedBytes(row);
-            projectedBytes.set(row, bytes);
-            wireBytes += bytes;
-            // Keep the first excluded row so the selector emits a continuation.
-            exhaustedBudget = loaded.length > 0 && wireBytes > maxEncodedBytes;
-            loaded.push(row);
-            if (exhaustedBudget) break;
-          }
-          end = start;
+      const rawSizes = new Map(
+        sizes.map((row) => [`${row.thread_id}:${row.turn_item_id}`, row.bytes]),
+      );
+      let wireBytes = 0;
+      let exhaustedBudget = false;
+      let end = candidates.length;
+      while (end > 0 && !exhaustedBudget) {
+        const remainingBytes = maxEncodedBytes - wireBytes;
+        let start = end;
+        let rawBytes = 0;
+        while (start > 0) {
+          const row = candidates[start - 1]!;
+          const bytes = rawSizes.get(`${row.sourceThreadId}:${row.sourceItemId}`) ?? 0;
+          if (start < end && rawBytes + bytes > remainingBytes) break;
+          rawBytes += bytes;
+          start -= 1;
         }
-        return { items: loaded.reverse(), projectedBytes };
-      },
-    );
+        const batch = yield* materializeHistoryRows(threadId, candidates.slice(start, end));
+        for (const row of batch.reverse()) {
+          const bytes = projectedRowEncodedBytes(row);
+          projectedBytes.set(row, bytes);
+          wireBytes += bytes;
+          // Keep the first excluded row so the selector emits a continuation.
+          exhaustedBudget = loaded.length > 0 && wireBytes > maxEncodedBytes;
+          loaded.push(row);
+          if (exhaustedBudget) break;
+        }
+        end = start;
+      }
+      return { items: loaded.reverse(), projectedBytes };
+    });
 
     /** True when a visible human user message (optionally turn-starting only) sits before the ordinal. */
     const olderUserMessage = (local: LocalTimeline, ordinal: number, turnStartsOnly: boolean) =>
