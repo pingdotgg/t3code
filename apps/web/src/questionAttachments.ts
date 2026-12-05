@@ -119,7 +119,7 @@ export function clearQuestionAttachmentDraft(
       }
     }
   }
-  store.clearComposerContent(key);
+  store.deleteDraft(key);
   if (countPreparingComposerImages(key) > 0) cancelPreparingComposerImages(key);
   useQuestionAttachmentPreparation.setState(({ counts }) => {
     const next = { ...counts };

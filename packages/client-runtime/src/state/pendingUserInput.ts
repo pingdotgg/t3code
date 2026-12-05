@@ -107,6 +107,19 @@ export function setPendingUserInputCustomAnswer(
   };
 }
 
+/** Selects the custom answer branch, clearing offered options and restoring retained text. */
+export function selectPendingUserInputCustomAnswer(
+  question: PendingUserInputQuestion,
+  draft: PendingUserInputDraftAnswer | undefined,
+): PendingUserInputDraftAnswer {
+  if (question.allowCustomAnswer === false) return draft ?? {};
+  const retained = retainedOtherText(draft);
+  return {
+    customAnswer: retained ?? "",
+    ...(retained === undefined ? {} : { retainedCustomAnswer: retained }),
+  };
+}
+
 export function isPendingUserInputOptionSelected(
   question: PendingUserInputQuestion,
   draft: PendingUserInputDraftAnswer | undefined,

@@ -1876,3 +1876,202 @@ it("choice-only pending question keeps keyboard focus in the composer", async ()
   // The composer stays editable during a question, so focus stays in its editor.
   await expect.element(editor).toHaveFocus();
 });
+
+it("selecting Custom answer reveals an inline composer and submits the custom answer", async () => {
+  await page.viewport(1280, 900);
+  const baseThread = threadWithQuestion("thread-custom-answer-composer", "Which database?");
+  const thread = {
+    ...baseThread,
+    items: baseThread.items.map((item) =>
+      item.type === "user_input_request"
+        ? {
+            ...item,
+            questions: item.questions.map((q) => ({ ...q, allowCustomAnswer: true })),
+          }
+        : item,
+    ),
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _screen = await render(<AppRoot router={router} />, {
+    router: false,
+  });
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await expect.element(page.getByText("Which database?")).toBeVisible();
+  await expect.element(page.getByTestId("question-answer-composer-editor")).not.toBeInTheDocument();
+
+  const customOption = page.getByRole("button", { name: /Custom answer/ });
+  await userEvent.click(customOption);
+
+  const inlineEditor = page.getByTestId("question-answer-composer-editor");
+  await expect.element(inlineEditor).toBeVisible();
+  await expect.element(inlineEditor).toHaveFocus();
+  const submitButton = page.getByRole("button", { name: "Submit answer" });
+  await expect.element(submitButton).toBeDisabled();
+
+  await insertText("Use Postgres instead");
+  await expect.element(submitButton).toBeEnabled();
+  await userEvent.click(submitButton);
+
+  await expect
+    .poll(() =>
+      dispatchedCommands().find(
+        (command) => command.type === "runtime-request.respond" && command.threadId === thread.id,
+      ),
+    )
+    .toMatchObject({
+      type: "runtime-request.respond",
+      answers: { choice: "Use Postgres instead" },
+    });
+  expect(page.getByTestId("composer-editor").element().textContent).toBe("");
+});
+
+it("steer takeover skips dismissal and preamble when the pending question is not_resumable", async () => {
+  await page.viewport(1280, 900);
+  const baseThread = threadWithQuestion("thread-not-resumable-takeover", "Which database?");
+  const [firstRun, ...restRuns] = baseThread.runs;
+  if (!firstRun) throw new Error("expected a run");
+  const thread = {
+    ...baseThread,
+    runs: [{ ...firstRun, status: "running" as const, completedAt: null }, ...restRuns],
+    runtimeRequests: (baseThread.runtimeRequests ?? []).map((request) => ({
+      ...request,
+      responseCapability: { type: "not_resumable" as const, reason: "The run was interrupted." },
+    })),
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _screen = await render(<AppRoot router={router} />, {
+    router: false,
+  });
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await expect.element(page.getByText("Which database?")).toBeVisible();
+
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("Proceed with defaults");
+  await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
+
+  await expect
+    .poll(() =>
+      dispatchedCommands().find(
+        (command) => command.type === "message.dispatch" && command.threadId === thread.id,
+      ),
+    )
+    .toBeDefined();
+  const dispatch = dispatchedCommands().find(
+    (command) => command.type === "message.dispatch" && command.threadId === thread.id,
+  );
+  expect(dispatch).toBeDefined();
+  expect(dispatch).not.toHaveProperty("dismissUserInputRequestId");
+  expect(String((dispatch as { text?: string }).text ?? "")).not.toContain(
+    "The assistant asked a question that was not answered",
+  );
+});
+
+it("attaching a file in the inline custom answer composer keeps the file without inserting raw chip text", async () => {
+  await page.viewport(1280, 900);
+  const baseThread = threadWithQuestion("thread-custom-answer-file", "Which file?");
+  const thread = {
+    ...baseThread,
+    items: baseThread.items.map((item) =>
+      item.type === "user_input_request"
+        ? {
+            ...item,
+            questions: item.questions.map((q) => ({ ...q, allowCustomAnswer: true })),
+          }
+        : item,
+    ),
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _screen = await render(<AppRoot router={router} />, {
+    router: false,
+  });
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await expect.element(page.getByText("Which file?")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: /Custom answer/ }));
+  const inlineEditor = page.getByTestId("question-answer-composer-editor");
+  await expect.element(inlineEditor).toBeVisible();
+
+  const inlineSurface = document.querySelector("[data-slot='question-answer-inline-composer']");
+  const fileInput = inlineSurface?.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!fileInput) throw new Error("expected inline composer file input");
+  const transfer = new DataTransfer();
+  transfer.items.add(new File(["hello world"], "notes.txt", { type: "text/plain" }));
+  Object.defineProperty(fileInput, "files", { value: transfer.files, configurable: true });
+  await act(() => {
+    fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
+  await expect.element(page.getByText("notes.txt")).toBeVisible();
+  expect(inlineEditor.element().textContent).toBe("");
+
+  await userEvent.click(inlineEditor);
+  await insertText("See attached");
+
+  await expect.element(page.getByText("notes.txt")).toBeVisible();
+  expect(inlineEditor.element().textContent).toBe("See attached");
+});
+
+it("free-text pending question arriving does not steal focus from the main composer", async () => {
+  const thread = threadWithHistory("thread-freetext-no-focus-steal", 1);
+  const asking = threadWithQuestion("thread-freetext-no-focus-steal", "Enter a path");
+  const [request] = asking.runtimeRequests ?? [];
+  const rawQuestion = asking.items.at(-1);
+  if (!request || !rawQuestion || rawQuestion.type !== "user_input_request") {
+    throw new Error("threadWithQuestion has no question");
+  }
+  const freeTextQuestion = {
+    ...rawQuestion,
+    questions: rawQuestion.questions.map((q) => ({
+      ...q,
+      options: [],
+      allowCustomAnswer: true,
+    })),
+  };
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _screen = await render(<AppRoot router={router} />, {
+    router: false,
+  });
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const mainEditor = page.getByTestId("composer-editor");
+  await userEvent.click(mainEditor);
+  await expect.element(mainEditor).toHaveFocus();
+
+  await emitThreadEvent(thread.id, { type: "turn-item.updated", payload: freeTextQuestion });
+  await emitThreadEvent(thread.id, { type: "runtime-request.updated", payload: request });
+  await expect.element(page.getByTestId("question-answer-composer-editor")).toBeVisible();
+  await expect.element(mainEditor).toHaveFocus();
+});

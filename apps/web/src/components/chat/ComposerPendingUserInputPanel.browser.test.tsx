@@ -176,3 +176,57 @@ it("holding a digit key toggles its option once", async () => {
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
   expect(consumed).toEqual([true, true, true]);
 });
+
+it("selects Custom answer via click or digit shortcut and reveals its composer slot", async () => {
+  const onSelectCustomAnswer = vi.fn();
+  await using screen = await render(
+    <>
+      <button type="button" aria-label="Focused" />
+      <ComposerPendingUserInputPanel
+        pendingUserInputs={[prompt]}
+        cwd={undefined}
+        threadRef={threadRef}
+        respondingRequestIds={[]}
+        answers={{}}
+        questionIndex={0}
+        onToggleOption={vi.fn()}
+        onSelectCustomAnswer={onSelectCustomAnswer}
+        onAdvance={vi.fn()}
+        onDismiss={vi.fn()}
+      />
+    </>,
+  );
+
+  const customOption = screen.getByRole("button", { name: /Custom answer/ });
+  await expect.element(customOption).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Submit answer" })).toBeVisible();
+
+  await userEvent.click(customOption);
+  expect(onSelectCustomAnswer.mock.calls).toEqual([["question"]]);
+
+  screen.getByLabelText("Focused").element().focus();
+  await userEvent.keyboard("2");
+  expect(onSelectCustomAnswer.mock.calls).toEqual([["question"], ["question"]]);
+
+  await screen.rerender(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[prompt]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{}}
+      questionIndex={0}
+      customAnswerSelected
+      customAnswerComposer={<div data-testid="revealed-composer">Inline composer</div>}
+      onToggleOption={vi.fn()}
+      onSelectCustomAnswer={onSelectCustomAnswer}
+      onAdvance={vi.fn()}
+      onDismiss={vi.fn()}
+    />,
+  );
+
+  await expect.element(screen.getByTestId("revealed-composer")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Submit answer" }))
+    .not.toBeInTheDocument();
+});

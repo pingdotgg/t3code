@@ -1,33 +1,25 @@
 import {
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type EnvironmentId,
+  type ModelSelection,
   type RuntimeRequestId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
-import { msg, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import { PaperclipIcon, RotateCwIcon, XIcon } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useState } from "react";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
-  type DraftId,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { m } from "~/i18n/messages";
 import {
   releaseDraftAttachments,
   retryAttachmentUpload,
   startAttachmentUpload,
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
-import { prepareImageForAttachment } from "../../lib/imageCompression";
-import { randomUUID } from "~/lib/utils";
 import {
-  changeQuestionAttachmentPreparation,
-  countQuestionAttachments,
   questionAttachmentDraftId,
   trackOpenQuestionAttachmentDraft,
   useQuestionAttachmentPreparation,
@@ -35,89 +27,35 @@ import {
 import type { PendingUserInput } from "../../session-logic";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { ComposerAttachButton, ComposerAttachInput } from "./ComposerAttachmentStrip";
 import { ComposerBanner } from "./ComposerBanner";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import {
-  classifyComposerAttachmentFile,
-  composerFileAttachmentMimeType,
-  normalizeComposerImageFileMimeType,
-  readComposerImageBytes,
-} from "./composerAttachmentFiles";
+  QuestionAnswerInlineComposer,
+  type QuestionAnswerInlineEditorContext,
+} from "./QuestionAnswerInlineComposer";
 import { usePendingUserInputDraft } from "./usePendingThreadRequests";
 
 const EMPTY_IMAGES: ReadonlyArray<ComposerImageAttachment> = [];
 const EMPTY_FILES: ReadonlyArray<ComposerFileAttachment> = [];
-
-async function prepareAndStageQuestionImages(input: {
-  readonly acceptedImages: ReadonlyArray<File>;
-  readonly target: DraftId;
-  readonly threadId: ThreadId;
-  readonly setThreadError: (threadId: ThreadId | null, error: string | null) => void;
-}) {
-  const { acceptedImages, target, threadId, setThreadError } = input;
-  const preparedImages: ComposerImageAttachment[] = [];
-  let imageError: string | null = null;
-  try {
-    for (const file of acceptedImages) {
-      const result = await prepareImageForAttachment(
-        file,
-        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-      ).catch(() => ({ ok: false, reason: "unreadable" }) as const);
-      if (!result.ok) {
-        imageError =
-          result.reason === "unreadable"
-            ? m(msg`'${{ name: file.name }}' could not be read as an image.`)
-            : m(msg`'${{ name: file.name }}' is too large to attach, even after compression.`);
-        continue;
-      }
-      await readComposerImageBytes(result.file);
-      preparedImages.push({
-        type: "image",
-        id: randomUUID(),
-        name: result.file.name || "image",
-        mimeType: result.file.type,
-        sizeBytes: result.file.size,
-        previewUrl: URL.createObjectURL(result.file),
-        file: result.file,
-      });
-    }
-    if (target in useQuestionAttachmentPreparation.getState().counts) {
-      if (preparedImages.length > 0) {
-        useComposerDraftStore.getState().addImages(target, preparedImages);
-      }
-      if (imageError !== null) {
-        setThreadError(threadId, imageError);
-      }
-    } else {
-      for (const image of preparedImages) {
-        if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
-      }
-    }
-  } finally {
-    changeQuestionAttachmentPreparation(target, -acceptedImages.length);
-  }
-}
 
 /** Owns the answer drafts subscription so typing an answer does not re-render the chat view. */
 export const ThreadQuestionCard = memo(function ThreadQuestionCard(props: {
   environmentId: EnvironmentId;
   activeThreadId: ThreadId | null;
   supportsQuestionAttachments: boolean;
-  maxFileAttachmentBytes: number | null;
   pendingUserInputs: PendingUserInput[];
   cwd: string | undefined;
   threadRef: ScopedThreadRef;
   disabled: boolean;
   isResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
-  setThreadError: (threadId: ThreadId | null, error: string | null) => void;
+  editorContext: QuestionAnswerInlineEditorContext;
   onToggleOption: (questionId: string, optionValue: string) => void;
+  onSelectCustomAnswer: (questionId: string) => void;
   onChangeCustomAnswer: (questionId: string, value: string) => void;
-  onAdvance: () => void;
+  onAdvance: (options?: { readonly modelSelection?: ModelSelection | null | undefined }) => void;
   onPrevious: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
-  submitOnKeyDown: (event: KeyboardEvent) => boolean;
 }) {
   const gt = useGT();
   const { pendingUserInputs, isResponding, respondingRequestIds } = props;
@@ -132,8 +70,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard(props: {
 
   const activeQuestion = activePendingProgress?.activeQuestion ?? null;
   const canRespond = activePendingUserInput?.responseCapability !== "not_resumable";
-  const canAttachToQuestion = Boolean(
-    props.supportsQuestionAttachments &&
+  const canUseCustomAnswer = Boolean(
     props.activeThreadId &&
     activePendingUserInput &&
     activeQuestion &&
@@ -141,8 +78,12 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard(props: {
     canRespond &&
     !props.disabled,
   );
-  const questionAttachmentTarget =
-    canAttachToQuestion && props.activeThreadId && activePendingUserInput && activeQuestion
+  const questionDraftTarget =
+    props.activeThreadId &&
+    activePendingUserInput &&
+    activeQuestion &&
+    canRespond &&
+    !props.disabled
       ? questionAttachmentDraftId(
           props.environmentId,
           props.activeThreadId,
@@ -150,22 +91,70 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard(props: {
           activeQuestion.id,
         )
       : null;
+  const questionRequestKeys =
+    props.activeThreadId && activePendingUserInput
+      ? activePendingUserInput.questions.map((question) =>
+          questionAttachmentDraftId(
+            props.environmentId,
+            props.activeThreadId!,
+            activePendingUserInput.requestId,
+            question.id,
+          ),
+        )
+      : [];
 
-  const questionDraft = useComposerDraftStore((state) =>
-    questionAttachmentTarget ? state.draftsByThreadKey[questionAttachmentTarget] : undefined,
+  const questionImages = useComposerDraftStore((state) =>
+    questionDraftTarget
+      ? (state.draftsByThreadKey[questionDraftTarget]?.images ?? EMPTY_IMAGES)
+      : EMPTY_IMAGES,
   );
-  const questionImages = questionDraft?.images ?? EMPTY_IMAGES;
-  const questionFiles = questionDraft?.files ?? EMPTY_FILES;
+  const questionFiles = useComposerDraftStore((state) =>
+    questionDraftTarget
+      ? (state.draftsByThreadKey[questionDraftTarget]?.files ?? EMPTY_FILES)
+      : EMPTY_FILES,
+  );
   const preparingCount = useQuestionAttachmentPreparation((state) =>
-    questionAttachmentTarget ? (state.counts[questionAttachmentTarget] ?? 0) : 0,
+    questionDraftTarget ? (state.counts[questionDraftTarget] ?? 0) : 0,
   );
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
-  const attachInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [expandedCustomQuestionKey, setExpandedCustomQuestionKey] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{
+    readonly requestId: RuntimeRequestId;
+    readonly nonce: number;
+  } | null>(null);
+  const [explicitModelPick, setExplicitModelPick] = useState<{
+    readonly requestId: RuntimeRequestId;
+    readonly selection: ModelSelection;
+  } | null>(null);
+
+  const activeQuestionKey =
+    activePendingUserInput && activeQuestion
+      ? `${activePendingUserInput.requestId}:${activeQuestion.id}`
+      : null;
+  const autoFocusNonce =
+    activePendingUserInput && focusRequest?.requestId === activePendingUserInput.requestId
+      ? focusRequest.nonce
+      : 0;
+  const requestModelSelection =
+    activePendingUserInput && explicitModelPick?.requestId === activePendingUserInput.requestId
+      ? explicitModelPick.selection
+      : null;
+
+  const requestInlineFocus = () => {
+    if (!activePendingUserInput) return;
+    const requestId = activePendingUserInput.requestId;
+    setFocusRequest((existing) => ({
+      requestId,
+      nonce: existing?.requestId === requestId ? existing.nonce + 1 : 1,
+    }));
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the open question's attachment draft in the module tracker before async SnapShot captures read it
   useLayoutEffect(() => {
     if (
-      !questionAttachmentTarget ||
+      !props.supportsQuestionAttachments ||
+      !questionDraftTarget ||
       !props.activeThreadId ||
       !activePendingUserInput ||
       isResponding
@@ -173,160 +162,121 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard(props: {
       return;
     }
     return trackOpenQuestionAttachmentDraft(props.threadRef, {
-      draftId: questionAttachmentTarget,
-      requestKeys: activePendingUserInput.questions.map((question) =>
-        questionAttachmentDraftId(
-          props.environmentId,
-          props.activeThreadId!,
-          activePendingUserInput.requestId,
-          question.id,
-        ),
-      ),
+      draftId: questionDraftTarget,
+      requestKeys: questionRequestKeys,
     });
   }, [
     activePendingUserInput,
     isResponding,
     props.activeThreadId,
-    props.environmentId,
+    props.supportsQuestionAttachments,
     props.threadRef,
-    questionAttachmentTarget,
+    questionDraftTarget,
+    questionRequestKeys,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts background uploads for attachments staged on the open question draft
+  const isCustomAnswerOpen = Boolean(
+    canUseCustomAnswer &&
+    activeQuestion &&
+    activePendingProgress &&
+    (activeQuestion.options.length === 0 ||
+      expandedCustomQuestionKey === activeQuestionKey ||
+      activePendingProgress.usingCustomAnswer),
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- uploads attachments staged on the open question draft (e.g. SnapShot) even while the inline composer is closed
   useEffect(() => {
-    if (!questionAttachmentTarget || !canAttachToQuestion) return;
+    if (
+      isCustomAnswerOpen ||
+      !questionDraftTarget ||
+      !props.supportsQuestionAttachments ||
+      !props.editorContext.supportsAttachmentUploads ||
+      !props.editorContext.canOperateThread
+    ) {
+      return;
+    }
+    const maxBytes = props.editorContext.maxFileAttachmentBytes;
     const uploadableFiles =
-      props.maxFileAttachmentBytes === null
-        ? []
-        : questionFiles.filter((file) => file.sizeBytes <= props.maxFileAttachmentBytes!);
+      maxBytes === null ? [] : questionFiles.filter((file) => file.sizeBytes <= maxBytes);
     for (const attachment of [...questionImages, ...uploadableFiles]) {
       startAttachmentUpload({
         environmentId: props.environmentId,
         image: attachment,
-        draftTarget: questionAttachmentTarget,
+        draftTarget: questionDraftTarget,
       });
     }
   }, [
-    canAttachToQuestion,
+    isCustomAnswerOpen,
+    props.editorContext.canOperateThread,
+    props.editorContext.maxFileAttachmentBytes,
+    props.editorContext.supportsAttachmentUploads,
     props.environmentId,
-    props.maxFileAttachmentBytes,
-    questionAttachmentTarget,
+    props.supportsQuestionAttachments,
+    questionDraftTarget,
     questionFiles,
     questionImages,
   ]);
 
-  const addQuestionFiles = (rawFiles: File[]) => {
-    if (
-      rawFiles.length === 0 ||
-      !questionAttachmentTarget ||
-      !props.activeThreadId ||
-      !activePendingUserInput ||
-      !canAttachToQuestion ||
-      isResponding
-    ) {
-      return;
-    }
-    const threadId = props.activeThreadId;
-    const target = questionAttachmentTarget;
-    const requestKeys = activePendingUserInput.questions.map((question) =>
-      questionAttachmentDraftId(
-        props.environmentId,
-        threadId,
-        activePendingUserInput.requestId,
-        question.id,
-      ),
-    );
-    let reserved = countQuestionAttachments(requestKeys);
-    let error: string | null = null;
-    const acceptedImages: File[] = [];
-    const acceptedFiles: ComposerFileAttachment[] = [];
-
-    for (const rawFile of rawFiles) {
-      const file = normalizeComposerImageFileMimeType(rawFile);
-      if (reserved >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-        error = m(
-          msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
-        );
-        break;
-      }
-      const kind = classifyComposerAttachmentFile(file);
-      if (kind === "unsupported-image") {
-        error = m(
-          msg`'${{ name: file.name }}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.`,
-        );
-        continue;
-      }
-      if (kind === "image") {
-        acceptedImages.push(file);
-        reserved += 1;
-        continue;
-      }
-      if (props.maxFileAttachmentBytes === null) {
-        error = m(msg("This server does not support file attachments."));
-        continue;
-      }
-      if (file.size <= 0) {
-        error = m(msg`'${{ name: file.name }}' is empty or could not be read.`);
-        continue;
-      }
-      if (file.size > props.maxFileAttachmentBytes) {
-        error = fileAttachmentTooLargeMessage(file.name, props.maxFileAttachmentBytes, m);
-        continue;
-      }
-      const mimeType = composerFileAttachmentMimeType(file);
-      const attachmentFile =
-        file.type === mimeType
-          ? file
-          : new File([file], file.name, { type: mimeType, lastModified: file.lastModified });
-      acceptedFiles.push({
-        type: "file",
-        id: randomUUID(),
-        name: attachmentFile.name || "file",
-        mimeType,
-        sizeBytes: attachmentFile.size,
-        file: attachmentFile,
-      });
-      reserved += 1;
-    }
-
-    if (error !== null) {
-      props.setThreadError(threadId, error);
-    }
-    if (acceptedFiles.length > 0) {
-      useComposerDraftStore.getState().addFiles(target, acceptedFiles);
-    }
-    if (acceptedImages.length === 0) return;
-
-    changeQuestionAttachmentPreparation(target, acceptedImages.length);
-    void prepareAndStageQuestionImages({
-      acceptedImages,
-      target,
-      threadId,
-      setThreadError: props.setThreadError,
-    });
-  };
-
   const removeQuestionImage = (imageId: string) => {
-    if (!questionAttachmentTarget) return;
+    if (!questionDraftTarget || isResponding) return;
     const image = questionImages.find((entry) => entry.id === imageId);
     if (image) {
       releaseDraftAttachments([image]);
       if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
     }
-    useComposerDraftStore.getState().removeImage(questionAttachmentTarget, imageId);
+    useComposerDraftStore.getState().removeImage(questionDraftTarget, imageId);
   };
 
   const removeQuestionFile = (fileId: string) => {
-    if (!questionAttachmentTarget) return;
+    if (!questionDraftTarget || isResponding) return;
     const file = questionFiles.find((entry) => entry.id === fileId);
     if (file) releaseDraftAttachments([file]);
-    useComposerDraftStore.getState().removeFile(questionAttachmentTarget, fileId);
+    useComposerDraftStore.getState().removeFile(questionDraftTarget, fileId);
   };
 
-  const attachmentsStrip =
-    questionAttachmentTarget &&
+  const handleToggleOption = (questionId: string, optionValue: string) => {
+    setExpandedCustomQuestionKey(null);
+    props.onToggleOption(questionId, optionValue);
+  };
+
+  const handleSelectCustomAnswer = (questionId: string) => {
+    if (!activePendingUserInput) return;
+    setExpandedCustomQuestionKey(`${activePendingUserInput.requestId}:${questionId}`);
+    requestInlineFocus();
+    props.onSelectCustomAnswer(questionId);
+  };
+
+  const handleAdvanceFromOptions = () => {
+    if (activePendingProgress && !activePendingProgress.isLastQuestion) {
+      requestInlineFocus();
+    }
+    props.onAdvance(
+      requestModelSelection !== null ? { modelSelection: requestModelSelection } : undefined,
+    );
+  };
+
+  const handlePrevious = () => {
+    requestInlineFocus();
+    props.onPrevious();
+  };
+
+  const handleCollapseCustomAnswer = () => {
+    setExpandedCustomQuestionKey(null);
+    if (activePendingUserInput) {
+      setExplicitModelPick((existing) =>
+        existing?.requestId === activePendingUserInput.requestId ? null : existing,
+      );
+    }
+    if (questionDraftTarget) {
+      useComposerDraftStore.getState().clearDraftModelSelection(questionDraftTarget);
+    }
+  };
+
+  const questionAttachmentsStrip =
+    !isCustomAnswerOpen &&
+    questionDraftTarget &&
     (questionImages.length > 0 || questionFiles.length > 0 || preparingCount > 0) ? (
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-question-attachments="true">
+      <div className="flex flex-wrap items-center gap-1.5" data-question-attachments="true">
         {questionImages.map((image) => {
           const upload = uploadsByImageId[image.id];
           const isFailed = upload?.status === "failed";
@@ -353,7 +303,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard(props: {
                     retryAttachmentUpload({
                       environmentId: props.environmentId,
                       image,
-                      draftTarget: questionAttachmentTarget,
+                      draftTarget: questionDraftTarget,
                     })
                   }
                 >
@@ -395,7 +345,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard(props: {
                     retryAttachmentUpload({
                       environmentId: props.environmentId,
                       image: file,
-                      draftTarget: questionAttachmentTarget,
+                      draftTarget: questionDraftTarget,
                     })
                   }
                 >
@@ -419,16 +369,54 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard(props: {
       </div>
     ) : null;
 
-  const attachAction =
-    canAttachToQuestion && !isResponding ? (
-      <ComposerAttachButton onOpenPicker={() => attachInputRef.current?.click()} />
+  const customAnswerComposer =
+    isCustomAnswerOpen &&
+    questionDraftTarget &&
+    activePendingUserInput &&
+    activeQuestion &&
+    activePendingProgress ? (
+      <QuestionAnswerInlineComposer
+        key={questionDraftTarget}
+        environmentId={props.environmentId}
+        draftTarget={questionDraftTarget}
+        questionRequestKeys={questionRequestKeys}
+        questionId={activeQuestion.id}
+        initialPrompt={activePendingProgress.customAnswer}
+        literalText={activeQuestion.initialAnswer !== undefined}
+        canCollapse={activeQuestion.options.length > 0}
+        autoFocusNonce={autoFocusNonce}
+        pendingAction={{
+          questionIndex: activePendingQuestionIndex,
+          isLastQuestion: activePendingProgress.isLastQuestion,
+          canAdvance: activePendingProgress.canAdvance,
+          isResponding,
+          isComplete: activePendingProgress.isComplete,
+        }}
+        inheritedModelSelection={requestModelSelection}
+        onPromptChange={(value) => props.onChangeCustomAnswer(activeQuestion.id, value)}
+        onModelSelectionChange={(selection) => {
+          setExplicitModelPick({
+            requestId: activePendingUserInput.requestId,
+            selection,
+          });
+        }}
+        onPrevious={handlePrevious}
+        onSubmit={(selection) => {
+          if (!activePendingProgress.isLastQuestion) {
+            requestInlineFocus();
+          }
+          const resolvedSelection = selection ?? requestModelSelection;
+          props.onAdvance(
+            resolvedSelection !== null ? { modelSelection: resolvedSelection } : undefined,
+          );
+        }}
+        onCollapse={handleCollapseCustomAnswer}
+        editorContext={props.editorContext}
+      />
     ) : null;
 
   return (
-    <div className="chat-content-lane mb-3">
-      {canAttachToQuestion ? (
-        <ComposerAttachInput ref={attachInputRef} onPickFiles={addQuestionFiles} />
-      ) : null}
+    <div className="chat-content-lane @container/composer-surface mb-3">
       <ComposerBanner.Root detached data-thread-question-card="true" variant="info">
         <ComposerPendingUserInputPanel
           pendingUserInputs={pendingUserInputs}
@@ -442,15 +430,14 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard(props: {
           }
           answers={activePendingDraftAnswers}
           questionIndex={activePendingQuestionIndex}
-          onToggleOption={props.onToggleOption}
-          onChangeCustomAnswer={props.onChangeCustomAnswer}
-          onAdvance={props.onAdvance}
-          onPrevious={props.onPrevious}
+          onToggleOption={handleToggleOption}
+          customAnswerSelected={isCustomAnswerOpen}
+          onSelectCustomAnswer={handleSelectCustomAnswer}
+          customAnswerComposer={customAnswerComposer}
+          questionAttachments={questionAttachmentsStrip}
+          onAdvance={handleAdvanceFromOptions}
+          onPrevious={handlePrevious}
           onDismiss={props.onDismiss}
-          submitOnKeyDown={props.submitOnKeyDown}
-          attachAction={attachAction}
-          attachmentsStrip={attachmentsStrip}
-          onPasteFiles={canAttachToQuestion ? addQuestionFiles : undefined}
         />
       </ComposerBanner.Root>
     </div>

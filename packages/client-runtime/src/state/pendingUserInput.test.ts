@@ -8,6 +8,7 @@ import {
   isPendingUserInputOptionSelected,
   questionSetUsesCustomAnswer,
   resolvePendingUserInputAnswer,
+  selectPendingUserInputCustomAnswer,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
 } from "./pendingUserInput.ts";
@@ -156,6 +157,30 @@ describe("togglePendingUserInputOptionSelection", () => {
     expect(togglePendingUserInputOptionSelection(nativeChoiceQuestion, first, "Result")).toBe(
       first,
     );
+  });
+});
+
+describe("selectPendingUserInputCustomAnswer", () => {
+  it("clears offered selections and restores retained custom text", () => {
+    const selectedOption = {
+      selectedOptionValues: ["Node.js"],
+      customAnswer: "",
+      retainedCustomAnswer: "Keep this custom reply",
+    };
+    expect(selectPendingUserInputCustomAnswer(singleSelectQuestion, selectedOption)).toEqual({
+      customAnswer: "Keep this custom reply",
+      retainedCustomAnswer: "Keep this custom reply",
+    });
+    expect(
+      selectPendingUserInputCustomAnswer(singleSelectQuestion, {
+        selectedOptionValues: ["Node.js"],
+      }),
+    ).toEqual({ customAnswer: "" });
+    expect(
+      selectPendingUserInputCustomAnswer(nativeChoiceQuestion, {
+        selectedOptionValues: ["first"],
+      }),
+    ).toEqual({ selectedOptionValues: ["first"] });
   });
 });
 

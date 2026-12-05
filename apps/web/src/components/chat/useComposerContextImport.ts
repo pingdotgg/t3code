@@ -99,6 +99,7 @@ export function useComposerContextImport(input: {
   readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly attachmentTargetKey: string;
   readonly questionAttachmentTarget: DraftId | null;
+  readonly questionRequestKeys?: ReadonlyArray<DraftId> | undefined;
   readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
   readonly composerContextRecords: ComposerDraftContextRecords;
   readonly composerImages: ReadonlyArray<ComposerImageAttachment>;
@@ -118,6 +119,7 @@ export function useComposerContextImport(input: {
     attachmentDraftTarget,
     attachmentTargetKey,
     questionAttachmentTarget,
+    questionRequestKeys,
     pendingUserInputs,
     composerContextRecords,
     composerImages,
@@ -146,18 +148,20 @@ export function useComposerContextImport(input: {
   const countReservedAttachments = () => {
     const questionRequest = pendingUserInputs[0];
     const otherQuestionKeys =
-      questionAttachmentTarget && questionRequest && activeThreadId
-        ? questionRequest.questions
-            .map((question) =>
-              questionAttachmentDraftId(
-                environmentId,
-                activeThreadId,
-                questionRequest.requestId,
-                question.id,
-              ),
-            )
-            .filter((key) => key !== questionAttachmentTarget)
-        : [];
+      questionAttachmentTarget && questionRequestKeys && questionRequestKeys.length > 0
+        ? questionRequestKeys.filter((key) => key !== questionAttachmentTarget)
+        : questionAttachmentTarget && questionRequest && activeThreadId
+          ? questionRequest.questions
+              .map((question) =>
+                questionAttachmentDraftId(
+                  environmentId,
+                  activeThreadId,
+                  questionRequest.requestId,
+                  question.id,
+                ),
+              )
+              .filter((key) => key !== questionAttachmentTarget)
+          : [];
     const draft = getComposerDraft(attachmentDraftTarget);
     return (
       (draft?.images.length ?? 0) +

@@ -1138,7 +1138,9 @@ export function useComposerSend(input: ComposerSendInput) {
     const messageIdForSend = newMessageId();
     const messageCreatedAt = new Date().toISOString();
     const takesOverQuestion =
-      pendingQuestion !== null && (turnDispatchMode === "steer" || turnDispatchMode === "restart");
+      pendingQuestion !== null &&
+      pendingQuestion.responseCapability !== "not_resumable" &&
+      (turnDispatchMode === "steer" || turnDispatchMode === "restart");
     const takeoverText = takesOverQuestion
       ? unansweredQuestionTakeoverText(pendingQuestion.questions)
       : null;
@@ -1643,7 +1645,10 @@ export function useComposerSend(input: ComposerSendInput) {
         pendingQuestion !== null &&
         (liveProjection === null ||
           liveProjection.runtimeRequests.some(
-            (request) => request.id === pendingQuestion.requestId && request.status === "pending",
+            (request) =>
+              request.id === pendingQuestion.requestId &&
+              request.status === "pending" &&
+              request.responseCapability.type !== "not_resumable",
           ));
       const startPromise = startThreadTurn({
         environmentId,

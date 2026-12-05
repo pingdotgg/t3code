@@ -35,15 +35,13 @@ interface PendingUserInputPanelProps {
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
   onToggleOption: (questionId: string, optionValue: string) => void;
-  onChangeCustomAnswer?: (questionId: string, value: string) => void;
+  customAnswerSelected?: boolean;
+  onSelectCustomAnswer?: (questionId: string) => void;
+  customAnswerComposer?: ReactNode;
+  questionAttachments?: ReactNode;
   onAdvance: () => void;
   onPrevious?: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
-  /** True when this key should submit the Other field. Defaults to unmodified Enter. */
-  submitOnKeyDown?: (event: KeyboardEvent) => boolean;
-  attachAction?: ReactNode;
-  attachmentsStrip?: ReactNode;
-  onPasteFiles?: ((files: File[]) => void) | undefined;
 }
 
 export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserInputPanel({
@@ -55,14 +53,13 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   answers,
   questionIndex,
   onToggleOption,
-  onChangeCustomAnswer,
+  customAnswerSelected,
+  onSelectCustomAnswer,
+  customAnswerComposer,
+  questionAttachments,
   onAdvance,
   onPrevious,
   onDismiss,
-  submitOnKeyDown,
-  attachAction,
-  attachmentsStrip,
-  onPasteFiles,
 }: PendingUserInputPanelProps) {
   if (pendingUserInputs.length === 0) return null;
   const activePrompt = pendingUserInputs[0];
@@ -79,14 +76,13 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
       answers={answers}
       questionIndex={questionIndex}
       onToggleOption={onToggleOption}
-      onChangeCustomAnswer={onChangeCustomAnswer}
+      customAnswerSelected={customAnswerSelected}
+      onSelectCustomAnswer={onSelectCustomAnswer}
+      customAnswerComposer={customAnswerComposer}
+      questionAttachments={questionAttachments}
       onAdvance={onAdvance}
       onPrevious={onPrevious}
       onDismiss={onDismiss}
-      submitOnKeyDown={submitOnKeyDown}
-      attachAction={attachAction}
-      attachmentsStrip={attachmentsStrip}
-      onPasteFiles={onPasteFiles}
     />
   );
 });
@@ -107,14 +103,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   answers,
   questionIndex,
   onToggleOption,
-  onChangeCustomAnswer,
+  customAnswerSelected,
+  onSelectCustomAnswer,
+  customAnswerComposer,
+  questionAttachments,
   onAdvance,
   onPrevious,
   onDismiss,
-  submitOnKeyDown,
-  attachAction,
-  attachmentsStrip,
-  onPasteFiles,
 }: {
   prompt: PendingUserInput;
   cwd: string | undefined;
@@ -124,14 +119,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
   onToggleOption: (questionId: string, optionValue: string) => void;
-  onChangeCustomAnswer?: ((questionId: string, value: string) => void) | undefined;
+  customAnswerSelected?: boolean | undefined;
+  onSelectCustomAnswer?: ((questionId: string) => void) | undefined;
+  customAnswerComposer?: ReactNode;
+  questionAttachments?: ReactNode;
   onAdvance: () => void;
   onPrevious?: (() => void) | undefined;
   onDismiss: (requestId: RuntimeRequestId) => void;
-  submitOnKeyDown?: ((event: KeyboardEvent) => boolean) | undefined;
-  attachAction?: ReactNode;
-  attachmentsStrip?: ReactNode;
-  onPasteFiles?: ((files: File[]) => void) | undefined;
 }) {
   const gt = useGT();
   // Message-mode requests remain answerable after their provider turn ends.
@@ -147,8 +141,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   // Keep question identity stable for its shortcut listener.
   const progress = derivePendingUserInputProgress(prompt.questions, answers, questionIndex);
   const activeQuestion = progress.activeQuestion;
-  const customAnswerActive = progress.usingCustomAnswer;
-  const otherInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const customAnswerActive = customAnswerSelected ?? progress.usingCustomAnswer;
   // Read before later hooks to preserve the question's compiler cache.
   const draftSelectedOptions = activeQuestion?.options.map(
     (option) =>
@@ -174,7 +167,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   }, [activeQuestion?.id, disabled]);
 
   const handleOptionSelection = (questionId: string, optionValue: string) => {
-    if (disabled || isResponding) return;
+    if (responseDisabled) return;
     if (activeQuestion?.multiSelect) {
       onToggleOption(questionId, optionValue);
       return;
@@ -188,7 +181,15 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     }, 200);
   };
 
+  const handleCustomAnswerSelection = (questionId: string) => {
+    if (responseDisabled) return;
+    clearAutoAdvanceTimer(autoAdvanceTimerRef);
+    setOptimisticSingleSelect(null);
+    onSelectCustomAnswer?.(questionId);
+  };
+
   const selectOptionFromShortcut = useEffectEvent(handleOptionSelection);
+  const selectCustomAnswerFromShortcut = useEffectEvent(handleCustomAnswerSelection);
   const backgroundThread = use(BackgroundThreadContext);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a document keydown listener for digit shortcuts while a question is answerable
@@ -211,10 +212,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       const optionIndex = digit - 1;
       if (
         optionIndex === activeQuestion.options.length &&
-        activeQuestion.allowCustomAnswer !== false
+        activeQuestion.allowCustomAnswer !== false &&
+        activeQuestion.options.length > 0
       ) {
         event.preventDefault();
-        otherInputRef.current?.focus();
+        if (event.repeat) return;
+        selectCustomAnswerFromShortcut(activeQuestion.id);
         return;
       }
       if (optionIndex > activeQuestion.options.length) return;
@@ -242,6 +245,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       .join(" "),
   );
   const questionTextAlign = promptDirection === "rtl" ? "text-right" : "text-left";
+  const showCustomAnswerOption =
+    activeQuestion.allowCustomAnswer !== false && activeQuestion.options.length > 0;
 
   return (
     <Collapsible
@@ -322,249 +327,161 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               lineBreaks
               className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
             />
-            {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
-            <div className="-ms-2 mt-1.5 sm:-ms-1.5">
-              {activeQuestion.options.map((option, index) => {
-                const optionValue = option.value ?? option.label;
-                const isOptimisticallySelected =
-                  optimisticSingleSelect?.questionId === activeQuestion.id &&
-                  optimisticSingleSelect.optionValue === optionValue;
-                const isSelected =
-                  isOptimisticallySelected || draftSelectedOptions?.[index] === true;
-                const className = cn(
-                  questionTextAlign,
-                  "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
-                  isSelected ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
-                  (disabled || isResponding) && "opacity-50 cursor-not-allowed",
-                  !disabled && !isResponding && "cursor-pointer",
-                );
-                // The h-5 slots match the label's line box, so the indicator and shortcut stay on its first line.
-                const content = (
-                  <>
-                    <span className="pointer-events-none flex h-5 shrink-0 items-center">
-                      {activeQuestion.multiSelect ? (
-                        <CheckboxMark checked={isSelected} variant="contrast" />
-                      ) : (
-                        <OptionRadio checked={isSelected} />
-                      )}
-                    </span>
-                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <span className="text-sm font-medium" dir={textDirection(option.label)}>
-                        {option.label}
+            {activeQuestion.options.length > 0 || showCustomAnswerOption ? (
+              /* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */
+              <div className="-ms-2 mt-1.5 sm:-ms-1.5">
+                {activeQuestion.options.map((option, index) => {
+                  const optionValue = option.value ?? option.label;
+                  const isOptimisticallySelected =
+                    optimisticSingleSelect?.questionId === activeQuestion.id &&
+                    optimisticSingleSelect.optionValue === optionValue;
+                  const isSelected =
+                    !customAnswerActive &&
+                    (isOptimisticallySelected || draftSelectedOptions?.[index] === true);
+                  const className = cn(
+                    questionTextAlign,
+                    "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
+                    isSelected ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
+                    responseDisabled && "opacity-50 cursor-not-allowed",
+                    !responseDisabled && "cursor-pointer",
+                  );
+                  // The h-5 slots match the label's line box, so the indicator and shortcut stay on its first line.
+                  const content = (
+                    <>
+                      <span className="pointer-events-none flex h-5 shrink-0 items-center">
+                        {activeQuestion.multiSelect ? (
+                          <CheckboxMark checked={isSelected} variant="contrast" />
+                        ) : (
+                          <OptionRadio checked={isSelected} />
+                        )}
                       </span>
-                      {option.description && option.description !== option.label ? (
-                        <span
-                          className="text-secondary-label text-2xs"
-                          dir={textDirection(option.description)}
-                        >
-                          {option.description}
+                      <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                        <span className="text-sm font-medium" dir={textDirection(option.label)}>
+                          {option.label}
+                        </span>
+                        {option.description && option.description !== option.label ? (
+                          <span
+                            className="text-secondary-label text-2xs"
+                            dir={textDirection(option.description)}
+                          >
+                            {option.description}
+                          </span>
+                        ) : null}
+                      </div>
+                      {index < 9 ? (
+                        <span className="flex h-5 w-7 shrink-0 items-center justify-center sm:w-6">
+                          <Kbd>{index + 1}</Kbd>
                         </span>
                       ) : null}
+                    </>
+                  );
+                  // The preview sits outside the button: it can hold links, and a click on a single-select option advances.
+                  return (
+                    <div key={`${activeQuestion.id}:${optionValue}`}>
+                      <button
+                        type="button"
+                        aria-pressed={isSelected}
+                        disabled={responseDisabled}
+                        onClick={() => {
+                          handleOptionSelection(activeQuestion.id, optionValue);
+                        }}
+                        className={className}
+                      >
+                        {content}
+                      </button>
+                      {option.preview ? (
+                        <ChatMarkdown
+                          text={option.preview}
+                          cwd={cwd}
+                          threadRef={threadRef}
+                          lineBreaks
+                          className="ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8"
+                        />
+                      ) : null}
                     </div>
-                    {index < 9 ? (
+                  );
+                })}
+                {showCustomAnswerOption ? (
+                  <button
+                    type="button"
+                    aria-pressed={customAnswerActive}
+                    disabled={responseDisabled}
+                    data-pending-user-input-custom-option={activeQuestion.id}
+                    onClick={() => {
+                      handleCustomAnswerSelection(activeQuestion.id);
+                    }}
+                    className={cn(
+                      questionTextAlign,
+                      "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
+                      customAnswerActive
+                        ? "text-foreground"
+                        : "text-foreground/70 hover:bg-muted/30",
+                      responseDisabled && "opacity-50 cursor-not-allowed",
+                      !responseDisabled && "cursor-pointer",
+                    )}
+                  >
+                    <span className="pointer-events-none flex h-5 shrink-0 items-center">
+                      <OptionRadio checked={customAnswerActive} />
+                    </span>
+                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                      <span className="text-sm font-medium">{gt`Custom answer`}</span>
+                    </div>
+                    {activeQuestion.options.length < 9 ? (
                       <span className="flex h-5 w-7 shrink-0 items-center justify-center sm:w-6">
-                        <Kbd>{index + 1}</Kbd>
+                        <Kbd>{activeQuestion.options.length + 1}</Kbd>
                       </span>
                     ) : null}
-                  </>
-                );
-                // The preview sits outside the button: it can hold links, and a click on a single-select option advances.
-                return (
-                  <div key={`${activeQuestion.id}:${optionValue}`}>
-                    <button
-                      type="button"
-                      aria-pressed={isSelected}
-                      disabled={disabled || isResponding}
-                      onClick={() => {
-                        handleOptionSelection(activeQuestion.id, optionValue);
-                      }}
-                      className={className}
-                    >
-                      {content}
-                    </button>
-                    {option.preview ? (
-                      <ChatMarkdown
-                        text={option.preview}
-                        cwd={cwd}
-                        threadRef={threadRef}
-                        lineBreaks
-                        className="ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8"
-                      />
-                    ) : null}
-                  </div>
-                );
-              })}
-              {activeQuestion.allowCustomAnswer !== false ? (
-                <OtherAnswerField
-                  questionId={activeQuestion.id}
-                  value={progress.customAnswer}
-                  selected={customAnswerActive}
-                  disabled={disabled || isResponding}
-                  shortcut={
-                    activeQuestion.options.length < 9 ? activeQuestion.options.length + 1 : null
-                  }
-                  inputRef={otherInputRef}
-                  submitOnKeyDown={submitOnKeyDown}
-                  onFocus={() => {
-                    clearAutoAdvanceTimer(autoAdvanceTimerRef);
-                    setOptimisticSingleSelect(null);
-                  }}
-                  onChange={(value) => {
-                    clearAutoAdvanceTimer(autoAdvanceTimerRef);
-                    setOptimisticSingleSelect(null);
-                    onChangeCustomAnswer?.(activeQuestion.id, value);
-                  }}
-                  onPasteFiles={onPasteFiles}
-                  onSubmit={advance}
-                />
-              ) : null}
-            </div>
-            {attachmentsStrip}
-            <div className="mt-2 flex items-center justify-between gap-2 pe-1 pb-1">
-              <div className="flex items-center gap-1">{attachAction}</div>
-              <div className="flex items-center gap-2">
-                {questionIndex > 0 ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    type="button"
-                    disabled={isResponding}
-                    onClick={() => {
-                      clearAutoAdvanceTimer(autoAdvanceTimerRef);
-                      setOptimisticSingleSelect(null);
-                      onPrevious?.();
-                    }}
-                  >
-                    {gt`Previous`}
-                  </Button>
+                  </button>
                 ) : null}
-                <Button
-                  size="sm"
-                  type="button"
-                  disabled={
-                    responseDisabled ||
-                    (progress.isLastQuestion ? !progress.isComplete : !progress.canAdvance)
-                  }
-                  onClick={advance}
-                >
-                  {isResponding
-                    ? gt`Submitting...`
-                    : progress.isLastQuestion
-                      ? questionIndex > 0
-                        ? gt`Submit answers`
-                        : gt`Submit answer`
-                      : gt`Next question`}
-                </Button>
               </div>
-            </div>
+            ) : null}
           </ComposerBanner.Body>
         </ComposerBanner.Scroll>
+        {customAnswerComposer ? (
+          customAnswerComposer
+        ) : (
+          <>
+            {questionAttachments ? <div className="px-4 pt-1">{questionAttachments}</div> : null}
+            <div className="flex items-center justify-end gap-2 px-4 pt-1.5 pb-2">
+              {questionIndex > 0 ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  type="button"
+                  disabled={isResponding}
+                  onClick={() => {
+                    clearAutoAdvanceTimer(autoAdvanceTimerRef);
+                    setOptimisticSingleSelect(null);
+                    onPrevious?.();
+                  }}
+                >
+                  {gt`Previous`}
+                </Button>
+              ) : null}
+              <Button
+                size="sm"
+                type="button"
+                disabled={
+                  responseDisabled ||
+                  (progress.isLastQuestion ? !progress.isComplete : !progress.canAdvance)
+                }
+                onClick={advance}
+              >
+                {isResponding
+                  ? gt`Submitting...`
+                  : progress.isLastQuestion
+                    ? questionIndex > 0
+                      ? gt`Submit answers`
+                      : gt`Submit answer`
+                    : gt`Next question`}
+              </Button>
+            </div>
+          </>
+        )}
       </CollapsiblePanel>
     </Collapsible>
   );
 });
-
-function syncOtherAnswerHeight(element: HTMLTextAreaElement) {
-  const borderHeight = element.offsetHeight - element.clientHeight;
-  element.style.overflowY = "hidden";
-  element.style.height = "0px";
-  element.style.height = `${element.scrollHeight + borderHeight}px`;
-  if (element.scrollHeight > element.clientHeight) {
-    element.style.overflowY = "auto";
-  }
-}
-
-function OtherAnswerField({
-  questionId,
-  value,
-  selected,
-  disabled,
-  shortcut,
-  inputRef,
-  submitOnKeyDown,
-  onFocus,
-  onChange,
-  onPasteFiles,
-  onSubmit,
-}: {
-  questionId: string;
-  value: string;
-  selected: boolean;
-  disabled: boolean;
-  shortcut: number | null;
-  inputRef: RefObject<HTMLTextAreaElement | null>;
-  submitOnKeyDown?: ((event: KeyboardEvent) => boolean) | undefined;
-  onFocus?: (() => void) | undefined;
-  onChange: (value: string) => void;
-  onPasteFiles?: ((files: File[]) => void) | undefined;
-  onSubmit: () => void;
-}) {
-  const gt = useGT();
-  return (
-    <div
-      className={cn(
-        "flex w-full items-start gap-2.5 rounded-md py-1.5 ps-2 sm:ps-1.5",
-        selected ? "text-foreground" : "text-foreground/70",
-        disabled && "opacity-50",
-      )}
-    >
-      <span className="pointer-events-none flex h-8 shrink-0 items-center">
-        <OptionRadio checked={selected} />
-      </span>
-      <textarea
-        ref={(element) => {
-          inputRef.current = element;
-          if (!element) return;
-          syncOtherAnswerHeight(element);
-        }}
-        data-pending-user-input-other={questionId}
-        value={value}
-        disabled={disabled}
-        rows={1}
-        placeholder={gt`Other`}
-        aria-label={gt`Other`}
-        className="max-h-40 min-h-8 min-w-0 flex-1 resize-none rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-placeholder focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/30 disabled:cursor-not-allowed"
-        onFocus={() => {
-          onFocus?.();
-          if (!selected && value.trim().length > 0) onChange(value);
-        }}
-        onChange={(event) => {
-          const element = event.currentTarget;
-          syncOtherAnswerHeight(element);
-          onChange(element.value);
-        }}
-        onPaste={(event) => {
-          if (!onPasteFiles || disabled) return;
-          const files = Array.from(event.clipboardData?.files ?? []);
-          if (files.length === 0) return;
-          const plainText = event.clipboardData?.getData("text/plain") ?? "";
-          if (plainText.length === 0) {
-            event.preventDefault();
-          }
-          onPasteFiles(files);
-        }}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          const submits =
-            submitOnKeyDown?.(event.nativeEvent) ??
-            (event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.metaKey &&
-              !event.ctrlKey &&
-              !event.altKey);
-          if (!submits) return;
-          event.preventDefault();
-          onSubmit();
-        }}
-      />
-      {shortcut !== null ? (
-        <span className="flex h-8 w-7 shrink-0 items-center justify-center sm:w-6">
-          <Kbd>{shortcut}</Kbd>
-        </span>
-      ) : null}
-    </div>
-  );
-}
 
 // Drawn with ui/radio-group's look instead of using its Radio: Radio only checks inside a
 // RadioGroup, whose arrow keys select options and would trip the single-select auto-advance.

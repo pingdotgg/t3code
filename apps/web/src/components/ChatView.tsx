@@ -384,8 +384,6 @@ import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEn
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { ThreadQuestionCard } from "./chat/ThreadQuestionCard";
-import { composerSubmissionIntentForKey } from "../composer-logic";
-import { useSoftwareKeyboardOpen } from "../hooks/useSoftwareKeyboardOpen";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -1619,6 +1617,7 @@ export default function ChatView(props: ChatViewProps) {
     onRespondToApproval: onRespondToApprovalStable,
     onDismissUserInput: onDismissUserInputStable,
     onSelectActivePendingUserInputOption: onSelectActivePendingUserInputOptionStable,
+    onSelectActivePendingUserInputCustomAnswer: onSelectActivePendingUserInputCustomAnswerStable,
     onChangeActivePendingUserInputCustomAnswer,
     onAdvanceActivePendingUserInputStable,
     onPreviousActivePendingUserInputQuestion: onPreviousActivePendingUserInputQuestionStable,
@@ -3493,43 +3492,54 @@ export default function ChatView(props: ChatViewProps) {
     workLocallyResendReady,
   ]);
 
-  const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
-  const submitQuestionOnKeyDown = (event: KeyboardEvent) => {
-    const otherText = event.target instanceof HTMLTextAreaElement ? event.target.value : "";
-    return (
-      composerSubmissionIntentForKey({
-        event,
-        keybindings,
-        context: getShortcutContext(event.target),
-        isSoftwareKeyboardOpen,
-        isDraftThread: routeKind === "draft",
-        isRunning: phase === "running",
-        sendShortcut: settings.sendShortcut,
-        prompt: otherText,
-      }) === "foreground"
-    );
-  };
-  const submitQuestionOnKeyDownStable = useStableCallback(submitQuestionOnKeyDown);
   const questionCard =
     pendingUserInputs.length === 0 ? null : (
       <ThreadQuestionCard
         environmentId={environmentId}
         activeThreadId={activeThreadId}
         supportsQuestionAttachments={supportsQuestionAttachments}
-        maxFileAttachmentBytes={maxFileAttachmentBytes}
         pendingUserInputs={pendingUserInputs}
         cwd={gitCwd ?? undefined}
         threadRef={routeThreadRef}
         disabled={!canOperateThread}
         isResponding={activePendingIsResponding}
         respondingRequestIds={respondingRequestIds}
-        setThreadError={setThreadError}
+        editorContext={{
+          routeThreadRef,
+          activeThread,
+          activeThreadRuns: serverProjection?.runs ?? EMPTY_RUNS,
+          activeRuntime,
+          activeProjectId: activeProject?.id ?? null,
+          activeProjectName: activeProject?.title,
+          activeProjectDefaultModelSelection,
+          providerStatuses: providerStatuses as ServerProvider[],
+          providerCatalogKnown: serverConfig !== null,
+          lockedProvider: modelPickerLockedProvider,
+          supportsProviderSwitchingViaHandoff,
+          canOperateThread,
+          attachmentUploadsCapabilityKnown,
+          supportsAttachmentUploads,
+          supportsQuestionAttachments,
+          maxFileAttachmentBytes,
+          environmentUnavailable: activeEnvironmentUnavailableState,
+          resolvedTheme,
+          settings,
+          keybindings,
+          getShortcutContext: getShortcutContextStable,
+          gitCwd,
+          pullRequestProjectId: supportsPullRequests ? (activeProject?.id ?? null) : null,
+          pullRequestRepository: supportsPullRequests ? activeProjectRepository : null,
+          threadPullRequests: (activeThreadShell ?? activeThread)?.pullRequests,
+          setThreadError,
+          onExpandImage: onExpandTimelineImageStable,
+          onFileOpen: openFileAttachmentStable,
+        }}
         onToggleOption={onSelectActivePendingUserInputOptionStable}
+        onSelectCustomAnswer={onSelectActivePendingUserInputCustomAnswerStable}
         onChangeCustomAnswer={onChangeActivePendingUserInputCustomAnswer}
         onAdvance={onAdvanceActivePendingUserInputStable}
         onPrevious={onPreviousActivePendingUserInputQuestionStable}
         onDismiss={onDismissUserInputStable}
-        submitOnKeyDown={submitQuestionOnKeyDownStable}
       />
     );
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;

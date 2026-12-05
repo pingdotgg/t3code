@@ -36,6 +36,7 @@ import {
   buildPendingUserInputAnswers,
   formatQueuedQuestionAnswers,
   questionSetUsesCustomAnswer,
+  selectPendingUserInputCustomAnswer,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
@@ -263,6 +264,21 @@ function makePendingCustomAnswerSetter(input: {
   };
 }
 
+function sameModelSelection(
+  a: ModelSelection | null | undefined,
+  b: ModelSelection | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.instanceId !== b.instanceId || a.model !== b.model) return false;
+  const aOpts = a.options ?? [];
+  const bOpts = b.options ?? [];
+  if (aOpts.length !== bOpts.length) return false;
+  return aOpts.every(
+    (entry, index) => entry.id === bOpts[index]?.id && entry.value === bOpts[index]?.value,
+  );
+}
+
 export function usePendingThreadRequests(input: {
   readonly environmentId: EnvironmentId;
   readonly activeThreadId: ThreadId | null;
@@ -293,6 +309,9 @@ export function usePendingThreadRequests(input: {
     reportFailure: false,
   });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: false,
+  });
+  const setThreadModelSelection = useOrchestrationCommand(threadEnvironment.setModelSelection, {
     reportFailure: false,
   });
   const userInputResponsesInFlight = useRef(new Set<string>());
@@ -452,6 +471,7 @@ export function usePendingThreadRequests(input: {
   const onRespondToUserInput = async (
     requestId: RuntimeRequestId,
     answers: Record<string, unknown>,
+    requestedModelSelection?: ModelSelection | null,
   ) => {
     if (!activeThreadId || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
       return;
@@ -475,6 +495,27 @@ export function usePendingThreadRequests(input: {
         answers,
       );
       if (!prepared) return;
+      if (
+        requestedModelSelection != null &&
+        (modelSelection == null ||
+          (requestedModelSelection.instanceId === modelSelection.instanceId &&
+            !sameModelSelection(requestedModelSelection, modelSelection)))
+      ) {
+        const modelResult = await setThreadModelSelection({
+          environmentId,
+          input: { threadId: activeThreadId, modelSelection: requestedModelSelection },
+        });
+        if (modelResult._tag === "Failure") {
+          if (!isAtomCommandInterrupted(modelResult)) {
+            const error = squashAtomCommandFailure(modelResult);
+            setThreadError(
+              activeThreadId,
+              thrownErrorMessage(error, m) ?? m(msg("Could not apply model selection")),
+            );
+          }
+          return modelResult;
+        }
+      }
       const result = await respondToThreadUserInput({
         environmentId,
         input: {
@@ -566,23 +607,73 @@ export function usePendingThreadRequests(input: {
     setPendingUserInputAnswersByRequestId,
   });
 
-  const queueCustomAnswers = async (requestId: RuntimeRequestId) => {
+  const onSelectActivePendingUserInputCustomAnswer = (questionId: string) => {
+    if (!activePendingUserInput) return;
+    setPendingUserInputAnswersByRequestId((existing) => {
+      const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
+      if (!question || question.allowCustomAnswer === false) return existing;
+      return {
+        ...existing,
+        [activePendingRequestKey]: {
+          ...existing[activePendingRequestKey],
+          [questionId]: selectPendingUserInputCustomAnswer(
+            question,
+            existing[activePendingRequestKey]?.[questionId],
+          ),
+        },
+      };
+    });
+  };
+  const onSelectActivePendingUserInputCustomAnswerStable = useStableCallback(
+    onSelectActivePendingUserInputCustomAnswer,
+  );
+
+  const queueCustomAnswers = async (
+    requestId: RuntimeRequestId,
+    requestedModelSelection?: ModelSelection | null,
+  ) => {
+    const targetModelSelection = requestedModelSelection ?? modelSelection;
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
     if (
       !activeThreadId ||
       !activePendingUserInput ||
       runtimeMode === undefined ||
       interactionMode === undefined ||
-      modelSelection == null
+      targetModelSelection == null
     ) {
       if (activeThreadId) {
         setThreadError(activeThreadId, m(msg("Could not queue that answer.")));
       }
       return false;
     }
+    const draftAnswers = readPendingUserInputDraft(draftScope).activePendingDraftAnswers;
+    const threadDraft = useComposerDraftStore
+      .getState()
+      .getComposerDraft({ environmentId, threadId: activeThreadId });
+    const projectedDraftAnswers = Object.fromEntries(
+      activePendingUserInput.questions.map((question) => {
+        const entry = draftAnswers[question.id];
+        if (!entry?.customAnswer) return [question.id, entry];
+        const questionDraft = useComposerDraftStore
+          .getState()
+          .getComposerDraft(
+            questionAttachmentDraftId(environmentId, activeThreadId, requestId, question.id),
+          );
+        const projected = projectPendingUserInputAnswer(
+          entry.customAnswer,
+          answerContextRecords(questionDraft, threadDraft),
+        );
+        return [
+          question.id,
+          typeof projected === "string" && projected !== entry.customAnswer
+            ? { ...entry, customAnswer: projected }
+            : entry,
+        ];
+      }),
+    );
     const text = formatQueuedQuestionAnswers(
       activePendingUserInput.questions,
-      readPendingUserInputDraft(draftScope).activePendingDraftAnswers,
+      projectedDraftAnswers,
     );
     if (!text) return false;
     const responseKey = JSON.stringify([environmentId, activeThreadId, requestId]);
@@ -612,7 +703,7 @@ export function usePendingThreadRequests(input: {
             text,
             attachments: prepared.flatAttachments,
           },
-          modelSelection,
+          modelSelection: targetModelSelection,
           runtimeMode,
           interactionMode,
           dispatchMode: "queue",
@@ -636,7 +727,9 @@ export function usePendingThreadRequests(input: {
     });
   };
 
-  const onAdvanceActivePendingUserInput = () => {
+  const onAdvanceActivePendingUserInput = (options?: {
+    readonly modelSelection?: ModelSelection | null | undefined;
+  }) => {
     if (!activePendingUserInput || activePendingUserInput.responseCapability === "not_resumable") {
       return;
     }
@@ -644,15 +737,32 @@ export function usePendingThreadRequests(input: {
       readPendingUserInputDraft(draftScope);
     if (!activePendingProgress) return;
     if (activePendingProgress.isLastQuestion) {
+      const requestedModelSelection = options?.modelSelection ?? null;
+      const switchesProviderInstance =
+        requestedModelSelection !== null &&
+        modelSelection != null &&
+        requestedModelSelection.instanceId !== modelSelection.instanceId;
+      if (switchesProviderInstance) {
+        if (activePendingProgress.isComplete) {
+          void queueCustomAnswers(activePendingUserInput.requestId, requestedModelSelection);
+        } else if (activeThreadId) {
+          setThreadError(activeThreadId, m(msg("Could not queue that answer.")));
+        }
+        return;
+      }
       if (activePendingResolvedAnswers) {
-        void onRespondToUserInput(activePendingUserInput.requestId, activePendingResolvedAnswers);
+        void onRespondToUserInput(
+          activePendingUserInput.requestId,
+          activePendingResolvedAnswers,
+          requestedModelSelection,
+        );
         return;
       }
       if (
         activePendingProgress.isComplete &&
         questionSetUsesCustomAnswer(activePendingUserInput.questions, activePendingDraftAnswers)
       ) {
-        void queueCustomAnswers(activePendingUserInput.requestId);
+        void queueCustomAnswers(activePendingUserInput.requestId, requestedModelSelection);
       }
       return;
     }
@@ -682,6 +792,7 @@ export function usePendingThreadRequests(input: {
     onRespondToApproval: onRespondToApprovalStable,
     onDismissUserInput: onDismissUserInputStable,
     onSelectActivePendingUserInputOption: onSelectActivePendingUserInputOptionStable,
+    onSelectActivePendingUserInputCustomAnswer: onSelectActivePendingUserInputCustomAnswerStable,
     onChangeActivePendingUserInputCustomAnswer,
     onAdvanceActivePendingUserInput,
     onAdvanceActivePendingUserInputStable,
