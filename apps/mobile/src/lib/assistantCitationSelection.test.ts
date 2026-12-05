@@ -106,3 +106,17 @@ it("uses the web math representation around a selected passage", () => {
   );
   expect(display?.selector.prefix).toBe("Before \\[ x \\] ");
 });
+
+it("cites the passage the user selected when the same text appears elsewhere in the reply", () => {
+  const markdown =
+    "## Done\n\nI added `clamp` next to `sum` and the tests pass.\n\n- Reads the manifest first\n- Asks before it writes";
+  const rendered =
+    "Done\nI added clamp next to sum and the tests pass.\nReads the manifest first\nAsks before it writes";
+  const start = rendered.indexOf("the");
+  const choices = collectMobileAssistantTextSelectors(markdown, "0:0", "the", {
+    start,
+    end: start + "the".length,
+  });
+  expect(choices).toHaveLength(1);
+  expect(choices[0]?.selector.start).toBe(start);
+});
