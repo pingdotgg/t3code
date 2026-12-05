@@ -287,7 +287,5 @@ export function resolveWorkspaceFilePath(path: string, workspaceRoot: string): s
   if (isAbsolutePath(path) || path.startsWith("~/") || path.startsWith("~\\")) return path;
   const isWindows = isWindowsAbsolutePath(workspaceRoot);
   const base = workspaceRoot.replace(isWindows ? /[/\\]+$/ : /\/+$/, "");
-  return isWindows
-    ? collapsePathDotSegments(`${base}\\${path.replaceAll("/", "\\")}`, "\\")
-    : collapsePathDotSegments(`${base}/${path}`, "/");
+  return isWindows ? `${base}\\${path.replaceAll("/", "\\")}` : `${base}/${path}`;
 }

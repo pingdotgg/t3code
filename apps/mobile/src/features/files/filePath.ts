@@ -1,6 +1,7 @@
 import type { FilesystemEntryMetadata } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { joinPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { collapsePathDotSegments } from "@t3tools/shared/path";
 import {
   isWorkspaceAudioPreviewPath,
   isWorkspaceVideoPreviewPath,
@@ -75,7 +76,11 @@ export function resolveMarkdownFileLinkPath(
   if (targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
     return resolveFileLinkPath(workspaceRoot, targetPath);
   }
-  return resolveWorkspaceFilePath(markdownDirectory, targetPath);
+  // Markdown links resolve like URLs, so `../` collapses textually.
+  return collapsePathDotSegments(
+    resolveWorkspaceFilePath(markdownDirectory, targetPath),
+    isWindowsPathStyle(markdownDirectory) ? "\\" : "/",
+  );
 }
 
 export function resolveWorkspaceRelativeFilePath(

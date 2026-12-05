@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  collapsePathDotSegments,
   workspaceRelativeFilePath,
   newProjectFolderName,
   resolvePastedPath,
@@ -11,12 +12,7 @@ describe("path helpers", () => {
   it.each([
     ["report:123", "/workspace", "/workspace/report:123"],
     ["src/file", "C:\\Workspace\\", "C:\\Workspace\\src\\file"],
-    [
-      "../operations/00_development.md",
-      "/repo/docs/internals",
-      "/repo/docs/operations/00_development.md",
-    ],
-  ])("resolves %s within %s", (path, root, expected) => {
+  ])("resolves literal path %s within %s", (path, root, expected) => {
     expect(resolveWorkspaceFilePath(path, root)).toBe(expected);
   });
 
@@ -34,6 +30,18 @@ describe("path helpers", () => {
     expect(newProjectFolderName("Con")).toBe("con-project");
     expect(newProjectFolderName("LPT1")).toBe("lpt1-project");
     expect(newProjectFolderName("console")).toBe("console");
+  });
+});
+
+describe("collapsePathDotSegments", () => {
+  it.each([
+    ["/repo/docs/internals/../operations/a.md", "/", "/repo/docs/operations/a.md"],
+    [String.raw`C:\a\..\..\b.ts`, "\\", String.raw`C:\b.ts`],
+    [String.raw`\\?\UNC\server\share\a\..\..\b.ts`, "\\", String.raw`\\?\UNC\server\share\b.ts`],
+    // Collapsing must never turn a local path into one that makes Windows sign in to a host.
+    [String.raw`/repo/../\evil\share\x.txt`, "/", String.raw`/repo/../\evil\share\x.txt`],
+  ] as const)("collapses %s", (path, separator, expected) => {
+    expect(collapsePathDotSegments(path, separator)).toBe(expected);
   });
 });
 

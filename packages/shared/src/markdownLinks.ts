@@ -1,5 +1,6 @@
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
+  collapsePathDotSegments,
   isNetworkPath,
   isWindowsAbsolutePath,
   stripSlashPrefixedWindowsDrive,
@@ -1071,7 +1072,13 @@ function resolveParsedFileLinkTarget(
       : pathWithPosition;
   }
   if (!baseDir) return null;
-  return resolvePathLinkTarget(pathWithPosition, baseDir);
+  // Markdown links resolve like URLs, so `../` collapses textually; terminal paths keep `link/..`.
+  const resolved = splitFilePathPosition(resolvePathLinkTarget(pathWithPosition, baseDir));
+  const separator = isWindowsAbsolutePath(resolved.path) ? "\\" : "/";
+  return formatFilePathPosition({
+    ...resolved,
+    path: collapsePathDotSegments(resolved.path, separator),
+  });
 }
 
 export function isWindowsDrivePathHref(href: string): boolean {

@@ -1,5 +1,4 @@
 import {
-  collapsePathDotSegments,
   fileBasename,
   isAbsolutePath,
   isPosixAbsolutePath,
@@ -91,10 +90,10 @@ export function formatFilePathPosition(position: FilePathPosition): string {
 export function joinPath(base: string, next: string, separator: "/" | "\\"): string {
   if (separator === "\\") {
     const cleanBase = base.replace(/[\\/]+$/, "");
-    return collapsePathDotSegments(`${cleanBase}\\${next.replaceAll("/", "\\")}`, "\\");
+    return `${cleanBase}\\${next.replaceAll("/", "\\")}`;
   }
   const cleanBase = base.replace(/\/+$/, "");
-  return collapsePathDotSegments(`${cleanBase}/${next.replace(/^\/+/, "")}`, "/");
+  return `${cleanBase}/${next.replace(/^\/+/, "")}`;
 }
 
 function inferHomeFromCwd(cwd: string): string | undefined {
@@ -129,7 +128,7 @@ export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
     }
   } else if (!isAbsolutePath(path)) {
     const separator: "/" | "\\" = isWindowsAbsolutePath(cwd) ? "\\" : "/";
-    resolvedPath = joinPath(cwd, path, separator);
+    resolvedPath = joinPath(cwd, path.replace(/^(?:\.\/)+/, ""), separator);
   }
 
   return formatFilePathPosition({ ...position, path: resolvedPath });

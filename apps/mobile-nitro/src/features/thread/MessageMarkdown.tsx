@@ -6,7 +6,12 @@ import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { resolveWorkspaceFilePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import {
+  collapsePathDotSegments,
+  isWindowsAbsolutePath,
+  resolveWorkspaceFilePath,
+  workspaceRelativeFilePath,
+} from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -117,7 +122,10 @@ function openMessageLink(
   const target =
     directory === null || HOME_PATH.test(file.path)
       ? file.path
-      : resolveWorkspaceFilePath(file.path, directory);
+      : collapsePathDotSegments(
+          resolveWorkspaceFilePath(file.path, directory),
+          isWindowsAbsolutePath(directory) ? "\\" : "/",
+        );
   const path = threadFilePath(target, workspaceRoot);
   if (path !== null) {
     navigation.push("ThreadFile", {

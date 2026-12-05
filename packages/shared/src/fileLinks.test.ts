@@ -60,18 +60,8 @@ describe("resolvePathLinkTarget", () => {
     ],
     ["src/index.ts:12", "/home/jane/project", "/home/jane/project/src/index.ts:12"],
     ["./reports/draft.md:2", "/home/jane/project", "/home/jane/project/reports/draft.md:2"],
-    [
-      "../operations/00_development.md:12:3",
-      "/repo/docs/internals",
-      "/repo/docs/operations/00_development.md:12:3",
-    ],
-    [String.raw`..\..\b.ts`, "C:/a", String.raw`C:\b.ts`],
-    [
-      String.raw`..\..\b.ts`,
-      String.raw`\\?\UNC\server\share\a`,
-      String.raw`\\?\UNC\server\share\b.ts`,
-    ],
-    [String.raw`../\evil\share\x.txt`, "/repo", String.raw`/repo/../\evil\share\x.txt`],
+    // Terminal paths keep `..` so a symlinked `link/..` stats the file the shell meant.
+    ["link/../only.txt", "/workspace", "/workspace/link/../only.txt"],
   ])("resolves %s using the connected environment cwd %s", (path, cwd, expected) => {
     expect(resolvePathLinkTarget(path, cwd)).toBe(expected);
   });
