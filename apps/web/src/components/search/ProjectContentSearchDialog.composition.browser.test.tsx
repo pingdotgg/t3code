@@ -137,7 +137,8 @@ it("does not scroll the results when the pointer lands on a partly hidden row", 
     const viewportBottom = viewport.getBoundingClientRect().bottom;
     const clippedIndex = rows.findIndex((row) => {
       const rect = row.getBoundingClientRect();
-      return rect.top < viewportBottom - 4 && rect.bottom > viewportBottom;
+      // The redesign's rows can leave exactly 4px of one in view; that is still partly hidden.
+      return rect.top < viewportBottom - 2 && rect.bottom > viewportBottom;
     });
     expect(clippedIndex).toBeGreaterThan(0);
 
