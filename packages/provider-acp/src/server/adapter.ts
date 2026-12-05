@@ -4360,6 +4360,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           const boundary = context.steerBoundary;
           if (boundary === undefined) return;
+          if (isAcpChildSessionToolUpdate(notification, flavor.isChildSessionToolCall)) return;
           const update = notification.update;
           const isKnownToolCall =
             (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
@@ -4388,6 +4389,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const boundary = context.steerBoundary;
           if (boundary?.onPermissionRequest === undefined) return;
           if (context.finalized || request.sessionId !== context.nativeThreadId) return;
+          if (
+            flavor.isChildSessionToolCall?.(request.toolCall.toolCallId, request.sessionId) === true
+          ) {
+            return;
+          }
           const action = boundary.onPermissionRequest({
             request,
             hasPendingSteers: context.pendingPromptSteers.length > 0,
