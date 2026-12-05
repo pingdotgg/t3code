@@ -11152,6 +11152,7 @@
   "aa738d5fa6a52e05": "To połączenie nie może zmieniać załączników.",
   "887ada5ce3e05577": "Usuń załączniki z kompozytora przed edytowaniem tej wiadomości.",
   "47405be6479f2642": "Wątek",
+  "3326a14ee3ac5341": "Dodaj do czatu",
   "3751256d2cd6d469": "Skopiuj pełną ścieżkę",
   "a8d56811af708de0": "Skopiuj ścieżkę względną",
   "e3c66e03f487e479": "Skopiuj URL",
@@ -11711,6 +11712,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Nie udało się zapisać wiadomości w kolejce",
+  "023ea5007bca3f66": "Przed zapisaniem poczekaj na zakończenie zmian w wersji roboczej.",
   "452f59906fb9d03b": "Dodaj wiadomość",
   "42e35a6d1296e101": "Za dużo załączników",
   "84c79b5ed7054100": "Wiadomość w kolejce nie została zaktualizowana",
@@ -11721,8 +11724,6 @@
     ["btw"],
     ", aby ją zapisać."
   ],
-  "ee73f305272c8fa9": "Nie udało się zapisać wiadomości w kolejce",
-  "023ea5007bca3f66": "Przed zapisaniem poczekaj na zakończenie zmian w wersji roboczej.",
   "bec1ad1f8e0c8823": "Twoja edycja jest nadal w kompozytorze.",
   "6523120a122f473a": "Za dużo kontekstu",
   "13e193600720c760": "Czat boczny nie został rozpoczęty",
@@ -12053,7 +12054,6 @@
   ],
   "2677b2dcc81ecb76": "Pokaż źródło",
   "c308e920ea5b5be3": "Pokaż podgląd",
-  "3326a14ee3ac5341": "Dodaj do czatu",
   "875b2caa1031dd9a": "Zapisz plik",
   "6df2107ecf71b549": "Za duży do podglądu",
   "c2907381c6545c71": "Nie udało się odczytać tego pliku",
@@ -12726,6 +12726,8 @@
   "e53efea34895f488": "Aktualizacja gotowa",
   "e0f68c2e11d6a0a1": "Ponowne uruchamianie…",
   "18040c4f55f3b533": "Wersja",
+  "1a93ad3e5fe585dd": "Nie udało się zsynchronizować konta",
+  "d8eff27f4194c799": "Sprawdź połączenie z internetem i spróbuj ponownie wczytać sesję konta.",
   "89607fc089432360": ["Wyczyścić pamięć podręczną ", ["environment"], "?"],
   "439396cf73bd66d6": "Usuwa to wątki offline, metadane serwera i zapisane w pamięci podręcznej gałęzie dla tego środowiska. Zachowane połączenie i dane uwierzytelniające pozostają nienaruszone.",
   "8c213eeb0e2cd68e": "Wyczyść pamięć podręczną",

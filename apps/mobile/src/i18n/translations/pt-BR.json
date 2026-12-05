@@ -10385,6 +10385,7 @@
   "aa738d5fa6a52e05": "Esta conexão não pode alterar anexos.",
   "887ada5ce3e05577": "Remova os anexos do editor de mensagens antes de editar esta mensagem.",
   "47405be6479f2642": "Thread",
+  "3326a14ee3ac5341": "Adicionar ao chat",
   "3751256d2cd6d469": "Copiar caminho completo",
   "a8d56811af708de0": "Copiar caminho relativo",
   "e3c66e03f487e479": "Copiar URL",
@@ -10748,6 +10749,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Não foi possível salvar a mensagem da fila",
+  "023ea5007bca3f66": "Aguarde a conclusão das alterações no rascunho antes de salvar.",
   "452f59906fb9d03b": "Adicione uma mensagem",
   "42e35a6d1296e101": "Anexos demais",
   "84c79b5ed7054100": "Mensagem na fila não atualizada",
@@ -10758,8 +10761,6 @@
     ["btw"],
     " para salvá-la."
   ],
-  "ee73f305272c8fa9": "Não foi possível salvar a mensagem da fila",
-  "023ea5007bca3f66": "Aguarde a conclusão das alterações no rascunho antes de salvar.",
   "bec1ad1f8e0c8823": "Sua edição continua no editor de mensagens.",
   "6523120a122f473a": "Contexto demais",
   "13e193600720c760": "Chat paralelo não iniciado",
@@ -11088,7 +11089,6 @@
   ],
   "2677b2dcc81ecb76": "Mostrar código-fonte",
   "c308e920ea5b5be3": "Mostrar pré-visualização",
-  "3326a14ee3ac5341": "Adicionar ao chat",
   "875b2caa1031dd9a": "Salvar arquivo",
   "6df2107ecf71b549": "Grande demais para pré-visualizar",
   "c2907381c6545c71": "Não foi possível ler este arquivo",
@@ -11730,6 +11730,8 @@
   "e53efea34895f488": "Atualização pronta",
   "e0f68c2e11d6a0a1": "Reiniciando…",
   "18040c4f55f3b533": "Versão",
+  "1a93ad3e5fe585dd": "Não foi possível sincronizar sua conta",
+  "d8eff27f4194c799": "Verifique sua conexão com a internet e tente novamente carregar a sessão da sua conta.",
   "89607fc089432360": ["Limpar o cache de ", ["environment"], "?"],
   "439396cf73bd66d6": "Isso remove as threads offline, os metadados do servidor e os branches em cache deste ambiente. A conexão salva e as credenciais permanecem intactas.",
   "8c213eeb0e2cd68e": "Limpar cache",
