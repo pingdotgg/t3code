@@ -1,7 +1,9 @@
+import * as NodeNet from "node:net";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Sink from "effect/Sink";
 import * as TestClock from "effect/testing/TestClock";
@@ -184,45 +186,191 @@ describe("AcpClientTerminals", () => {
     ),
   );
 
-  it.effect("answers wait_for_exit when a background child keeps the output pipes open", () =>
-    Effect.gen(function* () {
-      // Models `sh -c "setsid server & echo done"`: sh exits, the orphan inherits stdout/stderr.
-      const orphanExited = yield* Deferred.make<void>();
-      const heldOpen = Stream.fromEffectDrain(Deferred.await(orphanExited));
-      const child = ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        stdin: Sink.drain,
-        stdout: Stream.make(new TextEncoder().encode("done\n")).pipe(Stream.concat(heldOpen)),
-        stderr: heldOpen,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-        unref: Effect.succeed(Effect.void),
-      });
-      const terminals = yield* makeAcpClientTerminals({ defaultCwd: process.cwd() }).pipe(
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.succeed(child)),
-        ),
-      );
-      yield* Effect.addFinalizer(() =>
-        Deferred.succeed(orphanExited, undefined).pipe(Effect.andThen(terminals.disposeAll)),
-      );
-      const terminal = yield* terminals.create({ sessionId: "session", command: "fixture" });
-      const request = { sessionId: "session", ...terminal };
-      const waiting = yield* terminals.waitForExit(request).pipe(Effect.forkChild);
+  it.effect(
+    "answers wait_for_exit and freezes released snapshots when a background child holds pipes open",
+    () =>
+      Effect.gen(function* () {
+        // Models `sh -c "setsid server & echo done"`: sh exits, the orphan inherits stdout/stderr.
+        const [sendLate, lateRead, sendAfter, stdoutDrained, stderrDrained, orphanExited] =
+          yield* Effect.all([
+            Deferred.make<void>(),
+            Deferred.make<void>(),
+            Deferred.make<void>(),
+            Deferred.make<void>(),
+            Deferred.make<void>(),
+            Deferred.make<void>(),
+          ]);
+        const bytes = (s: string) => new TextEncoder().encode(s);
+        const hold = (done: Deferred.Deferred<void>) =>
+          Stream.fromEffectDrain(
+            Deferred.succeed(done, undefined).pipe(Effect.andThen(Deferred.await(orphanExited))),
+          );
+        const child = ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          stdout: Stream.make(bytes("done\n")).pipe(
+            Stream.concat(
+              Stream.fromEffect(Deferred.await(sendLate).pipe(Effect.as(bytes("late\n")))),
+            ),
+            Stream.concat(
+              Stream.fromEffect(
+                Deferred.succeed(lateRead, undefined).pipe(
+                  Effect.andThen(Deferred.await(sendAfter)),
+                  Effect.as(bytes("after\n")),
+                ),
+              ),
+            ),
+            Stream.concat(hold(stdoutDrained)),
+          ),
+          stderr: Stream.fromEffect(Deferred.await(sendAfter).pipe(Effect.as(bytes("err\n")))).pipe(
+            Stream.concat(hold(stderrDrained)),
+          ),
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        });
+        const terminals = yield* makeAcpClientTerminals({ defaultCwd: process.cwd() }).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => Effect.succeed(child)),
+          ),
+        );
+        yield* Effect.addFinalizer(() =>
+          Deferred.succeed(orphanExited, undefined).pipe(Effect.andThen(terminals.disposeAll)),
+        );
+        const terminal = yield* terminals.create({ sessionId: "session", command: "fixture" });
+        const request = { sessionId: "session", ...terminal };
+        const waiting = yield* terminals.waitForExit(request).pipe(Effect.forkChild);
 
-      yield* TestClock.adjust("5 seconds");
-      expect(waiting.pollUnsafe()).toBeDefined();
-      expect(yield* Fiber.join(waiting)).toEqual({ exitCode: 0, signal: null });
-      const output = yield* terminals.output(request);
-      expect(output.output).toBe("done\n");
-      expect(output.exitStatus).toEqual({ exitCode: 0, signal: null });
-    }),
+        yield* TestClock.adjust("1 second");
+        expect(waiting.pollUnsafe()).toBeDefined();
+        expect(yield* Fiber.join(waiting)).toEqual({ exitCode: 0, signal: null });
+        const output = yield* terminals.output(request);
+        expect(output.output).toBe("done\n");
+        expect(output.exitStatus).toEqual({ exitCode: 0, signal: null });
+
+        yield* Deferred.succeed(sendLate, undefined);
+        yield* Deferred.await(lateRead);
+        expect((yield* terminals.output(request)).output).toBe("done\nlate\n");
+
+        yield* terminals.release(request);
+        yield* Deferred.succeed(sendAfter, undefined);
+        yield* Effect.all([Deferred.await(stdoutDrained), Deferred.await(stderrDrained)]);
+        expect(terminals.readOutputSnapshot("session", terminal.terminalId)?.output).toBe(
+          "done\nlate\n",
+        );
+      }),
+  );
+
+  it.live("drains a detached child writing 4 MiB after release without growing the snapshot", () =>
+    withTerminals((terminals) =>
+      Effect.gen(function* () {
+        const connected = yield* Deferred.make<NodeNet.Socket>();
+        const completed = yield* Deferred.make<string>();
+        let detachedPid: number | undefined;
+        let detachedDone = false;
+        let peer: NodeNet.Socket | undefined;
+        const failAll = (error: Error) => {
+          Deferred.doneUnsafe(connected, Exit.die(error));
+          Deferred.doneUnsafe(completed, Exit.die(error));
+        };
+        const server = yield* Effect.acquireRelease(
+          Effect.callback<NodeNet.Server>((resume) => {
+            const srv = NodeNet.createServer((socket) => {
+              peer = socket.setEncoding("utf8");
+              let incoming = "";
+              let ready = false;
+              socket.on("error", failAll);
+              socket.on("data", (chunk: string) => {
+                incoming += chunk;
+                const newline = ready ? -1 : incoming.indexOf("\n");
+                if (newline !== -1) {
+                  ready = true;
+                  detachedPid = Number(incoming.slice(0, newline));
+                  incoming = incoming.slice(newline + 1);
+                  Deferred.doneUnsafe(connected, Exit.succeed(socket));
+                }
+              });
+              socket.on("close", () => {
+                const status = incoming.trim();
+                detachedDone = status === "done";
+                Deferred.doneUnsafe(
+                  connected,
+                  Exit.die(new Error(`Detached child closed before handshake: ${status}`)),
+                );
+                Deferred.doneUnsafe(completed, Exit.succeed(status));
+              });
+            });
+            srv.on("error", (error) => {
+              failAll(error);
+              if (srv.listening) srv.close();
+              resume(Effect.die(error));
+            });
+            srv.listen(0, "127.0.0.1", () => resume(Effect.succeed(srv)));
+            return Effect.sync(() => {
+              if (srv.listening) srv.close();
+            });
+          }),
+          (srv) =>
+            Effect.sync(() => {
+              peer?.destroy();
+              if (srv.listening) srv.close();
+              if (
+                !detachedDone &&
+                detachedPid !== undefined &&
+                Number.isInteger(detachedPid) &&
+                detachedPid > 0
+              ) {
+                try {
+                  process.kill(detachedPid, "SIGKILL");
+                } catch {}
+              }
+            }),
+        );
+        const addr = server.address();
+        const port = typeof addr === "object" && addr ? addr.port : 0;
+        const grandchild = [
+          'const s = require("node:net").connect(Number(process.argv[1]), "127.0.0.1", () => s.write(process.pid + "\\n"));',
+          'const fail = (e) => s.end("err:" + e.code, () => process.exit(1));',
+          'process.stdout.on("error", fail); process.stderr.on("error", fail);',
+          's.on("error", () => process.exit(1)); s.on("close", () => process.exit(0)); let buf = "";',
+          's.setEncoding("utf8").on("data", (d) => {',
+          '  buf += d; if (!buf.includes("go\\n")) return;',
+          '  const chunk = Buffer.alloc(65536, "x"); let left = 64;',
+          "  const write = () => { while (left > 0) { left -= 1; if (!process.stdout.write(chunk)) { process.stdout.once('drain', write); return; } }",
+          '    process.stderr.write("late-err\\n", () => s.end("done", () => process.exit(0))); }; write();',
+          "});",
+        ].join("\n");
+
+        const created = yield* terminals.create({
+          sessionId: "session",
+          command: process.execPath,
+          args: [
+            "-e",
+            `const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(grandchild)}, ${JSON.stringify(String(port))}], { detached: true, stdio: ["ignore", 1, 2], windowsHide: true });` +
+              `c.on("error", (e) => process.stderr.write("spawn:" + e.code, () => process.exit(1)));` +
+              `c.on("spawn", () => { c.unref(); process.stdout.write("initial\\n", () => process.exit(0)); });`,
+          ],
+        });
+        const request = { sessionId: "session", ...created };
+        expect(yield* terminals.waitForExit(request)).toEqual({ exitCode: 0, signal: null });
+        expect((yield* terminals.output(request)).output).toBe("initial\n");
+        const socket = yield* Deferred.await(connected);
+
+        yield* terminals.release(request);
+        socket.write("go\n");
+        expect(yield* Deferred.await(completed)).toBe("done");
+        const snapshot = terminals.readOutputSnapshot("session", created.terminalId);
+        expect(snapshot?.truncated).toBe(false);
+        expect(snapshot?.output.length).toBe("initial\n".length);
+        expect(snapshot?.output).toBe("initial\n");
+      }).pipe(Effect.scoped),
+    ),
   );
 
   it.effect.each([{ deadline: "default", forceKillAfter: undefined, deadlineMillis: 5000 }])(
