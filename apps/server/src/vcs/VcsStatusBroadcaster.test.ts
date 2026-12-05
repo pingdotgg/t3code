@@ -1114,8 +1114,12 @@ describe("VcsStatusBroadcaster", () => {
           clientStates.filter((status) => status.refName === "repro").map((status) => status.pr),
           [null, null],
         );
-        // A checkout must not trigger a network fetch.
-        assert.deepStrictEqual(state.remoteStatusRefreshUpstreamValues.slice(1), [false]);
+        // A checkout must not trigger a network fetch. Its two HEAD.lock events can arrive apart
+        // and refresh twice.
+        assert.deepStrictEqual(
+          [...new Set(state.remoteStatusRefreshUpstreamValues.slice(1))],
+          [false],
+        );
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
