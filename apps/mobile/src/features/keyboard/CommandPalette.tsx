@@ -342,6 +342,22 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsAppearance"),
       },
       {
+        key: "threadRows",
+        kind: "action",
+        title: gt`Thread rows`,
+        searchTerms: [
+          "customize",
+          "layout",
+          "sidebar",
+          "card",
+          "branch",
+          "worktree",
+          "environment",
+          "row height",
+        ],
+        run: () => openSettings(navigation, "SettingsThreadRows"),
+      },
+      {
         key: "environments",
         kind: "action",
         title: gt`Manage environments`,

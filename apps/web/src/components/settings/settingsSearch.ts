@@ -488,6 +488,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("combine matching repositories environments sidebar")],
   },
   {
+    id: "navigation-entries",
+    title: msg("Navigation entries"),
+    to: "/settings/general",
+    searchTerms: [msg("hide show sidebar tabs pull requests issues usage")],
+  },
+  {
     id: "project-order",
     title: msg("Project order"),
     to: "/settings/general",
@@ -602,6 +608,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
   },
   {
+    id: "mcp-gateway-beta",
+    title: msg("MCP gateway"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta mcp server gateway sign in oauth token claude codex connector proxy")],
+  },
+  {
     id: "simlock-hosts",
     title: msg("Simlock device hosts (alpha)"),
     to: "/settings/labs",
@@ -694,7 +707,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "speech-post-processing",
     title: msg("Clean up transcripts"),
     to: "/settings/voice",
-    searchTerms: [msg("speech transcription polish clean provider prompt post-processing")],
+    searchTerms: [
+      msg("Cleanup"),
+      msg("speech transcription polish clean provider prompt post-processing"),
+    ],
   },
   {
     id: "speech-models",
@@ -1303,6 +1319,8 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/source-control",
     scope: "environment-defaults",
     searchTerms: [
+      msg("Version Control"),
+      msg("Server environment"),
       `version control git ${SOURCE_CONTROL_HOST_TERMS} hosting integrations credentials scan server environment`,
     ],
   },

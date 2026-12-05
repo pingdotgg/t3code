@@ -32,6 +32,19 @@ describe("composer rich text markdown", () => {
       { text: "code", marks: ["bold", "code"] },
       { text: " c", marks: ["bold"] },
     ]);
+    expect(parseInlineMarkdown("***a** b*")).toEqual([
+      { text: "a", marks: ["italic", "bold"] },
+      { text: " b", marks: ["italic"] },
+    ]);
+    expect(parseInlineMarkdown("___a__ b_")).toEqual([
+      { text: "a", marks: ["italic", "bold"] },
+      { text: " b", marks: ["italic"] },
+    ]);
+    expect(parseInlineMarkdown("***a** b")).toEqual([
+      { text: "*", marks: [] },
+      { text: "a", marks: ["bold"] },
+      { text: " b", marks: [] },
+    ]);
   });
 
   it("preserves crossing italic and bold spans", () => {

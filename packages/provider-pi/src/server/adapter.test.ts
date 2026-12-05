@@ -1101,10 +1101,12 @@ describe("PiAdapterV2", () => {
   );
 
   // Session release interrupts open tool calls, such as a worktree handoff's, only with this flag.
-  it.effect("declares that its tool calls end with its process", () =>
+  // Idle release waits 2 minutes, not 30, only for runtimes that restore their session file.
+  it.effect("declares that its tool calls end with its process and its session resumes", () =>
     Effect.gen(function* () {
       const { runtime } = yield* openRuntime(yield* makeFakePi);
       assert.isTrue(runtime.backgroundTasksEndWithProcess);
+      assert.isTrue(runtime.canResumeAfterRestart);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

@@ -167,6 +167,18 @@ describe("native pasted image cleanup", () => {
     expect(files.get(uri)?.deleted).toBe(false);
   });
 
+  it("uses the bytes to identify an extensionless preview attachment", async () => {
+    const uri = "file:///cache/preview";
+    files.set(uri, { base64: "/9j/4A==", deleted: false });
+    const { attachments } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      previewNames: ["preview"],
+    });
+    expect(attachments).toEqual([
+      expect.objectContaining({ name: "preview", mimeType: "image/jpeg" }),
+    ]);
+  });
+
   it("renders unsupported images to JPEG and removes the cache file after attaching", async () => {
     const uri = "content://media/external/images/media/43";
     files.set(uri, { base64: "b3JpZ2luYWw=", deleted: false, mimeType: "image/heic" });

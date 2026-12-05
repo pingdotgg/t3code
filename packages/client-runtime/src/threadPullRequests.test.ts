@@ -9,6 +9,7 @@ import { foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearc
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
+  applyThreadPullRequestLinkUpdate,
   legacyThreadPullRequestKey,
   pullRequestListLines,
   threadPullRequestSearchTerms,
@@ -105,6 +106,27 @@ describe("threadPullRequestKeysEqual", () => {
         number: 7,
       }),
     ).toBe(true);
+  });
+});
+
+describe("applyThreadPullRequestLinkUpdate", () => {
+  it("folds a TanStack Source companion link into its pull request", () => {
+    const source = (repository: string) =>
+      link(49038, {
+        host: "source.tanstack.com",
+        repository,
+        url: `https://source.tanstack.com/@${repository}/pull/49038`,
+      });
+    const companion = source("pingdotgg/t3code.private");
+    expect(threadPullRequestKeysEqual(companion, source("pingdotgg/t3code"))).toBe(true);
+    const updated = { ...source("pingdotgg/t3code"), snapshot: snapshot() };
+    const thread = {
+      pullRequests: [link(1), companion, source("pingdotgg/t3code")],
+    } as unknown as Parameters<typeof applyThreadPullRequestLinkUpdate>[0];
+    expect(applyThreadPullRequestLinkUpdate(thread, updated).pullRequests).toEqual([
+      link(1),
+      updated,
+    ]);
   });
 });
 
@@ -337,6 +359,55 @@ describe("resolveThreadPullRequestChains", () => {
 });
 
 describe("chain selection and badge state", () => {
+  it("does not stack PRs that merged into a branch before the PR from that branch was linked", () => {
+    // Feature PRs merged into staging, then a staging -> main PR opened from the same thread.
+    const feature = (number: number, mergedAt: string) =>
+      link(number, {
+        source: "created",
+        linkedAt: "2026-12-04T06:44:56.000Z",
+        snapshot: snapshot({
+          state: "merged",
+          headBranch: `feature-${number}`,
+          baseBranch: "staging",
+          mergedAt,
+          updatedAt: mergedAt,
+        }),
+      });
+    const promotion = link(41, {
+      source: "created",
+      linkedAt: "2026-12-04T08:25:17.000Z",
+      snapshot: snapshot({
+        state: "merged",
+        headBranch: "staging",
+        baseBranch: "main",
+        mergedAt: "2026-12-04T08:37:25.000Z",
+        updatedAt: "2026-12-04T08:37:26.000Z",
+      }),
+    });
+    const links = [
+      feature(36, "2026-12-04T06:45:45.000Z"),
+      feature(40, "2026-12-04T08:24:39.000Z"),
+      promotion,
+    ];
+    expect(resolveThreadCurrentPullRequest(links)).toMatchObject({
+      kind: "single",
+      link: { number: 41 },
+    });
+    expect(
+      resolveThreadPullRequestChains(links).map((chain) =>
+        chain.layers.map((layer) => layer.number),
+      ),
+    ).toEqual([[36], [40], [41]]);
+
+    // One that merged into the branch after that PR was linked is still a layer on it.
+    const stacked = feature(42, "2026-12-04T08:30:00.000Z");
+    expect(
+      resolveThreadPullRequestChains([promotion, stacked]).map((chain) =>
+        chain.layers.map((layer) => layer.number),
+      ),
+    ).toEqual([[41, 42]]);
+  });
+
   it.each(["open", "merged", "closed"] as const)(
     "targets the top of a derived %s chain despite a later bottom update and link",
     (state) => {

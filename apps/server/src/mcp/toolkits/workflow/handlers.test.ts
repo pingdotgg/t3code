@@ -275,6 +275,21 @@ it.effect("an answer sent through the tool names the client that sent it", () =>
   }),
 );
 
+it.effect("a repeated signal stays readable to a CLI that knows only delivered and buffered", () =>
+  Effect.gen(function* () {
+    const result = yield* call({
+      action: "signal",
+      runId: "run-1",
+      wait: "review",
+      value: { choice: "Yes" },
+      signalId: "s1",
+    }).pipe(
+      Effect.provide(handlersWith({ signal: () => Effect.succeed("already_delivered" as const) })),
+    );
+    expect(result).toEqual({ delivery: "delivered", alreadyDelivered: true });
+  }),
+);
+
 it.effect(
   "the server refuses a thread's call, so no answer sent through the tool lacks a client",
   () =>
