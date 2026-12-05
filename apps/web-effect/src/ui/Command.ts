@@ -102,7 +102,7 @@ export const Item = <M>(
       .attr("data-slot", "command-item")
       .class(
         mergeClasses(
-          "flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-lg px-2 py-1.5 text-base text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-foreground/[0.09] data-highlighted:text-foreground sm:min-h-7 sm:text-sm",
+          "flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-lg px-2 py-1.5 text-base text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-(--contrast-command-highlight) data-highlighted:text-foreground sm:min-h-7 sm:text-sm",
         ),
       ),
     value: options.value,
