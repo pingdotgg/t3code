@@ -151,6 +151,7 @@ import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
+import { Button } from "../../components/ui/Button";
 import {
   ANDROID_READING_MAX_WIDTH,
   CHAT_CONTENT_MAX_WIDTH,
@@ -317,7 +318,9 @@ export interface ThreadDetailScreenProps {
   readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<void>;
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
-  /** Present while the thread's queue is held. */
+  readonly canResumeThread?: boolean;
+  readonly canContinueThread?: boolean;
+  /** Present while the thread can be resumed or continued. */
   readonly onResumeQueue: (() => Promise<void>) | null;
   readonly missingWorkspace?: ReturnType<typeof useMissingWorkspace>;
   readonly offersSideChat: boolean;
@@ -583,6 +586,13 @@ function ThreadDetailBody(
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(true);
+  const [resumingThread, setResumingThread] = useState(false);
+  const handleResumeThread = async () => {
+    if (resumingThread || props.onResumeQueue === null) return;
+    setResumingThread(true);
+    await props.onResumeQueue();
+    setResumingThread(false);
+  };
   const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);
   if (sendingWithKeyboard && !isKeyboardVisible) setSendingWithKeyboard(false);
   const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
@@ -1538,6 +1548,44 @@ function ThreadDetailBody(
     feedTouchStartRef.current = null;
   };
 
+  const showTimelineActions =
+    !props.draftMode && !composerSlotHidden && contentPresentationKind === "ready";
+  const timelineActionFooter = !showTimelineActions ? null : props.canStopThread ? (
+    <View className="mt-2 flex-row justify-end pb-1">
+      <Button
+        size="compact"
+        tone="danger"
+        icon="stop.fill"
+        label={gt`Stop`}
+        accessibilityLabel={gt`Stop generation`}
+        disabled={!props.canOperateThread}
+        onPress={props.onStopThread}
+      />
+    </View>
+  ) : (props.canResumeThread || props.canContinueThread) && props.onResumeQueue !== null ? (
+    <View className="mt-2 flex-row justify-end pb-1">
+      <Button
+        size="compact"
+        tone="primary"
+        icon="play"
+        label={props.canResumeThread ? gt`Resume` : gt`Continue`}
+        accessibilityLabel={props.canResumeThread ? gt`Resume thread` : gt`Continue thread`}
+        disabled={!props.canOperateThread || resumingThread}
+        loading={resumingThread}
+        onPress={() => void handleResumeThread()}
+      />
+    </View>
+  ) : null;
+  const threadFeedFooter =
+    timelineActionFooter || props.missingWorkspace ? (
+      <>
+        {timelineActionFooter}
+        {props.missingWorkspace ? (
+          <MissingWorkspaceCard thread={props.selectedThread} workspace={props.missingWorkspace} />
+        ) : null}
+      </>
+    ) : null;
+
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
@@ -1587,14 +1635,7 @@ function ThreadDetailBody(
                     feed={props.selectedThreadFeed}
                     pendingHandoff={props.pendingHandoff}
                     statusLines={statusLines}
-                    footer={
-                      props.missingWorkspace ? (
-                        <MissingWorkspaceCard
-                          thread={props.selectedThread}
-                          workspace={props.missingWorkspace}
-                        />
-                      ) : null
-                    }
+                    footer={threadFeedFooter}
                     worktreeSetup={props.worktreeSetup}
                     preparingWorktree={
                       props.creationState?.kind === "preparing" &&
@@ -2031,7 +2072,6 @@ function ThreadDetailBody(
                           props.activePendingApprovals.length > 0 &&
                           props.activePendingUserInput === null
                         }
-                        canStopThread={props.canStopThread}
                         environmentId={props.environmentId}
                         projectCwd={props.threadCwd ?? props.projectWorkspaceRoot}
                         // Keep follow-ups in the draft until server creation succeeds, or rejection strands them in the outbox.
@@ -2071,8 +2111,6 @@ function ThreadDetailBody(
                         onNativePasteImages={props.onNativePasteImages}
                         onNativePasteText={props.onNativePasteText}
                         onRemoveDraftImage={props.onRemoveDraftImage}
-                        onStopThread={props.onStopThread}
-                        onResumeQueue={props.onResumeQueue}
                         onSendMessage={handleSendMessage}
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={props.canSwitchThreadProvider}

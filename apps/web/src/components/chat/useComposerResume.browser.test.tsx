@@ -44,15 +44,20 @@ function composerShowing(selectedModelSelection: typeof threadAModel) {
 function ResumeButton(props: {
   readonly composerRef: ComposerHandleRef;
   readonly persistSettings: () => Promise<AtomCommandResult<void, unknown>>;
+  readonly canResume?: boolean;
+  readonly canContinue?: boolean;
+  readonly resumableRunId?: RunId | null;
 }) {
   const { onResume } = useComposerResume({
     environmentId: EnvironmentId.make("environment:test"),
     routeThreadKey: "environment:test:thread:a",
     currentRouteThreadKeyRef: { current: "environment:test:thread:a" },
     activeThread: { id: threadA } as never,
-    resumableRunId: RunId.make("run:interrupted"),
+    resumableRunId:
+      props.resumableRunId === undefined ? RunId.make("run:interrupted") : props.resumableRunId,
     hasHeldQueuedRuns: false,
-    canResume: true,
+    canResume: props.canResume ?? true,
+    canContinue: props.canContinue ?? false,
     isSendBusy: false,
     isRevertingCheckpoint: false,
     threadDetailLoading: false,
@@ -67,7 +72,7 @@ function ResumeButton(props: {
   });
   return (
     <button type="button" onClick={() => void onResume()}>
-      Resume
+      {props.canContinue && !(props.canResume ?? true) ? "Continue" : "Resume"}
     </button>
   );
 }
@@ -90,4 +95,29 @@ it("continues on the resumed thread's model after the composer moves to another 
     manualContinuationOfRunId: "run:interrupted",
     modelSelection: threadAModel,
   });
+});
+
+it("sends a 'continue' message when continuing a stopped thread without native resume", async () => {
+  const { startedTurn } = setup();
+  const composerRef: ComposerHandleRef = { current: composerShowing(threadAModel) };
+  await using screen = await render(
+    <ResumeButton
+      composerRef={composerRef}
+      persistSettings={() => Promise.resolve(AsyncResult.success(undefined))}
+      canResume={false}
+      canContinue={true}
+      resumableRunId={null}
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Continue" }).click();
+
+  const dispatched = (await startedTurn.promise) as Record<string, unknown>;
+  expect(dispatched).toMatchObject({
+    threadId: threadA,
+    modelSelection: threadAModel,
+    dispatchMode: "start",
+    message: expect.objectContaining({ role: "user", text: "continue", attachments: [] }),
+  });
+  expect(dispatched.manualContinuationOfRunId).toBeUndefined();
 });

@@ -126,9 +126,12 @@ import {
   WorkGroupSection,
   WorkingTimelineRow,
   ThinkingTimelineRow,
+  TimelineStopGenerationButton,
+  TimelineResumeThreadButton,
   LiveWorkEntryTimelineRow,
   WorkGroupToggleTimelineRow,
 } from "./TimelineWorkGroupRows";
+import { useStopPhase } from "./ComposerPrimaryActions";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
@@ -266,9 +269,17 @@ interface MessagesTimelineProps {
   onOpenWorktreeSetupTerminal?: (terminalId: string) => void;
   isPreparingWorktree?: boolean;
   isCompacting?: boolean;
+  canInterrupt?: boolean;
+  onInterrupt?: () => void;
+  canResume?: boolean;
+  resumeAction?: "resume" | "continue";
+  resumeDisabled?: boolean;
+  onResume?: () => void;
   awaitingUser?: "approval" | "input" | null;
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
+  /** The footer shows present-turn cards, so Stop belongs below them rather than on a row. */
+  presentTurnShown?: boolean;
   footer?: ReactNode;
   /** A transient line in the timeline's existing end padding. */
   footerStatus?: ReactNode;
@@ -387,6 +398,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   providerStartingLabel = null,
   providerStarting = null,
   worktreeSetup = null,
+  presentTurnShown = false,
   footer = null,
   footerStatus = null,
   onCancelWorktreeSetup,
@@ -396,6 +408,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onOpenWorktreeSetupTerminal,
   isPreparingWorktree = false,
   isCompacting = false,
+  canInterrupt = false,
+  onInterrupt,
+  canResume = false,
+  resumeAction = "resume",
+  resumeDisabled = false,
+  onResume,
   awaitingUser = null,
   awaitingRequestId = null,
   listRef,
@@ -458,6 +476,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const contentInsetEndAdjustment =
     previewEndInset == null ? composerInsetEnd : Math.max(composerInsetEnd, previewEndInset);
   const listIdentityKey = displayThreadKey ?? routeThreadKey;
+  const [stopPhase, setStopPhase] = useStopPhase({
+    threadKey: listIdentityKey,
+    runId: latestRun?.runId ?? null,
+    canInterrupt,
+    canOperateThread,
+  });
+  const stopPending = stopPhase === "pending";
+  const showStop = canInterrupt || stopPhase === "pending" || stopPhase === "timedOut";
+  const requestInterrupt = onInterrupt
+    ? () => {
+        setStopPhase("pending");
+        onInterrupt();
+      }
+    : undefined;
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
@@ -754,6 +786,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rows.length === 0 &&
     unmatchedPendingApprovals.length === 0 &&
     !isWorking &&
+    !showStop &&
+    !canResume &&
     parentThreadLink === null &&
     historyControls === undefined &&
     footer === null;
@@ -1149,6 +1183,55 @@ const ConversationTimeline = memo(function ConversationTimeline({
     latestRun?.startedAt != null
       ? worktreeSetup
       : null;
+  const lastTimelineRow = rows.at(-1);
+  const inlineStopRowId =
+    showStop &&
+    requestInterrupt !== undefined &&
+    unmatchedPendingApprovals.length === 0 &&
+    !compactionAwaitingRow &&
+    !isPreparingWorktree &&
+    !presentTurnShown &&
+    lastTimelineRow !== undefined &&
+    ((lastTimelineRow.kind === "thinking" && pendingApprovalsByRequestId.size === 0) ||
+      (lastTimelineRow.kind === "work-live" &&
+        !lastTimelineRow.expanded &&
+        lastTimelineRow.entry.itemType === "reasoning"))
+      ? lastTimelineRow.id
+      : null;
+  const footerThreadAction =
+    showStop && requestInterrupt && inlineStopRowId === null ? (
+      <div className="messages-timeline-row-frame">
+        <div
+          className="chat-content-lane flex justify-end overflow-x-clip pb-2"
+          data-timeline-root="true"
+        >
+          <TimelineStopGenerationButton
+            disabled={!canOperateThread}
+            pending={stopPending}
+            onInterrupt={requestInterrupt}
+          />
+        </div>
+      </div>
+    ) : !showStop && canResume && onResume ? (
+      <div className="messages-timeline-row-frame">
+        <div
+          className="chat-content-lane flex justify-end overflow-x-clip pb-2"
+          data-timeline-root="true"
+        >
+          <TimelineResumeThreadButton
+            action={resumeAction}
+            disabled={
+              !canOperateThread ||
+              isRevertingCheckpoint ||
+              isPreparingWorktree ||
+              resumeDisabled ||
+              stopPhase === "landed"
+            }
+            onResume={onResume}
+          />
+        </div>
+      </div>
+    ) : null;
   const activityState: TimelineRowActivityState = {
     isWorking,
     isCompacting: compactionAwaitingRow,
@@ -1161,6 +1244,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     latestRunId: latestRun?.runId ?? null,
     liveAnswerPreview:
       isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
+    inlineStopRowId,
+    onInterrupt: showStop ? (requestInterrupt ?? null) : null,
+    stopPending,
+    footerThreadAction,
   };
   // Mounted in both the empty and filled timeline so a thread's first turn
   // starts from a baseline instead of a fresh, silent region.
@@ -1378,6 +1465,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     identity: listIdentityKey,
     rowCount: rows.length,
     sharedState,
+    inlineStopRowId,
     gapRowsKey,
   };
   const timelineListFooter = (
@@ -1387,7 +1475,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
       status={footerStatus}
     >
       {gapControls(null)}
-      {footer}
       {unmatchedPendingApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>
           <div className="messages-timeline-row-frame">
@@ -1401,6 +1488,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           </div>
         </TimelineRowCtx>
       ) : null}
+      {footer ?? footerThreadAction}
     </TimelineListFooter>
   );
 

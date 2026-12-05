@@ -97,6 +97,7 @@ import {
   RuntimeMode,
 } from "@t3tools/contracts";
 import {
+  canContinueInterruptedThread,
   canResumeThread,
   deriveProviderSubagentStatus,
   deriveProviderExtensionStatuses,
@@ -340,6 +341,7 @@ import {
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
+import { TimelineThreadActionSlot } from "./chat/TimelineWorkGroupRows";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
@@ -1005,6 +1007,10 @@ export default function ChatView(props: ChatViewProps) {
   const canResume =
     serverProjection !== null &&
     canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
+  const canContinue =
+    serverProjection !== null &&
+    canContinueInterruptedThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
+  const canResumeOrContinue = canResume || canContinue;
   const parentSubagentThreadId =
     activeThread?.lineage.relationshipToParent === "subagent"
       ? activeThread.lineage.parentThreadId
@@ -3284,6 +3290,7 @@ export default function ChatView(props: ChatViewProps) {
     resumableRunId,
     hasHeldQueuedRuns,
     canResume: canResume && missingWorkspace === null,
+    canContinue,
     isSendBusy,
     isRevertingCheckpoint,
     threadDetailLoading,
@@ -3582,6 +3589,8 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoff === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
+    !canInterruptRunningThread &&
+    !canResumeOrContinue &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns &&
     missingWorkspace === null ? null : (
@@ -3598,6 +3607,7 @@ export default function ChatView(props: ChatViewProps) {
         )}
         <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
         {threadStatusLine}
+        <TimelineThreadActionSlot />
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
             threadRef={scopeThreadRef(activeThread.environmentId, activeThread.id)}
@@ -3918,6 +3928,19 @@ export default function ChatView(props: ChatViewProps) {
                   isWorking={isWorking}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
+                  canInterrupt={canInterruptRunningThread}
+                  onInterrupt={onInterruptStable}
+                  canResume={canResumeOrContinue && missingWorkspace === null}
+                  resumeAction={canResume ? "resume" : "continue"}
+                  resumeDisabled={
+                    isSendBusy ||
+                    isResuming ||
+                    isRevertingCheckpoint ||
+                    threadDetailLoading ||
+                    activeEnvironmentUnavailable ||
+                    threadHandoffSendBlockReason(activeThreadShell, messages) !== null
+                  }
+                  onResume={onComposerResumeStable}
                   awaitingUser={
                     activePendingApproval !== null
                       ? "approval"
@@ -3950,6 +3973,7 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
                   isPreparingWorktree={isPreparingWorktree}
+                  presentTurnShown={hasThreadNow || threadStatusLine !== null}
                   footer={timelineFooter}
                   footerStatus={
                     shownThreadSyncPhase === null ? null : (
@@ -4142,7 +4166,6 @@ export default function ChatView(props: ChatViewProps) {
                                   queuedRunEdit.isSaving ||
                                   isResuming
                                 }
-                                canResume={canResume && missingWorkspace === null}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread
@@ -4234,7 +4257,6 @@ export default function ChatView(props: ChatViewProps) {
                                 onSend={onComposerSendStable}
                                 onSteerNextQueuedMessage={steerNextQueuedMessageStable}
                                 captureDetachedSend={captureDetachedSend}
-                                onResume={onComposerResumeStable}
                                 onInterrupt={onInterruptStable}
                                 onSelectActivePendingUserInputOption={
                                   onSelectActivePendingUserInputOptionStable
