@@ -9,7 +9,7 @@ import {
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export function resolveUsageAccess(
   input: {
@@ -17,7 +17,7 @@ export function resolveUsageAccess(
     readonly session: SessionGrantInput | null;
     readonly hasSessionError: boolean;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) {
   if (input.hasSessionError) {
     return {
@@ -73,7 +73,7 @@ export function unansweredUsageAccessRequests(input: {
 }
 
 /** What usage access lets T3 Code read for an agent, as the short note beside its switch. */
-export function usageAccessReadsLabel(driver: string, resolve: MFunctionType = mFallback): string {
+export function usageAccessReadsLabel(driver: string, resolve: M = mFallback): string {
   switch (driver) {
     case "claudeAgent":
     case "grok":

@@ -1,4 +1,5 @@
 import type { RelayClientDeviceRecord } from "@t3tools/contracts/relay";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -35,24 +36,26 @@ export function mobileClientNotificationDetail(
     device.notifications[preference] ? [resolve(label)] : [],
   );
   return enabledPreferences.length > 0
-    ? resolve(msg("Alerts enabled for {alerts}.", { alerts: enabledPreferences.join(", ") }))
+    ? resolve(msg`Alerts enabled for ${{ alerts: enabledPreferences.join(", ") }}.`)
     : resolve(msg("Push notifications are enabled, but no alert types are selected."));
 }
 
 export function mobileClientUpdatedAtLabel(
   updatedAt: string,
   locale: string | undefined,
+  timestampFormat: TimestampFormat,
   resolve: MessageResolver = m,
 ): string {
   const date = new Date(updatedAt);
   return Number.isNaN(date.getTime())
     ? resolve(msg("Update time unavailable"))
     : resolve(
-        msg("Updated {date}", {
+        msg`Updated ${{
           date: new Intl.DateTimeFormat(locale, {
             dateStyle: "medium",
             timeStyle: "short",
+            ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
           }).format(date),
-        }),
+        }}`,
       );
 }

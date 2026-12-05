@@ -39,7 +39,10 @@ vi.mock("./StyledDiffCodeView", () => ({
             <mark>Line {props.selectedLines.range.start}</mark>
           ) : null}
           {item.annotations?.map((annotation) => (
-            <div key={`${annotation.side}:${annotation.lineNumber}`}>
+            <div
+              key={`${annotation.side}:${annotation.lineNumber}`}
+              data-annotation={`${annotation.side}:${annotation.lineNumber}`}
+            >
               {props.renderAnnotation?.(annotation, item.fileDiff, item)}
             </div>
           ))}
@@ -51,7 +54,8 @@ import { AnnotatableCodeView } from "./AnnotatableCodeView";
 import type { StyledDiffCodeView } from "./StyledDiffCodeView";
 
 const target = DraftId.make("diff-draft-test");
-const range: SelectedLineRange = { start: 1, end: 1, side: "additions" };
+const defaultRange: SelectedLineRange = { start: 1, end: 1, side: "additions" };
+let range: SelectedLineRange = defaultRange;
 let container: HTMLDivElement;
 
 function file(
@@ -59,9 +63,10 @@ function file(
   fileVersion = 1,
   type: FileDiffMetadata["type"] = "change",
   prevName?: string,
+  patchBody = "@@ -1 +1 @@\n-old\n+new\n",
 ) {
   const fileDiff = parsePatchFiles(
-    `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n-old\n+new\n`,
+    `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n${patchBody}`,
     { cacheKeyPrefix: name },
   )[0]!.files[0]!;
   fileDiff.type = type;
@@ -122,9 +127,13 @@ function typeComment(text: string) {
   });
 }
 
-function setup(): Disposable {
-  const reset = () => useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
+  const reset = () => {
+    range = defaultRange;
+    useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+  };
   reset();
+  range = nextRange;
   container = document.createElement("div");
   return { [Symbol.dispose]: reset };
 }

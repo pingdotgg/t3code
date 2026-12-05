@@ -91,6 +91,7 @@ export function evaluatePullRequestWatch(
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
+  let toldFailed = false;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
     // An unfinished baseline read keeps the seed below for the next one.
@@ -99,7 +100,8 @@ export function evaluatePullRequestWatch(
       (checksBaseline && unread && watch.checksPending === true);
     // The baseline hides failures from before the watch, but CI running at the start can fail
     // before the first read.
-    if (newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true)) {
+    toldFailed = newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true);
+    if (toldFailed) {
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
     if (!approvalAnnounced && awaiting.length > 0) {
@@ -178,9 +180,10 @@ export function evaluatePullRequestWatch(
       changes.push({ kind: "checks-passed", count: checks.length, required: false });
       owedChecks = [];
     } else if (gate.some(isFailedCheck)) {
-      // A failed gate never sends the passed wake. A failure seen while other checks still run, or
-      // a failed check that ran again, owes one wake once every check has finished. Only whether
-      // the list is empty matters here, and the failed checks are never empty.
+      // A failed gate never sends the passed wake. A failure seen while other checks run, or a
+      // rerun, owes one wake once all have finished; one first told after the others finished gets
+      // it now. When every check failed, the failed wake lists all of CI. Only emptiness of the
+      // owed list matters, and the failed checks are never empty.
       const rerun = failedBefore.some((name) => !failedChecks.includes(name));
       const running =
         unread ||
@@ -188,7 +191,7 @@ export function evaluatePullRequestWatch(
         checks.some((check) => check.status === "pending" || check.status === "action-required");
       if (running) {
         if (owedBefore.length > 0 || rerun || newlyFailed.length > 0) owedChecks = failedChecks;
-      } else if (owedBefore.length > 0 || rerun) {
+      } else if (owedBefore.length > 0 || rerun || (toldFailed && failed.length < checks.length)) {
         changes.push({
           kind: "checks-finished",
           passed: checks.filter((check) => check.status === "success").length,
