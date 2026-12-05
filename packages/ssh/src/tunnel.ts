@@ -750,6 +750,13 @@ server_running() {
     *Z*) return 1 ;;
   esac
 }
+# A runtime record vouches for its port only while its server runs as this account:
+# root can signal any account's process. Without ps to tell, trust server_running.
+runtime_server_ours() {
+  server_running "$1" || return 1
+  ps -o uid= -p "$$" >/dev/null 2>&1 || return 0
+  [ "$(ps -o uid= -p "$1" 2>/dev/null | tr -d '[:space:]')" = "$(id -u)" ]
+}
 # An older client replacing a same-or-newer server would run below the database's migrations.
 keeps_running_server() {
   [ "$T3_ARCHIVE_MODE" = "1" ] &&
@@ -851,9 +858,12 @@ DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port 2>/dev/null || true)"
 DEFAULT_RUNTIME_PID=""
 DEFAULT_REMOTE_PORT=""
 ADOPTED_PID=""
-if [ -n "$DEFAULT_RUNTIME_INFO" ]; then
+if [ -n "$DEFAULT_RUNTIME_INFO" ] && runtime_server_ours "\${DEFAULT_RUNTIME_INFO%% *}"; then
   DEFAULT_RUNTIME_PID="\${DEFAULT_RUNTIME_INFO%% *}"
   DEFAULT_REMOTE_PORT="\${DEFAULT_RUNTIME_INFO#* }"
+else
+  # Once its server is gone, another OS account can listen on the recorded port.
+  DEFAULT_RUNTIME_INFO=""
 fi
 # The managed server runs on the default home, so it writes the default
 # runtime file too. When that file names the PID this launcher recorded as
@@ -922,10 +932,9 @@ if [ "$REMOTE_MANAGED" = "external" ]; then
   # it again could catch a momentary stall and launch a second server beside it.
   if server_running "$ADOPTED_PID"; then
     :
-  # Only a live runtime record shows this account's server still owns the recorded port.
-  # Once that server is gone, another OS account can listen there and answer the probe.
-  elif [ -z "$REMOTE_PORT" ] || [ "$REMOTE_PORT" != "$DEFAULT_REMOTE_PORT" ] ||
-    ! wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@"; then
+  else
+    # Only a live runtime record, adopted above, shows this account's server still owns the
+    # recorded port. Once that server is gone, another OS account can listen there.
     REMOTE_PID=""
     REMOTE_PORT=""
     REMOTE_MANAGED=""

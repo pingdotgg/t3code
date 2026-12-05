@@ -943,6 +943,7 @@ describe("ssh tunnel scripts", () => {
             stderr: Stream.empty,
             all: Stream.empty,
             exitCode: Effect.never,
+            exitStatus: Effect.never,
             isRunning: Effect.sync(() => !first || firstForwardAlive),
             kill: () => Effect.void,
             stdin: Sink.drain,
@@ -2090,6 +2091,24 @@ describe("SSH launch during desktop update", () => {
       Effect.gen(function* () {
         // No runtime record names the port, so whatever answers there may be another account's.
         const result = runLauncher(yield* captureLauncher, { recordedKind: "external" });
+        assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+        assert.isTrue(result.events.some((event) => event.startsWith("start ")));
+      }),
+  );
+
+  it.effect.each([
+    ["exited but unreaped", { stat: "Z" }],
+    // Root can signal any account's process, so kill -0 alone proves nothing there.
+    ["run by another account", { uid: 4_242_424 }],
+  ] as const)(
+    "starts a server instead of trusting a runtime record whose server is %s",
+    ([, recordedServer]) =>
+      Effect.gen(function* () {
+        const result = runLauncher(yield* captureLauncher, {
+          recordedKind: "external",
+          initialPort: 5999,
+          recordedServer,
+        });
         assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
         assert.isTrue(result.events.some((event) => event.startsWith("start ")));
       }),

@@ -76,6 +76,8 @@ export function runLauncher(
     readonly clockJump?: number;
     readonly readyAt?: number;
     readonly initialPort?: number;
+    // How ps reports the recorded server: exited but unreaped, or run by another account.
+    readonly recordedServer?: { readonly stat?: string; readonly uid?: number };
     // A boot service between two servers holds the home with no runtime record yet.
     readonly serviceServing?: boolean;
     readonly allowFailure?: boolean;
@@ -168,6 +170,14 @@ fi`,
   printf '/bin/sh %s/.t3/ssh-launch/test-target/run-t3.sh serve --host 127.0.0.1 --port 5999\\n' "$HOME"
   exit 0
 fi
+if [ -n "$TEST_SERVER_STAT" ] && [ "$*" = "-o stat= -p $TEST_SERVER_PID" ]; then
+  printf '%s\\n' "$TEST_SERVER_STAT"
+  exit 0
+fi
+if [ -n "$TEST_SERVER_UID" ] && [ "$*" = "-o uid= -p $TEST_SERVER_PID" ]; then
+  printf '%s\\n' "$TEST_SERVER_UID"
+  exit 0
+fi
 PATH=/usr/bin:/bin exec ps "$@"`,
     );
     if (options.recordedKind) {
@@ -234,6 +244,9 @@ ${script}`,
         TEST_SERVER_PID: String(process.pid),
         TEST_READY_AT: String(options.readyAt ?? 1_000_000),
         TEST_INITIAL_PORT: options.initialPort === undefined ? "" : String(options.initialPort),
+        TEST_SERVER_STAT: options.recordedServer?.stat ?? "",
+        TEST_SERVER_UID:
+          options.recordedServer?.uid === undefined ? "" : String(options.recordedServer.uid),
         TEST_PUBLISH_AFTER_FIRST_READ: options.publishAfterFirstRuntimeRead ? "1" : "0",
       },
     });
