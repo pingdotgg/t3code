@@ -1022,7 +1022,7 @@ export const make = Effect.gen(function* () {
     isScratchPath(candidatePath) || isT3OwnedPath(candidatePath, t3Dirs);
 
   const listDirectory = (directory: string) =>
-    DirectoryListing.listDirectory(directory, "nested").pipe(
+    DirectoryListing.listDirectory(directory).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
     );

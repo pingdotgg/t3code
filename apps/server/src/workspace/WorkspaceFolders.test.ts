@@ -84,9 +84,10 @@ const gitRepository = Effect.fnUntraced(function* (folder: string, unborn = fals
 
 // Resolved, so a symlinked temp directory does not show up as a second spelling of each path.
 // Listings of `blocked` folders wait until the test ends, like a kernel that has not answered.
+// `stuck` completes once both listing slots hold one, or every blocked folder does.
 const makeStallingFileSystem = Effect.fnUntraced(function* (blocked: ReadonlyArray<string>) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const firstRead = yield* Deferred.make<void>();
+  const stuck = yield* Deferred.make<void>();
   const answer = yield* Deferred.make<void>();
   yield* Effect.addFinalizer(() => Deferred.succeed(answer, undefined));
   let reads = 0;
@@ -96,14 +97,15 @@ const makeStallingFileSystem = Effect.fnUntraced(function* (blocked: ReadonlyArr
       blocked.includes(folder)
         ? Effect.suspend(() => {
             reads += 1;
-            return Deferred.succeed(firstRead, undefined).pipe(
+            const filled = reads >= Math.min(2, blocked.length);
+            return (filled ? Deferred.succeed(stuck, undefined) : Effect.void).pipe(
               Effect.andThen(Deferred.await(answer)),
               Effect.andThen(fileSystem.readDirectory(folder, options)),
             );
           })
         : fileSystem.readDirectory(folder, options),
   };
-  return { fileSystem: stalling, firstRead, reads: () => reads };
+  return { fileSystem: stalling, stuck, reads: () => reads };
 });
 
 const makeTempDir = Effect.gen(function* () {
@@ -385,7 +387,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           Effect.provideService(FileSystem.FileSystem, stalling.fileSystem),
         ),
       );
-      yield* Deferred.await(stalling.firstRead);
+      yield* Deferred.await(stalling.stuck);
       yield* TestClock.adjust("2 seconds");
 
       assert.deepEqual(
@@ -397,7 +399,35 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
-  it.effect("lists a stuck project folder once, however many scans ask for it", () =>
+  it.effect("keeps finding other projects' repositories while one folder is stuck", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const stuckRoot = path.join(tmp, "Desktop");
+      const other = path.join(tmp, "code");
+      for (const folder of [stuckRoot, path.join(other, "src", "web", ".git")]) {
+        yield* fileSystem.makeDirectory(folder, { recursive: true });
+      }
+      const stalling = yield* makeStallingFileSystem([stuckRoot]);
+      const discover = (root: string) =>
+        WorkspaceFolders.discoverFolders(root).pipe(
+          Effect.provideService(FileSystem.FileSystem, stalling.fileSystem),
+        );
+
+      const stuck = yield* Effect.forkChild(discover(stuckRoot));
+      yield* Deferred.await(stalling.stuck);
+      yield* TestClock.adjust("2 seconds");
+
+      assert.deepEqual(yield* Fiber.join(stuck), []);
+      assert.deepEqual(
+        (yield* discover(other)).map((folder) => folder.path),
+        [path.join(other, "src", "web")],
+      );
+    }),
+  );
+
+  it.effect("lists stuck project folders once, and at most two at a time", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -413,12 +443,12 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const discovering = yield* Effect.forkChild(
         Effect.forEach(roots, discover, { concurrency: "unbounded" }),
       );
-      yield* Deferred.await(stalling.firstRead);
+      yield* Deferred.await(stalling.stuck);
       yield* TestClock.adjust("2 seconds");
 
       assert.deepEqual(yield* Fiber.join(discovering), [[], [], [], []]);
       assert.deepEqual(yield* discover(roots[0]!), []);
-      assert.equal(stalling.reads(), 1);
+      assert.equal(stalling.reads(), 2);
     }),
   );
 

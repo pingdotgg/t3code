@@ -195,7 +195,7 @@ const folderProbes = Effect.gen(function* () {
     );
 
   const childFolders = (folder: string) =>
-    DirectoryListing.listDirectory(folder, "nested").pipe(
+    DirectoryListing.listDirectory(folder).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
       Effect.map((names) =>
@@ -250,7 +250,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
   );
-  const names = (yield* DirectoryListing.listDirectory(root, "root").pipe(
+  const names = (yield* DirectoryListing.listDirectory(root).pipe(
     Effect.mapError(
       () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
     ),
