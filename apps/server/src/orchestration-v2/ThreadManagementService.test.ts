@@ -828,6 +828,60 @@ it.effect.each([
     }),
 );
 
+it.effect("says a background wait registration timed out instead of failing", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:background-wait-timeout");
+    const providerThreadId = ProviderThreadId.make("provider-thread:background-wait-timeout");
+    const providerSessionId = ProviderSessionId.make("provider-session:background-wait-timeout");
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const now = yield* DateTime.now;
+    const providerThread = {
+      id: providerThreadId,
+      driver,
+      providerSessionId,
+      appThreadId: threadId,
+      nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+      createdAt: now,
+      updatedAt: now,
+    } as unknown as OrchestrationV2ProviderThread;
+    // A session busy handling SDK messages holds the lock the roster update waits on.
+    const runtime = {
+      driver,
+      providerSessionId,
+      awaitBackgroundTasks: () => Effect.never,
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: { id: threadId, deletedAt: null, activeProviderThreadId: providerThreadId },
+                providerThreads: [providerThread],
+              } as unknown as OrchestrationV2ThreadProjection),
+          }),
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            get: () => Effect.succeed(Option.some(runtime)),
+          }),
+        ),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const error = yield* Effect.gen(function* () {
+      const service = yield* ThreadManagementService.ThreadManagementService;
+      const fiber = yield* service
+        .awaitBackgroundTasks({ threadId, taskIds: ["tests"], awaited: true })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust(Duration.seconds(16));
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(Layer.merge(layerTest, ThreadCommandExecutor.layer)));
+
+    expect(error._tag).toBe("ThreadManagementBackgroundWaitError");
+    expect(error.message).toMatch(/timed out/i);
+  }),
+);
+
 it.effect.each([
   { status: "completed" as const, followUp: "none", settles: true },
   { status: "failed" as const, followUp: "none", settles: false },
