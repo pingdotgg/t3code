@@ -30,6 +30,9 @@ export interface NewTaskFlowState {
   readonly draftKey: string | null;
   readonly submitting: boolean;
   readonly expandedProvider: string | null;
+  /** "manual" once the user picks a machine; Auto balance then leaves the draft there. */
+  readonly environmentSelection: "auto" | "manual";
+  readonly loadBalancedEnvironmentId: EnvironmentId | null;
 }
 
 export const INITIAL_NEW_TASK_FLOW_STATE: NewTaskFlowState = {
@@ -38,6 +41,8 @@ export const INITIAL_NEW_TASK_FLOW_STATE: NewTaskFlowState = {
   draftKey: null,
   submitting: false,
   expandedProvider: null,
+  environmentSelection: "auto",
+  loadBalancedEnvironmentId: null,
 };
 
 // Every draft route on the stack keeps its flow, not just the one the provider
