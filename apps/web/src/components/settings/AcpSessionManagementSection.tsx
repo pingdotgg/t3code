@@ -20,6 +20,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
+import { useNavigate } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState } from "react";
 import { msg, T, useGT } from "gt-react";
 import { m } from "../../i18n/messages";
@@ -122,6 +123,7 @@ function InstanceSessionManagement(
   },
 ) {
   const gt = useGT();
+  const navigate = useNavigate();
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const canRead = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
   const { projectId } = props;
@@ -273,6 +275,10 @@ function InstanceSessionManagement(
       toastManager.add({
         type: "success",
         title: result.value.imported ? gt`ACP session imported` : gt`ACP session already imported`,
+      });
+      await navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: props.environmentId, threadId: result.value.threadId },
       });
       return;
     }
@@ -522,16 +528,11 @@ function InstanceSessionManagement(
                         type="button"
                         size="xs"
                         variant="ghost-muted"
-                        disabled={
-                          !canOperate ||
-                          !canImport ||
-                          !needsImport(session) ||
-                          importingSessionId !== null
-                        }
+                        disabled={!canOperate || !canImport || importingSessionId !== null}
                         onClick={() => void importNativeSession(session)}
                       >
                         {!needsImport(session)
-                          ? gt`Imported`
+                          ? gt`Open thread`
                           : importingSessionId === session.sessionId
                             ? gt`Importing`
                             : gt({ context: "verb" })`Import`}

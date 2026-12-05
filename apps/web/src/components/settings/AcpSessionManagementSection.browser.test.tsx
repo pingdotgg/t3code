@@ -165,6 +165,23 @@ function setup() {
   dialogs.confirm.mockReset().mockResolvedValue(true);
 }
 
+it.each([null, ThreadId.make("previous-owner")])(
+  "opens the current native session owner when the listed owner is %s",
+  async (importedThreadId) => {
+    setup();
+    commands.list.mockResolvedValueOnce({
+      _tag: "Success",
+      value: { sessions: [{ ...session, importedThreadId }], nextCursor: null },
+    });
+    await using screen = await renderSection();
+    await screen.click("List sessions");
+    await screen.click(importedThreadId === null ? "Import" : "Open thread");
+    await expect
+      .poll(() => screen.router?.state.location.pathname)
+      .toBe("/remote-device/thread-imported");
+  },
+);
+
 it("keeps Delete off and Import retryable after a failed history copy", async () => {
   setup();
   commands.import.mockResolvedValueOnce(
