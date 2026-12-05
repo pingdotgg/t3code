@@ -244,6 +244,8 @@ type DiffModel = {
   readonly parsedSlices: ReadonlyArray<RenderablePatch | null>;
   readonly loadedFiles: ReadonlyArray<Extract<RenderablePatch, { kind: "files" }>["files"][number]>;
   readonly sourceFileStats: ReadonlyMap<string, ReturnType<typeof getDiffLineStat>>;
+  /** The head of the page each file arrived on. */
+  readonly fileHeadShas: ReadonlyMap<string, string | undefined>;
 };
 const diffModels = new WeakMap<ReadonlyArray<DiffSlice>, Map<string, DiffModel>>();
 const patchHashes = new WeakMap<DiffSlice, number>();
@@ -268,6 +270,13 @@ function diffModel(
   });
   const model: DiffModel = {
     parsedSlices,
+    fileHeadShas: new Map(
+      parsedSlices.flatMap((parsed, index) =>
+        parsed?.kind === "files"
+          ? parsed.files.map((file) => [resolveFileDiffPath(file), slices[index]?.headSha] as const)
+          : [],
+      ),
+    ),
     loadedFiles: orderDiffFilesForReview(
       parsedSlices.flatMap((parsed) => (parsed?.kind === "files" ? parsed.files : [])),
       resolveFileDiffPath,
@@ -727,6 +736,7 @@ function PullRequestCodeTab({
     parsedSlices,
     loadedFiles: pagedFiles,
     sourceFileStats,
+    fileHeadShas,
   } = diffModel(loadedSlices, `pull-request:${scopeKey}:${ignoreWhitespace}`, ignoreWhitespace);
   const withheldResults = useAtomValue(
     withheldFileDiffsAtom(
@@ -916,8 +926,9 @@ function PullRequestCodeTab({
       groupAt(thread.side, thread.line).threads.push(thread);
     }
     if (commit === null) {
+      const fileHeadSha = fileHeadShas.has(path) ? fileHeadShas.get(path) : diffHeadSha;
       for (const comment of pendingComments) {
-        if (comment.path !== path || isOutdatedReviewComment(comment, diffHeadSha)) continue;
+        if (comment.path !== path || isOutdatedReviewComment(comment, fileHeadSha)) continue;
         const anchor = getReviewPositionAnchor(comment.position);
         groupAt(anchor.side, anchor.line).pending.push(comment);
       }
@@ -1423,6 +1434,8 @@ function PullRequestCodeTab({
           kind="draft"
           rangeLabel={`${draft.path}:${getReviewPositionAnchor(draft.position).line}`}
           completionScope={canCommentOnLines ? completionScope : null}
+          // A cached page shows until its refetch lands and may predate the head it is tagged with.
+          pending={canCommentOnLines && diffQuery.isPending}
           submitLabel={canCommentOnLines ? gt`Add to review` : gt`Add to agent`}
           {...(canCommentOnLines && onAddToAgentSelection
             ? {
@@ -1448,6 +1461,7 @@ function PullRequestCodeTab({
               }
               return;
             }
+            if (diffQuery.isPending) return;
             addComment(reviewKey, {
               id: nextPendingReviewCommentId(),
               ...(diffHeadSha === undefined ? {} : { headSha: diffHeadSha }),

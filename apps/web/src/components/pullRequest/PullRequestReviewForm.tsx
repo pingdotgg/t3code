@@ -140,7 +140,11 @@ export function PullRequestReviewForm({
     const submittedComments = usePullRequestReviewStore.getState().drafts[reviewKey] ?? [];
     if (
       pending ||
-      submittedComments.some((comment) => isOutdatedReviewComment(comment, headSha)) ||
+      submittedComments.some(
+        (comment) =>
+          isOutdatedReviewComment(comment, headSha) ||
+          isOutdatedReviewComment(comment, latestHeadSha),
+      ) ||
       !canSubmit(verdict.value, text, submittedComments.length)
     )
       return;
