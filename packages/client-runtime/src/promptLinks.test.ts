@@ -41,6 +41,7 @@ describe("parseNewThreadLink", () => {
     for (const [repo, repository] of [
       ["octocat/Hello-World", github("octocat/Hello-World")],
       ["http://github.com/octocat/Hello-World", github("octocat/Hello-World")],
+      ["https://www.github.com/octocat/Hello-World", github("octocat/Hello-World")],
       ["https://github.com/octocat/Hello-World?tab=readme-ov-file", github("octocat/Hello-World")],
       ["https://github.com/octocat/Hello-World/#readme", github("octocat/Hello-World")],
       ["https://github.com/octocat/Hello-World/tree/main", github("octocat/Hello-World")],
@@ -71,6 +72,14 @@ describe("parseNewThreadLink", () => {
           host: "bitbucket.org",
           path: "atlassian/python-bitbucket",
           url: "https://bitbucket.org/atlassian/python-bitbucket",
+        },
+      ],
+      [
+        "https://dev.azure.com/org/project/_git/web.git",
+        {
+          host: "dev.azure.com",
+          path: "org/project/_git/web.git",
+          url: "https://dev.azure.com/org/project/_git/web.git",
         },
       ],
       [
@@ -123,6 +132,7 @@ describe("parseNewThreadLink", () => {
     // Pages that are not a repository, and Bitbucket Data Center routes no definition reads.
     for (const repo of [
       "https://github.com/a/b/issues/9",
+      "https://gitlab.com/group/project/-/issues/9",
       "https://github.com/a/b/c",
       "https://bitbucket.org/ws/web/downloads",
       "https://bitbucket.example.test/projects/PROJ/repos/web/browse",

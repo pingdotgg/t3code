@@ -54,6 +54,8 @@ function isRepositoryRoot(kind: string, host: string, path: string, webUrl: stri
 }
 
 function readRepository(value: string): PromptLinkRepository | null {
+  // An issue's page reduces to its repository on some hosts; a link naming one is a mistake.
+  if (sourceControlClients.parseIssueUrl(value) !== null) return null;
   let url: URL;
   try {
     url = new URL(repositoryUrlOf(value));
@@ -61,13 +63,16 @@ function readRepository(value: string): PromptLinkRepository | null {
     return null;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (url.hostname.toLowerCase() === "www.github.com") url.hostname = "github.com";
   // A link may only clone from a host T3 Code knows.
   const kind = sourceControlClients.recognizeRemote(url.href)?.kind ?? "unknown";
   if (kind === "unknown") return null;
-  const path = url.pathname
-    .replace(/\/+$/u, "")
-    .replace(/\.git$/iu, "")
-    .replace(/^\/+/u, "");
+  const written = url.pathname.replace(/\/+$/u, "").replace(/^\/+/u, "");
+  // Most hosts drop a trailing `.git`; one whose repository keys keep it (Azure) names it literally.
+  const keepsGitSuffix = /\.git$/iu.test(
+    sourceControlClients.repositoryKeyFromRemote(`${url.origin}/${written}`),
+  );
+  const path = keepsGitSuffix ? written : written.replace(/\.git$/iu, "");
   const segments = path.split("/");
   if (segments.length < 2 || segments.some((segment) => /^(?:\.+)?$/u.test(segment))) return null;
   const host = url.hostname.toLowerCase();
