@@ -473,13 +473,19 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
         checkedPath: input.requestedPath,
       });
     }
+    // Windows keeps the current wallpaper in a file with no extension. Its header names the
+    // type, and it is served as a download because no extension can pick an inline type.
+    const unnamedWallpaper =
+      input.resource._tag === "desktop-wallpaper" && path.extname(canonicalFile) === "";
     const download =
-      (input.resource._tag === "media-file" || input.resource._tag === "draft-workspace-file") &&
-      input.resource.disposition === "attachment";
+      unnamedWallpaper ||
+      ((input.resource._tag === "media-file" || input.resource._tag === "draft-workspace-file") &&
+        input.resource.disposition === "attachment");
     if (!download && hostPreviewMimeTypeFromExtension(path.extname(canonicalFile)) === null) {
       return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
     }
-    const wantsDimensions = HEADER_IMAGE_EXTENSIONS.has(path.extname(canonicalFile).toLowerCase());
+    const wantsDimensions =
+      unnamedWallpaper || HEADER_IMAGE_EXTENSIONS.has(path.extname(canonicalFile).toLowerCase());
     const opened = yield* openMediaFile(canonicalFile).pipe(
       Effect.flatMap((file) =>
         file === null

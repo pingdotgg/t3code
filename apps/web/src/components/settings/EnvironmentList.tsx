@@ -420,42 +420,38 @@ function EnvironmentTable({
         >
           <div className="@container/table min-w-0">
             <FleetColumns layout={layout} sort={sort} onSort={controls.sortBy} />
-            {groupEnvironments(ordered, group).map(({ key, items: members }) => {
+            {/* One flat list: a machine that changes group keeps its open drawer and dialogs. */}
+            {groupEnvironments(ordered, group).flatMap(({ key, items: members }) => {
               const foldKey = `${group}:${key}`;
               const shown = !folded.includes(foldKey);
-              return (
-                <section key={key}>
-                  {group === "none" ? null : (
-                    <GroupBand
-                      group={key}
-                      items={members}
-                      open={shown}
-                      layout={layout}
-                      onToggle={() =>
-                        setFolded(
-                          shown ? [...folded, foldKey] : folded.filter((k) => k !== foldKey),
-                        )
-                      }
-                    />
-                  )}
-                  {shown
-                    ? members.map((item) => (
-                        <Entry
-                          key={item.id}
-                          item={item}
-                          layout={layout}
-                          open={inspecting ? focused?.id === item.id : open === item.id}
-                          onToggle={() => {
-                            if (inspecting) setInspected(item.id);
-                            else setOpen(open === item.id ? null : item.id);
-                          }}
-                          onAlways={mark(item.id)}
-                          actions={actions}
-                        />
-                      ))
-                    : null}
-                </section>
-              );
+              return [
+                group === "none" ? null : (
+                  <GroupBand
+                    key={foldKey}
+                    group={key}
+                    items={members}
+                    open={shown}
+                    layout={layout}
+                    onToggle={() =>
+                      setFolded(shown ? [...folded, foldKey] : folded.filter((k) => k !== foldKey))
+                    }
+                  />
+                ),
+                ...(shown ? members : []).map((item) => (
+                  <Entry
+                    key={item.id}
+                    item={item}
+                    layout={layout}
+                    open={inspecting ? focused?.id === item.id : open === item.id}
+                    onToggle={() => {
+                      if (inspecting) setInspected(item.id);
+                      else setOpen(open === item.id ? null : item.id);
+                    }}
+                    onAlways={mark(item.id)}
+                    actions={actions}
+                  />
+                )),
+              ];
             })}
           </div>
           {focused ? (
