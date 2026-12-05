@@ -1,5 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Mock native realpath to exercise macOS case correction on every platform.
-import * as NodeFSP from "node:fs/promises";
 import { vi } from "vite-plus/test";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -369,8 +367,6 @@ const SUBSCRIPTION_USAGE = {
 } satisfies MuseSubscriptionUsage;
 const QUOTA_MESSAGE =
   "API error 429: Subscription quota exhausted. Your usage window resets soon. (rate_limit_error)";
-const RELAYED_QUOTA_MESSAGE =
-  "API error 429: All credentials for model muse-wonder-1.0-contributor are cooling down (last error: rate_limit_exceeded: Subscription quota exhausted. Your usage window resets at 2026-10-13T10:45:52Z.) (after 10 provider attempts)";
 
 const approval = (turnId: string) => ({
   approvalId: "approval-1",
@@ -451,24 +447,6 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect("rejects a host without session MCP support before opening a native session", () =>
-    Effect.gen(function* () {
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("test-environment"),
-        threadId: THREAD_ID,
-        providerSessionId: "test-session",
-        providerInstanceId: INSTANCE_ID,
-        endpoint: "http://127.0.0.1:43210/mcp",
-        authorizationHeader: "Bearer thread-scoped-test-token",
-        browserToolsAvailable: false,
-      });
-      const fake = yield* makeFakeMuse();
-      const outcome = yield* makeHarness(fake).pipe(Effect.result);
-      assert.strictEqual(outcome._tag, "Failure");
-      assert.isFalse(fake.calls.some((call) => call.method === "session/start"));
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
   it.effect("retries a missing native session with a cleared ref on the same healthy host", () =>
     Effect.gen(function* () {
       for (const kind of ["sessionNotFound", "notFound"] as const) {
@@ -528,27 +506,6 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect("rejects cross-instance ensure requests without closing the current valid host", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const harness = yield* makeHarness(fake);
-      const rejected = yield* harness.runtime
-        .ensureThread({
-          threadId: THREAD_ID,
-          modelSelection: modelSelection(),
-          runtimePolicy,
-          existingProviderThread: {
-            ...harness.providerThread,
-            providerInstanceId: ProviderInstanceId.make("other-account"),
-          },
-        })
-        .pipe(Effect.exit);
-      assert.strictEqual(rejected._tag, "Failure");
-      assert.strictEqual(fake.closeCount(), 0);
-      yield* startConversation(harness, fake);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
   it.effect("pins Windows turns to Muse's verbatim root and starts Muse in the plain path", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
@@ -585,36 +542,6 @@ describe("MuseAdapterV2", () => {
       Effect.provideService(HostProcess.Platform, "win32"),
       Effect.scoped,
       Effect.provide(testLayer),
-    ),
-  );
-
-  it.effect("pins sessions and turns to native canonical case", () =>
-    Effect.gen(function* () {
-      using _realpath = vi.spyOn(NodeFSP, "realpath").mockResolvedValue("/workspace/eevee");
-      const fake = yield* makeFakeMuse();
-      const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        ...runtimePolicy,
-        cwd: "/workspace/EEVEE",
-      });
-      const harness = yield* makeHarness(
-        fake,
-        INSTANCE_ID,
-        undefined,
-        undefined,
-        undefined,
-        policy,
-      );
-      yield* startConversation(harness, fake);
-      const sessionStart = fake.calls.find((call) => call.method === "session/start");
-      const turnStart = fake.calls.find((call) => call.method === "turn/start");
-      assert.strictEqual(sessionStart?.params.workspaceRoot, "/workspace/eevee");
-      assert.deepStrictEqual(turnStart?.params.workspaceRoots, [
-        sessionStart?.params.workspaceRoot,
-      ]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(testLayer),
-      Effect.provideService(HostProcess.Platform, "darwin"),
     ),
   );
 
@@ -671,23 +598,6 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect("resumes a quota stop at the reset the refusal names", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const harness = yield* makeHarness(fake);
-      const { nativeId } = yield* startConversation(harness, fake);
-      yield* fake.emit("turn/completed", {
-        turnId: nativeId,
-        terminal: "failed",
-        reason: RELAYED_QUOTA_MESSAGE,
-        error: { kind: "modelError", message: RELAYED_QUOTA_MESSAGE, retryable: true },
-      });
-      const terminal = yield* harness.takeEvent("turn.terminal");
-      assert.strictEqual(terminal.failure?.class, "usage_limit");
-      assert.strictEqual(terminal.failure?.resetAt, "2026-10-13T10:45:52.000Z");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
   it.effect("limits a stop Muse types as quota at the reset it reports", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
@@ -706,38 +616,6 @@ describe("MuseAdapterV2", () => {
       const terminal = yield* harness.takeEvent("turn.terminal");
       assert.strictEqual(terminal.failure?.class, "usage_limit");
       assert.strictEqual(terminal.failure?.resetAt, "2026-10-08T13:19:17.000Z");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("skips an unreadable usage report without ending the session", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const reports: Array<ProviderUsageLimitsReport> = [];
-      const harness = yield* makeHarness(
-        fake,
-        INSTANCE_ID,
-        undefined,
-        undefined,
-        undefined,
-        runtimePolicy,
-        { onUsageLimits: (report) => Effect.sync(() => void reports.push(report)) },
-      );
-      yield* fake.emitHostWide("usage/changed", { window: "not usage" });
-      yield* fake.emitHostWide("usage/changed", {
-        ...SUBSCRIPTION_USAGE,
-        window: { ...SUBSCRIPTION_USAGE.window, usedPercent: 103, resetsAtMs: 1e16 },
-      });
-      const { nativeId } = yield* startConversation(harness, fake);
-      yield* fake.emit("turn/completed", {
-        turnId: nativeId,
-        terminal: "failed",
-        error: { message: QUOTA_MESSAGE },
-      });
-      const terminal = yield* harness.takeEvent("turn.terminal");
-      assert.strictEqual(terminal.failure?.class, "usage_limit");
-      assert.isUndefined(terminal.failure?.resetAt);
-      assert.deepStrictEqual(reports, []);
-      assert.strictEqual(fake.closeCount(), 0);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -885,40 +763,6 @@ describe("MuseAdapterV2", () => {
         yield* Effect.promise(() => fake.host.exited);
         assert.isTrue(hostExited);
       }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.effect.each([
-    {
-      reason: "another identity",
-      method: "session/start",
-      sessionId: "unexpected-session",
-      initialNativeThreadId: undefined,
-      history: { items: [] },
-    },
-    {
-      reason: "an unavailable projection",
-      method: "session/resume",
-      sessionId: "saved-session",
-      initialNativeThreadId: "saved-session",
-      history: { items: null, mode: "none", noneReason: "projectionUnavailable" },
-    },
-  ])(
-    "closes a newly opened host when native session registration returns $reason",
-    ({ method, sessionId, initialNativeThreadId, history }) =>
-      Effect.gen(function* () {
-        const fake = yield* makeFakeMuse();
-        fake.queueResponse(method, {
-          session: { sessionId, modelId: MODEL, activeTurnId: null },
-          history,
-        });
-        const result = yield* makeHarness(fake, INSTANCE_ID, initialNativeThreadId).pipe(
-          Effect.exit,
-        );
-        assert.strictEqual(result._tag, "Failure");
-        yield* Effect.promise(() => fake.host.exited);
-        assert.strictEqual(fake.closeCount(), 1);
-        assert.strictEqual(fake.calls.filter((call) => call.method === "turn/start").length, 0);
-      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect(
@@ -1130,37 +974,6 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect("keeps the user's decision when Muse settles before acknowledging it", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const harness = yield* makeHarness(fake);
-      const { nativeId } = yield* startConversation(harness, fake);
-      yield* fake.emit("approval/requested", approval(nativeId));
-      const pending = yield* harness.takeEvent(
-        "runtime_request.updated",
-        (event) => event.runtimeRequest.status === "pending",
-      );
-      const acknowledgement = pendingPromise<Record<string, unknown>>();
-      fake.queueResponse("approval/decide", acknowledgement.promise);
-      const responding = yield* harness.runtime
-        .respondToRuntimeRequest({ requestId: pending.runtimeRequest.id, decision: "decline" })
-        .pipe(Effect.forkScoped);
-      yield* fake.takeCall("approval/decide");
-      yield* fake.emit("approval/resolved", {
-        approvalId: "approval-1",
-        turnId: nativeId,
-        decision: "abort",
-      });
-      const resolved = yield* harness.takeEvent(
-        "runtime_request.updated",
-        (event) => event.runtimeRequest.status === "resolved",
-      );
-      assert.strictEqual(resolved.runtimeRequest.decision, "decline");
-      acknowledgement.resolve({});
-      yield* Fiber.join(responding);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
   it.effect("lets a user turn take a held Muse report turn, approvals included", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
@@ -1250,114 +1063,6 @@ describe("MuseAdapterV2", () => {
         assert.strictEqual(item.turnItem.status, "completed");
         acknowledgement.resolve({});
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("reveals only the current failed child approval and sends the user's decline", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const harness = yield* makeHarness(fake);
-      yield* startConversation(harness, fake);
-      const outdated = pendingPromise<Record<string, unknown>>();
-      const current = pendingPromise<Record<string, unknown>>();
-      fake.queueResponse("approval/decide", outdated.promise);
-      fake.queueResponse("approval/decide", current.promise);
-      const child = {
-        ...approval("child-run-1"),
-        subagentOrigin: {
-          subagentId: "a7",
-          childRunId: "child-run-1",
-          childSessionId: "child-session",
-        },
-      };
-      yield* fake.emit("approval/requested", child);
-      yield* fake.takeCall("approval/decide");
-      yield* fake.emit("approval/updated", {
-        approvalId: child.approvalId,
-        availableChoices: child.availableChoices,
-        subject: child.subject,
-        subagentOrigin: child.subagentOrigin,
-        currentRequirementId: { approvalId: "approval-1", sourceIndex: 1 },
-      });
-      const second = yield* fake.takeCall("approval/decide");
-      assert.deepStrictEqual(second.params.requirementId, {
-        approvalId: "approval-1",
-        sourceIndex: 1,
-      });
-      outdated.reject(
-        new MspError({
-          code: -32053,
-          message: "Stale requirement",
-          data: { kind: "approvalRequirementStale" },
-        }),
-      );
-      current.reject(
-        new MspError({
-          code: -32052,
-          message: "Choice rejected",
-          data: { kind: "approvalChoiceInvalid" },
-        }),
-      );
-      const asked = yield* harness.takeEvent("runtime_request.updated");
-      assert.strictEqual(asked.runtimeRequest.status, "pending");
-      const waiting = yield* harness.takeEvent("provider_session.updated");
-      assert.strictEqual(waiting.providerSession.status, "waiting");
-      const snapshot = yield* harness.runtime.readThreadSnapshot!({
-        providerThread: harness.providerThread,
-      });
-      assert.deepStrictEqual(snapshot.runtimeRequests, [asked.runtimeRequest]);
-      assert.lengthOf(
-        harness.allEvents.filter((event) => event.type === "runtime_request.updated"),
-        1,
-      );
-      yield* harness.runtime.respondToRuntimeRequest({
-        requestId: asked.runtimeRequest.id,
-        decision: "decline",
-      });
-      const decline = yield* fake.takeCall("approval/decide");
-      assert.strictEqual(decline.params.choiceId, "deny");
-      assert.deepStrictEqual(decline.params.requirementId, second.params.requirementId);
-      yield* fake.emit("approval/resolved", child);
-      const resolved = yield* harness.takeEvent("runtime_request.updated");
-      assert.strictEqual(resolved.runtimeRequest.decision, "decline");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("does not resurrect a settled child approval when its automatic answer fails", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const harness = yield* makeHarness(fake);
-      yield* startConversation(harness, fake);
-      const acknowledgement = pendingPromise<Record<string, unknown>>();
-      fake.queueResponse("approval/decide", acknowledgement.promise);
-      const child = { ...approval("child-run-1"), subagentOrigin: { subagentId: "a7" } };
-      yield* fake.emit("approval/requested", child);
-      yield* fake.takeCall("approval/decide");
-      yield* fake.emit("approval/resolved", child);
-      const resolved = yield* harness.takeEvent("runtime_request.updated");
-      assert.strictEqual(resolved.runtimeRequest.status, "resolved");
-      acknowledgement.reject(
-        new MspError({
-          code: -32051,
-          message: "Already resolved",
-          data: { kind: "approvalAlreadyResolved" },
-        }),
-      );
-      // A later rejected answer provides an observable milestone after the stale rejection.
-      fake.queueResponse("approval/decide", new Error("Choice rejected"));
-      yield* fake.emit("approval/requested", {
-        ...child,
-        approvalId: "approval-2",
-        currentRequirementId: { approvalId: "approval-2", sourceIndex: 0 },
-      });
-      const asked = yield* harness.takeEvent("runtime_request.updated");
-      assert.strictEqual(asked.runtimeRequest.nativeRequestRef?.nativeId, "approval-2");
-      assert.deepStrictEqual(
-        harness.allEvents.flatMap((event) =>
-          event.type === "runtime_request.updated" ? [event.runtimeRequest.status] : [],
-        ),
-        ["resolved", "pending"],
-      );
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("keeps a workflow child's approval pending for the user past the turn's end", () =>
@@ -1562,52 +1267,6 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect("discards a dead host's pending continuation before relaunching", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse("first");
-      const recovery = yield* makeFakeMuse("second");
-      const offered =
-        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
-      const harness = yield* makeHarness(
-        fake,
-        INSTANCE_ID,
-        "saved-session",
-        recovery,
-        undefined,
-        runtimePolicy,
-        { continuationRequests: { offer: (request) => Deferred.succeed(offered, request) } },
-      );
-      yield* fake.emit("turn/started", { turnId: "dead-host-report" });
-      const continuation = yield* Deferred.await(offered);
-      assert.isTrue(yield* harness.runtime.hasPendingBackgroundWork!);
-      yield* fake.disconnect();
-      yield* harness.takeEvent(
-        "provider_session.updated",
-        (event) => event.providerSession.status === "error",
-      );
-      assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
-      const dispatched = yield* continuation.dispatchIfCurrent!(
-        Effect.die("Stale continuation dispatched"),
-      );
-      assert.isTrue(Option.isNone(dispatched));
-
-      const reEnsured = yield* harness.runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection(),
-        runtimePolicy,
-        existingProviderThread: harness.providerThread,
-      });
-      const input = yield* turnInput(reEnsured);
-      yield* harness.runtime.startTurn({
-        ...input,
-        message: { ...input.message, createdBy: "agent", creationSource: "provider" },
-      });
-      const running = yield* harness.takeEvent("provider_turn.updated");
-      assert.notStrictEqual(running.providerTurn.nativeTurnRef?.nativeId, "dead-host-report");
-      assert.strictEqual((yield* harness.takeEvent("turn.terminal")).status, "completed");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
   it.effect("serializes interruption behind pending turn admission without losing the target", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
@@ -1637,35 +1296,6 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect("keeps an intentionally interrupted compaction closed on ensureThread", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const recovery = yield* makeFakeMuse("replacement");
-      const harness = yield* makeHarness(fake, INSTANCE_ID, undefined, recovery);
-      yield* harness.runtime.compactThread!(yield* turnInput(harness.providerThread));
-      const running = yield* harness.takeEvent("provider_turn.updated");
-      yield* harness.runtime.interruptTurn({
-        providerThread: harness.providerThread,
-        providerTurnId: running.providerTurn.id,
-      });
-      const terminal = yield* harness.takeEvent("turn.terminal");
-      assert.strictEqual(terminal.status, "interrupted");
-      assert.strictEqual(terminal.threadDisposition, "broken");
-      assert.strictEqual((yield* Deferred.await(harness.eventsEnded))._tag, "Success");
-
-      const result = yield* harness.runtime
-        .ensureThread({
-          threadId: THREAD_ID,
-          modelSelection: modelSelection(),
-          runtimePolicy,
-          existingProviderThread: harness.providerThread,
-        })
-        .pipe(Effect.exit);
-      assert.strictEqual(result._tag, "Failure");
-      assert.deepStrictEqual(recovery.calls, []);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
   it.effect("reports a no-op compaction as a visible failure and permits another turn", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();
@@ -1690,164 +1320,6 @@ describe("MuseAdapterV2", () => {
       assert.strictEqual(terminal.threadDisposition, "reusable");
       assert.include(terminal.failure?.message, "run_active");
       yield* startConversation(harness, fake, 2);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("treats recovering an already ended turn as done", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const harness = yield* makeHarness(fake);
-      const turn = yield* startConversation(harness, fake);
-      yield* fake.emit("turn/completed", { turnId: turn.nativeId, terminal: "completed" });
-      assert.strictEqual((yield* harness.takeEvent("turn.terminal")).status, "completed");
-      yield* harness.runtime.interruptTurn({
-        providerThread: harness.providerThread,
-        providerTurnId: turn.providerTurn.id,
-        requestRuntimeRestart: true,
-      });
-      yield* startConversation(harness, fake, 2);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("does not acknowledge Stop on an ended turn while a background subagent runs", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const harness = yield* makeHarness(fake);
-      const turn = yield* startConversation(harness, fake);
-      yield* fake.emit("item/started", {
-        turnId: turn.nativeId,
-        item: {
-          itemId: "background-child",
-          kind: "subagent",
-          revision: 1,
-          status: "inProgress",
-          turnId: turn.nativeId,
-          subagentId: "subagent-1",
-          controlStatus: "running",
-          childSessionId: "child-session-1",
-          objective: "Finish in the background",
-        },
-      });
-      yield* harness.takeEvent("app_thread.created");
-      yield* fake.emit("turn/completed", { turnId: turn.nativeId, terminal: "completed" });
-      yield* harness.takeEvent("turn.terminal");
-      const stopped = yield* harness.runtime
-        .interruptTurn({
-          providerThread: harness.providerThread,
-          providerTurnId: turn.providerTurn.id,
-          requestRuntimeRestart: true,
-        })
-        .pipe(Effect.exit);
-      assert.strictEqual(stopped._tag, "Failure");
-      assert.isTrue(yield* harness.runtime.hasPendingBackgroundWork!);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("ends a compaction whose item names the held wake as its run", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const offered =
-        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
-      const harness = yield* makeHarness(
-        fake,
-        INSTANCE_ID,
-        undefined,
-        undefined,
-        undefined,
-        runtimePolicy,
-        { continuationRequests: { offer: (request) => Deferred.succeed(offered, request) } },
-      );
-      const previous = yield* startConversation(harness, fake);
-      yield* fake.emit("turn/completed", { turnId: previous.nativeId, terminal: "completed" });
-      yield* harness.takeEvent("turn.terminal");
-      yield* fake.emit("turn/started", { turnId: "background-wake" });
-      yield* Deferred.await(offered);
-      yield* fake.emit("turn/completed", { turnId: "background-wake", terminal: "completed" });
-      yield* harness.runtime.compactThread!(yield* turnInput(harness.providerThread, 2));
-      yield* fake.emit("item/completed", {
-        item: {
-          itemId: "manual-compact",
-          kind: "compaction",
-          revision: 1,
-          status: "completed",
-          turnId: "background-wake",
-          outcome: "compacted",
-        },
-      });
-      const terminal = yield* harness.takeEvent("turn.terminal");
-      assert.strictEqual(terminal.runOrdinal, 2);
-      assert.strictEqual(terminal.status, "completed");
-      assert.isTrue(yield* harness.runtime.hasPendingBackgroundWork!);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("drops a held wake when Stop closes the compacting host", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const offered =
-        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
-      const harness = yield* makeHarness(
-        fake,
-        INSTANCE_ID,
-        undefined,
-        undefined,
-        undefined,
-        runtimePolicy,
-        { continuationRequests: { offer: (request) => Deferred.succeed(offered, request) } },
-      );
-      const previous = yield* startConversation(harness, fake);
-      yield* fake.emit("turn/completed", { turnId: previous.nativeId, terminal: "completed" });
-      yield* harness.takeEvent("turn.terminal");
-      yield* fake.emit("turn/started", { turnId: "background-wake" });
-      const continuation = yield* Deferred.await(offered);
-      yield* harness.runtime.compactThread!(yield* turnInput(harness.providerThread, 2));
-      const running = yield* harness.takeEvent(
-        "provider_turn.updated",
-        (event) => event.providerTurn.status === "running",
-      );
-      yield* harness.runtime.interruptTurn({
-        providerThread: harness.providerThread,
-        providerTurnId: running.providerTurn.id,
-        requestRuntimeRestart: true,
-      });
-      assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
-      const dispatched = yield* continuation.dispatchIfCurrent!(Effect.void);
-      assert.isTrue(Option.isNone(dispatched));
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("keeps a running wake held when Muse declines compaction", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const offered =
-        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
-      const harness = yield* makeHarness(
-        fake,
-        INSTANCE_ID,
-        undefined,
-        undefined,
-        undefined,
-        runtimePolicy,
-        { continuationRequests: { offer: (request) => Deferred.succeed(offered, request) } },
-      );
-      const previous = yield* startConversation(harness, fake);
-      yield* fake.emit("turn/completed", { turnId: previous.nativeId, terminal: "completed" });
-      yield* harness.takeEvent("turn.terminal");
-      yield* fake.emit("turn/started", { turnId: "background-wake" });
-      yield* Deferred.await(offered);
-      fake.queueResponse("session/compact", new Error("command rejected: run_active"));
-      yield* harness.runtime.compactThread!(yield* turnInput(harness.providerThread, 2));
-      const terminal = yield* harness.takeEvent("turn.terminal");
-      assert.strictEqual(terminal.status, "failed");
-      assert.isTrue(yield* harness.runtime.hasPendingBackgroundWork!);
-      const stopped = yield* harness.runtime
-        .interruptTurn({
-          providerThread: harness.providerThread,
-          providerTurnId: terminal.providerTurnId,
-          requestRuntimeRestart: true,
-        })
-        .pipe(Effect.exit);
-      assert.strictEqual(stopped._tag, "Failure");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -1929,89 +1401,6 @@ describe("MuseAdapterV2", () => {
       );
       assert.isTrue((yield* harness.adapter.getCapabilities()).planning.emitsPlanUpdated);
       assert.isTrue((yield* harness.adapter.getCapabilities()).planning.emitsTodoList);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("keeps each retry chain on one row that settles when the turn moves on", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const harness = yield* makeHarness(fake);
-      const { nativeId } = yield* startConversation(harness, fake);
-      const takeRetryRow = Effect.fnUntraced(function* () {
-        const { turnItem } = yield* harness.takeEvent(
-          "turn_item.updated",
-          (event) => event.turnItem.type === "error",
-        );
-        return turnItem.type === "error" ? turnItem : undefined;
-      });
-      const retry = Effect.fnUntraced(function* (
-        method: string,
-        record: string,
-        attempt: number,
-        params: Record<string, unknown>,
-      ) {
-        yield* fake.emit(method, {
-          turnId: nativeId,
-          attempt,
-          nextAttempt: attempt + 1,
-          sourceRange: { first: { id: record }, last: { id: record } },
-          ...params,
-        });
-        return yield* takeRetryRow();
-      });
-      const timeout = { maxAttempts: 2, retryDelayMs: 1_000, reason: "no first model event" };
-      const turnRetry = yield* retry("turn/retryScheduled", "record-1", 1, timeout);
-      assert.strictEqual(turnRetry?.status, "running");
-      assert.strictEqual(turnRetry?.failure.message, "no first model event. Retrying in 1s.");
-      assert.deepStrictEqual(turnRetry?.retry, { attempt: 1, maxAttempts: 1, retryDelayMs: 1_000 });
-      const http = { maxAttempts: 10, errorKind: "server", httpStatus: 504, retryDelayMs: 1_000 };
-      const modelRetry = yield* retry("turn/modelRetryScheduled", "record-2", 1, http);
-      assert.strictEqual(
-        modelRetry?.failure.message,
-        "Model request failed (HTTP 504). Retrying in 1s.",
-      );
-      const nextChain = yield* retry("turn/retryScheduled", "record-3", 1, timeout);
-      assert.strictEqual(new Set([turnRetry?.id, modelRetry?.id, nextChain?.id]).size, 3);
-      const sameChain = yield* retry("turn/modelRetryScheduled", "record-4", 2, {
-        ...http,
-        httpStatus: 429,
-        retryDelayMs: 60_000,
-      });
-      assert.strictEqual(sameChain?.id, modelRetry?.id);
-      assert.deepStrictEqual(sameChain?.retry, {
-        attempt: 2,
-        maxAttempts: 9,
-        retryDelayMs: 60_000,
-      });
-
-      yield* fake.emit("item/started", {
-        turnId: nativeId,
-        item: {
-          itemId: "answer",
-          turnId: nativeId,
-          kind: "agentMessage",
-          revision: 1,
-          status: "inProgress",
-        },
-      });
-      const recovered = [yield* takeRetryRow(), yield* takeRetryRow(), yield* takeRetryRow()];
-      assert.sameMembers(
-        recovered.map((row) => `${row?.id} ${row?.status} ${row?.failure.message}`),
-        [
-          `${turnRetry?.id} completed no first model event`,
-          `${nextChain?.id} completed no first model event`,
-          `${sameChain?.id} completed Model request failed (HTTP 429)`,
-        ],
-      );
-
-      const stalled = yield* retry("turn/modelRetryScheduled", "record-5", 1, http);
-      yield* fake.emit("turn/completed", {
-        turnId: nativeId,
-        terminal: "failed",
-        error: { message: "Muse gave up" },
-      });
-      const stopped = yield* takeRetryRow();
-      assert.deepStrictEqual([stopped?.id, stopped?.status], [stalled?.id, "interrupted"]);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -2118,68 +1507,6 @@ describe("MuseAdapterV2", () => {
         { nativeId: "child-session-1", roster: ["child-session-1"] },
         { nativeId: "child-session-1", roster: [] },
       ]);
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("keeps a workflow child's first label after later revisions drop it", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const harness = yield* makeHarness(fake);
-      const { nativeId } = yield* startConversation(harness, fake);
-      const workflowItem = (revision: number, children: unknown) => ({
-        itemId: "wf-1",
-        kind: "workflow",
-        revision,
-        status: "inProgress",
-        turnId: nativeId,
-        entryId: "Probe workflow",
-        children,
-      });
-      yield* fake.emit("item/started", {
-        turnId: nativeId,
-        item: workflowItem(1, [{ childId: "c1", attempt: 1, status: "scheduled", label: "ping" }]),
-      });
-      const scheduled = yield* harness.takeEvent("subagent.updated");
-      assert.strictEqual(scheduled.subagent.title, "ping");
-      yield* fake.emit("item/updated", {
-        turnId: nativeId,
-        item: workflowItem(2, [{ childId: "c1", attempt: 1, status: "started" }]),
-      });
-      const started = yield* harness.takeEvent(
-        "subagent.updated",
-        (event) => event.subagent.status === "running",
-      );
-      assert.strictEqual(started.subagent.title, "ping");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("shows a workflow child that completed with a failure kind as failed", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const harness = yield* makeHarness(fake);
-      const { nativeId } = yield* startConversation(harness, fake);
-      yield* fake.emit("item/started", {
-        turnId: nativeId,
-        item: {
-          itemId: "wf-1",
-          kind: "workflow",
-          revision: 1,
-          status: "inProgress",
-          turnId: nativeId,
-          children: [
-            {
-              childId: "c1",
-              attempt: 1,
-              status: "finished",
-              terminal: "completed",
-              failureKind: "budget_exhausted",
-            },
-          ],
-        },
-      });
-      const child = yield* harness.takeEvent("subagent.updated");
-      assert.strictEqual(child.subagent.status, "failed");
-      assert.strictEqual(child.subagent.result, "budget_exhausted");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });

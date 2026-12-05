@@ -18151,7 +18151,6 @@
   "df39fd80b3b9e7e7": "설정 검색 결과",
   "be82bbfef472ab44": "일치하는 설정이 없습니다",
   "6dc60d2bf74253b3": "모든 탐색 항목 표시",
-  "16e1ad980b8f2122": ["탐색에 ", ["entry"], " 표시"],
   "e164e8883d084536": "사이드바에 표시할 링크를 선택하세요. 설정은 항상 표시됩니다. 이 기기에 저장됩니다.",
   "f9f538bd9cc68303": "사이드바 스레드 카드에 무엇을 어디에 표시할지 선택하세요.",
   "333f3ccf5decfe2b": "사이드바 스레드 행을 기본값으로 재설정",
@@ -21479,7 +21478,15 @@
   "f52e87345a345e4a": [["server"], " 서버는 T3 Code에서 로그인해야 합니다"],
   "8c543c73a3b7c3f5": "MCP 서버 제거",
   "97c5edf5963a188d": "MCP 서버 목록 보기",
-  "aef5df95b3f3c660": [["count", "plural", { "other": ["MCP 서버 ", ["count"], "회 확인함"] }]],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 ", ["count"], "회 확인함"]
+      }
+    ]
+  ],
   "51963f5d0bd9ccdf": [
     [
       "status",
@@ -21494,7 +21501,15 @@
       }
     ]
   ],
-  "b4bd920198f2446f": [["count", "plural", { "other": ["MCP 서버 ", ["count"], "개 제거함"] }]],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 ", ["count"], "개 제거함"]
+      }
+    ]
+  ],
   "eb9a5eca00ab1289": "MCP 서버 설정",
   "e6cda34a73899236": [
     [
@@ -21510,7 +21525,15 @@
       }
     ]
   ],
-  "e9b9f9db57cc859f": [["count", "plural", { "other": ["MCP 서버 ", ["count"], "개 설정함"] }]],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 ", ["count"], "개 설정함"]
+      }
+    ]
+  ],
   "5ab61492f25b40ff": [
     [
       "status",
@@ -21526,12 +21549,31 @@
     ]
   ],
   "f80b4b6d124f8863": [
-    ["count", "plural", { "other": ["MCP 서버 ", ["count"], "개 설정을 시도함"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 ", ["count"], "개 설정을 시도함"]
+      }
+    ]
   ],
   "b9a1b086b2f18ed6": [
-    ["count", "plural", { "other": ["MCP 서버 ", ["count"], "개 제거를 시도함"] }]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 ", ["count"], "개 제거를 시도함"]
+      }
+    ]
   ],
   "888e374f90f72c5c": [
-    ["count", "plural", { "other": ["MCP 서버 확인을 ", ["count"], "회 시도함"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP 서버 확인을 ", ["count"], "회 시도함"]
+      }
+    ]
+  ],
+  "4ffc7bec32e0b867": ["탐색 항목: ", ["total"], "개 중 ", ["enabled"], "개 켜짐"]
 }
