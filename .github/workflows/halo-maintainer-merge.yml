@@ -32,6 +32,9 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           RUN_ACTOR: ${{ github.event.workflow_run.actor.login }}
+          RUN_ACTOR_ID: ${{ github.event.workflow_run.actor.id }}
+          RUN_ACTOR_TYPE: ${{ github.event.workflow_run.actor.type }}
+          SYNC_BOT_ID: ${{ vars.HALO_SYNC_BOT_ID }}
         run: |
           # This privileged job reads GitHub metadata and never checks out PR code.
           is_maintainer() {
@@ -40,7 +43,11 @@ jobs:
             [[ "$role" == admin || "$role" == maintain ]]
           }
 
-          if ! is_maintainer "$RUN_ACTOR"; then
+          is_sync=false
+          if [[ -n "$SYNC_BOT_ID" && "$RUN_ACTOR_ID" == "$SYNC_BOT_ID" && "$RUN_ACTOR_TYPE" == Bot &&
+                "$HEAD_REPO" == "$GH_REPO" && "$HEAD_REF" =~ ^halo/upstream-sync/[0-9a-f]{40}/[0-9a-f]{40}$ ]]; then
+            is_sync=true
+          elif ! is_maintainer "$RUN_ACTOR"; then
             echo "The CI run was started by a non-maintainer."
             exit 0
           fi
@@ -70,7 +77,12 @@ jobs:
               continue
             fi
             author="$(jq -r .user.login <<< "$pr")"
-            if [[ "$author" != "$RUN_ACTOR" ]] && ! is_maintainer "$author"; then
+            if [[ "$is_sync" == true ]]; then
+              if ! jq -e --arg id "$SYNC_BOT_ID" '.user.type == "Bot" and (.user.id | tostring) == $id' \
+                <<< "$pr" > /dev/null; then
+                continue
+              fi
+            elif [[ "$author" != "$RUN_ACTOR" ]] && ! is_maintainer "$author"; then
               echo "PR #$number was opened by a non-maintainer."
               continue
             fi

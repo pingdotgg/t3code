@@ -1,0 +1,92 @@
+name: Halo upstream sync
+on:
+  schedule:
+    - cron: "37 6 * * *"
+      timezone: "America/Indiana/Indianapolis"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Check the merge without opening a pull request
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: halo-upstream-sync
+  cancel-in-progress: false
+
+env:
+  GH_REPO: ColumbusLabs/halo
+
+jobs:
+  sync:
+    name: Prepare upstream merge
+    if: >-
+      github.repository == 'ColumbusLabs/halo' &&
+      toJSON(github.event.repository.private) == 'false' &&
+      github.ref == 'refs/heads/columbus/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (vars.HALO_SYNC_APP_CLIENT_ID != '' && vars.HALO_SYNC_BOT_ID != ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Prepare a merge of the two branches
+        id: prepare
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          open_sync="$(gh api --paginate 'repos/ColumbusLabs/halo/pulls?state=open&base=columbus%2Fmain' \
+            --jq '.[] | select(.head.repo.full_name == "ColumbusLabs/halo") |
+              select(.head.ref | startswith("halo/upstream-sync/")) | .html_url')"
+          if [[ -n "$open_sync" ]]; then
+            printf 'An upstream sync PR is already open.\n%s\n' "$open_sync" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          git init --bare --quiet "$RUNNER_TEMP/halo-upstream.git"
+          cd "$RUNNER_TEMP/halo-upstream.git"
+          git remote add origin "$GITHUB_SERVER_URL/ColumbusLabs/halo.git"
+          git remote add upstream "$GITHUB_SERVER_URL/pingdotgg/t3code.git"
+          git fetch --no-tags --filter=blob:none origin refs/heads/columbus/main:refs/remotes/origin/columbus/main
+          git fetch --no-tags --filter=blob:none upstream refs/heads/main:refs/remotes/upstream/main
+          # Read only the trusted default-branch script. Upstream is handled as Git objects.
+          git show "$GITHUB_SHA:scripts/halo-upstream-sync.sh" > "$RUNNER_TEMP/halo-upstream-sync.sh"
+          bash "$RUNNER_TEMP/halo-upstream-sync.sh" refs/remotes/origin/columbus/main refs/remotes/upstream/main
+
+      - name: Create an installation token for Halo
+        id: token
+        if: steps.prepare.outputs.candidate != '' && !inputs.dry_run
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.HALO_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HALO_SYNC_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open a pull request for the prepared merge
+        if: steps.prepare.outputs.candidate != '' && !inputs.dry_run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          BASE: ${{ steps.prepare.outputs.base }}
+          UPSTREAM: ${{ steps.prepare.outputs.upstream }}
+          CANDIDATE: ${{ steps.prepare.outputs.candidate }}
+          BRANCH: ${{ steps.prepare.outputs.branch }}
+        run: |
+          cd "$RUNNER_TEMP/halo-upstream.git"
+          current_base="$(git ls-remote origin refs/heads/columbus/main | cut -f1)"
+          if [[ "$current_base" != "$BASE" ]]; then
+            echo "Halo advanced while the merge was prepared. The next sync will use the new base."
+            exit 0
+          fi
+
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' \
+            push origin "$CANDIDATE:refs/heads/$BRANCH"
+          body="$RUNNER_TEMP/halo-upstream-pr.md"
+          printf 'Merge T3 Code upstream %s into Halo at %s.\n' "$UPSTREAM" "$BASE" > "$body"
+          gh pr create --base columbus/main --head "$BRANCH" \
+            --title "chore(sync): merge T3 Code ${UPSTREAM:0:12}" --body-file "$body" >> "$GITHUB_STEP_SUMMARY"
