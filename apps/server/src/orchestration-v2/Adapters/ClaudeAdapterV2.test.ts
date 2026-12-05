@@ -10574,7 +10574,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             session_id: WAKE_NATIVE_SESSION,
           }),
         );
-      return { configDir, startTurn, call, launchSubagent, finishTurn, plans };
+      return {
+        configDir,
+        threadId: harness.threadId,
+        startTurn,
+        call,
+        launchSubagent,
+        finishTurn,
+        plans,
+      };
     });
 
   const makeTaskToolHarness = makeTaskToolHarnessWithOptions();
@@ -10642,16 +10650,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     {
       tool: updateTask({ taskId: "2", status: "completed" }),
       listId: undefined,
-      directory: WAKE_NATIVE_SESSION,
       status: "completed",
     },
   ] as const)(
     "recovers persisted tasks on the first $tool.name after restart",
-    ({ tool, listId, directory, status }) =>
+    ({ tool, listId, status }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const harness = yield* makeTaskToolHarnessWithOptions({ CLAUDE_CODE_TASK_LIST_ID: listId });
-        const tasksDir = `${harness.configDir}/tasks/${directory}`;
+        // Claude runs with the T3 thread as its task list, so the list outlives /clear.
+        const tasksDir = `${harness.configDir}/tasks/${harness.threadId}`;
         yield* fs.makeDirectory(tasksDir, { recursive: true });
         // The native tool has already written its result before emitting the SDK frame.
         for (const task of [
