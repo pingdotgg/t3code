@@ -13393,5 +13393,12 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
-  ]
+  ],
+  "6b1f740c0c4e1244": ["Skicka ditt svar från ", ["title"], "?"],
+  "91b4a2bd16df233b": "Det går inte att skicka här.",
+  "b3bd3e3a0d6aa5bb": "Sidans svar har redan skickats.",
+  "2d6d6f854d66af0d": "Skickar redan.",
+  "66d798472680bf85": "Inte skickat.",
+  "8f46d266b48f6ce9": "Det gick inte att skicka sidans svar.",
+  "e7e50a4819700559": ["Skickat · ", ["summary"]]
 }

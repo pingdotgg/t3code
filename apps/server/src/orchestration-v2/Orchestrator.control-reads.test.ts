@@ -6,6 +6,7 @@ import {
   MessageId,
   EventId,
   NodeId,
+  type OrchestrationMessageContext,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   PlanId,
@@ -35,6 +36,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import { htmlRenderResultMessage } from "@t3tools/shared/composerContextReferences";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -45,6 +47,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -2857,4 +2860,95 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
     assert.equal(projection.thread.worktreePath, "/repo-worktrees/t3-send-before-bind");
     assert.lengthOf(projection.runs, 1);
   }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+);
+
+it.effect("an html_render page takes one answer, until its queued answer is cancelled", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:page-answer");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-page-answer"),
+      threadId,
+      projectId: ProjectId.make("project:page-answer"),
+      title: "Page answer",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const send = (
+      name: string,
+      message: { readonly text: string; readonly context?: OrchestrationMessageContext },
+      dispatchMode: { readonly type: "defer_start" | "queue_after_active" },
+    ) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`page-answer:${name}`),
+        threadId,
+        messageId: MessageId.make(`message:page-answer:${name}`),
+        ...message,
+        attachments: [],
+        dispatchMode,
+        createdBy: "user",
+        creationSource: "web",
+      });
+    yield* send("ask", { text: "Which services should I update?" }, { type: "defer_start" });
+    const active = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
+    yield* projections.apply({
+      id: EventId.make("event:page-answer:active"),
+      type: "run.updated",
+      threadId,
+      runId: active.id,
+      occurredAt: now,
+      payload: { ...active, status: "running", queuePosition: null, startedAt: now },
+    });
+    const answer = (name: string, summary: string) => {
+      const { text, record } = htmlRenderResultMessage({
+        attachmentId: "thread-page-answer-00000000-0000-4000-8000-000000000000-html",
+        title: "Homelab updates",
+        value: { plex: summary },
+        summary,
+      });
+      return send(
+        name,
+        { text, context: { version: 1, records: [record] } },
+        {
+          type: "queue_after_active",
+        },
+      );
+    };
+    const queuedAnswers = Effect.map(projections.getThreadProjection(threadId), (projection) =>
+      projection.runs
+        .filter((run) => run.status === "queued")
+        .map(
+          (run) => projection.messages.find((message) => message.id === run.userMessageId)?.text,
+        ),
+    );
+
+    yield* answer("laptop", "Update all");
+    // Another client answering the same page loses, with a reason the page can show.
+    const error = yield* answer("phone", "Skip all").pipe(Effect.flip);
+    assert.instanceOf(error, Orchestrator.OrchestratorCommandRejectedError);
+    assert.equal(userFacingDispatchErrorMessage(error), "This page's answer was already sent.");
+    assert.lengthOf(yield* queuedAnswers, 1);
+
+    const queued = (yield* projections.getThreadProjection(threadId)).runs.find(
+      (run) => run.status === "queued",
+    )!;
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("page-answer:cancel"),
+      threadId,
+      runId: queued.id,
+    });
+    yield* answer("phone-again", "Skip all");
+    const [reopened] = yield* queuedAnswers;
+    assert.include(reopened, "Skip all");
+  }).pipe(Effect.provide(layerTest)),
 );

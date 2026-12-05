@@ -24367,5 +24367,13 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "13bf9789a6242ea3": "Wysłano",
+  "2d5501bf05f186cf": ["Odpowiedź ze strony ", ["title"]],
+  "a136ba07c0838de5": "Wysłano z tej strony",
+  "91b4a2bd16df233b": "Wysyłanie nie jest tu dostępne.",
+  "b3bd3e3a0d6aa5bb": "Odpowiedź z tej strony została już wysłana.",
+  "2d6d6f854d66af0d": "Wysyłanie już trwa.",
+  "a4225916e0fa848d": "Wyślij kliknięciem na stronie.",
+  "8f46d266b48f6ce9": "Nie udało się wysłać odpowiedzi ze strony."
 }

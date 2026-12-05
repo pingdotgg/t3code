@@ -10,7 +10,7 @@ import { useRef, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 
-import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
+import { type HtmlRenderAnswerTarget, HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
@@ -18,6 +18,7 @@ export function HtmlRenderDialog(props: {
   readonly src: string;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef?: ScopedThreadRef | undefined;
+  readonly answer?: HtmlRenderAnswerTarget | undefined;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -66,6 +67,7 @@ export function HtmlRenderDialog(props: {
                   src={props.src}
                   title={title}
                   threadRef={props.threadRef}
+                  answer={props.answer}
                   className="block size-full outline-none"
                   onContentHeight={setContentHeight}
                   onUnhandledEscape={props.onClose}

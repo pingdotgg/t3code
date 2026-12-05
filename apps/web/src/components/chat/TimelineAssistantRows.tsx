@@ -364,7 +364,7 @@ export function HtmlRenderTimelineRow({
   row: Extract<TimelineRow, { kind: "html-render" }>;
 }) {
   const ctx = use(TimelineRowCtx);
-  const { onAppFullscreenChange } = ctx;
+  const { onAppFullscreenChange, onAnswerHtmlRender } = ctx;
   const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
 
   if (ctx.renderHtmlRender) {
@@ -378,6 +378,12 @@ export function HtmlRenderTimelineRow({
         htmlRender={row.htmlRender}
         threadRef={ctx.threadRef ?? undefined}
         onFullscreenChange={onFullscreenChange}
+        answered={ctx.htmlRenderAnswers.get(row.htmlRender.attachmentId)}
+        onAnswer={
+          onAnswerHtmlRender === undefined
+            ? undefined
+            : (value, summary) => onAnswerHtmlRender(row.htmlRender, value, summary)
+        }
       />
     </div>
   );

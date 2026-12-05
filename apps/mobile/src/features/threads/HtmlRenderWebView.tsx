@@ -1,22 +1,31 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { CommandId, type EnvironmentId, MessageId, type ThreadId } from "@t3tools/contracts";
+import { htmlRenderResultMessage } from "@t3tools/shared/composerContextReferences";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
+  htmlRenderError,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderResult,
+  htmlRenderSubmitStateMessage,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderImageRequest,
+  readHtmlRenderSubmitRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
-import { T, useGT } from "gt-react-native";
+import { msg, T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
+import * as Dialog from "../../components/ui/Dialog";
+import { m } from "../../i18n/messages";
+import { uuidv4 } from "../../lib/uuid";
+import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
@@ -45,11 +54,37 @@ export function useHtmlRenderTheme() {
   });
 }
 
-function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
-  view?.injectJavaScript(
-    `window.postMessage(${JSON.stringify(htmlRenderThemeMessage(theme))}, "*"); true;`,
-  );
+// The page is the WebView's top document, so the host speaks to it through its own window.
+function postToPage(view: WebView<object> | null, message: unknown) {
+  view?.injectJavaScript(`window.postMessage(${JSON.stringify(message)}, "*"); true;`);
 }
+
+function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
+  postToPage(view, htmlRenderThemeMessage(theme));
+}
+
+/** Where `t3.submit` sends a page's answer: its thread, once. */
+interface HtmlRenderAnswerTarget {
+  readonly sent: boolean;
+  readonly send: (value: unknown, summary: string) => Promise<void>;
+}
+
+// A WebView cannot prove the tap came from the reader, so each answer is confirmed natively.
+const confirmAnswer = (title: string, summary: string) =>
+  new Promise<boolean>((resolve) => {
+    Dialog.alert(
+      m(msg`Send your answer from ${{ title }}?`),
+      summary,
+      [
+        { text: m(msg("Cancel")), style: "cancel", onPress: () => resolve(false) },
+        {
+          text: m(msg({ context: "verb, sends the message" })`Send`),
+          onPress: () => resolve(true),
+        },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    );
+  });
 
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
 
@@ -99,7 +134,10 @@ export function HtmlRenderWebView(props: {
   readonly title: string;
   readonly nested: boolean;
   readonly onLoadError?: () => void;
+  /** Unset where the page has no thread to answer, such as the full-screen viewer. */
+  readonly answer?: HtmlRenderAnswerTarget | undefined;
 }) {
+  const gt = useGT();
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
   const [initialTheme] = useState(theme);
@@ -117,6 +155,42 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = theme;
     postTheme(webView.current, theme);
   }, [theme]);
+  const answerAvailable = props.answer !== undefined;
+  const answerSent = props.answer?.sent === true;
+  const postSubmitState = () =>
+    postToPage(
+      webView.current,
+      htmlRenderSubmitStateMessage({ available: answerAvailable, sent: answerSent }),
+    );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the loaded page whether it can send, and whether any client already sent
+  useEffect(postSubmitState, [answerAvailable, answerSent]);
+  const sending = useRef(false);
+  const submit = async (request: NonNullable<ReturnType<typeof readHtmlRenderSubmitRequest>>) => {
+    const reply = (error?: string) =>
+      postToPage(
+        webView.current,
+        error === undefined ? htmlRenderResult(request.id) : htmlRenderError(request.id, error),
+      );
+    const answer = props.answer;
+    if ("error" in request) return reply(request.error);
+    if (answer === undefined) return reply(gt`Sending is not available here.`);
+    if (answer.sent) return reply(gt`This page's answer was already sent.`);
+    if (sending.current) return reply(gt`Already sending.`);
+    sending.current = true;
+    const error = await confirmAnswer(props.title, request.summary)
+      .then((confirmed) =>
+        confirmed
+          ? answer.send(request.value, request.summary).then(() => undefined)
+          : gt`Not sent.`,
+      )
+      .catch((cause: unknown) =>
+        cause instanceof Error && cause.message.trim() !== ""
+          ? cause.message
+          : gt`Could not send the page's answer.`,
+      );
+    sending.current = false;
+    reply(error);
+  };
   const restart = () => {
     crashes.current += 1;
     if (crashes.current > 1) {
@@ -170,6 +244,7 @@ export function HtmlRenderWebView(props: {
           setLoaded(true);
           shownTheme.current = theme;
           if (theme !== initialTheme) postTheme(webView.current, theme);
+          postSubmitState();
         }}
         onError={props.onLoadError}
         onHttpError={props.onLoadError}
@@ -182,6 +257,11 @@ export function HtmlRenderWebView(props: {
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
+          const submitRequest = readHtmlRenderSubmitRequest(message);
+          if (submitRequest !== undefined) {
+            void submit(submitRequest);
+            return;
+          }
           const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);
@@ -207,6 +287,8 @@ export function ThreadHtmlRender(props: {
   readonly render: HtmlRenderReference;
   readonly frameWidth: number;
   readonly iconColor: ColorValue;
+  /** The summary this page was answered with, from any client. */
+  readonly answered?: string | undefined;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -221,6 +303,23 @@ export function ThreadHtmlRender(props: {
     disposition: "inline" as const,
   };
   const asset = useAssetUrlState(props.environmentId, resource);
+  const answer: HtmlRenderAnswerTarget = {
+    sent: props.answered !== undefined,
+    send: (value, summary) => {
+      const { text, record } = htmlRenderResultMessage({ attachmentId, title, value, summary });
+      return enqueueThreadOutboxMessage({
+        environmentId: props.environmentId,
+        threadId: props.threadId,
+        messageId: MessageId.make(uuidv4()),
+        commandId: CommandId.make(uuidv4()),
+        text,
+        context: { version: 1, records: [record] },
+        attachments: [],
+        dispatchMode: "queue",
+        createdAt: new Date().toISOString(),
+      });
+    },
+  };
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
@@ -243,7 +342,18 @@ export function ThreadHtmlRender(props: {
 
   return (
     <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
-      <View style={{ height: ACTION_ROW_HEIGHT }} className="flex-row items-start justify-end">
+      <View
+        style={{ height: ACTION_ROW_HEIGHT }}
+        className="flex-row items-start justify-end gap-2"
+      >
+        {props.answered !== undefined ? (
+          <View className="h-7 min-w-0 flex-1 flex-row items-center gap-1.5 px-1">
+            <SymbolView name="checkmark" size={11} tintColor={props.iconColor} type="monochrome" />
+            <Text className="min-w-0 shrink text-xs text-foreground-muted" numberOfLines={1}>
+              {props.answered === "" ? gt`Sent` : gt`Sent · ${{ summary: props.answered }}`}
+            </Text>
+          </View>
+        ) : null}
         {uri !== null && !failed ? (
           <Pressable
             accessibilityRole="button"
@@ -279,6 +389,7 @@ export function ThreadHtmlRender(props: {
             title={title}
             nested
             onLoadError={handleLoadError}
+            answer={answer}
           />
         ) : failed || asset._tag === "Failure" ? (
           <Pressable

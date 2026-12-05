@@ -1,4 +1,5 @@
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
+import { htmlRenderAnswers } from "@t3tools/client-runtime/html-render-answers";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
@@ -336,6 +337,10 @@ export function useThreadComposerState(input: {
       pendingCreation.length > 0 ? pendingCreationMessage : null,
     );
   })();
+
+  const selectedThreadHtmlRenderAnswers = htmlRenderAnswers(
+    selectedThreadProjection?.projection ?? null,
+  );
 
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
@@ -1059,6 +1064,7 @@ export function useThreadComposerState(input: {
     feedbackSubmissions,
     dismissFeedback,
     selectedThreadFeed,
+    selectedThreadHtmlRenderAnswers,
     selectedThreadActivityRun,
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,

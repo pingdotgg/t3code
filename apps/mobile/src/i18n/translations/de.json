@@ -13573,5 +13573,12 @@
         "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
       }
     ]
-  ]
+  ],
+  "6b1f740c0c4e1244": ["Deine Antwort von ", ["title"], " senden?"],
+  "91b4a2bd16df233b": "Senden ist hier nicht verfügbar.",
+  "b3bd3e3a0d6aa5bb": "Die Antwort dieser Seite wurde bereits gesendet.",
+  "2d6d6f854d66af0d": "Wird bereits gesendet.",
+  "66d798472680bf85": "Nicht gesendet.",
+  "8f46d266b48f6ce9": "Die Antwort der Seite konnte nicht gesendet werden.",
+  "e7e50a4819700559": ["Gesendet · ", ["summary"]]
 }

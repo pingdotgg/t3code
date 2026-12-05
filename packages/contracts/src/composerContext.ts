@@ -30,6 +30,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "thread",
   "environment",
   "response",
+  "html-render-result",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -262,21 +263,37 @@ export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
 const isJson = Schema.is(Schema.Json);
 
+export const HTML_RENDER_RESULT_MAX_CHARS = 16_000;
+
+const jsonWithin = (max: number) =>
+  Schema.makeFilter((value: unknown) => {
+    let encoded: string | undefined;
+    try {
+      encoded = JSON.stringify(value);
+    } catch {
+      return false;
+    }
+    return encoded !== undefined && encoded.length <= max && isJson(value);
+  });
+
+/**
+ * What the reader sent from an `html_render` page, attributed to that page by its attachment.
+ * `label` is the page title; the message text carries the page's short summary.
+ */
+export const HtmlRenderResultContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("html-render-result"),
+  /** The page's attachment id; not named `attachmentId`, which marks a chat file. */
+  pageId: ContextAttachmentId,
+  value: Schema.Unknown.check(jsonWithin(HTML_RENDER_RESULT_MAX_CHARS)),
+});
+export type HtmlRenderResultContextRecord = typeof HtmlRenderResultContextRecord.Type;
+
 /** Excludes known discriminators so malformed known records fail their own schema. */
 export const UnknownContextRecord = Schema.Struct({
   ...recordBase,
   kind: ComposerContextKind.check(Schema.isPattern(KNOWN_KIND_PATTERN)),
-  payload: Schema.Unknown.check(
-    Schema.makeFilter((payload) => {
-      let encoded: string | undefined;
-      try {
-        encoded = JSON.stringify(payload);
-      } catch {
-        return false;
-      }
-      return encoded !== undefined && encoded.length <= 64_000 && isJson(payload);
-    }),
-  ),
+  payload: Schema.Unknown.check(jsonWithin(64_000)),
 });
 export type UnknownContextRecord = typeof UnknownContextRecord.Type;
 
@@ -292,6 +309,7 @@ export const KnownComposerContextRecord = Schema.Union([
   ThreadContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
+  HtmlRenderResultContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 
