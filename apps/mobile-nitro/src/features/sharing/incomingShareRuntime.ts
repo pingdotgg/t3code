@@ -8,7 +8,7 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
-import { addSharedAttachmentFiles } from "../../state/composerAttachments.ts";
+import { addSharedAttachmentFiles, trackDraftImport } from "../../state/composerAttachments.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, newChatSent, updateNewChat } from "../../state/newChat.ts";
@@ -102,8 +102,14 @@ async function presentShare(share: ParsedIncomingShare): Promise<boolean> {
     return false;
   }
 
+  // The shared files land in this machine's composer, so Auto balance must not move the draft,
+  // even if Auto balance is chosen again before they arrive.
+  updateNewChat({ environmentSelection: "manual", loadBalancedEnvironmentId: null });
+  const applied = trackDraftImport(`${environmentId}:${draft.threadId}`, () =>
+    applyShareToTarget(share, { environmentId, threadId: draft.threadId }),
+  );
   openNewChatWithDraft();
-  await applyShareToTarget(share, { environmentId, threadId: draft.threadId });
+  await applied;
   return true;
 }
 

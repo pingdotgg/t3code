@@ -69,6 +69,10 @@ export type NewChatDraft = {
   readonly repositories: ReadonlyArray<string> | null;
   /** A pull request the thread starts from, in its own worktree at the PR's head. */
   readonly pullRequestReference?: string;
+  /** "auto" lets Auto balance move the draft until the user picks a machine or branch; absent is manual. */
+  readonly environmentSelection?: "auto" | "manual";
+  /** The machine Auto balance moved the draft to, so it moves only once per project. */
+  readonly loadBalancedEnvironmentId?: EnvironmentId | null;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -79,12 +83,20 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
   baseBranch: null,
   startFromOrigin: null,
   repositories: null,
+  environmentSelection: "auto",
+  loadBalancedEnvironmentId: null,
 });
 
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
 export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
   if (appAtomRegistry.get(newChatDraftAtom) === null) beginNewChat();
-  updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
+  updateNewChat({
+    environmentId,
+    projectId,
+    baseBranch: null,
+    repositories: null,
+    loadBalancedEnvironmentId: null,
+  });
 }
 
 /** Clears a removed project from the draft, unless the draft has since moved to another one. */
