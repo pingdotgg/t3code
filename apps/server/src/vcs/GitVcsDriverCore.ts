@@ -142,6 +142,11 @@ const PUSH_HOOKS_START_TIMEOUT = Duration.seconds(10);
 const STATUS_UPSTREAM_FETCH_TIMEOUT = Duration.minutes(5);
 // Asking the remote for its HEAD is one more round trip, so the background poll does it less often.
 const REMOTE_HEAD_REFRESH_INTERVAL = Duration.minutes(5);
+// Git's own `gc.autoPackLimit` default.
+const SMALL_PACK_MERGE_THRESHOLD = 50;
+const SMALL_PACK_MERGE_BUDGET_BYTES = 256 * 1024 * 1024;
+const SMALL_PACK_MERGE_TIMEOUT = Duration.minutes(5);
+const SMALL_PACK_MERGE_INTERVAL = Duration.hours(1);
 
 const STATUS_UPSTREAM_REFRESH_FAILURE_BASE_COOLDOWN = Duration.seconds(30);
 const STATUS_UPSTREAM_REFRESH_FAILURE_MAX_COOLDOWN = Duration.minutes(15);
@@ -1146,6 +1151,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
   const remoteHeadRefreshedAt = new Map<string, number>();
+  const smallPackMergeRetryAt = new Map<string, number>();
+  const smallPackMerges = yield* Semaphore.make(1);
 
   // Git runs these around a push: `pre-push`, and `reference-transaction` as it records the
   // pushed ref. Server-side hooks run in the remote, and automatic maintenance is off here.
@@ -2043,6 +2050,107 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     (effect) => Effect.ignore(effect),
   );
 
+  // Background downloads of 100+ objects each add a pack, and Git's auto maintenance is off here.
+  // Only the smallest packs, up to a budget, are rewritten: never a full repack. Packs it can't
+  // merge (`.keep`, files Windows won't delete) stay counted, so a merge that succeeds also waits
+  // before the next. One that fails isn't retried until the server restarts.
+  const mergeSmallPacks = Effect.fn("GitVcsDriver.mergeSmallPacks")(
+    function* (gitCommonDir: string, packCount: number) {
+      if (packCount <= SMALL_PACK_MERGE_THRESHOLD) return;
+      const now = yield* Clock.currentTimeMillis;
+      if (now < (smallPackMergeRetryAt.get(gitCommonDir) ?? 0)) return;
+      const merge = Effect.gen(function* () {
+        smallPackMergeRetryAt.set(gitCommonDir, now + Duration.toMillis(SMALL_PACK_MERGE_INTERVAL));
+        const cwd =
+          path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
+        const countObjects = yield* runGitStdout("GitVcsDriver.mergeSmallPacks.count", cwd, [
+          "--git-dir",
+          gitCommonDir,
+          "count-objects",
+          "-v",
+        ]);
+        // Older Git's geometric repack, built on the same `pack-objects --stdin-packs`, can corrupt
+        // packs (2.37) and mishandles alternates (2.41).
+        if (/^alternate: /m.test(countObjects) || !(yield* gitAtLeast(cwd, 37))) return;
+        const packDirectory = path.join(gitCommonDir, "objects", "pack");
+        // Deleting a pack a multi-pack-index lists breaks it; whoever writes one (its `.lock`,
+        // `.d` and bitmaps share the prefix) maintains the repository.
+        const hasMultiPackIndex = fileSystem
+          .readDirectory(packDirectory)
+          .pipe(
+            Effect.map((entries) => entries.some((name) => name.startsWith("multi-pack-index"))),
+          );
+        const names = new Set(yield* fileSystem.readDirectory(packDirectory));
+        if ([...names].some((name) => name.startsWith("multi-pack-index"))) return;
+        const packs: Array<{ base: string; size: number }> = [];
+        for (const name of names) {
+          if (!name.endsWith(".pack")) continue;
+          const base = name.slice(0, -".pack".length);
+          // Kept, partial-clone and cruft packs carry meaning beyond their objects.
+          if ([".keep", ".promisor", ".mtimes"].some((ext) => names.has(`${base}${ext}`))) continue;
+          const info = yield* fileSystem.stat(path.join(packDirectory, name)).pipe(
+            Effect.catchIf(
+              ({ reason }) => reason._tag === "NotFound",
+              () => Effect.succeed(null),
+            ),
+          );
+          if (info !== null) packs.push({ base, size: Number(info.size) });
+        }
+        const merged: string[] = [];
+        let rewritten = 0;
+        for (const { base, size } of packs.toSorted((left, right) => left.size - right.size)) {
+          rewritten += size;
+          if (rewritten > SMALL_PACK_MERGE_BUDGET_BYTES) break;
+          merged.push(base);
+        }
+        if (merged.length > 1) {
+          smallPackMergeRetryAt.set(gitCommonDir, Number.POSITIVE_INFINITY);
+          // The packs go in on stdin: thousands of names don't fit a Windows command line.
+          const { stdout } = yield* executeGit(
+            "GitVcsDriver.mergeSmallPacks",
+            cwd,
+            [
+              "--git-dir",
+              gitCommonDir,
+              "pack-objects",
+              "-q",
+              "--stdin-packs",
+              path.join(packDirectory, "pack"),
+            ],
+            {
+              stdin: merged.map((base) => `${base}.pack\n`).join(""),
+              timeoutMs: Duration.toMillis(SMALL_PACK_MERGE_TIMEOUT),
+            },
+          );
+          const hash = stdout.trim();
+          if (!/^[0-9a-f]{40,64}$/.test(hash)) return;
+          const newPack = `pack-${hash}`;
+          // Another Git may have written one while the merge ran; its packs then stay as duplicates.
+          if (yield* hasMultiPackIndex) return;
+          // Like `git repack -d`: every object is in the new pack, so the old ones can go. A pack
+          // Windows holds open stays as a harmless duplicate.
+          for (const base of merged) {
+            if (base === newPack) continue;
+            yield* Effect.forEach([".pack", ".idx", ".rev", ".bitmap"], (ext) =>
+              fileSystem.remove(path.join(packDirectory, `${base}${ext}`), { force: true }),
+            ).pipe(Effect.ignore);
+          }
+        }
+        const finished = yield* Clock.currentTimeMillis;
+        smallPackMergeRetryAt.set(
+          gitCommonDir,
+          finished + Duration.toMillis(SMALL_PACK_MERGE_INTERVAL),
+        );
+      });
+      yield* Semaphore.withPermitsIfAvailable(smallPackMerges, 1)(merge);
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.tapCause((cause) => Effect.logWarning("Could not merge small Git packs", cause)),
+        Effect.ignore,
+      ),
+  );
+
   const fetchRemoteForStatus = Effect.fn("GitVcsDriver.fetchRemoteForStatus.wait")(function* (
     gitCommonDir: string,
     remoteName: string,
@@ -2093,8 +2201,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           options(privateObjects),
         );
         yield* adoptPrivateObjects(privateObjects, objectsPath);
+        const packCount = Number(/^packs: (\d+)\r?$/m.exec(objectDirectories)?.[1] ?? 0);
         // A dry run names each ref it would move on stderr and is silent when none would.
-        if (stderr.trim() === "") return sshEnv;
+        if (stderr.trim() === "") return { sshEnv, packCount };
         // This fetch may only move refs to objects the repository now holds. If the remote moved
         // on since the dry run it would download, so it gets an object directory where `pack` is
         // a file and every transfer is a pack: it then fails, moves nothing, and the next poll
@@ -2118,7 +2227,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           ),
         );
-        return sshEnv;
+        return { sshEnv, packCount };
       }),
       (privateObjects) =>
         fileSystem
@@ -2154,6 +2263,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const claimed = yield* Deferred.make<void>();
         const finished = yield* Deferred.make<boolean>();
         const state: StatusFetchState = { phase: "queued", claimed, finished };
+        let packCount = 0;
         // Frequent poll deadlines and disconnected clients must not interrupt a
         // healthy writer. A separate safety limit prevents a hung transport from
         // occupying its worker slot indefinitely.
@@ -2163,7 +2273,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               statusRemoteRefreshFailures.delete(key);
             }),
           ),
-          Effect.tap((sshEnv) => refreshRemoteHead(gitCommonDir, remoteName, sshEnv)),
+          Effect.tap(({ sshEnv }) => refreshRemoteHead(gitCommonDir, remoteName, sshEnv)),
+          Effect.tap((result) =>
+            Effect.sync(() => {
+              packCount = result.packCount;
+            }),
+          ),
           Effect.asVoid,
           Effect.tapError(() => recordStatusRemoteRefreshFailure(key)),
           Effect.tapCause((cause) => Effect.logWarning("Background Git fetch failed", cause)),
@@ -2196,7 +2311,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           Effect.forkIn(serviceScope, { startImmediately: false, uninterruptible: false }),
         );
         statusFetches.set(key, { state, fiber: started });
-        return started;
+        // Pulls and later polls wait on `started` alone, never on the merge.
+        return yield* Fiber.join(started).pipe(
+          Effect.andThen(Effect.suspend(() => mergeSmallPacks(gitCommonDir, packCount))),
+          Effect.forkIn(serviceScope, { startImmediately: false, uninterruptible: false }),
+        );
       }),
     );
     yield* Effect.annotateCurrentSpan("statusFetch.joining", true);
