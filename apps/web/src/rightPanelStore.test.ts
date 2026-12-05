@@ -648,6 +648,23 @@ describe("rightPanelStore", () => {
     const panel = selectThreadRightPanelState(migrated.byThreadKey, refA);
     expect(panel.surfaces).toEqual([hosted]);
     expect(panel.activeSurfaceId).toBe(hosted.id);
+
+    // Saved beside the hosted tab of the same PR, the two become one, keeping the active tab.
+    const both = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: hostless.id,
+          surfaces: [
+            { ...hosted, detailTab: "summary" },
+            { ...hostless, kind: "pull-request", detailTab: "code" },
+          ],
+        },
+      },
+    });
+    const merged = selectThreadRightPanelState(both.byThreadKey, refA);
+    expect(merged.surfaces).toEqual([{ ...hosted, detailTab: "code" }]);
+    expect(merged.activeSurfaceId).toBe(hosted.id);
   });
 
   it("keeps side chat tabs saved before they became thread surfaces", () => {

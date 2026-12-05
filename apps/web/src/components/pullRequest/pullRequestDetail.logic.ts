@@ -1681,24 +1681,25 @@ export function pullRequestReferenceHostTarget(
   reference: PullRequestRef,
   identity: RepositoryIdentity | null | undefined,
 ): { readonly provider: SourceControlProviderKind | undefined; readonly url: string | null } {
-  const projectHost = identity?.provider
-    ? sourceControlClients.get(identity.provider).checkoutChangeRequestHost(identity)
-    : null;
-  if (reference.host === undefined || reference.host.toLowerCase() === projectHost?.toLowerCase()) {
+  // Only another forge's own public host is foreign: a self-hosted project host has no public
+  // definition, and stays the project's.
+  const definition =
+    reference.host === undefined
+      ? undefined
+      : sourceControlClients.findByPublicHost(reference.host);
+  if (reference.host === undefined || !definition || definition.kind === identity?.provider) {
     return {
       provider: identity?.provider,
       url: projectChangeRequestUrl(identity, reference.repository, reference.number),
     };
   }
-  const definition = sourceControlClients.findByPublicHost(reference.host);
   return {
-    provider: definition?.kind,
-    url:
-      definition?.changeRequestUrl({
-        host: reference.host,
-        repository: reference.repository,
-        number: reference.number,
-      }) ?? null,
+    provider: definition.kind,
+    url: definition.changeRequestUrl({
+      host: reference.host,
+      repository: reference.repository,
+      number: reference.number,
+    }),
   };
 }
 

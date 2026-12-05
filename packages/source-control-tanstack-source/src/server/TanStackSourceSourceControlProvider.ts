@@ -531,7 +531,9 @@ export const make = Effect.gen(function* () {
     checkoutChangeRequest: Effect.fn("TanStackSourceSourceControlProvider.checkoutChangeRequest")(
       function* (input) {
         const pull = yield* getPull(input);
-        const target = yield* resolvePullRequestTarget("checkoutChangeRequest", input).pipe(
+        // The checkout's own remote, as it is named: a companion checkout's remote must not be
+        // reused for a public pull request's branch.
+        const target = yield* resolveTarget("checkoutChangeRequest", input).pipe(
           Effect.orElseSucceed(() => null),
         );
         const pullRepository = Hosts.tanStackSourceRepositoryPath(
