@@ -311,6 +311,8 @@ export const WorkflowRunDetail = Schema.Struct({
   run: WorkflowRun,
   steps: Schema.Array(WorkflowStep),
   references: Schema.Array(WorkflowRunReference),
+  /** Summaries of the runs it directly invoked, including runs the list leaves out. */
+  children: Schema.optional(Schema.Array(WorkflowRun)),
 });
 export type WorkflowRunDetail = typeof WorkflowRunDetail.Type;
 

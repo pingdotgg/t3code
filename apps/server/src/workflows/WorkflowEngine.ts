@@ -1480,7 +1480,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       yield* stopSteps(runId);
       // What this run invoked was part of it.
       yield* Effect.forEach(
-        yield* store.children(runId),
+        yield* store.children(runId, "unfinished"),
         (child) => Effect.ignore(cancel(child.run_id, reason)),
         { discard: true },
       );
@@ -1571,9 +1571,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     get: Effect.fn("Workflows.get")(function* (runId) {
       const row = yield* requireRun(runId);
       const steps = yield* store.steps(runId);
+      const children = yield* store.children(runId, "all");
       return {
         run: toRun(row),
         references: yield* store.references(runId),
+        ...(children.length === 0 ? {} : { children: children.map(toRun) }),
         steps: steps.map((step) => ({
           name: step.name,
           kind: step.kind,

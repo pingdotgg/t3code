@@ -4,6 +4,7 @@ import {
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
+  WorkflowRequestError,
   type WorkflowRunsSnapshot,
   type WorkflowStep,
 } from "@t3tools/contracts";
@@ -62,6 +63,8 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<readonly [label: string | undefined, input: unknown]>,
   permitted: true,
   detailError: null as string | null,
+  /** Runs the server still has but the list leaves out. */
+  unlisted: [] as ReadonlyArray<unknown>,
   linked: [] as ReadonlyArray<string>,
   sessionId: null as string | null,
 }));
@@ -79,6 +82,7 @@ function setup(
   state.commands = [];
   state.permitted = true;
   state.detailError = null;
+  state.unlisted = [];
   state.linked = [];
   state.sessionId = null;
 }
@@ -108,23 +112,31 @@ vi.mock(import("../../state/server"), async (original) => {
 // Anything else, such as a thread's family, has no data.
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((request: { readonly runId?: string } | null) => ({
-    data:
-      request === null
-        ? null
-        : request === state.live
-          ? state.snapshot
-          : state.detailError !== null || request.runId === undefined
-            ? null
-            : {
-                run: null,
-                steps: state.steps[request.runId] ?? [],
-                references: state.references[request.runId] ?? [],
-              },
-    error: request === null || request === state.live ? null : state.detailError,
-    isPending: false,
-    refresh: vi.fn(),
-  })) as never,
+  useEnvironmentQuery: ((request: { readonly runId?: string } | null) => {
+    const view = { data: null, error: null, failure: null, isPending: false, refresh: vi.fn() };
+    if (request === null || (request !== state.live && request.runId === undefined)) return view;
+    if (request === state.live) return { ...view, data: state.snapshot };
+    if (state.detailError !== null) return { ...view, error: state.detailError };
+    const { runId } = request as { readonly runId: string };
+    const detailed = [...state.snapshot.runs, ...state.unlisted].find(
+      (candidate) => (candidate as WorkflowRun).runId === runId,
+    );
+    if (detailed === undefined) {
+      const failure = new WorkflowRequestError({ message: `No workflow run ${runId}.` });
+      return { ...view, error: failure.message, failure };
+    }
+    return {
+      ...view,
+      data: {
+        run: detailed,
+        steps: state.steps[runId] ?? [],
+        references: state.references[runId] ?? [],
+        children: state.unlisted.filter(
+          (candidate) => (candidate as WorkflowRun).parentRunId === runId,
+        ),
+      },
+    };
+  }) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -327,10 +339,11 @@ describe("WorkflowRunsView", () => {
     const select = vi.fn();
     await using screen = await render(page("gone", { select }));
     await expect.element(screen.getByText("This run is not here")).toBeVisible();
+    await expect.element(screen.getByText(/The server did not answer\./)).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Ship", exact: true }))
       .not.toBeInTheDocument();
-    await screen.getByRole("button", { name: "Back to the runs" }).click();
+    await screen.getByRole("button", { name: "Back to the list of runs" }).click();
     expect(select).toHaveBeenCalledWith(null);
   });
 
@@ -339,7 +352,7 @@ describe("WorkflowRunsView", () => {
     const select = vi.fn();
     await using screen = await render(page("gone", { select }));
     await expect.element(screen.getByText("This run is not here")).toBeVisible();
-    await screen.getByRole("button", { name: "Back to the runs" }).click();
+    await screen.getByRole("button", { name: "Back to the list of runs" }).click();
     expect(select).toHaveBeenCalledWith(null);
   });
 
@@ -674,6 +687,43 @@ describe("WorkflowRunsView", () => {
     const invoked = screen.getByRole("region", { name: "Check web" });
     await invoked.getByRole("button", { name: "Open run" }).click();
     expect(select).toHaveBeenCalledWith("chk");
+  });
+
+  it("opens an invoked run that is older than the runs listed", async () => {
+    setup(
+      {
+        runs: [run({ runId: "rel", title: "Release 1.3", status: "waiting", detail: "check" })],
+        questions: [],
+      },
+      {
+        rel: [
+          step({ name: "check/start", kind: "step" }),
+          step({ name: "check", kind: "wait", status: "running", endedAt: null }),
+        ],
+      },
+    );
+    state.unlisted = [
+      run({
+        runId: "chk",
+        title: "Check web",
+        workflow: "check",
+        parentRunId: "rel",
+        parentStep: "check",
+        status: "completed",
+        result: "No problems found",
+        endedAt: at(4),
+      }),
+    ];
+    const select = vi.fn();
+    {
+      await using screen = await render(page("rel", { select }));
+      const invoked = screen.getByRole("region", { name: "Check web" });
+      await invoked.getByRole("button", { name: "Open run" }).click();
+      expect(select).toHaveBeenCalledWith("chk");
+    }
+    await using screen = await render(page("chk", { select }));
+    await expect.element(screen.getByText("No problems found")).toBeVisible();
+    await expect.element(screen.getByText("This run is not here")).not.toBeInTheDocument();
   });
 
   it("switches between what is under way and everything, one workflow at a time", async () => {

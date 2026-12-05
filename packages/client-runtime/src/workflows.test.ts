@@ -32,9 +32,11 @@ import {
   workflowReferenceLabel,
   workflowReferencePullRequest,
   workflowReferenceThreadId,
+  workflowRunChildren,
   workflowRunState,
   workflowSaidStart,
   workflowStepReferences,
+  withWorkflowRun,
   workflowStepTime,
   workflowOneLine,
   workflowQuestionKinds,
@@ -598,6 +600,31 @@ describe("workflowResultLines", () => {
       { label: "to", value: "everyone" },
     ]);
     expect(workflowResultLines(null)).toEqual([]);
+  });
+});
+
+describe("withWorkflowRun", () => {
+  it("adds a run the list leaves out, and keeps the list's own copy of one it has", () => {
+    const list = { workflows: [], runs: [run("r")], questions: [] };
+    expect(withWorkflowRun(list, null)).toBe(list);
+    expect(withWorkflowRun(list, { run: run("r", { title: "Stale" }) })).toBe(list);
+    const old = run("old", { status: "completed", endedAt: at(5) });
+    expect(withWorkflowRun(list, { run: old }).runs).toEqual([run("r"), old]);
+  });
+});
+
+describe("workflowRunChildren", () => {
+  it("keeps invoked runs the list has dropped, and prefers the list's live copy", () => {
+    const parent = run("r", { status: "completed", endedAt: at(5) });
+    const old = run("old", { parentRunId: "r", parentStep: "a", status: "completed" });
+    const stale = run("now", { parentRunId: "r", parentStep: "b", status: "running" });
+    const live = { ...stale, status: "completed" as const };
+    const [node] = allWorkflowRunNodes(groupWorkflowRuns([], [parent, live], []));
+    expect(
+      workflowRunChildren(node!, { children: [old, stale] }).map(
+        (child) => `${child.runId}:${child.status}`,
+      ),
+    ).toEqual(["old:completed", "now:completed"]);
   });
 });
 

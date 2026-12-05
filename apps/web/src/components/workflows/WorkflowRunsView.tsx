@@ -1,4 +1,8 @@
-import { type EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  WorkflowRequestError,
+  type WorkflowRunSubject,
+} from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { WorkflowIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
@@ -38,7 +42,10 @@ import {
   type WorkflowListTab,
   type WorkflowRunNode,
   workflowRunInvolves,
+  withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
+
+const isWorkflowRequestError = Schema.is(WorkflowRequestError);
 
 const WORKFLOWS_GUIDE_URL =
   "https://github.com/redwolf2019/AgentVela/blob/main/docs/user/workflows.md";
@@ -111,7 +118,17 @@ export function WorkflowRunsView({
   const gt = useGT();
   const m = useMessages();
   const [showSkipped, setShowSkipped] = useState(false);
-  const snapshot = live.data;
+  // A run the list leaves out is read on its own: the list holds only the newest runs.
+  const lookUp =
+    selectedRunId !== null &&
+    live.data !== null &&
+    !live.data.runs.some((run) => run.runId === selectedRunId);
+  const unlisted = useEnvironmentQuery(
+    lookUp
+      ? serverEnvironment.workflowRun({ environmentId, input: { runId: selectedRunId } })
+      : null,
+  );
+  const snapshot = live.data === null ? null : withWorkflowRun(live.data, unlisted.data);
   if (live.error) {
     return <WorkflowsEmpty title={gt("Could not load workflow runs")} description={live.error} />;
   }
@@ -151,23 +168,31 @@ export function WorkflowRunsView({
         {empty}
       </div>
     );
-  const notHere = (
-    <WorkflowsEmpty
-      title={gt("This run is not here")}
-      description={
-        <T>
-          This environment has no run with that link.{" "}
-          <button
-            type="button"
-            className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-            onClick={() => onSelect(null)}
-          >
-            Back to the runs
-          </button>
-        </T>
-      }
-    />
-  );
+  const notHere =
+    lookUp && unlisted.data === null && unlisted.error === null ? (
+      <p className="p-6 text-sm text-muted-foreground" role="status">
+        <T>Loading the run…</T>
+      </p>
+    ) : (
+      <WorkflowsEmpty
+        title={gt("This run is not here")}
+        description={
+          <>
+            {/* Only the server's answer says there is no such run; a dropped connection says why. */}
+            {unlisted.error === null || isWorkflowRequestError(unlisted.failure)
+              ? gt("This environment has no run with that link.")
+              : unlisted.error}{" "}
+            <button
+              type="button"
+              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+              onClick={() => onSelect(null)}
+            >
+              <T>Back to the list of runs</T>
+            </button>
+          </>
+        }
+      />
+    );
   // A link to a run says it is not here, even where nothing has run at all.
   if (snapshot.runs.length === 0 && snapshot.workflows.length === 0 && selectedRunId !== null) {
     return withProblem(notHere);

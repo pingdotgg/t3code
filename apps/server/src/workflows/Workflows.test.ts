@@ -2276,6 +2276,17 @@ it.effect("an invoked run reports how it ended, and cancelling the parent cancel
           (yield* workflows.waitFor(finished.runId, status("completed"))).result,
           "grown",
         );
+        assert.deepStrictEqual(
+          (yield* workflows.get(finished.runId)).children?.map(
+            ({ workflow, status, parentStep, result }) => ({
+              workflow,
+              status,
+              parentStep,
+              result,
+            }),
+          ),
+          [{ workflow: "kid", status: "completed", parentStep: "kid", result: null }],
+        );
         assert.equal(
           (yield* workflows.waitFor(stopped.runId, status("completed"))).result,
           "stopped: nothing to do",
