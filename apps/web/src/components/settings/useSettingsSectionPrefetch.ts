@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { useRouter } from "@tanstack/react-router";
+import { type AnyRoute, useRouter } from "@tanstack/react-router";
 import { useContext } from "react";
 
 import { peerLinkEnvironment, usePeerLinkHosts } from "../../state/peerLinks";
@@ -21,8 +21,10 @@ export function useSettingsSectionPrefetch() {
   const peerLinkHosts = usePeerLinkHosts();
   return (to: SettingsPath) => {
     // The chunk only: settings routes have no loader, so a preloaded match is dropped by the next
-    // navigation, and one still loading then throws inside the router.
-    void router.loadRouteChunk(router.routesByPath[to])?.catch(() => undefined);
+    // navigation, and one still loading then throws inside the router. A route tree without the
+    // section, as a test's, has nothing to load.
+    const route: AnyRoute | undefined = router.routesByPath[to];
+    if (route) void router.loadRouteChunk(route)?.catch(() => undefined);
     if (to === "/settings/source-control" && environment?.connection.phase === "connected") {
       const input = { environmentId: environment.environmentId, input: {} };
       registry.mount(sourceControlEnvironment.discovery(input))();
