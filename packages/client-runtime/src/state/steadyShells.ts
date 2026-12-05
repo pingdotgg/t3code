@@ -6,12 +6,9 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { shellRuntime, threadRuntimeIsActive } from "./models.ts";
+import { sameData } from "./sameData.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
-import {
-  pendingSubagentRequestsByThread,
-  sameQuietThread,
-  sameWireThreadShell,
-} from "./threadShell.ts";
+import { pendingSubagentRequestsByThread, sameQuietThread } from "./threadShell.ts";
 
 /**
  * How long fresh rows wait for environments that are still catching up. Each environment gets
@@ -220,7 +217,7 @@ function showUrgentRows(
     urgent ||=
       previous !== thread &&
       asksUser(previous, thread) &&
-      (previous === undefined || !sameWireThreadShell(previous, thread));
+      (previous === undefined || !sameData(previous, thread));
   }
   const next = urgent || kept < shown.threads.length ? holdChangedRows(shown, live).shown : shown;
   urgentRowsShown.set(live, next);
@@ -241,7 +238,7 @@ function showHeldRows(
     if (
       hold === undefined ||
       // A full snapshot, such as a socket's after a reload, replaces every object.
-      (hold.live !== thread && !sameWireThreadShell(hold.live, thread)) ||
+      (hold.live !== thread && !sameData(hold.live, thread)) ||
       // A held new parent would cut the walk from a subagent's request to its listed row.
       (hold.shown === null &&
         (rolledUp ??= pendingSubagentRequestsByThread(live.threads)).has(thread.id))

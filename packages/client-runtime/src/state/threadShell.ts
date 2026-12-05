@@ -11,13 +11,12 @@ import type {
 import {
   isListedThreadLineage,
   isProviderNativeSubagentThread,
-  OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import { requestOutlivesRun } from "@t3tools/shared/agentAwareness";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 import { getShellArrayReplacementIndex } from "./shellReducer.ts";
@@ -73,7 +72,10 @@ export function isShownUnderParent(
   lineage: OrchestrationV2ThreadShell["lineage"],
   delegatedUnderParent: ReadonlySet<string>,
 ): boolean {
-  return !isListedThreadLineage(lineage) || delegatedUnderParent.has(threadKey(ref));
+  return (
+    !isListedThreadLineage(lineage) ||
+    (delegatedUnderParent.size > 0 && delegatedUnderParent.has(threadKey(ref)))
+  );
 }
 
 // Subagents, side chats and tasks delegated from a listed parent have no list row,
@@ -275,8 +277,6 @@ export function childThreadInputsTitle(
     ),
   );
 }
-
-export const sameWireThreadShell = Schema.toEquivalence(OrchestrationV2ThreadShell);
 
 // While a run streams, the server bumps the shell's timestamps, item counts and
 // latest message several times a second. Only the zero crossing of the counts
@@ -1048,7 +1048,7 @@ export function createEnvironmentThreadShellAtoms(input: {
         if (
           thread.archivedAt !== null ||
           isShownUnderParent({ environmentId, threadId: thread.id }, thread.lineage, underParent) ||
-          hidden.has(threadKey({ environmentId, threadId: thread.id }))
+          (hidden.size > 0 && hidden.has(threadKey({ environmentId, threadId: thread.id })))
         ) {
           continue;
         }

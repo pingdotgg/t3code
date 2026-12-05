@@ -27,7 +27,9 @@ Revalidate the target after asynchronous storage reads, before presenting or rec
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
   one exception: a socket that died while a phone was suspended gives no close event, so a mobile
   resume connects a replacement beside a probe that is slow to answer, and whichever answers first
-  wins.
+  wins. On mobile, a passed probe also keeps
+  shell and thread subscriptions as they are: a socket that answers it has delivered every earlier
+  update.
   Desktop uses Electron's system resume event because the window can stay visible across sleep,
   running the short long-resume check while ordinary visibility changes still give a busy host
   time to answer.

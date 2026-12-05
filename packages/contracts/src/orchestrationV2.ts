@@ -2908,7 +2908,7 @@ export const OrchestrationV2ShellResumable = Schema.Struct({
 });
 export type OrchestrationV2ShellResumable = typeof OrchestrationV2ShellResumable.Type;
 
-const OrchestrationV2ShellStreamItemBase = Schema.Union([
+export const OrchestrationV2ShellStreamItemBase = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("synchronized"),
     /** Verified replay high-water sequence caught up through before live events. */
@@ -2966,7 +2966,7 @@ const OrchestrationV2ShellStreamItemBase = Schema.Union([
   }),
 ]);
 
-const withCompactShellStreamItemWire = <S extends Schema.Top>(schema: S) =>
+export const withCompactShellStreamItemWire = <S extends Schema.Top>(schema: S) =>
   withCompactShellWire(schema, (item) => {
     switch (item.kind) {
       case "snapshot":

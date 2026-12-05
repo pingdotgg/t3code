@@ -98,7 +98,9 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   const entriesAtom = Atom.make<PendingThreadTriages>([]).pipe(Atom.keepAlive);
   // Storage is shared with other tabs, so memory takes each result in the order storage gave it.
   const order = Semaphore.makeUnsafe(1);
-  const update = Effect.fn("ThreadTriageOutbox.update")(function* (
+  // Untraced, like `replay`: both run on every shell status of every environment, mostly to read
+  // an empty store, and a traced call captures a stack each time.
+  const update = Effect.fnUntraced(function* (
     registry: AtomRegistry.AtomRegistry,
     change: (stored: PendingThreadTriages) => PendingThreadTriages,
   ) {
@@ -138,7 +140,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   // What the current live replay read first; a change stored after that needs a new replay.
   const replayed = new Map<EnvironmentId, ReadonlySet<CommandId>>();
   // The live shell is the server's state: it wins over a change made against an older one.
-  const replay = Effect.fn("ThreadTriageOutbox.replay")(function* (
+  const replay = Effect.fnUntraced(function* (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
   ) {
