@@ -834,21 +834,41 @@ export function ThreadRelationshipsPanel(props: {
       toastManager.close(mergeErrorToastId.current);
       mergeErrorToastId.current = null;
     }
+    const mergeRouteRef = resolveThreadOpenRoute(
+      scopeThreadRef(props.environmentId, mergeTargetThreadId),
+      graph.nodes.get(mergeTargetThreadId)?.thread ?? null,
+    );
+    const reservedPopout =
+      isThreadWindow() && mergeRouteRef.threadId !== ref.threadId
+        ? reserveWebThreadPopoutWindow(mergeRouteRef)
+        : null;
     setBusyAction("merge");
-    const result = await mergeBack({
-      environmentId: props.environmentId,
-      input: {
-        sourceThreadId: props.threadId,
-        targetThreadId: mergeTargetThreadId,
-        runId: latestMergeBackRun.id,
-      },
-    });
+    let result;
+    try {
+      result = await mergeBack({
+        environmentId: props.environmentId,
+        input: {
+          sourceThreadId: props.threadId,
+          targetThreadId: mergeTargetThreadId,
+          runId: latestMergeBackRun.id,
+        },
+      });
+    } catch (error) {
+      reservedPopout?.close();
+      setBusyAction(null);
+      throw error;
+    }
     setBusyAction(null);
     if (result._tag === "Failure") {
+      reservedPopout?.close();
       mergeErrorToastId.current = toastManager.add({
         type: "error",
         title: gt`Could not merge back`,
       });
+      return;
+    }
+    if (reservedPopout !== null) {
+      void reservedPopout.open(mergeRouteRef);
       return;
     }
     openThread(mergeTargetThreadId);

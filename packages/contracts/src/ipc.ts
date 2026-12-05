@@ -1132,6 +1132,7 @@ export const DesktopThreadWindowTargetSchema = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   viaEnvironmentId: Schema.optionalKey(EnvironmentId),
+  connect: Schema.optionalKey(Schema.Boolean),
 });
 export type DesktopThreadWindowTarget = typeof DesktopThreadWindowTargetSchema.Type;
 

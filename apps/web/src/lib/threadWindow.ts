@@ -26,6 +26,7 @@ const MAX_OPENER_RELAY_HOPS = 8;
 
 export interface OpenThreadPopoutOptions {
   readonly viaEnvironmentId?: EnvironmentId | undefined;
+  readonly connect?: boolean | undefined;
 }
 
 export interface ReservedWebThreadPopout {
@@ -55,6 +56,7 @@ type ThreadWindowBroadcastMessage =
       readonly environmentId: EnvironmentId;
       readonly threadId: ThreadId;
       readonly viaEnvironmentId?: EnvironmentId | undefined;
+      readonly connect?: boolean | undefined;
     }
   | {
       readonly type: "return-to-main-ack";
@@ -74,6 +76,7 @@ type ThreadWindowOpenerMessage =
       readonly environmentId: EnvironmentId;
       readonly threadId: ThreadId;
       readonly viaEnvironmentId?: EnvironmentId | undefined;
+      readonly connect?: boolean | undefined;
     }
   | {
       readonly type: "t3code:thread-window:return-to-main-ack";
@@ -189,6 +192,7 @@ function buildWebThreadUrl(
     readonly threadWindow?: boolean;
     readonly openerWindowId?: string | null;
     readonly viaEnvironmentId?: EnvironmentId | undefined;
+    readonly connect?: boolean | undefined;
   },
 ): string {
   const baseHref = options?.baseHref ?? window.location.href;
@@ -198,16 +202,18 @@ function buildWebThreadUrl(
       ? `/linked/${encodeURIComponent(options.viaEnvironmentId)}/${encodeURIComponent(threadRef.environmentId)}/${encodeURIComponent(threadRef.threadId)}`
       : `/${encodeURIComponent(threadRef.environmentId)}/${encodeURIComponent(threadRef.threadId)}`;
   url.hash = "";
+  const params = new URLSearchParams();
   if (options?.threadWindow === true) {
-    const params = new URLSearchParams();
     params.set(THREAD_WINDOW_QUERY_PARAM, THREAD_WINDOW_QUERY_VALUE);
     if (options.openerWindowId) {
       params.set(THREAD_WINDOW_OPENER_QUERY_PARAM, options.openerWindowId);
     }
-    url.search = `?${params.toString()}`;
-  } else {
-    url.search = "";
   }
+  if (options?.viaEnvironmentId !== undefined && options.connect === true) {
+    params.set("connect", "true");
+  }
+  const search = params.toString();
+  url.search = search ? `?${search}` : "";
   return url.toString();
 }
 
@@ -288,10 +294,12 @@ export function reserveWebThreadPopoutWindow(
     open: async (resolvedRef, resolvedOptions) => {
       composerDraftSyncBridge?.flush();
       const openerWindowId = isThreadWindow() ? getThreadWindowOpenerId() : getMainWindowId();
+      const effectiveOptions = resolvedOptions ?? options;
       const url = buildWebThreadUrl(resolvedRef, {
         threadWindow: true,
         openerWindowId,
-        viaEnvironmentId: (resolvedOptions ?? options)?.viaEnvironmentId,
+        viaEnvironmentId: effectiveOptions?.viaEnvironmentId,
+        connect: effectiveOptions?.connect,
       });
       if (popup === null || popup.closed) {
         return openThreadInPopoutWindow(resolvedRef, resolvedOptions ?? options);
@@ -334,6 +342,7 @@ export async function openThreadInPopoutWindow(
         ...(options?.viaEnvironmentId !== undefined
           ? { viaEnvironmentId: options.viaEnvironmentId }
           : {}),
+        ...(options?.connect === true ? { connect: true } : {}),
       });
       return true;
     } catch (error) {
@@ -353,6 +362,7 @@ export async function openThreadInPopoutWindow(
     threadWindow: true,
     openerWindowId,
     viaEnvironmentId: options?.viaEnvironmentId,
+    connect: options?.connect,
   });
   const name = threadPopoutWindowName(threadRef, options);
   const popup = window.open(url, name, buildWebPopupFeatures());
@@ -375,6 +385,7 @@ function navigateToThreadTarget(router: AnyRouter, target: DesktopThreadWindowTa
         linkedEnvironmentId: target.environmentId,
         linkedThreadId: target.threadId,
       },
+      ...(target.connect === true ? { search: { connect: true as const } } : {}),
     });
     return;
   }
@@ -436,6 +447,7 @@ function requestWebOpenerFocus(
       ...(target.viaEnvironmentId !== undefined
         ? { viaEnvironmentId: target.viaEnvironmentId }
         : {}),
+      ...(target.connect === true ? { connect: true } : {}),
     };
     try {
       opener.postMessage(message, origin);
@@ -477,6 +489,7 @@ function requestWebMainWindowFocus(
       ...(target.viaEnvironmentId !== undefined
         ? { viaEnvironmentId: target.viaEnvironmentId }
         : {}),
+      ...(target.connect === true ? { connect: true } : {}),
     };
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
     channel.postMessage(message);
@@ -494,6 +507,7 @@ export async function returnThreadToMainWindow(
     ...(options?.viaEnvironmentId !== undefined
       ? { viaEnvironmentId: options.viaEnvironmentId }
       : {}),
+    ...(options?.connect === true ? { connect: true } : {}),
   };
 
   const focusDesktopMain = window.desktopBridge?.focusThreadInMainWindow;
@@ -531,13 +545,17 @@ export async function returnThreadToMainWindow(
   try {
     window.sessionStorage.removeItem(THREAD_WINDOW_SESSION_KEY);
     window.sessionStorage.removeItem(THREAD_WINDOW_OPENER_SESSION_KEY);
+    // Clear the popup's target name so later pop-outs for this thread do not reuse this promoted main window.
+    window.name = "";
   } catch {}
   cachedIsThreadWindow = false;
   cachedOpenerWindowId = null;
+  cachedMainWindowId = null;
   window.location.assign(
     buildWebThreadUrl(threadRef, {
       threadWindow: false,
       viaEnvironmentId: options?.viaEnvironmentId,
+      connect: options?.connect,
     }),
   );
 }
@@ -547,9 +565,11 @@ export function exitThreadWindowToAppHome(): void {
   try {
     window.sessionStorage.removeItem(THREAD_WINDOW_SESSION_KEY);
     window.sessionStorage.removeItem(THREAD_WINDOW_OPENER_SESSION_KEY);
+    window.name = "";
   } catch {}
   cachedIsThreadWindow = false;
   cachedOpenerWindowId = null;
+  cachedMainWindowId = null;
   const url = new URL(window.location.href);
   url.pathname = "/";
   url.search = "";
@@ -590,6 +610,7 @@ export function startMainWindowThreadFocusBridge(router: AnyRouter): () => void 
         ...(typeof data.viaEnvironmentId === "string"
           ? { viaEnvironmentId: data.viaEnvironmentId as EnvironmentId }
           : {}),
+        ...(data.connect === true ? { connect: true } : {}),
       };
       composerDraftSyncBridge?.syncThread(target);
       const ack: ThreadWindowOpenerMessage = {
@@ -627,6 +648,7 @@ export function startMainWindowThreadFocusBridge(router: AnyRouter): () => void 
         ...(typeof data.viaEnvironmentId === "string"
           ? { viaEnvironmentId: data.viaEnvironmentId as EnvironmentId }
           : {}),
+        ...(data.connect === true ? { connect: true } : {}),
       };
       composerDraftSyncBridge?.syncThread(target);
       const ack: ThreadWindowBroadcastMessage = {
@@ -691,6 +713,7 @@ export function startThreadWindowDraftSyncBridge(): () => void {
         ...(typeof data.viaEnvironmentId === "string"
           ? { viaEnvironmentId: data.viaEnvironmentId as EnvironmentId }
           : {}),
+        ...(data.connect === true ? { connect: true } : {}),
       };
       void requestWebOpenerFocus(target, data.remainingHops - 1).then(({ acked }) => {
         if (!acked) return;

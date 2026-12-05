@@ -79,6 +79,7 @@ export function LinkedThreadPage(props: {
                       onClick={() =>
                         void returnThreadToMainWindow(scopeThreadRef(environmentId, threadId), {
                           viaEnvironmentId,
+                          ...(props.autoConnect ? { connect: true } : {}),
                         })
                       }
                     />

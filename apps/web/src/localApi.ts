@@ -46,6 +46,15 @@ function expectedClientSettingsMatch(
   );
 }
 
+const BROWSER_CLIENT_SETTINGS_LOCK_NAME = "t3code:client-settings";
+
+function withBrowserClientSettingsLock<A>(work: () => A): Promise<A> {
+  if (typeof navigator !== "undefined" && typeof navigator.locks?.request === "function") {
+    return navigator.locks.request(BROWSER_CLIENT_SETTINGS_LOCK_NAME, () => work());
+  }
+  return Promise.resolve(work());
+}
+
 export function createLocalApi(): LocalApi {
   return {
     dialogs: {
@@ -109,7 +118,9 @@ export function createLocalApi(): LocalApi {
         if (window.desktopBridge) {
           return window.desktopBridge.setClientSettings(settings);
         }
-        writeBrowserClientSettings(settings);
+        await withBrowserClientSettingsLock(() => {
+          writeBrowserClientSettings(settings);
+        });
       },
       ...(window.desktopBridge && !window.desktopBridge.patchClientSettings
         ? {}
@@ -118,16 +129,18 @@ export function createLocalApi(): LocalApi {
               if (window.desktopBridge?.patchClientSettings) {
                 return window.desktopBridge.patchClientSettings(patch, expected);
               }
-              const latest: ClientSettings = {
-                ...DEFAULT_CLIENT_SETTINGS,
-                ...readBrowserClientSettings(),
-              };
-              if (expected !== undefined && !expectedClientSettingsMatch(latest, expected)) {
-                return { applied: false, settings: latest };
-              }
-              const merged = { ...latest, ...patch };
-              writeBrowserClientSettings(merged);
-              return { applied: true, settings: merged };
+              return withBrowserClientSettingsLock(() => {
+                const latest: ClientSettings = {
+                  ...DEFAULT_CLIENT_SETTINGS,
+                  ...readBrowserClientSettings(),
+                };
+                if (expected !== undefined && !expectedClientSettingsMatch(latest, expected)) {
+                  return { applied: false, settings: latest };
+                }
+                const merged = { ...latest, ...patch };
+                writeBrowserClientSettings(merged);
+                return { applied: true, settings: merged };
+              });
             },
           }),
     },

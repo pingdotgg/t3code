@@ -22760,5 +22760,6 @@
   "a9ad77f4b06bc90c": "Destaque threads em janelas independentes sem a barra lateral, pelo cartão da thread, menu da thread ou paleta de comandos.",
   "d5955ff43dc976f4": "Janelas destacadas de thread",
   "0419a86dcbff1088": "beta popout destacar flutuante independente thread janela",
-  "14fdf7f8bff6ac85": "Abrir em janela separada"
+  "14fdf7f8bff6ac85": "Abrir em janela separada",
+  "5f15208bb82dcdae": "Esta thread não está disponível enquanto filtros de tags estiverem ativos."
 }

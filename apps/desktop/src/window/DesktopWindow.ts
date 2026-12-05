@@ -129,9 +129,28 @@ type DesktopWindowRuntimeServices =
   | DesktopRendererHistory.DesktopRendererHistory
   | PreviewManager.PreviewManager;
 
+export class DesktopMainWindowUnavailableError extends Schema.TaggedError<DesktopMainWindowUnavailableError>()(
+  "DesktopMainWindowUnavailableError",
+  {
+    reason: Schema.Literals(["quitting", "waiting-for-backend", "unavailable"]),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "quitting":
+        return "Cannot return to the main window while the app is quitting.";
+      case "waiting-for-backend":
+        return "The main window is waiting for the local backend to start.";
+      case "unavailable":
+        return "Could not open the main window.";
+    }
+  }
+}
+
 export type DesktopWindowError =
   | ElectronWindow.ElectronWindowCreateError
-  | PreviewManager.PreviewManagerError;
+  | PreviewManager.PreviewManagerError
+  | DesktopMainWindowUnavailableError;
 
 export type MainWindowZoomDirection = "in" | "out" | "reset";
 export type MainWindowContentsCommand = "reload" | "forceReload" | "toggleDevTools";
@@ -277,9 +296,11 @@ function buildThreadWindowKey(target: DesktopThreadWindowTarget): string {
 }
 
 function buildThreadWindowHash(target: DesktopThreadWindowTarget): string {
-  return target.viaEnvironmentId !== undefined
-    ? `#/linked/${encodeURIComponent(target.viaEnvironmentId)}/${encodeURIComponent(target.environmentId)}/${encodeURIComponent(target.threadId)}`
-    : `#/${encodeURIComponent(target.environmentId)}/${encodeURIComponent(target.threadId)}`;
+  if (target.viaEnvironmentId !== undefined) {
+    const query = target.connect === true ? "?connect=true" : "";
+    return `#/linked/${encodeURIComponent(target.viaEnvironmentId)}/${encodeURIComponent(target.environmentId)}/${encodeURIComponent(target.threadId)}${query}`;
+  }
+  return `#/${encodeURIComponent(target.environmentId)}/${encodeURIComponent(target.threadId)}`;
 }
 
 function parseThreadWindowKeyFromUrl(url: string): string | null {
@@ -1269,19 +1290,23 @@ export const make = Effect.gen(function* () {
     return window;
   });
 
-  const ensureMainLocked = Effect.fn("desktop.window.ensureMain")(function* (initialHash?: string) {
-    if (yield* Ref.get(desktopState.quitting)) return Option.none<Electron.BrowserWindow>();
-    const existingWindow = yield* electronWindow.main;
-    if (Option.isSome(existingWindow)) {
-      return existingWindow;
+  const ensureMainLockedWithStatus = Effect.fn("desktop.window.ensureMain")(function* (
+    initialHash?: string,
+  ) {
+    if (yield* Ref.get(desktopState.quitting)) {
+      return Option.none<{ readonly window: Electron.BrowserWindow; readonly created: boolean }>();
     }
-    return yield* createMain(initialHash);
+    const existingWindow = yield* electronWindow.main;
+    if (Option.isSome(existingWindow) && !existingWindow.value.isDestroyed()) {
+      return Option.some({ window: existingWindow.value, created: false });
+    }
+    const createdWindow = yield* createMain(initialHash);
+    return Option.map(createdWindow, (window) => ({ window, created: true }));
   });
 
-  const ensureMainWithHash = (initialHash?: string) =>
-    mainWindowMutex.withPermits(1)(ensureMainLocked(initialHash));
-
-  const ensureMain = ensureMainWithHash();
+  const ensureMain = mainWindowMutex
+    .withPermits(1)(ensureMainLockedWithStatus())
+    .pipe(Effect.map(Option.map((ensured) => ensured.window)));
 
   const openThreadWindow = Effect.fn("desktop.window.openThreadWindow")(function* (
     target: DesktopThreadWindowTarget,
@@ -1412,13 +1437,8 @@ export const make = Effect.gen(function* () {
   const openThreadWindowSerialized = (target: DesktopThreadWindowTarget) =>
     threadWindowMutex.withPermits(1)(openThreadWindow(target));
 
-  const focusThreadInMainWindow = Effect.fn("desktop.window.focusThreadInMainWindow")(function* (
-    target: DesktopThreadWindowTarget,
-  ): Effect.fn.Return<void, DesktopWindowError> {
-    if (yield* Ref.get(desktopState.quitting)) return;
-    const existingWindow = yield* electronWindow.main;
-    if (Option.isSome(existingWindow) && !existingWindow.value.isDestroyed()) {
-      const targetWindow = existingWindow.value;
+  const dispatchFocusToMainWindow = Effect.fn("desktop.window.dispatchFocusToMainWindow")(
+    function* (targetWindow: Electron.BrowserWindow, target: DesktopThreadWindowTarget) {
       const send = Effect.sync(() => {
         if (!targetWindow.isDestroyed()) {
           targetWindow.webContents.send(FOCUS_THREAD_CHANNEL, target);
@@ -1430,12 +1450,35 @@ export const make = Effect.gen(function* () {
         return;
       }
       yield* dispatch;
+    },
+  );
+
+  const focusThreadInMainWindow = Effect.fn("desktop.window.focusThreadInMainWindow")(function* (
+    target: DesktopThreadWindowTarget,
+  ): Effect.fn.Return<void, DesktopWindowError> {
+    if (yield* Ref.get(desktopState.quitting)) {
+      return yield* new DesktopMainWindowUnavailableError({ reason: "quitting" });
+    }
+    const existingWindow = yield* electronWindow.main;
+    if (Option.isSome(existingWindow) && !existingWindow.value.isDestroyed()) {
+      yield* dispatchFocusToMainWindow(existingWindow.value, target);
       return;
     }
-    if (yield* waitingForBackend) return;
-    const window = yield* ensureMainWithHash(buildThreadWindowHash(target));
-    if (Option.isNone(window) || window.value.isDestroyed()) return;
-    yield* revealMain(window.value).pipe(Effect.ignoreCause);
+    if (yield* waitingForBackend) {
+      return yield* new DesktopMainWindowUnavailableError({ reason: "waiting-for-backend" });
+    }
+    const ensured = yield* mainWindowMutex.withPermits(1)(
+      ensureMainLockedWithStatus(buildThreadWindowHash(target)),
+    );
+    if (Option.isNone(ensured) || ensured.value.window.isDestroyed()) {
+      return yield* new DesktopMainWindowUnavailableError({ reason: "unavailable" });
+    }
+    if (!ensured.value.created) {
+      // Another caller created the main window while we waited for the mutex, so initialHash was ignored.
+      yield* dispatchFocusToMainWindow(ensured.value.window, target);
+      return;
+    }
+    yield* revealMain(ensured.value.window).pipe(Effect.ignoreCause);
   });
 
   const requireWindow = (window: Option.Option<Electron.BrowserWindow>) =>

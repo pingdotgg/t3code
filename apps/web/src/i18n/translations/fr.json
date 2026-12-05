@@ -22855,5 +22855,6 @@
   "a9ad77f4b06bc90c": "Détachez des fils dans des fenêtres indépendantes sans barre latérale depuis la carte du fil, le menu du fil ou la palette de commandes.",
   "d5955ff43dc976f4": "Fenêtres de fil détachées",
   "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
-  "14fdf7f8bff6ac85": "Détacher dans une fenêtre"
+  "14fdf7f8bff6ac85": "Détacher dans une fenêtre",
+  "5f15208bb82dcdae": "Ce fil n'est pas disponible tant que des filtres d'étiquettes sont actifs."
 }

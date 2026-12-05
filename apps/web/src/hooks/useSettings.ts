@@ -79,8 +79,52 @@ let clientSettingsHydrationPromise: Promise<void> | null = null;
 let clientSettingsHydrationGeneration = 0;
 let clientSettingsPersistenceQueue: Promise<void> = Promise.resolve();
 let deferredClientSettingsPatchCount = 0;
+type PendingClientSettingsPatch = { readonly patch: ClientSettingsPatch };
+const pendingClientSettingsPatches: Array<PendingClientSettingsPatch> = [];
+let clientSettingsExternalUpdateVersion = 0;
+let latestDesktopClientSettingsBroadcast: ClientSettings | null = null;
 let unsubscribeOtherTabClientSettings: (() => void) | null = null;
 let unsubscribeDesktopClientSettings: (() => void) | null = null;
+
+function applyPendingClientSettingsPatches(base: ClientSettings): ClientSettings {
+  if (pendingClientSettingsPatches.length === 0) {
+    return base;
+  }
+  const merged: Record<string, unknown> = { ...base };
+  for (const entry of pendingClientSettingsPatches) {
+    Object.assign(merged, entry.patch);
+  }
+  return merged as ClientSettings;
+}
+
+function removePendingClientSettingsPatch(entry: PendingClientSettingsPatch): void {
+  const index = pendingClientSettingsPatches.indexOf(entry);
+  if (index !== -1) {
+    pendingClientSettingsPatches.splice(index, 1);
+  }
+}
+
+function ensureClientSettingsExternalListeners(): void {
+  unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(() => {
+    clientSettingsExternalUpdateVersion += 1;
+    refreshClientSettingsFromOtherTab();
+  });
+  unsubscribeDesktopClientSettings ??=
+    (typeof window !== "undefined"
+      ? window.desktopBridge?.onClientSettingsChange?.((settings) => {
+          const normalized = { ...DEFAULT_CLIENT_SETTINGS, ...settings };
+          latestDesktopClientSettingsBroadcast = normalized;
+          clientSettingsExternalUpdateVersion += 1;
+          void enqueueClientSettingsPersistence(async () => {
+            const next = applyPendingClientSettingsPatches(normalized);
+            if (JSON.stringify(getClientSettingsSnapshot()) === JSON.stringify(next)) {
+              return;
+            }
+            replaceClientSettingsSnapshot(next);
+          });
+        })
+      : undefined) ?? null;
+}
 
 function emitClientSettingsChange() {
   for (const listener of clientSettingsListeners) {
@@ -151,28 +195,27 @@ async function hydrateClientSettings(): Promise<void> {
   );
   const nextHydration = (async () => {
     try {
-      const persistedSettings = await ensureLocalApi().persistence.getClientSettings();
+      ensureClientSettingsExternalListeners();
+      const versionBeforeRead = clientSettingsExternalUpdateVersion;
+      let persistedSettings = await ensureLocalApi().persistence.getClientSettings();
       if (hydrationGeneration !== clientSettingsHydrationGeneration) {
         return;
       }
-      if (persistedSettings) {
-        replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+      if (clientSettingsExternalUpdateVersion !== versionBeforeRead) {
+        if (latestDesktopClientSettingsBroadcast !== null) {
+          persistedSettings = latestDesktopClientSettingsBroadcast;
+        } else {
+          persistedSettings = await ensureLocalApi().persistence.getClientSettings();
+          if (hydrationGeneration !== clientSettingsHydrationGeneration) {
+            return;
+          }
+        }
       }
-      unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
-        refreshClientSettingsFromOtherTab,
-      );
-      unsubscribeDesktopClientSettings ??=
-        (typeof window !== "undefined"
-          ? window.desktopBridge?.onClientSettingsChange?.((settings) => {
-              void enqueueClientSettingsPersistence(async () => {
-                const next = { ...DEFAULT_CLIENT_SETTINGS, ...settings };
-                if (JSON.stringify(getClientSettingsSnapshot()) === JSON.stringify(next)) {
-                  return;
-                }
-                replaceClientSettingsSnapshot(next);
-              });
-            })
-          : undefined) ?? null;
+      if (persistedSettings) {
+        replaceClientSettingsSnapshot(
+          applyPendingClientSettingsPatches({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings }),
+        );
+      }
       setClientSettingsHydrationStatus("ready");
     } catch (error) {
       if (hydrationGeneration === clientSettingsHydrationGeneration) {
@@ -200,7 +243,9 @@ function refreshClientSettingsFromOtherTab(): void {
   void enqueueClientSettingsPersistence(async () => {
     const persistedSettings = await ensureLocalApi().persistence.getClientSettings();
     if (persistedSettings) {
-      replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+      replaceClientSettingsSnapshot(
+        applyPendingClientSettingsPatches({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings }),
+      );
     }
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} refresh failed`, {
@@ -253,44 +298,51 @@ export function persistClientSettingsPatch(
   // Patches queued before hydration must publish before newer optimistic patches.
   const deferPatch =
     clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
+  let pendingEntry: PendingClientSettingsPatch | null = null;
   if (deferPatch) {
     deferredClientSettingsPatchCount += 1;
   } else {
+    pendingEntry = { patch };
+    pendingClientSettingsPatches.push(pendingEntry);
     replaceClientSettingsSnapshot({ ...getClientSettingsSnapshot(), ...patch });
   }
   return enqueueClientSettingsPersistence(async () => {
-    if (deferPatch) {
-      try {
-        if (clientSettingsHydrationStatus !== "ready") {
-          await hydrateClientSettings();
+    try {
+      if (deferPatch) {
+        try {
+          if (clientSettingsHydrationStatus !== "ready") {
+            await hydrateClientSettings();
+          }
+        } finally {
+          deferredClientSettingsPatchCount -= 1;
         }
-      } finally {
-        deferredClientSettingsPatchCount -= 1;
       }
-    }
-    // Also reapplies an optimistic patch that a refresh from another tab replaced.
-    const current = getClientSettingsSnapshot();
-    if (
-      !Object.entries(patch).every(([key, value]) => current[key as keyof ClientSettings] === value)
-    ) {
-      replaceClientSettingsSnapshot({ ...current, ...patch });
-    }
-    const patchClientSettings =
-      persist === defaultClientSettingsPersistence
-        ? ensureLocalApi().persistence.patchClientSettings
-        : undefined;
-    if (patchClientSettings) {
-      const beforePersist = getClientSettingsSnapshot();
-      const committed = await patchClientSettings(patch);
-      const normalized = { ...DEFAULT_CLIENT_SETTINGS, ...committed.settings };
-      const liveSnapshot = getClientSettingsSnapshot();
-      replaceClientSettingsSnapshot(
-        liveSnapshot === beforePersist
-          ? normalized
-          : { ...normalized, ...diffClientSettingsPatch(beforePersist, liveSnapshot).diff },
-      );
-    } else {
-      await persist(getClientSettingsSnapshot());
+      if (pendingEntry === null) {
+        pendingEntry = { patch };
+        pendingClientSettingsPatches.push(pendingEntry);
+        replaceClientSettingsSnapshot(
+          applyPendingClientSettingsPatches(getClientSettingsSnapshot()),
+        );
+      }
+      const patchClientSettings =
+        persist === defaultClientSettingsPersistence
+          ? ensureLocalApi().persistence.patchClientSettings
+          : undefined;
+      if (patchClientSettings) {
+        const committed = await patchClientSettings(patch);
+        removePendingClientSettingsPatch(pendingEntry);
+        pendingEntry = null;
+        const normalized = { ...DEFAULT_CLIENT_SETTINGS, ...committed.settings };
+        replaceClientSettingsSnapshot(applyPendingClientSettingsPatches(normalized));
+      } else {
+        await persist(getClientSettingsSnapshot());
+        removePendingClientSettingsPatch(pendingEntry);
+        pendingEntry = null;
+      }
+    } finally {
+      if (pendingEntry !== null) {
+        removePendingClientSettingsPatch(pendingEntry);
+      }
     }
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
@@ -327,15 +379,10 @@ export async function persistClientSettingsUpdate(
         const result = await patchClientSettings(diff, expected);
         const normalized = { ...DEFAULT_CLIENT_SETTINGS, ...result.settings };
         if (!result.applied) {
-          replaceClientSettingsSnapshot(normalized);
+          replaceClientSettingsSnapshot(applyPendingClientSettingsPatches(normalized));
           continue;
         }
-        const liveSnapshot = getClientSettingsSnapshot();
-        replaceClientSettingsSnapshot(
-          liveSnapshot === current
-            ? normalized
-            : { ...normalized, ...diffClientSettingsPatch(current, liveSnapshot).diff, ...diff },
-        );
+        replaceClientSettingsSnapshot(applyPendingClientSettingsPatches(normalized));
         return normalized;
       } else {
         await persist(next);
@@ -894,6 +941,9 @@ export function __resetClientSettingsPersistenceForTests(): void {
   clientSettingsHydrationPromise = null;
   clientSettingsPersistenceQueue = Promise.resolve();
   deferredClientSettingsPatchCount = 0;
+  pendingClientSettingsPatches.length = 0;
+  clientSettingsExternalUpdateVersion = 0;
+  latestDesktopClientSettingsBroadcast = null;
   unsubscribeOtherTabClientSettings?.();
   unsubscribeOtherTabClientSettings = null;
   unsubscribeDesktopClientSettings?.();

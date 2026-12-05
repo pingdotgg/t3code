@@ -22597,5 +22597,6 @@
   "a9ad77f4b06bc90c": "Öppna trådar i fristående fönster utan sidofält från trådkortet, trådmenyn eller kommandopaletten.",
   "d5955ff43dc976f4": "Fristående trådfönster",
   "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
-  "14fdf7f8bff6ac85": "Öppna i eget fönster"
+  "14fdf7f8bff6ac85": "Öppna i eget fönster",
+  "5f15208bb82dcdae": "Den här tråden är inte tillgänglig medan taggfilter är aktiva."
 }

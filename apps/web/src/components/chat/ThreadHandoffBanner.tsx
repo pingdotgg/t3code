@@ -201,7 +201,10 @@ export function useThreadHandoffBannerItem(
                       params: buildThreadRouteParams(there),
                     })
                 : isThreadWindow()
-                  ? openThreadInPopoutWindow(there, { viaEnvironmentId: shell.environmentId })
+                  ? openThreadInPopoutWindow(there, {
+                      viaEnvironmentId: shell.environmentId,
+                      connect: true,
+                    })
                   : navigate({
                       to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
                       params: linkedThreadRouteParams({

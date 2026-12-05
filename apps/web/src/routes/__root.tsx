@@ -212,11 +212,11 @@ function RootRouteBranch() {
           <SnapShotCoordinator />
           <ProjectCloneToastCoordinator />
           <ConnectDeviceApprovalCoordinator />
-          <AddProjectToMachineDialogHost />
           <UseInAnotherAppDialogHost />
           {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
         </>
       ) : null}
+      <AddProjectToMachineDialogHost />
       <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />

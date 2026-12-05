@@ -234,10 +234,10 @@ export function ThreadRouteView({
   } else if (renderState === "unreachable") {
     view = <UnreachableEnvironmentState threadWindow={threadWindow} />;
   } else if (renderState === "missing" && threadWindow) {
-    view = <MissingThreadWindowState />;
+    view = <MissingThreadWindowState reason="missing" />;
   } else if (hiddenByTagFilter) {
     if (threadWindow) {
-      view = <MissingThreadWindowState />;
+      view = <MissingThreadWindowState reason="filtered" />;
     } else {
       redirect = <Navigate to="/" replace />;
     }
@@ -245,7 +245,7 @@ export function ThreadRouteView({
     // Before the shell bootstraps, a listed visible thread can still look off-shell.
     if (bootstrapComplete && unlistedThread !== null) {
       if (threadWindow) {
-        view = <MissingThreadWindowState />;
+        view = <MissingThreadWindowState reason="filtered" />;
       } else {
         redirect = <Navigate to="/" replace />;
       }
@@ -307,7 +307,7 @@ function UnreachableEnvironmentState({ threadWindow }: { readonly threadWindow: 
   );
 }
 
-function MissingThreadWindowState() {
+function MissingThreadWindowState({ reason }: { readonly reason: "missing" | "filtered" }) {
   return (
     <Empty className="flex-1">
       <EmptyHeader>
@@ -315,7 +315,11 @@ function MissingThreadWindowState() {
           <T>Thread unavailable</T>
         </EmptyTitle>
         <EmptyDescription>
-          <T>This thread was archived or deleted.</T>
+          {reason === "filtered" ? (
+            <T>This thread isn't available while tag filters are active.</T>
+          ) : (
+            <T>This thread was archived or deleted.</T>
+          )}
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>

@@ -22744,5 +22744,6 @@
   "a9ad77f4b06bc90c": "Abre hilos en ventanas independientes sin barra lateral desde la tarjeta del hilo, el menú del hilo o la paleta de comandos.",
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
   "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana",
-  "14fdf7f8bff6ac85": "Abrir en ventana independiente"
+  "14fdf7f8bff6ac85": "Abrir en ventana independiente",
+  "5f15208bb82dcdae": "Este hilo no está disponible mientras haya filtros de etiquetas activos."
 }
