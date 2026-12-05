@@ -10199,13 +10199,13 @@
   "d636ea8968d17cf4": "Editar mensagem na fila",
   "2dc9aa6d357cd5bd": "Remover mensagem da fila",
   "c40dd083ef2241c1": "Mostrar menos",
-  "a65ef296dab81f1b": [
+  "06baff563f32cc21": [
     [
       "count",
       "plural",
       {
-        "one": "Mostrar a mensagem na fila",
-        "other": ["Mostrar todas as ", ["count"], " na fila"]
+        "one": ["Mostrar mais ", ["count"], " na fila"],
+        "other": ["Mostrar mais ", ["count"], " na fila"]
       }
     ]
   ],
