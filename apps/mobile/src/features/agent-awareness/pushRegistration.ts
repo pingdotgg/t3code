@@ -12,15 +12,23 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AppState } from "react-native";
 
 import * as MobileStorage from "../../persistence/mobile-storage";
-import { readAgentAwarenessPushToken, subscribeAgentAwarenessPushToken } from "./pushToken";
+import {
+  forgetAgentAwarenessPushToken,
+  readAgentAwarenessPushToken,
+  subscribeAgentAwarenessPushToken,
+} from "./pushToken";
 
 // Also catches an environment that connected since the last sync.
 const SYNC_INTERVAL = "60 seconds";
 const REQUEST_TIMEOUT = "15 seconds";
 const UNREGISTER_TIMEOUT = "3 seconds";
 
-// The token each environment last accepted; null once it was told to forget this device.
-const syncedTokens = new Map<EnvironmentId, string | null>();
+// The token each environment last accepted, and the catalog entry it was told through. A
+// changed entry, such as a new credential and so a new session, is told again.
+const syncedTokens = new Map<
+  EnvironmentId,
+  { readonly entry: unknown; readonly pushToken: string | null }
+>();
 let requestSync = () => {};
 
 /** Re-reads the push token and brings every environment up to date with it. */
@@ -67,17 +75,18 @@ export const layer = Layer.effectDiscard(
         if (!entries.has(environmentId)) syncedTokens.delete(environmentId);
       }
       yield* Effect.forEach(
-        entries.keys(),
-        Effect.fnUntraced(function* (environmentId) {
-          if (syncedTokens.has(environmentId) && syncedTokens.get(environmentId) === pushToken) {
-            return;
-          }
+        entries,
+        Effect.fnUntraced(function* ([environmentId, entry]) {
+          // A switched-off environment was told to forget this device and is not told again.
+          if (!entry.enabled) return;
+          const synced = syncedTokens.get(environmentId);
+          if (synced?.entry === entry && synced.pushToken === pushToken) return;
           const state = yield* registry.state(environmentId).pipe(Effect.option);
           if (Option.isNone(state) || state.value.phase !== "connected") return;
           const told = yield* registry
             .run(environmentId, tellEnvironment(deviceId.value, pushToken))
             .pipe(Effect.timeout(REQUEST_TIMEOUT), Effect.exit);
-          if (Exit.isSuccess(told)) syncedTokens.set(environmentId, pushToken);
+          if (Exit.isSuccess(told)) syncedTokens.set(environmentId, { entry, pushToken });
         }),
         { concurrency: "unbounded", discard: true },
       );
@@ -88,8 +97,8 @@ export const layer = Layer.effectDiscard(
         const unsubscribeToken = subscribeAgentAwarenessPushToken(requestSync);
         const appState = AppState.addEventListener("change", (next) => {
           if (next !== "active") return;
-          // Each return to the app re-registers, so a server that lost the device relearns it.
-          syncedTokens.clear();
+          // Expo can rotate the token while the app is away; environments hear only of a change.
+          forgetAgentAwarenessPushToken();
           requestSync();
         });
         return { unsubscribeToken, appState };
@@ -124,7 +133,7 @@ export const unregisterAgentAwarenessPush = Effect.fn("pushRegistration.unregist
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const storage = yield* MobileStorage.MobileStorage;
   const deviceId = yield* storage.loadAgentAwarenessDeviceId.pipe(Effect.orElseSucceed(() => null));
-  syncedTokens.set(environmentId, null);
+  syncedTokens.delete(environmentId);
   if (deviceId === null) return;
   yield* registry
     .run(environmentId, tellEnvironment(deviceId, null))

@@ -11,11 +11,17 @@ import { vi } from "vite-plus/test";
 const native = vi.hoisted(() => ({
   projectId: undefined as string | undefined,
   tokenRequests: [] as Array<unknown>,
+  onAppState: (_next: string) => {},
 }));
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
-  AppState: { addEventListener: () => ({ remove: () => {} }) },
+  AppState: {
+    addEventListener: (_event: string, listener: (next: string) => void) => {
+      native.onAppState = listener;
+      return { remove: () => {} };
+    },
+  },
 }));
 
 vi.mock("expo-constants", () => ({
@@ -58,13 +64,14 @@ vi.mock("expo-secure-store", () => ({
 
 import * as MobileStorage from "../../persistence/mobile-storage";
 import { layer } from "./pushRegistration";
-import { readAgentAwarenessPushToken } from "./pushToken";
+import { forgetAgentAwarenessPushToken, readAgentAwarenessPushToken } from "./pushToken";
 
 describe("readAgentAwarenessPushToken", () => {
   it.effect("asks Expo for a token issued to the build's EAS project", () =>
     Effect.gen(function* () {
       native.projectId = "eas-project";
       native.tokenRequests.length = 0;
+      forgetAgentAwarenessPushToken();
       expect(yield* readAgentAwarenessPushToken()).toEqual({
         status: "available",
         pushToken: "ExponentPushToken[device]",
@@ -83,55 +90,100 @@ describe("readAgentAwarenessPushToken", () => {
   );
 });
 
+const buildRegistration = Effect.fn("test.buildRegistration")(function* (
+  environments: ReadonlyArray<readonly [EnvironmentId, { readonly enabled: boolean }]>,
+  options: {
+    readonly capable: (id: EnvironmentId) => boolean;
+    readonly online: (id: EnvironmentId) => boolean;
+  },
+) {
+  native.projectId = "eas-project";
+  native.tokenRequests.length = 0;
+  forgetAgentAwarenessPushToken();
+  sent.length = 0;
+  const entries = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, object>>(
+    new Map(environments),
+  );
+  const supervisorFor = (environmentId: EnvironmentId) =>
+    Effect.gen(function* () {
+      const prepared = yield* SubscriptionRef.make(
+        Option.some({
+          descriptor: { capabilities: { mobilePush: options.capable(environmentId) } },
+        }),
+      );
+      return { prepared } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+    });
+  const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+    entries,
+    state: (environmentId: EnvironmentId) =>
+      Effect.succeed({ phase: options.online(environmentId) ? "connected" : "connecting" }),
+    run: (environmentId: EnvironmentId, effect: Effect.Effect<void>) =>
+      Effect.flatMap(supervisorFor(environmentId), (supervisor) =>
+        Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      ),
+  } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+  const storage = MobileStorage.MobileStorage.of({
+    loadOrCreateAgentAwarenessDeviceId: Effect.succeed("phone"),
+  } as unknown as MobileStorage.MobileStorage["Service"]);
+
+  yield* Layer.build(
+    layer.pipe(
+      Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+      Layer.provide(Layer.succeed(MobileStorage.MobileStorage, storage)),
+    ),
+  );
+  yield* TestClock.adjust("1 second");
+  return entries;
+});
+
+const registered = {
+  method: "mobilePush.register",
+  input: { deviceId: "phone", pushToken: "ExponentPushToken[device]" },
+};
+
 describe("push registration", () => {
   it.effect("registers the token once with each connected environment that supports push", () =>
     Effect.gen(function* () {
-      native.projectId = "eas-project";
-      sent.length = 0;
       const capable = EnvironmentId.make("capable");
       const older = EnvironmentId.make("older");
       const offline = EnvironmentId.make("offline");
-      const entries = yield* SubscriptionRef.make(
-        new Map([capable, older, offline].map((id) => [id, {}])),
+      const switchedOff = EnvironmentId.make("switched-off");
+      yield* buildRegistration(
+        [
+          [capable, { enabled: true }],
+          [older, { enabled: true }],
+          [offline, { enabled: true }],
+          [switchedOff, { enabled: false }],
+        ],
+        { capable: (id) => id !== older, online: (id) => id !== offline },
       );
-      const supervisorFor = (environmentId: EnvironmentId) =>
-        Effect.gen(function* () {
-          const prepared = yield* SubscriptionRef.make(
-            Option.some({
-              descriptor: { capabilities: { mobilePush: environmentId === capable } },
-            }),
-          );
-          return { prepared } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
-        });
-      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
-        entries,
-        state: (environmentId: EnvironmentId) =>
-          Effect.succeed({ phase: environmentId === offline ? "connecting" : "connected" }),
-        run: (environmentId: EnvironmentId, effect: Effect.Effect<void>) =>
-          Effect.flatMap(supervisorFor(environmentId), (supervisor) =>
-            Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-          ),
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-      const storage = MobileStorage.MobileStorage.of({
-        loadOrCreateAgentAwarenessDeviceId: Effect.succeed("phone"),
-      } as unknown as MobileStorage.MobileStorage["Service"]);
-
-      yield* Layer.build(
-        layer.pipe(
-          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
-          Layer.provide(Layer.succeed(MobileStorage.MobileStorage, storage)),
-        ),
-      );
-      yield* TestClock.adjust("1 second");
       // A later periodic sync finds nothing new to tell.
       yield* TestClock.adjust("61 seconds");
 
-      expect(sent).toEqual([
-        {
-          method: "mobilePush.register",
-          input: { deviceId: "phone", pushToken: "ExponentPushToken[device]" },
-        },
-      ]);
+      expect(sent).toEqual([registered]);
+      expect(native.tokenRequests).toHaveLength(1);
+    }),
+  );
+
+  it.effect("asks Expo again on return to the app and tells environments only of a change", () =>
+    Effect.gen(function* () {
+      const environment = EnvironmentId.make("capable");
+      const entries = yield* buildRegistration([[environment, { enabled: true }]], {
+        capable: () => true,
+        online: () => true,
+      });
+      expect(sent).toEqual([registered]);
+
+      native.onAppState("active");
+      yield* TestClock.adjust("1 second");
+      expect(native.tokenRequests).toHaveLength(2);
+      expect(sent).toEqual([registered]);
+
+      // A new credential means a new session, which must learn the device.
+      yield* SubscriptionRef.set(entries, new Map([[environment, { enabled: true }]]));
+      yield* TestClock.adjust("1 second");
+      expect(sent).toEqual([registered, registered]);
+      expect(native.tokenRequests).toHaveLength(2);
     }),
   );
 });
