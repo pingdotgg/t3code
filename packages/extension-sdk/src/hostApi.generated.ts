@@ -998,6 +998,7 @@ export type Wire102 = {
       readonly preview?: Wire33;
     }>;
     readonly multiSelect?: Wire7;
+    readonly minSelections?: Wire61;
     readonly allowCustomAnswer?: Wire7;
     readonly initialAnswer?: Wire33;
     readonly required?: Wire7;
@@ -1303,7 +1304,7 @@ export type Wire114 = {
   readonly type: "system_notice";
   readonly message: string;
   readonly level?: "info" | "warning" | "error" | undefined;
-  readonly mcpSignIn?: { readonly server: string } | undefined;
+  readonly mcpSignIn?: { readonly server: string; readonly requested?: true } | undefined;
 };
 
 export type Wire116 = {
@@ -1916,6 +1917,8 @@ export type Wire176 = {
         readonly headers?: globalThis.ReadonlyArray<Wire177> | undefined;
         readonly oauth?: {
           readonly clientId: string;
+          readonly issuer?: string;
+          readonly tokenEndpoint?: string;
           readonly clientSecret?: {
             readonly value?: Wire33;
             readonly sensitive?: Wire7;
@@ -3336,9 +3339,11 @@ export type ServerSettings = {
       }
     | undefined;
   readonly projectSettingsFolded?: Wire7;
+  readonly providerDisplayNamesMigrated?: Wire7;
   readonly enableAgentDeviceAccess?: Wire7;
   readonly enableDeviceSupport?: Wire7;
   readonly deviceOnboardingCompleted?: Wire7;
+  readonly githubStarPromptDismissed?: Wire7;
   readonly deviceHosts?: Wire159 | undefined;
   readonly easDeviceHosts?: Wire160 | undefined;
   readonly simlockDeviceHosts?: Wire161 | undefined;
@@ -3356,6 +3361,7 @@ export type ServerSettings = {
   readonly workflowsEnabled?: Wire7;
   readonly workflowSkippedRunsKept?: number | undefined;
   readonly promptSuggestionsEnabled?: Wire7;
+  readonly mcpGatewayEnabled?: Wire7;
   readonly sidebarAutoSettleKeepPullRequests?: Wire7;
   readonly sidebarAutoSettleOnMerge?: Wire7;
   readonly backgroundActivity?:
@@ -3534,6 +3540,7 @@ export type ServerSettingsPatch = {
   readonly enableAgentDeviceAccess?: boolean;
   readonly enableDeviceSupport?: boolean;
   readonly deviceOnboardingCompleted?: boolean;
+  readonly githubStarPromptDismissed?: boolean;
   readonly deviceHosts?: Wire159;
   readonly easDeviceHosts?: Wire160;
   readonly simlockDeviceHosts?: Wire161;
@@ -3553,6 +3560,7 @@ export type ServerSettingsPatch = {
   readonly workflowsEnabled?: boolean;
   readonly workflowSkippedRunsKept?: number;
   readonly promptSuggestionsEnabled?: boolean;
+  readonly mcpGatewayEnabled?: boolean;
   readonly backgroundActivity?: {
     readonly schemaVersion?: 1;
     readonly profile?: Wire165;

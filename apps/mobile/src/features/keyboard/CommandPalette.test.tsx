@@ -55,7 +55,7 @@ vi.mock("../../components/ui/RowPressable", () => ({
 vi.mock("../../lib/reserved-regions", () => ({
   deriveBottomControlInsets: () => ({ left: 0, right: 0, top: 0, bottom: 0 }),
 }));
-vi.mock("../../native/native-layout-metrics", () => ({ useNativeLayoutMetrics: () => ({}) }));
+vi.mock("../../native/native-layout-metrics", () => ({ useNativeLayoutMetrics: () => null }));
 vi.mock("../../native/T3KeyboardCommands", () => ({ T3KeyboardCommands: Wrap }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => [],

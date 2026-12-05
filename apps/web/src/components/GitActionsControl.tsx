@@ -121,7 +121,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsActionManager, vcsEnvironment, vcsStatusRevalidation } from "~/state/vcs";
 import { randomUUID } from "~/lib/utils";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { joinDiffFilePath } from "~/diffFileActions";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
@@ -455,7 +455,7 @@ interface PublishRepositoryDialogProps {
   readonly offeredProviders: OfferedSourceControlProviders | undefined;
 }
 
-export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
+function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const gt = useGT();
   const messages = useMessages();
   const openLink = useOpenLink(props.threadRef);
@@ -1439,7 +1439,7 @@ function CheckoutGitActionsControl({
       });
       return;
     }
-    const target = resolvePathLinkTarget(filePath, workingTreeRoot);
+    const target = joinDiffFilePath(workingTreeRoot, filePath);
     void (async () => {
       const result = await openInPreferredEditor(target);
       if (result._tag === "Success" || isAtomCommandInterrupted(result)) {

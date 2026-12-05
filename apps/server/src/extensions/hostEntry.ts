@@ -12,7 +12,7 @@ export async function extensionHostEntry(directory: string): Promise<string> {
   );
   if (!NodeSea.isSea() && source.pathname.endsWith(".ts")) return NodeURL.fileURLToPath(source);
   const code = NodeSea.isSea()
-    ? Buffer.from(NodeSea.getAsset("extension-host.mjs"))
+    ? Buffer.from(NodeSea.getAsset("hostMain.mjs"))
     : await NodeFSP.readFile(source);
   const digest = NodeCrypto.createHash("sha256").update(code).digest("hex");
   const target = NodePath.join(directory, `${digest}.mjs`);

@@ -15,7 +15,7 @@ import { filesystemEnvironment } from "../../state/filesystem";
 import { environmentSession } from "../../state/session";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
-import { isMissingCloneParentBrowseFailure } from "./AddProjectScreen.logic";
+import { isMissingCloneParentBrowseFailure } from "@t3tools/client-runtime/operations/projects";
 import { SectionTitle, ListSection, ListRow } from "./ProjectForm";
 
 export function FolderBrowser(props: {
