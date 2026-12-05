@@ -7,9 +7,29 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import { build } from "vite-plus";
+import { build, type Plugin } from "vite-plus";
 
 const nitroRoot = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
+const nitroPackageJson = NodePath.join(nitroRoot, "package.json");
+const nitroTsconfig = NodePath.join(nitroRoot, "tsconfig.json");
+
+// Entries live in apps/mobile, whose node_modules is absent under filtered installs
+// (`--filter=@t3tools/mobile-nitro...`). Fall back to resolving bare specifiers from nitroRoot.
+const resolveFromNitroRoot: Plugin = {
+  name: "resolve-from-nitro-root",
+  resolveId(source, importer, options) {
+    if (
+      !importer ||
+      importer === nitroPackageJson ||
+      source.startsWith(".") ||
+      source.startsWith("\0") ||
+      NodePath.isAbsolute(source)
+    ) {
+      return null;
+    }
+    return this.resolve(source, nitroPackageJson, { ...options, skipSelf: true });
+  },
+};
 
 const targets = [
   {
@@ -26,8 +46,11 @@ const targets = [
 
 for (const target of targets) {
   const result = await build({
+    root: nitroRoot,
+    tsconfig: nitroTsconfig,
     configFile: false,
     logLevel: "silent",
+    plugins: [resolveFromNitroRoot],
     build: {
       write: false,
       target: "es2022",
