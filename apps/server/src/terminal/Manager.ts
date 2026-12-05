@@ -1747,6 +1747,17 @@ function shouldExcludeTerminalEnvKey(key: string): boolean {
   return TERMINAL_ENV_BLOCKLIST.has(normalizedKey);
 }
 
+// Unset names are applied as a set (case-insensitively on Windows), so order and duplicates
+// must not count as a change to the shell environment.
+function normalizedRuntimeUnsetEnv(
+  unsetEnv: ReadonlyArray<string> | undefined,
+  platform: NodeJS.Platform,
+): ReadonlyArray<string> {
+  if (!unsetEnv || unsetEnv.length === 0) return [];
+  const names = unsetEnv.map((name) => (platform === "win32" ? name.toUpperCase() : name));
+  return [...new Set(names)].toSorted();
+}
+
 function createTerminalSpawnEnv(
   baseEnv: NodeJS.ProcessEnv,
   runtimeEnv: Record<string, string> | null | undefined,
@@ -3653,7 +3664,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         hasRunningSubprocess: false,
         childCommandLabel: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
-        runtimeUnsetEnv: input.unsetEnv ?? [],
+        runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
         stopOnSettle: input.stopOnSettle ?? false,
         startupError: null,
       };
@@ -3686,7 +3697,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const liveSession = existing;
     if (input.stopOnSettle !== undefined) liveSession.stopOnSettle = input.stopOnSettle;
     const nextRuntimeEnv = normalizedRuntimeEnv(input.env);
-    const nextRuntimeUnsetEnv = input.unsetEnv ?? [];
+    const nextRuntimeUnsetEnv = normalizedRuntimeUnsetEnv(input.unsetEnv, platform);
     const currentRuntimeEnv = liveSession.runtimeEnv;
     const targetCols = input.cols ?? liveSession.cols;
     const targetRows = input.rows ?? liveSession.rows;
