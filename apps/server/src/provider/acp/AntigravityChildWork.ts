@@ -188,6 +188,7 @@ interface InvokeRecord {
 }
 
 const NATIVE_ID = /^[A-Za-z0-9-]{1,64}$/;
+const SUBAGENT_IDLE_NOTICE = /^Subagent ([A-Za-z0-9-]{1,64}) has gone idle\./;
 
 /** Undefined for steps this reader cannot decode, so they never count as proof. */
 const safely =
@@ -1289,9 +1290,12 @@ function lastReportTimes(parentInbox: ReadonlyArray<ChildMessage>) {
   const reported = new Map<string | undefined, number>();
   for (const message of parentInbox) {
     // A child that ends its turn without send_message is reported by the runtime's
-    // "has gone idle" notice, which names the child only in its metadata.
+    // "has gone idle" notice; agy 1.5.18 may name the child only in its content.
     const childId =
-      message.sender === "system" ? message.sourceMetadata?.conversationId : message.sender;
+      message.sender === "system"
+        ? (message.sourceMetadata?.conversationId ??
+          SUBAGENT_IDLE_NOTICE.exec(message.content ?? "")?.[1])
+        : message.sender;
     const time = messageTime(message, Number.POSITIVE_INFINITY);
     reported.set(childId, Math.max(reported.get(childId) ?? Number.NEGATIVE_INFINITY, time));
   }
