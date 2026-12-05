@@ -78,6 +78,7 @@ import { IssueRefArgs, issueRefKey, toIssueRef, toIssueScopeRef } from "./issueR
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
+import { readableFailure } from "../pullRequest/quickActions.ts";
 
 const BODY_SUBJECT = "__body__";
 
@@ -490,7 +491,8 @@ export class WriteIssue extends Command.Service<WriteIssue>()("issues/WriteIssue
             onFailure: (error) =>
               IssueDetailPanelMessage.FailedWriteIssue({
                 write,
-                message: SourceControlApi.describeSourceControlError(error),
+                message:
+                  readableFailure(error) ?? SourceControlApi.describeSourceControlError(error),
               }),
           }),
         );
