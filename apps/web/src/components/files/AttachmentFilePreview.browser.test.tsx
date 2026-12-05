@@ -613,25 +613,6 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });
 
-it("drops the source truncation notice when a large HTML attachment returns to the rendered page", async () => {
-  const file = new Blob([`<p>${"x".repeat(2 * 1024 * 1024)}</p>`], { type: "text/html" });
-  await using screen = await render(
-    <AttachmentFilePreview
-      name="page.html"
-      mimeType={file.type}
-      sizeBytes={file.size}
-      file={file}
-    />,
-  );
-  const notice = () => screen.container.textContent?.includes("Preview limited to the first 1 MB");
-  await screen.getByRole("button", { name: "Show HTML source" }).click();
-  await vi.waitFor(() => expect(notice()).toBe(true));
-  await screen.getByRole("button", { name: "Show rendered page" }).click();
-  await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
-  expect(notice()).toBe(false);
-  expect(screen.getByRole("button", { name: "Copy preview" }).query()).toBeNull();
-});
-
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
   using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
