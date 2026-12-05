@@ -427,7 +427,7 @@ function OptionToggleRow(props: {
         {props.label}
       </Text>
       <View layout={{ flexGrow: 1 }} />
-      <SwitchGlyph on={props.value} disabled={false} />
+      <SwitchGlyph classic on={props.value} disabled={false} />
     </Pressable>
   );
 }

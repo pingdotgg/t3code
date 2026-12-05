@@ -306,6 +306,16 @@ describe("buildProjectGroups", () => {
     );
     expect(representativeOf([archivedTool, app])).toBe("old-tool");
 
+    const archivedRoot = { ...root, archivedAt: "2026-04-01T00:00:00.000Z" };
+    expect(representativeOf([archivedRoot, app, remoteRoot])).toBe("remote-root");
+    expect(representativeOf([archivedRoot, remoteApp], environmentId)).toBe("remote-app");
+    expect(
+      representativeOf(
+        [archivedRoot, { ...remoteApp, archivedAt: "2026-04-01T00:00:00.000Z" }],
+        environmentId,
+      ),
+    ).toBe("workspace");
+
     // A new thread with no current or last-used project starts from the first project's group.
     const all = [archivedTool, app, remoteApp, remoteRoot, root];
     expect(resolveGroupDefaultProject(archivedTool, all, settings("repository")).id).toBe(

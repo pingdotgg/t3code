@@ -29,6 +29,8 @@
   "df7afcdf1b878813": "Escolha uma issue na barra lateral para lê-la.",
   "419f0d628cf40808": "Branch",
   "0311ad49db915a1c": "Repositórios",
+  "727ca118d2b4c130": "Escolher projeto",
+  "276c164b589875ce": "Ambiente",
   "0b03bc2c5d351a8e": "Arquivos alterados",
   "a979130bd6707a45": ["Alterações do #", ["number"]],
   "6ed5a11175fd54c4": ["Parada ", ["position"]],
@@ -924,7 +926,6 @@
   "1492ec5f1b946150": "Não foi possível fazer checkout do branch.",
   "53bd5713144c647c": "Branch base",
   "2c810fe24aa3cabc": "Encontrar um branch",
-  "d29e9f753448b92b": "Busca o branch base e inicia o worktree a partir do remoto.",
   "1e665270ce85b8a5": "Iniciar a partir do remoto",
   "dad6d03305812b15": "Esta conexão não pode trocar de branch.",
   "e2735f656cbb57ce": "Carregando branches…",
@@ -933,27 +934,58 @@
   "cf7962a96a14d4ef": "Nenhum branch disponível",
   "7d57a302bcf7ca5d": "Trocando…",
   "b36c9a25b2565d47": "Em checkout em outro worktree",
+  "63017a5a1c6eb4e8": "Offline",
+  "55393098bd856131": ["Próxima reconexão às ", ["time"]],
+  "25182e5ca205e3b4": "Reconectar agora",
+  "d485924edc843cf7": "Não foi possível começar sem projeto",
+  "e899c19bd86a5f78": "Não foi possível criar a pasta das threads sem projeto.",
+  "985e9f1dac7c604e": "Pesquisar projetos",
+  "6a34c0d17c259cc9": "Nenhum projeto",
+  "b9a1a613925b45ad": "Iniciar uma tarefa sem projeto",
+  "784b49560c5d717d": "Ainda não há projetos",
+  "331454758e2521c6": "Adicionar novo projeto",
+  "63c57b7d07576ea9": "Começar sem projeto",
+  "fb17f286078b53e1": "Nenhum projeto correspondente",
+  "494dc2579df043ac": "Tente outro nome de projeto ou caminho de workspace.",
+  "57068f635a61dfa4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " workspace"],
+        "other": [["count"], " workspaces"]
+      }
+    ]
+  ],
   "c06519791743846f": "Carregando repositórios…",
   "93d59b8f1587be26": "Este projeto não rastreia nenhum repositório",
   "327bba2f0381e93b": "Escolha os repositórios em que esta thread trabalha.",
   "d8a076d180a42eeb": "Cada um recebe seu próprio worktree no branch da thread.",
   "9dd213c5175c8eca": "Selecionar tudo",
   "7a06c344a44a1337": "Desmarcar tudo",
-  "d485924edc843cf7": "Não foi possível começar sem projeto",
-  "e899c19bd86a5f78": "Não foi possível criar a pasta das threads sem projeto.",
-  "6a34c0d17c259cc9": "Nenhum projeto",
-  "ae9e5bc012cf5d72": "Adicionar projeto…",
-  "727ca118d2b4c130": "Escolher projeto",
-  "276c164b589875ce": "Ambiente",
   "92be104537cb5f65": "Iniciando a thread…",
   "7787148f1b8bc2dd": "Aguarde a clonagem do projeto terminar.",
   "ff8f9123d05a95f9": "Ainda lendo os branches do projeto.",
   "90f531e74be9f1ea": ["O que vamos construir em ", ["project"], "?"],
+  "4cea84cc88f5c326": [
+    [
+      "term",
+      "select",
+      {
+        "cr": ["Da solicitação de alteração #", ["number"]],
+        "mr": ["Do MR #", ["number"]],
+        "other": ["Do PR #", ["number"]]
+      }
+    ]
+  ],
+  "d7d9a6b08c864eaf": "Escolher branch",
+  "9b49799013d1999f": ["De ", ["branchName"], " (remoto)"],
+  "9f1dabe030d1d7d5": ["De ", ["branchName"]],
+  "f164c9289b344ca4": ["em ", ["label"]],
   "688481c7d3782a33": "Novo worktree",
   "83a00a8b00f571db": "Checkout atual",
-  "9f1dabe030d1d7d5": ["De ", ["branchName"]],
-  "8731715f1dd2fde8": "HEAD desanexado",
-  "e328d0571b97557b": "Cada um a partir do seu branch padrão",
+  "715bb3406a22f84d": "Cada repositório começa a partir do seu próprio branch padrão",
+  "5f0a36b3db7db055": "Abrir arquivos",
   "265adff271fa10c4": "Conecte um ambiente em Configurações para iniciar uma thread.",
   "428b15e099f9b590": "Choose a project to start a new thread.",
   "3d7a303d3e2151e2": "Iniciando…",
@@ -968,6 +1000,17 @@
   "870b48c4ace8376f": ["Clone de ", ["name"], " cancelado"],
   "0d56a11efaf66ce6": ["Falha ao clonar ", ["name"]],
   "006696ad3b4cd3fd": "Remover projeto",
+  "a788b88c997a29aa": "Git indisponível",
+  "776aa8e1314f266d": "Este workspace não é um repositório git.",
+  "9ca614fdc51fd59d": "Esta conexão não pode alterar o controle de versão.",
+  "31e290fc869d43cb": "A ação do Git falhou",
+  "cf20397fb465d00d": "Escolha um branch de feature",
+  "94518658fce7d46b": "Troque de branch antes de publicar as alterações deste rascunho.",
+  "36dae310b3c1b364": "Disponível após a primeira mensagem",
+  "71c90c732af1b506": "Controles do Git",
+  "8731715f1dd2fde8": "HEAD desanexado",
+  "4c90a3a03d1720a2": "Esta ação não está disponível.",
+  "40676cb9dd979252": "Mais",
   "8d24ceefd60e376d": [["url"], " falhou: ", ["detail"]],
   "8644905e6409f91f": [["url"], " falhou"],
   "8312a274eac915b3": ["O ambiente retornou HTTP ", ["status"], "."],
@@ -2458,7 +2501,6 @@
   "6fd8b0f580e69288": "Shortcuts",
   "3dd3065dbcc29dd1": "Open command palette",
   "3c5d787d0d7f483a": "Jump to thread",
-  "5f0a36b3db7db055": "Abrir arquivos",
   "20651692094c6a10": "Next machine",
   "e98b74aba820f414": "Agrupar por repositório",
   "ce4805a94237702f": "Repositórios correspondentes aparecem como um único projeto.",
@@ -2558,6 +2600,7 @@
   "e0aa6fd386bfdbbc": "Nova thread a cada execução",
   "8ff45796457632f4": ["Thread ", ["id"]],
   "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "d29e9f753448b92b": "Busca o branch base e inicia o worktree a partir do remoto.",
   "1d682d16a7fd7437": "Este projeto não está mais disponível.",
   "715e17fded39a77a": "No branches found",
   "1a1bbef01a4c2aaf": "Destino",
@@ -3599,7 +3642,6 @@
   "dbdf2bf688ab29ef": "Parar",
   "82da957e7e4f0b27": "Não foi possível parar o workflow",
   "00dc6c25d399e444": "Não foi possível parar o agente",
-  "f164c9289b344ca4": ["em ", ["label"]],
   "db457aeeb32629cc": "Nenhum agente neste turno.",
   "c0ba1ec68e4e3faf": "Comando",
   "56a4f42d7088ad75": "Monitor",
@@ -4185,7 +4227,6 @@
   "63a7449d504a9ef5": "Executar a ação no branch padrão?",
   "8194c737edcbe310": "Escolha como continuar.",
   "35c210355b70166d": "Branch de feature e continuar",
-  "9ca614fdc51fd59d": "Esta conexão não pode alterar o controle de versão.",
   "6a502a32df5c6bd4": [
     [
       "count",
@@ -4266,7 +4307,6 @@
   "bdb94d9f79978c6b": "Ver branches e worktrees",
   "cd3933c4d1740135": "Worktree",
   "37266f9174b14d46": "Ver",
-  "31e290fc869d43cb": "A ação do Git falhou",
   "0fa16fcdb2476ac4": "Atualizando o status do controle de versão",
   "b743103d5dc5c071": "Não foi possível atualizar",
   "86d82205f1fe5f7b": "Falha ao atualizar o status do git.",
@@ -4347,19 +4387,14 @@
       }
     ]
   ],
-  "a788b88c997a29aa": "Git indisponível",
-  "776aa8e1314f266d": "Este workspace não é um repositório git.",
   "02cf4a61e9322e9f": "Não foi possível mesclar de volta",
   "84d24bf68d37e3e5": "Worktrees de repositório",
-  "4c90a3a03d1720a2": "Esta ação não está disponível.",
   "724655f2f371ad8d": "Diffs dos turnos",
   "6903fa29c0537efd": "Diffs dos turnos e alterações do worktree",
   "95f83c7a8fca3def": "Mesclar de volta na origem",
   "4cdb2df34a972b7a": "Leva o turno mais recente desta thread para a origem dela",
-  "40676cb9dd979252": "Mais",
   "2a91e070e09c10f2": "Commit, branches, repositórios",
   "0bd50ddaa62021e1": "Commit, arquivos, branches",
-  "71c90c732af1b506": "Controles do Git",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread em ", ["machine"]],
   "921d084f1108785b": "Máquina",
@@ -10385,6 +10420,7 @@
   "aa738d5fa6a52e05": "Esta conexão não pode alterar anexos.",
   "887ada5ce3e05577": "Remova os anexos do editor de mensagens antes de editar esta mensagem.",
   "47405be6479f2642": "Thread",
+  "3326a14ee3ac5341": "Adicionar ao chat",
   "3751256d2cd6d469": "Copiar caminho completo",
   "a8d56811af708de0": "Copiar caminho relativo",
   "e3c66e03f487e479": "Copiar URL",
@@ -10748,6 +10784,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Não foi possível salvar a mensagem da fila",
+  "023ea5007bca3f66": "Aguarde a conclusão das alterações no rascunho antes de salvar.",
   "452f59906fb9d03b": "Adicione uma mensagem",
   "42e35a6d1296e101": "Anexos demais",
   "84c79b5ed7054100": "Mensagem na fila não atualizada",
@@ -10758,8 +10796,6 @@
     ["btw"],
     " para salvá-la."
   ],
-  "ee73f305272c8fa9": "Não foi possível salvar a mensagem da fila",
-  "023ea5007bca3f66": "Aguarde a conclusão das alterações no rascunho antes de salvar.",
   "bec1ad1f8e0c8823": "Sua edição continua no editor de mensagens.",
   "6523120a122f473a": "Contexto demais",
   "13e193600720c760": "Chat paralelo não iniciado",
@@ -11088,7 +11124,6 @@
   ],
   "2677b2dcc81ecb76": "Mostrar código-fonte",
   "c308e920ea5b5be3": "Mostrar pré-visualização",
-  "3326a14ee3ac5341": "Adicionar ao chat",
   "875b2caa1031dd9a": "Salvar arquivo",
   "6df2107ecf71b549": "Grande demais para pré-visualizar",
   "c2907381c6545c71": "Não foi possível ler este arquivo",
@@ -12143,7 +12178,6 @@
       "v": "v"
     }
   ],
-  "36dae310b3c1b364": "Disponível após a primeira mensagem",
   "cd33167e7c49cac0": "Esta ação precisa de uma thread salva.",
   "bd011a70a5d3a000": "Não foi possível fazer pull",
   "4e0710d19dfc2e7e": "Enviar este relatório para a equipe do T3?",
@@ -12298,10 +12332,8 @@
   "292cccd1075abd6e": "O provedor não tem registro de quais subagentes esta chamada iniciou.",
   "9c1ae7fa9c9b2d0d": "As etapas anteriores não são mostradas.",
   "19074843c7d134dc": "Nenhuma transcrição ainda.",
-  "63017a5a1c6eb4e8": "Offline",
   "49c9b8a07b7e7cf2": ["Ocultar detalhes da conexão de ", ["title"]],
   "c13537d20c3ff6a9": ["Mostrar detalhes da conexão de ", ["title"]],
-  "25182e5ca205e3b4": "Reconectar agora",
   "dd4665158847ac53": "Limpar pesquisa de branches",
   "7428cee66ea1309a": [
     "Próxima reconexão às ",
@@ -12350,7 +12382,6 @@
   "3a3930717d8d73b4": "Seu rascunho está salvo neste dispositivo. Conecte-se a um ambiente para escolher o primeiro modelo.",
   "8110118e77641eb1": "Adicione um ambiente antes de criar uma tarefa.",
   "bcac0eb9a240997a": "Carregando projetos do ambiente salvo.",
-  "985e9f1dac7c604e": "Pesquisar projetos",
   "ead55509946ea5e7": "Escolha um projeto para o que você compartilhou",
   "993aae06fd910ae5": "Escolha um projeto para a imagem que você compartilhou",
   "220234895929e582": "Escolha um projeto para o arquivo que você compartilhou",
@@ -12378,19 +12409,6 @@
   "c8167d85aa7c6334": "Não foi possível trocar de projeto",
   "37f13f7bf80e0cb6": "Não foi possível atualizar a reserva do conteúdo compartilhado.",
   "65981672e5826f72": "Não foi possível carregar os rascunhos salvos. Tente novamente.",
-  "b9a1a613925b45ad": "Iniciar uma tarefa sem projeto",
-  "331454758e2521c6": "Adicionar novo projeto",
-  "63c57b7d07576ea9": "Começar sem projeto",
-  "57068f635a61dfa4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " workspace"],
-        "other": [["count"], " workspaces"]
-      }
-    ]
-  ],
   "cf13d3cec58613fb": "Nenhum projeto",
   "f2114d3e53c54952": "Iniciar uma tarefa sem projeto",
   "7299e21472c048ce": "Nenhum projeto correspondente",
@@ -12582,8 +12600,6 @@
   "7635dd64bbbe10ec": "Abrir automação",
   "36e611becc48c0fc": "Nenhum script do projeto",
   "e4cc0c9d2dab4b7a": "Este projeto ainda não tem scripts salvos",
-  "cf20397fb465d00d": "Escolha um branch de feature",
-  "94518658fce7d46b": "Troque de branch antes de publicar as alterações deste rascunho.",
   "ff14af278ec777a8": ["Dispensar a mensagem de ", ["guestName"]],
   "8f08cbfce09b2162": ["Enviar a mensagem de ", ["guestName"]],
   "fc276e57fc0e5c99": "Não foi possível compartilhar o link",
@@ -12760,19 +12776,6 @@
     ]
   ],
   "3156e97be5954f86": "Worktree atual",
-  "4cea84cc88f5c326": [
-    [
-      "term",
-      "select",
-      {
-        "cr": ["Da solicitação de alteração #", ["number"]],
-        "mr": ["Do MR #", ["number"]],
-        "other": ["Do PR #", ["number"]]
-      }
-    ]
-  ],
-  "d7d9a6b08c864eaf": "Escolher branch",
-  "9b49799013d1999f": ["De ", ["branchName"], " (remoto)"],
   "f7f2709e6c390635": "Não foi possível trocar de máquina",
   "432b9348e3be0d06": "O servidor não conseguiu preparar a triagem.",
   "d709f5b9ca38b7d9": "Enviando…",
