@@ -285,7 +285,7 @@ it.effect(
       assert.isTrue(h.closedBeforeTerminal());
       assert.deepEqual(h.terminalSpawn(), {
         shell: "/managed/agent",
-        args: ["--acp", "login"],
+        args: ["login"],
         cwd: "/workspace",
         cols: 80,
         rows: 24,
@@ -323,6 +323,15 @@ it.effect(
       assert.deepEqual(h.started, [3]);
       assert.deepEqual(h.changed, [true]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("keeps the agent's launch args when the terminal method has no args", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness({ id: "terminal", name: "Terminal", type: "terminal" as const });
+    yield* h.controller.start("owner", Effect.void, "terminal");
+    yield* h.phase("waiting");
+    assert.deepEqual(h.terminalSpawn()?.args, ["--acp"]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("cancels the login PTY and rejects further terminal input", () =>
