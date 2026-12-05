@@ -1913,7 +1913,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c1b8402ec 100644
+index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..2fbf6b22c8cb66f13ccdccd9642113da83185973 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,59 @@
@@ -1988,10 +1988,17 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
    private var contentPadding: EdgeInsets? = null
    private var appliedPaddingDensity: Double? = null
    private var appliedCrossAxisSize = 0.0
-@@ -48,16 +85,139 @@ class HybridListView private constructor(
+@@ -46,18 +83,145 @@ class HybridListView private constructor(
+   private var nextCellId = 0
+   private var nextItemId = 0L
    private val viewTypes = mutableMapOf<String, Int>()
-   private val applyUpdate = Runnable { applyPendingUpdates() }
- 
+-  private val applyUpdate = Runnable { applyPendingUpdates() }
++  // Binding a row calls into JS, which the host is detached from while its Activity is recreated.
++  private val applyUpdate: Runnable = Runnable {
++    if (isClosed || RuntimeResources.isActive) applyPendingUpdates()
++    else RuntimeResources.whenActive { handler.post(applyUpdate) }
++  }
++
 +  private var _anchorsToEnd = false
 +  private var pinnedToEnd = false
 +  private var userDragging = false
@@ -2092,7 +2099,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
 +  private fun reportDistanceFromEnd() {
 +    distanceFromEndListener?.invoke(computeDistanceFromEndPx())
 +  }
-+
+ 
    init {
      nativeState.bind(this)
      RuntimeResources.register(this)
@@ -2129,7 +2136,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
      })
      recyclerView.clipToPadding = false
      recyclerView.isVerticalScrollBarEnabled = true
-@@ -82,7 +242,9 @@ class HybridListView private constructor(
+@@ -82,7 +246,9 @@ class HybridListView private constructor(
  
    override fun setHorizontal(horizontal: Boolean) {
      val orientation = if (horizontal) RecyclerView.HORIZONTAL else RecyclerView.VERTICAL
@@ -2140,7 +2147,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
    }
  
    override fun setRefreshControl(onRefresh: Callback<() -> Unit>, refreshing: Boolean, offset: Double, tint: Double?) {
-@@ -109,6 +271,8 @@ class HybridListView private constructor(
+@@ -109,6 +275,8 @@ class HybridListView private constructor(
      control.addView(recyclerView)
      shell.addView(control)
      refreshLayout = control
@@ -2149,7 +2156,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
      scheduleApply()
      return control
    }
-@@ -122,6 +286,8 @@ class HybridListView private constructor(
+@@ -122,6 +290,8 @@ class HybridListView private constructor(
      shell.addView(recyclerView)
      refreshLayout = null
      refreshOffset = null
@@ -2158,7 +2165,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
      scheduleApply()
    }
  
-@@ -169,6 +335,7 @@ class HybridListView private constructor(
+@@ -169,6 +339,7 @@ class HybridListView private constructor(
      require(validTop && validRight && validBottom && validLeft) {
        "List contentPadding edges must be finite and non-negative."
      }
@@ -2166,7 +2173,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
      contentPadding = padding
      appliedPaddingDensity = null
      scheduleApply()
-@@ -217,25 +384,30 @@ class HybridListView private constructor(
+@@ -217,25 +388,30 @@ class HybridListView private constructor(
      isApplyScheduled = false
      isApplying = true
      try {
@@ -2205,7 +2212,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -246,20 +418,42 @@ class HybridListView private constructor(
+@@ -246,20 +422,42 @@ class HybridListView private constructor(
        appliedCrossAxisSize = crossAxisSize
        val snapshot = pendingSnapshot
        pendingSnapshot = null
@@ -2228,7 +2235,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
          layoutManager.scrollToPositionWithOffset(anchorPosition, 0)
 +        needsContentLayout = true
 +      }
-+      if (needsContentLayout || hasAnchor) {
++      if (needsContentLayout || hasAnchor || (refreshLayout ?: recyclerView).isLayoutRequested) {
 +        val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
 +        val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
 +        val content = refreshLayout ?: recyclerView
@@ -2256,7 +2263,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -267,6 +461,7 @@ class HybridListView private constructor(
+@@ -267,6 +465,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -2264,7 +2271,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
        }
      } finally {
        isApplying = false
-@@ -276,6 +471,7 @@ class HybridListView private constructor(
+@@ -276,6 +475,7 @@ class HybridListView private constructor(
  
    private fun clearNativeDataSource() {
      needsClearDataSource = false
@@ -2272,7 +2279,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -294,7 +490,11 @@ class HybridListView private constructor(
+@@ -294,7 +494,11 @@ class HybridListView private constructor(
      val next = snapshot.items.map { descriptor ->
        val previousItem = previousById[descriptor.id]
        val stableId = previousItem?.stableId ?: nextItemId++
@@ -2285,15 +2292,18 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -334,6 +534,7 @@ class HybridListView private constructor(
+@@ -334,7 +538,10 @@ class HybridListView private constructor(
    override fun close() {
      if (isClosed) return
      isClosed = true
 +    ListScrollActivity.setScrolling(recyclerView, false)
      shell.onLayoutRequested = null
++    // The runtime drops an update it was holding for reattachment, and the cleanup has to be scheduled anew.
++    isApplyScheduled = false
      clearRefreshControl()
      clearDataSource()
-@@ -377,13 +578,20 @@ class HybridListView private constructor(
+     RuntimeResources.unregister(this)
+@@ -377,13 +584,20 @@ class HybridListView private constructor(
        val availableHeight = if (horizontal) appliedCrossAxisSize else null
        val width = descriptor.width ?: availableWidth
        val height = descriptor.height ?: availableHeight
@@ -2321,7 +2331,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
        renderer.callSync(cellId, holder.container, descriptor.id, index)
      }
    }
-@@ -405,7 +613,11 @@ class HybridListView private constructor(
+@@ -405,7 +619,11 @@ class HybridListView private constructor(
      view: CellView,
      val container: HybridView,
      val cellId: Int,
@@ -2334,7 +2344,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
  
    private class CellView(context: Context, private val content: ViewState) : ViewGroup(context) {
      init {
-@@ -432,9 +644,12 @@ class HybridListView private constructor(
+@@ -432,9 +650,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -2348,7 +2358,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -443,8 +658,13 @@ class HybridListView private constructor(
+@@ -443,8 +664,16 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -2356,7 +2366,10 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
 -      onLayoutRequested?.invoke()
 +      val w = r - l
 +      val h = b - t
-+      if (changed || w != lastWidth || h != lastHeight) {
++      // Only the list's own pass lays out its content. A request left pending there keeps a
++      // recreated Activity from drawing, because it waits for every layout before its first frame.
++      val contentRequested = getChildAt(0)?.isLayoutRequested == true
++      if (changed || w != lastWidth || h != lastHeight || contentRequested) {
 +        lastWidth = w
 +        lastHeight = h
 +        onLayoutRequested?.invoke()
@@ -2364,6 +2377,27 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..eef06496ea2ef08f796d1a2347a3de7c
      }
    }
  
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
+index af9c2606c0fcecf35d4631ece96585a928b5faf7..47626001c40d9ba8781a287f669b7d5c2b6e8f9f 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
+@@ -30,12 +30,14 @@ private constructor(
+     if (isSplashScreenHeld) return true
+     val view = controller.rootState.view
+     if (view.isAttachedToWindow == false || view.isLaidOut == false) return true
+-    return hasPendingLayout(view)
++    // A layout request the window will run has reached the root. Setting a frame clears a view's
++    // request but not its descendants', so one below a view without a request never runs, and
++    // waiting for it left a recreated Activity blank.
++    return view.isLayoutRequested || hasPendingLayout(view)
+   }
+ 
+   private fun hasPendingLayout(view: View): Boolean {
+     if (view.visibility == View.GONE) return false
+-    if (view.isLayoutRequested) return true
+     if (view is NitroViewGroup && view.hasPendingLayout) return true
+     if (view is ViewGroup) {
+       for (index in 0 until view.childCount) {
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 index 2fce484c7c009b127135e2fa33ce62a3fbb423a4..1d261377aee7ab73278fbccfdac331ea4dfd254f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
