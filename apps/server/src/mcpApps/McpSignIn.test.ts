@@ -234,11 +234,12 @@ it.effect("keeps a provider session another thread still works on", () =>
 const toolsHarness = (enabled: boolean, options: { readonly signOutFails?: boolean } = {}) => {
   // `old` is switched off in settings but still holds T3's sign-in.
   const signedIn = new Set<string>(["old"]);
-  const calls = { policyChanged: 0 };
+  const calls = { serverChanged: [] as Array<string> };
   const layer = McpSignIn.layer.pipe(
     Layer.provide(
       Layer.mock(McpGateway.McpGateway)({
-        policyChanged: Effect.sync(() => void calls.policyChanged++),
+        serverChanged: (name) => Effect.sync(() => void calls.serverChanged.push(name)),
+        threadsOffering: () => Effect.succeed([]),
       }),
     ),
     Layer.provide(
@@ -357,7 +358,8 @@ it.effect("signs a server in and out from Settings, and only while T3 can serve 
     yield* service.gatewaySignOut(logs);
     const signedOut = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
     assert.strictEqual(signedOut?.signIn, "signed-out");
-    assert.strictEqual(calls.policyChanged, 1);
+    // Only that server's relays end.
+    assert.deepStrictEqual(calls.serverChanged, ["logs"]);
 
     // Nothing to sign in for a command server, plain HTTP off this machine, or with Labs off.
     for (const name of ["files", "plain"]) {

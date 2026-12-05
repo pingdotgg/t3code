@@ -263,6 +263,25 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  /**
+   * After T3 signs a server in: a server already routed takes the new grant on its next request,
+   * but a provider that failed it at startup has to connect it again, in the same session. One the
+   * agent still holds natively needs its session reopened through the gateway.
+   */
+  const connectSignedIn = Effect.fn("McpSignIn.connectSignedIn")(function* (
+    input: ProviderMcpSignInStartInput,
+  ) {
+    const routed = Option.isSome(gateway)
+      ? yield* gateway.value.routes(input.threadId, input.server)
+      : false;
+    if (!routed) return yield* reopenThroughGateway(input);
+    const live = yield* resolve(input).pipe(Effect.option);
+    if (Option.isNone(live)) return;
+    const reconnect = live.value.mcpSignIn.reconnect;
+    if (reconnect === undefined) return yield* reopenThroughGateway(input);
+    yield* reconnect({ providerThread: live.value.providerThread, server: input.server });
+  });
+
   const complete = Effect.fn("McpSignIn.complete")(
     function* (input: ProviderMcpSignInCompleteInput) {
       const key = ownerKey(input);
@@ -281,27 +300,7 @@ const make = Effect.gen(function* () {
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
-        // A server already routed takes the new grant on its next request, but a provider that
-        // failed it at startup has to connect it again, in the same session. One the agent still
-        // holds natively needs its session reopened through the gateway.
-        const routed = Option.isSome(gateway)
-          ? yield* gateway.value.routes(input.threadId, input.server)
-          : false;
-        if (routed) {
-          const live = yield* resolve(input).pipe(Effect.option);
-          if (Option.isSome(live)) {
-            const reconnect = live.value.mcpSignIn.reconnect;
-            if (reconnect === undefined) yield* reopenThroughGateway(input);
-            else {
-              yield* reconnect({
-                providerThread: live.value.providerThread,
-                server: input.server,
-              });
-            }
-          }
-        } else {
-          yield* reopenThroughGateway(input);
-        }
+        yield* connectSignedIn(input);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
@@ -430,6 +429,31 @@ const make = Effect.gen(function* () {
     yield* client
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+    // Live sessions offered the server connect it now, as after a thread's own sign-in. Each is
+    // best effort: one that can't still picks the sign-in up when it next opens.
+    if (Option.isSome(gateway)) {
+      const threads = yield* gateway.value.threadsOffering(input.server);
+      yield* Effect.forEach(
+        threads,
+        (threadId) =>
+          threadManagement.getThreadRecords(threadId, ["providerThreads"]).pipe(
+            Effect.flatMap((records) =>
+              Effect.forEach(
+                records.providerThreads.filter((thread) => thread.providerSessionId != null),
+                (thread) =>
+                  connectSignedIn({
+                    threadId,
+                    providerThreadId: thread.id,
+                    server: input.server,
+                  }),
+                { discard: true },
+              ),
+            ),
+            Effect.ignoreCause,
+          ),
+        { discard: true },
+      );
+    }
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
   });
 
@@ -446,7 +470,7 @@ const make = Effect.gen(function* () {
       .signOut(server)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
     // Open relays end, so each routed agent's next call finds no sign-in and asks for one.
-    if (Option.isSome(gateway)) yield* gateway.value.policyChanged;
+    if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
   });
 
   return McpSignIn.of({

@@ -276,6 +276,8 @@ const make = Effect.gen(function* () {
   const refreshLock = yield* KeyedLock.make<string>();
   /** Grants a refresh rotated that couldn't be saved yet; they stay authoritative until saved. */
   const unsaved = new Map<string, StoredToken>();
+  /** Sign-outs per server, so a start that began before one never publishes its attempt. */
+  const signOuts = new Map<string, number>();
 
   // Name and URL: two projects can give one name different servers, each with its own grant.
   const keyOf = (server: ResolvedMcpServer) =>
@@ -483,6 +485,7 @@ const make = Effect.gen(function* () {
   });
 
   const start = Effect.fn("McpClientOAuth.start")(function* (server: ResolvedMcpServer) {
+    const signOutsAtStart = signOuts.get(yield* keyOf(server)) ?? 0;
     const url = urlOf(server);
     if (url === undefined) {
       return yield* fail(server, `${server.name} runs locally; it has no sign-in.`);
@@ -530,6 +533,9 @@ const make = Effect.gen(function* () {
     if (authorization.hostname.endsWith("google.com")) {
       params.set("access_type", "offline");
       params.set("prompt", "consent");
+    }
+    if ((signOuts.get(yield* keyOf(server)) ?? 0) !== signOutsAtStart) {
+      return yield* fail(server, `Start the sign-in to ${server.name} again.`);
     }
     pending.set(yield* keyOf(server), {
       startedAt: yield* Clock.currentTimeMillis,
@@ -771,12 +777,14 @@ const make = Effect.gen(function* () {
     yield* refreshLock.withLock(
       key,
       Effect.gen(function* () {
+        signOuts.set(key, (signOuts.get(key) ?? 0) + 1);
         pending.delete(key);
-        unsaved.delete(key);
         // Unlike a lapsed grant's cleanup, a sign-out the user asked for must not pretend.
         yield* store
           .remove(key)
           .pipe(Effect.mapError(() => fail(server, `Couldn't sign out of ${server.name}.`)));
+        // Only now: if the removal failed, a rotated grant held here is still the current one.
+        unsaved.delete(key);
       }),
     );
   });

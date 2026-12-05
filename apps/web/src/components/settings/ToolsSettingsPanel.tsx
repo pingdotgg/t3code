@@ -255,9 +255,10 @@ function McpGatewayServerRow({
   };
   const remove = async () => {
     setRemoving("busy");
-    // The sign-in goes first: a removed server's grant would outlive it, unreachable.
+    // The sign-in goes first: a removed server's grant would outlive it, unreachable. Any HTTP
+    // server, since another client may have signed it in after this list was read.
     const signedOut =
-      server.signIn === "signed-in" ? await signOut({ environmentId, input }) : undefined;
+      config?.transport.type === "http" ? await signOut({ environmentId, input }) : undefined;
     const result =
       signedOut?._tag === "Failure"
         ? signedOut

@@ -629,6 +629,15 @@ it.live("ends open streams when the credential is revoked or settings change", (
     const changed = yield* openHeldStream(handler);
     yield* gateway.policyChanged;
     assert.isTrue((yield* Effect.promise(() => changed.reader.read())).done);
+
+    // A sign-out ends only that server's relays.
+    const kept = yield* openHeldStream(handler);
+    yield* gateway.serverChanged("docs");
+    const relay = yield* gateway.upstream(scopeOf(threadA, "credential-a"), "logs");
+    assert.isTrue(yield* relay!.active);
+    yield* gateway.serverChanged("logs");
+    assert.isFalse(yield* relay!.active);
+    assert.isTrue((yield* Effect.promise(() => kept.reader.read())).done);
   }).pipe(Effect.scoped),
 );
 
