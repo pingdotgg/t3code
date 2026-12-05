@@ -54,8 +54,10 @@ export function isClosedCodeFence(node: Element | undefined, text: string, code:
   // exponentially on code lines that start with many `> ` markers.
   const closingMatch = /(?:^|[\r\n])([ \t>]*)(`{3,}|~{3,})[ \t\r]*$/.exec(source);
   const closing = closingMatch?.[2];
-  const lineStart =
-    Math.max(text.lastIndexOf("\n", start - 1), text.lastIndexOf("\r", start - 1)) + 1;
+  let lineStart = start;
+  while (lineStart > 0 && text[lineStart - 1] !== "\n" && text[lineStart - 1] !== "\r") {
+    lineStart--;
+  }
   // A closer must sit at the opener's blockquote depth; a shallower fence opens the next block.
   const quoteDepth = (prefix: string) => prefix.replace(/[^>]/g, "").length;
   return (

@@ -20,11 +20,11 @@ describe("isClosedCodeFence", () => {
 
 describe("isClosedCodeFence in a blockquote", () => {
   const quotedPre = (source: string) => {
-    const pre = markdownTree(source).children.find(
+    const quote = markdownTree(source).children.find(
       (child) => child.type === "element" && child.tagName === "blockquote",
     );
     const quoted =
-      pre?.type === "element" ? pre.children.find((c) => c.type === "element") : undefined;
+      quote?.type === "element" ? quote.children.find((c) => c.type === "element") : undefined;
     const code = quoted?.type === "element" ? quoted.children[0] : undefined;
     const content = code?.type === "element" ? code.children[0] : undefined;
     if (quoted?.type !== "element" || content?.type !== "text") {
