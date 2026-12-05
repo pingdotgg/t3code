@@ -277,10 +277,10 @@ describe("archive Undo", () => {
 
 describe("archive navigation", () => {
   it.each([
-    { destination: "/undo-env/thread", expected: "/draft/project" },
-    { destination: "/undo-env/other-thread", expected: "/undo-env/other-thread" },
-    { destination: "/settings", expected: "/settings" },
-  ])("ends at $expected after opening $destination while archiving", async (route) => {
+    { type: "REPLACE", destination: "/", expected: "/draft/project" },
+    { type: "PUSH", destination: "/undo-env/other-thread", expected: "/undo-env/other-thread" },
+    { type: "PUSH", destination: "/settings", expected: "/settings" },
+  ])("ends at $expected after a $type to $destination while archiving", async (route) => {
     router.state.location.href = "/undo-env/thread";
     router.state.matches[0]!.params = {
       environmentId: target.environmentId,
@@ -294,6 +294,7 @@ describe("archive navigation", () => {
     );
     const archived = useThreadActions().archiveThread(target);
     router.state.location.href = route.destination;
+    for (const listener of router.history.listeners) listener({ action: { type: route.type } });
     finishArchive();
     expect((await archived)._tag).toBe("Success");
     expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Archived" });

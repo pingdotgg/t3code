@@ -140,6 +140,11 @@ describe("embeddedScripts", () => {
     [`node --title 'build job' -e 'console.log(42)'`, "javascript", "console.log(42)"],
     [`node --inspect-port 9234 -e 'console.log(42)'`, "javascript", "console.log(42)"],
     [
+      `node --dns-result-order ipv4first --icu-data-dir /tmp --v8-pool-size 2 --trace-event-file-pattern /dev/null --test-name-pattern foo --test-reporter spec --heapsnapshot-signal SIGUSR2 -e 'console.log(42)'`,
+      "javascript",
+      "console.log(42)",
+    ],
+    [
       `node --disable-warning ExperimentalWarning -e 'console.log(42)'`,
       "javascript",
       "console.log(42)",
