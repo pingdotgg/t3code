@@ -167,6 +167,8 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   RequestedCloseComposer: {},
   SelectedComposerMode: { mode: Schema.Literals(["comment", "review"]) },
   UpdatedCommentDraft: { value: Schema.String },
+  /** The unsent comment kept for this pull request, read as the panel opens. */
+  RestoredCommentDraft: { body: Schema.NullOr(Schema.String) },
   SelectedReviewVerdict: { verdict: PullRequestReviewVerdict },
   PressedSubmitComment: {},
   PressedCommentAndAction: { action: Schema.Literals(["close", "reopen"]) },

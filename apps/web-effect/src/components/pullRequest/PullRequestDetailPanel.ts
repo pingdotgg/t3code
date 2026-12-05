@@ -3,6 +3,8 @@ import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { ProjectId, ScopedProjectRef, SourceControlProviderKind } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { pullRequestRefKey } from "./pullRequestRef.ts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part, select } from "gt-i18n";
@@ -81,6 +83,35 @@ export {
 } from "./pullRequestDetailSchema.ts";
 
 const Msg = PullRequestDetailPanelMessage;
+
+// apps/web's commentBodies: each pull request's unsent comment outlives its form, which unmounts
+// when the user leaves the pull request.
+const commentBodies = new Map<string, string>();
+
+export const ReadPullRequestCommentDraft = Command.make(
+  "ReadPullRequestCommentDraft",
+  { args: { key: Schema.String } },
+  ({ key }): Effect.Effect<string | null> => Effect.sync(() => commentBodies.get(key) ?? null),
+);
+
+/** Keeps `body`; with `submitted`, drops the kept body only while it is still what was posted. */
+export const SavePullRequestCommentDraft = Command.make(
+  "SavePullRequestCommentDraft",
+  {
+    args: {
+      key: Schema.String,
+      body: Schema.String,
+      submitted: Schema.optional(Schema.String),
+    },
+  },
+  ({ key, body, submitted }) =>
+    Effect.sync(() => {
+      if (submitted !== undefined && commentBodies.get(key) !== submitted) return Component.noop;
+      if (body.length === 0) commentBodies.delete(key);
+      else commentBodies.set(key, body);
+      return Component.noop;
+    }),
+);
 
 /** The pull request's project, in the environment that listed it. */
 const projectOf = (
@@ -251,7 +282,11 @@ export const PullRequestDetailPanel = Html.component({
         pickerError: null,
         labelCandidates: null,
         reviewerCandidates: null,
-      }),
+      }).run(
+        ReadPullRequestCommentDraft.make({ key: pullRequestRefKey($.props.reference) }).pipe(
+          Command.map((body) => Msg.RestoredCommentDraft({ body })),
+        ),
+      ),
     subscriptions: ({ props, queries, model }) => [
       // As apps/web's useInlineActionConfirm: an armed confirm disarms on Escape, which it takes
       // before the page's own Escape, when the window loses focus, and after 3 seconds.
@@ -390,6 +425,19 @@ export const PullRequestDetailPanel = Html.component({
           replies: {},
         });
         if (write._tag === "Update" && write.title !== null) return step.run(focusEditTitle);
+        if (
+          write._tag === "Comment" ||
+          write._tag === "CommentThenAction" ||
+          write._tag === "Review"
+        ) {
+          return step.run(
+            SavePullRequestCommentDraft.make({
+              key: pullRequestRefKey($.props.reference),
+              body: "",
+              submitted: write.body,
+            }),
+          );
+        }
         return write._tag === "Labels" || write._tag === "Reviewers"
           ? step.run(
               LoadPullRequestCandidates.make({
@@ -835,7 +883,15 @@ export const PullRequestDetailPanel = Html.component({
         $.evolve({ composerOpen: true, composerMode: "review" }),
       RequestedCloseComposer: ($) => $.evolve({ composerOpen: false }),
       SelectedComposerMode: ($, { mode }) => $.evolve({ composerMode: mode }),
-      UpdatedCommentDraft: ($, { value }) => $.evolve({ commentDraft: value }),
+      UpdatedCommentDraft: ($, { value }) =>
+        $.evolve({ commentDraft: value }).run(
+          SavePullRequestCommentDraft.make({
+            key: pullRequestRefKey($.props.reference),
+            body: value,
+          }),
+        ),
+      RestoredCommentDraft: ($, { body }) =>
+        body === null || $.model.commentDraft !== "" ? $ : $.evolve({ commentDraft: body }),
       SelectedReviewVerdict: ($, { verdict }) => $.evolve({ reviewVerdict: verdict }),
       PressedSubmitComment: ($) => {
         if ($.model.commentDraft.trim().length === 0 || $.model.pending !== null) return $;

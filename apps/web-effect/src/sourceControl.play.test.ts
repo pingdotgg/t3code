@@ -509,3 +509,19 @@ it.effect("pull requests: the guide is a tour whose last stop finishes the revie
     yield* play.expect(Locator.text("1 of 1 read")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("an unsent pull request comment survives leaving the pull request", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+    const comment = HtmlLocator.label("Pull request comment");
+    yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
+    yield* play.click(HtmlLocator.role("button", { name: "Comment on pull request" }));
+    yield* play.type(comment, "Half a thought");
+
+    yield* play.click(HtmlLocator.role("button", { name: /^#138 / }));
+    yield* play.expect(Locator.text("Looks super clean!")).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
+    yield* play.click(HtmlLocator.role("button", { name: "Comment on pull request" }));
+    yield* play.expect(comment).toHaveValue("Half a thought");
+  }).pipe(Effect.provide(testLayer)),
+);
