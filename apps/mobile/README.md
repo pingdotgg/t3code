@@ -128,6 +128,27 @@ node ../../scripts/mobile-native-static-check.ts
 
 The native lint task runs SwiftLint for Swift plus ktlint and detekt for Kotlin. Missing native tools are reported as warnings and skipped locally. CI installs the default toolset from `apps/mobile/Brewfile` before running the native checks.
 
+## Halo Internal TestFlight
+
+From `apps/mobile`, set `APP_VARIANT=production`, `T3CODE_MOBILE_VERSION`, and
+`HALO_IOS_BUILD_NUMBER` before running Expo prebuild for iOS. Expo uses that build
+number for Halo, its widgets, and its sharing extension. Use the same version and
+build number if you pass Xcode build-setting overrides.
+
+After archiving with the Columbus Labs signing profiles, use the CLI to upload
+to internal TestFlight. Set `HALO_ASC_KEY_PATH`, `HALO_ASC_KEY_ID`, and
+`HALO_ASC_ISSUER_ID` from the authorized App Store Connect key.
+
+```bash
+vp run testflight:upload --archive "$archive" --app-version "$T3CODE_MOBILE_VERSION" \
+  --build "$HALO_IOS_BUILD_NUMBER" --export-options "$export_options" --export-path "$export_path"
+```
+
+The command checks the signed app and extensions, and requires internal-only
+export options that preserve the archive's build number. Add `--verify-only` to
+run those checks without uploading. After upload, verify processing and
+availability in Halo Internal, and publish the build's What to Test notes.
+
 ## EAS Builds
 
 Preview and production variants use Expo fingerprinting so OTA updates only reach binaries with matching native dependencies, config plugins, and patches. CI uses the `preview:dev` profile to reuse a compatible native build when possible.

@@ -17,6 +17,11 @@ const runtimeVersionPolicy =
 
 const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+const iosBuildNumber = repoEnv.HALO_IOS_BUILD_NUMBER;
+
+if (iosBuildNumber !== undefined && !/^[1-9][0-9]*$/.test(iosBuildNumber)) {
+  throw new Error("HALO_IOS_BUILD_NUMBER must be a positive integer.");
+}
 
 // Compiled into the native project. Halo never reports to T3 Code's relay, and an unset endpoint
 // would fall back to Expo's own ingest; `.invalid` never resolves (RFC 6761).
@@ -219,6 +224,7 @@ const config: ExpoConfig = {
     enabled: false,
   },
   ios: {
+    ...(iosBuildNumber === undefined ? {} : { buildNumber: iosBuildNumber }),
     icon: {
       light: HALO_ASSETS.icon,
       dark: HALO_ASSETS.icon,
