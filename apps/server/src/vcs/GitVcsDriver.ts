@@ -3051,7 +3051,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             execute({
               operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
               cwd: input.cwd,
-              args: ["update-ref", "-d", checkpointRef],
+              args: ["update-ref", "--no-deref", "-d", checkpointRef],
               allowNonZeroExit: true,
             }).pipe(
               // A rollback must also drop the legacy ref, or a later read would fall back to it.
@@ -3062,7 +3062,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   : execute({
                       operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
                       cwd: input.cwd,
-                      args: ["update-ref", "-d", legacy],
+                      args: ["update-ref", "--no-deref", "-d", legacy],
                       allowNonZeroExit: true,
                     });
               }),

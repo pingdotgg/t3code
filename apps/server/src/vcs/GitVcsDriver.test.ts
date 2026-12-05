@@ -2546,7 +2546,13 @@ it.effect.each([IN_PLACE_MODE, "l3"] as const)(
         yield* driver.checkpoints.diffCheckpoints({ ...refs, ignoreWhitespace: false }),
         "+changed",
       );
-      yield* driver.checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [first, second] });
+      // An L3 symbolic ref naming an upstream checkpoint must go without its target.
+      const link = CheckpointRef.make("refs/l3/checkpoints/link");
+      yield* git(["symbolic-ref", link, legacyGitRef(first) ?? first]);
+      yield* driver.checkpoints.deleteCheckpointRefs({
+        cwd,
+        checkpointRefs: [first, second, link],
+      });
       // What a rewind forwards when copied history stored the upstream spelling.
       yield* driver.checkpoints.deleteCheckpointRefs({
         cwd,
