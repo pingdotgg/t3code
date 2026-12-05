@@ -41,6 +41,7 @@
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "ゲストはコマンド出力や推論を含むスレッド全体を閲覧できます。エージェントに送る前に各メッセージを確認できます。";
 "A new draft includes this URL. Check the branch before sending." = "この URL を含む下書きを作成します。送信前にブランチを確認してください。";
 "A rule in the agent’s settings requires approval even with full access." = "エージェントの設定により、フルアクセスでも承認が必要です。";
+"A successful repair deletes the recovery copies on this device. Export any copies you want to keep first." = "修復に成功すると、このファイルのバックアップがデバイスから削除されます。残しておきたいバックアップは先に書き出してください。";
 "A view with this name already exists." = "この名前のビューはすでに存在します。";
 "About" = "このアプリについて";
 "Access" = "アクセス";

@@ -41,6 +41,7 @@
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "L’invité voit tout le fil, y compris les sorties de commandes et le raisonnement. Vous vérifiez chaque message avant son envoi à l’agent.";
 "A new draft includes this URL. Check the branch before sending." = "Un nouveau brouillon contient cette URL. Vérifiez la branche avant l’envoi.";
 "A rule in the agent’s settings requires approval even with full access." = "Une règle des paramètres de l’agent exige une approbation même avec un accès complet.";
+"A successful repair deletes the recovery copies on this device. Export any copies you want to keep first." = "Si la réparation réussit, les sauvegardes de ce fichier sur cet appareil seront supprimées. Exportez d’abord celles que vous souhaitez conserver.";
 "A view with this name already exists." = "Une vue portant ce nom existe déjà.";
 "About" = "À propos";
 "Access" = "Accès";

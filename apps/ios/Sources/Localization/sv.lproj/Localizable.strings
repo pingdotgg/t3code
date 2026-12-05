@@ -41,6 +41,7 @@
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Gästen ser hela tråden, inklusive kommandoutdata och resonemang. Du granskar varje meddelande innan det går till agenten.";
 "A new draft includes this URL. Check the branch before sending." = "Ett nytt utkast innehåller adressen. Kontrollera grenen innan du skickar.";
 "A rule in the agent’s settings requires approval even with full access." = "En regel i agentens inställningar kräver godkännande även med full åtkomst.";
+"A successful repair deletes the recovery copies on this device. Export any copies you want to keep first." = "Om reparationen lyckas raderas filens säkerhetskopior på den här enheten. Exportera först de kopior du vill behålla.";
 "A view with this name already exists." = "Det finns redan en vy med det här namnet.";
 "About" = "Om appen";
 "Access" = "Åtkomst";

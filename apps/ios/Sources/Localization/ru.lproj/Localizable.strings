@@ -41,6 +41,7 @@
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "Гость видит весь тред, включая вывод команд и рассуждения. Вы проверяете каждое сообщение перед отправкой агенту.";
 "A new draft includes this URL. Check the branch before sending." = "Этот URL добавлен в новый черновик. Перед отправкой проверьте ветку.";
 "A rule in the agent’s settings requires approval even with full access." = "Правило в настройках агента требует подтверждения даже при полном доступе.";
+"A successful repair deletes the recovery copies on this device. Export any copies you want to keep first." = "После успешного исправления резервные копии этого файла на устройстве будут удалены. Сначала экспортируйте копии, которые хотите сохранить.";
 "A view with this name already exists." = "Представление с таким названием уже существует.";
 "About" = "О приложении";
 "Access" = "Доступ";

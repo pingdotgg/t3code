@@ -41,6 +41,7 @@
 "A guest sees the full thread, including command output and reasoning. You review each message before it goes to the agent." = "게스트는 명령 출력과 추론을 포함한 전체 스레드를 볼 수 있습니다. 각 메시지를 검토한 후 에이전트에게 보냅니다.";
 "A new draft includes this URL. Check the branch before sending." = "새 초안에 이 URL이 포함됩니다. 보내기 전에 브랜치를 확인하세요.";
 "A rule in the agent’s settings requires approval even with full access." = "에이전트 설정의 규칙에 따라 전체 액세스 권한이 있어도 승인이 필요합니다.";
+"A successful repair deletes the recovery copies on this device. Export any copies you want to keep first." = "복구에 성공하면 이 기기에 저장된 해당 파일의 복구용 사본이 삭제됩니다. 보관할 사본은 먼저 내보내세요.";
 "A view with this name already exists." = "같은 이름의 보기가 이미 있습니다.";
 "About" = "앱 정보";
 "Access" = "액세스";

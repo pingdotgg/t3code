@@ -312,6 +312,15 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
     }
 
+    private var machine: String {
+        if #available(iOS 26, *), let name = navigationItem.subtitle { return name }
+        return files.environment.name
+    }
+
+    private var displayPath: String { editKey.path(in: files.environment.id, cwd: files.cwd) ?? path }
+
+    private var destination: String { "\(machine)\n\(files.cwd)\n\(displayPath)" }
+
     private func fileMenu(_ actions: [UIMenuElement]) -> UIMenu {
         let copy = UIAction(title: String(localized: "Copy Path"), subtitle: path,
                             image: UIImage(systemName: "doc.on.doc")) { [path] _ in
@@ -324,9 +333,6 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if let close = navigationItem.leftBarButtonItem, close.isHidden, let action = close.primaryAction {
             items.insert(action, at: 0)
         }
-        let machine: String
-        if #available(iOS 26, *) { machine = navigationItem.subtitle ?? files.environment.name }
-        else { machine = files.environment.name }
         let folder = checkout.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? checkout
         return UIMenu(title: "\(machine) · \(folder)", children: items)
     }
@@ -572,8 +578,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             file.text.insertBlock(source)
             file.text.scrollRangeToVisible(file.text.selectedRange)
         }
-        let path = file.editKey.path(in: file.files.environment.id, cwd: file.files.cwd) ?? file.path
-        action.subtitle = path + (file.text.selectedLine.map { ":\($0)" } ?? "")
+        action.subtitle = "\(file.machine) · \(file.displayPath)" + (file.text.selectedLine.map { ":\($0)" } ?? "")
         return action
     }
 
@@ -675,18 +680,19 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func compare() {
-        guard let draft = edit else { return }
+        guard let draft = edit, !saving else { return }
         request?.cancel()
-        request = nil
-        Task {
-            do {
-                let latest = try await files.read(path, forDraft: true)
-                guard stillEditing(draft) else { return }
-                review(draft, against: latest)
-            } catch let damage as DamagedFile {
-                if stillEditing(draft) { reviewDamage(damage, draft: draft) }
-            } catch {
-                if stillEditing(draft) { showSaveError(error, attemptedWrite: false) }
+        request = Task { [weak self, files, path] in
+            let result: Result<WorkspaceDocument, Error>
+            do { result = .success(try await files.read(path, forDraft: true)) }
+            catch { result = .failure(error) }
+            guard let self, !Task.isCancelled else { return }
+            request = nil
+            guard stillEditing(draft) else { return }
+            switch result {
+            case .success(let latest): review(draft, against: latest)
+            case .failure(let damage as DamagedFile): reviewDamage(damage, draft: draft)
+            case .failure(let error): showSaveError(error, attemptedWrite: false)
             }
         }
     }
@@ -915,11 +921,12 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     }
 
     private func confirmRepair(_ damage: DamagedFile, draft: FileEdits.Draft, from page: UIViewController) {
-        let machine: String
-        if #available(iOS 26, *) { machine = navigationItem.subtitle ?? files.environment.name }
-        else { machine = files.environment.name }
+        var message = destination
+        if draft.backup != nil {
+            message += "\n\n" + String(localized: "A successful repair deletes the recovery copies on this device. Export any copies you want to keep first.")
+        }
         let alert = UIAlertController(title: String(localized: "Replace the server file with your draft?"),
-                                      message: "\(machine)\n\(files.cwd)\n\(path)", preferredStyle: .alert)
+                                      message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(UIAlertAction(title: String(localized: "Replace"), style: .destructive) { [weak self, weak page] _ in
             guard let self, let page, navigationController?.topViewController === page,
@@ -940,9 +947,23 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         saving = false
         updateControls()
         guard navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
+        let warning = String(localized: "This save could overwrite changes made after the file check.")
         let alert = UIAlertController(title: String(localized: "Save on this older server?"),
-                                      message: String(localized: "This save could overwrite changes made after the file check."),
-                                      preferredStyle: .alert)
+                                      message: destination + "\n\n" + warning, preferredStyle: .alert)
+        let copy = UIAlertAction(title: String(localized: "Save to Files"), style: .default) { [weak self, weak alert] _ in
+            let save = {
+                guard let self, self.stillEditing(draft) else { return }
+                self.export(Data(draft.text.utf8))
+            }
+            // The document picker needs the alert to finish dismissing.
+            if let alert, alert.isBeingDismissed, let transition = alert.transitionCoordinator {
+                transition.animate(alongsideTransition: nil) { _ in save() }
+            } else {
+                save()
+            }
+        }
+        alert.addAction(copy)
+        alert.preferredAction = copy
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         alert.addAction(UIAlertAction(title: String(localized: "Save Anyway"), style: .destructive) { [weak self] _ in
             guard let self, stillEditing(draft), canEditDraft else { return }
