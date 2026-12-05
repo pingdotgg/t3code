@@ -113,6 +113,18 @@ describe("SidebarUpdatePill update everything", () => {
     expect(checkForUpdate).toHaveBeenCalledOnce();
   });
 
+  it("refreshes this app's pending offer when the dialog opens", async () => {
+    const olderNightly = nightlyUpdate([]);
+    const checkForUpdate = vi.fn(async () => ({ checked: true, state: olderNightly }));
+    using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
+    setup(olderNightly, { hasUpdates: true });
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+
+    await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+    expect(checkForUpdate).toHaveBeenCalledOnce();
+  });
+
   it("avoids an empty 0-machine table and disables Update when only skipped machines remain", async () => {
     setup(null, {
       hasUpdates: true,
