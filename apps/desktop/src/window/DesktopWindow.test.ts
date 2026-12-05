@@ -52,6 +52,7 @@ import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
+  PASSKEYS_UNAVAILABLE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
 } from "../preview/GuestProtocol.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -262,7 +263,7 @@ function layerTest(input: {
     readonly titleBarOverlay: boolean;
   }>;
   readonly primaryPasteEnabled?: boolean;
-  readonly previewPasskeyBridgeEnabled?: boolean;
+  readonly guestPasskeys?: PreviewPasskeys.GuestPasskeys;
 }) {
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
@@ -370,7 +371,7 @@ function layerTest(input: {
           enabled: input.primaryPasteEnabled ?? true,
         }),
         Layer.mock(PreviewPasskeys.PreviewPasskeys)({
-          bridgeEnabled: input.previewPasskeyBridgeEnabled ?? false,
+          guestPasskeys: input.guestPasskeys ?? "native",
           installSessionHandlers: () => {},
           attachGuest: () => () => {},
         }),
@@ -482,7 +483,7 @@ const makeSplashScenario = (createOutcomes: readonly (Electron.BrowserWindow | n
           Layer.succeed(ElectronWindow.ElectronWindow, electronWindowShape),
           Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
           Layer.mock(PreviewPasskeys.PreviewPasskeys)({
-            bridgeEnabled: false,
+            guestPasskeys: "native",
             installSessionHandlers: () => {},
             attachGuest: () => () => {},
           }),
@@ -1531,15 +1532,26 @@ describe("DesktopWindow", () => {
     }),
   );
 
-  it.effect.each([
+  it.effect.each<{
+    readonly primaryPasteEnabled: boolean;
+    readonly guestPasskeys: PreviewPasskeys.GuestPasskeys;
+    readonly expected: string[] | undefined;
+  }>([
     {
       primaryPasteEnabled: false,
+      guestPasskeys: "bridge",
       expected: [PASSKEY_BRIDGE_ARGUMENT, PRIMARY_PASTE_DISABLED_ARGUMENT],
     },
-    { primaryPasteEnabled: true, expected: [PASSKEY_BRIDGE_ARGUMENT] },
+    { primaryPasteEnabled: true, guestPasskeys: "bridge", expected: [PASSKEY_BRIDGE_ARGUMENT] },
+    {
+      primaryPasteEnabled: true,
+      guestPasskeys: "unavailable",
+      expected: [PASSKEYS_UNAVAILABLE_ARGUMENT],
+    },
+    { primaryPasteEnabled: true, guestPasskeys: "native", expected: undefined },
   ])(
-    "isolates preview guests and passes them the primary-paste setting (enabled: $primaryPasteEnabled)",
-    ({ primaryPasteEnabled, expected }) =>
+    "isolates preview guests and passes them the primary-paste and passkey settings (paste: $primaryPasteEnabled, passkeys: $guestPasskeys)",
+    ({ primaryPasteEnabled, guestPasskeys, expected }) =>
       Effect.gen(function* () {
         const fakeWindow = makeFakeBrowserWindow();
         const layer = layerTest({
@@ -1547,7 +1559,7 @@ describe("DesktopWindow", () => {
           createCount: yield* Ref.make(0),
           mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
           primaryPasteEnabled,
-          previewPasskeyBridgeEnabled: true,
+          guestPasskeys,
         });
 
         yield* Effect.gen(function* () {

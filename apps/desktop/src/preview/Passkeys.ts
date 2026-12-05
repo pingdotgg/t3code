@@ -42,13 +42,19 @@ export class PreviewPasskeysConfigureError extends Schema.TaggedError<PreviewPas
 export class PreviewPasskeys extends Context.Service<
   PreviewPasskeys,
   {
-    readonly bridgeEnabled: boolean;
+    /**
+     * How guest pages meet WebAuthn: through the native bridge, Chromium's own ceremony, or a
+     * refusal where Chromium has no authenticator UI and would leave the page waiting.
+     */
+    readonly guestPasskeys: GuestPasskeys;
     /** Runs after app ready. */
     readonly configure: Effect.Effect<void>;
     readonly installSessionHandlers: (session: Session) => void;
     readonly attachGuest: (guest: WebContents) => () => void;
   }
 >()("@t3tools/desktop/preview/Passkeys/PreviewPasskeys") {}
+
+export type GuestPasskeys = "bridge" | "native" | "unavailable";
 
 const notAllowed: PasskeyCeremonyResult = { success: false, error: "NotAllowedError" };
 
@@ -115,6 +121,10 @@ const isTrustworthyOrigin = (origin: string) => {
 const backendFor = (platform: NodeJS.Platform): PasskeyBackend | undefined =>
   platform === "darwin" ? macPasskeyBackend : undefined;
 
+// Electron shows an authenticator UI only on macOS (Touch ID) and Windows (Hello).
+const hasNativeCeremony = (platform: NodeJS.Platform) =>
+  platform === "darwin" || platform === "win32";
+
 const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -131,11 +141,16 @@ const make = Effect.gen(function* () {
       : undefined;
   const keychainAccessGroup = metadata?.touchIdKeychainAccessGroup;
   const backend = metadata?.browserPasskeys === true ? backendFor(environment.platform) : undefined;
-  const bridgeEnabled = backend !== undefined;
+  const guestPasskeys: GuestPasskeys =
+    backend !== undefined
+      ? "bridge"
+      : hasNativeCeremony(environment.platform)
+        ? "native"
+        : "unavailable";
   const sessionsWithHandlers = new WeakSet<Session>();
 
   return PreviewPasskeys.of({
-    bridgeEnabled,
+    guestPasskeys,
     configure: Effect.gen(function* () {
       if (keychainAccessGroup === undefined) return;
       yield* Effect.try({

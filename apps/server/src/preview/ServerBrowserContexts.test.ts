@@ -33,6 +33,7 @@ const makeContext = () => {
   return {
     on: vi.fn((event: string, listener: () => void) => events.on(event, listener)),
     pages: vi.fn(() => []),
+    addInitScript: vi.fn(async (_script: { readonly content: string }) => {}),
     newPage: vi.fn(async () => ({ once: vi.fn() })),
     isClosed: () => closed,
     close: vi.fn(async () => {
@@ -214,6 +215,87 @@ describe("ServerBrowserContexts", () => {
       expect.objectContaining({ executablePath: "/test/chromium" }),
     );
     await pool.close();
+  });
+
+  it("refuses passkey ceremonies in every context, which headless Chrome would leave pending", async () => {
+    const human = makeContext();
+    const browser = makeBrowser();
+    launches.persistent.mockResolvedValue(human as unknown as BrowserContext);
+    launches.launch.mockResolvedValue(browser as unknown as Browser);
+    const pool = new ServerBrowserContexts(options());
+    await pool.contextFor("default");
+    await pool.contextFor("default", "agent");
+    await pool.scratchPage();
+    for (const context of [human, ...browser.created]) {
+      expect(context.addInitScript).toHaveBeenCalledExactlyOnceWith({
+        content: expect.stringContaining("NotAllowedError"),
+      });
+    }
+    await pool.close();
+  });
+
+  it("rejects a passkey request at once in the real headless browser", async () => {
+    launches.launch.mockImplementation((launch = {}) => {
+      const { executablePath: _installed, ...bundled } = launch;
+      return launchChromium(bundled);
+    });
+    // WebAuthn needs a secure context and a domain for its RP ID; localhost is both.
+    const server = NodeHttp.createServer((_request, response) =>
+      response.writeHead(200, { "content-type": "text/html" }).end("<!doctype html>"),
+    );
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const pool = new ServerBrowserContexts(options());
+    try {
+      const page = await (await pool.contextFor("default", "agent")).newPage();
+      await page.goto(`http://localhost:${(server.address() as NodeNet.AddressInfo).port}/`);
+      const outcome = await page.evaluate(async () => {
+        const challenge = new Uint8Array(32);
+        // The server compiles without DOM types.
+        const { navigator, PublicKeyCredential } = globalThis as unknown as {
+          readonly navigator: {
+            readonly credentials: Record<"get" | "create", (options: object) => Promise<unknown>>;
+          };
+          readonly PublicKeyCredential: Record<
+            "isUserVerifyingPlatformAuthenticatorAvailable" | "isConditionalMediationAvailable",
+            () => Promise<boolean>
+          >;
+        };
+        const { credentials } = navigator;
+        // Without the refusal, create stays pending until the test times out.
+        const settle = (request: Promise<unknown>) =>
+          request.then(
+            () => "resolved",
+            (error: { readonly name: string }) => error.name,
+          );
+        return {
+          get: await settle(
+            credentials.get({ publicKey: { challenge, userVerification: "required" } }),
+          ),
+          create: await settle(
+            credentials.create({
+              publicKey: {
+                challenge,
+                rp: { name: "Example" },
+                user: { id: new Uint8Array([1]), name: "alice", displayName: "Alice" },
+                pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+              },
+            }),
+          ),
+          platformAuthenticator:
+            await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(),
+          conditional: await PublicKeyCredential.isConditionalMediationAvailable(),
+        };
+      });
+      expect(outcome).toEqual({
+        get: "NotAllowedError",
+        create: "NotAllowedError",
+        platformAuthenticator: false,
+        conditional: false,
+      });
+    } finally {
+      await pool.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it("diagnoses a launcher failure against the real executable", async () => {

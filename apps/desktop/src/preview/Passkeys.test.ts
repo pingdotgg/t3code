@@ -24,13 +24,13 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { PASSKEY_CREATE_CHANNEL, PASSKEY_GET_CHANNEL } from "./GuestProtocol.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 
-const layerFor = (packageJson: object, isPackaged = true) =>
+const layerFor = (packageJson: object, isPackaged = true, platform: NodeJS.Platform = "darwin") =>
   PreviewPasskeys.layer.pipe(
     Layer.provide(
       Layer.succeed(
         DesktopEnvironment.DesktopEnvironment,
         DesktopEnvironment.DesktopEnvironment.of({
-          platform: "darwin",
+          platform,
           isPackaged,
           appRoot: "/app",
           path: { join: (...parts: ReadonlyArray<string>) => parts.join("/") },
@@ -95,6 +95,32 @@ describe("PreviewPasskeys", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
+
+  it.effect.each([
+    {
+      platform: "darwin",
+      packageJson: { t3codeWebAuthn: { browserPasskeys: true } },
+      mode: "bridge",
+    },
+    { platform: "darwin", packageJson: {}, mode: "native" },
+    {
+      platform: "win32",
+      packageJson: { t3codeWebAuthn: { browserPasskeys: true } },
+      mode: "native",
+    },
+    // Electron has no authenticator UI here, so a request would hang the page until it times out.
+    {
+      platform: "linux",
+      packageJson: { t3codeWebAuthn: { browserPasskeys: true } },
+      mode: "unavailable",
+    },
+    { platform: "freebsd", packageJson: {}, mode: "unavailable" },
+  ] as const)("meets guest passkeys on $platform with $mode", ({ platform, packageJson, mode }) =>
+    Effect.gen(function* () {
+      const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
+      assert.strictEqual(passkeys.guestPasskeys, mode);
+    }).pipe(Effect.provide(layerFor(packageJson, true, platform))),
+  );
 
   it.effect("pins each guest ceremony to the origin of the frame that asked", () =>
     Effect.gen(function* () {
@@ -285,7 +311,7 @@ describe("PreviewPasskeys", () => {
       assert.deepStrictEqual(electron.configureWebAuthn.mock.calls, [
         [{ touchID: { keychainAccessGroup: "ABC1234567.com.t3tools.t3code.webauthn" } }],
       ]);
-      assert.isFalse(entitled.bridgeEnabled);
+      assert.strictEqual(entitled.guestPasskeys, "native");
       const { guest, handlers } = makeGuest();
       entitled.attachGuest(guest);
       assert.strictEqual(handlers.size, 0);
@@ -300,7 +326,7 @@ describe("PreviewPasskeys", () => {
       );
       yield* unpackaged.configure;
       assert.strictEqual(electron.configureWebAuthn.mock.calls.length, 1);
-      assert.isFalse(unpackaged.bridgeEnabled);
+      assert.strictEqual(unpackaged.guestPasskeys, "native");
     }),
   );
 

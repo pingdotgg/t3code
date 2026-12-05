@@ -4,6 +4,7 @@ import {
   PASSKEY_BRIDGE_ARGUMENT,
   PASSKEY_CREATE_CHANNEL,
   PASSKEY_GET_CHANNEL,
+  PASSKEYS_UNAVAILABLE_ARGUMENT,
 } from "./GuestProtocol.ts";
 import { installPageWorld, type PageWorldHost } from "./PageWorld.ts";
 
@@ -16,7 +17,7 @@ const host: PageWorldHost = process.argv.includes(PASSKEY_BRIDGE_ARGUMENT)
           ? ipcRenderer.invoke(channel, publicKey)
           : Promise.reject(new Error("Unsupported passkey channel.")),
     }
-  : {};
+  : { passkeysUnavailable: process.argv.includes(PASSKEYS_UNAVAILABLE_ARGUMENT) };
 
 /** Installed before any page script runs; calls cross into the page's world and back. */
 export const pageWorld: ReturnType<typeof installPageWorld> = contextBridge.executeInMainWorld({

@@ -1,3 +1,4 @@
+import { refusePasskeyCeremonies } from "@t3tools/shared/previewPasskeys";
 import { getElementContext } from "react-grab/primitives";
 
 import { installPasskeyBridge } from "./PasskeyBridge.ts";
@@ -5,6 +6,8 @@ import { installPasskeyBridge } from "./PasskeyBridge.ts";
 export interface PageWorldHost {
   /** Absent when this guest has no passkey bridge. */
   readonly invokePasskey?: Parameters<typeof installPasskeyBridge>[0];
+  /** No way to finish a passkey ceremony here: requests are refused at once. */
+  readonly passkeysUnavailable?: boolean;
 }
 
 /**
@@ -15,6 +18,7 @@ export interface PageWorldHost {
  */
 export function installPageWorld(host: PageWorldHost) {
   if (host.invokePasskey) installPasskeyBridge(host.invokePasskey);
+  else if (host.passkeysUnavailable) refusePasskeyCeremonies();
   return {
     elementContext: async (element: Element) => {
       const context = await getElementContext(element);
