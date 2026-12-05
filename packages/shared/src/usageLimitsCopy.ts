@@ -111,7 +111,11 @@ export function collectLimitNotices(
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.error) {
         notices.add(`${label(environmentLabel, source.label)}: ${source.error}`);
-      } else if (source.accounts.length === 0 && source.unreadProviders?.length) {
+      } else if (
+        source.accounts.length === 0 &&
+        !source.hubAccountStates?.length &&
+        source.unreadProviders?.length
+      ) {
         notices.add(
           resolve(
             msg`${{ source: label(environmentLabel, source.label) }}: No Codex, Claude, or Grok accounts. Skipped ${{ providers: source.unreadProviders.join(", ") }}.`,

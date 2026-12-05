@@ -1,5 +1,8 @@
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { Spinner } from "../../components/ui/spinner";
 import {
   mergeUsageDetection,
+  usageOwnershipNotice,
   usageDetectionView,
   usagePortFeedback,
   usageCommandError,
@@ -41,42 +44,62 @@ export function DetectedUsageSources({
   const [found, setFound] = useState<UsageHubDetection | null>(null);
   const [port, setPort] = useState("");
   const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<{ text: string; sourceIds: string } | null>(null);
+  const [completedScanKey, setCompletedScanKey] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    text: string;
+    sourceIds: string;
+    error: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [addError, setAddError] = useState<{ port: number; message: string } | null>(null);
   const supported = supportsUsageDetection(config);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- query the chosen server's local listeners when its detection capability becomes available
+  const sourceIds = Object.keys(sources).sort().join(",");
+  const commandError = useStableCallback((result: Parameters<typeof usageCommandError>[0]) =>
+    usageCommandError(result, m),
+  );
+  const ownershipNotice = useStableCallback((result: UsageHubDetection) =>
+    usageOwnershipNotice(result, m),
+  );
+  const scanKey = JSON.stringify([environmentId, sourceIds]);
+  const scanning = supported && !readOnly && canAdd && completedScanKey !== scanKey;
+  const pending = busy || scanning;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- query the chosen server's local listeners on mount and when its configured source list changes
   useEffect(() => {
-    if (readOnly || !canAdd) return;
+    if (readOnly || !canAdd || !supported) return;
     const controller = new AbortController();
     void readUsageDetection({ mtalkUsageDetection: supported }, () =>
       detect({ environmentId, input: {} }, { signal: controller.signal }),
     ).then((result) => {
       if (controller.signal.aborted || !result) return;
-      if (result._tag === "Success") setFound(result.value);
-      else setError(usageCommandError(result, m));
+      setCompletedScanKey(scanKey);
+      if (result._tag === "Success") {
+        setFound((previous) => mergeUsageDetection(previous, result.value));
+        setError(ownershipNotice(result.value));
+      } else setError(commandError(result));
     });
     return () => controller.abort();
-  }, [environmentId, supported, detect, readOnly, canAdd, m]);
+  }, [environmentId, supported, detect, readOnly, canAdd, scanKey, commandError, ownershipNotice]);
   if (!supported || readOnly || !canAdd) return null;
-  const sourceIds = Object.keys(sources).sort().join(",");
   const portMessage = feedback?.sourceIds === sourceIds ? feedback.text : null;
-  const setPortMessage = (text: string | null) =>
-    setFeedback(text === null ? null : { text, sourceIds });
+  const setPortMessage = (text: string | null, error = false) =>
+    setFeedback(text === null ? null : { text, sourceIds, error });
   const view = usageDetectionView(found, sources);
   const parsedPort = Number(port);
   const validPort =
     /^\d+$/.test(port) && Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort < 65536;
   const search = async () => {
-    if (!validPort || busy) return;
+    if (!validPort || pending) return;
     setBusy(true);
     const result = await detect({ environmentId, input: { port: parsedPort } });
     if (result._tag === "Success") {
-      setPortMessage(usagePortFeedback(result.value, m));
+      setPortMessage(
+        usagePortFeedback(result.value, m),
+        !!result.value.ownershipUnverifiedPorts?.length,
+      );
       setError(null);
       setAddError(null);
-      setFound(mergeUsageDetection(found, result.value, parsedPort));
-    } else setPortMessage(usageCommandError(result, m));
+      setFound((previous) => mergeUsageDetection(previous, result.value, parsedPort));
+    } else setPortMessage(usageCommandError(result, m), true);
     setBusy(false);
   };
   return (
@@ -94,18 +117,21 @@ export function DetectedUsageSources({
             key={hub.port}
             title={hub.label}
             description={
-              addError?.port === hub.port
-                ? addError.message
-                : hub.label !== hub.url
-                  ? hub.url
-                  : undefined
+              <>
+                {hub.label !== hub.url ? hub.url : null}
+                {addError?.port === hub.port ? (
+                  <span role="alert" className="block text-xs text-destructive">
+                    {addError.message}
+                  </span>
+                ) : null}
+              </>
             }
             control={
               !readOnly && canAdd ? (
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={busy}
+                  disabled={pending}
                   onClick={async () => {
                     setBusy(true);
                     const result = await add({ environmentId, input: { port: hub.port } });
@@ -114,7 +140,7 @@ export function DetectedUsageSources({
                     if (result._tag === "Success") {
                       setError(null);
                       setPortMessage(null);
-                      setFound(mergeUsageDetection(found, result.value, hub.port));
+                      setFound((previous) => mergeUsageDetection(previous, result.value, hub.port));
                     }
                     setBusy(false);
                   }}
@@ -129,7 +155,16 @@ export function DetectedUsageSources({
       {!readOnly && canAdd ? (
         <SettingsRow
           title={gt`Look on another port`}
-          description={portMessage ?? undefined}
+          description={
+            portMessage ? (
+              <span
+                role={feedback?.error ? "alert" : "status"}
+                className={feedback?.error ? "text-destructive" : undefined}
+              >
+                {portMessage}
+              </span>
+            ) : undefined
+          }
           control={
             <div className="flex gap-2">
               <Input
@@ -144,9 +179,11 @@ export function DetectedUsageSources({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={!validPort || busy}
+                aria-busy={pending}
+                disabled={!validPort || pending}
                 onClick={() => void search()}
               >
+                {pending ? <Spinner /> : null}
                 <T>Look</T>
               </Button>
             </div>

@@ -1,3 +1,4 @@
+import { isHubWindowCopy } from "@t3tools/shared/mtalk/usage/sources";
 import { codexPlanLabel } from "../../provider/CodexProvider.ts";
 import type { UsageHubAccountState } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -148,12 +149,7 @@ export function hubAccountState(
   const models = modelQuotas
     .flatMap(([model, quota]) => quotaWindows(quota, model, model))
     .filter(current)
-    .filter(
-      (window) =>
-        !accountWindows.some(
-          (account) => account.kind === window.kind && account.resetsAt === window.resetsAt,
-        ),
-    );
+    .filter((window) => !accountWindows.some((account) => isHubWindowCopy(window, account)));
   return {
     id: account.id,
     driver,

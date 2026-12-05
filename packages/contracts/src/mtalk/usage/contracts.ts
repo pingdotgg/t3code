@@ -46,9 +46,15 @@ export const UsageHubDetection = Schema.Struct({
     }),
   ),
   ownAgyAvailable: Schema.Boolean,
+  scannedPorts: Schema.optional(Schema.Array(UsageHubPort)),
+  ownershipUnverifiedPorts: Schema.optional(Schema.Array(UsageHubPort)),
 });
 export type UsageHubDetection = typeof UsageHubDetection.Type;
 export class UsageHubDetectionError extends Schema.TaggedError<UsageHubDetectionError>()(
   "UsageHubDetectionError",
-  { message: Schema.String },
+  {
+    message: Schema.String,
+    reason: Schema.optional(Schema.Literal("ownership-unverified")),
+    port: Schema.optional(UsageHubPort),
+  },
 ) {}

@@ -112,7 +112,14 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
                 ? gt`Model limits`
                 : gt`Full error`
           }
-          accessibilityLabel={detailsOpen ? gt`Hide details` : gt`Show details`}
+          accessibilityLabel={
+            modelWindows.length && state?.errorText
+              ? gt`Model limits and full error`
+              : modelWindows.length
+                ? gt`Model limits`
+                : gt`Full error`
+          }
+          accessibilityState={{ expanded: detailsOpen }}
           onPress={() => setDetailsOpen(!detailsOpen)}
         />
       ) : null}

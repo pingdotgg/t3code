@@ -33,10 +33,29 @@ export function usageDetectionView(
         (source) => normalizedUsageHubUrl(source.url) === normalizedUsageHubUrl(hub.url),
       ),
   );
-  return { hubs, empty: found !== null && found.hubs.length === 0 && configured.length === 0 };
+  return {
+    hubs,
+    empty:
+      found !== null &&
+      found.hubs.length === 0 &&
+      configured.length === 0 &&
+      !found.ownershipUnverifiedPorts?.length,
+  };
+}
+
+export function usageOwnershipNotice(
+  found: UsageHubDetection,
+  resolve: M = mFallback,
+): string | null {
+  const messages = found.ownershipUnverifiedPorts?.map((port) =>
+    resolve(msg`Could not verify who owns the listener on port ${{ port }}.`),
+  );
+  return messages?.length ? messages.join(" ") : null;
 }
 
 export function usagePortFeedback(found: UsageHubDetection, resolve: M = mFallback): string | null {
+  const ownership = usageOwnershipNotice(found, resolve);
+  if (ownership) return ownership;
   if (found.hubs.some((hub) => hub.added)) return resolve(msg("That hub is already added"));
   return found.hubs.length === 0
     ? resolve(msg("No hub with a standard management key was found on that port."))
@@ -48,19 +67,33 @@ export function usageCommandError(
   resolve: M = mFallback,
 ): string | null {
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
-  return (
-    errorDisplayMessage(squashAtomCommandFailure(result), resolve) ??
-    resolve(msg("An error occurred."))
-  );
+  const failure = squashAtomCommandFailure(result);
+  if (
+    failure &&
+    typeof failure === "object" &&
+    "reason" in failure &&
+    failure.reason === "ownership-unverified" &&
+    "port" in failure &&
+    typeof failure.port === "number"
+  ) {
+    return resolve(msg`Could not verify who owns the listener on port ${{ port: failure.port }}.`);
+  }
+  return errorDisplayMessage(failure, resolve) ?? resolve(msg("An error occurred."));
 }
 
 export function mergeUsageDetection(
   previous: UsageHubDetection | null,
   next: UsageHubDetection,
-  port: number,
+  port?: number,
 ): UsageHubDetection {
+  const replaced =
+    port !== undefined ? [port] : (next.scannedPorts ?? next.hubs.map((hub) => hub.port));
   return {
     ...next,
-    hubs: [...(previous?.hubs ?? []).filter((hub) => hub.port !== port), ...next.hubs],
+    hubs: [...(previous?.hubs ?? []).filter((hub) => !replaced.includes(hub.port)), ...next.hubs],
+    ownershipUnverifiedPorts: [
+      ...(previous?.ownershipUnverifiedPorts ?? []).filter((p) => !replaced.includes(p)),
+      ...(next.ownershipUnverifiedPorts ?? []),
+    ],
   };
 }

@@ -22457,5 +22457,10 @@
   "a5a194329ff11ad4": [["requests"], " solicitações"],
   "c3620fb6a54d6321": [["failures"], " falhas"],
   "7e005a85d7ee31ca": "Limites por modelo",
-  "a860c4345ebe7222": "Esse hub já foi adicionado"
+  "a860c4345ebe7222": "Esse hub já foi adicionado",
+  "1b81b5020415a27d": [
+    "Não foi possível verificar a quem pertence o processo que escuta na porta ",
+    ["port"],
+    "."
+  ]
 }

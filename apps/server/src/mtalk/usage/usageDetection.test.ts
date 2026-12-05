@@ -158,6 +158,7 @@ it.live("detects both hubs when they share one management key", () =>
 
 it.live.each([
   { name: "another user's listener", owners: () => Effect.succeed([2000]) },
+  { name: "mixed listener owners", owners: () => Effect.succeed([1000, 2000]) },
   { name: "unknown listener ownership", owners: () => Effect.undefined },
   { name: "a failed ownership probe", owners: () => Effect.die(new Error("probe failed")) },
 ] as const)("sends no Authorization to $name", ({ owners }) =>
@@ -168,8 +169,17 @@ it.live.each([
       challenge(response);
     });
     const api = yield* yield* fixture(owners);
-    expect((yield* api.detect({ port: hub.port })).hubs).toEqual([]);
-    expect(headers).toEqual([undefined]);
+    const result = yield* api.detect({ port: hub.port });
+    expect(result.hubs).toEqual([]);
+    const unknown = (yield* owners().pipe(Effect.catchCause(() => Effect.undefined))) === undefined;
+    expect(result.ownershipUnverifiedPorts).toEqual(unknown ? [hub.port] : []);
+    if (unknown) {
+      const add = yield* api.addDetected({ port: hub.port }).pipe(Effect.result);
+      expect(add._tag).toBe("Failure");
+      if (add._tag === "Failure")
+        expect(add.failure).toMatchObject({ reason: "ownership-unverified", port: hub.port });
+    }
+    expect(headers.every((header) => header === undefined)).toBe(true);
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, ServerSettings.layerTest()])),
 );
 
@@ -230,3 +240,17 @@ it("rejects non-port inputs and requires both management scopes for discovery, a
       new Set(requiredScopesForServerSettingsPatch({ mtalkUsageOwnAgySignIn: value })),
     ).toEqual(new Set(["settings:write", "providers:manage"]));
 });
+
+it.live(
+  "the real darwin/linux probe finds this test process as owner of its own loopback listener",
+  () =>
+    Effect.gen(function* () {
+      const hub = yield* listener((_request, response) => response.end());
+      const probe = yield* UsageListenerOwnership;
+      const uid = yield* HostProcess.UserId;
+      const platform = yield* HostProcess.Platform;
+      const owners = yield* probe.owners(hub.port);
+      if (platform === "darwin" || platform === "linux") expect(owners).toEqual([uid]);
+      else expect(owners).toBeUndefined();
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

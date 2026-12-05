@@ -176,8 +176,10 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   Each Mac can opt into reading the owner's existing agy sign-in for Gemini limits, including
   keychain-backed sign-ins. Discovery requires both management scopes and fingerprints a listener
   and verifies same-user listener ownership before sending a fleet-convention key; accepted keys
-  are tried last on subsequent ports so hubs can share one key.
-  Account rows are compact, with extra model limits and full errors behind disclosures.
+  are tried last on subsequent ports so hubs can share one key. Ownership probes allow 10 seconds
+  and distinguish unverifiable ownership from an absent hub; macOS checks each listener address.
+  Account rows are compact, with extra model limits and full errors behind disclosures. Hub window
+  copies compare provider window keys and reset times, preserving separate limits with a shared reset.
 - **Upstream files touched:**
   - Contracts: `packages/contracts/src/providerUsageLimits.ts` (optional sibling account states),
     `settings.ts` (default-off agy setting and scopes), `server.ts` (detection capability),
@@ -189,7 +191,7 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
     The fork-only source reader polls independently of whether the agent provider is enabled.
   - Shared merge: `packages/shared/src/usageLimits.ts`, `usageLimitsCopy.ts` (one own-agy reading
     per Mac, suppressing its private provider reading while the switch is on; account-state rows
-    suppress the empty-source notice even when all readings are disabled or filtered).
+    suppress empty-source and unread-provider notices even when all readings are disabled or filtered).
   - Package exports: `packages/client-runtime/package.json`, `packages/shared/package.json`
     (shared URL normalization and hub reading keys).
   - Development state: `.gitignore` keeps `.mtalk/` beside the existing `.t3` exclusion.
@@ -199,7 +201,9 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   - Mobile: `apps/mobile/src/features/settings/SettingsProviderAccountsRouteScreen.tsx`,
     `features/usage/UsageLimitsPooled.tsx`, `UsageLimitsSection.tsx`,
     `apps/mobile/src/i18n/translations/*.json`. `UsageLimitsSection.tsx` also groups window
-    accessibility text with reset and pace information and wraps narrow-screen captions.
+    accessibility text with reset information and the explicit pace verdict, and wraps narrow-screen
+    captions. `apps/mobile/src/components/ui/Button.tsx` forwards caller accessibility state so
+    content-labelled disclosures expose their expanded state.
   - Fork-only implementations and tests: `*/src/mtalk/usage/`.
 - **On conflict:** keep upstream's readings, merge, pooled totals and thread usage behavior. Reapply
   only the optional account-state field and display mounts, detection RPC and default-off agy

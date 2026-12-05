@@ -1,3 +1,4 @@
+import { isHubWindowCopy } from "@t3tools/shared/mtalk/usage/sources";
 import type { UsageHubAccountState } from "@t3tools/contracts";
 import {
   collectLimitAccounts,
@@ -103,9 +104,7 @@ export function usageRowWindowGroups(row: UsageAccountRow, now: number) {
     (window) =>
       !window.id.startsWith("quota:") &&
       current(window) &&
-      !accountWindows.some(
-        (account) => account.kind === window.kind && account.resetsAt === window.resetsAt,
-      ),
+      !accountWindows.some((account) => isHubWindowCopy(window, account)),
   );
   return { accountWindows, modelWindows };
 }

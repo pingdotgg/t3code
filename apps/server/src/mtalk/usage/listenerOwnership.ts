@@ -31,6 +31,27 @@ export function linuxListenerOwners(
   return owners.size ? [...owners] : undefined;
 }
 
+export function macListenerOwners(output: string, port: number): readonly number[] | undefined {
+  const owners = new Set<number>();
+  let uid: number | undefined;
+  let processSeen = false;
+  const addresses = new Set([`127.0.0.1:${port}`, `*:${port}`, `[::ffff:127.0.0.1]:${port}`]);
+  for (const line of output.split("\n")) {
+    if (line.startsWith("p")) {
+      if (!/^p\d+$/.test(line)) return undefined;
+      processSeen = true;
+      uid = undefined;
+    } else if (line.startsWith("u")) {
+      uid = /^u\d+$/.test(line) ? Number(line.slice(1)) : undefined;
+      if (!Number.isSafeInteger(uid)) return undefined;
+    } else if (line.startsWith("n") && addresses.has(line.slice(1))) {
+      if (!processSeen || uid === undefined) return undefined;
+      owners.add(uid);
+    }
+  }
+  return owners.size ? [...owners] : undefined;
+}
+
 const readListenerOwners = Effect.fn("MtalkUsage.listenerOwners")(
   function* (port: number) {
     const platform = yield* HostProcess.Platform;
@@ -46,8 +67,8 @@ const readListenerOwners = Effect.fn("MtalkUsage.listenerOwners")(
     const runner = yield* ProcessRunner.make();
     const result = yield* runner.run({
       command: "/usr/sbin/lsof",
-      args: ["-nP", "-a", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fu"],
-      timeout: "2 seconds",
+      args: ["-nP", "-a", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fun"],
+      timeout: "10 seconds",
       maxOutputBytes: 64 * 1024,
     });
     if (
@@ -58,12 +79,10 @@ const readListenerOwners = Effect.fn("MtalkUsage.listenerOwners")(
       result.stderr.trim()
     )
       return undefined;
-    const fields = result.stdout.split("\n").filter((line) => line.startsWith("u"));
-    if (!fields.length || fields.some((field) => !/^u\d+$/.test(field))) return undefined;
-    return [...new Set(fields.map((field) => Number(field.slice(1))))];
+    return macListenerOwners(result.stdout, port);
   },
   Effect.provide(NodeServices.layer),
-  Effect.timeout("3 seconds"),
+  Effect.timeout("12 seconds"),
   Effect.orElseSucceed(() => undefined),
 );
 

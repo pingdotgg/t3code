@@ -1,5 +1,5 @@
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
-import { Pressable } from "react-native";
+import { Pressable, type AccessibilityState } from "react-native";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AppText } from "./AppText";
 import { cn } from "../../lib/cn";
@@ -11,6 +11,7 @@ export interface ButtonProps {
   readonly onPress: () => void;
   readonly disabled?: boolean;
   readonly accessibilityHint?: string;
+  readonly accessibilityState?: AccessibilityState;
   readonly loading?: boolean;
   readonly tone?: "primary" | "secondary" | "danger" | "text" | "contrast";
   readonly fullWidth?: boolean;
@@ -33,7 +34,7 @@ export function Button(props: ButtonProps) {
       accessibilityRole="button"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityHint={props.accessibilityHint}
-      accessibilityState={{ disabled, busy: Boolean(props.loading) }}
+      accessibilityState={{ ...props.accessibilityState, disabled, busy: Boolean(props.loading) }}
       disabled={disabled}
       onPress={props.onPress}
       className={cn(

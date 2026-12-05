@@ -12858,8 +12858,13 @@
     ["timeLeft"],
     "% da janela restante"
   ],
-  "88520f583bd9918c": "Ocultar detalhes",
-  "97040363f1f62ee7": "Mostrar detalhes",
   "418b319790539d66": "Buscar",
-  "c52f1198c089d034": "Procurar em outra porta"
+  "c52f1198c089d034": "Procurar em outra porta",
+  "1b81b5020415a27d": [
+    "Não foi possível verificar a quem pertence o processo que escuta na porta ",
+    ["port"],
+    "."
+  ],
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
+  "2621fefd556657b7": "Limites dos modelos e erro completo"
 }

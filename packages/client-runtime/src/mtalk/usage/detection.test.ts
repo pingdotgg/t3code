@@ -1,4 +1,8 @@
-import { UsageLimitSourceId, type UsageHubDetection } from "@t3tools/contracts";
+import {
+  UsageHubDetectionError,
+  UsageLimitSourceId,
+  type UsageHubDetection,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
@@ -44,6 +48,16 @@ it("keeps configured hubs in one place and only shows the empty notice when no h
   expect(usagePortFeedback(added)).toBe("That hub is already added");
   expect(usagePortFeedback(found)).toBeNull();
   expect(usagePortFeedback({ ...found, hubs: [] })).toContain("No hub");
+  const unverified = { ...found, hubs: [], scannedPorts: [8317], ownershipUnverifiedPorts: [8317] };
+  expect(usageDetectionView(unverified, {})).toEqual({ hubs: [], empty: false });
+  expect(usagePortFeedback(unverified)).toBe(
+    "Could not verify who owns the listener on port 8317.",
+  );
+  const looked = { ...found, hubs: [{ ...hub, port: 9000 }] };
+  expect(mergeUsageDetection(looked, unverified).hubs).toEqual(looked.hubs);
+  const recovered = mergeUsageDetection(unverified, { ...found, scannedPorts: [8317] });
+  expect(recovered.ownershipUnverifiedPorts).toEqual([]);
+  expect(recovered.hubs).toEqual(found.hubs);
 });
 it("exposes server failures inline while ignoring interrupted commands", () => {
   expect(
@@ -52,6 +66,19 @@ it("exposes server failures inline while ignoring interrupted commands", () => {
   expect(usageCommandError(AsyncResult.failure(Cause.die("Specific server defect")))).toBe(
     "Specific server defect",
   );
+  expect(
+    usageCommandError(
+      AsyncResult.failure(
+        Cause.fail(
+          new UsageHubDetectionError({
+            reason: "ownership-unverified",
+            port: 8317,
+            message: "server fallback",
+          }),
+        ),
+      ),
+    ),
+  ).toBe("Could not verify who owns the listener on port 8317.");
   expect(usageCommandError(AsyncResult.success(found))).toBeNull();
   expect(usageCommandError(AsyncResult.failure(Cause.interrupt(1)))).toBeNull();
 });

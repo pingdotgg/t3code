@@ -275,6 +275,7 @@ it.each([true, false])(
         presentations({
           ...source,
           accounts: [],
+          unreadProviders: ["unread-test-provider"],
           hubAccountStates: [
             {
               id: "account.json",
@@ -290,3 +291,33 @@ it.each([true, false])(
     ).toEqual([]);
   },
 );
+
+it("retains distinct hub header window keys that share a kind and reset", () => {
+  const row = collectUsageAccountRows(presentations(source))[0]!;
+  const weekly = {
+    id: "quota:7d",
+    label: "Weekly",
+    kind: "weekly" as const,
+    resetsAt: "2026-12-06T10:00:00.000Z",
+    usedPercent: 18,
+  };
+  const state = {
+    id: "account.json",
+    driver: "codex" as const,
+    disabled: false,
+    unavailable: false,
+    priority: 0,
+    windows: [
+      weekly,
+      { ...weekly, id: "model:7d", usedPercent: 16 },
+      { ...weekly, id: "model:7d_oi", label: "Weekly · other models", usedPercent: 49 },
+      { ...weekly, id: "expired:7d_oi", resetsAt: "2026-12-03T10:00:00.000Z" },
+    ],
+  };
+  const groups = usageRowWindowGroups(
+    { ...row, account: undefined, state },
+    Date.parse(source.checkedAt),
+  );
+  expect(groups.accountWindows.map((window) => window.id)).toEqual(["quota:7d"]);
+  expect(groups.modelWindows.map((window) => window.id)).toEqual(["model:7d_oi"]);
+});

@@ -73,7 +73,8 @@ export const makeUsageDetection = Effect.gen(function* () {
     )
       return;
     const owners = yield* ownership.owners(port).pipe(Effect.catchCause(() => Effect.undefined));
-    if (uid === undefined || !owners?.length || !owners.every((owner) => owner === uid)) return;
+    if (uid === undefined || !owners?.length) return { _tag: "UnverifiedOwner" } as const;
+    if (!owners.every((owner) => owner === uid)) return;
     const keys = yield* Effect.forEach(keyPaths, (location) =>
       fs.readFileString(location).pipe(
         Effect.map((key) => key.trim()),
@@ -111,40 +112,43 @@ export const makeUsageDetection = Effect.gen(function* () {
           : providers.size === 1 && providers.has("codex")
             ? "Codex hub"
             : urlFor(port);
-      return { key, label };
+      return { _tag: "Hub", key, label } as const;
     }
   });
   const detect = Effect.fn("MtalkUsage.detect")(function* (input: { readonly port?: number }) {
     const current = yield* settings.getSettings;
     const accepted = new Set<string>();
-    const hubs = yield* Effect.forEach(
-      input.port === undefined ? scanPorts : [input.port],
-      (port) =>
-        findHub(port, accepted).pipe(
-          Effect.map((hub) =>
-            hub
-              ? [
-                  {
-                    port,
-                    url: urlFor(port),
-                    label: hub.label,
-                    added: Object.values(current.usageLimitSources).some(
-                      (source) =>
-                        source.kind === "cliproxy" &&
-                        normalizedUsageHubUrl(source.url) === urlFor(port),
-                    ),
-                  },
-                ]
-              : [],
-          ),
-        ),
+    const scannedPorts = input.port === undefined ? scanPorts : [input.port];
+    const probes = yield* Effect.forEach(
+      scannedPorts,
+      (port) => findHub(port, accepted).pipe(Effect.map((hub) => ({ port, hub }))),
       { concurrency: 1 },
     );
+    const hubs = probes.flatMap(({ port, hub }) =>
+      hub?._tag === "Hub"
+        ? [
+            {
+              port,
+              url: urlFor(port),
+              label: hub.label,
+              added: Object.values(current.usageLimitSources).some(
+                (source) =>
+                  source.kind === "cliproxy" && normalizedUsageHubUrl(source.url) === urlFor(port),
+              ),
+            },
+          ]
+        : [],
+    );
+    const ownershipUnverifiedPorts = probes
+      .filter(({ hub }) => hub?._tag === "UnverifiedOwner")
+      .map(({ port }) => port);
     const agy = yield* resolveCommandPath("agy", { env }).pipe(
       Effect.orElseSucceed(() => undefined),
     );
     return {
-      hubs: hubs.flat().toSorted((a, b) => a.port - b.port),
+      scannedPorts,
+      ownershipUnverifiedPorts,
+      hubs: hubs.toSorted((a, b) => a.port - b.port),
       ownAgyAvailable: agy != null,
     } satisfies UsageHubDetection;
   });
@@ -152,6 +156,12 @@ export const makeUsageDetection = Effect.gen(function* () {
     readonly port: number;
   }) {
     const hub = yield* findHub(input.port, new Set());
+    if (hub?._tag === "UnverifiedOwner")
+      return yield* new UsageHubDetectionError({
+        reason: "ownership-unverified",
+        port: input.port,
+        message: "Could not verify who owns the listener on that port.",
+      });
     if (!hub)
       return yield* new UsageHubDetectionError({
         message: "No local hub with a standard management key was found on that port.",

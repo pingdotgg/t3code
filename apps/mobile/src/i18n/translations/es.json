@@ -12866,8 +12866,13 @@
     ["timeLeft"],
     "% de la ventana"
   ],
-  "88520f583bd9918c": "Ocultar detalles",
-  "97040363f1f62ee7": "Mostrar detalles",
   "418b319790539d66": "Buscar",
-  "c52f1198c089d034": "Buscar en otro puerto"
+  "c52f1198c089d034": "Buscar en otro puerto",
+  "1b81b5020415a27d": [
+    "No se pudo verificar a quién pertenece el proceso que escucha en el puerto ",
+    ["port"],
+    "."
+  ],
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
+  "2621fefd556657b7": "Límites de modelos y error completo"
 }

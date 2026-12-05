@@ -112,7 +112,7 @@ it("drops expired and duplicate model bars from the recorded response at a fixed
         state.windows.some(
           (main) =>
             main.id.startsWith("quota:") &&
-            main.kind === window.kind &&
+            main.id.split(":").at(-1) === window.id.split(":").at(-1) &&
             main.resetsAt === window.resetsAt,
         ),
       ).toBe(false);
@@ -181,4 +181,26 @@ it("drops the recorded Sonnet weekly copy of the fresher account window despite 
       (window) => window.label.includes("claude-sonnet-5-5") && window.kind === "weekly",
     ),
   ).toBe(false);
+});
+
+it("preserves the recorded other-model window when only the account-wide weekly header shares its reset", () => {
+  const raw = recorded.files[0]!;
+  const quota = raw.model_quotas!["claude-fable-5-2"]!;
+  // Compose a compatibility case from recorded signals: this account header omits the other-model window.
+  const account = {
+    ...raw,
+    quota: {
+      ...quota,
+      signals: Object.fromEntries(
+        Object.entries(quota.signals).filter(([key]) => !key.includes("7d_oi")),
+      ),
+    },
+  };
+  const state = hubAccountState(account, Date.parse("2026-11-28T00:00:00Z"))!;
+  const weekly = state.windows.find((window) => window.id === "quota:7d")!;
+  const other = state.windows.find((window) => window.id === "claude-fable-5-2:7d_oi")!;
+  expect(weekly).toBeDefined();
+  expect(other).toBeDefined();
+  expect(other.resetsAt).toBe(weekly.resetsAt);
+  expect(state.windows.some((window) => window.id === "claude-fable-5-2:7d")).toBe(false);
 });

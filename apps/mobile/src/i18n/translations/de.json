@@ -12903,8 +12903,13 @@
     ["timeLeft"],
     " % des Zeitfensters übrig"
   ],
-  "88520f583bd9918c": "Details ausblenden",
-  "97040363f1f62ee7": "Details anzeigen",
   "418b319790539d66": "Suchen",
-  "c52f1198c089d034": "Anderen Port prüfen"
+  "c52f1198c089d034": "Anderen Port prüfen",
+  "1b81b5020415a27d": [
+    "Es konnte nicht überprüft werden, wem der Listener an Port ",
+    ["port"],
+    " gehört."
+  ],
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
+  "2621fefd556657b7": "Modelllimits und vollständiger Fehler"
 }

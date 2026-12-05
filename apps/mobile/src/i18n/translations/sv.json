@@ -12731,8 +12731,13 @@
     ["timeLeft"],
     " % av fönstret kvar"
   ],
-  "88520f583bd9918c": "Dölj detaljer",
-  "97040363f1f62ee7": "Visa detaljer",
   "418b319790539d66": "Sök",
-  "c52f1198c089d034": "Sök på en annan port"
+  "c52f1198c089d034": "Sök på en annan port",
+  "1b81b5020415a27d": [
+    "Det gick inte att verifiera vem som äger lyssnaren på port ",
+    ["port"],
+    "."
+  ],
+  "07fae7a02a793ba4": [["summary"], ", ", ["paceLabel"]],
+  "2621fefd556657b7": "Modellgränser och fullständigt fel"
 }

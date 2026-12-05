@@ -77,6 +77,9 @@ export function WindowRow(props: {
       : resetsIn
         ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
         : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
+  const accessibilitySummary = pace
+    ? gt`${{ summary }}, ${{ paceLabel: m(PACE_LABEL[pace]) }}`
+    : summary;
   const [barWidth, setBarWidth] = useState(0);
   const tickX =
     timeLeft === null || barWidth < 6
@@ -104,7 +107,12 @@ export function WindowRow(props: {
     </View>
   );
   return (
-    <View className="gap-1" accessible accessibilityRole="image" accessibilityLabel={summary}>
+    <View
+      className="gap-1"
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={accessibilitySummary}
+    >
       <View className="flex-row items-baseline justify-between gap-3">
         <Text className="shrink text-sm text-foreground">{window.label}</Text>
         <Text className="text-sm font-t3-medium tabular-nums text-foreground">
