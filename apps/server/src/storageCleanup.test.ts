@@ -899,6 +899,8 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
 it.live.each([
   "clean",
   "bare mirror",
+  "push mirror",
+  "paused rebase",
   "reflog-only commit",
   "local tag",
   "assume-unchanged edit",
@@ -938,6 +940,24 @@ it.live.each([
           repo,
           `${worktree}/dist/repositories/package`,
         ]);
+      }
+      if (kind === "push mirror") {
+        // A push mirror also sets `remote.<name>.mirror`, but holds commits its remote may lack.
+        const mirror = `${worktree}/dist/repositories/package`;
+        yield* command(repo, ["init", "--bare", "-b", "main", mirror]);
+        yield* command(repo, ["push", mirror, "main"]);
+        yield* command(repo, [
+          `--git-dir=${mirror}`,
+          "remote",
+          "add",
+          "--mirror=push",
+          "origin",
+          repo,
+        ]);
+      }
+      if (kind === "paused rebase") {
+        // An interrupted `rebase --autostash` keeps its stash outside every ref and reflog.
+        yield* fs.makeDirectory(`${checkout}/.git/rebase-merge`);
       }
       if (kind === "reflog-only commit") {
         yield* commitLocally;

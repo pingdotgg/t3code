@@ -536,14 +536,15 @@ const make = Effect.gen(function* () {
           "--is-bare-repository",
         ]);
         if (bare.exitCode !== 0 || bare.stdout.trim() !== "true") return false;
-        const mirror = yield* inspect("nestedRepositoryMirror", target, [
+        // A fetch mirror (`clone --mirror`) copies every remote ref over its own. A push mirror
+        // sets `mirror` too but fetches nothing, so only the refspec tells them apart.
+        const fetch = yield* inspect("nestedRepositoryMirror", target, [
           ...gitDir,
           "config",
-          "--type=bool",
           "--get-regexp",
-          "^remote\\..*\\.mirror$",
+          "^remote\\..*\\.fetch$",
         ]);
-        if (mirror.stdout.split("\n").some((line) => line.endsWith(" true"))) return true;
+        if (fetch.stdout.split("\n").some((line) => line.endsWith(" +refs/*:refs/*"))) return true;
         return !(yield* unpushedCommits(gitDir));
       }
       if (pathKey(toplevel.stdout.trim()) !== pathKey(target)) return false;
@@ -556,6 +557,17 @@ const make = Effect.gen(function* () {
       ]);
       if (status.exitCode !== 0 || status.stdoutTruncated || status.stdout.length > 0) return false;
       if ((yield* hiddenTrackedChange(target)) !== null) return false;
+      // A paused rebase or merge can hold an autostash that no ref or reflog reaches.
+      const operations = yield* inspect("nestedRepositoryOperations", target, [
+        "rev-parse",
+        ...["rebase-merge", "rebase-apply", "MERGE_HEAD", "MERGE_AUTOSTASH"].flatMap((state) => [
+          "--git-path",
+          state,
+        ]),
+      ]);
+      if (operations.exitCode !== 0) return false;
+      for (const state of operations.stdout.trim().split(/\r?\n/))
+        if (yield* fs.exists(path.resolve(target, state))) return false;
       return !(yield* unpushedCommits([]));
     },
     Effect.orElseSucceed(() => false),
