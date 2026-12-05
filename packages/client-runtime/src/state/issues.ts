@@ -110,9 +110,12 @@ export function finishIssueCommentPost(
 
 /** One row's identity across list pages and detail reads; hosts compare case-insensitively. */
 export function issueEntryKey(
-  entry: Pick<IssueListEntry, "projectId" | "host" | "scope" | "key">,
+  entry: Pick<IssueListEntry, "projectId" | "host" | "scope" | "key"> & {
+    readonly accountId?: string | null | undefined;
+  },
 ): string {
-  return `${entry.projectId}\u0000${entry.host.toLowerCase()}\u0000${entry.scope.toLowerCase()}\u0000${entry.key}`;
+  const account = entry.accountId ? `\u0000${entry.accountId}` : "";
+  return `${entry.projectId}\u0000${entry.host.toLowerCase()}${account}\u0000${entry.scope.toLowerCase()}\u0000${entry.key}`;
 }
 
 /**
@@ -295,10 +298,12 @@ export function createIssueEnvironmentAtoms<R, E>(
       );
     }),
   });
-  const detailRef = ({ projectId, tracker, host, scope, key }: IssueRef): IssueRef => ({
+  // Keep the account selector, explicit null included: the detail atom is keyed by it.
+  const detailRef = ({ projectId, tracker, host, accountId, scope, key }: IssueRef): IssueRef => ({
     projectId,
     tracker,
     ...(host === undefined ? {} : { host }),
+    ...(accountId === undefined ? {} : { accountId }),
     scope,
     key,
   });

@@ -101,6 +101,7 @@ export type RightPanelSurface =
       projectId: string;
       tracker: string;
       host?: string;
+      accountId?: string | null;
       scope: string;
       key: string;
       url?: string;
@@ -400,6 +401,7 @@ export interface IssueSurfaceTarget {
   projectId: string;
   tracker: string;
   host?: string;
+  accountId?: string | null | undefined;
   scope: string;
   key: string;
   url?: string;
@@ -409,7 +411,15 @@ function issueSurfaceId(target: Omit<IssueSurfaceTarget, "url">): IssueSurface["
   const environment =
     target.environmentId === undefined ? "" : `${encodeURIComponent(target.environmentId)}:`;
   const host = target.host === undefined ? "" : `${encodeURIComponent(target.host.toLowerCase())}:`;
-  return `issue:${environment}${encodeURIComponent(target.projectId)}:${target.tracker}:${host}${encodeURIComponent(target.scope.toLowerCase())}:${encodeURIComponent(target.key)}`;
+  // Absent (resolved through the project's binding), the first account (`_`, which no account id
+  // can be), and a named account each open their own tab.
+  const account =
+    target.accountId === undefined
+      ? ""
+      : target.accountId === null
+        ? "_:"
+        : `${encodeURIComponent(target.accountId)}:`;
+  return `issue:${environment}${encodeURIComponent(target.projectId)}:${target.tracker}:${host}${account}${encodeURIComponent(target.scope.toLowerCase())}:${encodeURIComponent(target.key)}`;
 }
 
 function issueSurface(target: IssueSurfaceTarget): IssueSurface {
@@ -420,6 +430,7 @@ function issueSurface(target: IssueSurfaceTarget): IssueSurface {
     projectId: target.projectId,
     tracker: target.tracker,
     ...(typeof target.host === "string" ? { host: target.host.toLowerCase() } : {}),
+    ...(target.accountId === undefined ? {} : { accountId: target.accountId }),
     scope: target.scope,
     key: target.key,
     ...(typeof target.url === "string" ? { url: target.url } : {}),

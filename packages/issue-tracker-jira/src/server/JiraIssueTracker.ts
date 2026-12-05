@@ -322,6 +322,78 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           : Effect.succeed(label.trim()),
       );
 
+    const searchIssues = Effect.fn("JiraIssueTracker.searchIssues")(function* (input: {
+      readonly scopes: ReadonlyArray<string>;
+      readonly involvement: IssueInvolvement;
+      readonly state: "all" | "open" | "closed";
+      readonly limit: number;
+      readonly query?: string | undefined;
+      readonly labels?: ReadonlyArray<string> | undefined;
+      readonly assignee?: string | undefined;
+      readonly sort: "updated" | "created";
+      readonly cursor?: string | undefined;
+    }) {
+      const projects = [...new Set(input.scopes.map(projectKey).filter((key) => key.length > 0))];
+      const origin = yield* jira.origin;
+      // The filter names a person as issues do; JQL is only exact about an account id.
+      const assignee =
+        input.assignee === undefined
+          ? null
+          : ((yield* jira.findUsers(input.assignee)).find((user) =>
+              sameText(user.displayName, input.assignee!),
+            )?.accountId ?? input.assignee);
+      const single = projects.length === 1 ? projects[0] : undefined;
+      // Single-project queries also resolve bare `#12` or `12`; multi-project ones resolve `ENG-12`.
+      const referenceKey = (() => {
+        const raw = input.query?.trim();
+        if (!raw) return null;
+        if (single !== undefined) {
+          const match = new RegExp(`^(?:${single}-|#)?([1-9]\\d*)$`, "iu").exec(raw);
+          return match ? `${single}-${match[1]}` : null;
+        }
+        return /^[A-Z][A-Z0-9_]*-[1-9]\d*$/iu.test(raw) ? raw.toUpperCase() : null;
+      })();
+      // Jira Cloud's `/search/jql` rejects unbounded JQL when no project or date clause bounds it.
+      const scopeClause =
+        projects.length === 1
+          ? `project = ${quoted(projects[0]!)}`
+          : projects.length > 1
+            ? `project IN (${projects.map(quoted).join(", ")})`
+            : `updated >= "1970-01-01"`;
+      const jql = (withReference: boolean) =>
+        [
+          scopeClause,
+          ...(input.state === "all"
+            ? []
+            : [`statusCategory ${input.state === "closed" ? "=" : "!="} Done`]),
+          ...[involvementClause(input.involvement)].filter((clause) => clause !== null),
+          ...(assignee === null ? [] : [`assignee = ${quoted(assignee)}`]),
+          ...(input.labels ?? []).map((label) => `labels = ${quoted(label)}`),
+          ...(input.query === undefined
+            ? []
+            : [
+                referenceKey !== null && withReference
+                  ? `(text ~ ${quoted(input.query)} OR key = ${quoted(referenceKey)})`
+                  : `text ~ ${quoted(input.query)}`,
+              ]),
+        ].join(" AND ") + ` ORDER BY ${input.sort === "created" ? "created" : "updated"} DESC`;
+      const run = (withReference: boolean) =>
+        jira.search({ jql: jql(withReference), limit: input.limit, pageToken: input.cursor });
+      const page = yield* run(true).pipe(
+        // Jira refuses the whole query over a key that names no issue.
+        Effect.catchIf(
+          (error) => referenceKey !== null && error.reason === "failed",
+          () => run(false),
+        ),
+      );
+      return {
+        origin,
+        issues: page.issues,
+        nextCursor: page.nextPageToken,
+        fallbackScope: single ?? "",
+      };
+    });
+
     const api: StandaloneIssueTrackerApi = {
       kind: JiraApi.KIND,
       capabilities: CAPABILITIES,
@@ -347,49 +419,21 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       getViewer: () => jira.myself().pipe(Effect.map((me) => toActor(me).login)),
 
       listIssues: Effect.fn("JiraIssueTracker.listIssues")(function* (input) {
-        const project = projectKey(input.scope);
-        const origin = yield* jira.origin;
-        // The filter names a person as issues do; JQL is only exact about an account id.
-        const assignee =
-          input.assignee === undefined
-            ? null
-            : ((yield* jira.findUsers(input.assignee)).find((user) =>
-                sameText(user.displayName, input.assignee!),
-              )?.accountId ?? input.assignee);
-        // `ENG-12`, `#12` or `12` also asks for that one issue of this project.
-        const reference =
-          input.query === undefined
-            ? null
-            : new RegExp(`^(?:${project}-|#)?([1-9]\\d*)$`, "iu").exec(input.query.trim());
-        const jql = (withReference: boolean) =>
-          [
-            `project = ${quoted(project)}`,
-            ...(input.state === "all"
-              ? []
-              : [`statusCategory ${input.state === "closed" ? "=" : "!="} Done`]),
-            ...[involvementClause(input.involvement)].filter((clause) => clause !== null),
-            ...(assignee === null ? [] : [`assignee = ${quoted(assignee)}`]),
-            ...(input.labels ?? []).map((label) => `labels = ${quoted(label)}`),
-            ...(input.query === undefined
-              ? []
-              : [
-                  reference !== null && withReference
-                    ? `(text ~ ${quoted(input.query)} OR key = ${quoted(`${project}-${reference[1]}`)})`
-                    : `text ~ ${quoted(input.query)}`,
-                ]),
-          ].join(" AND ") + ` ORDER BY ${input.sort === "created" ? "created" : "updated"} DESC`;
-        const run = (withReference: boolean) =>
-          jira.search({ jql: jql(withReference), limit: input.limit, pageToken: input.cursor });
-        const page = yield* run(true).pipe(
-          // Jira refuses the whole query over a key that names no issue.
-          Effect.catchIf(
-            (error) => reference !== null && error.reason === "failed",
-            () => run(false),
-          ),
-        );
+        const page = yield* searchIssues({ ...input, scopes: [input.scope] });
         return {
-          items: page.issues.map((issue) => toSummary(issue, origin)),
-          nextCursor: page.nextPageToken,
+          items: page.issues.map((issue) => toSummary(issue, page.origin)),
+          nextCursor: page.nextCursor,
+        };
+      }),
+
+      listIssuesInScopes: Effect.fn("JiraIssueTracker.listIssuesInScopes")(function* (input) {
+        const page = yield* searchIssues(input);
+        return {
+          items: page.issues.map((issue) => ({
+            ...toSummary(issue, page.origin),
+            scope: issue.fields.project?.key ?? issue.key.split("-")[0] ?? page.fallbackScope,
+          })),
+          nextCursor: page.nextCursor,
         };
       }),
 

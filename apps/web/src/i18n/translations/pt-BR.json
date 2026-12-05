@@ -22746,5 +22746,40 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "e88367590d941ec6": ["Equipe do ", ["provider"]],
+  "aa11a2bf0cdb8e05": ["Projeto do ", ["provider"]],
+  "0fcee8bed27e2c84": "Projeto",
+  "0889087562ceb5e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " equipe"],
+        "other": [["count"], " equipes"]
+      }
+    ]
+  ],
+  "b0073270610de088": "Rastreador",
+  "b3eacd40f88fc845": "Status",
+  "17af54540a0e78fd": "Responsável",
+  "a4fcf036d198ec36": ["Ordenar issues: ", ["value"]],
+  "af53dc219ffda84d": "Ordenar",
+  "7bc860e0e3025f5d": "Agrupar por",
+  "3c8a460d5ba0a0b2": ["Todas as equipes do ", ["provider"]],
+  "2da8e216c1c03c49": ["Todos os projetos do ", ["provider"]],
+  "1edd8ec11d1b14f1": ["Pesquisar equipes do ", ["provider"]],
+  "b3d524782348bcfc": ["Pesquisar projetos do ", ["provider"]],
+  "f008b4fd018a4522": ["Filtrar equipes do ", ["provider"], ": ", ["value"]],
+  "240e19e8880d1dbc": ["Filtrar projetos do ", ["provider"], ": ", ["value"]],
+  "8e86990b3469022c": "Nenhuma equipe correspondente.",
+  "d27f13e1e62caffb": "Não atribuído",
+  "ecb09cb2dd54f7d8": [
+    "Lido diretamente do ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Não é preciso vincular cada projeto do T3."
+  ]
 }

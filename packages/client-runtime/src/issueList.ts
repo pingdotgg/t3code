@@ -1,11 +1,16 @@
 import type {
   EnvironmentId,
+  IssueActor,
+  IssueInvolvement,
   IssueListCursors,
   IssueListEntry,
   IssueListProjectError,
   IssueListResult,
   IssueListSort,
   IssueScopeRef,
+  IssueState,
+  IssueTrackerKind,
+  IssueTrackerScope,
   IssueTrackerSummary,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
@@ -14,6 +19,23 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
+
+export const DEFAULT_ISSUE_INVOLVEMENT = "assigned" as const satisfies IssueInvolvement;
+
+export type IssueListGroupBy = "tracker" | "project" | "status" | "assignee";
+
+export interface IssueRowGroup {
+  readonly key: string;
+  readonly kind: Exclude<IssueListGroupBy, "tracker">;
+  readonly label: string;
+  /** Secondary identifier shown beside `label`, such as a Jira project key (`KAN`). */
+  readonly sublabel?: string | undefined;
+  readonly tracker?: IssueTrackerKind | undefined;
+  readonly state?: IssueState | undefined;
+  /** Null marks the unassigned group so the UI renders a localized label. */
+  readonly assignee?: IssueActor | null | undefined;
+  readonly rows: ReadonlyArray<EnvironmentIssueEntry>;
+}
 
 export interface EnvironmentIssueEntry extends IssueListEntry {
   readonly environmentId: EnvironmentId;
@@ -223,6 +245,29 @@ export function issueOrder(sort: IssueListSort) {
   return (left: IssueListEntry, right: IssueListEntry) => date(right) - date(left);
 }
 
+function mergeTrackerSummaries(
+  existing: IssueTrackerSummary,
+  incoming: IssueTrackerSummary,
+): IssueTrackerSummary {
+  const base = !existing.configured && incoming.configured ? incoming : existing;
+  const seen = new Set<string>();
+  const availableScopes: IssueTrackerScope[] = [];
+  for (const scope of [...(existing.availableScopes ?? []), ...(incoming.availableScopes ?? [])]) {
+    const key = `${(scope.workspace ?? "").toLowerCase()}\u0000${scope.key.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    availableScopes.push(scope);
+  }
+  const scopeNoun = base.scopeNoun ?? existing.scopeNoun ?? incoming.scopeNoun;
+  const workspace = base.workspace ?? existing.workspace ?? incoming.workspace;
+  return {
+    ...base,
+    ...(availableScopes.length > 0 ? { availableScopes } : {}),
+    ...(scopeNoun === undefined ? {} : { scopeNoun }),
+    ...(workspace === undefined ? {} : { workspace }),
+  };
+}
+
 export function groupIssues(
   held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
   query: string,
@@ -246,7 +291,7 @@ export function groupIssues(
       const key = issueTrackerKey(tracker);
       if (!byTracker.has(key)) byTracker.set(key, { tracker, rows: [], errors: [], more: [] });
       const group = byTracker.get(key)!;
-      if (!group.tracker.configured && tracker.configured) group.tracker = tracker;
+      group.tracker = mergeTrackerSummaries(group.tracker, tracker);
       if (Object.keys(page.nextCursors).some((c) => c.startsWith(`${tracker.host} `)))
         group.more.push(environmentId);
     }
@@ -268,14 +313,20 @@ export function groupIssues(
       group.rows.push({ ...entry, environmentId });
     }
     for (const error of page.errors) {
-      const project = projects.find(
-        (p) => p.environmentId === environmentId && p.id === error.projectId,
-      );
+      const directGroup =
+        error.tracker && error.host
+          ? byTracker.get(`${error.tracker} ${error.host.toLowerCase()}`)
+          : undefined;
+      const project =
+        directGroup === undefined
+          ? projects.find((p) => p.environmentId === environmentId && p.id === error.projectId)
+          : undefined;
       const kind = project?.repositoryIdentity?.provider as SourceControlProviderKind | undefined;
       const host = kind
         ? sourceControlClients.changeRequestHost(project?.repositoryIdentity, kind)
         : null;
       const group =
+        directGroup ??
         (host ? byTracker.get(`${kind} ${host.toLowerCase()}`) : undefined) ??
         [...byTracker.values()][0];
       const repository = project?.repositoryIdentity?.canonicalKey ?? error.projectTitle;
@@ -290,6 +341,196 @@ export function groupIssues(
   for (const group of byTracker.values()) group.rows.sort(issueOrder(sort));
   return [...byTracker.values()].sort((a, b) =>
     issueTrackerKey(a.tracker).localeCompare(issueTrackerKey(b.tracker)),
+  );
+}
+
+const ACTIVE_STATUS_NAMES = new Set([
+  "in progress",
+  "in review",
+  "review",
+  "doing",
+  "started",
+  "active",
+]);
+
+function statusGroupRank(state: IssueState): number {
+  if (state.category === "closed") return 2;
+  return ACTIVE_STATUS_NAMES.has(state.name.trim().toLowerCase()) ? 0 : 1;
+}
+
+function rowWorkspaceIdentity(
+  row: Pick<EnvironmentIssueEntry, "host" | "url" | "workspace" | "accountId">,
+): string {
+  if (row.workspace) return row.workspace.toLowerCase();
+  try {
+    const parsed = new URL(row.url);
+    const hostname = parsed.hostname.toLowerCase();
+    if (hostname === "linear.app") {
+      const slug = parsed.pathname.split("/").filter(Boolean)[0];
+      if (slug) return slug.toLowerCase();
+    }
+    if (hostname !== row.host.toLowerCase()) {
+      return hostname;
+    }
+  } catch {
+    // Ignore malformed URLs and fall back to accountId.
+  }
+  return row.accountId ? `account:${row.accountId.toLowerCase()}` : "";
+}
+
+/**
+ * Regroups the already-filtered rows from `groupIssues` by project/scope, workflow status, or
+ * assignee while keeping `sort` order inside every group.
+ */
+export function groupIssueRows(
+  trackerGroups: ReadonlyArray<{
+    readonly tracker: IssueTrackerSummary;
+    readonly rows: ReadonlyArray<EnvironmentIssueEntry>;
+  }>,
+  groupBy: Exclude<IssueListGroupBy, "tracker">,
+  sort: IssueListSort = "updated",
+): ReadonlyArray<IssueRowGroup> {
+  const scopeNames = new Map<string, string>();
+  const fallbackScopeNames = new Map<string, string | null>();
+  for (const group of trackerGroups) {
+    const defaultWorkspace = group.tracker.workspace?.toLowerCase() ?? "";
+    for (const scope of group.tracker.availableScopes ?? []) {
+      const workspace = (scope.workspace ?? defaultWorkspace).toLowerCase();
+      const qualifiedKey = `${group.tracker.tracker}\u0000${workspace}\u0000${scope.key.toLowerCase()}`;
+      if (!scopeNames.has(qualifiedKey)) scopeNames.set(qualifiedKey, scope.name);
+      const plainKey = `${group.tracker.tracker}\u0000${scope.key.toLowerCase()}`;
+      const existingFallback = fallbackScopeNames.get(plainKey);
+      if (existingFallback === undefined) fallbackScopeNames.set(plainKey, scope.name);
+      else if (existingFallback !== scope.name) fallbackScopeNames.set(plainKey, null);
+    }
+  }
+  const rows = trackerGroups.flatMap((group) => group.rows).sort(issueOrder(sort));
+  const groups = new Map<
+    string,
+    {
+      readonly key: string;
+      readonly kind: Exclude<IssueListGroupBy, "tracker">;
+      readonly label: string;
+      readonly sublabel?: string | undefined;
+      readonly tracker?: IssueTrackerKind | undefined;
+      readonly state?: IssueState | undefined;
+      readonly assignee?: IssueActor | null | undefined;
+      /** A project group's workspace, named when two groups would otherwise read the same. */
+      readonly workspace?: string | undefined;
+      readonly rows: EnvironmentIssueEntry[];
+    }
+  >();
+
+  for (const row of rows) {
+    if (groupBy === "project") {
+      const workspace = rowWorkspaceIdentity(row);
+      const key = `${row.tracker}\u0000${row.host.toLowerCase()}\u0000${workspace}\u0000${row.scope.toLowerCase()}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.rows.push(row);
+      } else {
+        const knownName =
+          scopeNames.get(`${row.tracker}\u0000${workspace}\u0000${row.scope.toLowerCase()}`) ??
+          (workspace === ""
+            ? (fallbackScopeNames.get(`${row.tracker}\u0000${row.scope.toLowerCase()}`) ??
+              undefined)
+            : scopeNames.get(`${row.tracker}\u0000\u0000${row.scope.toLowerCase()}`));
+        const distinctName =
+          knownName !== undefined && knownName.toLowerCase() !== row.scope.toLowerCase();
+        groups.set(key, {
+          key,
+          kind: "project",
+          label: knownName ?? row.scope,
+          ...(distinctName ? { sublabel: row.scope } : {}),
+          tracker: row.tracker,
+          workspace: row.workspace ?? (workspace || undefined),
+          rows: [row],
+        });
+      }
+      continue;
+    }
+    if (groupBy === "status") {
+      const key = `${row.state.category}\u0000${row.state.name.trim().toLowerCase()}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.rows.push(row);
+      } else {
+        groups.set(key, {
+          key,
+          kind: "status",
+          label: row.state.name,
+          state: row.state,
+          rows: [row],
+        });
+      }
+      continue;
+    }
+    const primary = row.assignees[0] ?? null;
+    const key =
+      primary === null
+        ? "unassigned"
+        : `assigned:${row.tracker}\u0000${row.host.toLowerCase()}\u0000${rowWorkspaceIdentity(row)}\u0000${primary.login.toLowerCase()}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.rows.push(row);
+    } else {
+      groups.set(key, {
+        key,
+        kind: "assignee",
+        label: primary === null ? "" : primary.name?.trim() || primary.login,
+        assignee: primary,
+        rows: [row],
+      });
+    }
+  }
+
+  const ordered = [...groups.values()];
+  if (groupBy === "project") {
+    // Two workspaces' `Engineering · ENG` would read the same; name the workspace on both.
+    const heading = (group: (typeof ordered)[number]) =>
+      `${group.tracker}\u0000${group.label.toLowerCase()}\u0000${group.sublabel?.toLowerCase() ?? ""}`;
+    const counts = new Map<string, number>();
+    for (const group of ordered) counts.set(heading(group), (counts.get(heading(group)) ?? 0) + 1);
+    return ordered.map((group) =>
+      (counts.get(heading(group)) ?? 0) > 1 && group.workspace !== undefined
+        ? {
+            ...group,
+            sublabel:
+              group.sublabel === undefined
+                ? group.workspace
+                : `${group.sublabel} · ${group.workspace}`,
+          }
+        : group,
+    );
+  }
+  if (groupBy === "status") {
+    return [...ordered].sort(
+      (left, right) => statusGroupRank(left.state!) - statusGroupRank(right.state!),
+    );
+  }
+  if (groupBy === "assignee") {
+    return [...ordered].sort(
+      (left, right) => Number(left.assignee === null) - Number(right.assignee === null),
+    );
+  }
+  return ordered;
+}
+
+/** Deduplicated standalone trackers across environments that expose scopes to browse directly. */
+export function standaloneScopeTrackers(
+  held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+): ReadonlyArray<IssueTrackerSummary> {
+  const byKey = new Map<string, IssueTrackerSummary>();
+  for (const page of held.values()) {
+    for (const tracker of page.answer.trackers) {
+      if (!tracker.availableScopes?.length) continue;
+      const key = issueTrackerKey(tracker);
+      const existing = byKey.get(key);
+      byKey.set(key, existing === undefined ? tracker : mergeTrackerSummaries(existing, tracker));
+    }
+  }
+  return [...byKey.values()].sort((left, right) =>
+    issueTrackerKey(left).localeCompare(issueTrackerKey(right)),
   );
 }
 
@@ -328,10 +569,11 @@ export function issueFilterScopes(
     // matched or not. Older servers do not, so their rows stand in.
     const covered: ReadonlyArray<IssueScopeRef> =
       page.answer.scopes ??
-      page.entries.map(({ projectId, tracker, host, scope }) => ({
+      page.entries.map(({ projectId, tracker, host, accountId, scope }) => ({
         projectId,
         tracker,
         host,
+        ...(accountId === undefined ? {} : { accountId }),
         scope,
       }));
     for (const input of covered) {

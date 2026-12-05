@@ -15,6 +15,8 @@ import {
   IssueTrackerKind,
   IssueUnavailableError,
   type IssueTrackerAccountId,
+  issueScopeSelected,
+  issueScopeWorkspaceSelected,
   SourceControlProviderKind,
   type IssueCandidates,
   type IssueCandidatesInput,
@@ -35,8 +37,10 @@ import {
   type IssueScopeRef,
   type IssueSetStateInput,
   type IssueTemplateList,
-  type IssueTrackerSummary,
+  type IssueTrackerConnection,
   type IssueTrackerProjectBinding,
+  type IssueTrackerScope,
+  type IssueTrackerSummary,
   issueTrackerBindingScopes,
   type IssueUpdateInput,
   type OrchestrationProjectShell,
@@ -59,6 +63,7 @@ import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const DEFAULT_LIST_LIMIT = 50;
@@ -100,10 +105,7 @@ const traced =
   (input: I) =>
     call(input).pipe(Effect.withSpan(`IssueService.${operation}`));
 
-/** A tracker may fail with no detail; the wire errors carry a non-empty one. */
-export function trackerDetail(error: IssueTrackerError): string {
-  return error.detail.trim() || "The issue tracker request failed.";
-}
+const trackerDetail = IssueTrackerConnections.trackerDetail;
 
 /** One project's resolved tracker: which driver, where it is served from, and its container. */
 interface ProjectTrackerBinding {
@@ -118,6 +120,9 @@ interface ProjectTrackerBinding {
 interface SupportedProject extends ProjectTrackerBinding {
   readonly project: OrchestrationProjectShell;
   readonly api: IssueTrackerApi;
+  /** True when planned directly from a connected standalone account rather than a project binding. */
+  readonly direct?: boolean | undefined;
+  readonly workspace?: string | undefined;
 }
 
 /**
@@ -154,6 +159,39 @@ function listCursorKey(project: ProjectTrackerBinding): string {
 
 function viewerKey(project: ProjectTrackerBinding): string {
   return project.accountId === null ? project.host : `${project.host} ${project.accountId}`;
+}
+
+const DIRECT_CURSOR_PREFIX = "v1:";
+
+function isDirectWildcardCursorKey(key: string): boolean {
+  return key.endsWith(" *") || key.endsWith("/*");
+}
+
+function directScopesDigest(scopes: ReadonlyArray<string>): string {
+  const joined = [...new Set(scopes.map((scope) => scope.trim().toLowerCase()))]
+    .sort()
+    .join("\u0000");
+  // Combine two independent hashes plus length so scope-set changes invalidate stale cursors.
+  const h1 = (Hash.string(joined) >>> 0).toString(16);
+  const h2 = (Hash.string(`${joined.length}:${joined}`) >>> 0).toString(16);
+  return `${h1}-${h2}`;
+}
+
+function encodeDirectCursor(scopes: ReadonlyArray<string>, cursor: string): string {
+  return `${DIRECT_CURSOR_PREFIX}${directScopesDigest(scopes)}:${cursor}`;
+}
+
+function decodeDirectCursor(
+  raw: string,
+  scopes: ReadonlyArray<string>,
+): { readonly ok: true; readonly cursor: string } | { readonly ok: false } {
+  if (!raw.startsWith(DIRECT_CURSOR_PREFIX)) return { ok: true, cursor: raw };
+  const rest = raw.slice(DIRECT_CURSOR_PREFIX.length);
+  const sep = rest.indexOf(":");
+  if (sep <= 0) return { ok: false };
+  const digest = rest.slice(0, sep);
+  if (digest !== directScopesDigest(scopes)) return { ok: false };
+  return { ok: true, cursor: rest.slice(sep + 1) };
 }
 
 function isTrackerUnusable(error: IssueTrackerError): boolean {
@@ -244,6 +282,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+  const connections = yield* Effect.serviceOption(IssueTrackerConnections.IssueTrackerConnections);
   const details = yield* Cache.makeWith((read: DetailRead) => read.lookup, {
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
@@ -310,7 +349,15 @@ const make = Effect.gen(function* () {
           const shells = allShells.filter(
             (project) => !filter.excludeProjectIds?.includes(project.id),
           );
-          if (shells.length === 0) return [];
+          if (shells.length === 0) {
+            return {
+              resolved: [] as Array<
+                ReadonlyArray<ProjectTrackerBinding & { project: OrchestrationProjectShell }>
+              >,
+              shells,
+              bound: new Map<ProjectId, IssueTrackerProjectBinding>(),
+            };
+          }
           // One read per listing, not per project, and never cached so Settings changes apply.
           const bound = yield* bindings.list(filter.projectId).pipe(
             // A failed read is not an unbound project: that would list the git host's issues alone.
@@ -323,7 +370,7 @@ const make = Effect.gen(function* () {
                 }),
             ),
           );
-          return yield* Effect.forEach(
+          const resolved = yield* Effect.forEach(
             shells,
             (project) =>
               resolveProjectTracker(project, bound.get(project.id)).pipe(
@@ -333,16 +380,17 @@ const make = Effect.gen(function* () {
               ),
             { concurrency: SCOPE_CONCURRENCY },
           );
+          return { resolved, shells, bound };
         }),
       ),
-      Effect.map((bound) => {
+      Effect.map(({ resolved, shells, bound }) => {
         const host = filter.host?.trim().toLowerCase();
         const supported: SupportedProject[] = [];
         const unimplemented = new Map<
           string,
           { tracker: IssueTrackerKind; projectIds: Set<ProjectId> }
         >();
-        for (const candidate of bound.flat()) {
+        for (const candidate of resolved.flat()) {
           if (host !== undefined && candidate.host !== host && candidate.host !== filter.authority)
             continue;
           const api = registry.get(candidate.tracker);
@@ -358,7 +406,7 @@ const make = Effect.gen(function* () {
           }
           supported.push({ ...candidate, api: asIssueTrackerAccount(api, candidate.accountId) });
         }
-        return { supported, unimplemented };
+        return { supported, unimplemented, shells, bound };
       }),
     );
 
@@ -369,6 +417,7 @@ const make = Effect.gen(function* () {
   const requireStandaloneProject = (
     ref: IssueScopeRef,
     api: StandaloneIssueTrackerApi,
+    accountId: IssueTrackerAccountId | null = null,
   ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> => {
     const host = ref.host?.trim().toLowerCase();
     if (host !== undefined && host !== api.standalone.host) {
@@ -389,9 +438,8 @@ const make = Effect.gen(function* () {
           onSome: (project) =>
             Effect.succeed({
               project,
-              api,
-              // No binding names an account, so the tracker's first one serves.
-              accountId: null,
+              api: asIssueTrackerAccount(api, accountId),
+              accountId,
               tracker: ref.tracker,
               host: api.standalone.host,
               scope: ref.scope.trim(),
@@ -410,12 +458,15 @@ const make = Effect.gen(function* () {
    */
   const requireProject = (
     ref: IssueScopeRef,
-  ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> =>
-    listProjects({ projectId: ref.projectId }).pipe(
+  ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> => {
+    const api = registry.get(ref.tracker);
+    if (ref.accountId !== undefined && api !== null && isStandaloneIssueTracker(api)) {
+      return requireStandaloneProject(ref, api, ref.accountId);
+    }
+    return listProjects({ projectId: ref.projectId }).pipe(
       Effect.flatMap(({ supported }) => {
         const host = ref.host?.trim().toLowerCase();
         const onTracker = supported.filter((candidate) => candidate.tracker === ref.tracker);
-        const api = registry.get(ref.tracker);
         if (onTracker.length === 0 && api !== null && isStandaloneIssueTracker(api)) {
           return requireStandaloneProject(ref, api);
         }
@@ -433,6 +484,7 @@ const make = Effect.gen(function* () {
         return Effect.succeed({ ...served, scope, writable: own !== undefined });
       }),
     );
+  };
 
   const requireWritable = (ref: IssueScopeRef, operation: string) =>
     requireProject(ref).pipe(
@@ -445,12 +497,355 @@ const make = Effect.gen(function* () {
   const list: IssueService["Service"]["list"] = Effect.fn("IssueService.list")(function* (input) {
     // Trackers name every host so a client narrowed to one can switch to another; only the
     // narrowed host's scopes are read.
-    const { supported, unimplemented } = yield* listProjects({
+    const {
+      supported: projectSupported,
+      unimplemented,
+      shells,
+      bound,
+    } = yield* listProjects({
       projectId: input.projectId,
       excludeProjectIds: input.excludeProjectIds,
     });
     const host = input.host?.trim().toLowerCase();
     const limit = input.limit ?? DEFAULT_LIST_LIMIT;
+    const continuing = input.cursors;
+    // Picked scopes, `KEY` or `KEY@workspace`; see `issueScopeSelection`.
+    const requestedScopes =
+      input.scopes && input.scopes.length > 0
+        ? input.scopes.map((scope) => scope.trim()).filter((scope) => scope.length > 0)
+        : null;
+    const accountKey = (tracker: IssueTrackerKind, accountId: IssueTrackerAccountId | null) =>
+      `${tracker}\u0000${accountId ?? ""}`;
+    /** The workspace each connected account reaches, so a bound scope matches `KEY@workspace`. */
+    const workspaceByAccount = new Map<string, string | undefined>();
+    /**
+     * Hosts a scope selection is aimed at, identified by a workspace or a matching scope.
+     * Their reads keep only the picked scopes; another tracker's reads stay whole.
+     */
+    const targetedHosts = new Set<string>();
+    const addBoundTargets = () => {
+      if (requestedScopes === null) return;
+      for (const project of projectSupported) {
+        if (
+          isStandaloneIssueTracker(registry.get(project.tracker) ?? project.api) &&
+          issueScopeSelected(
+            requestedScopes,
+            project.scope,
+            workspaceByAccount.get(accountKey(project.tracker, project.accountId)),
+          )
+        ) {
+          targetedHosts.add(project.host.toLowerCase());
+        }
+      }
+    };
+    const coveredScopeKey = (
+      tracker: IssueTrackerKind,
+      accountId: IssueTrackerAccountId | null,
+      scope: string,
+    ) => `${tracker}\u0000${accountId ?? ""}\u0000${scope.toLowerCase()}`;
+
+    interface DirectStandaloneRead {
+      readonly conn: IssueTrackerConnection;
+      readonly accountId: IssueTrackerAccountId | null;
+      readonly api: IssueTrackerApi;
+      readonly defaultProject: OrchestrationProjectShell;
+      readonly boundProjectByScope: ReadonlyMap<string, OrchestrationProjectShell>;
+      readonly activeScopes: ReadonlyArray<IssueTrackerScope>;
+    }
+
+    const coveredDirectScopes = new Set<string>();
+    const directReads: DirectStandaloneRead[] = [];
+    const directTrackers = new Map<
+      string,
+      {
+        tracker: IssueTrackerKind;
+        host: string;
+        capabilities: IssueTrackerApi["capabilities"];
+        scopeNoun: string;
+        workspace?: string | undefined;
+        availableScopes: IssueTrackerScope[];
+        seenScopeKeys: Set<string>;
+        activeScopeCount: number;
+        configured: boolean;
+        detail: string | null;
+      }
+    >();
+    const viewers = new Map<string, string>();
+    const trackers = new Map<string, IssueTrackerSummary>();
+    const entries: IssueListEntry[] = [];
+    const errors: IssueListProjectError[] = [];
+    const nextCursors: Record<string, string> = {};
+
+    const standaloneHosts = new Set<string>();
+    for (const project of projectSupported) {
+      if (isStandaloneIssueTracker(registry.get(project.tracker) ?? project.api)) {
+        standaloneHosts.add(project.host.toLowerCase());
+      }
+    }
+
+    // Connected standalone trackers (Jira, Linear) can be browsed straight from the Issues page
+    // without linking each T3 project in Settings. Single-project queries keep project bindings only.
+    if (input.projectId === undefined && Option.isSome(connections)) {
+      const discovery = yield* connections.value
+        .listCached({ refresh: input.refresh })
+        .pipe(Effect.result);
+      const connectionList = discovery._tag === "Success" ? discovery.success : null;
+      const shellById = new Map(shells.map((shell) => [shell.id, shell] as const));
+      const defaultProject = shells.find((shell) => !bound.has(shell.id)) ?? shells[0];
+
+      if (discovery._tag === "Failure" && continuing !== undefined) {
+        const directCursorEntries = Object.entries(continuing).filter(([key]) =>
+          isDirectWildcardCursorKey(key),
+        );
+        if (directCursorEntries.length > 0 && defaultProject !== undefined) {
+          const seenHosts = new Set<string>();
+          for (const [key, value] of directCursorEntries) {
+            nextCursors[key] = value;
+            const cursorHost = key.split(" ")[0] ?? "";
+            if (!cursorHost || seenHosts.has(cursorHost.toLowerCase())) continue;
+            seenHosts.add(cursorHost.toLowerCase());
+            const matchingApi = registry.standalone.find(
+              (api) => api.standalone.host.toLowerCase() === cursorHost.toLowerCase(),
+            );
+            errors.push({
+              projectId: defaultProject.id,
+              projectTitle: cursorHost,
+              message: "Could not refresh connected issue tracker accounts. Retry to load more.",
+              ...(matchingApi
+                ? { tracker: matchingApi.kind, host: matchingApi.standalone.host }
+                : {}),
+            });
+          }
+        }
+      }
+
+      if (
+        discovery._tag === "Failure" &&
+        continuing === undefined &&
+        defaultProject !== undefined
+      ) {
+        // Without the account list nothing says which projects to browse. Say so on each tracker
+        // that could have accounts, rather than answering as if none were connected.
+        const message = "Could not load connected issue tracker accounts. Refresh to try again.";
+        for (const api of registry.standalone) {
+          const trackerHost = api.standalone.host.toLowerCase();
+          if (host !== undefined && host !== trackerHost) continue;
+          directTrackers.set(trackerHost, {
+            tracker: api.kind,
+            host: api.standalone.host,
+            capabilities: api.capabilities,
+            scopeNoun: api.standalone.scopeNoun,
+            availableScopes: [],
+            seenScopeKeys: new Set(),
+            activeScopeCount: 0,
+            configured: false,
+            detail: message,
+          });
+          // A tracker still read through bindings shows as readable, so its detail is hidden.
+          if (projectSupported.some((project) => project.host.toLowerCase() === trackerHost)) {
+            errors.push({
+              projectId: defaultProject.id,
+              projectTitle: api.standalone.displayName,
+              message,
+              tracker: api.kind,
+              host: api.standalone.host,
+            });
+          }
+        }
+      }
+
+      const accounts = [...(connectionList?.trackers ?? []), ...(connectionList?.accounts ?? [])];
+      const readableHosts = new Set(projectSupported.map((project) => project.host.toLowerCase()));
+      for (const conn of accounts) {
+        if (!conn.connected) continue;
+        const connHost = conn.host.toLowerCase();
+        standaloneHosts.add(connHost);
+        if (conn.account !== null) readableHosts.add(connHost);
+        workspaceByAccount.set(accountKey(conn.tracker, conn.accountId ?? null), conn.workspace);
+        if (
+          requestedScopes !== null &&
+          (issueScopeWorkspaceSelected(requestedScopes, conn.workspace) ||
+            conn.scopes.some((scope) =>
+              issueScopeSelected(requestedScopes, scope.key, conn.workspace),
+            ))
+        ) {
+          targetedHosts.add(connHost);
+        }
+      }
+      addBoundTargets();
+
+      const accountNumbers = new Map<string, number>();
+      for (const conn of accounts) {
+        const connHost = conn.host.toLowerCase();
+        const accountNumber = (accountNumbers.get(connHost) ?? 0) + 1;
+        accountNumbers.set(connHost, accountNumber);
+        if (!conn.connected) continue;
+        const api = registry.get(conn.tracker);
+        if (api === null || !isStandaloneIssueTracker(api)) continue;
+        const accountId = conn.accountId ?? null;
+        const healthy = conn.account !== null;
+        const cursorKey = accountId === null ? `${conn.host} *` : `${conn.host} ${accountId}/*`;
+        const cursor = continuing?.[cursorKey];
+        // A readable sibling or bound project makes the tracker summary hide this failure.
+        const reportOnFirstPage =
+          continuing === undefined &&
+          (host === undefined || host === connHost) &&
+          readableHosts.has(connHost);
+        if (!healthy && (cursor !== undefined || reportOnFirstPage)) {
+          if (cursor !== undefined) nextCursors[cursorKey] = cursor;
+          if (defaultProject !== undefined) {
+            errors.push({
+              projectId: defaultProject.id,
+              projectTitle: `${conn.displayName} account ${accountNumber}`,
+              message:
+                conn.detail ??
+                (cursor === undefined
+                  ? "Could not load this issue tracker account. Refresh to try again."
+                  : "Could not refresh connected issue tracker account. Retry to load more."),
+              tracker: conn.tracker,
+              host: conn.host,
+            });
+          }
+        }
+
+        const boundProjectByScope = new Map<string, OrchestrationProjectShell>();
+        const hiddenBoundScopes = new Set<string>();
+        for (const [projectId, binding] of bound) {
+          if (binding.tracker !== conn.tracker || (binding.accountId ?? null) !== accountId) {
+            continue;
+          }
+          const shell = shellById.get(projectId);
+          for (const scope of issueTrackerBindingScopes(binding)) {
+            const normalized = scope.toLowerCase();
+            if (shell !== undefined) {
+              if (!boundProjectByScope.has(normalized)) {
+                boundProjectByScope.set(normalized, shell);
+              }
+            } else if (input.excludeProjectIds?.includes(projectId)) {
+              // A deleted project's binding outlives it; only an excluded project hides its scopes.
+              hiddenBoundScopes.add(normalized);
+            }
+          }
+        }
+        // Preserve hidden-project exclusions for scopes owned only by hidden projects.
+        const eligibleScopes = conn.scopes.filter((scope) => {
+          const normalized = scope.key.toLowerCase();
+          return boundProjectByScope.has(normalized) || !hiddenBoundScopes.has(normalized);
+        });
+
+        const activeScopes = (() => {
+          if (requestedScopes === null) return eligibleScopes;
+          const matching = eligibleScopes.filter((scope) =>
+            issueScopeSelected(requestedScopes, scope.key, conn.workspace),
+          );
+          if (host === connHost || targetedHosts.has(connHost) || standaloneHosts.size === 1) {
+            return matching;
+          }
+          return eligibleScopes;
+        })();
+
+        const existing = directTrackers.get(connHost);
+        const summary =
+          existing ??
+          (() => {
+            const created = {
+              tracker: conn.tracker,
+              host: conn.host,
+              capabilities: api.capabilities,
+              scopeNoun: api.standalone.scopeNoun,
+              workspace: conn.workspace,
+              availableScopes: [] as IssueTrackerScope[],
+              seenScopeKeys: new Set<string>(),
+              activeScopeCount: 0,
+              configured: false,
+              detail: null as string | null,
+            };
+            directTrackers.set(connHost, created);
+            return created;
+          })();
+        if (summary.workspace === undefined && conn.workspace !== undefined) {
+          summary.workspace = conn.workspace;
+        }
+        for (const scope of eligibleScopes) {
+          const dedupKey = `${(conn.workspace ?? accountId ?? "").toLowerCase()}\u0000${scope.key.toLowerCase()}`;
+          if (summary.seenScopeKeys.has(dedupKey)) continue;
+          summary.seenScopeKeys.add(dedupKey);
+          summary.availableScopes.push({
+            ...scope,
+            ...(conn.workspace === undefined ? {} : { workspace: conn.workspace }),
+          });
+        }
+        if (healthy) {
+          summary.configured = true;
+          summary.detail = null;
+          summary.activeScopeCount += activeScopes.length;
+        } else if (!summary.configured && summary.detail === null && conn.detail !== null) {
+          summary.detail = conn.detail;
+        }
+
+        if (healthy && defaultProject !== undefined && (host === undefined || host === connHost)) {
+          // Suppress bound reads only for scopes discovered on this account; keep any bound scope
+          // missing from discovery (e.g. an empty scope list) flowing through the bound read path.
+          for (const scope of eligibleScopes) {
+            coveredDirectScopes.add(coveredScopeKey(conn.tracker, accountId, scope.key));
+          }
+          if (activeScopes.length === 0 && continuing?.[cursorKey] !== undefined) {
+            // The account no longer has a picked or reachable scope the cursor was paging; say so
+            // rather than ending the list as if it were exhausted.
+            errors.push({
+              projectId: defaultProject.id,
+              projectTitle: conn.displayName,
+              message: "Available projects changed; refresh the list to load more.",
+              tracker: conn.tracker,
+              host: conn.host,
+            });
+          }
+          if (activeScopes.length > 0) {
+            directReads.push({
+              conn,
+              accountId,
+              api: asIssueTrackerAccount(api, accountId),
+              defaultProject,
+              boundProjectByScope,
+              activeScopes,
+            });
+          }
+        }
+      }
+    }
+
+    // Without discovery the bound scopes alone say which hosts a selection is aimed at.
+    addBoundTargets();
+
+    const supported = projectSupported.filter((project) => {
+      if (
+        coveredDirectScopes.has(
+          coveredScopeKey(project.tracker, project.accountId, project.scope),
+        ) &&
+        // A page that started on the bound read carries on there, even once discovery covers it:
+        // the account's direct read only continues from its own wildcard cursor.
+        continuing?.[listCursorKey(project)] === undefined
+      ) {
+        return false;
+      }
+      if (
+        requestedScopes !== null &&
+        isStandaloneIssueTracker(registry.get(project.tracker) ?? project.api) &&
+        (input.projectId !== undefined ||
+          host === project.host.toLowerCase() ||
+          standaloneHosts.size <= 1 ||
+          targetedHosts.has(project.host.toLowerCase())) &&
+        !issueScopeSelected(
+          requestedScopes,
+          project.scope,
+          workspaceByAccount.get(accountKey(project.tracker, project.accountId)),
+        )
+      ) {
+        return false;
+      }
+      return true;
+    });
+
     // Worktrees of one repository are separate projects, and every repository of an Azure
     // DevOps project shares its work items; read each scope once.
     const scopes = new Map<string, SupportedProject>();
@@ -459,26 +854,76 @@ const make = Effect.gen(function* () {
       const key = listCursorKey(project);
       if (!scopes.has(key)) scopes.set(key, project);
     }
-    const continuing = input.cursors;
-    const viewers = new Map<string, string>();
-    const trackers = new Map<string, IssueTrackerSummary>();
-    const entries: IssueListEntry[] = [];
-    const errors: IssueListProjectError[] = [];
-    const nextCursors: Record<string, string> = {};
+    const multiScopeReads: DirectStandaloneRead[] = [];
+    for (const read of directReads) {
+      if (read.api.listIssuesInScopes !== undefined) {
+        multiScopeReads.push(read);
+        continue;
+      }
+      for (const scope of read.activeScopes) {
+        const owner = read.boundProjectByScope.get(scope.key.toLowerCase()) ?? read.defaultProject;
+        const candidate: SupportedProject = {
+          project: owner,
+          tracker: read.conn.tracker,
+          host: read.conn.host,
+          scope: scope.key,
+          accountId: read.accountId,
+          api: read.api,
+          direct: true,
+          ...(read.conn.workspace === undefined ? {} : { workspace: read.conn.workspace }),
+        };
+        const key = listCursorKey(candidate);
+        if (!scopes.has(key)) scopes.set(key, candidate);
+      }
+    }
 
     const involvement = input.involvement ?? "all";
     const sort = input.sort ?? "updated";
     // Only a narrowed listing compares against the signed-in account; `all` never reads it.
     const viewerRequests = new Map<string, Effect.Effect<string, IssueTrackerError>>();
-    for (const project of involvement === "all" ? [] : scopes.values()) {
-      const key = viewerKey(project);
-      if (viewerRequests.has(key)) continue;
-      const request = yield* Effect.cached(
-        project.api
-          .getViewer({ cwd: project.project.workspaceRoot, host: project.host })
+    const registerViewer = (target: {
+      readonly host: string;
+      readonly accountId: IssueTrackerAccountId | null;
+      readonly workspaceRoot: string;
+      readonly api: IssueTrackerApi;
+    }) => {
+      const key = viewerKey({
+        tracker: target.api.kind,
+        host: target.host,
+        scope: "",
+        accountId: target.accountId,
+      });
+      if (viewerRequests.has(key)) return Effect.void;
+      return Effect.cached(
+        target.api
+          .getViewer({ cwd: target.workspaceRoot, host: target.host })
           .pipe(Effect.tap((viewer) => Effect.sync(() => viewers.set(key, viewer)))),
+      ).pipe(
+        Effect.tap((request) =>
+          Effect.sync(() => {
+            viewerRequests.set(key, request);
+          }),
+        ),
+        Effect.asVoid,
       );
-      viewerRequests.set(key, request);
+    };
+    if (involvement !== "all") {
+      for (const project of scopes.values()) {
+        yield* registerViewer({
+          host: project.host,
+          accountId: project.accountId,
+          workspaceRoot: project.project.workspaceRoot,
+          api: project.api,
+        });
+      }
+      for (const read of multiScopeReads) {
+        yield* registerViewer({
+          host: read.conn.host,
+          accountId: read.accountId,
+          workspaceRoot: read.defaultProject.workspaceRoot,
+          api: read.api,
+        });
+      }
     }
 
     // Every project counts once, including worktrees of a scope read once below and forks.
@@ -502,6 +947,20 @@ const make = Effect.gen(function* () {
           : { ...existing, projectCount: existing.projectCount + 1 },
       );
     }
+    for (const summary of directTrackers.values()) {
+      const existing = trackers.get(summary.host);
+      trackers.set(summary.host, {
+        tracker: summary.tracker,
+        host: summary.host,
+        projectCount: Math.max(1, summary.activeScopeCount || existing?.projectCount || 1),
+        capabilities: summary.capabilities,
+        configured: summary.configured || (existing?.configured ?? false),
+        detail: summary.configured ? null : (summary.detail ?? existing?.detail ?? null),
+        ...(summary.availableScopes.length > 0 ? { availableScopes: summary.availableScopes } : {}),
+        scopeNoun: summary.scopeNoun,
+        ...(summary.workspace === undefined ? {} : { workspace: summary.workspace }),
+      });
+    }
     // Accounts of one tracker share its host: the host is unusable only when every account read
     // failed for want of a tool or credential. Otherwise a failure stays its projects' error.
     const hostAccounts = new Map<string, Set<string>>();
@@ -509,11 +968,28 @@ const make = Effect.gen(function* () {
       const accounts = hostAccounts.get(project.host) ?? new Set();
       hostAccounts.set(project.host, accounts.add(viewerKey(project)));
     }
+    for (const read of multiScopeReads) {
+      const accounts = hostAccounts.get(read.conn.host) ?? new Set();
+      hostAccounts.set(
+        read.conn.host,
+        accounts.add(
+          viewerKey({
+            tracker: read.conn.tracker,
+            host: read.conn.host,
+            scope: "",
+            accountId: read.accountId,
+          }),
+        ),
+      );
+    }
     const unusable = new Map<string, string>();
     const usable = new Set<string>();
-    const recordFailure = (project: SupportedProject, failure: IssueTrackerError) => {
-      if (isTrackerUnusable(failure)) unusable.set(viewerKey(project), trackerDetail(failure));
-      else usable.add(project.host);
+    const recordFailure = (
+      target: Pick<ProjectTrackerBinding, "tracker" | "host" | "scope" | "accountId">,
+      failure: IssueTrackerError,
+    ) => {
+      if (isTrackerUnusable(failure)) unusable.set(viewerKey(target), trackerDetail(failure));
+      else usable.add(target.host);
     };
 
     yield* Effect.forEach(
@@ -562,6 +1038,7 @@ const make = Effect.gen(function* () {
                 ? `${project.project.title} (${project.scope})`
                 : project.project.title,
               message: trackerDetail(page.failure),
+              ...(project.direct ? { tracker: project.tracker, host: project.host } : {}),
             });
             return;
           }
@@ -571,12 +1048,119 @@ const make = Effect.gen(function* () {
               ...item,
               tracker: project.tracker,
               host: project.host,
+              ...(project.direct || project.accountId !== null
+                ? { accountId: project.accountId }
+                : {}),
+              ...(project.workspace === undefined ? {} : { workspace: project.workspace }),
               scope: project.scope,
               projectId: project.project.id,
               projectTitle: project.project.title,
             });
           }
           if (page.success.nextCursor !== null) nextCursors[key] = page.success.nextCursor;
+        }),
+      { concurrency: SCOPE_CONCURRENCY, discard: true },
+    );
+
+    const directFilterScopes: IssueScopeRef[] = [];
+    yield* Effect.forEach(
+      multiScopeReads,
+      (read) =>
+        Effect.gen(function* () {
+          const key =
+            read.accountId === null
+              ? `${read.conn.host} *`
+              : `${read.conn.host} ${read.accountId}/*`;
+          if (continuing !== undefined && continuing[key] === undefined) return;
+          const activeScopeKeys = read.activeScopes.map((scope) => scope.key);
+          const rawCursor = continuing?.[key];
+          let providerCursor: string | undefined;
+          if (rawCursor !== undefined) {
+            const decoded = decodeDirectCursor(rawCursor, activeScopeKeys);
+            if (!decoded.ok) {
+              errors.push({
+                projectId: read.defaultProject.id,
+                projectTitle: read.conn.displayName,
+                message: "Available projects changed; refresh the list to load more.",
+                tracker: read.conn.tracker,
+                host: read.conn.host,
+              });
+              return;
+            }
+            providerCursor = decoded.cursor;
+          }
+          const target = {
+            tracker: read.conn.tracker,
+            host: read.conn.host,
+            scope: "*",
+            accountId: read.accountId,
+          };
+          const filter: Effect.Effect<IssueInvolvementFilter, IssueTrackerError> =
+            involvement === "all"
+              ? Effect.succeed({ involvement })
+              : viewerRequests
+                  .get(viewerKey(target))!
+                  .pipe(Effect.map((viewer) => ({ involvement, viewer })));
+          const page = yield* filter.pipe(
+            Effect.flatMap((filter) =>
+              read.api.listIssuesInScopes!({
+                ...filter,
+                cwd: read.defaultProject.workspaceRoot,
+                host: read.conn.host,
+                scopes: activeScopeKeys,
+                state: input.state,
+                limit,
+                query: input.query,
+                labels: input.labels,
+                assignee: input.assignee,
+                sort,
+                cursor: providerCursor,
+                refresh: input.refresh,
+              }),
+            ),
+            Effect.result,
+          );
+          if (page._tag === "Failure") {
+            if (rawCursor !== undefined) nextCursors[key] = rawCursor;
+            recordFailure(target, page.failure);
+            errors.push({
+              projectId: read.defaultProject.id,
+              projectTitle: read.conn.displayName,
+              message: trackerDetail(page.failure),
+              tracker: read.conn.tracker,
+              host: read.conn.host,
+            });
+            return;
+          }
+          usable.add(read.conn.host);
+          for (const item of page.success.items) {
+            const scope = item.scope || read.activeScopes[0]?.key || "";
+            if (!scope) continue;
+            const owner = read.boundProjectByScope.get(scope.toLowerCase()) ?? read.defaultProject;
+            entries.push({
+              ...item,
+              tracker: read.conn.tracker,
+              host: read.conn.host,
+              accountId: read.accountId,
+              ...(read.conn.workspace === undefined ? {} : { workspace: read.conn.workspace }),
+              scope,
+              projectId: owner.id,
+              projectTitle: owner.title,
+            });
+          }
+          if (page.success.nextCursor !== null) {
+            nextCursors[key] = encodeDirectCursor(activeScopeKeys, page.success.nextCursor);
+          }
+          for (const scope of activeScopeKeys) {
+            const owner = read.boundProjectByScope.get(scope.toLowerCase()) ?? read.defaultProject;
+            directFilterScopes.push({
+              projectId: owner.id,
+              tracker: read.conn.tracker,
+              host: read.conn.host,
+              accountId: read.accountId,
+              scope,
+            });
+          }
         }),
       { concurrency: SCOPE_CONCURRENCY, discard: true },
     );
@@ -614,12 +1198,16 @@ const make = Effect.gen(function* () {
       entries,
       errors,
       nextCursors,
-      scopes: [...scopes.values()].map((project) => ({
-        projectId: project.project.id,
-        tracker: project.tracker,
-        host: project.host,
-        scope: project.scope,
-      })),
+      scopes: [
+        ...[...scopes.values()].map((project) => ({
+          projectId: project.project.id,
+          tracker: project.tracker,
+          host: project.host,
+          ...(project.direct || project.accountId !== null ? { accountId: project.accountId } : {}),
+          scope: project.scope,
+        })),
+        ...directFilterScopes,
+      ],
     };
   });
 

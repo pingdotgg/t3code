@@ -487,6 +487,74 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           );
       }),
 
+      listIssuesInScopes: Effect.fn("LinearIssueTracker.listIssuesInScopes")((input) => {
+        const teams = [
+          ...new Set(input.scopes.map((scope) => scope.trim().toUpperCase()).filter(Boolean)),
+        ];
+        const reference =
+          input.query === undefined
+            ? null
+            : /^(?:([A-Za-z][A-Za-z0-9]*)-|#)?(\d+)$/.exec(input.query.trim());
+        const refTeam = reference?.[1]?.toUpperCase();
+        const refNumber = reference !== null ? Number(reference[2]) : undefined;
+        const refClause: ReadonlyArray<LinearApi.IssueFilter> =
+          refNumber === undefined
+            ? []
+            : refTeam !== undefined
+              ? [{ and: [{ team: { key: { eq: refTeam } } }, { number: { eq: refNumber } }] }]
+              : [{ number: { eq: refNumber } }];
+        const clauses: LinearApi.IssueFilter[] = [
+          ...(input.assignee === undefined
+            ? []
+            : [{ assignee: { displayName: { eq: input.assignee } } }]),
+          ...(input.labels ?? []).map((name) => ({ labels: { some: { name: { eq: name } } } })),
+        ];
+        const filter: LinearApi.IssueFilter = {
+          ...(teams.length === 1
+            ? { team: { key: { eq: teams[0]! } } }
+            : teams.length > 1
+              ? { team: { key: { in: teams } } }
+              : {}),
+          ...involvementFilter(input),
+          ...(input.state === "all"
+            ? {}
+            : {
+                state: {
+                  type:
+                    input.state === "closed"
+                      ? { in: CLOSED_STATE_TYPES }
+                      : { nin: CLOSED_STATE_TYPES },
+                },
+              }),
+          ...(clauses.length === 0 ? {} : { and: clauses }),
+          ...(input.query === undefined
+            ? {}
+            : {
+                or: [
+                  { title: { containsIgnoreCase: input.query } },
+                  { description: { containsIgnoreCase: input.query } },
+                  ...refClause,
+                ],
+              }),
+        };
+        return linear
+          .listIssues({
+            filter,
+            first: input.limit,
+            after: input.cursor,
+            orderBy: input.sort === "created" ? "createdAt" : "updatedAt",
+          })
+          .pipe(
+            Effect.map((page) => ({
+              items: page.nodes.map((node) => ({
+                ...toSummary(node),
+                scope: node.identifier.split("-")[0] ?? teams[0] ?? "",
+              })),
+              nextCursor: page.nextCursor,
+            })),
+          );
+      }),
+
       getIssue: Effect.fn("LinearIssueTracker.getIssue")(function* (input) {
         const identifier = yield* requireIdentifier("getIssue", input.key);
         // One read of the viewer: the id matches reactions, the handle is what the client sees.

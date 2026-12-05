@@ -22438,5 +22438,40 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "e88367590d941ec6": [["provider"], " team"],
+  "aa11a2bf0cdb8e05": [["provider"], " project"],
+  "0fcee8bed27e2c84": "Project",
+  "0889087562ceb5e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " team"],
+        "other": [["count"], " teams"]
+      }
+    ]
+  ],
+  "b0073270610de088": "Tracker",
+  "b3eacd40f88fc845": "Status",
+  "17af54540a0e78fd": "Assignee",
+  "a4fcf036d198ec36": ["Sort issues: ", ["value"]],
+  "af53dc219ffda84d": "Sort",
+  "7bc860e0e3025f5d": "Group by",
+  "3c8a460d5ba0a0b2": ["All ", ["provider"], " teams"],
+  "2da8e216c1c03c49": ["All ", ["provider"], " projects"],
+  "1edd8ec11d1b14f1": ["Search ", ["provider"], " teams"],
+  "b3d524782348bcfc": ["Search ", ["provider"], " projects"],
+  "f008b4fd018a4522": ["Filter ", ["provider"], " teams: ", ["value"]],
+  "240e19e8880d1dbc": ["Filter ", ["provider"], " projects: ", ["value"]],
+  "8e86990b3469022c": "No matching teams.",
+  "d27f13e1e62caffb": "Unassigned",
+  "ecb09cb2dd54f7d8": [
+    "Read straight from ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". No need to link each T3 project."
+  ]
 }

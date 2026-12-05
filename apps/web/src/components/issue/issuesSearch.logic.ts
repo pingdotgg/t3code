@@ -2,14 +2,19 @@ import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import {
   ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
+  ISSUE_LIST_MAX_SCOPES,
+  IssueInvolvement,
   type EnvironmentId,
   type IssueListInput,
+  type IssueTrackerAccountId,
   type ProjectId,
 } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import * as Schema from "effect/Schema";
 
 import type { IssueListTarget } from "@t3tools/client-runtime/state/issues";
 
+import { DEFAULT_ISSUE_LIST_PREFERENCES } from "./issueListPreferences";
 import type { IssuesSearch } from "./IssuesPage";
 
 // The router reads a bare `key=42` as a number.
@@ -24,6 +29,45 @@ const labels = (raw: unknown): ReadonlyArray<string> | undefined => {
   return names.length === 0 ? undefined : names.slice(0, 20);
 };
 
+const scopes = (raw: unknown): ReadonlyArray<string> | undefined => {
+  const seen = new Set<string>();
+  const picked: string[] = [];
+  for (const item of Array.isArray(raw) ? raw : [raw]) {
+    const value = bounded(item);
+    const key = value?.toLowerCase();
+    if (!value || !key || seen.has(key)) continue;
+    seen.add(key);
+    picked.push(value);
+    if (picked.length >= ISSUE_LIST_MAX_SCOPES) break;
+  }
+  return picked.length === 0 ? undefined : picked;
+};
+
+/** `_` names a tracker's first account, which has no id; no account id can be `_`. */
+const FIRST_ISSUE_TRACKER_ACCOUNT = "_";
+const ACCOUNT_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const accountSelector = (raw: unknown): string | undefined =>
+  raw === FIRST_ISSUE_TRACKER_ACCOUNT || (typeof raw === "string" && ACCOUNT_ID.test(raw))
+    ? raw
+    : undefined;
+
+/** The URL form of an issue's account: absent, `_` for the first account, or the account id. */
+export const issueAccountToUrl = (accountId: string | null | undefined): string | undefined =>
+  accountId === undefined
+    ? undefined
+    : accountId === null
+      ? FIRST_ISSUE_TRACKER_ACCOUNT
+      : accountId;
+
+export const issueAccountFromUrl = (
+  value: string | undefined,
+): IssueTrackerAccountId | null | undefined =>
+  value === undefined
+    ? undefined
+    : value === FIRST_ISSUE_TRACKER_ACCOUNT
+      ? null
+      : (value as IssueTrackerAccountId);
+
 const projectPairs = (raw: unknown): IssuesSearch["hideProjects"] => {
   const pairs = (Array.isArray(raw) ? raw : []).flatMap((pair) => {
     const environmentId = Array.isArray(pair) ? bounded(pair[0]) : undefined;
@@ -35,25 +79,42 @@ const projectPairs = (raw: unknown): IssuesSearch["hideProjects"] => {
   return pairs.length === 0 ? undefined : pairs.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS);
 };
 
+const isIssueInvolvement = Schema.is(IssueInvolvement);
+
 // Every optional key is an own key, even when undefined: the router lays these over the parent
 // route's unvalidated search, where a key left out would keep its raw value.
-export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch => ({
-  who:
-    raw.who === "assigned" || raw.who === "authored" || raw.who === "mentioned" ? raw.who : "all",
-  status: raw.status === "closed" || raw.status === "all" ? raw.status : "open",
-  hideProjects: projectPairs(raw.hideProjects),
-  host: bounded(raw.host),
-  q: bounded(raw.q),
-  label: labels(raw.label),
-  assignee: bounded(raw.assignee),
-  order: raw.order === "created" ? "created" : undefined,
-  selectedEnvironmentId: bounded(raw.selectedEnvironmentId) as EnvironmentId | undefined,
-  selectedProjectId: bounded(raw.selectedProjectId) as ProjectId | undefined,
-  selectedHost: bounded(raw.selectedHost),
-  tracker: bounded(raw.tracker),
-  scope: bounded(raw.scope),
-  key: bounded(raw.key),
-});
+export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch => {
+  const assignee = bounded(raw.assignee);
+  return {
+    who: isIssueInvolvement(raw.who)
+      ? raw.who
+      : assignee === undefined
+        ? DEFAULT_ISSUE_LIST_PREFERENCES.who
+        : "all",
+    status:
+      raw.status === "closed" || raw.status === "all"
+        ? raw.status
+        : DEFAULT_ISSUE_LIST_PREFERENCES.status,
+    hideProjects: projectPairs(raw.hideProjects),
+    host: bounded(raw.host),
+    scopes: scopes(raw.scopes),
+    q: bounded(raw.q),
+    label: labels(raw.label),
+    assignee,
+    order: raw.order === "created" ? "created" : undefined,
+    groupBy:
+      raw.groupBy === "project" || raw.groupBy === "status" || raw.groupBy === "assignee"
+        ? raw.groupBy
+        : undefined,
+    selectedEnvironmentId: bounded(raw.selectedEnvironmentId) as EnvironmentId | undefined,
+    selectedProjectId: bounded(raw.selectedProjectId) as ProjectId | undefined,
+    selectedHost: bounded(raw.selectedHost),
+    selectedAccountId: accountSelector(raw.selectedAccountId),
+    tracker: bounded(raw.tracker),
+    scope: bounded(raw.scope),
+    key: bounded(raw.key),
+  };
+};
 
 /**
  * One choice per project: projects on one repository can read different Linear teams. Scratch

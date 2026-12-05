@@ -89,6 +89,11 @@ export const IssueRef = Schema.Struct({
   projectId: ProjectId,
   tracker: IssueTrackerKind,
   host: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * Explicit standalone tracker account to route through (`null` for the first account).
+   * Absent resolves through the project's binding, preserving borrowed read-only semantics.
+   */
+  accountId: Schema.optional(Schema.NullOr(IssueTrackerAccountId)),
   scope: TrimmedNonEmptyString,
   key: TrimmedNonEmptyString,
 });
@@ -99,6 +104,7 @@ export const IssueScopeRef = Schema.Struct({
   projectId: ProjectId,
   tracker: IssueTrackerKind,
   host: Schema.optional(TrimmedNonEmptyString),
+  accountId: Schema.optional(Schema.NullOr(IssueTrackerAccountId)),
   scope: TrimmedNonEmptyString,
 });
 export type IssueScopeRef = typeof IssueScopeRef.Type;
@@ -114,6 +120,8 @@ export type IssueCandidatesInput = typeof IssueCandidatesInput.Type;
 export const IssueSummary = Schema.Struct({
   tracker: IssueTrackerKind,
   host: TrimmedNonEmptyString,
+  accountId: Schema.optional(Schema.NullOr(IssueTrackerAccountId)),
+  workspace: Schema.optional(TrimmedNonEmptyString),
   scope: TrimmedNonEmptyString,
   key: TrimmedNonEmptyString,
   /** How the tracker writes the key for people: `#123` on a git host, `ENG-123` on Linear. */
@@ -303,6 +311,58 @@ export const IssueListCursors = Schema.Record(
 export type IssueListCursors = typeof IssueListCursors.Type;
 
 export const ISSUE_LIST_MAX_EXCLUDED_PROJECTS = 1_000;
+export const ISSUE_LIST_MAX_SCOPES = 250;
+
+/**
+ * One picked standalone tracker scope. `KEY@workspace` names one workspace's scope, so two Jira
+ * sites' `ENG` projects stay separate choices; a bare `KEY` matches that key in every workspace.
+ * Jira project keys and Linear team keys never contain `@`.
+ */
+export function issueScopeSelection(key: string, workspace?: string | undefined): string {
+  return workspace === undefined ? key : `${key}@${workspace}`;
+}
+
+function parseIssueScopeSelection(selection: string): {
+  readonly key: string;
+  readonly workspace: string | undefined;
+} {
+  const at = selection.indexOf("@");
+  return at > 0
+    ? { key: selection.slice(0, at), workspace: selection.slice(at + 1) || undefined }
+    : { key: selection, workspace: undefined };
+}
+
+/** Qualified picks identify their workspace even when the selected scope is unavailable. */
+export function issueScopeWorkspaceSelected(
+  selections: ReadonlyArray<string>,
+  workspace: string | undefined,
+): boolean {
+  if (workspace === undefined) return false;
+  const wantedWorkspace = workspace.toLowerCase();
+  return selections.some(
+    (selection) =>
+      parseIssueScopeSelection(selection.trim()).workspace?.toLowerCase() === wantedWorkspace,
+  );
+}
+
+/** Whether a picked scope list names this scope, matching case-insensitively. */
+export function issueScopeSelected(
+  selections: ReadonlyArray<string>,
+  key: string,
+  workspace: string | undefined,
+): boolean {
+  const wantedKey = key.toLowerCase();
+  const wantedWorkspace = workspace?.toLowerCase();
+  return selections.some((selection) => {
+    const picked = parseIssueScopeSelection(selection.trim());
+    return (
+      picked.key.toLowerCase() === wantedKey &&
+      (picked.workspace === undefined ||
+        wantedWorkspace === undefined ||
+        picked.workspace.toLowerCase() === wantedWorkspace)
+    );
+  });
+}
 
 export const IssueListInput = Schema.Struct({
   state: IssueListState,
@@ -314,6 +374,15 @@ export const IssueListInput = Schema.Struct({
   ),
   /** Narrows to one host, named as the host itself. Absent means every host the workspace has. */
   host: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * Narrows standalone trackers to these scopes (Jira project keys, Linear team keys).
+   * Absent or empty reads every accessible scope of the tracker.
+   */
+  scopes: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
+      Schema.isMaxLength(ISSUE_LIST_MAX_SCOPES),
+    ),
+  ),
   /** Rows per scope, which with a continuation is rows per slice. */
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
   /** Carry on from an earlier answer: only the scopes named here are read, one slice each. */
@@ -335,6 +404,14 @@ export const IssueListInput = Schema.Struct({
 });
 export type IssueListInput = typeof IssueListInput.Type;
 
+/** One container the connected account can read, offered when browsing or binding a project. */
+export const IssueTrackerScope = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  workspace: Schema.optional(TrimmedNonEmptyString),
+});
+export type IssueTrackerScope = typeof IssueTrackerScope.Type;
+
 /** One tracker account the workspace has projects on, and whether it can be read right now. */
 export const IssueTrackerSummary = Schema.Struct({
   tracker: IssueTrackerKind,
@@ -344,6 +421,15 @@ export const IssueTrackerSummary = Schema.Struct({
   /** False when the tracker's tool or credentials are missing, with `detail` saying which. */
   configured: Schema.Boolean,
   detail: Schema.NullOr(TrimmedNonEmptyString),
+  /**
+   * Standalone tracker scopes available to pick directly on the Issues page without per-project
+   * bindings (Jira projects, Linear teams). Absent for git hosts and older servers.
+   */
+  availableScopes: Schema.optional(Schema.Array(IssueTrackerScope)),
+  /** Singular container noun for standalone trackers ("project", "team"). */
+  scopeNoun: Schema.optional(TrimmedNonEmptyString),
+  /** Workspace or site hostname for standalone trackers (e.g. "yourteam.atlassian.net"). */
+  workspace: Schema.optional(TrimmedNonEmptyString),
 });
 export type IssueTrackerSummary = typeof IssueTrackerSummary.Type;
 
@@ -351,6 +437,8 @@ export const IssueListProjectError = Schema.Struct({
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   message: TrimmedNonEmptyString,
+  tracker: Schema.optional(IssueTrackerKind),
+  host: Schema.optional(TrimmedNonEmptyString),
 });
 export type IssueListProjectError = typeof IssueListProjectError.Type;
 
@@ -659,13 +747,6 @@ export const issueTrackerBindingScopes = (binding: IssueTrackerProjectBinding) =
   binding.scope,
   ...(binding.additionalScopes ?? []),
 ];
-
-/** One container the connected account can read, offered when a project is bound. */
-export const IssueTrackerScope = Schema.Struct({
-  key: TrimmedNonEmptyString,
-  name: TrimmedNonEmptyString,
-});
-export type IssueTrackerScope = typeof IssueTrackerScope.Type;
 
 /**
  * A standalone tracker as the settings page sees it: the descriptor, whether a credential is

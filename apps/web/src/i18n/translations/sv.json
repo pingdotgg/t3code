@@ -22583,5 +22583,40 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "e88367590d941ec6": [["provider"], "-team"],
+  "aa11a2bf0cdb8e05": [["provider"], "-projekt"],
+  "0fcee8bed27e2c84": "Projekt",
+  "0889087562ceb5e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " team"],
+        "other": [["count"], " team"]
+      }
+    ]
+  ],
+  "b0073270610de088": "Ärendesystem",
+  "b3eacd40f88fc845": "Status",
+  "17af54540a0e78fd": "Tilldelad",
+  "a4fcf036d198ec36": ["Sortera ärenden: ", ["value"]],
+  "af53dc219ffda84d": "Sortera",
+  "7bc860e0e3025f5d": "Gruppera efter",
+  "3c8a460d5ba0a0b2": ["Alla ", ["provider"], "-team"],
+  "2da8e216c1c03c49": ["Alla ", ["provider"], "-projekt"],
+  "1edd8ec11d1b14f1": ["Sök ", ["provider"], "-team"],
+  "b3d524782348bcfc": ["Sök ", ["provider"], "-projekt"],
+  "f008b4fd018a4522": ["Filtrera ", ["provider"], "-team: ", ["value"]],
+  "240e19e8880d1dbc": ["Filtrera ", ["provider"], "-projekt: ", ["value"]],
+  "8e86990b3469022c": "Inga matchande team.",
+  "d27f13e1e62caffb": "Ej tilldelat",
+  "ecb09cb2dd54f7d8": [
+    "Läses direkt från ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Du behöver inte länka varje T3-projekt."
+  ]
 }

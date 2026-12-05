@@ -4,6 +4,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import {
   IssueTrackerAccountId,
+  type IssueTrackerConnection,
+  IssueTrackerConnectionError,
+  type IssueTrackerConnectionList,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
   SourceControlProviderKind,
@@ -25,6 +28,7 @@ import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as IssueService from "./IssueService.ts";
+import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const GITHUB = IssueTrackerKind.make("github");
@@ -161,7 +165,10 @@ function makeService(input: {
   readonly readBindings?: ReturnType<
     IssueTrackerBindings.IssueTrackerBindingsRepository["Service"]["list"]
   >;
+  /** Connected standalone accounts, read on every listing; absent leaves discovery out. */
+  readonly connections?: () => IssueTrackerConnectionList | IssueTrackerConnectionError;
 }) {
+  const connections = input.connections;
   return IssueService.IssueService.pipe(
     Effect.provide(
       IssueService.layer.pipe(
@@ -193,6 +200,20 @@ function makeService(input: {
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
               resolve: () => Effect.succeed(null),
             }),
+            connections === undefined
+              ? Layer.empty
+              : Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({
+                  listCached: () =>
+                    Effect.suspend(
+                      (): Effect.Effect<
+                        IssueTrackerConnectionList,
+                        IssueTrackerConnectionError
+                      > => {
+                        const answer = connections();
+                        return "_tag" in answer ? Effect.fail(answer) : Effect.succeed(answer);
+                      },
+                    ),
+                }),
           ),
         ),
       ),
@@ -769,6 +790,275 @@ describe("IssueService with a standalone tracker", () => {
         _tag: "IssueOperationError",
         operation: "listProjects",
       });
+    }),
+  );
+});
+
+describe("IssueService browsing connected accounts", () => {
+  const JIRA = IssueTrackerKind.make("jira");
+  const SECOND = IssueTrackerAccountId.make("second");
+
+  const jiraTracker = (overrides: Partial<IssueTrackerApi> = {}): StandaloneIssueTrackerApi => {
+    const base = fakeStandaloneTracker(overrides);
+    return {
+      ...base,
+      kind: JIRA,
+      standalone: {
+        ...base.standalone,
+        tracker: JIRA,
+        displayName: "Jira",
+        host: "jira.example",
+        scopeNoun: "project",
+      },
+    };
+  };
+
+  const connection = (
+    api: StandaloneIssueTrackerApi,
+    input: {
+      readonly accountId?: IssueTrackerAccountId;
+      readonly workspace: string;
+      readonly scopes: ReadonlyArray<string>;
+    },
+  ): IssueTrackerConnection => ({
+    ...api.standalone,
+    ...(input.accountId === undefined ? {} : { accountId: input.accountId }),
+    connected: true,
+    account: "julius",
+    detail: null,
+    workspace: input.workspace,
+    scopes: input.scopes.map((key) => ({ key, name: key, workspace: input.workspace })),
+  });
+
+  /** Records `host account scope` for every per-scope read. */
+  const recordReads = (listed: string[]): Partial<IssueTrackerApi> => ({
+    listIssues: (input) =>
+      Effect.gen(function* () {
+        const account = yield* Effect.serviceOption(IssueTrackerAccount);
+        listed.push(`${input.host} ${Option.getOrNull(account) ?? "first"} ${input.scope}`);
+        return { items: [issue(`${input.scope}-1`)], nextCursor: null };
+      }),
+  });
+
+  it.effect("reports a failed account beside healthy issues on the first page", () =>
+    Effect.gen(function* () {
+      const listed: string[] = [];
+      const jira = jiraTracker(recordReads(listed));
+      const linear = fakeStandaloneTracker(recordReads(listed));
+      const failed = {
+        ...jira.standalone,
+        accountId: SECOND,
+        connected: true,
+        account: null,
+        detail: "Jira rejected this credential.",
+        scopes: [],
+      };
+      const service = yield* makeService({
+        projects: [project({ id: "notes" })],
+        trackers: [jira, linear],
+        connections: () => ({
+          trackers: [
+            connection(jira, { workspace: "site.atlassian.net", scopes: ["WEB"] }),
+            connection(linear, { workspace: "acme", scopes: ["OPS"] }),
+          ],
+          accounts: [failed],
+          bindings: {},
+        }),
+      });
+
+      const first = yield* service.list({ state: "open" });
+      expect(first.entries.some((entry) => entry.tracker === JIRA)).toBe(true);
+      expect(first.trackers.find((tracker) => tracker.tracker === JIRA)).toMatchObject({
+        configured: true,
+        detail: null,
+      });
+      expect(first.errors).toEqual([
+        {
+          projectId: "notes",
+          projectTitle: "Jira account 2",
+          tracker: JIRA,
+          host: "jira.example",
+          message: failed.detail,
+        },
+      ]);
+      const linearOnly = yield* service.list({ state: "open", host: "linear.app" });
+      expect(linearOnly.errors).toEqual([]);
+
+      const cursors = { "jira.example second/*": "page-2" };
+      const next = yield* service.list({ state: "open", cursors });
+      expect(next.nextCursors).toEqual(cursors);
+      expect(next.errors).toEqual(first.errors);
+    }),
+  );
+
+  it.effect("narrows only the tracker a scope selection names, across all its accounts", () =>
+    Effect.gen(function* () {
+      const listed: string[] = [];
+      const linear = fakeStandaloneTracker(recordReads(listed));
+      const jira = jiraTracker(recordReads(listed));
+      const service = yield* makeService({
+        projects: [project({ id: "notes" })],
+        trackers: [linear, jira],
+        connections: () => ({
+          trackers: [
+            connection(linear, { workspace: "acme", scopes: ["ENG"] }),
+            connection(jira, { workspace: "site.atlassian.net", scopes: ["WEB"] }),
+          ],
+          accounts: [
+            connection(linear, { accountId: SECOND, workspace: "globex", scopes: ["OPS"] }),
+          ],
+          bindings: {},
+        }),
+      });
+
+      yield* service.list({ state: "open", scopes: ["ENG"] });
+      // The second Linear account has no `ENG`; it is still Linear's selection, so `OPS` stays out.
+      // Jira's projects were not picked from, so Jira stays whole.
+      expect(listed.sort()).toEqual(["jira.example first WEB", "linear.app first ENG"]);
+
+      listed.length = 0;
+      const stale = yield* service.list({ state: "open", scopes: ["OLD@SITE.atlassian.net"] });
+      expect(listed.sort()).toEqual(["linear.app first ENG", "linear.app second OPS"]);
+      expect(stale.entries.map((entry) => entry.tracker)).toEqual([LINEAR, LINEAR]);
+      expect(stale.trackers.find((tracker) => tracker.tracker === JIRA)).toMatchObject({
+        configured: true,
+        availableScopes: [{ key: "WEB", name: "WEB", workspace: "site.atlassian.net" }],
+      });
+    }),
+  );
+
+  it.effect("keeps two workspaces' same-keyed scopes apart", () =>
+    Effect.gen(function* () {
+      const listed: string[] = [];
+      const linear = fakeStandaloneTracker(recordReads(listed));
+      const service = yield* makeService({
+        projects: [project({ id: "notes" })],
+        trackers: [linear],
+        connections: () => ({
+          trackers: [connection(linear, { workspace: "acme", scopes: ["ENG"] })],
+          accounts: [
+            connection(linear, { accountId: SECOND, workspace: "globex", scopes: ["ENG"] }),
+          ],
+          bindings: {},
+        }),
+      });
+
+      yield* service.list({ state: "open", scopes: ["ENG@globex"] });
+      expect(listed).toEqual(["linear.app second ENG"]);
+
+      // A bare key, as older saved views hold it, still matches every workspace's.
+      listed.length = 0;
+      yield* service.list({ state: "open", scopes: ["eng"] });
+      expect(listed.sort()).toEqual(["linear.app first ENG", "linear.app second ENG"]);
+    }),
+  );
+
+  it.effect("says the account list failed instead of answering an empty listing", () =>
+    Effect.gen(function* () {
+      const failure = new IssueTrackerConnectionError({
+        tracker: LINEAR,
+        reason: "failed",
+        detail: "The saved accounts could not be read.",
+      });
+      const message = "Could not load connected issue tracker accounts. Refresh to try again.";
+      const linear = fakeStandaloneTracker();
+      const unbound = yield* makeService({
+        projects: [project({ id: "notes" })],
+        trackers: [linear],
+        connections: () => failure,
+      });
+      const first = yield* unbound.list({ state: "open" });
+      expect(first.trackers).toEqual([
+        expect.objectContaining({ host: "linear.app", configured: false, detail: message }),
+      ]);
+      expect(first.errors).toEqual([]);
+
+      // A tracker still read through a binding looks readable, so the failure is its error.
+      const bound = yield* makeService({
+        projects: [project({ id: "notes" })],
+        trackers: [linear],
+        bindings: { ["notes" as ProjectId]: { tracker: LINEAR, scope: "ENG" } },
+        connections: () => failure,
+      });
+      const withBinding = yield* bound.list({ state: "open" });
+      expect(withBinding.trackers).toEqual([
+        expect.objectContaining({ host: "linear.app", configured: true }),
+      ]);
+      expect(withBinding.errors).toEqual([
+        expect.objectContaining({ tracker: LINEAR, host: "linear.app", message }),
+      ]);
+    }),
+  );
+
+  it.effect("reports a wildcard cursor whose account has nothing left to read", () =>
+    Effect.gen(function* () {
+      let scopes = ["ENG", "OPS"];
+      const linear = fakeStandaloneTracker({
+        listIssuesInScopes: (input) =>
+          Effect.succeed({
+            items: input.scopes.map((scope) => ({ ...issue(`${scope}-1`), scope })),
+            nextCursor: "page-2",
+          }),
+      });
+      const service = yield* makeService({
+        projects: [project({ id: "notes" })],
+        trackers: [linear],
+        connections: () => ({
+          trackers: [connection(linear, { workspace: "acme", scopes })],
+          bindings: {},
+        }),
+      });
+
+      const first = yield* service.list({ state: "open" });
+      expect(Object.keys(first.nextCursors)).toEqual(["linear.app *"]);
+
+      // The account lost every team between pages: the list must not end as if exhausted.
+      scopes = [];
+      const next = yield* service.list({ state: "open", cursors: first.nextCursors });
+      expect(next.nextCursors).toEqual({});
+      expect(next.errors).toEqual([
+        expect.objectContaining({
+          tracker: LINEAR,
+          host: "linear.app",
+          message: "Available projects changed; refresh the list to load more.",
+        }),
+      ]);
+    }),
+  );
+
+  it.effect("continues a bound scope's page after discovery starts covering it", () =>
+    Effect.gen(function* () {
+      let discovered: ReadonlyArray<string> = [];
+      const cursors: Array<string | undefined> = [];
+      const linear = fakeStandaloneTracker({
+        listIssues: (input) =>
+          Effect.sync(() => {
+            cursors.push(input.cursor);
+            return input.cursor === undefined
+              ? { items: [issue("ENG-1")], nextCursor: "page-2" }
+              : { items: [issue("ENG-2")], nextCursor: null };
+          }),
+        listIssuesInScopes: () => Effect.succeed({ items: [], nextCursor: null }),
+      });
+      const service = yield* makeService({
+        projects: [project({ id: "notes" })],
+        trackers: [linear],
+        bindings: { ["notes" as ProjectId]: { tracker: LINEAR, scope: "ENG" } },
+        connections: () => ({
+          trackers: [connection(linear, { workspace: "acme", scopes: discovered })],
+          bindings: {},
+        }),
+      });
+
+      const first = yield* service.list({ state: "open" });
+      expect(first.nextCursors).toEqual({ "linear.app eng": "page-2" });
+
+      // Discovery now reaches `ENG`; the page that began on the binding still carries on there.
+      discovered = ["ENG"];
+      const next = yield* service.list({ state: "open", cursors: first.nextCursors });
+      expect(cursors).toEqual([undefined, "page-2"]);
+      expect(next.entries.map((entry) => entry.key)).toEqual(["ENG-2"]);
+      expect(next.errors).toEqual([]);
     }),
   );
 });

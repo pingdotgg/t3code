@@ -13,6 +13,7 @@ export function issuePanelReference(
     projectId: target.projectId,
     tracker: target.tracker,
     ...(target.host ? { host: target.host.toLowerCase() } : {}),
+    ...(target.accountId !== undefined ? { accountId: target.accountId } : {}),
     scope: target.scope,
     key: target.key,
   };

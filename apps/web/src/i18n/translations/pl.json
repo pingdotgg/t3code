@@ -24367,5 +24367,42 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "e88367590d941ec6": ["Zespół ", ["provider"]],
+  "aa11a2bf0cdb8e05": ["Projekt ", ["provider"]],
+  "0fcee8bed27e2c84": "Projekt",
+  "0889087562ceb5e8": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " zespoły"],
+        "many": [["count"], " zespołów"],
+        "one": [["count"], " zespół"],
+        "other": [["count"], " zespołów"]
+      }
+    ]
+  ],
+  "b0073270610de088": "System zgłoszeń",
+  "b3eacd40f88fc845": "Status",
+  "17af54540a0e78fd": "Przypisany",
+  "a4fcf036d198ec36": ["Sortuj zgłoszenia: ", ["value"]],
+  "af53dc219ffda84d": "Sortuj",
+  "7bc860e0e3025f5d": "Grupuj według",
+  "3c8a460d5ba0a0b2": ["Wszystkie zespoły ", ["provider"]],
+  "2da8e216c1c03c49": ["Wszystkie projekty ", ["provider"]],
+  "1edd8ec11d1b14f1": ["Szukaj zespołów ", ["provider"]],
+  "b3d524782348bcfc": ["Szukaj projektów ", ["provider"]],
+  "f008b4fd018a4522": ["Filtruj zespoły ", ["provider"], ": ", ["value"]],
+  "240e19e8880d1dbc": ["Filtruj projekty ", ["provider"], ": ", ["value"]],
+  "8e86990b3469022c": "Brak pasujących zespołów.",
+  "d27f13e1e62caffb": "Nieprzypisany",
+  "ecb09cb2dd54f7d8": [
+    "Odczytywane bezpośrednio z ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Nie trzeba łączyć każdego projektu T3."
+  ]
 }

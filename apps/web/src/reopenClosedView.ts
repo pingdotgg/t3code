@@ -3,6 +3,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
+import { issueAccountToUrl } from "./components/issue/issuesSearch.logic";
 import {
   rightPanelHostRef,
   type RightPanelSurface,
@@ -81,6 +82,9 @@ export function issuesSearchForRestore<S extends object>(
       : { selectedEnvironmentId: selected.environmentId as EnvironmentId }),
     selectedProjectId: selected.projectId as ProjectId,
     ...(selected.host === undefined ? {} : { selectedHost: selected.host }),
+    ...(selected.accountId === undefined
+      ? {}
+      : { selectedAccountId: issueAccountToUrl(selected.accountId) }),
     tracker: selected.tracker,
     scope: selected.scope,
     key: selected.key,

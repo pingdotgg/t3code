@@ -22841,5 +22841,40 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "e88367590d941ec6": ["Équipe ", ["provider"]],
+  "aa11a2bf0cdb8e05": ["Projet ", ["provider"]],
+  "0fcee8bed27e2c84": "Projet",
+  "0889087562ceb5e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " équipe"],
+        "other": [["count"], " équipes"]
+      }
+    ]
+  ],
+  "b0073270610de088": "Outil de suivi",
+  "b3eacd40f88fc845": "État",
+  "17af54540a0e78fd": "Assigné",
+  "a4fcf036d198ec36": ["Trier les tickets : ", ["value"]],
+  "af53dc219ffda84d": "Trier",
+  "7bc860e0e3025f5d": "Grouper par",
+  "3c8a460d5ba0a0b2": ["Toutes les équipes ", ["provider"]],
+  "2da8e216c1c03c49": ["Tous les projets ", ["provider"]],
+  "1edd8ec11d1b14f1": ["Rechercher des équipes ", ["provider"]],
+  "b3d524782348bcfc": ["Rechercher des projets ", ["provider"]],
+  "f008b4fd018a4522": ["Filtrer les équipes ", ["provider"], " : ", ["value"]],
+  "240e19e8880d1dbc": ["Filtrer les projets ", ["provider"], " : ", ["value"]],
+  "8e86990b3469022c": "Aucune équipe correspondante.",
+  "d27f13e1e62caffb": "Non attribué",
+  "ecb09cb2dd54f7d8": [
+    "Lu directement depuis ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Inutile de lier chaque projet T3."
+  ]
 }
