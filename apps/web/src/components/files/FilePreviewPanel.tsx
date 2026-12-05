@@ -986,8 +986,14 @@ function EditableFileSurface({
 
   const handleEditChange = ({
     file,
+    editor,
     lineAnnotations: nextLineAnnotations,
   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
+    if (editedContents === null && file.contents === externalFile.contents) {
+      // The editor applies a file reloaded from disk as an undoable edit. Undoing it would autosave
+      // the earlier contents over the file on disk, so the reloaded file starts a new history.
+      editor.getEditState()?.document?.clearHistory();
+    }
     if (file.contents === getProjectFileContents(environmentId, cwd, relativePath)) return;
     setEditedContents(file.contents);
     setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
