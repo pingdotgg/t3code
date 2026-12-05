@@ -9,12 +9,15 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
@@ -187,6 +190,64 @@ describe("file metadata", () => {
       const count = h.batches.length;
       yield* h.read("/workspace/0");
       expect(h.batches).toHaveLength(count);
+    }),
+  );
+
+  it.effect("shares cached metadata across threads and keeps hits warm past 60 seconds", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      h.values.set("/workspace/app.ts", { kind: "file", byteLength: 42 });
+      const threadA = ThreadId.make("thread-a");
+      const threadB = ThreadId.make("thread-b");
+
+      expect(h.atom("/workspace/app.ts", ENVIRONMENT_ID, threadA)).toBe(
+        h.atom("/workspace/app.ts", ENVIRONMENT_ID, threadB),
+      );
+      expect(yield* h.read("/workspace/app.ts", ENVIRONMENT_ID, threadA)).toEqual({
+        kind: "file",
+        byteLength: 42,
+      });
+      expect(yield* h.read("/workspace/missing.ts", ENVIRONMENT_ID, threadA)).toBeNull();
+      expect(h.batches).toEqual([["/workspace/app.ts"], ["/workspace/missing.ts"]]);
+
+      // Revisiting after 2 minutes from another thread reuses warm hits while misses expire at 60s.
+      yield* TestClock.adjust("2 minutes");
+      expect(yield* h.read("/workspace/app.ts", ENVIRONMENT_ID, threadB)).toEqual({
+        kind: "file",
+        byteLength: 42,
+      });
+      expect(h.batches).toHaveLength(2);
+
+      h.values.set("/workspace/missing.ts", { kind: "file", byteLength: 9 });
+      expect(yield* h.read("/workspace/missing.ts", ENVIRONMENT_ID, threadB)).toEqual({
+        kind: "file",
+        byteLength: 9,
+      });
+      expect(h.batches).toHaveLength(3);
+    }),
+  );
+
+  it.effect("retries paths invalidated while a batch is in flight", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const started = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      h.values.set("/workspace/file.ts", { kind: "file", byteLength: 10 });
+      h.response.wait = Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Deferred.await(gate)),
+      );
+
+      const fiber = yield* Effect.forkChild(h.read("/workspace/file.ts"));
+      yield* Deferred.await(started);
+      h.values.set("/workspace/file.ts", { kind: "file", byteLength: 20 });
+      yield* h.atoms
+        .invalidate("/workspace/file.ts")
+        .pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, h.supervisor));
+      h.response.wait = Effect.void;
+      yield* Deferred.succeed(gate, undefined);
+
+      expect(yield* Fiber.join(fiber)).toEqual({ kind: "file", byteLength: 20 });
+      expect(h.batches).toEqual([["/workspace/file.ts"], ["/workspace/file.ts"]]);
     }),
   );
 });

@@ -1,3 +1,4 @@
+import { msg } from "gt-i18n";
 import {
   FILESYSTEM_METADATA_BATCH_LIMIT,
   type EnvironmentId,
@@ -8,91 +9,168 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import { normalizeFileMetadataPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Request from "effect/Request";
-import * as RequestResolver from "effect/RequestResolver";
+import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import type { ConnectionAttemptError } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { translatableMessage } from "../errors/translatable.ts";
 import {
   request,
   type EnvironmentRpcFailure,
   EnvironmentRpcUnavailableError,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
+import { environmentConnectionAtom } from "./runtime.ts";
 
-const METADATA_STALE_TIME_MS = 60_000;
-const METADATA_CACHE_LIMIT = 1024;
+const METADATA_STALE_TIME_MS = 5 * 60_000;
+const METADATA_MISS_TTL_MS = 60_000;
+const METADATA_CACHE_LIMIT = 4096;
+
+const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+const EMPTY_RETENTION_ATOM = Atom.make(undefined).pipe(Atom.withLabel("file-metadata-thread:noop"));
 
 interface CachedMetadata {
-  value: FilesystemEntryMetadata | null;
-  expires: number;
+  readonly value: FilesystemEntryMetadata | null;
+  readonly expires: number;
 }
-
-type RetainedMetadata = Map<string, CachedMetadata>;
 
 interface FileMetadataInput {
-  path: string;
-  threadId?: ThreadId;
+  readonly path: string;
+  readonly threadId?: ThreadId;
 }
 
-class FileMetadataRequest extends Request.Class<
-  {
-    path: string;
-    session: RpcSession;
-    supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"];
-    retained?: RetainedMetadata;
-  },
+type FileMetadataError<ER> =
+  | EnvironmentRpcFailure<typeof WS_METHODS.filesystemGetMetadata>
+  | EnvironmentRpcUnavailableError
+  | ConnectionAttemptError
+  | EnvironmentRegistry.EnvironmentNotRegisteredError
+  | ER;
+
+type FileMetadataResult<ER> = AsyncResult.AsyncResult<
   FilesystemEntryMetadata | null,
-  EnvironmentRpcFailure<typeof WS_METHODS.filesystemGetMetadata> | EnvironmentRpcUnavailableError
-> {}
+  FileMetadataError<ER>
+>;
+
+interface SlotState {
+  readonly token: number;
+}
+
+interface FailureEntry<ER> {
+  readonly session: RpcSession;
+  readonly result: FileMetadataResult<ER>;
+  readonly token: number;
+}
+
+interface EnvironmentBatchState {
+  readonly pending: Set<string>;
+  pendingSession: RpcSession | null;
+  flushScheduled: boolean;
+  readonly mountedNullExpires: Map<string, number>;
+  nullExpiryFiber: Fiber.Fiber<void> | null;
+  lastContext: Context.Context<never> | null;
+}
+
+function unavailableError(
+  environmentId: EnvironmentId,
+  phase: "available" | "offline" | "blocked",
+) {
+  return new EnvironmentRpcUnavailableError({
+    environmentId,
+    ...translatableMessage(
+      phase === "offline"
+        ? msg`Environment ${{ environmentId }} is offline.`
+        : phase === "blocked"
+          ? msg`Environment ${{ environmentId }} is blocked.`
+          : msg`Environment ${{ environmentId }} is not connected.`,
+    ),
+  });
+}
+
+function readCurrentTimeMillis(context: Context.Context<never> | null): number {
+  const clock = context === null ? Option.none() : Context.getOption(context, Clock.Clock);
+  return Option.isSome(clock)
+    ? clock.value.currentTimeMillisUnsafe()
+    : Effect.runSync(Clock.currentTimeMillis);
+}
 
 export function createFileMetadataAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
 ) {
   const cache = new WeakMap<RpcSession, Map<string, CachedMetadata>>();
   const invalidationVersions = new WeakMap<RpcSession, number>();
   const inFlight = new WeakMap<RpcSession, Map<string, Set<{ valid: boolean }>>>();
-  const retainedThreads = new Map<
-    string,
-    { readers: number; sessions: WeakMap<RpcSession, RetainedMetadata> }
+  const batchStates = new WeakMap<
+    AtomRegistry.AtomRegistry,
+    Map<EnvironmentId, EnvironmentBatchState>
   >();
-  const threadKey = (ref: ScopedThreadRef) => JSON.stringify([ref.environmentId, ref.threadId]);
-  const retainThreadFamily = Atom.family((key: string) =>
-    Atom.make((get) => {
-      let retained = retainedThreads.get(key);
-      if (!retained) {
-        retained = { readers: 0, sessions: new WeakMap() };
-        retainedThreads.set(key, retained);
-      }
-      retained.readers++;
-      get.addFinalizer(() => {
-        if (--retained.readers === 0) retainedThreads.delete(key);
-      });
-    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`file-metadata-thread:${key}`)),
+  const failures = new WeakMap<AtomRegistry.AtomRegistry, Map<string, FailureEntry<E>>>();
+  let nextSlotToken = 0;
+
+  const initialSlot: SlotState = { token: 0 };
+
+  const slotFamily = Atom.family((key: string) =>
+    Atom.make<SlotState>(initialSlot).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`file-metadata-slot:${key}`),
+    ),
   );
-  const revisions = Atom.family((key: string) =>
-    Atom.make(0).pipe(Atom.withLabel(`file-metadata-revision:${key}`)),
-  );
-  const revision = (environmentId: EnvironmentId, path: string) =>
-    revisions(JSON.stringify([environmentId, normalizeFileMetadataPath(path)]));
+  const slotKey = (environmentId: EnvironmentId, normalizedPath: string) =>
+    JSON.stringify([environmentId, normalizedPath]);
+
+  const failuresFor = (registry: AtomRegistry.AtomRegistry) => {
+    let map = failures.get(registry);
+    if (map === undefined) {
+      map = new Map();
+      failures.set(registry, map);
+    }
+    return map;
+  };
+
+  const batchStateFor = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ): EnvironmentBatchState => {
+    let byEnv = batchStates.get(registry);
+    if (byEnv === undefined) {
+      byEnv = new Map();
+      batchStates.set(registry, byEnv);
+    }
+    let state = byEnv.get(environmentId);
+    if (state === undefined) {
+      state = {
+        pending: new Set(),
+        pendingSession: null,
+        flushScheduled: false,
+        mountedNullExpires: new Map(),
+        nullExpiryFiber: null,
+        lastContext: null,
+      };
+      byEnv.set(environmentId, state);
+    }
+    return state;
+  };
+
   const knownEntry = (session: RpcSession, path: string, now: number) => {
     const key = normalizeFileMetadataPath(path);
     const cached = cache.get(session)?.get(key);
     return cached && cached.expires > now ? cached : undefined;
   };
+
   const remember = (
     session: RpcSession,
     path: string,
     value: FilesystemEntryMetadata | null,
     now: number,
-    partial = false,
   ) => {
     let entries = cache.get(session);
     if (!entries) {
@@ -101,156 +179,324 @@ export function createFileMetadataAtoms<R, E>(
     }
     const key = normalizeFileMetadataPath(path);
     entries.delete(key);
-    const entry = { value, expires: now + METADATA_STALE_TIME_MS };
-    entries.set(key, entry);
-    for (const thread of retainedThreads.values()) {
-      const retained = thread.sessions.get(session);
-      const previous = retained?.get(key);
-      if (retained && previous)
-        retained.set(key, {
-          ...entry,
-          value:
-            partial && value && previous.value?.kind === value.kind
-              ? { ...previous.value, ...value }
-              : value,
-        });
-    }
+    const ttl = value === null ? METADATA_MISS_TTL_MS : METADATA_STALE_TIME_MS;
+    entries.set(key, { value, expires: now + ttl });
     if (entries.size > METADATA_CACHE_LIMIT) {
       const oldest = entries.keys().next().value;
       if (oldest !== undefined) entries.delete(oldest);
     }
   };
-  const resolver = RequestResolver.makeWith<FileMetadataRequest>({
-    batchKey: (entry) => entry.request.session,
-    delay: Effect.yieldNow,
-    collectWhile: (entries) => entries.size < FILESYSTEM_METADATA_BATCH_LIMIT,
-    runAll: Effect.fnUntraced(function* (entries) {
-      const session = entries[0].request.session;
-      let pending = [...entries];
-      while (pending.length > 0) {
-        const paths = [...new Set(pending.map((entry) => entry.request.path))];
-        let requests = inFlight.get(session);
-        if (!requests) {
-          requests = new Map();
-          inFlight.set(session, requests);
-        }
-        const tokens = new Map(paths.map((path) => [path, { valid: true }]));
-        for (const [path, token] of tokens) {
-          let active = requests.get(path);
-          if (!active) requests.set(path, (active = new Set()));
-          active.add(token);
-        }
-        const activeRequests = requests;
-        pending = yield* Effect.gen(function* () {
-          const result = yield* request(WS_METHODS.filesystemGetMetadata, { paths }).pipe(
-            Effect.provideService(
-              EnvironmentSupervisor.EnvironmentSupervisor,
-              entries[0].request.supervisor,
-            ),
-          );
-          const now = yield* Clock.currentTimeMillis;
-          const byPath = new Map(paths.map((path, index) => [path, result.entries[index] ?? null]));
-          const retry: typeof pending = [];
-          for (const entry of pending) {
-            // Retry only paths invalidated during this request. Never retain the
-            // old response or complete a waiting chip with pre-write metadata.
-            if (!tokens.get(entry.request.path)!.valid) {
-              retry.push(entry);
-              continue;
+
+  const refreshPath = (
+    environmentId: EnvironmentId,
+    path: string,
+    registry: AtomRegistry.AtomRegistry,
+  ) => {
+    const key = slotKey(environmentId, normalizeFileMetadataPath(path));
+    failures.get(registry)?.delete(key);
+    registry.set(slotFamily(key), { token: ++nextSlotToken });
+  };
+
+  const rescheduleNullExpiryTimer = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    state: EnvironmentBatchState,
+    now: number,
+  ) => {
+    if (state.nullExpiryFiber !== null) {
+      Effect.runFork(Fiber.interrupt(state.nullExpiryFiber));
+      state.nullExpiryFiber = null;
+    }
+    if (state.mountedNullExpires.size === 0 || state.lastContext === null) return;
+    let earliest = Number.POSITIVE_INFINITY;
+    for (const expires of state.mountedNullExpires.values()) {
+      if (expires < earliest) earliest = expires;
+    }
+    const delay = Math.max(0, earliest - now);
+    const context = state.lastContext;
+    const fiber = Effect.runForkWith(context)(
+      Effect.sleep(delay).pipe(
+        Effect.andThen(Clock.currentTimeMillis),
+        Effect.flatMap((currentNow) =>
+          Effect.sync(() => {
+            if (state.nullExpiryFiber !== fiber) return;
+            state.nullExpiryFiber = null;
+            const expired: string[] = [];
+            for (const [path, expires] of state.mountedNullExpires) {
+              if (expires <= currentNow) expired.push(path);
             }
-            const value = byPath.get(entry.request.path) ?? null;
-            remember(session, entry.request.path, value, now);
-            entry.request.retained?.set(entry.request.path, {
-              value,
-              expires: now + METADATA_STALE_TIME_MS,
-            });
-            entry.completeUnsafe(Exit.succeed(value));
-          }
-          return retry;
-        }).pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              for (const [path, token] of tokens) {
-                const active = activeRequests.get(path);
-                active?.delete(token);
-                if (active?.size === 0) activeRequests.delete(path);
+            if (expired.length > 0) {
+              Atom.batch(() => {
+                for (const path of expired) {
+                  state.mountedNullExpires.delete(path);
+                  refreshPath(environmentId, path, registry);
+                }
+              });
+            }
+            rescheduleNullExpiryTimer(registry, environmentId, state, currentNow);
+          }),
+        ),
+      ),
+    );
+    state.nullExpiryFiber = fiber;
+  };
+
+  const runBatch = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    session: RpcSession,
+    allPaths: ReadonlyArray<string>,
+    context: Context.Context<EnvironmentRegistry.EnvironmentRegistry | R>,
+  ) => {
+    const flushEffect = Effect.gen(function* () {
+      const envRegistry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const runChunk = (chunkPaths: ReadonlyArray<string>) =>
+        envRegistry.run(
+          environmentId,
+          Effect.gen(function* () {
+            const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+            let pending = [...chunkPaths];
+            while (pending.length > 0) {
+              const currentSession = yield* SubscriptionRef.get(supervisor.session);
+              if (Option.isNone(currentSession) || currentSession.value !== session) return;
+
+              let requests = inFlight.get(session);
+              if (!requests) {
+                requests = new Map();
+                inFlight.set(session, requests);
               }
-            }),
-          ),
+              const tokens = new Map(pending.map((path) => [path, { valid: true }]));
+              for (const [path, token] of tokens) {
+                let active = requests.get(path);
+                if (!active) requests.set(path, (active = new Set()));
+                active.add(token);
+              }
+              const activeRequests = requests;
+              const batchExit = yield* request(WS_METHODS.filesystemGetMetadata, {
+                paths: pending,
+              }).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    for (const [path, token] of tokens) {
+                      const active = activeRequests.get(path);
+                      active?.delete(token);
+                      if (active?.size === 0) activeRequests.delete(path);
+                    }
+                  }),
+                ),
+                Effect.exit,
+              );
+
+              if (Exit.isFailure(batchExit)) {
+                const squashed = Cause.squash(batchExit.cause);
+                const latestSession = yield* SubscriptionRef.get(supervisor.session);
+                if (
+                  isEnvironmentRpcUnavailable(squashed) &&
+                  (Option.isNone(latestSession) || latestSession.value !== session)
+                ) {
+                  return;
+                }
+                const failureResult = AsyncResult.failure<
+                  FilesystemEntryMetadata | null,
+                  FileMetadataError<E>
+                >(batchExit.cause as Cause.Cause<FileMetadataError<E>>);
+                const registryFailures = failuresFor(registry);
+                Atom.batch(() => {
+                  for (const path of pending) {
+                    const key = slotKey(environmentId, path);
+                    const token = ++nextSlotToken;
+                    registryFailures.set(key, { session, result: failureResult, token });
+                    registry.set(slotFamily(key), { token });
+                  }
+                });
+                return;
+              }
+
+              const now = yield* Clock.currentTimeMillis;
+              const entries = batchExit.value.entries;
+              const settled: string[] = [];
+              const retry: string[] = [];
+              for (let index = 0; index < pending.length; index++) {
+                const path = pending[index]!;
+                // Retry only paths invalidated during this request. Never retain the
+                // old response or complete a waiting chip with pre-write metadata.
+                if (!tokens.get(path)!.valid) {
+                  retry.push(path);
+                  continue;
+                }
+                const value = entries[index] ?? null;
+                remember(session, path, value, now);
+                settled.push(path);
+              }
+              if (settled.length > 0) {
+                const registryFailures = failures.get(registry);
+                Atom.batch(() => {
+                  for (const path of settled) {
+                    const key = slotKey(environmentId, path);
+                    registryFailures?.delete(key);
+                    registry.set(slotFamily(key), { token: ++nextSlotToken });
+                  }
+                });
+              }
+              pending = retry;
+            }
+          }),
+        );
+
+      for (let offset = 0; offset < allPaths.length; offset += FILESYSTEM_METADATA_BATCH_LIMIT) {
+        yield* runChunk(allPaths.slice(offset, offset + FILESYSTEM_METADATA_BATCH_LIMIT));
+      }
+    }).pipe(Effect.ignoreCause);
+
+    Effect.runForkWith(context)(flushEffect);
+  };
+
+  const hasValidInFlight = (session: RpcSession, normalizedPath: string): boolean => {
+    const active = inFlight.get(session)?.get(normalizedPath);
+    if (active === undefined) return false;
+    for (const token of active) {
+      if (token.valid) return true;
+    }
+    return false;
+  };
+
+  const enqueuePath = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    session: RpcSession,
+    normalizedPath: string,
+    context: Context.Context<EnvironmentRegistry.EnvironmentRegistry | R>,
+    force = false,
+  ) => {
+    if (!force && hasValidInFlight(session, normalizedPath)) return;
+    const state = batchStateFor(registry, environmentId);
+    if (state.pendingSession !== session) {
+      state.pending.clear();
+      state.pendingSession = session;
+    }
+    state.pending.add(normalizedPath);
+    if (state.flushScheduled) return;
+    state.flushScheduled = true;
+    queueMicrotask(() => {
+      state.flushScheduled = false;
+      if (state.pending.size === 0 || state.pendingSession !== session) return;
+      const paths = [...state.pending];
+      state.pending.clear();
+      runBatch(registry, environmentId, session, paths, context);
+    });
+  };
+
+  const metadataFamily = Atom.family((key: string) => {
+    const [environmentId, normalizedPath] = JSON.parse(key) as [EnvironmentId, string];
+    const slotAtom = slotFamily(key);
+    const lastSeen = new WeakMap<
+      AtomRegistry.AtomRegistry,
+      { readonly slot: SlotState; readonly session: RpcSession | null }
+    >();
+
+    return Atom.make((get): FileMetadataResult<E> => {
+      const registry = get.registry;
+      const rt = get(runtime);
+      const connectionResult = get(environmentConnectionAtom(runtime, environmentId));
+      const slot = get(slotAtom);
+      const state = batchStateFor(registry, environmentId);
+
+      get.addFinalizer(() => {
+        if (state.mountedNullExpires.delete(normalizedPath)) {
+          rescheduleNullExpiryTimer(
+            registry,
+            environmentId,
+            state,
+            readCurrentTimeMillis(state.lastContext),
+          );
+        }
+      });
+
+      if (rt._tag === "Failure") {
+        return AsyncResult.failure<FilesystemEntryMetadata | null, FileMetadataError<E>>(
+          rt.cause as Cause.Cause<FileMetadataError<E>>,
         );
       }
-    }),
+      if (rt._tag === "Initial") return AsyncResult.initial(true);
+      state.lastContext = rt.value;
+
+      const connection = AsyncResult.getOrElse(connectionResult, () => null);
+      if (connection === null) return AsyncResult.initial(true);
+
+      const [connectionState, sessionOption] = connection;
+      const previousResult = get.self<FileMetadataResult<E>>();
+      const previousValue = Option.flatMap(previousResult, AsyncResult.value);
+
+      switch (connectionState.phase) {
+        case "connected": {
+          if (Option.isNone(sessionOption)) return AsyncResult.initial(true);
+          const session = sessionOption.value;
+          const isFreshMount = Option.isNone(previousResult);
+          const prev = lastSeen.get(registry);
+          const isManualRefresh =
+            !isFreshMount && prev !== undefined && prev.slot === slot && prev.session === session;
+          lastSeen.set(registry, { slot, session });
+
+          if (isFreshMount) {
+            failures.get(registry)?.delete(key);
+          }
+
+          if (isManualRefresh) {
+            cache.get(session)?.delete(normalizedPath);
+            failures.get(registry)?.delete(key);
+            state.mountedNullExpires.delete(normalizedPath);
+            enqueuePath(registry, environmentId, session, normalizedPath, rt.value, true);
+            return Option.isSome(previousValue)
+              ? AsyncResult.success(previousValue.value, { waiting: true })
+              : AsyncResult.initial(true);
+          }
+
+          const now = readCurrentTimeMillis(rt.value);
+          const cached = knownEntry(session, normalizedPath, now);
+          if (cached !== undefined) {
+            if (cached.value === null) {
+              state.mountedNullExpires.set(normalizedPath, cached.expires);
+              rescheduleNullExpiryTimer(registry, environmentId, state, now);
+            } else if (state.mountedNullExpires.delete(normalizedPath)) {
+              rescheduleNullExpiryTimer(registry, environmentId, state, now);
+            }
+            return AsyncResult.success(cached.value);
+          }
+
+          const failure = failures.get(registry)?.get(key);
+          if (
+            failure !== undefined &&
+            failure.session === session &&
+            failure.token === slot.token
+          ) {
+            return failure.result;
+          }
+
+          enqueuePath(registry, environmentId, session, normalizedPath, rt.value);
+          return Option.isSome(previousValue)
+            ? AsyncResult.success(previousValue.value, { waiting: true })
+            : AsyncResult.initial(true);
+        }
+        case "connecting":
+        case "backoff":
+          return connectionState.lastFailure !== null && Option.isNone(previousValue)
+            ? AsyncResult.fail(connectionState.lastFailure)
+            : AsyncResult.initial(true);
+        case "available":
+        case "offline":
+        case "blocked":
+          return AsyncResult.fail(
+            connectionState.lastFailure ?? unavailableError(environmentId, connectionState.phase),
+          );
+      }
+    }).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-data:filesystem:metadata:${environmentId}:${normalizedPath}`),
+    );
   });
 
-  const metadataFamily = createEnvironmentQueryAtomFamily(runtime, {
-    label: "environment-data:filesystem:metadata",
-    staleTimeMs: METADATA_STALE_TIME_MS,
-    idleTtlMs: METADATA_STALE_TIME_MS,
-    execute: Effect.fnUntraced(function* (input: FileMetadataInput) {
-      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      const session = yield* SubscriptionRef.get(supervisor.session);
-      if (session._tag === "None") return null;
-      const thread = input.threadId
-        ? retainedThreads.get(
-            threadKey({ environmentId: supervisor.target.environmentId, threadId: input.threadId }),
-          )
-        : undefined;
-      let retained = thread?.sessions.get(session.value);
-      if (thread && !retained) {
-        retained = new Map();
-        thread.sessions.set(session.value, retained);
-      }
-      const retainedEntry = retained?.get(input.path);
-      const now = yield* Clock.currentTimeMillis;
-      // Agents mention paths before creating them, so misses must still expire within a thread.
-      if (retainedEntry && (retainedEntry.value !== null || retainedEntry.expires > now))
-        return retainedEntry.value;
-      const cached = knownEntry(session.value, input.path, now);
-      if (cached) {
-        retained?.set(input.path, cached);
-        return cached.value;
-      }
-      return yield* Effect.request(
-        new FileMetadataRequest({
-          path: input.path,
-          session: session.value,
-          supervisor,
-          ...(retained ? { retained } : {}),
-        }),
-        resolver,
-      );
-    }),
-    refreshTrigger: ({
-      environmentId,
-      input,
-    }: {
-      environmentId: EnvironmentId;
-      input: FileMetadataInput;
-    }) => revision(environmentId, input.path),
-  });
-  const refreshMissing = Atom.family((query: ReturnType<typeof metadataFamily>) => {
-    const retry = query.pipe(Atom.withRefresh(METADATA_STALE_TIME_MS), Atom.setIdleTTL(0));
-    return Atom.transform(
-      query,
-      (get) => {
-        const result = get(query);
-        return Option.exists(AsyncResult.value(result), (value) => value === null)
-          ? get(retry)
-          : result;
-      },
-      { initialValueTarget: query },
-    ).pipe(Atom.setIdleTTL(0));
-  });
-  const metadata = (target: {
-    environmentId: EnvironmentId;
-    input: { path: string; threadId?: ThreadId };
-  }) =>
-    refreshMissing(
-      metadataFamily({
-        ...target,
-        input: { ...target.input, path: normalizeFileMetadataPath(target.input.path) },
-      }),
-    );
+  const metadata = (target: { environmentId: EnvironmentId; input: FileMetadataInput }) =>
+    metadataFamily(slotKey(target.environmentId, normalizeFileMetadataPath(target.input.path)));
 
   const rememberEntries = Effect.fnUntraced(function* (
     cwd: string,
@@ -266,7 +512,7 @@ export function createFileMetadataAtoms<R, E>(
       const path = resolveWorkspaceFilePath(entry.path, cwd);
       if (entry.kind === "directory") {
         if (knownEntry(session.value, path, now)?.value?.kind !== "directory")
-          remember(session.value, path, { kind: "directory" }, now, true);
+          remember(session.value, path, { kind: "directory" }, now);
         continue;
       }
 
@@ -275,11 +521,6 @@ export function createFileMetadataAtoms<R, E>(
       const cached = cache.get(session.value);
       if (cached?.get(key)?.value?.kind === "file") continue;
       cached?.delete(key);
-      for (const thread of retainedThreads.values()) {
-        const retained = thread.sessions.get(session.value);
-        const previous = retained?.get(key);
-        if (previous && previous.value?.kind !== "file") retained?.delete(key);
-      }
     }
   });
 
@@ -291,8 +532,6 @@ export function createFileMetadataAtoms<R, E>(
       const key = normalizeFileMetadataPath(path);
       for (const token of inFlight.get(session.value)?.get(key) ?? []) token.valid = false;
       cache.get(session.value)?.delete(key);
-      for (const thread of retainedThreads.values())
-        thread.sessions.get(session.value)?.delete(normalizeFileMetadataPath(path));
     }
   });
 
@@ -317,7 +556,6 @@ export function createFileMetadataAtoms<R, E>(
         byteLength: file.byteLength,
       },
       now,
-      true,
     );
   });
 
@@ -346,18 +584,9 @@ export function createFileMetadataAtoms<R, E>(
       return result;
     });
 
-  const refreshPath = (
-    environmentId: EnvironmentId,
-    path: string,
-    registry: AtomRegistry.AtomRegistry,
-  ) => {
-    const signal = revision(environmentId, path);
-    registry.set(signal, registry.get(signal) + 1);
-  };
-
   return {
     metadata,
-    retainThread: (ref: ScopedThreadRef) => retainThreadFamily(threadKey(ref)),
+    retainThread: (_ref: ScopedThreadRef) => EMPTY_RETENTION_ATOM,
     rememberEntries,
     rememberFile,
     seedAfterRead,

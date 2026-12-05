@@ -1,7 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   AuthFilesystemReadScope,
   FILESYSTEM_METADATA_PATH_MAX_LENGTH,
   type EnvironmentId,
+  type FilesystemEntryMetadata,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
@@ -17,18 +19,68 @@ import {
   normalizeFileMetadataPath,
 } from "@t3tools/shared/path";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
-import { useContext } from "react";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { useEnvironmentScope } from "../state/session";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQueryData } from "../state/query";
-import { FileMetadataThreadContext } from "./FileMetadataThreadProvider";
+
+export type FileMetadataFields = "all" | "icon" | "kind";
+
+const EMPTY_METADATA_ATOM = Atom.make<FilesystemEntryMetadata | null>(null).pipe(
+  Atom.withLabel("web-file-metadata:empty"),
+);
+
+type MetadataQueryAtom = Atom.Atom<
+  AsyncResult.AsyncResult<FilesystemEntryMetadata | null, unknown>
+>;
+
+const kindMetadataAtoms = new WeakMap<
+  MetadataQueryAtom,
+  Atom.Atom<FilesystemEntryMetadata | null>
+>();
+const iconMetadataAtoms = new WeakMap<
+  MetadataQueryAtom,
+  Atom.Atom<FilesystemEntryMetadata | null>
+>();
+
+function sameDirectoryKind(
+  left: FilesystemEntryMetadata | null,
+  right: FilesystemEntryMetadata | null,
+): boolean {
+  return (left?.kind === "directory") === (right?.kind === "directory");
+}
+
+function sameIconMetadata(
+  left: FilesystemEntryMetadata | null,
+  right: FilesystemEntryMetadata | null,
+): boolean {
+  return (
+    (left?.kind === "directory") === (right?.kind === "directory") &&
+    left?.mimeType === right?.mimeType
+  );
+}
+
+function projectedMetadataAtom(
+  query: MetadataQueryAtom,
+  cache: WeakMap<MetadataQueryAtom, Atom.Atom<FilesystemEntryMetadata | null>>,
+  equals: (left: FilesystemEntryMetadata | null, right: FilesystemEntryMetadata | null) => boolean,
+): Atom.Atom<FilesystemEntryMetadata | null> {
+  let atom = cache.get(query);
+  if (atom === undefined) {
+    atom = Atom.map(query, (result): FilesystemEntryMetadata | null =>
+      AsyncResult.getOrElse(result, () => null),
+    ).pipe(Atom.withEquality(equals));
+    cache.set(query, atom);
+  }
+  return atom;
+}
 
 export function getFileMetadataQueryAtom(
   environmentId: EnvironmentId,
   path: string,
   cwd?: string,
-  threadRef?: ScopedThreadRef | null,
+  _threadRef?: ScopedThreadRef | null,
   literal = false,
 ) {
   const uri = /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
@@ -54,10 +106,7 @@ export function getFileMetadataQueryAtom(
       targetPath.length <= FILESYSTEM_METADATA_PATH_MAX_LENGTH
       ? projectEnvironment.fileMetadata({
           environmentId,
-          input: {
-            path: targetPath,
-            ...(threadRef?.environmentId === environmentId ? { threadId: threadRef.threadId } : {}),
-          },
+          input: { path: targetPath },
         })
       : null
   );
@@ -67,14 +116,24 @@ export function useFileMetadata(
   environmentId: EnvironmentId | null | undefined,
   path: string,
   cwd?: string,
-) {
+  fields: FileMetadataFields = "all",
+): FilesystemEntryMetadata | null {
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
-  const threadRef = useContext(FileMetadataThreadContext);
-  // Data only: a message can hold dozens of file links, and the full result re-renders each
-  // one on every refetch's `waiting` and `timestamp` change.
-  return useEnvironmentQueryData(
+  const query =
     environmentId && canRead
-      ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef, true)
-      : null,
-  );
+      ? getFileMetadataQueryAtom(environmentId, path, cwd, null, true)
+      : null;
+  // Projecting only the fields a chip renders keeps normal file links from re-rendering when
+  // stat results settle with the default file kind and no icon-changing MIME type.
+  const projected =
+    query === null
+      ? EMPTY_METADATA_ATOM
+      : fields === "kind"
+        ? projectedMetadataAtom(query, kindMetadataAtoms, sameDirectoryKind)
+        : fields === "icon"
+          ? projectedMetadataAtom(query, iconMetadataAtoms, sameIconMetadata)
+          : null;
+  const allData = useEnvironmentQueryData(fields === "all" ? query : null);
+  const projectedData = useAtomValue(projected ?? EMPTY_METADATA_ATOM);
+  return fields === "all" ? allData : projectedData;
 }
