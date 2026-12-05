@@ -41,6 +41,10 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 
+import {
+  presentWaitingRowStatus,
+  type WaitingRowStatus,
+} from "@t3tools/client-runtime/state/thread-execution";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
@@ -53,6 +57,7 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
+  EyeIcon,
   FolderGit2Icon,
   GitBranchIcon,
   PinIcon,
@@ -336,6 +341,7 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
+  waitingStatus,
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
@@ -354,6 +360,7 @@ function SidebarThreadTooltip({
   } | null;
   terminalStatus: TerminalStatusIndicator | null;
   terminalProcessCount: number;
+  waitingStatus?: WaitingRowStatus | null;
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
@@ -472,6 +479,17 @@ function SidebarThreadTooltip({
             />
             <div className="min-w-0 truncate text-foreground/75">
               {terminalProcessLabel(terminalProcessCount, m)}
+            </div>
+          </div>
+        ) : null}
+        {waitingStatus ? (
+          <div className="flex min-w-0 items-start gap-2 text-muted-foreground">
+            <TopStatusIcon
+              icon={WAITING_TOP_STATUS_ICON_BY_KIND[waitingStatus.kind]}
+              className="mt-0.5 size-3 shrink-0"
+            />
+            <div className="min-w-0 flex-1 wrap-break-word text-foreground/75">
+              {waitingStatus.label}
             </div>
           </div>
         ) : null}
@@ -710,6 +728,9 @@ const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
+  waitingBackgroundTask: ClockIcon,
+  waitingCommand: TerminalIcon,
+  waitingMonitor: EyeIcon,
   input: CircleHelpFilledIcon,
   action: UserAlertFilledIcon,
   request: UserFilledIcon,
@@ -717,6 +738,13 @@ const TOP_STATUS_ICONS = {
   failed: CircleAlertFilledIcon,
   done: CircleCheckFilledIcon,
   woke: AlarmClockFilledIcon,
+} as const;
+
+const WAITING_TOP_STATUS_ICON_BY_KIND = {
+  background_task: "waitingBackgroundTask",
+  command: "waitingCommand",
+  monitor: "waitingMonitor",
+  subagent: "waiting",
 } as const;
 
 export function TopStatusIcon(props: {
@@ -737,6 +765,7 @@ export function resolveThreadStatusPresentation(
     readonly status: ThreadListStatus;
     /** The thread works on an active goal. */
     readonly goal: boolean;
+    readonly waitingStatus?: WaitingRowStatus | null;
     readonly woke: boolean;
     readonly unread: boolean;
   },
@@ -755,7 +784,9 @@ export function resolveThreadStatusPresentation(
     : input.status === "waiting"
       ? {
           label: gt({ context: "thread status" })`Waiting`,
-          icon: "waiting" as const,
+          icon: input.waitingStatus
+            ? WAITING_TOP_STATUS_ICON_BY_KIND[input.waitingStatus.kind]
+            : ("waiting" as const),
           className: "text-muted-foreground",
         }
       : input.status === "approval"
@@ -818,9 +849,12 @@ export function resolveSidebarThreadStatus(
   lastVisitedAt: string | undefined,
   wokeAt: string | null,
   gt: ReturnType<typeof useGT>,
+  messages: MessageResolver,
 ) {
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const waitingStatus =
+    status === "waiting" ? presentWaitingRowStatus(thread.pendingBackgroundTasks, messages) : null;
   const wokeAtDate = wokeAt === null ? null : parseTimestampDate(wokeAt);
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const isWoke =
@@ -842,10 +876,11 @@ export function resolveSidebarThreadStatus(
       : resolveThreadStatusPresentation(gt, {
           status,
           goal: thread.goal?.status === "active",
+          waitingStatus,
           woke: isWoke,
           unread: isUnread,
         });
-  return { status, topStatus, isWoke, isUnread };
+  return { status, topStatus, isWoke, isUnread, waitingStatus };
 }
 
 export function ThreadTopStatusLabel(props: {
@@ -1122,11 +1157,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  const { isUnread, status, isWoke, topStatus } = resolveSidebarThreadStatus(
+  const { isUnread, status, isWoke, topStatus, waitingStatus } = resolveSidebarThreadStatus(
     thread,
     lastVisitedAt,
     props.wokeAt,
     gt,
+    messages,
   );
   const shouldRecede = shouldRecedeThreadListRow({
     status,
@@ -1174,6 +1210,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
       terminalProcessCount={terminalProcessCount}
+      waitingStatus={waitingStatus}
     />
   );
 
@@ -1361,7 +1398,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
+    statusLabel: pendingSync ? gt`Pending` : (waitingStatus?.label ?? topStatus?.label ?? null),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1698,6 +1735,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return runningTerminalIds.length > 0 ? terminalStatusIcon : null;
       case "subagents":
         return subagentsBadge;
+      case "waitingReason":
+        return waitingStatus ? (
+          <span
+            className={cn(
+              "truncate font-normal text-muted-foreground text-xs",
+              sidebarRowItemFlexClassName(token, titleStretches),
+            )}
+          >
+            {waitingStatus.detail}
+          </span>
+        ) : null;
       case "pullRequest":
         return prBadge;
       case "issues":

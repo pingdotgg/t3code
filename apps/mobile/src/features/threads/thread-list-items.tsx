@@ -43,6 +43,7 @@ import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-select
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { presentWaitingRowStatus } from "@t3tools/client-runtime/state/thread-execution";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import {
@@ -310,6 +311,13 @@ export function threadRowStatusLabel(
   }
   return label ?? (options.unread ? DONE_STATUS_LABEL : undefined);
 }
+
+const WAITING_STATUS_ICON_BY_KIND = {
+  background_task: "clock",
+  command: "terminal",
+  monitor: "eye",
+  subagent: "circle.dashed.inset.filled",
+} as const;
 
 export type ThreadRowStatusValue =
   | { readonly kind: "woke"; readonly onDismiss: () => void }
@@ -1567,15 +1575,18 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ids.has(thread.environmentId),
   );
   const syncing = !props.preview && liveSyncing;
-  const statusEntry = threadRowStatusLabel(status, {
+  const waitingStatus =
+    status === "waiting" ? presentWaitingRowStatus(thread.pendingBackgroundTasks, m) : null;
+  const baseStatus = threadRowStatusLabel(status, {
     goalActive: thread.goal?.status === "active",
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
   });
-  const statusLabel = statusEntry && {
-    ...statusEntry,
-    label: statusEntry.label === null ? null : m(statusEntry.label),
-  };
+  const statusEntry =
+    waitingStatus && baseStatus
+      ? { ...baseStatus, label: null, icon: WAITING_STATUS_ICON_BY_KIND[waitingStatus.kind] }
+      : baseStatus;
+  const statusLabel = waitingStatus?.label ?? (baseStatus?.label ? m(baseStatus.label) : undefined);
   const recede = shouldRecedeThreadListRow({
     status,
     isUnread,
@@ -1616,7 +1627,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       title: thread.title,
       variant,
       woke: !pendingSync && showsWoke,
-      statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
+      statusLabel: pendingSync ? undefined : statusLabel,
       timeLabel,
       snoozeWakeLabel: snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined,
       providerNameLabel,
@@ -2308,6 +2319,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         }
       : null,
     subagents: thread.runningSubagentCount ?? 0,
+    waitingReason: waitingStatus?.label ?? null,
     timeLabel,
     metrics,
     tone: {
@@ -2874,6 +2886,8 @@ export interface ThreadRowItemContent {
   } | null;
   /** Subagents the thread is running. */
   readonly subagents: number;
+  /** What a waiting thread waits on. */
+  readonly waitingReason?: string | null;
   readonly timeLabel: string;
   readonly metrics: ThreadRowMetrics;
   readonly tone: {
@@ -3104,6 +3118,12 @@ export function threadRowItemNode(
           <Text className={cn("font-mono text-xs", tone.text)}>{content.subagents}</Text>
         </View>
       ) : null;
+    case "waitingReason":
+      return content.waitingReason ? (
+        <Text className={cn("text-xs", tone.text)} numberOfLines={1}>
+          {content.waitingReason}
+        </Text>
+      ) : null;
     case "time":
       return content.timeLabel ? (
         <Text className={cn("text-xs tabular-nums", tone.time)}>{content.timeLabel}</Text>
@@ -3118,6 +3138,7 @@ export function threadRowItemNode(
 const isTextItem = (token: SidebarRowToken) =>
   token.id === "title" ||
   token.id === "projectName" ||
+  token.id === "waitingReason" ||
   ((token.id === "branch" || token.id === "environment") && token.form !== "compact");
 
 const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
@@ -3188,13 +3209,12 @@ export function ThreadRowLines(props: {
     .some((token) => token.id === "projectIcon" && content.project)
     ? metrics.projectIconSize + 8
     : 0;
-  const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
-    tokens.map((token) => {
+  const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) => {
+    const hasSpacer = tokens.some((token) => token.id === "spacer");
+    return tokens.map((token) => {
       const node = itemNode(token);
       if (node === null) return null;
-      const grows =
-        token.id === "spacer" ||
-        (token.id === "title" && !tokens.some((other) => other.id === "spacer"));
+      const grows = token.id === "spacer" || (token.id === "title" && !hasSpacer);
       // Title lines use items-start so wrapped titles stay anchored; center sibling items on line 1.
       const alignToTitleFirstLine = onTitleLine && token.id !== "title" && token.id !== "spacer";
       return (
@@ -3204,6 +3224,7 @@ export function ThreadRowLines(props: {
             token.id === "title" ? "min-w-12" : "min-w-0",
             grows ? "flex-1" : isTextItem(token) ? "shrink" : "shrink-0",
             alignToTitleFirstLine && "justify-center",
+            token.id === "waitingReason" && onTitleLine && "max-w-[45%]",
           )}
           style={alignToTitleFirstLine ? { minHeight: metrics.titleLineHeight } : undefined}
         >
@@ -3211,6 +3232,7 @@ export function ThreadRowLines(props: {
         </View>
       );
     });
+  };
   const visibleLines = VISIBLE_ROW_LINES.filter((line) => lines[line] !== null);
   return (
     <>

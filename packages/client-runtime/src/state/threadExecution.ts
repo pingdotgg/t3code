@@ -859,6 +859,7 @@ export interface PendingBackgroundWorkItem {
 
 export interface PendingBackgroundWorkPresentation {
   readonly title: string;
+  readonly detail: string;
   readonly items: ReadonlyArray<PendingBackgroundWorkItem>;
   readonly waiting: boolean;
 }
@@ -1021,7 +1022,7 @@ export function presentPendingBackgroundWork(
         ? resolve(msg`Waiting · ${{ label: only.label }}`)
         : resolve(msg`Running · ${{ label: only.label }}`)
       : backgroundWorkSingleTitle(only.kind, waiting, resolve);
-    return { title, items, waiting };
+    return { title, detail: only.label, items, waiting };
   }
   const counts = new Map<BackgroundWorkKind, number>();
   for (const item of items) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
@@ -1031,8 +1032,34 @@ export function presentPendingBackgroundWork(
   );
   return {
     title: waiting ? resolve(msg`Waiting on ${{ groups }}`) : resolve(msg`Running ${{ groups }}`),
+    detail: groups,
     items,
     waiting,
+  };
+}
+
+export interface WaitingRowStatus {
+  readonly label: string;
+  readonly detail: string;
+  readonly kind: BackgroundWorkKind;
+}
+
+export function presentWaitingRowStatus(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  resolve: M = mSource,
+): WaitingRowStatus | null {
+  const work = presentPendingBackgroundWork(
+    tasks.filter((task) => task.needsUserAction !== true && backgroundWorkHoldsCompletion([task])),
+    resolve,
+  );
+  const first = work?.items[0];
+  if (!work || !first) return null;
+  const named =
+    work.items.length === 1 && first.label !== resolve(BACKGROUND_WORK_KINDS[first.kind].singular);
+  return {
+    label: named ? resolve(msg`Waiting on ${{ groups: first.label }}`) : work.title,
+    detail: work.detail,
+    kind: first.kind,
   };
 }
 
