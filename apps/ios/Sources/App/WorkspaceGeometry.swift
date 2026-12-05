@@ -73,6 +73,12 @@ struct WorkspaceGeometry: Equatable {
 
 class WorkspaceColumn: UINavigationController {
     #if canImport(UIKit, _version: 9127.0.85)
+    // Keep the same controls when the column becomes a sheet on the cover display.
+    @available(iOS 27.1, *)
+    override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+    @available(iOS 27.1, *)
+    override var childForPreferredVerticalBarBehavior: UIViewController? { nil }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard #available(iOS 27.1, *), view.window != nil else { return }

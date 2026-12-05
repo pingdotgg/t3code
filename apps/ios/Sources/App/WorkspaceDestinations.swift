@@ -85,7 +85,7 @@ extension WorkspaceController {
     func updateWorkspaceButtons() {
         inbox?.updateButtons()
         sidebar.workspaceButtons = SidebarToolbar.items(leading: menuActions(WorkspaceToolbar().visible),
-                                                       trailing: [paletteAction()], traits: sidebar.traitCollection)
+                                                       trailing: [paletteAction()])
     }
 
     func destinations() -> UIMenu {

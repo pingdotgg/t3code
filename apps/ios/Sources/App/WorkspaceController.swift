@@ -1,6 +1,15 @@
 import UIKit
 
 final class WorkspaceController: UISplitViewController, UISplitViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
+    #if canImport(UIKit, _version: 9127.0.85)
+    // Each column owns its navigation and tools. A shared rail can put one
+    // machine's actions beside the other chat and lose them across a fold.
+    @available(iOS 27.1, *)
+    override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
+    @available(iOS 27.1, *)
+    override var childForPreferredVerticalBarBehavior: UIViewController? { nil }
+    #endif
+
     let environment: SavedEnvironment
     let rpc: RPCClient
     let data: WorkspaceData
@@ -211,14 +220,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         view.backgroundColor = .black
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *) {
-            sidebar.registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { [weak self] (_: SidebarViewController, _) in
-                self?.updateWorkspaceButtons()
-            }
-            registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (controller: WorkspaceController, _) in
-                controller.view.setNeedsLayout()
-                controller.chat?.viewIfLoaded?.setNeedsLayout()
-                controller.sideChat?.viewIfLoaded?.setNeedsLayout()
-            }
             view.addInteraction(UIHingeInteraction { [weak self] _, update in
                 guard let self, !hasHinge, update.hinge != nil else { return }
                 hasHinge = true

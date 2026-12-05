@@ -1,14 +1,7 @@
 import UIKit
 
 @MainActor enum SidebarToolbar {
-    static func items(leading: [UIAction], trailing: [UIAction], traits: UITraitCollection) -> [UIBarButtonItem] {
-        #if canImport(UIKit, _version: 9127.0.85)
-        if #available(iOS 27.1, *), traits.verticalBarEdge != .unspecified {
-            // Keep separate items so UIKit can rotate the bar and move actions into overflow.
-            return leading.map { UIBarButtonItem(primaryAction: $0) } + [.flexibleSpace()]
-                + trailing.map { UIBarButtonItem(primaryAction: $0) }
-        }
-        #endif
+    static func items(leading: [UIAction], trailing: [UIAction]) -> [UIBarButtonItem] {
         return group(leading) + [.flexibleSpace()] + group(trailing)
     }
 

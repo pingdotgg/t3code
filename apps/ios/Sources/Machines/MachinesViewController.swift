@@ -147,14 +147,6 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         compose.accessibilityIdentifier = "sidebar.compose"
         compose.accessibilityLabel = String(localized: "New thread")
         navigationItem.pinnedTrailingGroup = UIBarButtonItemGroup(barButtonItems: [compose], representativeItem: nil)
-        #if canImport(UIKit, _version: 9127.0.85)
-        if #available(iOS 27.1, *) {
-            registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (controller: MachinesViewController, _) in
-                controller.toolbarActions = nil
-                controller.updateButtons()
-            }
-        }
-        #endif
     }
 
     private func machineActions() -> [UIAction] {
@@ -178,7 +170,7 @@ final class MachinesViewController: UITableViewController, UITextFieldDelegate {
         let settings = UIAction(title: String(localized: "Settings and environments"), image: UIImage(systemName: "gearshape")) { [weak self] _ in
             self?.onSettings?()
         }
-        shortcuts = SidebarToolbar.items(leading: [settings], trailing: active.menuActions(actions), traits: traitCollection)
+        shortcuts = SidebarToolbar.items(leading: [settings], trailing: active.menuActions(actions))
         updateToolbar()
     }
 
