@@ -142,6 +142,9 @@ function linkUrls(markdown: string): ReadonlySet<string> {
   return urls;
 }
 
+/** The URLs of the document's markdown links and linked inline code spans. */
+export const markdownLinkUrls = cached(linkUrls);
+
 const fileLinksByColor = new Map<string, (markdown: string) => string>();
 
 /**
@@ -154,7 +157,7 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
   if (compute === undefined) {
     compute = cached((text) => {
       const entries = [];
-      for (const url of linkUrls(text)) {
+      for (const url of markdownLinkUrls(text)) {
         const href = normalizeMarkdownLinkDestination(url);
         const target =
           SCHEME.test(href) && !/^file:/i.test(href) ? null : parseMarkdownFileLink(href);

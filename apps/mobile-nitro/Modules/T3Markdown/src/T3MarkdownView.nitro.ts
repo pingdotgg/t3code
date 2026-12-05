@@ -15,12 +15,19 @@ export declare class T3MarkdownView extends View {
   streaming: boolean;
   /** This document's own link variants (pills, icons) as JSON, tried before the style's. */
   linksJson: string;
+  /**
+   * Long-press menus of this document's links as JSON (`[{ url, items: [{ id, label, icon?,
+   * disabled? }] }]`, `icon` an SF Symbol). A link without one gets Open, Copy and Share.
+   */
+  linkMenusJson: string;
   /** Active block slot heights as JSON (`{ [slotId]: heightPt }`); empty string disables slots. */
   blockSlotsJson: string;
   /** Called when the content height changed without a prop change, such as an image loading. */
   setOnLayoutInvalidated(listener?: () => void): void;
-  /** A link tapped or opened from its menu; without a listener, web links open in Safari. */
+  /** A link tapped, or opened from the default menu; without a listener, web links open in Safari. */
   setOnLinkPress(listener?: (url: string) => void): void;
+  /** An item of a link's own long-press menu (`linkMenusJson`) was chosen. */
+  setOnLinkMenuAction(listener?: (url: string, id: string) => void): void;
   /** An image the renderer draws itself was tapped. */
   setOnImagePress(listener?: (url: string) => void): void;
   /** A GFM task-list checkbox was toggled. */

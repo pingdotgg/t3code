@@ -65,6 +65,13 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
+  var linkMenusJson: String = "" {
+    didSet {
+      guard linkMenusJson != oldValue else { return }
+      view.applyLinkMenusJSON(linkMenusJson)
+    }
+  }
+
   var blockSlotsJson: String = "" {
     didSet {
       guard blockSlotsJson != oldValue else { return }
@@ -79,6 +86,10 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
 
   func setOnLinkPress(listener: (any Callback<(String), Void>)?) throws {
     view.onLinkPress = listener.map { listener in { url in listener.callAndForget(url) } }
+  }
+
+  func setOnLinkMenuAction(listener: (any Callback<(String, String), Void>)?) throws {
+    view.onLinkMenuAction = listener.map { listener in { url, id in listener.callAndForget(url, id) } }
   }
 
   func setOnImagePress(listener: (any Callback<(String), Void>)?) throws {

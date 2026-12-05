@@ -1,40 +1,67 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
+import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import {
-  normalizeMarkdownLinkDestination,
-  parseMarkdownFileLink,
-} from "@t3tools/shared/markdownLinks";
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+  isAbsolutePath,
+  resolveWorkspaceFilePath,
+  workspaceRelativeFilePath,
+} from "@t3tools/shared/path";
+import {
+  hostedThreadLink,
+  type ThreadLink,
+  threadLinkCandidates,
+} from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
-import { openUrl } from "../../platform/native.ts";
+import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
+import { environmentPresentations } from "../../state/environments.ts";
+import { orchestrationEnvironment } from "../../state/orchestration.ts";
+import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentThreadDetails, projectAtomOrNone } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadDetails,
+  environmentThreadShells,
+  projectAtomOrNone,
+} from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
+import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import {
   extractInlineMarkdownImageUrls,
+  markdownLinkUrls,
   markdownParts,
   rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
+import {
+  type MessageLinkMenuItemId,
+  type MessageLinkTarget,
+  messageLinkMenuItems,
+  messageLinkTarget,
+  threadLinkRef,
+  threadLinkStep,
+} from "./messageLinks.ts";
 import {
   buildMessageImageGallery,
   type MessageImageContext,
@@ -55,22 +82,163 @@ const IMAGE_BLOCK_LAYOUT = { gap: 6, alignItems: "flex-start" } as const;
 const CAPTION_LAYOUT = { flexShrink: 1 } as const;
 
 /**
- * apps/mobile's resolveFileLinkPath: `~/` expands against the workspace's home, and a path inside
+ * apps/mobile's resolveFileChipTarget: `~/` expands against the workspace's home. A path inside
  * the workspace opens workspace-relative, so the file viewer names its project.
  */
-function threadFilePath(path: string, workspaceRoot: string | null): string | null {
+function threadFilePaths(path: string, workspaceRoot: string | null) {
   const resolved =
     HOME_PATH.test(path) && workspaceRoot !== null
       ? resolvePathLinkTarget(path, workspaceRoot)
       : path;
   if (HOME_PATH.test(resolved)) return null;
-  const relative = workspaceRelativeFilePath(resolved, workspaceRoot);
-  return relative === null || relative === "." ? resolved : relative;
+  const inside = workspaceRelativeFilePath(resolved, workspaceRoot);
+  const absolute = isAbsolutePath(resolved);
+  const relativePath = inside !== null && inside !== "." ? inside : absolute ? null : resolved;
+  const fullPath = absolute
+    ? resolved
+    : workspaceRoot !== null
+      ? resolveWorkspaceFilePath(resolved, workspaceRoot)
+      : null;
+  return { open: relativePath ?? resolved, fullPath, relativePath };
+}
+
+function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
+  const projectId = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))?.projection
+    .thread.projectId;
+  return (
+    appAtomRegistry.get(environmentThreadDetails.worktreePathAtom(threadRef)) ??
+    appAtomRegistry.get(projectAtomOrNone(threadRef.environmentId, projectId))?.workspaceRoot ??
+    null
+  );
+}
+
+function linkedThreadRef(link: ThreadLink, messageEnvironmentId: EnvironmentId): ScopedThreadRef {
+  return threadLinkRef(link, messageEnvironmentId, {
+    has: (candidate) =>
+      appAtomRegistry.get(environmentThreadShells.threadShellAtom(candidate)) !== null,
+    refs: () => appAtomRegistry.get(environmentThreadShells.threadRefsAtom),
+  });
 }
 
 /**
- * apps/mobile's message link handling: change request links open their PR screen when a
- * project here reads them, files open in the file viewer, other links in Safari.
+ * apps/mobile's useOpenThreadLink: the thread a link names opens in place where this app is
+ * connected to its environment, else read-only through the linking thread's environment.
+ */
+function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: ThreadLink) {
+  const ref = linkedThreadRef(link, via.environmentId);
+  const state = navigation.getState();
+  const step = threadLinkStep(state.routes, state.index, ref);
+  if (step === "stay") return;
+  if (step === "pop") {
+    navigation.goBack();
+    return;
+  }
+  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  const title = shell?.title ?? "";
+  const project = shell
+    ? appAtomRegistry
+        .get(environmentProjects.projectsAtom)
+        .find((entry) => entry.environmentId === ref.environmentId && entry.id === shell.projectId)
+    : undefined;
+  const pushThread = () =>
+    navigation.push("Thread", { ...ref, title, subtitle: project?.title ?? "" });
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+  const own = presentations.get(ref.environmentId);
+  const reach = {
+    environmentId: ref.environmentId,
+    viaEnvironmentId: via.environmentId,
+    own: own && { connected: own.connection.phase === "connected" },
+  };
+  if (resolveLinkedThreadOpen({ ...reach, linked: true }) === "direct") {
+    if (shell !== null) {
+      pushThread();
+      return;
+    }
+    // A thread this app has not listed is asked for, so a deleted one does not open as a new chat.
+    // Every spelling the link allows is asked for: an id may be written percent-encoded.
+    const candidates = threadLinkCandidates(link, via.environmentId).filter(
+      (candidate) => candidate.environmentId === ref.environmentId,
+    );
+    void executeAtomQuery(
+      appAtomRegistry,
+      orchestrationEnvironment.threadLinkMetadata({
+        environmentId: ref.environmentId,
+        input: { threadIds: candidates.map((candidate) => candidate.threadId) },
+      }),
+      { label: "thread link target", reportFailure: false },
+    ).then((result) => {
+      const target =
+        result._tag === "Success"
+          ? candidates.find((candidate) => result.value[candidate.threadId] !== undefined)
+          : ref;
+      const found =
+        result._tag === "Success" && target !== undefined
+          ? result.value[target.threadId]
+          : undefined;
+      if (target === undefined) {
+        void showAlert(
+          m(msg("Thread not found")),
+          m(
+            msg`It may be deleted or not on ${{
+              environment:
+                appAtomRegistry
+                  .get(settingsTargetsAtom)
+                  .find((entry) => entry.environmentId === ref.environmentId)?.label ?? "",
+            }}.`,
+          ),
+        );
+        return;
+      }
+      // An environment that does not answer still opens the thread, which says it is offline.
+      navigation.push("Thread", { ...target, title: found?.title ?? "", subtitle: "" });
+    });
+    return;
+  }
+  const open = (label: string | undefined) => {
+    // Read again: the environment may have connected while its links were asked for.
+    const current = appAtomRegistry
+      .get(environmentPresentations.presentationsAtom)
+      .get(ref.environmentId);
+    const how = resolveLinkedThreadOpen({
+      ...reach,
+      own: current && { connected: current.connection.phase === "connected" },
+      linked: label !== undefined,
+    });
+    if (how === "linked" && label !== undefined) {
+      navigation.push("LinkedThread", {
+        viaEnvironmentId: via.environmentId,
+        ...ref,
+        label,
+        ...(title === "" ? {} : { title }),
+      });
+    } else if (how === "direct") {
+      pushThread();
+    } else {
+      // apps/mobile's thread screen says this for an environment this app has not added.
+      void showAlert(m(msg("Environment not added")), m(msg("Add it to open this thread.")));
+    }
+  };
+  if (!offersLinkedEnvironments(presentations.get(via.environmentId)?.serverConfig)) {
+    open(undefined);
+    return;
+  }
+  // Only a thread on a machine this app is not connected to asks which machines the link's holds.
+  void executeAtomQuery(
+    appAtomRegistry,
+    peerLinkEnvironment.names({ environmentId: via.environmentId, input: {} }),
+    { label: "thread link environments", reportFailure: false },
+  ).then((result) =>
+    open(
+      result._tag === "Success"
+        ? result.value.links.find((entry) => entry.environmentId === ref.environmentId)?.label
+        : undefined,
+    ),
+  );
+}
+
+/**
+ * apps/mobile's message link handling: thread links open their thread, change request links
+ * their PR screen when a project here reads them, files the file viewer, other links the browser.
  */
 function openMessageLink(
   navigation: Navigation,
@@ -79,49 +247,55 @@ function openMessageLink(
   directory: string | null,
   openInspectorPreview: ((target: ThreadInspectorPreviewTarget) => void) | null,
 ) {
-  const url = normalizeMarkdownLinkDestination(href);
-  const projectId = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))?.projection
-    .thread.projectId;
-  if (WEB_URL.test(url)) {
-    const web = url.startsWith("//") ? `https:${url}` : url;
-    // Safari would open the phone's own localhost, so these open through the environment's tunnel.
-    const deviceUrl = readEnvironmentPreviewTunnelOff(threadRef.environmentId)
-      ? null
-      : loopbackUrlForDevice(web);
-    if (deviceUrl !== null) {
+  const target = messageLinkTarget(href, readEnvironmentPreviewTunnelOff(threadRef.environmentId));
+  switch (target.kind) {
+    case "thread":
+      openThreadLink(navigation, threadRef, target.link);
+      return;
+    case "loopback":
+      // Safari would open the phone's own localhost, so these open through the environment's tunnel.
       if (openInspectorPreview !== null) {
         openInspectorPreview({
           type: "localPreview",
           environmentId: threadRef.environmentId,
-          url: deviceUrl,
+          url: target.url,
         });
       } else {
-        openLocalPreview(navigation, threadRef, deviceUrl);
+        openLocalPreview(navigation, threadRef, target.url);
       }
-    } else if (projectId == null) openUrl(web);
-    else
-      openThreadPullRequest(navigation, { environmentId: threadRef.environmentId, projectId }, web);
-    return;
-  }
-  if (/^(?:mailto|tel):/i.test(url)) {
-    openUrl(url);
-    return;
-  }
-  const file = parseMarkdownFileLink(url);
-  if (file === null) return;
-  const workspaceRoot =
-    appAtomRegistry.get(environmentThreadDetails.worktreePathAtom(threadRef)) ??
-    appAtomRegistry.get(projectAtomOrNone(threadRef.environmentId, projectId))?.workspaceRoot ??
-    null;
-  // A markdown file's own links are relative to its folder, like apps/mobile's file preview.
-  const target = directory === null ? file.path : resolveMarkdownLinkPath(file.path, directory);
-  const path = threadFilePath(target, workspaceRoot);
-  if (path !== null) {
-    navigation.push("ThreadFile", {
-      ...threadRef,
-      path,
-      ...(file.line === undefined ? {} : { line: file.line }),
-    });
+      return;
+    case "web": {
+      const projectId = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))
+        ?.projection.thread.projectId;
+      if (projectId == null) openUrl(target.url);
+      else {
+        openThreadPullRequest(
+          navigation,
+          { environmentId: threadRef.environmentId, projectId },
+          target.url,
+        );
+      }
+      return;
+    }
+    case "external":
+      openUrl(target.url);
+      return;
+    case "file": {
+      // A markdown file's own links are relative to its folder, like apps/mobile's file preview.
+      const path =
+        directory === null ? target.path : resolveMarkdownLinkPath(target.path, directory);
+      const paths = threadFilePaths(path, threadWorkspaceRoot(threadRef));
+      if (paths !== null) {
+        navigation.push("ThreadFile", {
+          ...threadRef,
+          path: paths.open,
+          ...(target.line === undefined ? {} : { line: target.line }),
+        });
+      }
+      return;
+    }
+    case "none":
+      return;
   }
 }
 
@@ -137,6 +311,117 @@ export function useThreadLinkPress(threadRef: ScopedThreadRef, directory: string
       openMessageLink(navigation, threadRef, url, directory, openInspectorPreview),
     [navigation, threadRef, directory, openInspectorPreview],
   );
+}
+
+const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+/g;
+
+const MENU_ICONS: Record<MessageLinkMenuItemId, string> = {
+  "open-thread": "bubble.left",
+  "copy-thread-link": "doc.on.doc",
+  "open-on-device": "iphone",
+  "copy-link": "doc.on.doc",
+  "copy-full-path": "doc.on.doc",
+  "copy-relative-path": "doc.on.doc",
+  "open-file": "doc.text",
+};
+
+function menuItemLabel(id: MessageLinkMenuItemId, resolve: MessageResolver): string {
+  switch (id) {
+    case "open-thread":
+      return resolve(msg("Open thread"));
+    case "copy-thread-link":
+    case "copy-link":
+      return resolve(msg("Copy link"));
+    case "open-on-device":
+      return resolve(msg("Open on this device"));
+    case "copy-full-path":
+      return resolve(msg("Copy full path"));
+    case "copy-relative-path":
+      return resolve(msg("Copy relative path"));
+    case "open-file":
+      return resolve(msg("Open in file viewer"));
+  }
+}
+
+/** The path a file link names from the thread's workspace, as its menu copies it. */
+function fileLinkPaths(
+  target: MessageLinkTarget,
+  directory: string | null,
+  workspaceRoot: string | null,
+) {
+  if (target.kind !== "file") return null;
+  return threadFilePaths(
+    directory === null ? target.path : resolveMarkdownLinkPath(target.path, directory),
+    workspaceRoot,
+  );
+}
+
+/**
+ * apps/mobile's long-press menus for a thread's links: a thread link opens or copies its hosted
+ * link, a localhost page opens on this device, a file copies its paths. `markdown` is what the
+ * renderer is given, so each URL matches the link it draws.
+ */
+function threadLinkMenusJson(
+  markdown: string,
+  threadRef: ScopedThreadRef,
+  directory: string | null,
+  workspaceRoot: string | null,
+  resolve: MessageResolver,
+): string {
+  // Bare URLs are links too: the renderer autolinks them, minus the sentence's punctuation.
+  const urls = new Set(markdownLinkUrls(markdown));
+  if (markdown.includes("://")) {
+    // Both spellings: the renderers differ on which trailing punctuation they leave out.
+    for (const [bare] of markdown.matchAll(BARE_URL)) {
+      urls.add(bare);
+      urls.add(bare.replace(/[.,;:!?]+$/, ""));
+    }
+  }
+  if (urls.size === 0) return "";
+  const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
+  const menus = [];
+  for (const url of urls) {
+    const target = messageLinkTarget(url, tunnelOff);
+    const ids = messageLinkMenuItems(target, fileLinkPaths(target, directory, workspaceRoot));
+    if (ids.length === 0) continue;
+    menus.push({
+      url,
+      items: ids.map((id) => ({ id, label: menuItemLabel(id, resolve), icon: MENU_ICONS[id] })),
+    });
+  }
+  return menus.length === 0 ? "" : JSON.stringify(menus);
+}
+
+function runLinkMenuAction(
+  id: string,
+  url: string,
+  threadRef: ScopedThreadRef,
+  directory: string | null,
+  open: (url: string) => void,
+) {
+  const target = messageLinkTarget(url, readEnvironmentPreviewTunnelOff(threadRef.environmentId));
+  switch (id as MessageLinkMenuItemId) {
+    case "open-thread":
+    case "open-on-device":
+    case "open-file":
+      open(url);
+      return;
+    case "copy-link":
+      copyText(url);
+      return;
+    case "copy-thread-link":
+      if (target.kind === "thread") {
+        copyText(hostedThreadLink(linkedThreadRef(target.link, threadRef.environmentId)));
+      }
+      return;
+    case "copy-full-path":
+    case "copy-relative-path": {
+      const paths = fileLinkPaths(target, directory, threadWorkspaceRoot(threadRef));
+      const path = id === "copy-full-path" ? paths?.fullPath : paths?.relativePath;
+      if (path != null) copyText(formatFilePathForClipboard(path, paths?.fullPath ?? path));
+      return;
+    }
+  }
 }
 
 function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
@@ -219,6 +504,8 @@ function InlineResolvedMarkdown(props: {
   readonly environmentId: EnvironmentId;
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
   readonly onLinkPress: (url: string) => void;
+  readonly linkMenusJson: string;
+  readonly onLinkMenuAction: (url: string, id: string) => void;
   readonly onImagePress: (url: string) => void;
   readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
 }) {
@@ -259,6 +546,8 @@ function InlineResolvedMarkdown(props: {
         text={rewrittenText}
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
+        linkMenusJson={props.linkMenusJson}
+        onLinkMenuAction={props.onLinkMenuAction}
         onImagePress={props.onImagePress}
         renderImage={props.renderImage}
       />
@@ -279,6 +568,16 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: {
   const workspaceRoot = useThreadWorkspaceRoot(threadRef);
   const onLinkPress = useThreadLinkPress(threadRef, directory);
   const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
+  // A streaming message keeps the default menus until it settles, so a tick does not rescan it.
+  const linkMenusJson = useMemo(
+    () =>
+      props.streaming ? "" : threadLinkMenusJson(text, threadRef, directory, workspaceRoot, m),
+    [props.streaming, text, threadRef, directory, workspaceRoot, m],
+  );
+  const onLinkMenuAction = useCallback(
+    (url: string, id: string) => runLinkMenuAction(id, url, threadRef, directory, onLinkPress),
+    [threadRef, directory, onLinkPress],
+  );
 
   const mediaContext = useMemo<MessageImageContext>(
     () => ({
@@ -385,6 +684,8 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: {
         environmentId={threadRef.environmentId}
         inlineAssets={inlineAssets}
         onLinkPress={onLinkPress}
+        linkMenusJson={linkMenusJson}
+        onLinkMenuAction={onLinkMenuAction}
         onImagePress={onImagePress}
         renderImage={renderImage}
       />
@@ -396,6 +697,8 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: {
       text={text}
       streaming={props.streaming}
       onLinkPress={onLinkPress}
+      linkMenusJson={linkMenusJson}
+      onLinkMenuAction={onLinkMenuAction}
       onImagePress={onImagePress}
       renderImage={renderImage}
     />
