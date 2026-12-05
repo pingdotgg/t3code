@@ -97,10 +97,11 @@ export function BackgroundWorkDetails(props: {
     const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
     const remoteChild =
       task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
+    // Live output is not counted: the line cannot know it exists without subscribing to it, and
+    // clients subscribe only while output is on screen. The command's timeline row streams it too.
     const addsToLine =
       (describedApart && description !== props.lineLabel) ||
       (!!command && command.trim() !== props.lineLabel) ||
-      !!outputItemId ||
       !!childThreadId ||
       !!remoteChild;
     return {
