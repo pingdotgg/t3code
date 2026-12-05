@@ -282,7 +282,7 @@ class AntigravityDatabaseDecodeError extends Schema.TaggedError<AntigravityDatab
 }
 
 /** Batch rows while capping per-page blob bytes so multi-MB rows cannot stall the event loop. */
-const GENERATION_PAGE_ROWS = 16;
+const GENERATION_PAGE_ROWS = 1;
 const STEP_PAGE_ROWS = 256;
 
 const readDatabase = Effect.fn("readDatabase")(function* (
@@ -661,19 +661,21 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
       ] = row as readonly unknown[];
       const model = stringAt(modelIndex);
       const sessionId = stringAt(sessionIndex);
+      const isNonNegativeInt = (value: unknown): value is number =>
+        typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
       if (
         !isFiniteNumber(timestampMs) ||
         model === undefined ||
         sessionId === undefined ||
-        !isFiniteNumber(uncachedInputTokens) ||
-        !isFiniteNumber(cachedInputTokens) ||
-        !isFiniteNumber(cacheCreationTokens) ||
-        !isFiniteNumber(outputTokens) ||
-        !isFiniteNumber(reasoningTokens) ||
+        !isNonNegativeInt(uncachedInputTokens) ||
+        !isNonNegativeInt(cachedInputTokens) ||
+        !isNonNegativeInt(cacheCreationTokens) ||
+        !isNonNegativeInt(outputTokens) ||
+        !isNonNegativeInt(reasoningTokens) ||
         (dedupeKey !== null && typeof dedupeKey !== "string") ||
-        !isFiniteNumber(modelId) ||
-        !isFiniteNumber(modelQuality) ||
-        !isFiniteNumber(timestampQuality) ||
+        !isNonNegativeInt(modelId) ||
+        !isNonNegativeInt(modelQuality) ||
+        !isNonNegativeInt(timestampQuality) ||
         !Array.isArray(keys) ||
         !keys.every((key): key is string => typeof key === "string")
       ) {
@@ -898,10 +900,28 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
   }> = [];
   const existingDirs = new Set<string>();
   const visited = new Set<string>();
-  const sortedPaths = [...cache.databases.keys()].sort((a, b) => a.localeCompare(b));
+  const compareSegments = (a: readonly string[], b: readonly string[]) => {
+    const min = Math.min(a.length, b.length);
+    for (let index = 0; index < min; index += 1) {
+      const cmp = a[index]!.localeCompare(b[index]!);
+      if (cmp !== 0) return cmp;
+    }
+    return a.length - b.length;
+  };
   for (const root of roots) {
-    for (const canonical of sortedPaths) {
+    // Match readAntigravityUsage's depth-first entry-name walk order so equal-quality dedupe
+    // tie-breaks assign the exact same owner model and session as a fresh disk scan.
+    const withinRoot: Array<{ readonly canonical: string; readonly segments: readonly string[] }> =
+      [];
+    for (const canonical of cache.databases.keys()) {
       if (visited.has(canonical) || !isWithin(canonical, root)) continue;
+      withinRoot.push({
+        canonical,
+        segments: pathService.relative(root, canonical).split(pathService.sep),
+      });
+    }
+    withinRoot.sort((a, b) => compareSegments(a.segments, b.segments));
+    for (const { canonical } of withinRoot) {
       visited.add(canonical);
       existingDirs.add(root);
       const entry = cache.databases.get(canonical);
@@ -959,7 +979,14 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       const entryPath = pathService.join(directory, entry.name);
       let isDir = entry.isDirectory();
       let isFile = entry.isFile();
-      if (!isDir && !isFile) {
+      let typeKnown =
+        isDir ||
+        isFile ||
+        entry.isFIFO() ||
+        entry.isSocket() ||
+        entry.isBlockDevice() ||
+        entry.isCharacterDevice();
+      if (!typeKnown) {
         const stat = yield* Effect.tryPromise({
           try: () => lstatFile(entryPath),
           catch: () => null,
@@ -968,12 +995,13 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
           if (stat.isSymbolicLink()) continue;
           isDir = stat.isDirectory();
           isFile = stat.isFile();
+          typeKnown = true;
         }
       }
       if (isDir) {
         const nextCanonical = pathService.join(canonicalDirectory, entry.name);
         yield* walk(entryPath, root, nextCanonical);
-      } else if (entry.name.endsWith(".db")) {
+      } else if ((isFile || !typeKnown) && entry.name.endsWith(".db")) {
         const canonical = pathService.join(canonicalDirectory, entry.name);
         if (visited.has(canonical)) continue;
         visited.add(canonical);
@@ -1013,6 +1041,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     if (item.fingerprint === null) {
       errors.push(item.path);
       allCacheHit = false;
+      if (cache?.databases.delete(item.canonical)) cache.dirty = true;
       continue;
     }
     const cached = cache?.databases.get(item.canonical);
@@ -1032,7 +1061,10 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
           return Effect.succeed({ ok: false as const });
         }),
       );
-      if (!read.ok) continue;
+      if (!read.ok) {
+        if (cache?.databases.delete(item.canonical)) cache.dirty = true;
+        continue;
+      }
       data = read.value;
       if (cache !== undefined) {
         cache.databases.set(item.canonical, { fingerprint: item.fingerprint, data });
@@ -1056,6 +1088,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
           .join("\u0002")}`;
 
   if (allCacheHit && cache?.resolved !== undefined && cache.resolved.signature === signature) {
+    cache.resolved = { ...cache.resolved, rootsKey, existingDirs };
     return {
       files: filterFilesBySinceMs(cache.resolved.files, sinceMs),
       errors: cache.resolved.errors,

@@ -292,7 +292,8 @@ const make = Effect.gen(function* () {
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-        cache.lastScannedAtMs = yield* Clock.currentTimeMillis;
+        // Never mark a partial scan fresh; a transient DB lock must retry on the next read.
+        cache.lastScannedAtMs = result.errors.length === 0 ? yield* Clock.currentTimeMillis : 0;
         if (cache.dirty) yield* schedulePersist;
         return buildScanned(dirs, result, false);
       }),

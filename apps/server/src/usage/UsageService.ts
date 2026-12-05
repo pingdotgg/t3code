@@ -348,6 +348,7 @@ export const make = Effect.gen(function* () {
     addDedupeCounts(entry);
     fileCache.set(filePath, entry);
     fileCacheVersion += 1;
+    if (scanCacheLoaded) scanCacheChangedSinceBoot = true;
   };
   const deleteFileCache = (filePath: string): boolean => {
     const previous = fileCache.get(filePath);
@@ -355,6 +356,7 @@ export const make = Effect.gen(function* () {
     removeDedupeCounts(previous);
     fileCache.delete(filePath);
     fileCacheVersion += 1;
+    if (scanCacheLoaded) scanCacheChangedSinceBoot = true;
     return true;
   };
   const isIsolatedCachedFile = (entry: CachedFile): boolean => {
@@ -473,6 +475,7 @@ export const make = Effect.gen(function* () {
     ));
   let rates: RateTable = new Map();
   let ratesVersion = 0;
+  let ratesFileUpdatedSinceBoot = false;
   let ratesFetchedAtMs: number | null = null;
   let ratesLastFailedAtMs: number | null = null;
   let ratesStatus: UsagePricing["status"] = "unavailable";
@@ -529,6 +532,7 @@ export const make = Effect.gen(function* () {
 
     rates = fetched.parsed;
     ratesVersion += 1;
+    ratesFileUpdatedSinceBoot = true;
     ratesFetchedAtMs = now;
     ratesLastFailedAtMs = null;
     ratesStatus = "fresh";
@@ -539,10 +543,10 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const loadRates = Effect.fn("UsageService.loadRates")(function* (force: boolean) {
+  const ensureRates = Effect.fn("UsageService.ensureRates")(function* (force: boolean) {
+    yield* loadSavedRates;
     const now = yield* Clock.currentTimeMillis;
     const maxAgeMs = force ? RATES_REFRESH_FLOOR_MS : RATES_TTL_MS;
-    yield* loadSavedRates;
     if (ratesFetchedAtMs !== null && now - ratesFetchedAtMs < maxAgeMs) return;
     if (ratesLastFailedAtMs !== null && now - ratesLastFailedAtMs < RATES_REFRESH_FLOOR_MS) return;
 
@@ -550,36 +554,54 @@ export const make = Effect.gen(function* () {
     // GitHub fetch never stalls Usage tab loads; forced refreshes and cold starts still await.
     if (!force && rates.size > 0) {
       ratesStatus = "cached";
-      if (backgroundRatesRefreshRunning) return;
-      backgroundRatesRefreshRunning = true;
-      yield* ratesLock
-        .withPermit(
-          Effect.gen(function* () {
-            const insideNow = yield* Clock.currentTimeMillis;
-            if (ratesFetchedAtMs !== null && insideNow - ratesFetchedAtMs < RATES_TTL_MS) return;
-            if (
-              ratesLastFailedAtMs !== null &&
-              insideNow - ratesLastFailedAtMs < RATES_REFRESH_FLOOR_MS
+      yield* Effect.uninterruptible(
+        Effect.suspend(() => {
+          if (backgroundRatesRefreshRunning) return Effect.void;
+          backgroundRatesRefreshRunning = true;
+          return ratesLock
+            .withPermit(
+              Effect.gen(function* () {
+                const insideNow = yield* Clock.currentTimeMillis;
+                if (ratesFetchedAtMs !== null && insideNow - ratesFetchedAtMs < RATES_TTL_MS) {
+                  return;
+                }
+                if (
+                  ratesLastFailedAtMs !== null &&
+                  insideNow - ratesLastFailedAtMs < RATES_REFRESH_FLOOR_MS
+                ) {
+                  return;
+                }
+                yield* fetchAndSaveRates();
+              }),
             )
-              return;
-            yield* fetchAndSaveRates();
-          }),
-        )
-        .pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              backgroundRatesRefreshRunning = false;
-            }),
-          ),
-          Effect.forkDetach,
-        );
+            .pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  backgroundRatesRefreshRunning = false;
+                }),
+              ),
+              Effect.forkDetach,
+              Effect.asVoid,
+            );
+        }),
+      );
       return;
     }
 
-    yield* fetchAndSaveRates();
+    yield* ratesLock.withPermit(
+      Effect.gen(function* () {
+        const insideNow = yield* Clock.currentTimeMillis;
+        if (ratesFetchedAtMs !== null && insideNow - ratesFetchedAtMs < maxAgeMs) return;
+        if (
+          ratesLastFailedAtMs !== null &&
+          insideNow - ratesLastFailedAtMs < RATES_REFRESH_FLOOR_MS
+        ) {
+          return;
+        }
+        yield* fetchAndSaveRates();
+      }),
+    );
   });
-
-  const ensureRates = (force: boolean) => ratesLock.withPermit(loadRates(force));
 
   // Rates are kept for RATES_TTL_MS, so a model released after the table was fetched would stay unpriced
   // that long. A scan that meets a model the table does not list refetches early: once per model against
@@ -803,10 +825,13 @@ export const make = Effect.gen(function* () {
         document = yield* readDocument(path.join(config.stateDir, fileName));
         cacheDirty = document !== null;
       }
-      scanCacheLoaded = true;
-      if (document === null) return;
+      if (document === null) {
+        scanCacheLoaded = true;
+        return;
+      }
       const decoded = decodeScanCache(document, transcriptFormats);
       for (const [path, entry] of decoded) setFileCache(path, entry);
+      scanCacheLoaded = true;
       const saved = (document as { readonly files?: unknown }).files;
       const complete =
         typeof saved === "object" && saved !== null && Object.keys(saved).length === decoded.size;
@@ -823,14 +848,69 @@ export const make = Effect.gen(function* () {
     }),
   );
 
-  const persistedSummaries = new Map<string, UsageSummary>();
+  interface PersistedSummaryEntry {
+    readonly summary: UsageSummary;
+    readonly ratesVersion: number;
+    readonly fileCacheVersion: number;
+    readonly fromDisk?: boolean;
+  }
+
+  const persistedSummaries = new Map<string, PersistedSummaryEntry>();
   let summaryCacheDirty = false;
+  let scanCacheChangedSinceBoot = false;
   let persistedSummaryMeta: {
     readonly scanCacheSize: number;
     readonly scanCacheMtimeMs: number;
     readonly ratesCacheSize: number;
     readonly ratesCacheMtimeMs: number;
   } | null = null;
+
+  const SAFE_USAGE_ENV_KEYS = new Set([
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "HOME",
+    "USERPROFILE",
+    "PI_CODING_AGENT_DIR",
+    "PI_CODING_AGENT_SESSION_DIR",
+    "GROK_HOME",
+    "OPENCODE_DATA_DIR",
+    "XDG_DATA_HOME",
+    "ANTIGRAVITY_DATA_DIR",
+    "MUSE_HOME",
+  ]);
+
+  const persistedSummarySettings = (settings: ServerSettingsValue) => ({
+    usageHistoryRetentionDays: settings.usageHistoryRetentionDays,
+    usagePriceOverrides: settings.usagePriceOverrides,
+    usageModelAliases: settings.usageModelAliases,
+    providerInstances: Object.entries(settings.providerInstances)
+      .map(([id, instance]) => {
+        const instanceConfig =
+          typeof instance.config === "object" && instance.config !== null
+            ? (instance.config as Record<string, unknown>)
+            : undefined;
+        const safeEnv = (instance.environment ?? [])
+          .filter(
+            (variable): variable is typeof variable & { readonly value: string } =>
+              !variable.sensitive &&
+              typeof variable.value === "string" &&
+              SAFE_USAGE_ENV_KEYS.has(variable.name),
+          )
+          .map((variable) => [variable.name, variable.value] as const)
+          .sort(([a], [b]) => a.localeCompare(b));
+        return [
+          id,
+          instance.driver,
+          resolveProviderInstanceEnabled(instance),
+          instance.usageAccess ?? null,
+          typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
+          typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
+          typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
+          safeEnv,
+        ] as const;
+      })
+      .sort(([a], [b]) => a.localeCompare(b)),
+  });
 
   const persistedSummaryKey = (input: UsageSummaryInput, settings: ServerSettingsValue) =>
     JSON.stringify([
@@ -839,12 +919,21 @@ export const make = Effect.gen(function* () {
       input.untilDay,
       input.resolution ?? "day",
       input.modelFilter ?? null,
-      settings,
+      persistedSummarySettings(settings),
     ]);
 
-  const rememberPersistedSummary = (key: string, summary: UsageSummary) => {
+  const rememberPersistedSummary = (
+    key: string,
+    summary: UsageSummary,
+    entryRatesVersion: number,
+    entryFileCacheVersion: number,
+  ) => {
     if (persistedSummaries.has(key)) persistedSummaries.delete(key);
-    persistedSummaries.set(key, summary);
+    persistedSummaries.set(key, {
+      summary,
+      ratesVersion: entryRatesVersion,
+      fileCacheVersion: entryFileCacheVersion,
+    });
     if (persistedSummaries.size > PERSISTED_SUMMARY_LIMIT) {
       const oldest = persistedSummaries.keys().next().value;
       if (oldest !== undefined) persistedSummaries.delete(oldest);
@@ -853,24 +942,41 @@ export const make = Effect.gen(function* () {
   };
 
   const ensurePersistedSummariesLoaded = yield* Effect.cached(
-    fileSystem.readFileString(summaryCachePath).pipe(
-      Effect.flatMap((raw) => decodePersistedSummaryCache(raw)),
-      Effect.map((saved) => {
-        if (saved.contractVersion !== USAGE_CONTRACT_VERSION) return;
-        persistedSummaryMeta = {
-          scanCacheSize: saved.scanCacheSize,
-          scanCacheMtimeMs: saved.scanCacheMtimeMs,
-          ratesCacheSize: saved.ratesCacheSize,
-          ratesCacheMtimeMs: saved.ratesCacheMtimeMs,
-        };
-        for (const entry of saved.entries) {
-          if (!persistedSummaries.has(entry.key)) {
-            persistedSummaries.set(entry.key, entry.summary);
-          }
+    Effect.gen(function* () {
+      const raw = yield* fileSystem.readFileString(summaryCachePath);
+      const saved = yield* decodePersistedSummaryCache(raw);
+      if (saved.contractVersion !== USAGE_CONTRACT_VERSION) return;
+      const [scanStat, ratesStat] = yield* Effect.all([
+        statFingerprint(scanCachePath),
+        statFingerprint(ratesCachePath),
+      ]);
+      // Drop stale disk snapshots on load so a later flush can never re-stamp them as valid.
+      if (
+        scanStat.size === 0 ||
+        scanStat.size !== saved.scanCacheSize ||
+        scanStat.mtimeMs !== saved.scanCacheMtimeMs ||
+        ratesStat.size !== saved.ratesCacheSize ||
+        ratesStat.mtimeMs !== saved.ratesCacheMtimeMs
+      ) {
+        return;
+      }
+      persistedSummaryMeta = {
+        scanCacheSize: saved.scanCacheSize,
+        scanCacheMtimeMs: saved.scanCacheMtimeMs,
+        ratesCacheSize: saved.ratesCacheSize,
+        ratesCacheMtimeMs: saved.ratesCacheMtimeMs,
+      };
+      for (const entry of saved.entries) {
+        if (!persistedSummaries.has(entry.key)) {
+          persistedSummaries.set(entry.key, {
+            summary: entry.summary,
+            ratesVersion: -1,
+            fileCacheVersion: -1,
+            fromDisk: true,
+          });
         }
-      }),
-      Effect.ignoreCause,
-    ),
+      }
+    }).pipe(Effect.ignoreCause),
   );
 
   const writeScanCache = makeScanCacheWriter();
@@ -929,29 +1035,44 @@ export const make = Effect.gen(function* () {
       );
     }
     if (summaryCacheDirty && persistedSummaries.size > 0) {
-      summaryCacheDirty = false;
       const [scanStat, ratesStat] = yield* Effect.all([
         statFingerprint(scanCachePath),
         statFingerprint(ratesCachePath),
       ]);
+      // Keep summaryCacheDirty set if the scan cache snapshot is not on disk yet so the next
+      // flush writes both together.
       if (scanStat.size > 0) {
-        const payload = {
-          version: 1 as const,
-          contractVersion: USAGE_CONTRACT_VERSION,
-          scanCacheSize: scanStat.size,
-          scanCacheMtimeMs: scanStat.mtimeMs,
-          ratesCacheSize: ratesStat.size,
-          ratesCacheMtimeMs: ratesStat.mtimeMs,
-          entries: [...persistedSummaries].map(([key, summary]) => ({ key, summary })),
-        };
-        yield* encodePersistedSummaryCache(payload).pipe(
-          Effect.flatMap((contents) => writeCacheFile(summaryCachePath, contents)),
-          Effect.catchCause(() =>
-            Effect.sync(() => {
-              summaryCacheDirty = true;
-            }),
-          ),
-        );
+        summaryCacheDirty = false;
+        const matchingEntries: Array<{ readonly key: string; readonly summary: UsageSummary }> = [];
+        for (const [key, entry] of persistedSummaries) {
+          const matches = entry.fromDisk
+            ? !ratesFileUpdatedSinceBoot && !scanCacheChangedSinceBoot
+            : entry.ratesVersion === ratesVersion && entry.fileCacheVersion === fileCacheVersion;
+          if (matches) {
+            matchingEntries.push({ key, summary: entry.summary });
+          } else {
+            persistedSummaries.delete(key);
+          }
+        }
+        if (matchingEntries.length > 0) {
+          const payload = {
+            version: 1 as const,
+            contractVersion: USAGE_CONTRACT_VERSION,
+            scanCacheSize: scanStat.size,
+            scanCacheMtimeMs: scanStat.mtimeMs,
+            ratesCacheSize: ratesStat.size,
+            ratesCacheMtimeMs: ratesStat.mtimeMs,
+            entries: matchingEntries,
+          };
+          yield* encodePersistedSummaryCache(payload).pipe(
+            Effect.flatMap((contents) => writeCacheFile(summaryCachePath, contents)),
+            Effect.catchCause(() =>
+              Effect.sync(() => {
+                summaryCacheDirty = true;
+              }),
+            ),
+          );
+        }
       }
     }
   }).pipe(persistLock.withPermit, Effect.withSpan("UsageService.persistCaches"));
@@ -1320,7 +1441,14 @@ export const make = Effect.gen(function* () {
           dirs,
           (dir) => {
             const freshAt =
-              !transcriptsFromMemory && maxStaleMs !== undefined && maxStaleMs > 0
+              !transcriptsFromMemory &&
+              maxStaleMs !== undefined &&
+              maxStaleMs > 0 &&
+              !dirs.some(
+                (other) =>
+                  other.provider !== dir.provider &&
+                  (isWithinDirectory(other.dir, dir.dir) || isWithinDirectory(dir.dir, other.dir)),
+              )
                 ? freshFullScanAtMs(dir, windowStartMs, startedAtMs, maxStaleMs)
                 : undefined;
             if (freshAt !== undefined && freshAt < oldestReusedScanAtMs) {
@@ -1437,7 +1565,7 @@ export const make = Effect.gen(function* () {
     // and warm the raw caches in the background for the follow-up exact scan.
     if (provisional && input.resolution !== "hour" && !scanCacheLoaded) {
       yield* ensurePersistedSummariesLoaded;
-      const saved = persistedSummaries.get(persistedSummaryKey(input, settings));
+      const saved = persistedSummaries.get(persistedSummaryKey(input, settings))?.summary;
       if (saved !== undefined && persistedSummaryMeta !== null) {
         const [scanStat, ratesStat] = yield* Effect.all([
           statFingerprint(scanCachePath),
@@ -1678,6 +1806,7 @@ export const make = Effect.gen(function* () {
       fileCache.clear();
       for (const filePath of ordered) fileCache.set(filePath, entries.get(filePath)!);
       fileCacheVersion += 1;
+      if (scanCacheLoaded) scanCacheChangedSinceBoot = true;
       cacheDirty = true;
     }
 
@@ -1717,9 +1846,10 @@ export const make = Effect.gen(function* () {
     // A saved answer prices with saved rates and the full scan after it refetches.
     if (!fromMemory) yield* refreshForUnlistedModels(rateModels);
 
-    // Snapshot rates and pricing metadata together before resolveServiceTiers can yield to a concurrent refresh.
+    // Snapshot rates, file cache version, and pricing metadata together before yields can run a concurrent scan/refresh.
     const scanRates = rates;
     const scanRatesVersion = ratesVersion;
+    let scanFileCacheVersion = fileCacheVersion;
     const summaryPricing = pricing();
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
@@ -1777,25 +1907,34 @@ export const make = Effect.gen(function* () {
         // Update the current entry by identity; a slow resolver cannot restore an older file.
         const updated: CachedFile = { ...entry, records, tailRecords };
         setFileCache(filePath, updated);
+        scanFileCacheVersion += 1;
         replacedCachedEntries.set(entry, updated);
         cacheDirty = true;
       }
     }
 
     const allFiles: DirFileEntry[] = [];
+    const activeCachedFiles = new Map<DirFileEntry, CachedFile>();
     const seenCachedFiles = new Set<CachedFile>();
     const duplicateCachedFiles = new Set<CachedFile>();
     const externalCollisions = new Set<string>();
     for (const files of filesByDir) {
       for (const file of files) {
         allFiles.push(file);
-        const cached =
+        const resolvedCached =
           file.cached === undefined
             ? undefined
             : (replacedCachedEntries.get(file.cached) ?? file.cached);
-        if (cached !== undefined) {
-          if (seenCachedFiles.has(cached)) duplicateCachedFiles.add(cached);
-          else seenCachedFiles.add(cached);
+        // If a concurrent scan replaced or removed this file in fileCache while resolveServiceTiers
+        // yielded, treat this snapshot as uncached so its dedupe keys collide safely via aggregator.add.
+        const activeCached =
+          resolvedCached !== undefined && fileCache.get(file.path) === resolvedCached
+            ? resolvedCached
+            : undefined;
+        if (activeCached !== undefined) {
+          activeCachedFiles.set(file, activeCached);
+          if (seenCachedFiles.has(activeCached)) duplicateCachedFiles.add(activeCached);
+          else seenCachedFiles.add(activeCached);
         } else {
           for (const record of file.records) {
             if (record.dedupeKey !== null && dedupeKeyCounts.has(record.dedupeKey)) {
@@ -1867,10 +2006,7 @@ export const make = Effect.gen(function* () {
       let counted = false;
 
       for (const file of filesByDir[index] ?? []) {
-        const cached =
-          file.cached === undefined
-            ? undefined
-            : (replacedCachedEntries.get(file.cached) ?? file.cached);
+        const cached = activeCachedFiles.get(file);
         const canUseRollup =
           isDaily &&
           cached !== undefined &&
@@ -1996,7 +2132,10 @@ export const make = Effect.gen(function* () {
           if (settings.usageHistoryRetentionDays === currentSettings.usageHistoryRetentionDays) {
             let pruned = 0;
             for (const [filePath, entry] of fileCache) {
-              if (entry.mtimeMs < retentionCutoffMs && deleteFileCache(filePath)) pruned += 1;
+              if (entry.mtimeMs < retentionCutoffMs && deleteFileCache(filePath)) {
+                pruned += 1;
+                scanFileCacheVersion += 1;
+              }
             }
             if (pruned > 0) {
               cacheDirty = true;
@@ -2054,12 +2193,17 @@ export const make = Effect.gen(function* () {
       );
     if (isSettledSummary) {
       rememberSummary(
-        summaryCacheKey(input, settings, scanRatesVersion, fileCacheVersion),
+        summaryCacheKey(input, settings, scanRatesVersion, scanFileCacheVersion),
         summary,
         effectiveScannedAtMs,
       );
       if (isDaily) {
-        rememberPersistedSummary(persistedSummaryKey(input, settings), summary);
+        rememberPersistedSummary(
+          persistedSummaryKey(input, settings),
+          summary,
+          scanRatesVersion,
+          scanFileCacheVersion,
+        );
       }
     }
 
@@ -2096,7 +2240,7 @@ export const make = Effect.gen(function* () {
       input.awaitRefresh === true,
       provisional,
       input.modelFilter ?? null,
-      !provisional && (input.maxStaleMs ?? 0) > 0,
+      !provisional ? (input.maxStaleMs ?? 0) : 0,
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (

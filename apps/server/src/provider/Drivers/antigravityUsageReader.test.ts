@@ -765,7 +765,8 @@ describe("readAntigravityUsage", () => {
     () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
-        const dir = yield* tempDir;
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.realPath(yield* tempDir);
         const stamp1 = [...protoNumber(1, 1780000000), ...protoNumber(2, 0)];
         const stamp2 = [...protoNumber(1, 1780500000), ...protoNumber(2, 0)];
         const usage1 = [...protoNumber(1, 1026), ...protoNumber(2, 50), ...protoText(11, "r-1")];
@@ -791,28 +792,86 @@ describe("readAntigravityUsage", () => {
         );
         yield* seedDatabase(path.join(dir, "empty-session.db"), (db) => createTables(db));
 
+        // Equal-quality cross-file dedupe across nested dir `a/nested.db` vs sibling `a-db.db`:
+        // disk walk visits `a/nested.db` before `a-db.db`, and cache reload must assign the same owner.
+        const nestedDir = path.join(dir, "a");
+        yield* fs.makeDirectory(nestedDir);
+        const sharedUsageNested = [
+          ...protoNumber(1, 1026),
+          ...protoNumber(2, 30),
+          ...protoText(11, "r-shared"),
+        ];
+        const sharedUsageSibling = [
+          ...protoNumber(1, 246),
+          ...protoNumber(2, 30),
+          ...protoText(11, "r-shared"),
+        ];
+        yield* seedDatabase(path.join(nestedDir, "nested.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, sharedUsageNested), ...protoBytes(8, stamp1)]),
+            ]);
+          }),
+        );
+        yield* seedDatabase(path.join(dir, "a-db.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, sharedUsageSibling), ...protoBytes(8, stamp1)]),
+            ]);
+          }),
+        );
+
         const firstCache = makeAntigravityUsageCache();
         const first = yield* readAntigravityUsage(dir, 0, firstCache);
         assert.isTrue(firstCache.dirty);
-        assert.strictEqual(records(first).length, 2);
-
-        const reloadedCache = makeAntigravityUsageCache();
-        const decoded = decodeAntigravityUsageCache(
-          JSON.parse(encodeAntigravityUsageCache(firstCache)),
+        assert.strictEqual(records(first).length, 3);
+        const diskShared = records(first).find(
+          (record) => record.dedupeKey === "antigravity:11:r-shared",
         );
+        assert.strictEqual(diskShared?.sessionId, "nested");
+        assert.strictEqual(diskShared?.model, "claude-opus-4-6");
+
+        const encodedPayload = JSON.parse(encodeAntigravityUsageCache(firstCache)) as {
+          readonly databases: Record<string, { readonly c?: unknown[][] }>;
+        };
+        const reloadedCache = makeAntigravityUsageCache();
+        const decoded = decodeAntigravityUsageCache(encodedPayload);
         for (const [canonical, entry] of decoded) reloadedCache.databases.set(canonical, entry);
 
         const fromMemoryFull = yield* readAntigravityUsageFromCache([dir], 0, reloadedCache);
+        const cachedShared = records(fromMemoryFull).find(
+          (record) => record.dedupeKey === "antigravity:11:r-shared",
+        );
+        assert.strictEqual(cachedShared?.sessionId, diskShared?.sessionId);
+        assert.strictEqual(cachedShared?.model, diskShared?.model);
         assert.deepStrictEqual(
           records(fromMemoryFull).map((record) => [
             record.dedupeKey,
             record.totals.uncachedInputTokens,
           ]),
           [
+            ["antigravity:11:r-shared", 30],
             ["antigravity:11:r-2", 80],
             ["antigravity:11:r-1", 50],
           ],
         );
+
+        // Negative token counts in persisted cache entries are rejected rather than reused.
+        const corruptedKey = path.join(dir, "cached-session.db");
+        const corruptedRow = [...(encodedPayload.databases[corruptedKey]?.c?.[0] ?? [])];
+        corruptedRow[3] = -50;
+        const corruptedDecoded = decodeAntigravityUsageCache({
+          ...encodedPayload,
+          databases: {
+            ...encodedPayload.databases,
+            [corruptedKey]: { ...encodedPayload.databases[corruptedKey], c: [corruptedRow] },
+          },
+        });
+        assert.isFalse(corruptedDecoded.has(corruptedKey));
 
         const fromMemoryWindowed = yield* readAntigravityUsageFromCache(
           [dir],
@@ -828,6 +887,27 @@ describe("readAntigravityUsage", () => {
         const second = yield* readAntigravityUsage(dir, 0, reloadedCache);
         assert.isFalse(reloadedCache.dirty);
         assert.deepStrictEqual(records(second), records(first));
+
+        // Creating or removing an empty configured root updates cache.resolved.existingDirs on hit.
+        const emptyRoot = path.join(dir, "extra-root");
+        const missingExtra = yield* readAntigravityUsage([dir, emptyRoot], 0, reloadedCache);
+        assert.deepStrictEqual([...missingExtra.existingDirs], [dir]);
+        yield* fs.makeDirectory(emptyRoot);
+        const withExtra = yield* readAntigravityUsage([dir, emptyRoot], 0, reloadedCache);
+        assert.deepStrictEqual([...withExtra.existingDirs], [dir, emptyRoot]);
+        assert.deepStrictEqual([...(reloadedCache.resolved?.existingDirs ?? [])], [dir, emptyRoot]);
+        const cachedWithExtra = yield* readAntigravityUsageFromCache(
+          [dir, emptyRoot],
+          0,
+          reloadedCache,
+        );
+        assert.deepStrictEqual([...cachedWithExtra.existingDirs], [dir, emptyRoot]);
+
+        // Corrupting a previously cached database evicts its stale entry from cache.databases.
+        yield* fs.writeFileString(path.join(dir, "cached-session.db"), "corrupted");
+        const afterCorrupt = yield* readAntigravityUsage([dir, emptyRoot], 0, reloadedCache);
+        assert.include(afterCorrupt.errors, path.join(dir, "cached-session.db"));
+        assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

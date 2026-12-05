@@ -4715,6 +4715,15 @@ describe("UsageService", () => {
         assert.closeTo(stale.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
 
         yield* Deferred.await(fetchStarted);
+        // A concurrent read while the background fetch holds ratesLock also answers immediately
+        // with cached rates instead of blocking on the slow HTTP request.
+        const concurrent = yield* first.readSummary({
+          ...WINDOW,
+          sinceDay: UsageDay.make("2026-08-01"),
+        });
+        assert.strictEqual(concurrent.pricing.status, "cached");
+        assert.closeTo(concurrent.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+
         yield* Deferred.succeed(releaseFetch, undefined);
         // Waiting on refreshRates synchronizes on ratesLock without triggering a third HTTP fetch.
         const refreshedPricing = yield* first.refreshRates;
@@ -4790,21 +4799,67 @@ describe("UsageService", () => {
         );
         // Cross-file duplicate msg-1 merged max(5, 8) = 8; total = 8 + 3 + 11 + 4 + 2 = 28.
         assert.strictEqual(totalOutputTokens(full), 28);
-        // Filtered excludes model-b (3 + 4 = 7), keeping 8 + 11 + 2 = 21.
+        // model-a: 30 in * $2/1M + 21 out * $4/1M = 0.000144; model-b: 20 in * $1/1M + 7 out * $2/1M = 0.000034.
+        assert.closeTo(
+          full.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
+          0.000178,
+          1e-12,
+        );
+        assert.strictEqual(
+          full.sources.find((source) => source.fingerprint.provider === "claude")?.distinctSessions,
+          1,
+        );
+        // Filtered excludes model-b (3 + 4 = 7), keeping 8 + 11 + 2 = 21 and cost 0.000144.
         assert.strictEqual(totalOutputTokens(filtered), 21);
+        assert.closeTo(
+          filtered.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
+          0.000144,
+          1e-12,
+        );
       }),
   );
 
   it.effect(
-    "answers cold provisional reads from the persisted summary snapshot and invalidates it when rates change",
+    "answers cold provisional reads from the persisted summary snapshot, omits secrets from its cache key, and invalidates it when rates change",
     () =>
       Effect.gen(function* () {
         const { transcript, settings, home } = yield* setup;
         yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        const secretToken = "sk-ant-super-secret-usage-test-token";
+        const mcpSecret = "mcp-header-super-secret-value";
+        const settingsWithSecrets = {
+          ...settings,
+          providerInstances: {
+            ...settings.providerInstances,
+            [ProviderInstanceId.make("claudeAgent")]: {
+              ...settings.providerInstances[ProviderInstanceId.make("claudeAgent")],
+              environment: [
+                { name: "ANTHROPIC_API_KEY", value: secretToken, sensitive: true },
+                { name: "UNMARKED_SECRET_TOKEN", value: "unmarked-secret-token", sensitive: false },
+                {
+                  name: "CLAUDE_CONFIG_DIR",
+                  value: NodePath.join(home, "claude"),
+                  sensitive: false,
+                },
+              ],
+            },
+          },
+          mcpServers: {
+            secretServer: {
+              enabled: true,
+              transport: {
+                type: "stdio" as const,
+                command: "node",
+                args: [],
+                env: [{ name: "MCP_SECRET_TOKEN", value: mcpSecret, sensitive: true }],
+              },
+            },
+          },
+        };
         const serviceLayer = layerService({
           prefix: "usage-service-persisted-summary",
           home,
-          settings,
+          settings: settingsWithSecrets,
           ratesDocument: {
             "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
           },
@@ -4818,7 +4873,12 @@ describe("UsageService", () => {
 
           const { stateDir } = yield* ServerConfig.ServerConfig;
           const summaryPath = NodePath.join(stateDir, "usage-summary-cache-v1.json");
-          assert.isTrue(yield* (yield* FileSystem.FileSystem).exists(summaryPath));
+          const fileSystem = yield* FileSystem.FileSystem;
+          assert.isTrue(yield* fileSystem.exists(summaryPath));
+          const persistedText = yield* fileSystem.readFileString(summaryPath);
+          assert.notInclude(persistedText, secretToken);
+          assert.notInclude(persistedText, "unmarked-secret-token");
+          assert.notInclude(persistedText, mcpSecret);
 
           // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.
           yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 9)));
@@ -4849,6 +4909,87 @@ describe("UsageService", () => {
           assert.strictEqual(totalOutputTokens(savedRepriced), 5);
           assert.closeTo(savedRepriced.buckets[0]?.costUsd ?? -1, 10 * 2e-5 + 5 * 1e-4, 1e-12);
         }).pipe(Effect.scoped, Effect.provide(serviceLayer));
+      }),
+  );
+
+  it.effect(
+    "keeps distinct maxStaleMs bounds separate and preserves usage when two providers share a directory",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        const sharedDir = NodePath.join(home, "claude", "projects");
+        const piTranscript = NodePath.join(sharedDir, "proj", "pi-session.jsonl");
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+          await NodeFSP.writeFile(
+            piTranscript,
+            [
+              { type: "session", id: "pi-session" },
+              {
+                type: "message",
+                id: "pi-msg-1",
+                timestamp: "2026-08-01T10:00:00Z",
+                message: {
+                  role: "assistant",
+                  provider: "anthropic",
+                  model: "claude-fable-5",
+                  usage: { input: 10, output: 11 },
+                },
+              },
+            ]
+              .map((line) => encodeUnknownJsonString(line))
+              .join("\n") + "\n",
+          );
+        });
+        const sharedSettings = {
+          ...withDefaultInstances(settings, "pi"),
+          providerInstances: {
+            ...withDefaultInstances(settings, "pi").providerInstances,
+            [ProviderInstanceId.make("pi")]: {
+              driver: ProviderDriverKind.make("pi"),
+              enabled: true,
+              environment: [
+                { name: "PI_CODING_AGENT_SESSION_DIR", value: sharedDir, sensitive: false },
+              ],
+            },
+          },
+        };
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-max-stale-shared-dir",
+              home,
+              settings: sharedSettings,
+            }),
+          ),
+        );
+
+        const initial = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(initial), 16);
+
+        // Append a new Claude record and advance 10s:
+        // - maxStaleMs: 60_000 reuses the fresh scan for the wide summary (still includes both providers!)
+        // - maxStaleMs: 1_000 is stricter than 10s and MUST NOT coalesce with the 60_000 scan.
+        yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 9)));
+        yield* TestClock.adjust("10 seconds");
+        const [relaxed, strict] = yield* Effect.all(
+          [
+            service.readSummary({ ...WINDOW, maxStaleMs: 60_000 }),
+            service.readSummary({ ...WINDOW, maxStaleMs: 1_000 }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.strictEqual(totalOutputTokens(relaxed), 16);
+        assert.strictEqual(totalOutputTokens(strict), 25);
+        assert.isTrue(
+          strict.buckets.some((bucket) => bucket.provider === "claude"),
+          "Claude usage must remain present when sharing a directory with Pi",
+        );
+        assert.isTrue(
+          strict.buckets.some((bucket) => bucket.provider === "pi"),
+          "Pi usage must remain present when sharing a directory with Claude",
+        );
       }),
   );
 });

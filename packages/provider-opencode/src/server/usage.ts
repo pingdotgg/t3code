@@ -125,6 +125,7 @@ interface CachedRootScan {
 
 const OPENCODE_CACHE_FILE_NAME = "usage-opencode-cache-v1.json";
 const OPENCODE_CACHE_VERSION = 1 as const;
+const OPENCODE_DB_NAME_PATTERN = /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/;
 const PERSIST_DEBOUNCE_MS = 2_000;
 
 const decodeCacheFile = Schema.decodeUnknownEffect(
@@ -448,7 +449,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   const databases = yield* fileSystem.readDirectory(root).pipe(
     Effect.flatMap((names) =>
       Effect.filter(
-        names.filter((name) => /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/.test(name)),
+        names.filter((name) => OPENCODE_DB_NAME_PATTERN.test(name)),
         (name) =>
           entryInfo(path.join(root, name)).pipe(
             Effect.map((info) => info.type === "File"),
@@ -786,7 +787,9 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
       !snapshotChanged &&
       files.length === databases.length &&
       previousRoot !== undefined &&
-      previousRoot.coveredSinceMs < sinceMs;
+      previousRoot.coveredSinceMs < sinceMs &&
+      files.length === previousRoot.files.length &&
+      files.every((file, index) => previousRoot.files[index]?.path === file.path);
     const coveredSinceMs = keepWider ? previousRoot.coveredSinceMs : sinceMs;
     const cachedFiles = keepWider ? previousRoot.files : files;
     rootScanCache.set(root, {
@@ -896,23 +899,40 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
               }
             }
             const prefix = `${dir}${path.sep}`;
-            const diskFiles: Array<{ path: string; records: readonly UsageRecord[] }> = [];
+            const diskFiles: Array<{
+              path: string;
+              name: string;
+              records: readonly UsageRecord[];
+            }> = [];
             let allCoverWindow = true;
             for (const [dbPath, snapshot] of dbSnapshotCache) {
               if (!dbPath.startsWith(prefix)) continue;
+              const name = dbPath.slice(prefix.length);
+              if (name.includes(path.sep) || !OPENCODE_DB_NAME_PATTERN.test(name)) continue;
               if (snapshot.coveredSinceMs > windowStartMs) {
                 allCoverWindow = false;
                 break;
               }
               diskFiles.push({
                 path: dbPath,
+                name,
                 records: snapshot.records.filter((record) => record.timestampMs >= windowStartMs),
               });
             }
             if (allCoverWindow && diskFiles.some((file) => file.records.length > 0)) {
+              diskFiles.sort((a, b) =>
+                a.name === "opencode.db"
+                  ? -1
+                  : b.name === "opencode.db"
+                    ? 1
+                    : a.name.localeCompare(b.name),
+              );
               return {
                 dir,
-                files: diskFiles,
+                files: diskFiles.map(({ path: filePath, records }) => ({
+                  path: filePath,
+                  records,
+                })),
                 status: "ok" as const,
                 refreshing: true as const,
               };

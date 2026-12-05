@@ -1812,15 +1812,17 @@ export function createServerEnvironmentAtoms<R, E>(
       execute: Effect.fn("serverEnvironment.usageSummary")(function* (input, emit, previous) {
         const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
         const forced = forcedFreshUsageEnvironments.delete(target.environmentId);
-        const readInput =
-          forced || input.maxStaleMs !== undefined
-            ? input
-            : { ...input, maxStaleMs: USAGE_MAX_STALE_MS };
-        const followUpInput = {
-          ...input,
-          awaitRefresh: true,
-          maxStaleMs: input.maxStaleMs ?? USAGE_MAX_STALE_MS,
-        };
+        const { maxStaleMs: requestedMaxStaleMs, ...baseInput } = input;
+        const readInput = forced
+          ? baseInput
+          : { ...baseInput, maxStaleMs: requestedMaxStaleMs ?? USAGE_MAX_STALE_MS };
+        const followUpInput = forced
+          ? { ...baseInput, awaitRefresh: true }
+          : {
+              ...baseInput,
+              awaitRefresh: true,
+              maxStaleMs: requestedMaxStaleMs ?? USAGE_MAX_STALE_MS,
+            };
         const settled = (summary: UsageSummary) =>
           !summary.sources.some((source) => source.refreshing === true);
         const read = request(WS_METHODS.serverGetUsageSummary, readInput).pipe(

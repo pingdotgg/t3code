@@ -423,5 +423,36 @@ it.effect(
       yield* Effect.yieldNow;
       expect(saved.size).toBe(savedBeforeHourly);
       unmountHourly();
+
+      // Forced refresh disables maxStaleMs on both the initial read and any refreshing follow-up.
+      const forcedHarness = yield* makeRefreshingHarness(Effect.void);
+      const forcedSummary = forcedHarness.summary({ ...INPUT, maxStaleMs: 30_000 });
+      const unmountForced = forcedHarness.registry.mount(forcedSummary);
+      yield* settledSummary(forcedHarness.registry, forcedSummary);
+      const countBeforeForced = forcedHarness.inputs().length;
+      yield* Effect.promise(() =>
+        runAtomCommand(forcedHarness.registry, forcedHarness.atoms.refreshUsageRates, {
+          environmentId: TARGET.environmentId,
+          input: {},
+        }),
+      );
+      forcedHarness.registry.refresh(forcedSummary);
+      yield* AtomRegistry.toStream(forcedHarness.registry, forcedSummary).pipe(
+        Stream.filter(
+          (result) =>
+            AsyncResult.isSuccess(result) &&
+            !result.waiting &&
+            forcedHarness.inputs().length >= countBeforeForced + 2,
+        ),
+        Stream.runHead,
+      );
+      const forcedCalls = forcedHarness.inputs().slice(countBeforeForced);
+      expect(
+        forcedCalls.map(({ awaitRefresh, maxStaleMs }) => ({ awaitRefresh, maxStaleMs })),
+      ).toEqual([
+        { awaitRefresh: undefined, maxStaleMs: undefined },
+        { awaitRefresh: true, maxStaleMs: undefined },
+      ]);
+      unmountForced();
     }),
 );
