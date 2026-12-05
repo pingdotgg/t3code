@@ -6163,7 +6163,10 @@ describe("OrchestratorMcpService thread list", () => {
   });
   const shells = [
     shell("thread:a-snoozed", "project:a", true),
-    shell("thread:a-awake", "project:a", false),
+    {
+      ...shell("thread:a-awake", "project:a", false),
+      title: "Re\u0301sume\u0301 parser fix",
+    },
     shell("thread:b-snoozed", "project:b", true, true, true),
     {
       ...shell("thread:a-awaiting-command", "project:a", false),
@@ -6279,6 +6282,21 @@ describe("OrchestratorMcpService thread list", () => {
           ],
         ],
       );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("matches a composed titleContains query against a decomposed thread title", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, {
+        projectId: ProjectId.make("project:a"),
+        titleContains: "R\u00e9sum\u00e9",
+      });
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => thread.title),
+        ["Re\u0301sume\u0301 parser fix"],
+      );
+      assert.equal(listed.total, 1);
     }).pipe(Effect.provide(service)),
   );
 

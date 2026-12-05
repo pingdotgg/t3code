@@ -28,17 +28,28 @@ const NOTEBOOK_OSC_PATTERN =
 const notebookPlainText = (text: string) =>
   terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
+function base64Bytes(base64: string) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
 function base64ImageFits(base64: string) {
+  if (
+    !/^[a-z\d+/]*={0,2}$/i.test(base64) ||
+    base64.length % 4 === 1 ||
+    (base64.endsWith("=") && base64.length % 4 !== 0)
+  )
+    return false;
+  const prefix = base64.slice(0, 4 * Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3));
+  const header = base64Bytes(prefix);
+  if (imageFits(header)) return true;
+  // A JPEG frame header can follow any amount of metadata, past the prefix.
   return (
-    /^[a-z\d+/]*={0,2}$/i.test(base64) &&
-    base64.length % 4 !== 1 &&
-    (!base64.endsWith("=") || base64.length % 4 === 0) &&
-    imageFits(
-      Uint8Array.from(
-        atob(base64.slice(0, 4 * Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3))),
-        (char) => char.charCodeAt(0),
-      ),
-    )
+    prefix.length < base64.length &&
+    header[0] === 0xff &&
+    header[1] === 0xd8 &&
+    imageFits(base64Bytes(base64))
   );
 }
 function htmlImagesFit(html: string) {

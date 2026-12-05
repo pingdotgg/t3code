@@ -2,6 +2,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import {
   EnvironmentId,
+  WorkflowRequestError,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
@@ -54,6 +55,10 @@ const state = vi.hoisted(() => ({
     runs: ReadonlyArray<unknown>;
     questions: ReadonlyArray<unknown>;
   },
+  /** Runs the list leaves out, as the server reads one on its own. */
+  unlisted: {} as Record<string, { run: unknown; questions: ReadonlyArray<unknown> }>,
+  /** Set when reading a run on its own fails other than with the server's answer. */
+  lookupError: null as string | null,
   commands: [] as Array<unknown>,
   fail: null as string | null,
   references: {} as Record<string, ReadonlyArray<unknown>>,
@@ -82,22 +87,29 @@ vi.mock(import("../../state/server"), async (original) => {
 });
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((request: unknown) =>
-    request === null
-      ? { data: null, error: null, isPending: false, refresh: vi.fn() }
-      : {
-          data:
-            request === state.live
-              ? state.snapshot
-              : {
-                  run: null,
-                  steps: [],
-                  references: state.references[(request as { runId?: string }).runId ?? ""] ?? [],
-                },
-          error: null,
-          isPending: false,
-          refresh: vi.fn(),
-        }) as never,
+  useEnvironmentQuery: ((request: unknown) => {
+    const answered = (data: unknown) => ({ data, error: null, isPending: false, refresh: vi.fn() });
+    if (request === null) return answered(null);
+    if (request === state.live) return answered(state.snapshot);
+    const runId = (request as { runId?: string }).runId ?? "";
+    if (state.snapshot.runs.some((listed) => (listed as { runId?: string }).runId === runId)) {
+      return answered({ run: null, steps: [], references: state.references[runId] ?? [] });
+    }
+    // A run the list leaves out is read on its own; the server has no run a stale link names.
+    const unlisted = state.unlisted[runId];
+    if (unlisted !== undefined) {
+      return answered({ ...unlisted, steps: [], references: state.references[runId] ?? [] });
+    }
+    const message = `Workflow run ${runId} was not found.`;
+    return {
+      data: null,
+      error: state.lookupError ?? message,
+      failure:
+        state.lookupError === null ? new WorkflowRequestError({ message }) : new Error("offline"),
+      isPending: false,
+      refresh: vi.fn(),
+    };
+  }) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -186,6 +198,8 @@ const selectedRow = () => document.querySelector("[role=option][aria-selected=tr
 
 /** Fresh mock state for each test, before it sets its own. */
 function setup() {
+  state.unlisted = {};
+  state.lookupError = null;
   state.commands = [];
   state.fail = null;
   state.references = {};
@@ -821,9 +835,44 @@ describe("WorkflowInbox selection", () => {
   });
 });
 
+describe("WorkflowInbox unlisted runs", () => {
+  it("keeps a linked run the list leaves out answerable after its row is picked", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash")],
+      questions: [question("a", 1)],
+    };
+    state.unlisted = { old: { run: run("old", "#9 Old"), questions: [question("old", 0)] } };
+    await using screen = await render(<QueueWithPane deepLink="old" />);
+    await expect.element(screen.getByText("old: bug or intended?")).toBeVisible();
+    // Picking its row lets go of the link; the run is still read on its own.
+    await screen.getByRole("option", { name: /#9 Old/ }).click();
+    await expect.element(screen.getByText("old: bug or intended?")).toBeVisible();
+    expect(screen.getByText("Closed elsewhere").query()).toBeNull();
+    await screen.getByRole("button", { name: /Bug/ }).click();
+    await userEvent.keyboard("{Enter}");
+    expect(state.commands).toContainEqual({ runId: "old", name: "triage", choice: "Bug" });
+  });
+});
+
 describe("WorkflowInbox stale links", () => {
   const url = "https://example.com/spec";
   const itemPane = { pane: [{ kind: "url", key: url }] } satisfies WorkflowPaneState;
+
+  it("says why a linked run could not be read, rather than that it is not here", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = { workflows: [], runs: [run("a", "#1 Crash")], questions: [] };
+    state.lookupError = "The connection to Laptop was lost.";
+    await using screen = await render(
+      <QueueWithPane scope="all" deepLink="gone" pane={itemPane} />,
+    );
+    const viewer = screen.getByRole("region", { name: "Linked item" });
+    await expect.element(viewer.getByText("The connection to Laptop was lost.")).toBeVisible();
+    expect(screen.getByText("This run is not here").query()).toBeNull();
+  });
 
   it("says a linked run is not here, even where nothing has run", async () => {
     setup();
