@@ -83,7 +83,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196a
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.js b/react.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee5981322d28 100644
+index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..bdd6a3deab327b15a007da680708ee2dd3925f45 100644
 --- a/react.js
 +++ b/react.js
 @@ -6415,7 +6415,8 @@ function useOnLayoutSync({
@@ -137,7 +137,354 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7842,10 +7866,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7151,8 +7175,8 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
+       const listPos = getExternalListPosition();
+       return horizontal ? scroll.x - listPos.left : scroll.y - listPos.top;
+     }
+-    return (_a4 = horizontal ? element == null ? void 0 : element.scrollLeft : element == null ? void 0 : element.scrollTop) != null ? _a4 : 0;
+-  }, [externalTarget, getExternalListPosition, horizontal, isExternalScroll]);
++    return ((_a4 = horizontal ? element == null ? void 0 : element.scrollLeft : element == null ? void 0 : element.scrollTop) != null ? _a4 : 0) + getHeldScrollAdjust(ctx.state);
++  }, [ctx, externalTarget, getExternalListPosition, horizontal, isExternalScroll]);
+   const clampScrollOffset2 = React3.useCallback(
+     (offset) => {
+       const maxOffset = getMaxScrollOffset();
+@@ -7171,6 +7195,7 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
+   }, [clampScrollOffset2, getRawScrollOffset, isExternalScroll]);
+   const scrollToLocalOffset = React3.useCallback(
+     (offset, animated) => {
++      flushTouchScrollHold(ctx.state);
+       const target = getScrollTarget();
+       if (!target || typeof target.scrollTo !== "function") {
+         return;
+@@ -7197,9 +7222,13 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
+         }
+       }
+       target.scrollTo(options);
++      if (!isExternalScroll && !horizontal && !animated && target === scrollRef.current) {
++        markProgrammaticTouchScroll(ctx.state, target.scrollTop);
++      }
+     },
+     [
+       clampScrollOffset2,
++      ctx,
+       externalTarget,
+       getExternalListPosition,
+       getMaxScrollOffset,
+@@ -7224,11 +7253,15 @@ var ListComponentScrollView = React3.forwardRef(function ListComponentScrollView
+       isScrollInRange,
+       isWindowScroll: () => isWindowScroll,
+       scrollBy: (x, y) => {
++        flushTouchScrollHold(ctx.state);
+         const target = getScrollTarget();
+         if (!target || typeof target.scrollBy !== "function") {
+           return;
+         }
+         target.scrollBy({ behavior: "auto", left: x, top: y });
++        if (!isExternalScroll && !horizontal && target === scrollRef.current) {
++          markProgrammaticTouchScroll(ctx.state, target.scrollTop);
++        }
+       },
+       scrollTo: (options) => {
+         const { x = 0, y = 0, animated = true } = options;
+@@ -7668,6 +7701,26 @@ function getScrollAdjustTarget(ctx, contentNode) {
+   }
+   return scrollElement ? { contentNode: resolvedContentNode, scrollElement } : null;
+ }
++// T3 patch: iOS WebKit scrolls overflow elements off the main thread, so a scrollBy while a
++// finger drags is overwritten and one during momentum lands twice and stops the coast. While
++// a touch scroll runs, corrections move the content with a transform and land in one absolute
++// scroll once it ends.
++var TOUCH_SCROLL_SETTLE_FALLBACK_MS = 600;
++function shouldHoldScrollAdjustDuringTouch() {
++  return typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("-webkit-touch-callout", "none");
++}
++function getHeldScrollAdjust(state) {
++  var _a3;
++  return ((_a3 = state == null ? void 0 : state.touchScrollHold) == null ? void 0 : _a3.held) || 0;
++}
++function flushTouchScrollHold(state) {
++  var _a3;
++  (_a3 = state == null ? void 0 : state.touchScrollHold) == null ? void 0 : _a3.flush();
++}
++function markProgrammaticTouchScroll(state, top) {
++  var _a3;
++  (_a3 = state == null ? void 0 : state.touchScrollHold) == null ? void 0 : _a3.markProgrammatic(top);
++}
+ function scrollAdjustBy(el, left, top) {
+   el.scrollBy({ behavior: "auto", left, top });
+ }
+@@ -7685,6 +7738,40 @@ function ScrollAdjust() {
+     spacer == null ? void 0 : spacer.remove();
+     spacerRef.current = null;
+   }, []);
++  const applyTemporaryPadding = React3__namespace.useCallback((contentNode, el, axis, nextScroll, apply) => {
++    const isExternal = ctx.state.props.hasExternalScroll;
++    const totalSize = isExternal ? el[axis.contentSizeKey] : contentNode[axis.contentSizeKey];
++    const viewportSize = el[axis.viewportSizeKey];
++    const needsTemporaryPadding = !ctx.state.adjustingFromInitialMount && totalSize < nextScroll + viewportSize;
++    if (needsTemporaryPadding) {
++      let spacer = spacerRef.current;
++      if (!spacer || spacer.parentElement !== contentNode) {
++        clearTemporaryScrollAdjust();
++        spacer = contentNode.ownerDocument.createElement("div");
++        spacer.setAttribute("aria-hidden", "true");
++        Object.assign(spacer.style, {
++          flexShrink: "0",
++          height: "0px",
++          overflowAnchor: "none",
++          width: "0px"
++        });
++        contentNode.appendChild(spacer);
++        spacerRef.current = spacer;
++      }
++      const pad = (nextScroll + viewportSize - totalSize) * 2;
++      const currentSize = Number.parseFloat(spacer.style[axis.sizeProp]) || 0;
++      spacer.style.display = "block";
++      spacer.style[axis.sizeProp] = `${currentSize + pad}px`;
++      void spacer.offsetHeight;
++      apply();
++      if (resetSpacerRafRef.current !== void 0) {
++        cancelAnimationFrame(resetSpacerRafRef.current);
++      }
++      resetSpacerRafRef.current = requestAnimationFrame(clearTemporaryScrollAdjust);
++    } else {
++      apply();
++    }
++  }, [clearTemporaryScrollAdjust, ctx]);
+   const callback = React3__namespace.useCallback(() => {
+     var _a3, _b, _c, _d, _e;
+     const scrollAdjust = peek$(ctx, "scrollAdjust");
+@@ -7698,7 +7785,8 @@ function ScrollAdjust() {
+         const axis = getScrollAdjustAxis(horizontal);
+         const { contentNode, scrollElement: el } = target;
+         const scroller = ctx.state.refScroller.current;
+-        const parentScroll = horizontal ? el.scrollLeft : el.scrollTop;
++        const touchScrollHold = ctx.state.touchScrollHold;
++        const parentScroll = (horizontal ? el.scrollLeft : el.scrollTop) + getHeldScrollAdjust(ctx.state);
+         const isExternal = ctx.state.props.hasExternalScroll;
+         const currentScroll = (_b = isExternal ? (_a3 = scroller == null ? void 0 : scroller.getCurrentScrollOffset) == null ? void 0 : _a3.call(scroller) : void 0) != null ? _b : parentScroll;
+         const isOutsideList = ((_c = scroller == null ? void 0 : scroller.isScrollInRange) == null ? void 0 : _c.call(scroller)) === false;
+@@ -7712,39 +7800,19 @@ function ScrollAdjust() {
+           var _a4, _b2, _c2, _d2;
+           scrollAdjustBy(el, axis.x * scrollDelta, axis.y * scrollDelta);
+           const after = (_b2 = isExternal ? (_a4 = scroller == null ? void 0 : scroller.getCurrentScrollOffset) == null ? void 0 : _a4.call(scroller) : void 0) != null ? _b2 : horizontal ? el.scrollLeft : el.scrollTop;
++          if (!isExternal && !horizontal) markProgrammaticTouchScroll(ctx.state, el.scrollTop);
+           (_d2 = (_c2 = ctx.state.scrollAdjustHandler).recordWebAdjust) == null ? void 0 : _d2.call(_c2, intendedScroll, after);
+         };
+         contentNodeRef.current = contentNode;
+-        if (shouldScroll && contentNode) {
+-          const totalSize = isExternal ? el[axis.contentSizeKey] : contentNode[axis.contentSizeKey];
+-          const viewportSize = el[axis.viewportSizeKey];
+-          const nextScroll = parentScroll + scrollDelta;
+-          const needsTemporaryPadding = scrollDelta > 0 && !ctx.state.adjustingFromInitialMount && totalSize < nextScroll + viewportSize;
+-          if (needsTemporaryPadding) {
+-            let spacer = spacerRef.current;
+-            if (!spacer || spacer.parentElement !== contentNode) {
+-              clearTemporaryScrollAdjust();
+-              spacer = contentNode.ownerDocument.createElement("div");
+-              spacer.setAttribute("aria-hidden", "true");
+-              Object.assign(spacer.style, {
+-                flexShrink: "0",
+-                height: "0px",
+-                overflowAnchor: "none",
+-                width: "0px"
+-              });
+-              contentNode.appendChild(spacer);
+-              spacerRef.current = spacer;
+-            }
+-            const pad = (nextScroll + viewportSize - totalSize) * 2;
+-            const currentSize = Number.parseFloat(spacer.style[axis.sizeProp]) || 0;
+-            spacer.style.display = "block";
+-            spacer.style[axis.sizeProp] = `${currentSize + pad}px`;
+-            void spacer.offsetHeight;
+-            scrollBy();
+-            if (resetSpacerRafRef.current !== void 0) {
+-              cancelAnimationFrame(resetSpacerRafRef.current);
+-            }
+-            resetSpacerRafRef.current = requestAnimationFrame(clearTemporaryScrollAdjust);
++        if (shouldScroll && contentNode && (touchScrollHold == null ? void 0 : touchScrollHold.active)) {
++          var _a4, _b2;
++          touchScrollHold.held += scrollDelta;
++          touchScrollHold.applyTranslate(contentNode);
++          (_b2 = (_a4 = ctx.state.scrollAdjustHandler).recordWebAdjust) == null ? void 0 : _b2.call(_a4, intendedScroll, el.scrollTop + touchScrollHold.held);
++          touchScrollHold.settleAtEdge();
++        } else if (shouldScroll && contentNode) {
++          if (scrollDelta > 0) {
++            applyTemporaryPadding(contentNode, el, axis, parentScroll + scrollDelta, scrollBy);
+           } else {
+             scrollBy();
+           }
+@@ -7757,7 +7825,168 @@ function ScrollAdjust() {
+       lastScrollOffsetRef.current = scrollOffset;
+       lastScrollAdjustUserOffsetRef.current = scrollAdjustUserOffset || 0;
+     }
+-  }, [clearTemporaryScrollAdjust, ctx]);
++  }, [applyTemporaryPadding, ctx]);
++  const isHorizontal = !!ctx.state.props.horizontal;
++  const isExternalScroll = !!ctx.state.props.hasExternalScroll;
++  const resolvedScrollTarget = getScrollAdjustTarget(ctx, null);
++  const resolvedScrollEl = resolvedScrollTarget == null ? void 0 : resolvedScrollTarget.scrollElement;
++  React3__namespace.useEffect(() => {
++    var _a3;
++    const el = (_a3 = getScrollAdjustTarget(ctx, null)) == null ? void 0 : _a3.scrollElement;
++    if (!shouldHoldScrollAdjustDuringTouch() || !el || isHorizontal || isExternalScroll) {
++      return;
++    }
++    let lastScrollTop = el.scrollTop;
++    let programmaticTop = null;
++    const verticalAxis = getScrollAdjustAxis(false);
++    const hold = {
++      active: false,
++      appliedTranslate: false,
++      held: 0,
++      applyTranslate(contentNode) {
++        if (Math.abs(hold.held) > 0.01) {
++          contentNode.style.translate = `0px ${-hold.held}px`;
++          hold.appliedTranslate = true;
++        } else if (hold.appliedTranslate) {
++          contentNode.style.translate = "";
++          hold.appliedTranslate = false;
++        }
++      },
++      markProgrammatic(top) {
++        programmaticTop = top;
++        lastScrollTop = top;
++      },
++      flush() {
++        var _a4, _b2;
++        const held = hold.held;
++        const hadTranslate = hold.appliedTranslate;
++        hold.held = 0;
++        hold.appliedTranslate = false;
++        const target = getScrollAdjustTarget(ctx, contentNodeRef.current);
++        if (!target) return;
++        // Read the offset first: dropping a positive translate can shrink the range and clamp it.
++        const rawTop = target.scrollElement.scrollTop + held;
++        if (hadTranslate && target.contentNode) target.contentNode.style.translate = "";
++        if (Math.abs(held) > 0.01) {
++          const contentSize = Math.max(
++            target.contentNode ? target.contentNode.scrollHeight : target.scrollElement.scrollHeight,
++            getContentSize(ctx)
++          );
++          const maxTop = Math.max(0, contentSize - target.scrollElement.clientHeight);
++          const top = Math.max(0, Math.min(rawTop, maxTop));
++          const applyScrollTo = () => {
++            target.scrollElement.scrollTo({ behavior: "instant", top });
++          };
++          if (held > 0 && target.contentNode) {
++            applyTemporaryPadding(target.contentNode, target.scrollElement, verticalAxis, top, applyScrollTo);
++          } else {
++            applyScrollTo();
++          }
++          const after = target.scrollElement.scrollTop;
++          hold.markProgrammatic(after);
++          (_b2 = (_a4 = ctx.state.scrollAdjustHandler).recordWebAdjust) == null ? void 0 : _b2.call(_a4, top, after);
++        }
++      },
++      // The held content sits off its scroll position, so at an edge it would hide rows or show
++      // blank space. Settle there once the layout range covers the logical target.
++      settleAtEdge() {
++        const scrollTop = el.scrollTop;
++        const logical = scrollTop + hold.held;
++        const max = Math.max(0, Math.max(el.scrollHeight, getContentSize(ctx)) - el.clientHeight);
++        if (hold.held !== 0 && (Math.min(scrollTop, logical) <= 0 || Math.max(scrollTop, logical) >= max)) {
++          hold.flush();
++        }
++      }
++    };
++    ctx.state.touchScrollHold = hold;
++    // A touch's touchend goes to the element it started on, which may have left the list by then.
++    const touchTargets = /* @__PURE__ */ new Map();
++    let scrolled = false;
++    let settleTimer;
++    const settle = () => {
++      clearTimeout(settleTimer);
++      if (touchTargets.size > 0 || !hold.active) return;
++      hold.active = false;
++      hold.flush();
++    };
++    const onTouchEnd = (event) => {
++      for (const touch of Array.from(event.changedTouches)) {
++        const target = touchTargets.get(touch.identifier);
++        touchTargets.delete(touch.identifier);
++        if (target && !Array.from(touchTargets.values()).includes(target)) {
++          target.removeEventListener("touchend", onTouchEnd);
++          target.removeEventListener("touchcancel", onTouchEnd);
++        }
++      }
++      if (touchTargets.size > 0) return;
++      if (scrolled) {
++        clearTimeout(settleTimer);
++        settleTimer = setTimeout(settle, TOUCH_SCROLL_SETTLE_FALLBACK_MS);
++      } else {
++        settle();
++      }
++    };
++    const onTouchStart = (event) => {
++      clearTimeout(settleTimer);
++      const down = new Set(Array.from(event.touches, (touch) => touch.identifier));
++      for (const id of Array.from(touchTargets.keys())) {
++        if (!down.has(id)) onTouchEnd({ changedTouches: [{ identifier: id }] });
++      }
++      if (touchTargets.size === 0) scrolled = false;
++      for (const touch of Array.from(event.changedTouches)) {
++        const target = touch.target;
++        if (target && typeof target.addEventListener === "function") {
++          touchTargets.set(touch.identifier, target);
++          target.addEventListener("touchend", onTouchEnd, { passive: true });
++          target.addEventListener("touchcancel", onTouchEnd, { passive: true });
++        }
++      }
++      hold.active = true;
++    };
++    const onScroll = () => {
++      const currentTop = el.scrollTop;
++      if (hold.active) {
++        lastScrollTop = currentTop;
++        hold.settleAtEdge();
++        if (!hold.active) return;
++        scrolled = true;
++        if (touchTargets.size === 0) {
++          clearTimeout(settleTimer);
++          settleTimer = setTimeout(settle, TOUCH_SCROLL_SETTLE_FALLBACK_MS);
++        }
++        return;
++      }
++      if (programmaticTop !== null && Math.abs(currentTop - programmaticTop) <= 1) {
++        programmaticTop = null;
++        lastScrollTop = currentTop;
++        return;
++      }
++      programmaticTop = null;
++      const moved = Math.abs(currentTop - lastScrollTop) > 0.5;
++      lastScrollTop = currentTop;
++      if (!moved || (ctx.state.scrollingTo && ctx.state.scrollingTo.animated)) return;
++      // iOS WebKit can suppress touchstart when a finger re-grabs an active momentum coast.
++      hold.active = true;
++      scrolled = true;
++      clearTimeout(settleTimer);
++      settleTimer = setTimeout(settle, TOUCH_SCROLL_SETTLE_FALLBACK_MS);
++    };
++    el.addEventListener("touchstart", onTouchStart, { passive: true });
++    el.addEventListener("scroll", onScroll, { passive: true });
++    el.addEventListener("scrollend", settle);
++    return () => {
++      el.removeEventListener("touchstart", onTouchStart);
++      el.removeEventListener("scroll", onScroll);
++      el.removeEventListener("scrollend", settle);
++      for (const target of new Set(touchTargets.values())) {
++        target.removeEventListener("touchend", onTouchEnd);
++        target.removeEventListener("touchcancel", onTouchEnd);
++      }
++      touchTargets.clear();
++      settle();
++      if (ctx.state.touchScrollHold === hold) ctx.state.touchScrollHold = void 0;
++    };
++  }, [applyTemporaryPadding, ctx, isExternalScroll, isHorizontal, resolvedScrollEl]);
+   useValueListener$("scrollAdjust", callback);
+   useValueListener$("scrollAdjustUserOffset", callback);
+   React3__namespace.useLayoutEffect(() => {
+@@ -7842,10 +8071,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -150,7 +497,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    return /* @__PURE__ */ React3__namespace.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7922,6 +7946,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7922,6 +8151,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -167,7 +514,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    const updateFooterSize = React3.useCallback(
      (size, afterSizeUpdate) => {
        var _a4;
-@@ -7976,7 +8010,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7976,7 +8215,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -176,7 +523,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3__namespace.createElement(
-@@ -8000,7 +8034,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8000,7 +8239,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -185,7 +532,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3__namespace.createElement(AlignItemsAtEndSpacer, { horizontal }),
      (renderRows || extentFooter) && /* @__PURE__ */ React3__namespace.createElement(
-@@ -8909,7 +8943,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8909,7 +9148,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -199,7 +546,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9024,7 +9063,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9024,7 +9268,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -212,7 +559,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.mjs b/react.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc533c597599 100644
+index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..d7667d42a62651a8e643fb975666527bfe35aacd 100644
 --- a/react.mjs
 +++ b/react.mjs
 @@ -6394,7 +6394,8 @@ function useOnLayoutSync({
@@ -266,7 +613,354 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7821,10 +7845,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7130,8 +7154,8 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
+       const listPos = getExternalListPosition();
+       return horizontal ? scroll.x - listPos.left : scroll.y - listPos.top;
+     }
+-    return (_a4 = horizontal ? element == null ? void 0 : element.scrollLeft : element == null ? void 0 : element.scrollTop) != null ? _a4 : 0;
+-  }, [externalTarget, getExternalListPosition, horizontal, isExternalScroll]);
++    return ((_a4 = horizontal ? element == null ? void 0 : element.scrollLeft : element == null ? void 0 : element.scrollTop) != null ? _a4 : 0) + getHeldScrollAdjust(ctx.state);
++  }, [ctx, externalTarget, getExternalListPosition, horizontal, isExternalScroll]);
+   const clampScrollOffset2 = useCallback(
+     (offset) => {
+       const maxOffset = getMaxScrollOffset();
+@@ -7150,6 +7174,7 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
+   }, [clampScrollOffset2, getRawScrollOffset, isExternalScroll]);
+   const scrollToLocalOffset = useCallback(
+     (offset, animated) => {
++      flushTouchScrollHold(ctx.state);
+       const target = getScrollTarget();
+       if (!target || typeof target.scrollTo !== "function") {
+         return;
+@@ -7176,9 +7201,13 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
+         }
+       }
+       target.scrollTo(options);
++      if (!isExternalScroll && !horizontal && !animated && target === scrollRef.current) {
++        markProgrammaticTouchScroll(ctx.state, target.scrollTop);
++      }
+     },
+     [
+       clampScrollOffset2,
++      ctx,
+       externalTarget,
+       getExternalListPosition,
+       getMaxScrollOffset,
+@@ -7203,11 +7232,15 @@ var ListComponentScrollView = forwardRef(function ListComponentScrollView2({
+       isScrollInRange,
+       isWindowScroll: () => isWindowScroll,
+       scrollBy: (x, y) => {
++        flushTouchScrollHold(ctx.state);
+         const target = getScrollTarget();
+         if (!target || typeof target.scrollBy !== "function") {
+           return;
+         }
+         target.scrollBy({ behavior: "auto", left: x, top: y });
++        if (!isExternalScroll && !horizontal && target === scrollRef.current) {
++          markProgrammaticTouchScroll(ctx.state, target.scrollTop);
++        }
+       },
+       scrollTo: (options) => {
+         const { x = 0, y = 0, animated = true } = options;
+@@ -7647,6 +7680,26 @@ function getScrollAdjustTarget(ctx, contentNode) {
+   }
+   return scrollElement ? { contentNode: resolvedContentNode, scrollElement } : null;
+ }
++// T3 patch: iOS WebKit scrolls overflow elements off the main thread, so a scrollBy while a
++// finger drags is overwritten and one during momentum lands twice and stops the coast. While
++// a touch scroll runs, corrections move the content with a transform and land in one absolute
++// scroll once it ends.
++var TOUCH_SCROLL_SETTLE_FALLBACK_MS = 600;
++function shouldHoldScrollAdjustDuringTouch() {
++  return typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("-webkit-touch-callout", "none");
++}
++function getHeldScrollAdjust(state) {
++  var _a3;
++  return ((_a3 = state == null ? void 0 : state.touchScrollHold) == null ? void 0 : _a3.held) || 0;
++}
++function flushTouchScrollHold(state) {
++  var _a3;
++  (_a3 = state == null ? void 0 : state.touchScrollHold) == null ? void 0 : _a3.flush();
++}
++function markProgrammaticTouchScroll(state, top) {
++  var _a3;
++  (_a3 = state == null ? void 0 : state.touchScrollHold) == null ? void 0 : _a3.markProgrammatic(top);
++}
+ function scrollAdjustBy(el, left, top) {
+   el.scrollBy({ behavior: "auto", left, top });
+ }
+@@ -7664,6 +7717,40 @@ function ScrollAdjust() {
+     spacer == null ? void 0 : spacer.remove();
+     spacerRef.current = null;
+   }, []);
++  const applyTemporaryPadding = React3.useCallback((contentNode, el, axis, nextScroll, apply) => {
++    const isExternal = ctx.state.props.hasExternalScroll;
++    const totalSize = isExternal ? el[axis.contentSizeKey] : contentNode[axis.contentSizeKey];
++    const viewportSize = el[axis.viewportSizeKey];
++    const needsTemporaryPadding = !ctx.state.adjustingFromInitialMount && totalSize < nextScroll + viewportSize;
++    if (needsTemporaryPadding) {
++      let spacer = spacerRef.current;
++      if (!spacer || spacer.parentElement !== contentNode) {
++        clearTemporaryScrollAdjust();
++        spacer = contentNode.ownerDocument.createElement("div");
++        spacer.setAttribute("aria-hidden", "true");
++        Object.assign(spacer.style, {
++          flexShrink: "0",
++          height: "0px",
++          overflowAnchor: "none",
++          width: "0px"
++        });
++        contentNode.appendChild(spacer);
++        spacerRef.current = spacer;
++      }
++      const pad = (nextScroll + viewportSize - totalSize) * 2;
++      const currentSize = Number.parseFloat(spacer.style[axis.sizeProp]) || 0;
++      spacer.style.display = "block";
++      spacer.style[axis.sizeProp] = `${currentSize + pad}px`;
++      void spacer.offsetHeight;
++      apply();
++      if (resetSpacerRafRef.current !== void 0) {
++        cancelAnimationFrame(resetSpacerRafRef.current);
++      }
++      resetSpacerRafRef.current = requestAnimationFrame(clearTemporaryScrollAdjust);
++    } else {
++      apply();
++    }
++  }, [clearTemporaryScrollAdjust, ctx]);
+   const callback = React3.useCallback(() => {
+     var _a3, _b, _c, _d, _e;
+     const scrollAdjust = peek$(ctx, "scrollAdjust");
+@@ -7677,7 +7764,8 @@ function ScrollAdjust() {
+         const axis = getScrollAdjustAxis(horizontal);
+         const { contentNode, scrollElement: el } = target;
+         const scroller = ctx.state.refScroller.current;
+-        const parentScroll = horizontal ? el.scrollLeft : el.scrollTop;
++        const touchScrollHold = ctx.state.touchScrollHold;
++        const parentScroll = (horizontal ? el.scrollLeft : el.scrollTop) + getHeldScrollAdjust(ctx.state);
+         const isExternal = ctx.state.props.hasExternalScroll;
+         const currentScroll = (_b = isExternal ? (_a3 = scroller == null ? void 0 : scroller.getCurrentScrollOffset) == null ? void 0 : _a3.call(scroller) : void 0) != null ? _b : parentScroll;
+         const isOutsideList = ((_c = scroller == null ? void 0 : scroller.isScrollInRange) == null ? void 0 : _c.call(scroller)) === false;
+@@ -7691,39 +7779,19 @@ function ScrollAdjust() {
+           var _a4, _b2, _c2, _d2;
+           scrollAdjustBy(el, axis.x * scrollDelta, axis.y * scrollDelta);
+           const after = (_b2 = isExternal ? (_a4 = scroller == null ? void 0 : scroller.getCurrentScrollOffset) == null ? void 0 : _a4.call(scroller) : void 0) != null ? _b2 : horizontal ? el.scrollLeft : el.scrollTop;
++          if (!isExternal && !horizontal) markProgrammaticTouchScroll(ctx.state, el.scrollTop);
+           (_d2 = (_c2 = ctx.state.scrollAdjustHandler).recordWebAdjust) == null ? void 0 : _d2.call(_c2, intendedScroll, after);
+         };
+         contentNodeRef.current = contentNode;
+-        if (shouldScroll && contentNode) {
+-          const totalSize = isExternal ? el[axis.contentSizeKey] : contentNode[axis.contentSizeKey];
+-          const viewportSize = el[axis.viewportSizeKey];
+-          const nextScroll = parentScroll + scrollDelta;
+-          const needsTemporaryPadding = scrollDelta > 0 && !ctx.state.adjustingFromInitialMount && totalSize < nextScroll + viewportSize;
+-          if (needsTemporaryPadding) {
+-            let spacer = spacerRef.current;
+-            if (!spacer || spacer.parentElement !== contentNode) {
+-              clearTemporaryScrollAdjust();
+-              spacer = contentNode.ownerDocument.createElement("div");
+-              spacer.setAttribute("aria-hidden", "true");
+-              Object.assign(spacer.style, {
+-                flexShrink: "0",
+-                height: "0px",
+-                overflowAnchor: "none",
+-                width: "0px"
+-              });
+-              contentNode.appendChild(spacer);
+-              spacerRef.current = spacer;
+-            }
+-            const pad = (nextScroll + viewportSize - totalSize) * 2;
+-            const currentSize = Number.parseFloat(spacer.style[axis.sizeProp]) || 0;
+-            spacer.style.display = "block";
+-            spacer.style[axis.sizeProp] = `${currentSize + pad}px`;
+-            void spacer.offsetHeight;
+-            scrollBy();
+-            if (resetSpacerRafRef.current !== void 0) {
+-              cancelAnimationFrame(resetSpacerRafRef.current);
+-            }
+-            resetSpacerRafRef.current = requestAnimationFrame(clearTemporaryScrollAdjust);
++        if (shouldScroll && contentNode && (touchScrollHold == null ? void 0 : touchScrollHold.active)) {
++          var _a4, _b2;
++          touchScrollHold.held += scrollDelta;
++          touchScrollHold.applyTranslate(contentNode);
++          (_b2 = (_a4 = ctx.state.scrollAdjustHandler).recordWebAdjust) == null ? void 0 : _b2.call(_a4, intendedScroll, el.scrollTop + touchScrollHold.held);
++          touchScrollHold.settleAtEdge();
++        } else if (shouldScroll && contentNode) {
++          if (scrollDelta > 0) {
++            applyTemporaryPadding(contentNode, el, axis, parentScroll + scrollDelta, scrollBy);
+           } else {
+             scrollBy();
+           }
+@@ -7736,7 +7804,168 @@ function ScrollAdjust() {
+       lastScrollOffsetRef.current = scrollOffset;
+       lastScrollAdjustUserOffsetRef.current = scrollAdjustUserOffset || 0;
+     }
+-  }, [clearTemporaryScrollAdjust, ctx]);
++  }, [applyTemporaryPadding, ctx]);
++  const isHorizontal = !!ctx.state.props.horizontal;
++  const isExternalScroll = !!ctx.state.props.hasExternalScroll;
++  const resolvedScrollTarget = getScrollAdjustTarget(ctx, null);
++  const resolvedScrollEl = resolvedScrollTarget == null ? void 0 : resolvedScrollTarget.scrollElement;
++  React3.useEffect(() => {
++    var _a3;
++    const el = (_a3 = getScrollAdjustTarget(ctx, null)) == null ? void 0 : _a3.scrollElement;
++    if (!shouldHoldScrollAdjustDuringTouch() || !el || isHorizontal || isExternalScroll) {
++      return;
++    }
++    let lastScrollTop = el.scrollTop;
++    let programmaticTop = null;
++    const verticalAxis = getScrollAdjustAxis(false);
++    const hold = {
++      active: false,
++      appliedTranslate: false,
++      held: 0,
++      applyTranslate(contentNode) {
++        if (Math.abs(hold.held) > 0.01) {
++          contentNode.style.translate = `0px ${-hold.held}px`;
++          hold.appliedTranslate = true;
++        } else if (hold.appliedTranslate) {
++          contentNode.style.translate = "";
++          hold.appliedTranslate = false;
++        }
++      },
++      markProgrammatic(top) {
++        programmaticTop = top;
++        lastScrollTop = top;
++      },
++      flush() {
++        var _a4, _b2;
++        const held = hold.held;
++        const hadTranslate = hold.appliedTranslate;
++        hold.held = 0;
++        hold.appliedTranslate = false;
++        const target = getScrollAdjustTarget(ctx, contentNodeRef.current);
++        if (!target) return;
++        // Read the offset first: dropping a positive translate can shrink the range and clamp it.
++        const rawTop = target.scrollElement.scrollTop + held;
++        if (hadTranslate && target.contentNode) target.contentNode.style.translate = "";
++        if (Math.abs(held) > 0.01) {
++          const contentSize = Math.max(
++            target.contentNode ? target.contentNode.scrollHeight : target.scrollElement.scrollHeight,
++            getContentSize(ctx)
++          );
++          const maxTop = Math.max(0, contentSize - target.scrollElement.clientHeight);
++          const top = Math.max(0, Math.min(rawTop, maxTop));
++          const applyScrollTo = () => {
++            target.scrollElement.scrollTo({ behavior: "instant", top });
++          };
++          if (held > 0 && target.contentNode) {
++            applyTemporaryPadding(target.contentNode, target.scrollElement, verticalAxis, top, applyScrollTo);
++          } else {
++            applyScrollTo();
++          }
++          const after = target.scrollElement.scrollTop;
++          hold.markProgrammatic(after);
++          (_b2 = (_a4 = ctx.state.scrollAdjustHandler).recordWebAdjust) == null ? void 0 : _b2.call(_a4, top, after);
++        }
++      },
++      // The held content sits off its scroll position, so at an edge it would hide rows or show
++      // blank space. Settle there once the layout range covers the logical target.
++      settleAtEdge() {
++        const scrollTop = el.scrollTop;
++        const logical = scrollTop + hold.held;
++        const max = Math.max(0, Math.max(el.scrollHeight, getContentSize(ctx)) - el.clientHeight);
++        if (hold.held !== 0 && (Math.min(scrollTop, logical) <= 0 || Math.max(scrollTop, logical) >= max)) {
++          hold.flush();
++        }
++      }
++    };
++    ctx.state.touchScrollHold = hold;
++    // A touch's touchend goes to the element it started on, which may have left the list by then.
++    const touchTargets = /* @__PURE__ */ new Map();
++    let scrolled = false;
++    let settleTimer;
++    const settle = () => {
++      clearTimeout(settleTimer);
++      if (touchTargets.size > 0 || !hold.active) return;
++      hold.active = false;
++      hold.flush();
++    };
++    const onTouchEnd = (event) => {
++      for (const touch of Array.from(event.changedTouches)) {
++        const target = touchTargets.get(touch.identifier);
++        touchTargets.delete(touch.identifier);
++        if (target && !Array.from(touchTargets.values()).includes(target)) {
++          target.removeEventListener("touchend", onTouchEnd);
++          target.removeEventListener("touchcancel", onTouchEnd);
++        }
++      }
++      if (touchTargets.size > 0) return;
++      if (scrolled) {
++        clearTimeout(settleTimer);
++        settleTimer = setTimeout(settle, TOUCH_SCROLL_SETTLE_FALLBACK_MS);
++      } else {
++        settle();
++      }
++    };
++    const onTouchStart = (event) => {
++      clearTimeout(settleTimer);
++      const down = new Set(Array.from(event.touches, (touch) => touch.identifier));
++      for (const id of Array.from(touchTargets.keys())) {
++        if (!down.has(id)) onTouchEnd({ changedTouches: [{ identifier: id }] });
++      }
++      if (touchTargets.size === 0) scrolled = false;
++      for (const touch of Array.from(event.changedTouches)) {
++        const target = touch.target;
++        if (target && typeof target.addEventListener === "function") {
++          touchTargets.set(touch.identifier, target);
++          target.addEventListener("touchend", onTouchEnd, { passive: true });
++          target.addEventListener("touchcancel", onTouchEnd, { passive: true });
++        }
++      }
++      hold.active = true;
++    };
++    const onScroll = () => {
++      const currentTop = el.scrollTop;
++      if (hold.active) {
++        lastScrollTop = currentTop;
++        hold.settleAtEdge();
++        if (!hold.active) return;
++        scrolled = true;
++        if (touchTargets.size === 0) {
++          clearTimeout(settleTimer);
++          settleTimer = setTimeout(settle, TOUCH_SCROLL_SETTLE_FALLBACK_MS);
++        }
++        return;
++      }
++      if (programmaticTop !== null && Math.abs(currentTop - programmaticTop) <= 1) {
++        programmaticTop = null;
++        lastScrollTop = currentTop;
++        return;
++      }
++      programmaticTop = null;
++      const moved = Math.abs(currentTop - lastScrollTop) > 0.5;
++      lastScrollTop = currentTop;
++      if (!moved || (ctx.state.scrollingTo && ctx.state.scrollingTo.animated)) return;
++      // iOS WebKit can suppress touchstart when a finger re-grabs an active momentum coast.
++      hold.active = true;
++      scrolled = true;
++      clearTimeout(settleTimer);
++      settleTimer = setTimeout(settle, TOUCH_SCROLL_SETTLE_FALLBACK_MS);
++    };
++    el.addEventListener("touchstart", onTouchStart, { passive: true });
++    el.addEventListener("scroll", onScroll, { passive: true });
++    el.addEventListener("scrollend", settle);
++    return () => {
++      el.removeEventListener("touchstart", onTouchStart);
++      el.removeEventListener("scroll", onScroll);
++      el.removeEventListener("scrollend", settle);
++      for (const target of new Set(touchTargets.values())) {
++        target.removeEventListener("touchend", onTouchEnd);
++        target.removeEventListener("touchcancel", onTouchEnd);
++      }
++      touchTargets.clear();
++      settle();
++      if (ctx.state.touchScrollHold === hold) ctx.state.touchScrollHold = void 0;
++    };
++  }, [applyTemporaryPadding, ctx, isExternalScroll, isHorizontal, resolvedScrollEl]);
+   useValueListener$("scrollAdjust", callback);
+   useValueListener$("scrollAdjustUserOffset", callback);
+   React3.useLayoutEffect(() => {
+@@ -7821,10 +8050,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -279,7 +973,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    return /* @__PURE__ */ React3.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7901,6 +7925,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7901,6 +8130,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -296,7 +990,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    const updateFooterSize = useCallback(
      (size, afterSizeUpdate) => {
        var _a4;
-@@ -7955,7 +7989,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7955,7 +8194,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -305,7 +999,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3.createElement(
-@@ -7979,7 +8013,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -7979,7 +8218,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -314,7 +1008,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3.createElement(AlignItemsAtEndSpacer, { horizontal }),
      (renderRows || extentFooter) && /* @__PURE__ */ React3.createElement(
-@@ -8888,7 +8922,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8888,7 +9127,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -328,7 +1022,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9003,7 +9042,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9003,7 +9247,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
