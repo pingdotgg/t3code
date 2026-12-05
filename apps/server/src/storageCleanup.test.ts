@@ -872,53 +872,61 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
 );
 
 it.live.each([
-  ["a clean clone", "removed"],
-  ["a SwiftPM mirror and its checkout", "removed"],
-  ["a commit pushed nowhere in a SwiftPM checkout", "kept"],
-  ["a clean clone Git does not ignore", "kept"],
-] as const)("with an ignored nested repository: %s is %s", ([kind, outcome]) =>
+  ["a mirror and its checkout", "removed"],
+  ["a commit pushed only into the mirror", "kept"],
+  ["a commit only the checkout's reflog holds", "kept"],
+  ["a mirror and its checkout Git does not ignore", "kept"],
+] as const)("with nested SwiftPM clones: %s is %s", ([kind, outcome]) =>
   runCleanupTest(
     Effect.gen(function* () {
-      const { service, fs, repo, worktree, command, setPolicy } = yield* cleanupFixture();
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-home-" });
+      const caches =
+        (yield* HostProcess.Platform) === "darwin" ? `${home}/Library/Caches` : `${home}/.cache`;
+      const { service, repo, worktree, command, setPolicy } = yield* cleanupFixture().pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.Environment, {
+          ...process.env,
+          XDG_CACHE_HOME: caches,
+        }),
+      );
       setPolicy("tracked-changes");
-      const clone = `${worktree}/${kind.endsWith("ignore") ? "vendor" : "dist"}/checkouts/pkg`;
-      if (kind.includes("SwiftPM")) {
-        // As `swift build` leaves it: a mirror whose origin is on the network, and a checkout
-        // that borrows the mirror's objects and sits on a tag no branch reaches.
-        const release = yield* command(repo, [
-          "commit-tree",
-          "HEAD^{tree}",
-          "-p",
-          "HEAD",
-          "-m",
-          "1",
-        ]);
-        yield* command(repo, ["tag", "v1", release.stdout.trim()]);
-        const mirror = `${worktree}/dist/repositories/pkg`;
-        yield* command(repo, ["clone", "--mirror", repo, mirror]);
-        yield* command(repo, [
-          `--git-dir=${mirror}`,
-          "remote",
-          "set-url",
-          "origin",
-          "https://example.test/pkg.git",
-        ]);
-        yield* command(repo, ["clone", "--shared", "--no-checkout", mirror, clone]);
-        yield* command(clone, ["checkout", "v1"]);
-      } else {
-        yield* command(repo, ["clone", "--no-hardlinks", repo, clone]);
+      // As `swift build` leaves it: SwiftPM's own cache outside the project, a mirror of it
+      // whose origin is on the network, and a checkout that borrows the mirror's objects and
+      // sits on a tag no branch reaches.
+      const commit = (parent: string) =>
+        command(repo, ["commit-tree", "HEAD^{tree}", "-p", parent, "-m", "next"]).pipe(
+          Effect.map(({ stdout }) => stdout.trim()),
+        );
+      const release = yield* commit("HEAD");
+      yield* command(repo, ["tag", "v1", release]);
+      const cached = `${caches}/org.swift.swiftpm/repositories/pkg-1a2b3c4d`;
+      yield* command(repo, ["clone", "--mirror", repo, cached]);
+      const build = `${worktree}/${kind.endsWith("ignore") ? "vendor" : "dist"}`;
+      const mirror = `${build}/repositories/pkg-1a2b3c4d`;
+      const checkout = `${build}/checkouts/pkg`;
+      yield* command(repo, ["clone", "--mirror", cached, mirror]);
+      yield* command(repo, [
+        `--git-dir=${mirror}`,
+        "remote",
+        "set-url",
+        "origin",
+        "https://example.test/pkg.git",
+      ]);
+      yield* command(repo, ["clone", "--shared", "--no-checkout", mirror, checkout]);
+      yield* command(checkout, ["checkout", "v1"]);
+      const unpublished = yield* commit(release);
+      if (kind.includes("pushed")) {
+        yield* command(repo, ["push", mirror, `${unpublished}:refs/heads/local-work`]);
       }
-      if (kind.startsWith("a commit")) {
-        yield* command(clone, [
-          "-c",
-          "user.name=Cleanup test",
-          "-c",
-          "user.email=cleanup@example.test",
-          "commit",
-          "--allow-empty",
-          "-m",
-          "irreplaceable work",
-        ]);
+      if (kind.includes("reflog")) {
+        yield* command(checkout, ["fetch", repo, unpublished]);
+        yield* command(checkout, ["reset", "--hard", unpublished]);
+        yield* command(checkout, ["reset", "--hard", "v1"]);
+      }
+      // Cleanup must not run what a repository an agent can write names in its config.
+      for (const key of ["core.fsmonitor", "core.alternateRefsCommand"]) {
+        yield* command(checkout, ["config", key, `touch ${home}/ran; true`]);
       }
       const report = yield* service.runNow;
       expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject(
@@ -926,7 +934,8 @@ it.live.each([
           ? { outcome }
           : { outcome, reason: "Contains a nested Git repository" },
       );
-      expect(yield* fs.exists(clone)).toBe(outcome === "kept");
+      expect(yield* fs.exists(mirror)).toBe(outcome === "kept");
+      expect(yield* fs.exists(`${home}/ran`)).toBe(false);
     }),
   ),
 );

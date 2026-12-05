@@ -328,11 +328,13 @@ export class StorageCleanup extends Context.Service<
   }
 >()("t3/storageCleanup") {}
 
-/** A repository found inside a worktree; `workTree` is null when only its Git directory is there. */
+/** A repository found inside a worktree; a bare one is its own Git directory. */
 interface NestedClone {
+  readonly path: string;
   readonly gitDir: string;
-  readonly workTree: string | null;
 }
+
+const NESTED_CLONE_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 const unmeasured = (reason: string) => ({
   bytes: null,
@@ -360,6 +362,14 @@ const make = Effect.gen(function* () {
   const orphanSizes = new Map<string, number | null>();
 
   const isWindows = yield* HostProcess.isWindows;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
+  const swiftPackageRepositories = path.join(
+    (yield* HostProcess.Platform) === "darwin"
+      ? path.join(homeDirectory, "Library", "Caches")
+      : (yield* HostProcess.Environment).XDG_CACHE_HOME || path.join(homeDirectory, ".cache"),
+    "org.swift.swiftpm",
+    "repositories",
+  );
   const pathKey = (target: string) => {
     const resolved = path.resolve(target);
     return isWindows ? resolved.toLowerCase() : resolved;
@@ -402,74 +412,69 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
-  // Build tools such as SwiftPM clone dependencies into ignored folders. A clone holds no work
-  // when it is clean and every commit it stores is on a ref that a fetch writes: remote-tracking
-  // refs, the refs of the repository it borrows objects from, and every ref of a bare mirror,
-  // where `+refs/*:refs/*` makes Git overwrite them all. Resolves the Git directory, or null.
+  // SwiftPM and Xcode clone each dependency into the ignored build folder from a cache they keep
+  // outside the project. Such a clone holds no history of its own when that cache has every
+  // commit its refs and reflogs name. Git's own files are read directly and only `ls-remote` is
+  // run on the clone: any other command would run what its config names.
   const regenerableClone = Effect.fn("storageCleanup.regenerableClone")(
-    function* ({ gitDir, workTree }: NestedClone) {
-      const execute = (args: ReadonlyArray<string>, allowNonZeroExit = false) =>
-        git.execute({
-          operation: "StorageCleanup.regenerableClone",
-          cwd: workTree ?? gitDir,
-          // Named explicitly: a `.GIT` entry is a repository only on some filesystems, and
-          // discovery would then answer for the worktree around it.
-          args: [
-            `--git-dir=${gitDir}`,
-            ...(workTree === null ? [] : [`--work-tree=${workTree}`]),
-            "--no-optional-locks",
-            "-c",
-            "core.fsmonitor=false",
-            ...args,
-          ],
-          allowNonZeroExit,
-          maxOutputBytes: 64 * 1024,
-        });
-      const [bare, absoluteGitDir, commonDir] = (yield* execute([
-        "rev-parse",
-        "--path-format=absolute",
-        "--is-bare-repository",
-        "--absolute-git-dir",
-        "--git-common-dir",
-      ])).stdout.split("\n");
-      if (!absoluteGitDir || !commonDir || (bare !== "true" && bare !== "false")) return null;
-      // A linked worktree elsewhere keeps its index and HEAD in this repository.
+    function* (root: string, clone: NestedClone) {
+      const source =
+        clone.gitDir === clone.path
+          ? clone.gitDir
+          : path.dirname(
+              (yield* fs.readFileString(
+                path.join(clone.gitDir, "objects", "info", "alternates"),
+              )).trim(),
+            );
+      const cached = path.join(swiftPackageRepositories, path.basename(source));
+      if (!inside(swiftPackageRepositories, cached) || !(yield* fs.exists(cached))) return false;
+      // A linked worktree elsewhere keeps its HEAD in this repository, where no ref shows it.
       const linked = yield* fs
-        .readDirectory(path.join(commonDir, "worktrees"))
+        .readDirectory(path.join(clone.gitDir, "worktrees"))
         .pipe(Effect.orElseSucceed(() => []));
-      if (linked.length > 0) return null;
-      if (bare === "false") {
-        const status = yield* execute([
-          "status",
-          "--porcelain=v1",
-          "-z",
-          "--untracked-files=normal",
-          "--ignore-submodules=none",
-        ]);
-        if (status.stdout !== "" || status.stdoutTruncated) return null;
+      if (linked.length > 0) return false;
+      const refs = yield* git.execute({
+        operation: "StorageCleanup.nestedRepositoryRefs",
+        cwd: root,
+        args: ["ls-remote", "--", clone.path],
+        maxOutputBytes: NESTED_CLONE_OUTPUT_BYTES,
+      });
+      if (refs.stdoutTruncated) return false;
+      const commits = new Set(refs.stdout.match(/^[0-9a-f]+/gmu));
+      const logs = path.join(clone.gitDir, "logs");
+      if (yield* fs.exists(logs)) {
+        for (const name of yield* fs.readDirectory(logs, { recursive: true })) {
+          const log = path.join(logs, name);
+          if ((yield* fs.lstat(log)).type !== "File") continue;
+          for (const [, from, to] of (yield* fs.readFileString(log)).matchAll(
+            /^([0-9a-f]+) ([0-9a-f]+) /gmu,
+          )) {
+            commits.add(from!).add(to!);
+          }
+        }
       }
-      const refspecs = yield* execute(["config", "--get-regexp", "^remote\\..*\\.fetch$"], true);
-      const mirror =
-        bare === "true" &&
-        refspecs.stdout.split("\n").some((line) => line.endsWith(" +refs/*:refs/*"));
-      const unpublished = yield* execute([
-        "rev-list",
-        "--count",
-        "--all",
-        "--reflog",
-        "--not",
-        "--remotes",
-        "--alternate-refs",
-        ...(mirror ? ["--glob=refs/*"] : []),
-      ]);
-      return unpublished.stdout.trim() === "0" ? absoluteGitDir : null;
+      for (const commit of commits) if (/^0+$/u.test(commit)) commits.delete(commit);
+      if (commits.size === 0) return true;
+      const found = yield* git.execute({
+        operation: "StorageCleanup.nestedRepositoryCommits",
+        cwd: root,
+        args: [`--git-dir=${cached}`, "cat-file", "--batch-check"],
+        stdin: [...commits, ""].join("\n"),
+        maxOutputBytes: NESTED_CLONE_OUTPUT_BYTES,
+      });
+      const lines = found.stdout.split("\n").filter(Boolean);
+      return (
+        !found.stdoutTruncated &&
+        lines.length === commits.size &&
+        lines.every((line) => !line.endsWith(" missing"))
+      );
     },
-    Effect.orElseSucceed(() => null),
+    Effect.orElseSucceed(() => false),
   );
-  /** Whether a clone that `measureWorktree` accepted has since gained work. */
-  const clonesChanged = (clones: ReadonlyArray<NestedClone>) =>
-    Effect.forEach(clones, regenerableClone, { concurrency: 8 }).pipe(
-      Effect.map((gitDirs) => gitDirs.includes(null)),
+  /** Whether a clone that `measureWorktree` accepted has since gained history. */
+  const clonesChanged = (root: string, clones: ReadonlyArray<NestedClone>) =>
+    Effect.forEach(clones, (clone) => regenerableClone(root, clone), { concurrency: 8 }).pipe(
+      Effect.map((regenerable) => regenerable.includes(false)),
     );
 
   const isIgnored = (root: string, target: string) =>
@@ -593,20 +598,17 @@ const make = Effect.gen(function* () {
             );
             if (isNestedRepository(result.target, names)) {
               const gitName = names.find((name) => name.toLowerCase() === ".git");
-              const clone =
-                gitName === undefined
-                  ? { gitDir: result.target, workTree: null }
-                  : { gitDir: path.join(result.target, gitName), workTree: result.target };
-              // Only a repository Git ignores is opened: tracked files cannot be ignored, so
-              // one that arrived with the project never gets its config read.
-              const gitDir =
-                inspectRepositories === true && (yield* isIgnored(root, result.target))
-                  ? yield* regenerableClone(clone)
-                  : null;
-              if (gitDir === null) return unmeasured("contains a nested Git repository");
-              for (const known of [result.target, clone.gitDir, gitDir]) {
-                repositories.add(pathKey(known));
-              }
+              const clone = {
+                path: result.target,
+                gitDir: gitName === undefined ? result.target : path.join(result.target, gitName),
+              };
+              if (
+                inspectRepositories !== true ||
+                !(yield* isIgnored(root, clone.path)) ||
+                !(yield* regenerableClone(root, clone))
+              )
+                return unmeasured("contains a nested Git repository");
+              repositories.add(pathKey(clone.path)).add(pathKey(clone.gitDir));
               clones.push(clone);
             }
           }
@@ -1470,7 +1472,7 @@ const make = Effect.gen(function* () {
         // Measuring takes time, and what follows deletes ignored files under these rules.
         if (yield* settingsChanged)
           return { keep: "settings changed since check", force: false, bytes };
-        if (yield* clonesChanged(clones))
+        if (yield* clonesChanged(checkoutPath, clones))
           return { keep: "contains a nested Git repository", force: false, bytes };
         // Before anything is deleted: a submodule may be the reason this checkout stays whole.
         const submodules = yield* submoduleRemoval(checkoutPath, rules);
@@ -2108,7 +2110,7 @@ const make = Effect.gen(function* () {
               return keep("commit changed since check");
             const finalChanges = yield* localChangesReason(worktreePath, settings);
             if (finalChanges !== null) return keep(finalChanges);
-            if (yield* clonesChanged(inspection.clones))
+            if (yield* clonesChanged(worktreePath, inspection.clones))
               return keep("contains a nested Git repository");
             if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
             const submodules = yield* submoduleRemoval(worktreePath, settings);
