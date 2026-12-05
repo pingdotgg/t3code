@@ -198,7 +198,6 @@ For mobile verification, a missing or outdated native client is an install step,
 - In this fork, use a dedicated branch and a draft PR while implementation or verification is in progress. Mark the PR ready only when the work is complete and awaiting review.
 - A task completed in a single commit may start with a ready PR.
 - Merge into `main` once a review of the current HEAD reaches the Accept verdict in [Merge review](#merge-review). Passing checks alone are not a review.
-- `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/development.md#forge-mirror-optional).
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. End with the model and harness that did the work.
 - UI changes need before/after images. Motion or timing needs a short video.
