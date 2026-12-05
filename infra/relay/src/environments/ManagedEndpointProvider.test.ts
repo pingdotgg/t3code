@@ -457,6 +457,15 @@ describe("ManagedEndpointProvider", () => {
           tunnelId: "tunnel-id",
           tunnelName: expectedManagedTunnelName("env_ABC"),
         },
+        allocation: {
+          userId: "user_ABC",
+          environmentId: "env_ABC",
+          hostname,
+          tunnelId: "tunnel-id",
+          tunnelName: expectedManagedTunnelName("env_ABC"),
+          dnsRecordId: "created-record-id",
+          generation: 3,
+        },
       });
       expect(dnsCalls).toEqual([
         { operation: "listRecords", input: hostname },

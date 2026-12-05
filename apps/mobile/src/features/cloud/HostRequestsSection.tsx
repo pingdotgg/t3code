@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { RelayHostRequest } from "@t3tools/contracts/relay";
+import type { RelayHostRequest, RelayHostRequestStatus } from "@t3tools/contracts/relay";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { AppState, Pressable, Text, View } from "react-native";
@@ -22,7 +22,7 @@ import {
   useManagedRelayHostRequests,
 } from "./managedRelayState";
 
-const APPROVED_POLL_INTERVAL_MS = 10_000;
+const VISIBLE_POLL_INTERVAL_MS = 10_000;
 
 type Decision = "approve" | "reject";
 
@@ -45,32 +45,58 @@ export function HostRequestsSection() {
   });
   const [pending, setPending] = useState<string | null>(null);
   const pendingRef = useRef(false);
+  const previousStatusesRef = useRef<{
+    readonly accountId: string | null;
+    readonly statuses: ReadonlyMap<string, RelayHostRequestStatus>;
+  }>({ accountId: null, statuses: new Map() });
 
   const open = (requests.data ?? []).filter(
     (request) => request.status === "pending" || request.status === "approved",
   );
-  const hasApproved = open.some((request) => request.status === "approved");
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to AppState resume and a poll timer while approved requests wait to connect
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls host requests while this account screen is active and refreshes on AppState resume
   useEffect(() => {
     if (!requests.accountId) return;
     const refresh = () => {
       refreshManagedRelayHostRequests();
-      if (hasApproved) refreshManagedRelayEnvironments();
     };
     const subscription = AppState.addEventListener("change", (next) => {
       if (next === "active") refresh();
     });
-    const interval = hasApproved
-      ? setInterval(() => {
-          if (AppState.currentState === "active") refresh();
-        }, APPROVED_POLL_INTERVAL_MS)
-      : undefined;
+    const interval = setInterval(() => {
+      if (AppState.currentState === "active") refresh();
+    }, VISIBLE_POLL_INTERVAL_MS);
     return () => {
       subscription.remove();
-      if (interval !== undefined) clearInterval(interval);
+      clearInterval(interval);
     };
-  }, [requests.accountId, hasApproved]);
+  }, [requests.accountId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes external environment queries after observing a request commit to linked
+  useEffect(() => {
+    if (!requests.accountId || !requests.data) {
+      if (previousStatusesRef.current.accountId !== requests.accountId) {
+        previousStatusesRef.current = { accountId: requests.accountId, statuses: new Map() };
+      }
+      return;
+    }
+    const previous =
+      previousStatusesRef.current.accountId === requests.accountId
+        ? previousStatusesRef.current.statuses
+        : new Map<string, RelayHostRequestStatus>();
+    const justLinked = requests.data.some((request) => {
+      const prior = previous.get(request.requestId);
+      return request.status === "linked" && (prior === "pending" || prior === "approved");
+    });
+    previousStatusesRef.current = {
+      accountId: requests.accountId,
+      statuses: new Map(requests.data.map((request) => [request.requestId, request.status])),
+    };
+    if (justLinked) {
+      refreshManagedRelayEnvironments();
+      void refreshRelayEnvironments();
+    }
+  }, [requests.accountId, requests.data, refreshRelayEnvironments]);
 
   if (open.length === 0) return null;
 

@@ -19,7 +19,7 @@ import {
   RELAY_HOST_REQUEST_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
-import { and, eq, inArray, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Signature from "effect/crypto/Signature";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -200,9 +200,13 @@ export const layerStore = Layer.effect(
         const result = yield* db.$client
           .withTransaction(
             Effect.gen(function* () {
-              // Serialize creation per host key so concurrent retries reuse one row and replacements commit atomically.
+              // Lock recipient before host key (strict namespace 1 -> 2 ordering) so per-recipient
+              // pending quotas and per-host retries/replacements serialize without deadlocks.
               yield* db.execute(
-                sql`select pg_advisory_xact_lock(hashtext(${row.environmentId}), hashtext(${row.hostKeyThumbprint}))`,
+                sql`select pg_advisory_xact_lock(1, hashtext(${row.addressDigest}))`,
+              );
+              yield* db.execute(
+                sql`select pg_advisory_xact_lock(2, hashtext(${`${row.environmentId}:${row.hostKeyThumbprint}`}))`,
               );
               if (row.inviteDigest !== null) {
                 const existingInvite = yield* findByInvite(row.inviteDigest);
@@ -253,7 +257,8 @@ export const layerStore = Layer.effect(
                   row: updated[0] ?? matched,
                 } satisfies HostRequestCreateOrReplaceResult;
               }
-              // Separate uninvited and invited lanes so uninvited spam cannot block invited enrollment.
+              // Invites are unverified client correlation digests and grant no relay authority, so
+              // all unverified requests share one recipient pending quota (excluding rows this host replaces).
               const stillActiveIds = stillActive.map((current) => current.requestId);
               const pendingRows = yield* db
                 .select({ count: sql<number>`count(*)::int` })
@@ -263,7 +268,6 @@ export const layerStore = Layer.effect(
                     eq(t.addressDigest, row.addressDigest),
                     eq(t.status, "pending"),
                     sql`${t.expiresAt} > ${now}`,
-                    row.inviteDigest === null ? isNull(t.inviteDigest) : isNotNull(t.inviteDigest),
                     ...(stillActiveIds.length > 0 ? [notInArray(t.requestId, stillActiveIds)] : []),
                   ),
                 );
@@ -558,7 +562,11 @@ const make = Effect.gen(function* () {
     }
     const link = yield* links
       .getForUser({ userId: row.approverUserId, environmentId: row.environmentId })
-      .pipe(Effect.orElseSucceed(() => null));
+      .pipe(
+        Effect.mapError(
+          (cause) => new HostRequestPersistenceError({ operation: "check-active-link", cause }),
+        ),
+      );
     return link !== null && hostKeyThumbprint(link.environmentPublicKey) === row.hostKeyThumbprint;
   });
 

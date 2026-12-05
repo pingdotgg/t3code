@@ -61,6 +61,7 @@ const ManagedEndpointProvisioningStage = Schema.Literals([
   "record-dns",
   "get-tunnel-token",
   "mark-allocation-ready",
+  "confirm-allocation",
   "load-allocation",
   "verify-endpoint",
   "verify-tunnel",
@@ -144,11 +145,18 @@ export type ManagedEndpointProviderError =
 export interface ManagedEndpointProvisioningResult {
   readonly endpoint: RelayManagedEndpoint;
   readonly runtime: RelayManagedEndpointRuntimeConfig;
+  /** Exact post-provision allocation generation, used to coordinate link commit and abort cleanup. */
+  readonly allocation?: ManagedEndpointProvisionedAllocation;
 }
 
 export type ManagedEndpointOriginSyncResult = "ready" | "recovery_required";
 
 export type ManagedEndpointDeprovisionTarget = ManagedEndpointAllocations.ManagedEndpointAllocation;
+
+export type ManagedEndpointProvisionedAllocation = Pick<
+  ManagedEndpointDeprovisionTarget,
+  "userId" | "environmentId" | "hostname" | "tunnelId" | "tunnelName" | "dnsRecordId" | "generation"
+>;
 
 export class ManagedEndpointProvider extends Context.Service<
   ManagedEndpointProvider,
@@ -181,10 +189,16 @@ export class ManagedEndpointProvider extends Context.Service<
     readonly deprovision: (input: {
       readonly userId: string;
       readonly environmentId: string;
-      readonly target?: ManagedEndpointDeprovisionTarget | null;
+      readonly target?: ManagedEndpointProvisionedAllocation | null;
       /** Drop a tunnel's live connectors instead of failing; only when no link uses the tunnel. */
       readonly forceDisconnect?: boolean;
+      /** Atomically refuse to claim teardown if an active link exists for this environment. */
+      readonly requireNoActiveLink?: boolean;
     }) => Effect.Effect<boolean, ManagedEndpointDeprovisioningFailed>;
+    /** Advances the allocation generation inside a link commit transaction so stale cleanup cannot claim it. */
+    readonly confirmProvisioned: (
+      target: ManagedEndpointProvisionedAllocation,
+    ) => Effect.Effect<boolean, ManagedEndpointProvisioningFailed>;
     /** True means the connector token is dead; false means concurrent provisioning kept its tunnel live. */
     readonly release: (input: {
       readonly userId: string;
@@ -717,6 +731,15 @@ const make = Effect.gen(function* () {
         tunnelId,
         tunnelName: allocation.tunnelName,
       },
+      allocation: {
+        userId: allocation.userId,
+        environmentId: allocation.environmentId,
+        hostname: allocation.hostname,
+        tunnelId,
+        tunnelName: allocation.tunnelName,
+        dnsRecordId: allocation.dnsRecordId,
+        generation: allocation.generation,
+      },
     });
   });
 
@@ -914,6 +937,7 @@ const make = Effect.gen(function* () {
           userId: input.userId,
           environmentId: input.environmentId,
           generation: allocation.generation,
+          ...(input.requireNoActiveLink === true ? { requireNoActiveLink: true } : {}),
         })
         .pipe(
           Effect.mapError(
@@ -1053,6 +1077,32 @@ const make = Effect.gen(function* () {
         );
       return Option.getOrElse(removed, () => false);
     }),
+    confirmProvisioned: Effect.fn("relay.managed_endpoint_provider.confirm_provisioned")(
+      function* (target) {
+        const claimed = yield* allocations
+          .claimDeprovision({
+            userId: target.userId,
+            environmentId: target.environmentId,
+            generation: target.generation,
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ManagedEndpointProvisioningFailed({
+                  userId: target.userId,
+                  environmentId: target.environmentId,
+                  stage: "confirm-allocation",
+                  hostname: target.hostname,
+                  tunnelName: target.tunnelName,
+                  ...(target.tunnelId === null ? {} : { tunnelId: target.tunnelId }),
+                  ...(target.dnsRecordId === null ? {} : { dnsRecordId: target.dnsRecordId }),
+                  cause,
+                }),
+            ),
+          );
+        return claimed !== null;
+      },
+    ),
     release: Effect.fn("relay.managed_endpoint_provider.release")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.user_id": input.userId,
@@ -1607,6 +1657,15 @@ const make = Effect.gen(function* () {
           connectorToken,
           tunnelId: tunnel.id,
           tunnelName: tunnel.name,
+        },
+        allocation: {
+          userId: input.userId,
+          environmentId: input.environmentId,
+          hostname,
+          tunnelId: tunnel.id,
+          tunnelName,
+          dnsRecordId,
+          generation: dnsGeneration + 1,
         },
       } satisfies ManagedEndpointProvisioningResult;
     }),

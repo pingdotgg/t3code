@@ -11,7 +11,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
-import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
+import type {
+  RelayClientEnvironmentRecord,
+  RelayHostRequest,
+  RelayHostRequestStatus,
+} from "@t3tools/contracts/relay";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -82,7 +86,7 @@ function observedLabel(request: RelayHostRequest): string | null {
   return [place, observed.asOrganization].filter(Boolean).join(" · ") || null;
 }
 
-const APPROVED_POLL_INTERVAL_MS = 10_000;
+const VISIBLE_POLL_INTERVAL_MS = 10_000;
 
 const accountSheetOpenAtom = Atom.make(false).pipe(
   Atom.keepAlive,
@@ -99,31 +103,61 @@ function HostRequestRows() {
   const sheetOpen = useAtomValue(accountSheetOpenAtom);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const pending = useRef(false);
+  const previousStatusesRef = useRef<{
+    readonly accountId: string | null;
+    readonly statuses: ReadonlyMap<string, RelayHostRequestStatus>;
+  }>({ accountId: null, statuses: new Map() });
   const open = (requests.data ?? []).filter(
     (request) => request.status === "pending" || request.status === "approved",
   );
-  const hasApproved = open.some((request) => request.status === "approved");
 
   useEffect(() => {
     const accountId = requests.accountId;
     if (!sheetOpen || accountId === null) return;
     const refresh = () => {
       managedRelayQueries.refreshHostRequests(appAtomRegistry, accountId);
-      if (hasApproved) managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
     };
     const unsubscribe = onAppStateChange((state) => {
       if (state === "active") refresh();
     });
-    const interval = hasApproved
-      ? setInterval(() => {
-          if (currentAppState() === "active") refresh();
-        }, APPROVED_POLL_INTERVAL_MS)
-      : undefined;
+    const interval = setInterval(() => {
+      if (currentAppState() === "active") refresh();
+    }, VISIBLE_POLL_INTERVAL_MS);
     return () => {
       unsubscribe();
-      if (interval !== undefined) clearInterval(interval);
+      clearInterval(interval);
     };
-  }, [requests.accountId, sheetOpen, hasApproved]);
+  }, [requests.accountId, sheetOpen]);
+
+  useEffect(() => {
+    const accountId = requests.accountId;
+    if (accountId === null || requests.data === null) {
+      if (previousStatusesRef.current.accountId !== accountId) {
+        previousStatusesRef.current = { accountId, statuses: new Map() };
+      }
+      return;
+    }
+    const previous =
+      previousStatusesRef.current.accountId === accountId
+        ? previousStatusesRef.current.statuses
+        : new Map<string, RelayHostRequestStatus>();
+    const justLinked = requests.data.some((request) => {
+      const prior = previous.get(request.requestId);
+      return request.status === "linked" && (prior === "pending" || prior === "approved");
+    });
+    previousStatusesRef.current = {
+      accountId,
+      statuses: new Map(requests.data.map((request) => [request.requestId, request.status])),
+    };
+    if (justLinked) {
+      managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
+      void runAtomCommand(
+        appAtomRegistry,
+        relayEnvironmentDiscovery.refreshAfterMutation,
+        undefined,
+      );
+    }
+  }, [requests.accountId, requests.data]);
 
   if (open.length === 0) return null;
 
@@ -433,9 +467,7 @@ Trace ID: ${{ traceId }}`)
       paddingBottom={32}
       background={theme.clerkPage}
       refreshControl={{
-        refreshing:
-          (environmentsState.isPending && environmentsState.data !== null) ||
-          (hostRequests.isPending && hostRequests.data !== null),
+        refreshing: environmentsState.isPending && environmentsState.data !== null,
         onRefresh: () => {
           environmentsState.refresh();
           hostRequests.refresh();

@@ -195,6 +195,7 @@ function harness(input?: {
     reconcileOrigin: () => Effect.die("unused"),
     prepareDeprovision: () => Effect.die("unused"),
     deprovision: () => Effect.die("unused"),
+    confirmProvisioned: () => Effect.die("unused"),
     release: (request) =>
       Effect.gen(function* () {
         releases.push(request);

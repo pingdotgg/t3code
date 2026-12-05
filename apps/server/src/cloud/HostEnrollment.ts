@@ -23,12 +23,14 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CLOUD_HOST_REQUEST_SECRET, CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID } from "./config.ts";
 import { EnvironmentSigningKey } from "./environmentKeys.ts";
+import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 
 /**
  * T3 Connect host enrollment without an account credential on this machine. The CLI files a
@@ -78,14 +80,44 @@ export class HostEnrollmentUnavailableError extends Schema.TaggedError<HostEnrol
   { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
+const APPROVAL_INACTIVE_MESSAGE =
+  "This approval is no longer active on T3 Connect. Run `t3 connect --for <email>` to ask again.";
+
 export const isActiveHostRequestStatus = (status: RelayHostRequestStatus): boolean =>
   status === "pending" || status === "approved";
 
-/** Keep local state active while the relay still offers a recovery challenge for an uncompleted link. */
-export const localStatusForHostView = (
-  view: Pick<RelayHostRequestHostView, "status" | "challenge">,
-): RelayHostRequestStatus =>
-  view.challenge !== null && view.status === "linked" ? "approved" : view.status;
+export const hasLocalCloudLink = Effect.gen(function* () {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const [linkedUser, revoked] = yield* Effect.all([
+    secrets.get(CLOUD_LINKED_USER_ID),
+    secrets.get(CLOUD_LINK_REVOKED),
+  ]);
+  return Option.isSome(linkedUser) && Option.isNone(revoked);
+});
+
+/**
+ * Maps a relay view to the local record update. Local state never becomes `linked` unless
+ * credentials are actually installed locally.
+ */
+export const localUpdateForRelayView = (
+  view: Pick<RelayHostRequestHostView, "status" | "expiresAt" | "challenge">,
+  linkedLocally: boolean,
+): {
+  readonly status: RelayHostRequestStatus;
+  readonly expiresAt: string;
+  readonly lastError?: string | null;
+} => {
+  if (view.status === "linked") {
+    if (linkedLocally) return { status: "linked", expiresAt: view.expiresAt, lastError: null };
+    if (view.challenge !== null) return { status: "approved", expiresAt: view.expiresAt };
+    return {
+      status: "expired",
+      expiresAt: view.expiresAt,
+      lastError: APPROVAL_INACTIVE_MESSAGE,
+    };
+  }
+  return { status: view.status, expiresAt: view.expiresAt };
+};
 
 export const validateHostRequestAddress = (
   address: string,
@@ -107,6 +139,45 @@ export const validateInviteCode = (code: string): Effect.Effect<string, HostEnro
 const decodeLocal = Schema.decodeUnknownEffect(LocalHostRequestJson);
 const encodeLocal = Schema.encodeEffect(LocalHostRequestJson);
 
+const inProcessHostRequestLocks = new Map<string, Semaphore.Semaphore>();
+const defaultHostRequestLock = Semaphore.makeUnsafe(1);
+
+const inProcessLockFor = (key: string | undefined): Semaphore.Semaphore => {
+  if (key === undefined) return defaultHostRequestLock;
+  let lock = inProcessHostRequestLocks.get(key);
+  if (lock === undefined) {
+    lock = Semaphore.makeUnsafe(1);
+    inProcessHostRequestLocks.set(key, lock);
+  }
+  return lock;
+};
+
+/** Serializes local host-request writes and removals across CLI and server processes. */
+// Untraced: always runs inside traced `cloud.host_enrollment.*` operations.
+const withHostRequestLock = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const lockPath =
+    typeof secrets.directory === "string" && secrets.directory.length > 0
+      ? `${secrets.directory}/${CLOUD_HOST_REQUEST_SECRET}`
+      : undefined;
+  return yield* inProcessLockFor(lockPath).withPermits(1)(
+    lockPath === undefined
+      ? effect
+      : Effect.acquireUseRelease(
+          Effect.tryPromise({
+            try: () => acquireServiceSelectionLock(lockPath),
+            catch: (cause) =>
+              new ServerSecretStore.SecretStorePersistError({
+                resource: `secret ${CLOUD_HOST_REQUEST_SECRET}`,
+                cause,
+              }),
+          }),
+          () => effect,
+          (release) => Effect.sync(release).pipe(Effect.ignore),
+        ),
+  );
+});
+
 export const readLocalHostRequest = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const bytes = yield* secrets.get(CLOUD_HOST_REQUEST_SECRET);
@@ -117,12 +188,24 @@ export const readLocalHostRequest = Effect.gen(function* () {
   );
 });
 
-const writeLocalHostRequest = Effect.fn("cloud.host_enrollment.write_local")(function* (
+const writeLocalHostRequestUnlocked = Effect.fn("cloud.host_enrollment.write_local")(function* (
   record: LocalHostRequest,
 ) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const encoded = yield* encodeLocal(record).pipe(Effect.orDie);
   yield* secrets.set(CLOUD_HOST_REQUEST_SECRET, new TextEncoder().encode(encoded));
+});
+
+/** Atomically removes the saved host request so a concurrent poll cannot write it back. */
+export const removeLocalHostRequest = Effect.fn("cloud.host_enrollment.remove_local")(function* () {
+  return yield* withHostRequestLock(
+    Effect.gen(function* () {
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const previous = yield* readLocalHostRequest;
+      yield* secrets.remove(CLOUD_HOST_REQUEST_SECRET);
+      return previous;
+    }),
+  );
 });
 
 const signHostProof = Effect.fn("cloud.host_enrollment.sign_proof")(function* (
@@ -247,7 +330,7 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
     updatedAt: DateTime.formatIso(yield* DateTime.now),
     lastError: null,
   };
-  yield* writeLocalHostRequest(record);
+  yield* withHostRequestLock(writeLocalHostRequestUnlocked(record));
   return record;
 });
 
@@ -277,23 +360,27 @@ export const cancelHostRequest = Effect.fn("cloud.host_enrollment.cancel")(funct
   );
 });
 
-/** Saves what the relay last said, so status survives restarts and a finished request stops. */
+/** Saves what the relay last said, conditional on the current saved record under a cross-process lock. */
 export const updateLocalHostRequest = Effect.fn("cloud.host_enrollment.record_status")(function* (
   record: LocalHostRequest,
   update: Partial<Pick<LocalHostRequest, "status" | "expiresAt" | "lastError">>,
 ) {
-  const current = yield* readLocalHostRequest;
-  // Another command replaced, cleared, or finalized the request meanwhile; leave its record alone.
-  if (
-    current === null ||
-    current.requestId !== record.requestId ||
-    !isActiveHostRequestStatus(current.status)
-  ) {
-    return null;
-  }
-  const next = { ...current, ...update, updatedAt: DateTime.formatIso(yield* DateTime.now) };
-  yield* writeLocalHostRequest(next);
-  return next;
+  return yield* withHostRequestLock(
+    Effect.gen(function* () {
+      const current = yield* readLocalHostRequest;
+      // Another command replaced, cleared, or finalized the request meanwhile; leave its record alone.
+      if (
+        current === null ||
+        current.requestId !== record.requestId ||
+        !isActiveHostRequestStatus(current.status)
+      ) {
+        return null;
+      }
+      const next = { ...current, ...update, updatedAt: DateTime.formatIso(yield* DateTime.now) };
+      yield* writeLocalHostRequestUnlocked(next);
+      return next;
+    }),
+  );
 });
 
 /** One poll. Links when the relay hands out a challenge. Returns whether to keep polling. */
@@ -307,17 +394,10 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
   if (record === null || !isActiveHostRequestStatus(record.status)) return false;
   // If another flow already linked this machine while a request was still pending, cancel the
   // stale request so a mistyped or forgotten address can never approve it later.
-  if (record.status === "pending") {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
-    const [linkedUser, revoked] = yield* Effect.all([
-      secrets.get(CLOUD_LINKED_USER_ID),
-      secrets.get(CLOUD_LINK_REVOKED),
-    ]);
-    if (Option.isSome(linkedUser) && Option.isNone(revoked)) {
-      yield* cancelHostRequest(record).pipe(Effect.ignore);
-      yield* updateLocalHostRequest(record, { status: "cancelled", lastError: null });
-      return false;
-    }
+  if (record.status === "pending" && (yield* hasLocalCloudLink)) {
+    yield* cancelHostRequest(record).pipe(Effect.ignore);
+    yield* updateLocalHostRequest(record, { status: "cancelled", lastError: null });
+    return false;
   }
   let keepPollingAfterRefusal = false;
   const view = yield* pollHostRequest(record).pipe(
@@ -337,12 +417,13 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
   );
   if (view === null) return keepPollingAfterRefusal;
   if (view.challenge === null) {
-    yield* updateLocalHostRequest(record, { status: view.status, expiresAt: view.expiresAt });
-    return isActiveHostRequestStatus(view.status);
+    const mapped = localUpdateForRelayView(view, yield* hasLocalCloudLink);
+    yield* updateLocalHostRequest(record, mapped);
+    return isActiveHostRequestStatus(mapped.status);
   }
-  const inFlightStatus = localStatusForHostView(view);
-  if (inFlightStatus !== record.status || view.expiresAt !== record.expiresAt) {
-    yield* updateLocalHostRequest(record, { status: inFlightStatus, expiresAt: view.expiresAt });
+  const inFlight = localUpdateForRelayView(view, false);
+  if (inFlight.status !== record.status || view.expiresAt !== record.expiresAt) {
+    yield* updateLocalHostRequest(record, inFlight);
   }
   const linked = yield* Effect.exit(link({ record, challenge: view.challenge }));
   if (linked._tag === "Success") {
@@ -356,7 +437,7 @@ export const stepHostEnrollment = Effect.fn("cloud.host_enrollment.step")(functi
     "_tag" in error &&
     error._tag === "CloudLinkAccountMismatchError";
   yield* updateLocalHostRequest(record, {
-    status: inFlightStatus,
+    status: inFlight.status,
     lastError: error instanceof Error ? error.message : "Linking failed.",
   });
   yield* Effect.logWarning("T3 Connect host enrollment could not link yet", {

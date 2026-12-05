@@ -87,7 +87,8 @@ the device grant expires long before someone returns to approve a machine an age
 
 A setup invitation only ties a request to the thread that asked for it. The source server keeps the
 code's digest in that thread; the relay stores the digest and allows one request per digest. It
-grants no authority.
+grants no authority, so all unverified requests share one per-recipient pending cap behind the
+edge per-IP creation rate limit.
 
 ## T3 Chat plan cap link
 

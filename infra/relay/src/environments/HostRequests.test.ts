@@ -139,6 +139,7 @@ function makeHarness() {
   const activeLinks = new Map<string, string>();
   const linkCalls: Array<{ userId: string; challengeUserId: string | null }> = [];
   let onLink: (() => void) | undefined;
+  let failActiveLinkLookup = false;
 
   const store = HostRequests.HostRequestStore.of({
     createOrReplace: ({ row, now, maxPendingPerAddress }) =>
@@ -182,7 +183,6 @@ function makeHarness() {
             r.addressDigest === row.addressDigest &&
             r.status === "pending" &&
             r.expiresAt > now &&
-            (row.inviteDigest === null ? r.inviteDigest === null : r.inviteDigest !== null) &&
             !stillActiveIds.has(r.requestId),
         ).length;
         if (pendingCount >= maxPendingPerAddress) {
@@ -240,15 +240,23 @@ function makeHarness() {
         }),
         Layer.mock(EnvironmentLinks.EnvironmentLinks, {
           getForUser: (input) =>
-            Effect.succeed(
-              activeLinks.get(`${input.userId}:${input.environmentId}`) === undefined
-                ? null
-                : ({
-                    environmentPublicKey: activeLinks.get(
-                      `${input.userId}:${input.environmentId}`,
-                    )!,
-                  } as EnvironmentLinks.RelayLinkedEnvironmentRecord),
-            ),
+            failActiveLinkLookup
+              ? Effect.fail(
+                  new EnvironmentLinks.EnvironmentLinkLookupPersistenceError({
+                    userId: input.userId,
+                    environmentId: input.environmentId,
+                    cause: new Error("db timeout"),
+                  }),
+                )
+              : Effect.succeed(
+                  activeLinks.get(`${input.userId}:${input.environmentId}`) === undefined
+                    ? null
+                    : ({
+                        environmentPublicKey: activeLinks.get(
+                          `${input.userId}:${input.environmentId}`,
+                        )!,
+                      } as EnvironmentLinks.RelayLinkedEnvironmentRecord),
+                ),
           revokeForUser: (input) =>
             Effect.sync(() => activeLinks.delete(`${input.userId}:${input.environmentId}`)),
         }),
@@ -321,6 +329,9 @@ function makeHarness() {
     setOnLink: (fn: (() => void) | undefined) => {
       onLink = fn;
     },
+    setFailActiveLinkLookup: (value: boolean) => {
+      failActiveLinkLookup = value;
+    },
     layer: layer.pipe(
       Layer.provide(
         linkerLayer.pipe(
@@ -384,6 +395,19 @@ describe("HostRequests", () => {
       });
       expect(again.status).toBe("linked");
       expect(again.challenge).not.toBeNull();
+
+      // A transient active-link lookup error during recovery poll fails retryably instead of
+      // claiming linked with no challenge.
+      harness.setFailActiveLinkLookup(true);
+      const transientPoll = yield* Effect.flip(
+        requests.poll({
+          requestId: created.requestId,
+          proof: yield* actionProof(created.requestId, "poll"),
+          observed: null,
+        }),
+      );
+      harness.setFailActiveLinkLookup(false);
+      expect(transientPoll._tag).toBe("HostRequestPersistenceError");
 
       // A recovery relink that races with Deregister aborts instead of resurrecting the link.
       harness.setOnLink(() => {
@@ -631,7 +655,7 @@ describe("HostRequests", () => {
   });
 
   it.effect(
-    "limits uninvited pending requests per address without superseding or blocking invites",
+    "limits unverified pending requests per address with one quota and without superseding existing rows",
     () => {
       const harness = makeHarness();
       return Effect.gen(function* () {
@@ -654,13 +678,15 @@ describe("HostRequests", () => {
         expect(limited._tag).toBe("HostRequestRateLimited");
         expect(harness.rows.get(existingOther.requestId)!.status).toBe("pending");
 
-        // Uninvited spam does not block an invited enrollment for the same address.
-        const invited = yield* requests.create({
-          proof: yield* createProof({ invite: "t3inv_" + "b".repeat(43) }),
-          observed: null,
-        });
-        expect(invited.status).toBe("pending");
-        expect(harness.rows.get(existingOther.requestId)!.status).toBe("superseded");
+        // An arbitrary unverified inviteDigest shares the same recipient quota and cannot bypass it.
+        const limitedInvite = yield* Effect.flip(
+          requests.create({
+            proof: yield* createProof({ invite: "t3inv_" + "b".repeat(43) }),
+            observed: null,
+          }),
+        );
+        expect(limitedInvite._tag).toBe("HostRequestRateLimited");
+        expect(harness.rows.get(existingOther.requestId)!.status).toBe("pending");
       }).pipe(Effect.provide(harness.layer));
     },
   );

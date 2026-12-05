@@ -241,12 +241,10 @@ const requestStatusCommand = Command.make("status", {
         if (HostEnrollment.isActiveHostRequestStatus(record.status)) {
           // Refresh from the relay when it answers; the stored state is the fallback.
           // Only the background service links, so any challenge in this answer is ignored.
+          const linkedLocally = yield* HostEnrollment.hasLocalCloudLink;
           const polled = yield* HostEnrollment.pollHostRequest(record).pipe(
             Effect.provide(layerSigningKey),
-            Effect.map((fresh) => ({
-              status: HostEnrollment.localStatusForHostView(fresh),
-              expiresAt: fresh.expiresAt,
-            })),
+            Effect.map((fresh) => HostEnrollment.localUpdateForRelayView(fresh, linkedLocally)),
             Effect.catchTags({
               HostEnrollmentRefusedError: (error) =>
                 error.code === "host_request_rate_limited"

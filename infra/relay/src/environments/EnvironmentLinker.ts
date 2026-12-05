@@ -385,12 +385,13 @@ const make = Effect.gen(function* () {
           stage: "validate_endpoint",
         });
       }
-      // Capture the generation we just provisioned for a new link so a lost commit race can clean it up safely.
+      // Use the exact allocation generation returned by provision() so aborted commits or lost
+      // recovery races can clean up only the tunnel they provisioned, never a concurrent one.
+      const provisionedAllocation = provisioned?.allocation ?? null;
       const cleanupTarget =
-        provisioned !== null && existing === null && input.beforeCommit !== undefined
-          ? yield* managedEndpointProvider
-              .prepareDeprovision({ userId: input.userId, environmentId: verified.environmentId })
-              .pipe(Effect.orElseSucceed(() => null))
+        provisionedAllocation !== null &&
+        (input.beforeCommit !== undefined || input.requireActiveKey === true)
+          ? provisionedAllocation
           : null;
       const environmentCredential = yield* transactions
         .withTransaction(
@@ -420,6 +421,26 @@ const make = Effect.gen(function* () {
                     }),
                 }),
               );
+            if (provisionedAllocation !== null) {
+              const confirmed =
+                yield* managedEndpointProvider.confirmProvisioned(provisionedAllocation);
+              if (!confirmed) {
+                return yield* new ManagedEndpointProvider.ManagedEndpointProvisioningFailed({
+                  userId: input.userId,
+                  environmentId: verified.environmentId,
+                  stage: "confirm-allocation",
+                  reason: "claim-lost",
+                  hostname: provisionedAllocation.hostname,
+                  tunnelName: provisionedAllocation.tunnelName,
+                  ...(provisionedAllocation.tunnelId === null
+                    ? {}
+                    : { tunnelId: provisionedAllocation.tunnelId }),
+                  ...(provisionedAllocation.dnsRecordId === null
+                    ? {}
+                    : { dnsRecordId: provisionedAllocation.dnsRecordId }),
+                });
+              }
+            }
             return yield* credentials.create({
               environmentId: verified.environmentId,
               environmentPublicKey: verified.environmentPublicKey,
@@ -439,33 +460,27 @@ const make = Effect.gen(function* () {
           Effect.tapError(() =>
             cleanupTarget === null
               ? Effect.void
-              : Effect.gen(function* () {
-                  // Only tear down if no concurrent link won and made this environment active.
-                  const active = yield* links
-                    .getForUser({ userId: input.userId, environmentId: verified.environmentId })
-                    .pipe(Effect.orElseSucceed(() => null));
-                  if (active !== null) return;
-                  yield* managedEndpointProvider
-                    .deprovision({
-                      userId: input.userId,
-                      environmentId: verified.environmentId,
-                      target: cleanupTarget,
-                      forceDisconnect: true,
-                    })
-                    .pipe(
-                      Effect.tapError((cleanupError) =>
-                        Effect.logWarning(
-                          "Failed to clean up tunnel provisioned for an aborted link",
-                          {
-                            userId: input.userId,
-                            environmentId: verified.environmentId,
-                            errorTag: cleanupError._tag,
-                          },
-                        ),
+              : managedEndpointProvider
+                  .deprovision({
+                    userId: input.userId,
+                    environmentId: verified.environmentId,
+                    target: cleanupTarget,
+                    forceDisconnect: true,
+                    requireNoActiveLink: true,
+                  })
+                  .pipe(
+                    Effect.tapError((cleanupError) =>
+                      Effect.logWarning(
+                        "Failed to clean up tunnel provisioned for an aborted link",
+                        {
+                          userId: input.userId,
+                          environmentId: verified.environmentId,
+                          errorTag: cleanupError._tag,
+                        },
                       ),
-                      Effect.ignore,
-                    );
-                }),
+                    ),
+                    Effect.ignore,
+                  ),
           ),
         );
       return {

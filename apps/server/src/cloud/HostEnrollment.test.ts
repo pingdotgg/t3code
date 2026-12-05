@@ -148,8 +148,40 @@ it.effect("keeps retrying when linking fails after approval or during recovery r
     relay.state.relinkChallenge = true;
     assert.isTrue(yield* HostEnrollment.stepHostEnrollment(failing));
     assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "approved");
+
+    // If the relay stops offering a recovery challenge before local credentials are installed,
+    // stop polling without falsely claiming the host is linked locally.
+    relay.state.relinkChallenge = false;
+    assert.isFalse(yield* HostEnrollment.stepHostEnrollment(() => Effect.die("no challenge")));
+    const expired = yield* HostEnrollment.readLocalHostRequest;
+    assert.strictEqual(expired?.status, "expired");
+    assert.isString(expired?.lastError);
+
+    // Re-create, recover with a challenge, and finish installing credentials -> now linked.
+    relay.state.status = "pending";
+    yield* HostEnrollment.createHostRequest({
+      relayUrl: RELAY,
+      address: "theo@example.com",
+      inviteCode: null,
+      reported,
+    });
+    relay.state.status = "linked";
+    relay.state.relinkChallenge = true;
     assert.isFalse(yield* HostEnrollment.stepHostEnrollment(() => Effect.void));
     assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "linked");
+
+    // Atomic removal prevents a stale update from resurrecting a disconnected request.
+    relay.state.status = "pending";
+    const fresh = yield* HostEnrollment.createHostRequest({
+      relayUrl: RELAY,
+      address: "theo@example.com",
+      inviteCode: null,
+      reported,
+    });
+    const removed = yield* HostEnrollment.removeLocalHostRequest();
+    assert.strictEqual(removed?.requestId, fresh.requestId);
+    assert.isNull(yield* HostEnrollment.updateLocalHostRequest(fresh, { status: "approved" }));
+    assert.isNull(yield* HostEnrollment.readLocalHostRequest);
   }).pipe(Effect.provide(makeLayer(relay)));
 });
 

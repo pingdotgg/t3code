@@ -78,7 +78,6 @@ import * as CliTokenManager from "./CliTokenManager.ts";
 import {
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
-  CLOUD_HOST_REQUEST_SECRET,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
@@ -1461,7 +1460,8 @@ const make = Effect.gen(function* () {
       const { endpointRuntimeStatus, pendingHostRequest } =
         yield* endpointRuntime.withLinkStateLock(
           Effect.gen(function* () {
-            const pendingHostRequest = yield* HostEnrollment.readLocalHostRequest.pipe(withSecrets);
+            const pendingHostRequest =
+              yield* HostEnrollment.removeLocalHostRequest().pipe(withSecrets);
             const endpointRuntimeStatus = yield* endpointRuntime.applyConfig(null);
             yield* Effect.all(
               [
@@ -1475,9 +1475,8 @@ const make = Effect.gen(function* () {
                 secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
                 secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
                 secrets.remove(CLOUD_LINK_REVOKED),
-                secrets.remove(CLOUD_HOST_REQUEST_SECRET),
               ],
-              { concurrency: 11 },
+              { concurrency: 10 },
             );
             yield* setCliDesiredCloudLink(false).pipe(withSecrets);
             return { endpointRuntimeStatus, pendingHostRequest };
