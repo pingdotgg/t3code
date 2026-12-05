@@ -51,7 +51,9 @@ private final class ToolOutputTextView: AccessibleTextView {
             return
         }
         let top = -adjustedContentInset.top
-        let bottom = contentSize.height - bounds.height + adjustedContentInset.bottom
+        // After rewrapping, the estimated document can end above the last match.
+        let height = max(contentSize.height, line.maxY + textContainerInset.bottom)
+        let bottom = height - bounds.height + adjustedContentInset.bottom
         let next = max(top, min(line.midY + top - page.height / 2, bottom))
         if abs(next - contentOffset.y) > 0.5 { contentOffset.y = next }
     }
