@@ -5,6 +5,7 @@ import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { activeThreadSortKey, planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
 import { planThreadUndo } from "@t3tools/client-runtime/state/thread-undo";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { rememberSearchQuery } from "@t3tools/client-runtime/search-query-history";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -75,6 +76,7 @@ import {
   sidebarTreeRows,
   focusTarget,
   shelfKeyOf,
+  SearchInputRef,
   ThreadRowRef,
   TreeButtonRef,
   treeMove,
@@ -83,11 +85,14 @@ import {
   clampWidth,
   StoredCollapsedFolders,
   StoredProjectScope,
+  StoredSearchHistory,
   StoredSettledShelf,
   StoredSidebarWidth,
   StoredSnoozedShelf,
   StoredWorkingShelf,
   minWidthOf,
+  searchHistoryFile,
+  searchQueriesOf,
   storedWidthOf,
 } from "./sidebarStored.ts";
 import {
@@ -796,9 +801,9 @@ export const clickedThread = (input: {
     }
     const renaming = $.model.renaming;
     if (renaming?.target === "thread" && sameThreadRef(renaming.thread, thread)) return $.model;
-    return $.evolve({ selection: [], selectionAnchor: thread, menu: null }).emit(
-      selectedThreadEvent(ctxFor($), thread),
-    );
+    return $.combine(rememberSearch)
+      .evolve({ selection: [], selectionAnchor: thread, menu: null })
+      .emit(selectedThreadEvent(ctxFor($), thread));
   });
 
 /** The menu a right click on `thread` opens: the selection's, when the row is part of it. */
@@ -1337,6 +1342,32 @@ export const submitAddProject = SidebarDef.update(($) => {
   );
 });
 
+/** apps/web's recent thread searches keep a query once it is cleared, used or finds nothing. */
+export const rememberSearch = SidebarDef.update(($) => {
+  const queries = searchQueriesOf($.reads.searchHistory);
+  const next = rememberSearchQuery(queries, $.model.search);
+  return next === queries ? $.model : $.run(StoredSearchHistory.set(searchHistoryFile(next)));
+});
+
+export const clearSearch = SidebarDef.update(($) =>
+  $.combine(rememberSearch).evolve({ search: "", searchHighlight: 0 }),
+);
+
+export const pickedSearchHistory = (value: string) =>
+  SidebarDef.update(($) => {
+    const closed = $.evolve({ searchHistoryOpen: false });
+    if (value === "clear") {
+      return closed
+        .evolve({ search: "", searchHighlight: 0 })
+        .run(StoredSearchHistory.set(searchHistoryFile([])));
+    }
+    const query = searchQueriesOf($.reads.searchHistory)[Number(value.replace("search:", ""))];
+    if (query === undefined) return closed;
+    return closed
+      .evolve({ search: query, searchHighlight: 0 })
+      .run(HtmlCommand.focus(SearchInputRef, silent));
+  });
+
 export const pressedSearchKey = (key: string) =>
   SidebarDef.update(($) => {
     const visible = ctxFor($).derived.visibleThreads;
@@ -1352,10 +1383,11 @@ export const pressedSearchKey = (key: string) =>
           : $.evolve({ searchHighlight: ($.model.searchHighlight - 1 + count) % count });
       case "Enter": {
         const target = visible[Math.min($.model.searchHighlight, count - 1)];
-        return target ? $.emit(selectedThreadEvent(ctxFor($), target)) : $.model;
+        const remembered = $.combine(rememberSearch);
+        return target ? remembered.emit(selectedThreadEvent(ctxFor($), target)) : remembered;
       }
       case "Escape":
-        return $.evolve({ search: "", searchHighlight: 0 });
+        return $.combine(clearSearch);
       default:
         return $.model;
     }

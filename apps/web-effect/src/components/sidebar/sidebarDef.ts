@@ -3,6 +3,7 @@ import { Html } from "effect/ui/html";
 import { I18n } from "../../i18n/I18n.ts";
 import { SidebarClock } from "./sidebarClock.ts";
 import {
+  StoredSearchHistory,
   StoredSettledShelf,
   StoredSidebarWidth,
   StoredSnoozedShelf,
@@ -32,6 +33,7 @@ export const SidebarDef = Html.component({
     settledExpanded: StoredSettledShelf,
     snoozedExpanded: StoredSnoozedShelf,
     workingExpanded: StoredWorkingShelf,
+    searchHistory: StoredSearchHistory,
   },
   queries: {
     // apps/web's useThreadSearch: every machine with projects searches, each from its own older

@@ -1,4 +1,5 @@
 import { ScopedProjectRef } from "@t3tools/contracts";
+import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import { UiAtom } from "effect/ui";
 import * as Schema from "effect/Schema";
 
@@ -26,6 +27,26 @@ const shelf = (name: string, key: string) =>
 export const StoredSettledShelf = shelf("StoredSettledShelf", "t3code:sidebar:settled-expanded");
 export const StoredSnoozedShelf = shelf("StoredSnoozedShelf", "t3code:sidebar:snoozed-expanded");
 export const StoredWorkingShelf = shelf("StoredWorkingShelf", "t3code:sidebar:working-expanded");
+
+/** apps/web's recent thread searches, in its persisted store's shape so both apps share them. */
+const SearchHistory = Schema.Struct({
+  state: Schema.Struct({ queries: Schema.Array(Schema.String) }),
+  version: Schema.Number,
+});
+type SearchHistory = typeof SearchHistory.Type;
+
+export const StoredSearchHistory = UiAtom.share(
+  storedAtom("t3code:thread-search-history:v1", SearchHistory, () => searchHistoryFile([])),
+  { name: "StoredSearchHistory", schema: SearchHistory },
+);
+
+export const searchHistoryFile = (queries: ReadonlyArray<string>): SearchHistory => ({
+  state: { queries },
+  version: 0,
+});
+
+export const searchQueriesOf = (stored: SearchHistory) =>
+  readSearchQueryHistory(stored.state.queries);
 
 /**
  * The project filter and the folders closed in the folder view. Seeded into the

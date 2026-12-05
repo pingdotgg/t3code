@@ -13,6 +13,8 @@ import { SidebarMessage, type SidebarModel, type UnsentDraft } from "./sidebarSc
 export const ThreadRowRef = Html.ref("SidebarThreadRow", "div");
 /** Every other row (headers, folders, "Show more"), by its row id. */
 export const TreeButtonRef = Html.ref("SidebarTreeButton", "button");
+/** The thread search field. */
+export const SearchInputRef = Html.ref("SidebarSearchInput", "input");
 
 export type TreeToggle =
   | { readonly kind: "folder"; readonly project: ScopedProjectRef }

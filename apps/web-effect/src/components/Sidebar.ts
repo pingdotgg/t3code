@@ -14,7 +14,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg, plural, part } from "gt-i18n";
+import { msg, plural, part, type M } from "gt-i18n";
 import {
   ArrowLeft,
   ArrowRight,
@@ -22,6 +22,7 @@ import {
   CircleDot,
   Folder,
   GitPullRequestArrow,
+  History,
   Search,
   Settings,
   SquarePen,
@@ -56,6 +57,7 @@ import {
   Button,
   ListRow,
   LucideIcon,
+  Menu,
   PlainButton,
   Popover,
   Spinner,
@@ -138,7 +140,14 @@ import {
   type UnsentDraft,
 } from "./sidebar/sidebarSchema.ts";
 import { SidebarDef } from "./sidebar/sidebarDef.ts";
-import { listedDrafts, shelfKeyOf, TreeButtonRef, treeKeyOf } from "./sidebar/sidebarTree.ts";
+import { searchQueriesOf } from "./sidebar/sidebarStored.ts";
+import {
+  listedDrafts,
+  SearchInputRef,
+  shelfKeyOf,
+  TreeButtonRef,
+  treeKeyOf,
+} from "./sidebar/sidebarTree.ts";
 import { branchCheckOf } from "./sidebar/SidebarBranchMismatch.ts";
 import {
   clampWidth,
@@ -173,6 +182,8 @@ import {
   pressedEscape,
   pressedMenuItem,
   pressedSearchKey,
+  clearSearch,
+  pickedSearchHistory,
   pressedShortcut,
   pressedTreeKey,
   focusedThreadRow,
@@ -682,6 +693,54 @@ const openedDraftMenu = (draft: string, x: number, y: number) =>
 const nav = (target: Parameters<typeof SidebarEvents.RequestedNavigate>[0]["target"]) =>
   SidebarEvents.RequestedNavigate({ target });
 
+/** apps/web's Recent searches menu, shown once a search has been remembered. */
+const SearchHistoryMenu = (
+  h: Html.H<SidebarMessage>,
+  m: M,
+  queries: ReadonlyArray<string>,
+  open: boolean,
+) => {
+  if (queries.length === 0) return null;
+  const clearLabel = m(msg("Clear search history"));
+  return Menu.Root(h, {
+    key: "search-history",
+    props: {
+      open,
+      items: [
+        ...queries.map((query, index) => ({ value: `search:${index}`, label: query })),
+        { value: "clear", label: clearLabel },
+      ],
+      side: "bottom",
+      align: "end",
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => SidebarMessage.OpenedSearchHistory(),
+      onClose: () => SidebarMessage.ClosedSearchHistory(),
+      onPick: (value) => SidebarMessage.PickedSearchHistory({ value }),
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        Button(h, {
+          variant: "ghost-muted",
+          size: "icon-micro",
+          element: menu.trigger({ element: h.button }),
+        })
+          .attr("aria-label", m(msg("Recent searches")))
+          .class("shrink-0")
+          .children(LucideIcon(h, History, { size: 12 })),
+        Menu.Popup(h, menu).children(
+          ...queries.map((query, index) =>
+            Menu.Item(h, menu, { value: `search:${index}` })
+              .key(query)
+              .children(query),
+          ),
+          Menu.Separator(h, menu),
+          Menu.Item(h, menu, { value: "clear" }).key("clear").children(clearLabel),
+        ),
+      ),
+  });
+};
+
 // apps/web's chip in the empty list, lighter than an outline button.
 const EMPTY_LIST_CHIP =
   "inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground";
@@ -691,6 +750,7 @@ export const SidebarNoDeps = SidebarDef.make({
     return {
       search: "",
       searchHighlight: 0,
+      searchHistoryOpen: false,
       settledVisibleCount: SETTLED_INITIAL_COUNT,
       projectFilterOpen: false,
       projectQuery: "",
@@ -739,8 +799,11 @@ export const SidebarNoDeps = SidebarDef.make({
   update: {
     // The message search follows `search` through the `messageSearch` query.
     UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchHighlight: 0 }),
-    PressedClearSearch: ($) => $.evolve({ search: "", searchHighlight: 0 }),
+    PressedClearSearch: ($) => $.combine(clearSearch),
     PressedSearchKey: ($, { key }) => $.combine(pressedSearchKey(key)),
+    OpenedSearchHistory: ($) => $.evolve({ searchHistoryOpen: true }),
+    ClosedSearchHistory: ($) => $.evolve({ searchHistoryOpen: false }),
+    PickedSearchHistory: ($, { value }) => $.combine(pickedSearchHistory(value)),
     ToggledSnoozed: ($) => $.combine(toggledShelf("snoozed")),
     ToggledSettled: ($) => $.combine(toggledShelf("settled")),
     ToggledWorking: ($) => $.combine(toggledShelf("working")),
@@ -1694,6 +1757,7 @@ export const SidebarNoDeps = SidebarDef.make({
                 .children(
                   LucideIcon(h, Search, { size: 16 }),
                   h.input
+                    .ref(SearchInputRef)
                     .attr("type", "search")
                     .attr("placeholder", m(msg({ context: "search field placeholder" })`Search`))
                     .attr("aria-label", m(msg("Search threads")))
@@ -1718,6 +1782,12 @@ export const SidebarNoDeps = SidebarDef.make({
                           : undefined,
                       { preventDefault: true },
                     ),
+                  SearchHistoryMenu(
+                    h,
+                    m,
+                    searchQueriesOf(h.reads.searchHistory),
+                    model.searchHistoryOpen,
+                  ),
                   derived.searching &&
                     Button(h, {
                       variant: "ghost-muted",

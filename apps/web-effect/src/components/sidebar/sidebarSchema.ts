@@ -169,6 +169,7 @@ export const PaletteLinkedThreads = Schema.Array(
 export const SidebarModel = Schema.Struct({
   search: Schema.String,
   searchHighlight: Schema.Number,
+  searchHistoryOpen: Schema.Boolean,
   settledVisibleCount: Schema.Number,
   projectFilterOpen: Schema.Boolean,
   projectQuery: Schema.String,
@@ -307,6 +308,10 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { value: Schema.String },
   PressedClearSearch: {},
   PressedSearchKey: { key: Schema.String },
+  OpenedSearchHistory: {},
+  ClosedSearchHistory: {},
+  /** A recent search, by its `search:<index>` value, or `clear` to forget them all. */
+  PickedSearchHistory: { value: Schema.String },
   ToggledSnoozed: {},
   ToggledSettled: {},
   ToggledWorking: {},

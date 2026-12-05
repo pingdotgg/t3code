@@ -16,6 +16,8 @@ import { threadRoute } from "../routes.ts";
 import { SidebarOperation, type SidebarSettings } from "./sidebar/sidebarSchema.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
 import {
+  searchHistoryFile,
+  StoredSearchHistory,
   StoredSettledShelf,
   StoredSidebarWidth,
   StoredSnoozedShelf,
@@ -105,6 +107,7 @@ const story = () =>
     .shared(StoredSettledShelf, false)
     .shared(StoredSnoozedShelf, false)
     .shared(StoredWorkingShelf, false)
+    .shared(StoredSearchHistory, searchHistoryFile([]))
     .keepPending("config")
     .keepPending("configs");
 
@@ -611,6 +614,8 @@ describe("Sidebar", () => {
       .shared(StoredSettledShelf, false)
       .shared(StoredSnoozedShelf, false)
       .shared(StoredWorkingShelf, false)
+      .shared(StoredSearchHistory, searchHistoryFile([]))
+      .shared(StoredSearchHistory, searchHistoryFile([]))
       .keepPending("config")
       .keepPending("configs")
       .send(SidebarMessage.UpdatedSearch({ value: "zebra" }));
