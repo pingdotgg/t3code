@@ -71,6 +71,14 @@ const accountsConflict = (previous: AccountEvidence, current: AccountEvidence) =
 const hasNewAccountEvidence = (previous: AccountEvidence, current: AccountEvidence) =>
   current.some((value, index) => value !== undefined && value !== previous[index]);
 
+const accountsMatch = (previous: AccountEvidence, current: AccountEvidence) => {
+  const [previousFingerprint, previousEmail, previousWorkspace] = previous;
+  const [fingerprint, email, workspace] = current;
+  return fingerprint !== undefined && previousFingerprint !== undefined
+    ? fingerprint === previousFingerprint
+    : email !== undefined && email === previousEmail && workspace === previousWorkspace;
+};
+
 // A probe cannot know the latest version, so until enrichment looks it up again, keep the last
 // answer for the same installed version. Otherwise known updates blink out on every recheck.
 function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider): ServerProvider {
@@ -371,16 +379,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const previous = state.snapshot.auth;
           const publishedUsage = state.snapshot.usageLimits;
           const probedUsage = probedSnapshot.usageLimits;
-          const previousFingerprint = publishedUsage?.credentialFingerprint;
-          const probedFingerprint = probedUsage?.credentialFingerprint;
           const currentAccount = accountEvidence(previous, publishedUsage);
           const probedAccount = accountEvidence(probedSnapshot.auth, probedUsage);
-          const sameAccount =
-            probedFingerprint !== undefined && previousFingerprint !== undefined
-              ? probedFingerprint === previousFingerprint
-              : probedSnapshot.auth.email !== undefined &&
-                probedSnapshot.auth.email.toLowerCase() === previous.email?.toLowerCase() &&
-                probedSnapshot.auth.workspaceId === previous.workspaceId;
+          const sameAccount = accountsMatch(currentAccount, probedAccount);
           const switchedAccount =
             accountsConflict(currentAccount, probedAccount) ||
             (probedSnapshot.auth.workspaceId !== undefined &&
@@ -388,7 +389,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const concurrentUsage = publishedUsage !== beforeProbe.usageLimits;
           const staleAccountProbe =
             (switchedAccount || !sameAccount) &&
-            probedSnapshot.auth.status !== "unauthenticated" &&
             hasNewAccountEvidence(
               accountEvidence(beforeProbe.auth, beforeProbe.usageLimits),
               currentAccount,
@@ -567,13 +567,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       }
       const beforeAccount = accountEvidence(before.auth, before.usageLimits);
       const currentAccount = accountEvidence(state.snapshot.auth, state.snapshot.usageLimits);
-      const probedSwitched = accountsConflict(currentAccount, accountEvidence(probedAuth, probed));
+      const probedAccount = accountEvidence(probedAuth, probed);
+      const probedSwitched = accountsConflict(currentAccount, probedAccount);
+      const matchesCurrentAccount = !probedSwitched && accountsMatch(currentAccount, probedAccount);
+      const [currentFingerprint] = currentAccount;
+      const [probedFingerprint] = probedAccount;
       const publishedAt = state.snapshot.usageLimits?.checkedAt ?? state.snapshot.checkedAt;
       if (
-        accountsConflict(beforeAccount, currentAccount) ||
+        (accountsConflict(beforeAccount, currentAccount) && !matchesCurrentAccount) ||
         (probedSwitched &&
           hasNewAccountEvidence(beforeAccount, currentAccount) &&
-          Date.parse(probed.checkedAt) <= Date.parse(publishedAt))
+          Date.parse(probed.checkedAt) <= Date.parse(publishedAt)) ||
+        (currentFingerprint !== undefined &&
+          probedFingerprint === undefined &&
+          !matchesCurrentAccount &&
+          !probedSwitched)
       ) {
         return [null, state] as const;
       }
@@ -581,7 +589,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         ? probed
         : resolveUsageLimitsAfterProbe({
             published: state.snapshot.usageLimits,
-            probed,
+            probed:
+              matchesCurrentAccount &&
+              currentFingerprint !== undefined &&
+              probedFingerprint === undefined
+                ? { ...probed, credentialFingerprint: currentFingerprint }
+                : probed,
           });
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;

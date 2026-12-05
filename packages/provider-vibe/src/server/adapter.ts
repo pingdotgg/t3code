@@ -274,6 +274,8 @@ const isTurnTerminalNotification = (method: string) =>
 interface AdoptionEvent {
   readonly replay: Effect.Effect<void>;
   readonly startedTurnId?: string | undefined;
+  readonly historyEntryId?: string | undefined;
+  readonly eventId?: number | undefined;
   readonly cancel?: Effect.Effect<boolean>;
   readonly recover?: (sessionId: string) => Effect.Effect<void>;
 }
@@ -306,14 +308,12 @@ interface AdapterState {
   >;
   startingRun: RunIdentity | undefined;
   adoptingThread: AdoptionEvent[] | undefined;
-  historyWatermark:
-    | { readonly eventId: number; readonly entryIds?: ReadonlySet<string> }
-    | undefined;
   planMode: boolean;
   /** History entries by native id, so `history/entryUpdated` patches can be applied. */
   entries: Map<string, Record<string, unknown>>;
-  /** Assistant/reasoning entries last projected as streaming; finalized at turn end if Vibe never does. */
-  streamingEntries: Set<string>;
+  historyEventIds: Map<string, number>;
+  /** Open text and tool entries that must settle with their turn. */
+  openEntries: Set<string>;
   respondingCallbacks: Set<RuntimeRequestId>;
   deferredTerminal: { readonly method: string; readonly params: unknown } | undefined;
   /** T3 instructions ride on the prompt, so send each block once per app-server session. */
@@ -387,14 +387,16 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore),
       );
       yield* Effect.mapError(
-        client.initialize({
-          clientName: "t3-code",
-          clientVersion: "0.0.0",
-          capabilities: {
-            callbackKinds: ["approval", "user_input"],
-            clientTools: ["filesystem/read", "filesystem/write"],
-          },
-        }),
+        client
+          .initialize({
+            clientName: "t3-code",
+            clientVersion: "0.0.0",
+            capabilities: {
+              callbackKinds: ["approval", "user_input"],
+              clientTools: ["filesystem/read", "filesystem/write"],
+            },
+          })
+          .pipe(Effect.timeout("30 seconds")),
         protocolError,
       );
       yield* Effect.mapError(client.initialized(), protocolError);
@@ -431,6 +433,16 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       });
     });
 
+    const trackOpenEntry = (id: string, entry: Record<string, unknown>) => {
+      const open =
+        entry["type"] === "effect"
+          ? !vibeEffectSettled(entry)
+          : (entry["type"] === "message" || entry["type"] === "reasoning") &&
+            entry["generationStatus"] === "in_progress";
+      if (open) state.openEntries.add(id);
+      else state.openEntries.delete(id);
+    };
+
     const projectHistoryEntry = Effect.fn("VibeAdapterV2.projectHistoryEntry")(function* (
       entry: Record<string, unknown>,
       nativeItemId: string,
@@ -465,10 +477,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         providerTurnId: observed?.turn.id ?? null,
       };
       const streaming = entry["generationStatus"] === "in_progress";
-      if (entry["type"] === "message" || entry["type"] === "reasoning") {
-        if (streaming) state.streamingEntries.add(nativeItemId);
-        else state.streamingEntries.delete(nativeItemId);
-      }
+      trackOpenEntry(nativeItemId, entry);
       if (entry["type"] !== "message") {
         const timestamp = entryTime(entry, "updatedAt") ?? (yield* DateTime.now);
         const turnItem = vibeHistoryTurnItem(
@@ -573,10 +582,10 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       observedTurns: new Map(),
       startingRun: undefined,
       adoptingThread: undefined,
-      historyWatermark: undefined,
       planMode: input.runtimePolicy.interactionMode === "plan",
       entries: new Map(),
-      streamingEntries: new Set(),
+      historyEventIds: new Map(),
+      openEntries: new Set(),
       respondingCallbacks: new Set(),
       deferredTerminal: undefined,
       callbackByRequest: new Map(),
@@ -584,6 +593,12 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     };
 
     const sessionIdOf = () => state.thread?.nativeThreadRef?.nativeId ?? undefined;
+    const historyNotificationEntryId = (method: string, record: Record<string, unknown>) =>
+      method === "history/entryUpdated"
+        ? str(record["entryId"])
+        : method === "history/entryAdded"
+          ? str(asRecord(record["entry"])?.["id"])
+          : undefined;
 
     const updateThread = Effect.fnUntraced(function* (
       status: "active" | "idle",
@@ -629,21 +644,16 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         return;
       }
       const eventId = record["eventId"];
+      const historyEntryId = historyNotificationEntryId(method, record);
+      const historyEventId = !childSession && typeof eventId === "number" ? eventId : undefined;
+      const projectedEventId =
+        historyEntryId === undefined ? undefined : state.historyEventIds.get(historyEntryId);
       if (
-        !childSession &&
-        typeof eventId === "number" &&
-        state.historyWatermark &&
-        eventId <= state.historyWatermark.eventId
-      ) {
-        const historyEntryId =
-          method === "history/entryAdded"
-            ? str(asRecord(record["entry"])?.["id"])
-            : method === "history/entryUpdated"
-              ? str(record["entryId"])
-              : undefined;
-        if (historyEntryId && state.historyWatermark.entryIds?.has(historyEntryId) !== false)
-          return;
-      }
+        historyEventId !== undefined &&
+        projectedEventId !== undefined &&
+        historyEventId <= projectedEventId
+      )
+        return;
       if (method === "turn/started") {
         const turn = asRecord(record["turn"]);
         const nativeTurnId = str(turn?.["id"]);
@@ -709,20 +719,6 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           return;
         }
         const completedAt = entryTime(turn ?? {}, "completedAt") ?? (yield* DateTime.now);
-        // Turn mode hides streaming text until a final snapshot, so never end a turn without one.
-        for (const entryId of state.streamingEntries) {
-          const entry = state.entries.get(entryId);
-          if (entry?.["turnId"] === nativeTurnId)
-            yield* projectHistoryEntry(
-              {
-                ...entry,
-                generationStatus: "completed",
-                updatedAt: DateTime.toEpochMillis(completedAt),
-              },
-              entryId,
-              input.threadId,
-            );
-        }
         const status = str(turn?.["status"]) ?? method.replace("turn/", "");
         // A user-cancelled turn is its own terminal status, not a failure.
         const terminalStatus =
@@ -733,6 +729,24 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
               : status === "interrupted"
                 ? "interrupted"
                 : "completed";
+        for (const entryId of state.openEntries) {
+          const entry = state.entries.get(entryId);
+          if (entry?.["turnId"] !== nativeTurnId) continue;
+          const finalEntry = {
+            ...entry,
+            ...(entry["type"] === "effect"
+              ? {
+                  state: {
+                    ...asRecord(entry["state"]),
+                    status: terminalStatus === "interrupted" ? "cancelled" : terminalStatus,
+                  },
+                }
+              : { generationStatus: "completed" }),
+            updatedAt: DateTime.toEpochMillis(completedAt),
+          };
+          state.entries.set(entryId, finalEntry);
+          yield* projectHistoryEntry(finalEntry, entryId, input.threadId);
+        }
         const completedTurn = {
           ...providerTurn,
           status: terminalStatus,
@@ -784,6 +798,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         if (!entry || !state.thread) return;
         const nativeItemId = str(entry["id"]) ?? `${method}:${yield* random.uuidV4()}`;
         state.entries.set(nativeItemId, entry);
+        if (historyEventId !== undefined) state.historyEventIds.set(nativeItemId, historyEventId);
         yield* projectHistoryEntry(entry, nativeItemId, input.threadId);
         return;
       }
@@ -795,6 +810,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         const patch = Array.isArray(record["patch"]) ? record["patch"] : [];
         const patched = applyVibeHistoryPatch(stored, patch);
         state.entries.set(entryId, patched);
+        if (historyEventId !== undefined) state.historyEventIds.set(entryId, historyEventId);
         yield* projectHistoryEntry(patched, entryId, input.threadId);
         return;
       }
@@ -824,12 +840,13 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       Effect.suspend(() => {
         const projection = onNotification(method, params);
         if (!state.adoptingThread) return projection;
+        const record = asRecord(params) ?? {};
         state.adoptingThread.push({
           replay: projection,
           startedTurnId:
-            method === "turn/started"
-              ? str(asRecord(asRecord(params)?.["turn"])?.["id"])
-              : undefined,
+            method === "turn/started" ? str(asRecord(record["turn"])?.["id"]) : undefined,
+          historyEntryId: historyNotificationEntryId(method, record),
+          eventId: typeof record["eventId"] === "number" ? record["eventId"] : undefined,
           recover: (sessionId) => recoverNotification(sessionId, method, params),
         });
         return Effect.void;
@@ -1258,20 +1275,67 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       adoption: ThreadAdoption,
     ) {
       const activeTurn = state.activeTurn;
-      const snapshot = adoption.snapshot;
-      if (activeTurn && snapshot?.watermark !== undefined) {
-        const entryIds = new Set<string>();
-        state.historyWatermark = { eventId: snapshot.watermark, entryIds };
+      let snapshot = adoption.snapshot;
+      const terminalSnapshot = trackedTerminalTurn(snapshot?.state.turns ?? []);
+      const reconcileUnversioned =
+        terminalSnapshot !== undefined && snapshot?.watermark === undefined;
+      const entryIds = new Set<string>();
+      if (activeTurn && snapshot && terminalSnapshot && snapshot.watermark === undefined) {
+        const bufferedEntries = new Set(
+          adoption.notifications.map((event) => event.historyEntryId),
+        );
+        const conflicting = (snapshot.state.history ?? []).flatMap((item) => {
+          const entry = asRecord(item);
+          const id = str(entry?.["id"]);
+          return id && entry?.["turnId"] === activeTurn.nativeTurnId && bufferedEntries.has(id)
+            ? [id]
+            : [];
+        });
+        if (conflicting.length > 0) {
+          const current = yield* connection.client
+            .sessionRead({ sessionId, history: { limit: 500 }, turns: { limit: 500 } })
+            .pipe(
+              Effect.timeoutOption("5 seconds"),
+              Effect.orElseSucceed(Option.none),
+              Effect.interruptible,
+            );
+          if (
+            Option.isSome(current) &&
+            current.value.state.session.id === sessionId &&
+            trackedTerminalTurn(current.value.state.turns ?? []) &&
+            conflicting.every((id) =>
+              current.value.state.history?.some((item) => asRecord(item)?.["id"] === id),
+            )
+          ) {
+            snapshot = {
+              state: current.value.state,
+              watermark: current.value.state.eventId ?? current.value.lastEventId,
+            };
+          }
+        }
+      }
+      if (activeTurn && snapshot && (snapshot.watermark !== undefined || terminalSnapshot)) {
         for (const item of snapshot.state.history ?? []) {
           const entry = asRecord(item);
           const entryId = str(entry?.["id"]);
           if (!entryId || entry?.["turnId"] !== activeTurn.nativeTurnId) continue;
           entryIds.add(entryId);
           state.entries.set(entryId, entry);
+          if (snapshot.watermark !== undefined)
+            state.historyEventIds.set(entryId, snapshot.watermark);
           yield* projectHistoryEntry(entry, entryId, input.threadId);
         }
       }
-      for (const event of adoption.notifications) yield* event.recover?.(sessionId) ?? Effect.void;
+      for (const event of adoption.notifications) {
+        if (
+          reconcileUnversioned &&
+          (snapshot?.watermark === undefined || event.eventId === undefined) &&
+          event.historyEntryId &&
+          entryIds.has(event.historyEntryId)
+        )
+          continue;
+        yield* event.recover?.(sessionId) ?? Effect.void;
+      }
       const settled = trackedTerminalTurn(snapshot?.state.turns ?? []);
       if (settled) {
         connection.unreconciledSessionId = undefined;
@@ -1447,16 +1511,28 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           : Effect.void;
       });
       // The open response's history and event watermark describe the same instant.
-      state.historyWatermark = watermark === undefined ? undefined : { eventId: watermark };
-      state.entries.clear();
-      state.streamingEntries.clear();
+      const snapshotEntryIds = new Set<string>();
+      // The same live session has already supplied the pre-resume baseline for tracked entries.
+      for (const [id, entry] of state.entries) {
+        if (
+          !sameNativeSession ||
+          trackedTurnId === undefined ||
+          entry["turnId"] !== trackedTurnId
+        ) {
+          state.entries.delete(id);
+          state.historyEventIds.delete(id);
+        }
+      }
       for (const item of started.state.history ?? []) {
         const entry = asRecord(item);
         const entryId = str(entry?.["id"]);
         if (!entryId || !entry) continue;
         state.entries.set(entryId, entry);
-        if (entry["generationStatus"] === "in_progress") state.streamingEntries.add(entryId);
+        snapshotEntryIds.add(entryId);
+        if (watermark !== undefined) state.historyEventIds.set(entryId, watermark);
       }
+      state.openEntries.clear();
+      for (const [id, entry] of state.entries) trackOpenEntry(id, entry);
       state.thread = thread;
       state.planMode = planMode;
       yield* emit({
@@ -1466,7 +1542,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       });
       const projectSnapshotEntries = Effect.fnUntraced(function* (nativeTurnId: string) {
         for (const [entryId, entry] of state.entries) {
-          if (entry["turnId"] === nativeTurnId) {
+          if (entry["turnId"] === nativeTurnId && snapshotEntryIds.has(entryId)) {
             yield* projectHistoryEntry(entry, entryId, ensureInput.threadId);
           }
         }
@@ -1655,7 +1731,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           reasoningEffort: getModelSelectionStringOptionValue(turnInput.modelSelection, "thinking"),
           sessionOnly: true,
         })
-        .pipe(Effect.mapError(modelWriteRejected));
+        .pipe(Effect.timeout("10 seconds"), Effect.mapError(modelWriteRejected));
       if (modelWrite.rejected || modelWrite.failures?.length) {
         return yield* modelWriteRejected(modelWrite);
       }
@@ -2083,7 +2159,8 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             ]),
           );
           state.entries.clear();
-          state.streamingEntries.clear();
+          state.openEntries.clear();
+          state.historyEventIds.clear();
           for (const entry of retainedHistory) {
             const id = str(entry["id"]);
             if (id) state.entries.set(id, entry);

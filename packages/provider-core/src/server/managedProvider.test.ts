@@ -550,7 +550,7 @@ describe("makeManagedServerProvider", () => {
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
-  it.effect.each(["usage refresh", "full probe", "unverified probe"] as const)(
+  it.effect.each(["usage", "full", "unverified", "sign-in failure"] as const)(
     "keeps the correct account across a concurrent %s",
     (switchSource) =>
       Effect.scoped(
@@ -570,7 +570,7 @@ describe("makeManagedServerProvider", () => {
             credentialFingerprint: "account-b",
             windows: [{ ...windows[0], usedPercent: 65 }],
           };
-          const usageSwitched = switchSource !== "full probe";
+          const usageSwitched = switchSource !== "full";
           const usageProbe = yield* Ref.make<ServerProvider["usageLimits"]>(oldUsage);
           const provider = yield* makeManagedServerProvider<TestSettings>({
             resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
@@ -587,13 +587,18 @@ describe("makeManagedServerProvider", () => {
               Effect.andThen(Deferred.await(finishProbe)),
               Effect.as({
                 ...refreshedSnapshot,
-                auth: { status: "authenticated", label: usageSwitched ? "Old plan" : "New plan" },
+                auth:
+                  switchSource === "sign-in failure"
+                    ? { status: "unauthenticated" }
+                    : { status: "authenticated", label: usageSwitched ? "Old plan" : "New plan" },
                 usageLimits:
-                  switchSource === "unverified probe"
+                  switchSource === "unverified"
                     ? { checkedAt: oldUsage.checkedAt, windows }
-                    : usageSwitched
-                      ? oldUsage
-                      : newUsage,
+                    : switchSource === "sign-in failure"
+                      ? undefined
+                      : usageSwitched
+                        ? oldUsage
+                        : newUsage,
               }),
             ),
             checkUsageLimits: Ref.get(usageProbe),
@@ -610,6 +615,10 @@ describe("makeManagedServerProvider", () => {
           if (usageSwitched) {
             yield* Ref.set(usageProbe, newUsage);
             yield* provider.refreshUsage!;
+            if (switchSource === "usage") {
+              yield* Ref.set(usageProbe, { checkedAt: "2026-04-10T00:03:00.000Z", windows });
+              yield* provider.refreshUsage!;
+            }
           } else {
             yield* provider.applyUsageLimits({
               checkedAt: "2026-04-10T00:03:00.000Z",
@@ -625,66 +634,76 @@ describe("makeManagedServerProvider", () => {
           yield* Fiber.join(ready);
           const snapshot = yield* provider.getSnapshot;
           assert.deepStrictEqual(snapshot.usageLimits, newUsage);
+          assert.strictEqual(snapshot.auth.status, "authenticated");
           assert.strictEqual(snapshot.auth.label, usageSwitched ? undefined : "New plan");
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
-  it.effect("keeps a newly identified account when an older usage read finishes late", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const usageReadStarted = yield* Deferred.make<void>();
-        const releaseUsageRead = yield* Deferred.make<void>();
-        const windows = [
-          { id: "monthly", kind: "monthly", label: "Month", usedPercent: 12 },
-        ] as const;
-        const oldUsage = {
-          checkedAt: "2026-04-10T00:01:00.000Z",
-          credentialFingerprint: "account-a",
-          windows,
-        };
-        const newUsage = {
-          ...oldUsage,
-          checkedAt: "2026-04-10T00:02:00.000Z",
-          credentialFingerprint: "account-b",
-        };
-        const fullProbe = yield* Ref.make(refreshedSnapshot);
-        const usageProbe = yield* Ref.make(oldUsage);
-        const provider = yield* makeManagedServerProvider<TestSettings>({
-          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
-          getSettings: Effect.succeed({ enabled: true }),
-          streamSettings: Stream.empty,
-          haveSettingsChanged: () => false,
-          initialSnapshot: () => Effect.succeed(initialSnapshot),
-          checkProvider: Ref.get(fullProbe),
-          checkUsageLimits: Deferred.succeed(usageReadStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseUsageRead)),
-            Effect.andThen(Ref.get(usageProbe)),
-          ),
-          refreshOnInterval: false,
-        });
-        yield* provider.refresh;
-        const refresh = yield* provider.refreshUsage!.pipe(
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        yield* Deferred.await(usageReadStarted);
-        const newAccount = {
-          ...refreshedSnapshot,
-          auth: { status: "authenticated" as const, label: "New plan" },
-          usageLimits: newUsage,
-        };
-        yield* Ref.set(fullProbe, newAccount);
-        yield* provider.refresh;
-        yield* Deferred.succeed(releaseUsageRead, undefined);
-        yield* Fiber.join(refresh);
-        assert.deepStrictEqual(yield* provider.getSnapshot, newAccount);
+  it.effect.each(["older account", "current account"] as const)(
+    "merges an in-flight usage refresh for the %s",
+    (account) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const usageReadStarted = yield* Deferred.make<void>();
+          const releaseUsageRead = yield* Deferred.make<void>();
+          const windows = [
+            { id: "monthly", kind: "monthly", label: "Month", usedPercent: 12 },
+          ] as const;
+          const oldUsage = {
+            checkedAt: "2026-04-10T00:01:00.000Z",
+            credentialFingerprint: "account-a",
+            windows,
+          };
+          const newUsage = {
+            ...oldUsage,
+            checkedAt: "2026-04-10T00:02:00.000Z",
+            credentialFingerprint: "account-b",
+          };
+          const sameAccount = account === "current account";
+          const newerUsage = { ...newUsage, checkedAt: "2026-04-10T00:03:00.000Z" };
+          const fullProbe = yield* Ref.make<ServerProvider>(
+            sameAccount ? { ...refreshedSnapshot, usageLimits: oldUsage } : refreshedSnapshot,
+          );
+          const usageProbe = yield* Ref.make(sameAccount ? newerUsage : oldUsage);
+          const provider = yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Ref.get(fullProbe),
+            checkUsageLimits: Deferred.succeed(usageReadStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseUsageRead)),
+              Effect.andThen(Ref.get(usageProbe)),
+            ),
+            refreshOnInterval: false,
+          });
+          yield* provider.refresh;
+          const refresh = yield* provider.refreshUsage!.pipe(
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* Deferred.await(usageReadStarted);
+          const newAccount = {
+            ...refreshedSnapshot,
+            auth: { status: "authenticated" as const, label: "New plan" },
+            usageLimits: newUsage,
+          };
+          yield* Ref.set(fullProbe, newAccount);
+          yield* provider.refresh;
+          yield* Deferred.succeed(releaseUsageRead, undefined);
+          yield* Fiber.join(refresh);
+          assert.deepStrictEqual(
+            yield* provider.getSnapshot,
+            sameAccount ? { ...newAccount, usageLimits: newerUsage } : newAccount,
+          );
 
-        const subsequentUsage = { ...oldUsage, checkedAt: "2026-04-10T00:03:00.000Z" };
-        yield* Ref.set(usageProbe, subsequentUsage);
-        yield* provider.refreshUsage!;
-        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, subsequentUsage);
-      }),
-    ).pipe(Effect.provide(layerAlwaysRunTest)),
+          const subsequentUsage = { ...oldUsage, checkedAt: "2026-04-10T00:03:00.000Z" };
+          yield* Ref.set(usageProbe, subsequentUsage);
+          yield* provider.refreshUsage!;
+          assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, subsequentUsage);
+        }),
+      ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
   it.effect("streams supplemental snapshot updates after the base provider check completes", () =>

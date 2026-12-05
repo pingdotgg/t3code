@@ -927,12 +927,12 @@ describe("Vibe adapter against an in-memory app-server", () => {
           content: [{ type: "text", text }],
           generationStatus,
         });
-        const patch = (eventId: number, value: string) => ({
+        const patch = (eventId: number, value: string, entryId = "answer") => ({
           method: "history/entryUpdated",
           params: {
             sessionId: session.id,
             eventId,
-            entryId: "answer",
+            entryId,
             patch: [{ op: "append", path: "/content/0/text", value }],
           },
         });
@@ -963,6 +963,8 @@ describe("Vibe adapter against an in-memory app-server", () => {
                 notifications: [
                   patch(9, "lo"),
                   patch(11, "!"),
+                  patch(7, " duplicate", "omitted"),
+                  patch(9, " continued", "omitted"),
                   {
                     method: "turn/started",
                     params: { sessionId: session.id, eventId: 12, turn: { id: "next-turn" } },
@@ -982,6 +984,12 @@ describe("Vibe adapter against an in-memory app-server", () => {
         });
         expect((yield* takeEvent("message.updated")).message.text).toBe("Hel");
         yield* takeEvent("turn_item.updated");
+        yield* notify("history/entryAdded", {
+          eventId: 7,
+          entry: entry("omitted", turnId, "Older output", "in_progress"),
+        });
+        expect((yield* takeEvent("message.updated")).message.text).toBe("Older output");
+        yield* takeEvent("turn_item.updated");
 
         yield* runtime.resumeThread({ providerThread });
         const replayed = (yield* takeEvent("turn_item.updated")).turnItem;
@@ -993,6 +1001,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           streaming: false,
         });
         expect((yield* takeEvent("message.updated")).message.text).toBe("Hello!");
+        expect((yield* takeEvent("message.updated")).message.text).toBe("Older output continued");
         while (true) {
           const event = yield* takeNextEvent;
           if (event.type === "provider_turn.updated") {
@@ -1469,87 +1478,106 @@ describe("Vibe adapter against an in-memory app-server", () => {
     ),
   );
 
-  it.effect("streams entries until Vibe completes them and keeps the turn start time", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { notify, takeEvent } = yield* openFakeVibe();
-        yield* notify("turn/started", { turn: { id: "native-turn" } });
-        const started = yield* takeEvent("provider_turn.updated");
+  it.effect.each(["completed", "interrupted"] as const)(
+    "settles open entries and preserves the start time when a turn is %s",
+    (status) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { notify, takeEvent } = yield* openFakeVibe();
+          yield* notify("turn/started", { turn: { id: "native-turn" } });
+          const started = yield* takeEvent("provider_turn.updated");
 
-        yield* notify("history/entryAdded", {
-          entry: {
-            id: "answer",
-            turnId: "native-turn",
-            type: "message",
-            role: "assistant",
-            content: [{ type: "text", text: "Hel" }],
-            generationStatus: "in_progress",
-            createdAt: 1_700_000_000_000,
-          },
-        });
-        expect((yield* takeEvent("message.updated")).message).toMatchObject({
-          text: "Hel",
-          streaming: true,
-        });
-        expect((yield* takeEvent("turn_item.updated")).turnItem).toMatchObject({
-          status: "running",
-          streaming: true,
-          completedAt: null,
-        });
-        yield* notify("history/entryUpdated", {
-          entryId: "answer",
-          patch: [{ op: "append", path: "/content/0/text", value: "lo" }],
-        });
-        const streamed = (yield* takeEvent("message.updated")).message;
-        expect(streamed).toMatchObject({ text: "Hello", streaming: true });
-        expect(millis(streamed.createdAt)).toBe(1_700_000_000_000);
-        yield* notify("history/entryUpdated", {
-          entryId: "answer",
-          patch: [{ op: "replace", path: "/generationStatus", value: "completed" }],
-        });
-        expect((yield* takeEvent("message.updated")).message).toMatchObject({
-          text: "Hello",
-          streaming: false,
-        });
-        expect((yield* takeEvent("turn_item.updated")).turnItem).toMatchObject({
-          type: "assistant_message",
-          status: "completed",
-          streaming: false,
-        });
+          yield* notify("history/entryAdded", {
+            entry: {
+              id: "answer",
+              turnId: "native-turn",
+              type: "message",
+              role: "assistant",
+              content: [{ type: "text", text: "Hel" }],
+              generationStatus: "in_progress",
+              createdAt: 1_700_000_000_000,
+            },
+          });
+          expect((yield* takeEvent("message.updated")).message).toMatchObject({
+            text: "Hel",
+            streaming: true,
+          });
+          expect((yield* takeEvent("turn_item.updated")).turnItem).toMatchObject({
+            status: "running",
+            streaming: true,
+            completedAt: null,
+          });
+          yield* notify("history/entryUpdated", {
+            entryId: "answer",
+            patch: [{ op: "append", path: "/content/0/text", value: "lo" }],
+          });
+          const streamed = (yield* takeEvent("message.updated")).message;
+          expect(streamed).toMatchObject({ text: "Hello", streaming: true });
+          expect(millis(streamed.createdAt)).toBe(1_700_000_000_000);
+          yield* notify("history/entryUpdated", {
+            entryId: "answer",
+            patch: [{ op: "replace", path: "/generationStatus", value: "completed" }],
+          });
+          expect((yield* takeEvent("message.updated")).message).toMatchObject({
+            text: "Hello",
+            streaming: false,
+          });
+          expect((yield* takeEvent("turn_item.updated")).turnItem).toMatchObject({
+            type: "assistant_message",
+            status: "completed",
+            streaming: false,
+          });
 
-        // Vibe can end a turn with an entry still in progress: it must still get a final snapshot.
-        yield* notify("history/entryAdded", {
-          entry: {
-            id: "thought",
-            turnId: "native-turn",
+          // Vibe can end a turn with an entry still in progress: it must still get a final snapshot.
+          yield* notify("history/entryAdded", {
+            entry: {
+              id: "thought",
+              turnId: "native-turn",
+              type: "reasoning",
+              text: "Hmm",
+              generationStatus: "in_progress",
+              updatedAt: 1_700_000_000_000,
+            },
+          });
+          expect((yield* takeEvent("turn_item.updated")).turnItem).toMatchObject({
             type: "reasoning",
-            text: "Hmm",
-            generationStatus: "in_progress",
-            updatedAt: 1_700_000_000_000,
-          },
-        });
-        expect((yield* takeEvent("turn_item.updated")).turnItem).toMatchObject({
-          type: "reasoning",
-          streaming: true,
-        });
-        const completedAt = 1_700_000_000_100;
-        yield* notify("turn/completed", {
-          turn: { id: "native-turn", status: "completed", completedAt },
-        });
-        const finalReasoning = (yield* takeEvent("turn_item.updated")).turnItem;
-        expect(finalReasoning).toMatchObject({
-          type: "reasoning",
-          status: "completed",
-          streaming: false,
-        });
-        expect(millis(finalReasoning.completedAt)).toBe(completedAt);
-        const completed = (yield* takeEvent("provider_turn.updated")).providerTurn;
-        expect(completed.status).toBe("completed");
-        expect(completed.startedAt).not.toBeNull();
-        expect(millis(completed.startedAt)).toBe(millis(started.providerTurn.startedAt));
-        expect(millis(completed.completedAt)).toBe(completedAt);
-      }).pipe(Effect.provide(layerTest)),
-    ),
+            streaming: true,
+          });
+          yield* notify("history/entryAdded", {
+            entry: {
+              id: "command",
+              turnId: "native-turn",
+              type: "effect",
+              detail: { kind: "shell", input: { command: "echo hello" } },
+              state: { status: "running", outputText: "hello" },
+            },
+          });
+          expect((yield* takeEvent("turn_item.updated")).turnItem).toMatchObject({
+            type: "command_execution",
+            status: "running",
+          });
+          const completedAt = 1_700_000_000_100;
+          yield* notify(`turn/${status}`, {
+            turn: { id: "native-turn", status, completedAt },
+          });
+          const finalReasoning = (yield* takeEvent("turn_item.updated")).turnItem;
+          expect(finalReasoning).toMatchObject({
+            type: "reasoning",
+            status: "completed",
+            streaming: false,
+          });
+          expect(millis(finalReasoning.completedAt)).toBe(completedAt);
+          expect((yield* takeEvent("turn_item.updated")).turnItem).toMatchObject({
+            type: "command_execution",
+            status: status === "interrupted" ? "cancelled" : "completed",
+          });
+          const completed = (yield* takeEvent("provider_turn.updated")).providerTurn;
+          expect(completed.status).toBe(status);
+          expect(completed.startedAt).not.toBeNull();
+          expect(millis(completed.startedAt)).toBe(millis(started.providerTurn.startedAt));
+          expect(millis(completed.completedAt)).toBe(completedAt);
+        }).pipe(Effect.provide(layerTest)),
+      ),
   );
 
   it.effect("starts one turn at a time with its own selection and rejects stale controls", () =>
@@ -1559,6 +1587,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
         let starts = 0;
         let failNextResume = false;
         let adoptionFailure: "buffered-terminal" | "snapshot-terminal" | undefined;
+        let reconcileFinalAnswer = false;
         let historyEntries: ReadonlyArray<unknown> = [];
         const answer = (turnId: string, text: string, generationStatus: string) => ({
           id: `answer-${turnId}`,
@@ -1592,13 +1621,12 @@ describe("Vibe adapter against an in-memory app-server", () => {
                 result: {
                   state: {
                     session,
-                    eventId: 11,
                     ...(adoptionFailure === "snapshot-terminal"
                       ? {
                           turns: [{ id: "turn-3", sessionId: session.id, status: "completed" }],
                           history: [answer("turn-3", "Final answer", "completed")],
                         }
-                      : { history: [answer("turn-1", "Hello", "in_progress")] }),
+                      : { eventId: 11, history: [answer("turn-1", "Hello", "in_progress")] }),
                   },
                 },
               };
@@ -1608,9 +1636,23 @@ describe("Vibe adapter against an in-memory app-server", () => {
             return { result: { failures: ["Model unavailable"] } };
           }
           if (method === "turn/start") starts += 1;
+          if (method === "session/read" && reconcileFinalAnswer) {
+            reconcileFinalAnswer = false;
+            return {
+              result: {
+                state: {
+                  session: { id: "native-session" },
+                  eventId: 13,
+                  turns: [{ id: "turn-3", sessionId: "native-session", status: "completed" }],
+                  history: [answer("turn-3", "Final answer confirmed", "completed")],
+                },
+              },
+            };
+          }
           if (method === "runtime/read" && adoptionFailure !== undefined) {
             const notificationMode = adoptionFailure;
             adoptionFailure = undefined;
+            reconcileFinalAnswer = notificationMode === "snapshot-terminal";
             return {
               result: { runtime: { bypassToolPermissions: false } },
               ...(notificationMode === "buffered-terminal"
@@ -1649,7 +1691,18 @@ describe("Vibe adapter against an in-memory app-server", () => {
                       },
                     ],
                   }
-                : {}),
+                : {
+                    notifications: [
+                      {
+                        method: "history/entryUpdated",
+                        params: {
+                          sessionId: "native-session",
+                          entryId: "answer-turn-3",
+                          patch: [{ op: "append", path: "/content/0/text", value: " confirmed" }],
+                        },
+                      },
+                    ],
+                  }),
             };
           }
           if (method === "session/history/list") {
@@ -1895,7 +1948,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           (yield* Effect.flip(runtime.resumeThread({ providerThread, runtimePolicy })))._tag,
         ).toBe("ProviderAdapterProtocolError");
         expect((yield* takeEvent("message.updated")).message).toMatchObject({
-          text: "Final answer",
+          text: "Final answer confirmed",
           streaming: false,
         });
         expect((yield* takeEvent("provider_turn.updated")).providerTurn).toMatchObject({
@@ -2107,6 +2160,9 @@ describe("Vibe adapter against an in-memory app-server", () => {
             });
             expect(yield* vibe.takeRequest("session/stop")).toMatchObject({
               sessionId: "native-session",
+            });
+            expect(yield* Effect.flip(Stream.runDrain(runtime.events))).toMatchObject({
+              _tag: "ProviderAdapterProtocolError",
             });
           }
         }).pipe(Effect.provide(layerTest)),
