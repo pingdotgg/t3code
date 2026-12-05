@@ -45,9 +45,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var detailNavigation: WorkspaceColumn { columns?.main ?? secondaryNavigation }
     var chat: ChatController? { conversation(in: detailNavigation) }
     private func conversation(in nav: UINavigationController?) -> ChatController? {
-        guard let nav else { return nil }
-        if nav.topViewController is PairedToolPage { return nav.viewControllers.dropLast().last as? ChatController }
-        return nav.topViewController as? ChatController
+        nav?.viewControllers.last { !($0 is PairedToolPage || $0 is TimelineToolController) } as? ChatController
     }
     private weak var selectedChat: ChatController?
     private var bookmarks: ReadingPositions
@@ -198,6 +196,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private func switchDestination(_ pane: WorkspacePair.Pane) -> ChatDestination {
         let page = pane == .main ? chat : sideChat ?? besideMachine?.chat
+        if let output = page?.navigationController?.topViewController as? TimelineToolController {
+            var target = destination(pane)
+            target.title = output.title ?? target.title
+            return target
+        }
         guard let tool = page?.navigationController?.topViewController as? PairedToolPage,
               let source = tool.tools.source else { return destination(pane) }
         var target = destination(source === chat ? .main : .second)
@@ -213,6 +216,14 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             root.returnButton.show(root.switchDestination(.main))
         } else if let source = root.pairedTool?.tools.source {
             root.coveredChatButton.show(root.destination(source === root.chat ? .second : .main))
+        }
+        for page in [root.chat, root.sideChat ?? root.besideMachine?.chat].compactMap({ $0 }) {
+            guard let output = page.navigationController?.topViewController as? TimelineToolController else { continue }
+            let button = root.switchButton(for: page)
+            let item = output.navigationItem
+            guard item.leftBarButtonItem?.accessibilityLabel != button?.barItem.accessibilityLabel else { continue }
+            item.leftItemsSupplementBackButton = true
+            item.leftBarButtonItem = button?.makeBarItem()
         }
         root.pairedTool?.tools.updateReturnButton()
     }
@@ -235,12 +246,14 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func revealConversation(_ page: ChatController) {
         let root = pairedRoot
+        if root.hasChatPair { root.pairedTool?.close() }
+        else if root.hasInspector { root.closeInspector() }
+        if page.navigationController?.topViewController is TimelineToolController {
+            page.navigationController?.popToViewController(page, animated: false)
+        }
         if root.hasChatPair {
-            root.pairedTool?.close()
             root.used(page)
             root.displayColumns()
-        } else if root.hasInspector {
-            root.closeInspector()
         }
         root.revealChat()
     }
@@ -622,10 +635,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     // A collapsed split can reparent the chat while the detail stack is offscreen.
     func showing(_ controller: ChatController) {
+        updatePairIndicators()
         guard sideChat === controller || (chat === controller && selectedChat !== controller) else { return }
         if let current = project(controller.project.id) { controller.updateProject(current) }
         controller.setConnectionMessage(connectionMessage)
-        updatePairIndicators()
         guard chat === controller else { sessions?.pairChanged(); return }
         selectedChat = controller
         closeInspector()
@@ -668,6 +681,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         DispatchQueue.main.async { [weak self, weak controller] in
             guard let self, let controller, chat === controller, columns == nil, isCollapsed,
                   !(detailNavigation.topViewController is PairedToolPage),
+                  !(detailNavigation.topViewController is TimelineToolController),
                   controller.viewIfLoaded?.window == nil, primaryNavigation.viewIfLoaded?.window != nil else { return }
             saveReadingPosition()
             showPlaceholder()
@@ -804,6 +818,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         guard let columns else { completion?(); return }
         if let sideChat { saveReadingPosition(of: sideChat) }
         pairedTool?.close()
+        for stack in [chat?.navigationController, (sideChat ?? besideMachine?.chat)?.navigationController] {
+            for case let output as TimelineToolController in stack?.viewControllers ?? [] {
+                output.navigationItem.leftBarButtonItem = nil
+            }
+        }
         columns.detach()
         let pages = columns.main.viewControllers
         columns.main.setViewControllers([], animated: false)

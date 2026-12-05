@@ -15,6 +15,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     var canRewind: ((TimelineItem) -> Bool)?
     var onRewind: ((TimelineItem) -> Void)?
     var onOpenAttachment: ((JSON, [JSON]) -> Void)?
+    var showInPane: ((TimelineToolController) -> Bool)?
     var loadItem: ((String) async throws -> JSON)?
     var thumbnail: ((JSON) async -> UIImage?)? {
         didSet { viewIfLoaded?.setNeedsLayout() }
@@ -849,6 +850,10 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private func showDetails(_ item: TimelineItem) {
         let detail = TimelineToolController(item: item, load: loadItem)
         detail.openAttachment = onOpenAttachment
+        if showInPane?(detail) == true { return }
+        detail.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak detail] _ in
+            detail?.dismiss(animated: true)
+        })
         present(UINavigationController(rootViewController: detail), animated: true)
     }
 

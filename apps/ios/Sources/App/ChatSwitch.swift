@@ -77,6 +77,14 @@ final class ChatSwitch {
         ])
     }
 
+    // A pushed result and the chat below it cannot share one navigation item.
+    func makeBarItem() -> UIBarButtonItem {
+        let item = UIBarButtonItem(primaryAction: barItem.primaryAction, menu: barItem.menu)
+        item.accessibilityLabel = barItem.accessibilityLabel
+        item.accessibilityIdentifier = barItem.accessibilityIdentifier
+        return item
+    }
+
     func show(_ next: ChatDestination) {
         guard destination != next else { return }
         destination = next

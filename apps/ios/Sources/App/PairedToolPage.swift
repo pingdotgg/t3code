@@ -126,6 +126,7 @@ final class PairedToolPage: UIViewController {
         super.didMove(toParent: parent)
         if parent == nil {
             detachTools()
+            tools.source?.workspace?.updatePairIndicators()
             tools.source?.viewIfLoaded?.setNeedsLayout()
         } else if isViewLoaded { attachTools() }
     }

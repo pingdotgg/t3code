@@ -360,6 +360,8 @@ final class ChatController: UIViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if view.window == nil && presentedViewController == nil && workspace?.presentedViewController == nil {
+            // Keep receiving this conversation while its command output is open.
+            if navigationController?.topViewController is TimelineToolController { return }
             stop()
             workspace?.returnedToList(from: self)
         }
@@ -418,10 +420,22 @@ final class ChatController: UIViewController {
             guard let self, let threadID else { throw WorkspaceError.unavailable }
             return try await data.item(threadID: threadID, itemID: itemID)
         }
+        timeline.showInPane = { [weak self] detail in
+            guard let self, let workspace, workspace.isPaired, let navigationController,
+                  navigationController.topViewController === self else { return false }
+            workspace.reading(self)
+            detail.onRead = { [weak self] in
+                if let self { self.workspace?.reading(self) }
+            }
+            if #available(iOS 26, *) { detail.navigationItem.subtitle = navigationItem.subtitle ?? environment.name }
+            navigationController.pushViewController(detail, animated: true)
+            workspace.updatePairIndicators()
+            return true
+        }
         timeline.onOpenAttachment = { [weak self] item, siblings in
             guard let self else { return }
             RichToolOutput.present(item, siblings: siblings, rpc: rpc, environment: environment,
-                                   from: self, conversation: outputConversation)
+                                   from: navigationController?.topViewController ?? self, conversation: outputConversation)
         }
         timeline.onSelectItem = { [weak self] item in
             if item.raw["type"] == "proposed_plan", let id = item.raw["planId"].string { self?.prompts.presentPlan(id) }

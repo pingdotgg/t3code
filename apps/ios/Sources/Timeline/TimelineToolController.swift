@@ -4,9 +4,10 @@ import UIKit
 // strips command output from snapshots, so request it only when opened.
 final class TimelineToolController: UIViewController, UITextViewDelegate {
     var openAttachment: ((JSON, [JSON]) -> Void)?
+    var onRead: (() -> Void)?
     private let item: TimelineItem
     private let load: ((String) async throws -> JSON)?
-    private let text = OutputTextView(frame: .zero, textContainer: nil)
+    private let text = AccessibleTextView(frame: .zero, textContainer: nil)
     private var task: Task<Void, Never>?
     private var images: [JSON] = []
 
@@ -15,6 +16,8 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         self.load = load
         super.init(nibName: nil, bundle: nil)
         title = item.title ?? String(localized: "Details")
+        edgesForExtendedLayout = [.bottom]
+        navigationItem.largeTitleDisplayMode = .never
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -29,9 +32,6 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
             openAttachment?(image, images)
         }
         text.isFindInteractionEnabled = true
-        text.searchChanged = { [weak self] searching in
-            self?.navigationController?.setNavigationBarHidden(searching, animated: false)
-        }
         text.keyboardDismissMode = .interactive
         text.keyboardLayoutGuide.usesBottomSafeArea = false
         text.font = outputFont
@@ -58,12 +58,10 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         super.viewDidLoad()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateFont() }
         NotificationCenter.default.addObserver(self, selector: #selector(updateFont), name: ReadingSizes.didChange, object: nil)
-        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
-            self?.dismiss(animated: true)
-        })
         var actions = [
             UIBarButtonItem(systemItem: .search, primaryAction: UIAction { [weak self] _ in
                 self?.text.findInteraction?.presentFindNavigator(showingReplace: false)
+                self?.onRead?()
             }),
             UIBarButtonItem(image: UIImage(systemName: "doc.on.doc"), primaryAction: UIAction(title: String(localized: "Copy")) { [weak self] _ in
                 UIPasteboard.general.string = self?.text.text
@@ -77,10 +75,9 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
         show(fetch: fetch)
     }
 
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        task?.cancel()
-    }
+    deinit { task?.cancel() }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { onRead?() }
 
     private func show(fetch: Bool) {
         task?.cancel()
@@ -159,20 +156,5 @@ final class TimelineToolController: UIViewController, UITextViewDelegate {
             ]))
         }
         return (result, images)
-    }
-}
-
-// The sheet's navigation bar can cover the find field above a split keyboard.
-private final class OutputTextView: AccessibleTextView {
-    var searchChanged: ((Bool) -> Void)?
-
-    override func findInteraction(_ interaction: UIFindInteraction, didBegin session: UIFindSession) {
-        super.findInteraction(interaction, didBegin: session)
-        searchChanged?(true)
-    }
-
-    override func findInteraction(_ interaction: UIFindInteraction, didEnd session: UIFindSession) {
-        super.findInteraction(interaction, didEnd: session)
-        searchChanged?(false)
     }
 }
