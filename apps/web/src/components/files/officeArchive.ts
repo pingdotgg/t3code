@@ -1084,8 +1084,6 @@ export async function boundedArchive(
   const { bytes } = input;
   const spreadsheet = input.kind === "xlsx";
   const openDocument = input.kind === "odt" || input.kind === "ods" || input.kind === "odp";
-  if (bytes.byteLength > OFFICE_PREVIEW_MAX_BYTES)
-    throw new PreviewError({ code: "file-too-large" });
   const entryLimit = input.kind === "epub" ? 8192 : 2048;
   const { encrypted } = checkZipDirectory(bytes, entryLimit);
   const source = encrypted
@@ -1285,7 +1283,11 @@ async function readEncryptedOfficeArchive(
   password?: string,
 ) {
   const archive = new JSZip();
-  const files = await boundedZip(bytes, OFFICE_PREVIEW_MAX_BYTES, { password, maxEntries });
+  const files = await boundedZip(bytes, OFFICE_PREVIEW_MAX_BYTES, {
+    password,
+    maxEntries,
+    maxFileBytes: Infinity,
+  });
   for (const [path, file] of files) {
     if (!file.directory) archive.file(path, file.bytes, { createFolders: false });
   }

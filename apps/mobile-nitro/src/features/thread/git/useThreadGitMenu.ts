@@ -71,7 +71,7 @@ export function compactBranchLabel(value: string, maxLength = 24): string {
   return `${value.slice(0, headEnd)}…${value.slice(tailFrom)}`;
 }
 
-function compactStatus(status: VcsStatusResult | null, resolve: MessageResolver): string {
+export function compactStatus(status: VcsStatusResult | null, resolve: MessageResolver): string {
   if (status === null) return resolve(msg("Checking status"));
   if (!status.isRepo) return resolve(msg("Not a repo"));
   const parts: string[] = [];
@@ -138,7 +138,7 @@ export function statusSummary(status: VcsStatusResult | null, resolve: MessageRe
   return parts.join(" · ");
 }
 
-function quickActionIcon(kind: string, action: string | undefined): string {
+export function quickActionIcon(kind: string, action: string | undefined): string {
   if (kind === "run_pull") return "arrow.down.circle";
   if (kind === "run_action" && action === "commit") return "checkmark.circle";
   if (kind === "run_action" && (action === "push" || action === "commit_push"))

@@ -46,6 +46,31 @@ export function buildModelOptions(
   current: ModelSelection | null,
   projectId: ProjectId | null,
 ): ReadonlyArray<ModelOption> {
+  if (config === null) return computeModelOptions(config, current, projectId);
+  let byArguments = modelOptionsCache.get(config);
+  if (!byArguments) {
+    byArguments = new Map();
+    modelOptionsCache.set(config, byArguments);
+  }
+  const key = JSON.stringify([current?.instanceId ?? null, current?.model ?? null, projectId]);
+  let options = byArguments.get(key);
+  if (!options) {
+    options = computeModelOptions(config, current, projectId);
+    byArguments.set(key, options);
+  }
+  return options;
+}
+
+// A config is replaced, never changed, when the server pushes one. The composer, its menus and
+// the picker each rebuild options on every render for every model offered, hundreds with some
+// providers.
+const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+
+function computeModelOptions(
+  config: ServerConfig | null,
+  current: ModelSelection | null,
+  projectId: ProjectId | null,
+): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
   const usable = (provider: Provider) =>
     (!isProviderDriverKind(provider.driver) ||
