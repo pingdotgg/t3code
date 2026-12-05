@@ -2,8 +2,9 @@ import type { ExpoConfig } from "expo/config";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { FORK_MOBILE } from "./app.config.fork.ts"; // fork: mobile-channel
 
-type AppVariant = "development" | "preview" | "production";
+type AppVariant = "development" | "preview" | "production" | "fork"; // fork: mobile-channel
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
@@ -94,6 +95,15 @@ const VARIANT_CONFIG = {
     relyingParty: "clerk.t3.codes",
     assets: PREVIEW_ASSETS,
   },
+  // fork: mobile-channel
+  fork: {
+    appName: FORK_MOBILE.appName,
+    scheme: FORK_MOBILE.scheme,
+    iosBundleIdentifier: FORK_MOBILE.bundleIdentifier,
+    androidPackage: FORK_MOBILE.bundleIdentifier,
+    relyingParty: "clerk.t3.codes",
+    assets: PREVIEW_ASSETS,
+  },
   production: {
     appName: "T3 Code",
     scheme: "t3code",
@@ -109,6 +119,7 @@ function resolveAppVariant(value: string | undefined): AppVariant {
     case "development":
     case "preview":
     case "production":
+    case "fork": // fork: mobile-channel
       return value;
     case undefined:
       return "production";
@@ -241,7 +252,7 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 const config: ExpoConfig = {
   name: variant.appName,
-  slug: "t3-code",
+  slug: APP_VARIANT === "fork" ? FORK_MOBILE.expoSlug : "t3-code", // fork: mobile-channel
   platforms: ["ios", "android"],
   scheme: variant.scheme,
   version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.1",
@@ -254,7 +265,7 @@ const config: ExpoConfig = {
   userInterfaceStyle: "automatic",
   updates: {
     enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
-    url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+    url: `https://u.expo.dev/${APP_VARIANT === "fork" ? FORK_MOBILE.expoProjectId : "d763fcb8-d37c-41ea-a773-b54a0ab4a454"}`, // fork: mobile-channel
     checkAutomatically: "ON_LOAD",
     fallbackToCacheTimeout: 0,
   },
@@ -512,11 +523,14 @@ const config: ExpoConfig = {
       tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
     },
     eas: {
-      projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+      projectId:
+        APP_VARIANT === "fork" // fork: mobile-channel
+          ? FORK_MOBILE.expoProjectId
+          : "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
       observe: { endpointUrl: observeEndpointUrl },
     },
   },
-  owner: "pingdotgg",
+  owner: APP_VARIANT === "fork" ? FORK_MOBILE.expoOwner : "pingdotgg", // fork: mobile-channel
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
     reactCompiler: true,

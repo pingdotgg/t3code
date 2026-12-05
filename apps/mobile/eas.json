@@ -79,6 +79,19 @@
       "ios": {
         "image": "macos-tahoe-26.6-xcode-27.1"
       }
+    },
+    "fork": {
+      "corepack": true,
+      "env": {
+        "APP_VARIANT": "fork",
+        "NODE_OPTIONS": "--max-old-space-size=4096"
+      },
+      "channel": "fork",
+      "distribution": "store",
+      "autoIncrement": true,
+      "ios": {
+        "image": "macos-tahoe-26.6-xcode-27.1"
+      }
     }
   },
   "submit": {
@@ -91,6 +104,12 @@
       },
       "android": {
         "track": "internal"
+      }
+    },
+    "fork": {
+      "ios": {
+        "ascAppId": "REPLACE_ONCE_APP_RECORD_EXISTS",
+        "appleTeamId": "458KZD965T"
       }
     }
   }
