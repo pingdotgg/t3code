@@ -608,6 +608,7 @@ function useChatMarkdownState(
     skills = EMPTY_MARKDOWN_SKILLS,
     onUseArtifactTemplate,
     onRunShellCommand,
+    streamingId,
     imageBaseDir,
     workspaceMutationId,
     onImageExpand,
@@ -1157,6 +1158,7 @@ function useChatMarkdownState(
     onTaskListChange,
     onUseArtifactTemplate,
     onRunShellCommand,
+    streamingId,
     openChangeRequestLink,
     startDeferredLinkOpen,
     openIssueLink,
@@ -1919,6 +1921,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
       isStreaming,
       onRunShellCommand,
       previewMarkdownFences,
+      threadRef,
+      streamingId,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const codeBlock = extractCodeBlock(children);
@@ -1985,6 +1989,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
         language={language}
         fenceTitle={fenceTitle}
         theme={resolvedTheme}
+        threadRef={threadRef}
+        messageId={streamingId}
+        blockOffset={node?.position?.start.offset}
         onRunShellCommand={
           onRunShellCommand && !isStreaming && isClosedCodeFence(node, text, codeBlock.code)
             ? onRunShellCommand

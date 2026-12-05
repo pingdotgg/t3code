@@ -1,3 +1,4 @@
+import { isInlineTerminalId } from "../../lib/inlineTerminal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -159,7 +160,8 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       // Reuse them before allocating a shell from the still-empty UI state.
       // The server lists a closing terminal until its close finishes, which would end the reopen.
       const closingIds = new Set(closingTerminalIds(activeThreadRef));
-      const isReusable = (id: string) => !panelTerminalIds.has(id) && !closingIds.has(id);
+      const isReusable = (id: string) =>
+        !panelTerminalIds.has(id) && !closingIds.has(id) && !isInlineTerminalId(id);
       const existingTerminalId =
         runningTerminalIds.find(isReusable) ?? activeServerOrderedTerminalIds.find(isReusable);
       if (existingTerminalId !== undefined) {
