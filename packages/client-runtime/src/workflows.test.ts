@@ -216,13 +216,29 @@ describe("applyWorkflowRunsUpdate", () => {
 });
 
 describe("workflowRunRefreshKey", () => {
-  it("reads an ended run again only when it changes, and one under way on any change", () => {
-    const snapshot = (runs: ReadonlyArray<WorkflowRun>) => ({ workflows: [], runs, questions: [] });
-    const ended = run("old", { endedAt: at(5), updatedAt: at(5) });
-    const before = snapshot([ended, run("busy", { updatedAt: at(6) })]);
-    const after = snapshot([ended, run("busy", { updatedAt: at(7) })]);
-    expect(workflowRunRefreshKey(before, "old")).toBe(workflowRunRefreshKey(after, "old"));
-    expect(workflowRunRefreshKey(before, "busy")).not.toBe(workflowRunRefreshKey(after, "busy"));
+  it("reads a run again on its own changes, and a paused run on any change", () => {
+    const before = applyWorkflowRunsUpdate(undefined, {
+      workflows: [],
+      runs: [
+        run("busy", { updatedAt: at(6) }),
+        run("other", { updatedAt: at(6) }),
+        run("paused", { status: "paused", updatedAt: at(5) }),
+      ],
+      questions: [],
+    });
+    const after = applyWorkflowRunsUpdate(before, {
+      _tag: "changed",
+      runs: [run("other", { updatedAt: at(7) })],
+      removed: [],
+      questions: [],
+      closed: [],
+    });
+    expect(workflowRunRefreshKey(before, "busy")).toBe(workflowRunRefreshKey(after, "busy"));
+    expect(workflowRunRefreshKey(before, "other")).not.toBe(workflowRunRefreshKey(after, "other"));
+    // A paused run keeps its pause time, so steps beside it cannot move its key.
+    expect(workflowRunRefreshKey(before, "paused")).not.toBe(
+      workflowRunRefreshKey(after, "paused"),
+    );
   });
 });
 

@@ -87,7 +87,12 @@ it.effect("a run still waits while one of the things it started side by side is 
         }),
       );
       const now = Effect.map(store.run("r1"), (run) => [run?.status, run?.detail]);
+      const updatedAt = Effect.map(store.run("r1"), (run) => run?.updated_at);
+      const started = yield* updatedAt;
+      yield* TestClock.adjust("1 second");
       yield* store.stepStarted("r1", "left", "agent");
+      // Clients read a run again when its updated_at moves, so a step write has to move it.
+      assert.notEqual(yield* updatedAt, started);
       yield* store.stepStarted("r1", "right", "agent");
       yield* store.stepStarted("r1", "approve", "ask");
       yield* store.runStatus("r1", "waiting", "agent left");
@@ -109,6 +114,8 @@ it.effect("a run still waits while one of the things it started side by side is 
       yield* store.stepStarted("r1", "beside", "agent");
       yield* store.stepStarted("r1", "later", "wait");
       yield* store.runPaused("r1", "again gave up", true);
+      const pausedAt = yield* updatedAt;
+      yield* TestClock.adjust("1 second");
       yield* store.stepEnded("r1", "beside", "completed", null);
       yield* store.runResumed("r1");
       yield* store.runStatus("r1", "waiting", "later");
@@ -117,8 +124,9 @@ it.effect("a run still waits while one of the things it started side by side is 
         [paused?.status, paused?.detail, Number(paused?.pauses), Number(paused?.held)],
         ["paused", "again gave up", 1, 1],
       );
-      // The sweep's resume is for the pause it read, not for one that came after it.
-      assert.isTrue(yield* store.runUnpaused("r1"));
+      // The sweep's resume is for the pause it read, not for one that came after it. Steps that
+      // ended beside the pause kept its time, so the sweep still finds it.
+      assert.isTrue(yield* store.runUnpaused("r1", { pauses: 1, updatedAt: pausedAt ?? "" }));
       yield* store.runPaused("r1", "gave up again");
       assert.isFalse(
         yield* store.runUnpaused("r1", { pauses: 1, updatedAt: paused?.updated_at ?? "" }),
@@ -858,13 +866,18 @@ it.effect("a pool lets in no more than the smallest limit of those inside it", (
 it.effect("a run paused again before its places came back keeps nobody waiting", () =>
   withStore(
     Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
       const { ask, pause, resume, leave } = yield* pools(["a", "y", "z"]);
       assert.isTrue(yield* ask("a", "lock", 1));
       yield* pause("a");
       assert.isTrue(yield* ask("y", "lock", 1));
       assert.deepStrictEqual(yield* resume("a"), []);
       yield* pause("a");
+      const pausedAt = (yield* store.run("a"))?.updated_at;
+      yield* TestClock.adjust("1 second");
       assert.deepStrictEqual(yield* leave("y", "lock"), []);
+      // The queue moved, but a paused run keeps its pause time for the sweep.
+      assert.equal((yield* store.run("a"))?.updated_at, pausedAt);
       assert.isTrue(yield* ask("z", "lock", 1));
       assert.deepStrictEqual(yield* resume("a"), []);
       assert.deepStrictEqual(yield* leave("z", "lock"), ["a/lock"]);
