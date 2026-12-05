@@ -154,6 +154,8 @@ import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes";
 import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
+  isOutdatedReviewComment,
+  unchangedCommentMoves,
   usePendingReviewComments,
   usePullRequestReviewStore,
   type PendingReviewComment,
@@ -204,6 +206,8 @@ interface DiffSlice {
   readonly truncated: boolean;
   readonly nextCursor: string | null;
   readonly omittedFileStats: ReadonlyArray<PullRequestOmittedFileStat>;
+  /** The head the pull request reported when this page arrived; review positions point into it. */
+  readonly headSha: string | undefined;
 }
 
 // Show host counts outside the shadow root; hunk totals are zero when hosts withhold hunks.
@@ -241,6 +245,10 @@ type DiffModel = {
   readonly parsedSlices: ReadonlyArray<RenderablePatch | null>;
   readonly loadedFiles: ReadonlyArray<Extract<RenderablePatch, { kind: "files" }>["files"][number]>;
   readonly sourceFileStats: ReadonlyMap<string, ReturnType<typeof getDiffLineStat>>;
+  /** The head of the page each file arrived on. */
+  readonly fileHeadShas: ReadonlyMap<string, string | undefined>;
+  /** Each paged file's unfiltered diff, so a whitespace toggle does not count as a change. */
+  readonly sourceFileVersions: ReadonlyMap<string, number>;
 };
 const diffModels = new WeakMap<ReadonlyArray<DiffSlice>, Map<string, DiffModel>>();
 const patchHashes = new WeakMap<DiffSlice, number>();
@@ -265,6 +273,25 @@ function diffModel(
   });
   const model: DiffModel = {
     parsedSlices,
+    fileHeadShas: new Map(
+      parsedSlices.flatMap((parsed, index) =>
+        parsed?.kind === "files"
+          ? parsed.files.map((file) => [resolveFileDiffPath(file), slices[index]?.headSha] as const)
+          : [],
+      ),
+    ),
+    sourceFileVersions: new Map(
+      parsedSlices.flatMap((parsed) =>
+        parsed?.kind === "files"
+          ? parsed.sourceFiles.flatMap((file) =>
+              // A withheld file's placeholder has no hunks and fingerprints the same across pushes.
+              file.hunks.length === 0
+                ? []
+                : [[resolveFileDiffPath(file), buildFileDiffContentVersion(file)] as const],
+            )
+          : [],
+      ),
+    ),
     loadedFiles: orderDiffFilesForReview(
       parsedSlices.flatMap((parsed) => (parsed?.kind === "files" ? parsed.files : [])),
       resolveFileDiffPath,
@@ -585,6 +612,7 @@ function PullRequestCodeTab({
         truncated: data.truncated,
         nextCursor: data.nextCursor,
         omittedFileStats: data.omittedFileStats ?? [],
+        headSha: detail.headSha,
       };
       const index = slices.findIndex((slice) => slice.cursor === cursor);
       if (index === -1) {
@@ -608,7 +636,12 @@ function PullRequestCodeTab({
           );
         })
       ) {
-        return previous;
+        if (existing.headSha === next.headSha) return previous;
+        // Only this page was refetched; later pages may differ at the new head.
+        return {
+          ...previous,
+          slices: [...slices.slice(0, index), { ...existing, headSha: next.headSha }],
+        };
       }
       // Drop later slices when replacing a changed page; their cursors target the old diff.
       return { key: scopeKey, cursor, slices: [...slices.slice(0, index), next] };
@@ -624,6 +657,7 @@ function PullRequestCodeTab({
   const pendingComments = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
   const removeComment = usePullRequestReviewStore((store) => store.removeComment);
+  const moveComments = usePullRequestReviewStore((store) => store.moveComments);
   const replyToThread = useAtomCommand(pullRequestEnvironment.replyToThread, {
     reportFailure: false,
   });
@@ -706,7 +740,10 @@ function PullRequestCodeTab({
     reply: hostReview.reply && detail.viewerPermissions.comment,
     resolve: hostReview.resolve && detail.viewerPermissions.resolve,
   };
-  const canCommentOnLines = review.inlineComment && commit === null;
+  // Pages fetched across a push mix revisions; their positions cannot be saved as one head.
+  const diffHeadShas = new Set(loadedSlices.map((slice) => slice.headSha));
+  const [diffHeadSha] = diffHeadShas;
+  const canCommentOnLines = review.inlineComment && commit === null && diffHeadShas.size <= 1;
   const rangeComments = hostReview.rangeComment === true;
   // Agent context is local, so it does not require host comment permission.
   const canSelectLines =
@@ -715,7 +752,37 @@ function PullRequestCodeTab({
     parsedSlices,
     loadedFiles: pagedFiles,
     sourceFileStats,
+    fileHeadShas,
+    sourceFileVersions,
   } = diffModel(loadedSlices, `pull-request:${scopeKey}:${ignoreWhitespace}`, ignoreWhitespace);
+  // A failed refetch keeps showing the cached page, which may predate the head it is tagged with.
+  const diffFresh = !diffQuery.isPending && diffQuery.error === null;
+  const latestHeadSha = detail.headSha;
+  // A tab with a stale head would move comments back; moving each once breaks the cross-tab loop.
+  const movedCommentIds = useRef(new Set<string>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves persisted comments to a newer head once their file's loaded diff proves the lines unchanged
+  useEffect(() => {
+    if (commit !== null || !diffFresh || latestHeadSha === undefined) return;
+    const moved = unchangedCommentMoves(
+      pendingComments,
+      latestHeadSha,
+      fileHeadShas,
+      sourceFileVersions,
+    ).filter((id) => !movedCommentIds.current.has(id));
+    if (moved.length === 0) return;
+    for (const id of moved) movedCommentIds.current.add(id);
+    moveComments(reviewKey, moved, latestHeadSha);
+  }, [
+    commit,
+    diffFresh,
+    latestHeadSha,
+    pendingComments,
+    fileHeadShas,
+    sourceFileVersions,
+    moveComments,
+    reviewKey,
+    movedCommentIds,
+  ]);
   const withheldResults = useAtomValue(
     withheldFileDiffsAtom(
       JSON.stringify({ environmentId, input: withheldInput, paths: withheldPaths }),
@@ -743,6 +810,7 @@ function PullRequestCodeTab({
         truncated: false,
         nextCursor: null,
         omittedFileStats: [],
+        headSha: undefined,
       },
       `pull-request:${scopeKey}:withheld:${path}`,
       // Cut lines can match up to the cut and differ after it; hiding them would drop changes.
@@ -903,8 +971,9 @@ function PullRequestCodeTab({
       groupAt(thread.side, thread.line).threads.push(thread);
     }
     if (commit === null) {
+      const fileHeadSha = fileHeadShas.has(path) ? fileHeadShas.get(path) : diffHeadSha;
       for (const comment of pendingComments) {
-        if (comment.path !== path) continue;
+        if (comment.path !== path || isOutdatedReviewComment(comment, fileHeadSha)) continue;
         const anchor = getReviewPositionAnchor(comment.position);
         groupAt(anchor.side, anchor.line).pending.push(comment);
       }
@@ -1410,6 +1479,7 @@ function PullRequestCodeTab({
           kind="draft"
           rangeLabel={`${draft.path}:${getReviewPositionAnchor(draft.position).line}`}
           completionScope={canCommentOnLines ? completionScope : null}
+          pending={canCommentOnLines && !diffFresh}
           submitLabel={canCommentOnLines ? gt`Add to review` : gt`Add to agent`}
           {...(canCommentOnLines && onAddToAgentSelection
             ? {
@@ -1435,8 +1505,12 @@ function PullRequestCodeTab({
               }
               return;
             }
+            if (!diffFresh) return;
+            const fileVersion = sourceFileVersions.get(draft.path);
             addComment(reviewKey, {
               id: nextPendingReviewCommentId(),
+              ...(diffHeadSha === undefined ? {} : { headSha: diffHeadSha }),
+              ...(fileVersion === undefined ? {} : { fileVersion }),
               path: draft.path,
               ...(draft.oldPath === null ? {} : { oldPath: draft.oldPath }),
               ...(draft.startPosition === undefined ? {} : { startPosition: draft.startPosition }),

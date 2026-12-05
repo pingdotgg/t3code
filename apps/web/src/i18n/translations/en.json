@@ -22438,5 +22438,25 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "09ec1e518fd607c6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "The branch changed since you wrote ",
+          ["count"],
+          " line comment. Its line may now point at different code."
+        ],
+        "other": [
+          "The branch changed since you wrote ",
+          ["count"],
+          " line comments. Their lines may now point at different code."
+        ]
+      }
+    ]
+  ],
+  "963a26048841b817": "Discard outdated comments",
+  "504fc794a3ea0a6b": "Load the new commits to submit line comments written on them."
 }

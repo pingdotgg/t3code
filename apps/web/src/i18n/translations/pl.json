@@ -24367,5 +24367,35 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]]
+  "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "09ec1e518fd607c6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Gałąź zmieniła się od czasu napisania ",
+          ["count"],
+          " komentarza do wiersza. Jego wiersz może teraz wskazywać inny kod."
+        ],
+        "few": [
+          "Gałąź zmieniła się od czasu napisania ",
+          ["count"],
+          " komentarzy do wierszy. Ich wiersze mogą teraz wskazywać inny kod."
+        ],
+        "many": [
+          "Gałąź zmieniła się od czasu napisania ",
+          ["count"],
+          " komentarzy do wierszy. Ich wiersze mogą teraz wskazywać inny kod."
+        ],
+        "other": [
+          "Gałąź zmieniła się od czasu napisania ",
+          ["count"],
+          " komentarza do wierszy. Ich wiersze mogą teraz wskazywać inny kod."
+        ]
+      }
+    ]
+  ],
+  "963a26048841b817": "Odrzuć nieaktualne komentarze",
+  "504fc794a3ea0a6b": "Wczytaj nowe commity, aby wysłać napisane do nich komentarze do wierszy."
 }

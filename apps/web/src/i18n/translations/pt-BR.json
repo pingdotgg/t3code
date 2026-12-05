@@ -22746,5 +22746,25 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "09ec1e518fd607c6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "A branch mudou desde que você escreveu ",
+          ["count"],
+          " comentário de linha. A linha dele pode agora apontar para outro código."
+        ],
+        "other": [
+          "A branch mudou desde que você escreveu ",
+          ["count"],
+          " comentários de linha. As linhas deles podem agora apontar para outro código."
+        ]
+      }
+    ]
+  ],
+  "963a26048841b817": "Descartar comentários desatualizados",
+  "504fc794a3ea0a6b": "Carregue os novos commits para enviar os comentários de linha escritos neles."
 }

@@ -7,7 +7,13 @@ import { subscribeLocalStorageKey } from "../../hooks/useLocalStorage";
 import { resolveStorage } from "../../lib/storage";
 import { randomUUID } from "../../lib/utils";
 
-export type PendingReviewComment = PullRequestReviewCommentDraft & { readonly id: string };
+export type PendingReviewComment = PullRequestReviewCommentDraft & {
+  readonly id: string;
+  /** The head its positions point into; absent for hosts that report none. */
+  readonly headSha?: string;
+  /** Its file's diff when written; an unchanged diff keeps the positions valid at a later head. */
+  readonly fileVersion?: number;
+};
 
 // Content-derived ids can collide across comments, and a counter restarts below persisted ids.
 export function nextPendingReviewCommentId(): string {
@@ -30,6 +36,7 @@ interface PullRequestReviewStoreState {
   readonly addComment: (key: string, comment: PendingReviewComment) => void;
   readonly removeComment: (key: string, commentId: string) => void;
   readonly removeComments: (key: string, commentIds: ReadonlyArray<string>) => void;
+  readonly moveComments: (key: string, commentIds: ReadonlyArray<string>, headSha: string) => void;
   readonly clear: (key: string) => void;
   readonly setCommentBody: (key: string, body: string) => void;
   readonly clearCommentBody: (key: string, submittedBody: string) => void;
@@ -41,7 +48,10 @@ const EMPTY: ReadonlyArray<PendingReviewComment> = [];
 
 const isCommentDraft = Schema.is(PullRequestReviewCommentDraft);
 const isPendingComment = (entry: unknown): entry is PendingReviewComment =>
-  isCommentDraft(entry) && typeof (entry as { id?: unknown }).id === "string";
+  isCommentDraft(entry) &&
+  typeof (entry as { id?: unknown }).id === "string" &&
+  ["string", "undefined"].includes(typeof (entry as { headSha?: unknown }).headSha) &&
+  ["number", "undefined"].includes(typeof (entry as { fileVersion?: unknown }).fileVersion);
 
 type PersistedReviewDrafts = Pick<
   PullRequestReviewStoreState,
@@ -92,6 +102,18 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
           if (remaining.length > 0) return { drafts: { ...state.drafts, [key]: remaining } };
           const { [key]: _removed, ...rest } = state.drafts;
           return { drafts: rest };
+        }),
+      moveComments: (key, commentIds, headSha) =>
+        set((state) => {
+          const moved = new Set(commentIds);
+          const comments = state.drafts[key];
+          if (comments === undefined) return state;
+          return {
+            drafts: {
+              ...state.drafts,
+              [key]: comments.map((entry) => (moved.has(entry.id) ? { ...entry, headSha } : entry)),
+            },
+          };
         }),
       clear: (key) =>
         set((state) => {
@@ -145,4 +167,32 @@ export function usePendingReviewComments(
   return usePullRequestReviewStore(
     (store) => store.drafts[pullRequestReviewKey(reference)] ?? EMPTY,
   );
+}
+
+/** Positions point into a head; after a push they may land on different code. */
+export function isOutdatedReviewComment(
+  comment: PendingReviewComment,
+  headSha: string | undefined,
+) {
+  // Comments saved before heads were recorded, or on hosts that report none, are unknown, not outdated.
+  return comment.headSha !== undefined && comment.headSha !== headSha;
+}
+
+/** Comments from an older head whose file diff is unchanged on a page at `headSha`. */
+export function unchangedCommentMoves(
+  comments: ReadonlyArray<PendingReviewComment>,
+  headSha: string,
+  fileHeadShas: ReadonlyMap<string, string | undefined>,
+  fileVersions: ReadonlyMap<string, number>,
+): ReadonlyArray<string> {
+  return comments.flatMap((comment) => {
+    const fileVersion = fileVersions.get(comment.path);
+    return comment.headSha !== undefined &&
+      comment.headSha !== headSha &&
+      fileHeadShas.get(comment.path) === headSha &&
+      fileVersion !== undefined &&
+      comment.fileVersion === fileVersion
+      ? [comment.id]
+      : [];
+  });
 }

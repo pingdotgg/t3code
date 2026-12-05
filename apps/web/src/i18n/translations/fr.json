@@ -22841,5 +22841,25 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "09ec1e518fd607c6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "La branche a changé depuis que vous avez écrit ",
+          ["count"],
+          " commentaire de ligne. Sa ligne peut désormais pointer vers un autre code."
+        ],
+        "other": [
+          "La branche a changé depuis que vous avez écrit ",
+          ["count"],
+          " commentaires de ligne. Leurs lignes peuvent désormais pointer vers un autre code."
+        ]
+      }
+    ]
+  ],
+  "963a26048841b817": "Supprimer les commentaires obsolètes",
+  "504fc794a3ea0a6b": "Chargez les nouveaux commits pour envoyer les commentaires de ligne écrits dessus."
 }

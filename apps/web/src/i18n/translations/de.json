@@ -22798,5 +22798,25 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "09ec1e518fd607c6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Der Branch hat sich geändert, seit du ",
+          ["count"],
+          " Zeilenkommentar geschrieben hast. Seine Zeile zeigt jetzt möglicherweise auf anderen Code."
+        ],
+        "other": [
+          "Der Branch hat sich geändert, seit du ",
+          ["count"],
+          " Zeilenkommentare geschrieben hast. Ihre Zeilen zeigen jetzt möglicherweise auf anderen Code."
+        ]
+      }
+    ]
+  ],
+  "963a26048841b817": "Veraltete Kommentare verwerfen",
+  "504fc794a3ea0a6b": "Lade die neuen Commits, um Zeilenkommentare zu senden, die du darauf geschrieben hast."
 }

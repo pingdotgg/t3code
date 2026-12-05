@@ -22730,5 +22730,25 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"]
+  "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
+  "09ec1e518fd607c6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "La rama cambió desde que escribiste ",
+          ["count"],
+          " comentario de línea. Su línea puede apuntar ahora a otro código."
+        ],
+        "other": [
+          "La rama cambió desde que escribiste ",
+          ["count"],
+          " comentarios de línea. Sus líneas pueden apuntar ahora a otro código."
+        ]
+      }
+    ]
+  ],
+  "963a26048841b817": "Descartar comentarios obsoletos",
+  "504fc794a3ea0a6b": "Carga los nuevos commits para enviar los comentarios de línea escritos sobre ellos."
 }

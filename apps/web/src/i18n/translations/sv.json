@@ -22583,5 +22583,25 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "09ec1e518fd607c6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Grenen har ändrats sedan du skrev ",
+          ["count"],
+          " radkommentar. Dess rad kan nu peka på annan kod."
+        ],
+        "other": [
+          "Grenen har ändrats sedan du skrev ",
+          ["count"],
+          " radkommentarer. Deras rader kan nu peka på annan kod."
+        ]
+      }
+    ]
+  ],
+  "963a26048841b817": "Släng inaktuella kommentarer",
+  "504fc794a3ea0a6b": "Läs in de nya committarna för att skicka radkommentarer som skrivits på dem."
 }
