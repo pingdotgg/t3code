@@ -1254,6 +1254,61 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       });
     }),
   );
+
+  it.effect("clears cached limits when a health check finds a different Google account email", () =>
+    Effect.gen(function* () {
+      const aliceLimits: ServerProviderUsageLimits = {
+        checkedAt: "2026-10-09T12:00:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 25 }],
+      };
+      const bobLimits: ServerProviderUsageLimits = {
+        checkedAt: "2026-10-09T12:01:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 80 }],
+      };
+      const emailRef = yield* Ref.make<string | undefined>("alice@example.com");
+      const bobReadStarted = yield* Deferred.make<void>();
+      const bobReadResult = yield* Deferred.make<ServerProviderUsageLimits>();
+      const usageRef = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
+        Effect.succeed(aliceLimits),
+      );
+      const harness = yield* makeHarness({
+        auth: { type: "oauth-personal", label: "Google account" },
+        readAccountEmail: Ref.get(emailRef),
+        probeUsage: Ref.get(usageRef).pipe(Effect.flatten),
+      });
+      const alicePublished = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      yield* harness.initialize;
+      expect((yield* alicePublished)?.usageLimits).toEqual(aliceLimits);
+
+      // Same email (case-insensitive) and transient unreadable token keep cached email and limits.
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      yield* Ref.set(emailRef, "ALICE@EXAMPLE.COM");
+      expect((yield* harness.provider.snapshot.refresh).usageLimits).toEqual(aliceLimits);
+      yield* Ref.set(emailRef, undefined);
+      const unreadable = yield* harness.provider.snapshot.refresh;
+      expect(unreadable.auth.email).toBe("ALICE@EXAMPLE.COM");
+      expect(unreadable.usageLimits).toEqual(aliceLimits);
+
+      // A failed sign-in writes Bob's token without calling onSignedIn: the next health check drops
+      // Alice's limits immediately and starts a fresh quota read for Bob.
+      yield* Ref.set(emailRef, "bob@example.com");
+      yield* Ref.set(
+        usageRef,
+        Deferred.succeed(bobReadStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(bobReadResult)),
+        ),
+      );
+      const bobPublished = yield* harness.nextPublish(
+        (snapshot) => snapshot.usageLimits?.checkedAt === bobLimits.checkedAt,
+      );
+      const switched = yield* harness.provider.snapshot.refresh;
+      expect(switched.auth.email).toBe("bob@example.com");
+      expect(switched.usageLimits).toBeUndefined();
+      yield* Deferred.await(bobReadStarted);
+      yield* Deferred.succeed(bobReadResult, bobLimits);
+      expect((yield* bobPublished)?.usageLimits).toEqual(bobLimits);
+    }),
+  );
 });
 
 it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
