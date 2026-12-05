@@ -15,6 +15,7 @@ import {
   DraftId,
   composerTargetKey,
   useComposerDraftStore,
+  type ComposerFileAttachment,
 } from "../../composerDraftStore";
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
@@ -72,6 +73,51 @@ const compress = async (source: File) => {
 };
 const visiblePreparing = (targetKey: string) =>
   getPreparingComposerImages(targetKey).filter((image) => !image.hidden);
+
+function PasteHarness(props: {
+  readonly prompt: string;
+  readonly insertAttachmentReferences: (
+    references: ReadonlyArray<ComposerContextReference>,
+  ) => boolean;
+  readonly onIntake: (intake: Intake) => void;
+}) {
+  const intake = useComposerAttachmentIntake({
+    activeThreadId: ThreadId.make("thread-paste"),
+    activePendingProgress: null,
+    activePendingIsResponding: false,
+    pendingUserInputs: [],
+    supportsQuestionAttachments: false,
+    isLiteralPendingAnswer: false,
+    projectSelectionRequired: false,
+    questionAttachmentTarget: null,
+    attachmentTargetKey: "thread-paste",
+    fileStagingLimit: 1_000_000,
+    promptRef: { current: props.prompt },
+    composerImagesRef: { current: [] },
+    composerFilesRef: { current: [] },
+    composerEditorRef: { current: null },
+    isRevertingCheckpointRef: { current: false },
+    setThreadError: () => {},
+    countReservedAttachments: () => 0,
+    addComposerImage: (image: ComposerImageAttachment) => [image.id],
+    addComposerImagesToDraft: (images: ComposerImageAttachment[]) => images.map(({ id }) => id),
+    addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+      const ids = files.map(({ id }) => id);
+      return { addedIds: ids, committedIds: ids };
+    },
+    removeComposerImageFromDraft: () => {},
+    insertAttachmentReferences: props.insertAttachmentReferences,
+  });
+  props.onIntake(intake);
+  return null;
+}
+
+const PNG = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+  ),
+  (char) => char.charCodeAt(0),
+);
 
 it.each(["available", "full", "duplicate"] as const)(
   "finishes a cancelled question's screenshot and handles a waiting send (%s)",
