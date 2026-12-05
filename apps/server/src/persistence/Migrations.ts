@@ -6,6 +6,7 @@ import * as Ref from "effect/Ref";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
+  DATABASE_MIGRATIONS_FAILED_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@l3tools/shared/databaseMigrationLog";
@@ -340,22 +341,36 @@ const staleForkMigrationIsForeign =
   new Map<number, string>(migrationManifest).get(STALE_FORK_MIGRATION.id) !==
   STALE_FORK_MIGRATION.name;
 
-// The table that fork migration created; only this exact shape proves the row is the fork's.
-const STALE_FORK_COLUMNS = "device_id,push_token,registered_at,session_id";
+// The table that fork migration created; only this exact shape, with no hidden or generated
+// columns, proves the row is the fork's.
+const STALE_FORK_COLUMNS = "device_id:0,push_token:0,registered_at:0,session_id:0";
 
 /** Whether the ledger holds the fork's row and the fork's table backs it. Needs the ledger. */
 const hasStaleForkMigration = Effect.fn("hasStaleForkMigration")(function* () {
   if (!staleForkMigrationIsForeign) return false;
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ readonly ledgerRows: number; readonly columns: string | null }>`
+  const rows = yield* sql<{
+    readonly ledgerRows: number;
+    readonly ordinaryTables: number;
+    readonly columns: string | null;
+  }>`
     SELECT
       (SELECT COUNT(*) FROM effect_sql_migrations
         WHERE migration_id = ${STALE_FORK_MIGRATION.id} AND name = ${STALE_FORK_MIGRATION.name})
         AS "ledgerRows",
-      (SELECT group_concat(name, ',') FROM
-        (SELECT name FROM pragma_table_info('mobile_push_devices') ORDER BY name)) AS "columns"
+      (SELECT COUNT(*) FROM sqlite_schema
+        WHERE type = 'table' AND name = 'mobile_push_devices' AND sql LIKE 'CREATE TABLE%')
+        AS "ordinaryTables",
+      (SELECT group_concat(name || ':' || hidden, ',') FROM
+        (SELECT name, hidden FROM pragma_table_xinfo('mobile_push_devices') ORDER BY name))
+        AS "columns"
   `;
-  return (rows[0]?.ledgerRows ?? 0) > 0 && rows[0]?.columns === STALE_FORK_COLUMNS;
+  const row = rows[0];
+  return (
+    (row?.ledgerRows ?? 0) > 0 &&
+    (row?.ordinaryTables ?? 0) > 0 &&
+    row?.columns === STALE_FORK_COLUMNS
+  );
 });
 
 const forgetStaleForkMigration = Effect.fn("forgetStaleForkMigration")(function* () {
@@ -415,16 +430,24 @@ export interface RunMigrationsOptions {
   readonly toMigrationInclusive?: number | undefined;
 }
 
-export const runMigrations = Effect.fn("runMigrations")(function* ({
-  toMigrationInclusive,
-}: RunMigrationsOptions = {}) {
-  const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  // The desktop waits past its readiness budget until the finished line follows this one.
+export const runMigrations = Effect.fn("runMigrations")(function* (
+  options: RunMigrationsOptions = {},
+) {
   const hasPending = yield* hasPendingMigrations();
-  if (hasPending) {
-    yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
-    yield* forgetStaleForkMigration();
-  }
+  if (!hasPending) return yield* migrate(options, false);
+  // The desktop waits past its readiness budget until a finished or failed line follows this one.
+  yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
+  return yield* migrate(options, true).pipe(
+    Effect.onError(() => Effect.logError(DATABASE_MIGRATIONS_FAILED_MESSAGE)),
+  );
+});
+
+const migrate = Effect.fnUntraced(function* (
+  { toMigrationInclusive }: RunMigrationsOptions,
+  hasPending: boolean,
+) {
+  const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
+  if (hasPending) yield* forgetStaleForkMigration();
   const includesV2 =
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
