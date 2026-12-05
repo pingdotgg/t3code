@@ -56,6 +56,10 @@ describe("liveThoughtLine", () => {
       "Compare **/*.ts, packages/**/src/**/*.ts, and dist/**.",
       "Compare **/*.ts, packages/**/src/**/*.ts, and dist/**.",
     ],
+    [
+      "Compare **/*.ts, **/foo/**, and dist/**, then verify **bold**/path and (a+b)**2 = 4.",
+      "Compare **/*.ts, **/foo/**, and dist/**, then verify bold/path and (a+b)**2 = 4.",
+    ],
     ["Ignore **\\node_modules and build\\** here.", "Ignore **\\node_modules and build\\** here."],
     [
       "Compute 2**3 = 8, (a+b)**(n-1), arr[i]**2, and 2 ** 3.",
