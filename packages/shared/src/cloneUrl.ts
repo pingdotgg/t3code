@@ -34,22 +34,27 @@ function parseCloneUrl(url: string): {
 }
 
 /**
- * Drops what a remote can carry as a login: a URL's query, an HTTP(S) URL's userinfo, and any
- * other URL's password. SSH URLs keep their user, which is part of the address; other URLs drop
- * it too. Git's `<helper>::<address>` form is cleaned inside its address.
+ * Drops what a remote can carry as a login: an HTTP(S) URL's userinfo, any other URL's
+ * password, and the query of URLs git does not reach over SSH. SSH URLs keep their user and
+ * query, which git sends as part of the address and repository path; other URLs drop the user
+ * too. Git's `<helper>::<address>` form is cleaned inside its address.
  */
 export function withoutRemoteUrlCredentials(url: string): string {
   const trimmed = url.trimStart();
   const helper = /^([a-z][a-z0-9+.-]*::)([\s\S]*)$/i.exec(trimmed);
   if (helper) return helper[1]! + withoutRemoteUrlCredentials(helper[2]!);
-  // Userinfo may contain `@`; the last one before the first slash separates the host.
-  const parts = /^([a-z][a-z0-9+.-]*:\/\/)(?:([^/?#]*)@)?([\s\S]*)$/i.exec(trimmed);
+  const parts = /^([a-z][a-z0-9+.-]*:\/\/)([^/]*)([\s\S]*)$/i.exec(trimmed);
   if (!parts) return trimmed;
-  const [, scheme = "", login, rest = ""] = parts;
+  const [, scheme = "", authority = "", path = ""] = parts;
+  // Userinfo may contain `@`, `#` and `?`; the last `@` before the first slash separates the host.
+  const at = authority.lastIndexOf("@");
+  const login = at === -1 ? undefined : authority.slice(0, at);
+  const address = authority.slice(at + 1) + path;
   // Git reaches these schemes over SSH (`get_protocol` in connect.c compares them exactly).
   const ssh = scheme === "ssh://" || scheme === "git+ssh://" || scheme === "ssh+git://";
-  const user = login !== undefined && ssh ? login.split(":", 1)[0]! : "";
-  return `${scheme}${user ? `${user}@` : ""}${rest.replace(/\?[^#]*/, "")}`;
+  if (!ssh) return `${scheme}${address.replace(/\?[^#]*/, "")}`;
+  const user = login?.split(":", 1)[0] ?? "";
+  return `${scheme}${user ? `${user}@` : ""}${address}`;
 }
 
 export function isScpLikeCloneUrl(url: string): boolean {
