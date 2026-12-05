@@ -76,7 +76,7 @@ export function FileReadResult({
   const chunkCount = Math.ceil(excerpt.lines.length / chunkSize);
   return (
     <section className={cn(fileToolResultFrameClassName, fileToolResultTextClassName)}>
-      <div className="flex min-w-0 items-baseline justify-between gap-2 border-b border-border/60 px-2.5 py-1.5">
+      <div className="flex min-w-0 items-baseline justify-between gap-2 border-b border-divider px-2.5 py-1.5">
         <SharedTooltipTrigger
           render={<span className="min-w-0" />}
           label={excerpt.path}
@@ -115,7 +115,7 @@ export function FileReadResult({
         </div>
       </div>
       {excerpt.note ? (
-        <p className="wrap-anywhere whitespace-pre-wrap border-t border-border/60 px-2.5 py-1.5 text-muted-foreground">
+        <p className="wrap-anywhere whitespace-pre-wrap border-t border-divider px-2.5 py-1.5 text-muted-foreground">
           {excerpt.note}
         </p>
       ) : null}
