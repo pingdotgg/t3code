@@ -535,6 +535,7 @@ export class Sockets {
     const status = this.native.earlyConnectionStatus?.();
     if (claim !== null || (status !== undefined && status.outcome !== "pending")) {
       this.#earlySettled = true;
+      markEarlySocketOutcome(claim !== null ? "claimed" : (status?.outcome ?? "none"));
     }
     return claim;
   }
@@ -554,6 +555,13 @@ export class Sockets {
       socket.handleClose({ id: 0, code: 1001, reason: "", wasClean: false });
     }
   }
+}
+
+// Tells the benchmark probe which path opened the launch socket; nothing else reads it.
+function markEarlySocketOutcome(outcome: string): void {
+  (
+    globalThis as { readonly __t3PerfProbe?: { readonly mark?: (name: string) => void } }
+  ).__t3PerfProbe?.mark?.(`early-socket:${outcome}`);
 }
 
 export function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketConstructor> {

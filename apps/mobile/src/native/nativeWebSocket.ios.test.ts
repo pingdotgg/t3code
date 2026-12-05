@@ -193,6 +193,28 @@ describe("NativeWebSocket", () => {
     expect(native.sendText).toHaveBeenCalledWith(42, "ping");
   });
 
+  it("tells the benchmark probe when native refused the launch dial and JS dialed instead", () => {
+    const { native, sockets } = setup();
+    const marks: Array<string> = [];
+    const probeHost = globalThis as { __t3PerfProbe?: { mark: (name: string) => void } };
+    probeHost.__t3PerfProbe = { mark: (name) => marks.push(name) };
+    try {
+      // A stale launch hint leaves native with nothing to claim and no dial in flight.
+      Object.assign(native, {
+        claimEarlyConnection: vi.fn(() => null),
+        earlyConnectionStatus: () => ({ outcome: "none" as const }),
+      });
+      const headers = { authorization: "DPoP access-token" };
+      const dialed = new NativeWebSocket.Connection(sockets, "wss://moved/ws", [], headers);
+
+      expect(dialed.earlyClaimed).toBe(false);
+      expect(native.connectWithHeaders).toHaveBeenCalledWith("wss://moved/ws", [], headers);
+      expect(marks).toEqual(["early-socket:none"]);
+    } finally {
+      delete probeHost.__t3PerfProbe;
+    }
+  });
+
   it("exposes empty sentBootstrapFramePayloads when claimed before open and undefined on non-early sockets", () => {
     const { native, socket, sockets } = setup();
     expect(socket.earlyClaimed).toBe(false);
