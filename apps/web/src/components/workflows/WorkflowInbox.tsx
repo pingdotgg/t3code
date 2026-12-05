@@ -1093,7 +1093,7 @@ export function WorkflowInbox({
           aria-label={allRuns ? gt`Workflow runs` : gt`Questions waiting on you`}
           // An attribute, not a class: focus returns to the list once it is no longer hidden.
           hidden={listHidden}
-          className="flex min-h-0 w-full flex-col border-r border-divider md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
+          className="@container/list flex min-h-0 w-full flex-col border-r border-divider md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
         >
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-divider px-2 py-1.5">
             <div className="relative min-w-36 flex-1">
@@ -1508,15 +1508,17 @@ function InboxRowItem({
         ) : (
           <ItemGlyph item={row.item} />
         )}
-        <span className={cn("min-w-0 flex-1 truncate", answered !== null && "line-through")}>
+        <span className={cn("min-w-32 flex-1 truncate", answered !== null && "line-through")}>
           {title}
         </span>
-        {node === null ? null : <WorkflowRunTrack node={node} className="hidden sm:flex" />}
+        {node === null ? null : (
+          <WorkflowRunTrack node={node} className="hidden sm:@min-[28rem]/list:flex" />
+        )}
         {answered !== null || pending !== null || asks || node === null ? (
           <>
             <span
               className={cn(
-                "w-28 shrink-0 truncate text-meta",
+                "w-28 shrink truncate text-meta",
                 failed
                   ? "text-destructive-foreground"
                   : asks && pending === null
@@ -1539,7 +1541,7 @@ function InboxRowItem({
 function RunPhase({ node, nowMs }: { readonly node: WorkflowRunNode; readonly nowMs: number }) {
   const gt = useGT();
   const phase = useWorkflowRunPhase(node, nowMs);
-  const className = cn("w-28 shrink-0 truncate text-meta", WORKFLOW_TONE_TEXT[phase.tone]);
+  const className = cn("w-28 shrink truncate text-meta", WORKFLOW_TONE_TEXT[phase.tone]);
   return (
     <>
       {phase.stalled ? (

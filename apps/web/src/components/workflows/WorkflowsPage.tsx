@@ -7,6 +7,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "re
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
+import { useLayoutPane } from "../../layout/layoutPaneContext";
 import { useLayoutPageLocation } from "../../layout/pageNavigation";
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -121,16 +122,20 @@ export function WorkflowsPage() {
     } else select({ ...env, ...scopeView, ...run });
   };
   const sidebar = useSidebar();
-  // Workflows wants the width the threads sidebar takes, in either view; leaving gives it back.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- collapses the app sidebar while Workflows is open and restores it after
+  const { visible, split } = useLayoutPane();
+  // Workflows wants the width the threads sidebar takes while it fills the window; leaving, or a
+  // split whose other pane is filled from that sidebar, gives it back.
+  const alone = visible && !split;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- collapses the app sidebar while Workflows is the window's only pane and restores it after
   useEffect(() => {
+    if (!alone) return;
     const wasOpen = sidebar.open && !sidebar.isMobile;
     if (wasOpen) sidebar.setOpen(false);
     return () => {
       if (wasOpen) sidebar.setOpen(true);
     };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per visit to Workflows
-  }, []);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once each time Workflows becomes the only pane
+  }, [alone]);
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
