@@ -74,8 +74,9 @@ export interface UsageApi {
   readonly environment: Effect.Effect<UsageEnvironment, UsageError>;
   /**
    * A window's summary: the server's saved scan first, then a fresh read, then one that waits for
-   * slow sources. Answers are kept for a minute, so reopening Usage or switching windows is instant.
-   * `fresh` skips the kept answer and refreshes model rates first, as the Refresh button does.
+   * slow sources. Answers are kept for two minutes, so reopening Usage or switching windows is
+   * instant, and automatic reads let the server reuse a scan from the last minute. `fresh` skips
+   * both and refreshes model rates first, as the Refresh button does.
    */
   readonly summary: (
     input: UsageSummaryInput,
@@ -112,7 +113,8 @@ export interface UsageApi {
   ) => Effect.Effect<void, UsageError>;
 }
 
-const SUMMARY_KEEP_MS = 60_000;
+const SUMMARY_KEEP_MS = 2 * 60_000;
+const SUMMARY_MAX_STALE_MS = 60_000;
 // apps/web's refreshUsageLimits: an automatic refresh waits this long after the last one.
 const LIMITS_REFRESH_MS = 5 * 60_000;
 
@@ -210,14 +212,15 @@ export const make = Effect.fn("UsageApi.make")(function* () {
             Effect.mapError((cause) => new UsageRequestError({ operation: "summary", cause })),
             Effect.flatMap(keep),
           );
+        const reuse = fresh ? {} : { maxStaleMs: SUMMARY_MAX_STALE_MS };
         // A plain read, then one that waits for sources still scanning.
         const read: Stream.Stream<UsageSummary, UsageRequestError> = Stream.unwrap(
-          Effect.map(get({}), (answer) =>
+          Effect.map(get(reuse), (answer) =>
             settled(answer)
               ? Stream.make(answer)
               : Stream.concat(
                   Stream.make(answer),
-                  Stream.fromEffect(get({ awaitRefresh: true })).pipe(
+                  Stream.fromEffect(get({ ...reuse, awaitRefresh: true })).pipe(
                     Stream.catch(() => Stream.empty),
                   ),
                 ),
