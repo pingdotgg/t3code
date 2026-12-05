@@ -177,6 +177,8 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           assert.equal(env.VITE_HTTP_URL, undefined);
           assert.equal(env.VITE_WS_URL, undefined);
           assert.equal(env.T3CODE_PORT, "13773");
+          // Vite binds 127.0.0.1; a `localhost` pairing link could open another account's ::1.
+          assert.equal(env.VITE_DEV_SERVER_URL, "http://127.0.0.1:5733");
           assert.equal(env.T3CODE_SINGLE_ORIGIN_DEV, "1");
         }),
     );
@@ -760,12 +762,12 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         }),
       );
 
-      // Node resolves localhost to ::1 first, so a 127.0.0.1 target can miss the backend.
-      it.effect("--built --host localhost keeps the backend's localhost name", () =>
+      // The server binds 127.0.0.1 for `localhost`; the name could reach another account's ::1.
+      it.effect("--built --host localhost targets the backend's numeric loopback", () =>
         Effect.gen(function* () {
           const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "localhost" });
           const serve = tailscaleCalls.find((args) => args.includes("--bg"));
-          assert.equal(serve?.at(-1), `http://localhost:${env?.T3CODE_PORT}`);
+          assert.equal(serve?.at(-1), `http://127.0.0.1:${env?.T3CODE_PORT}`);
         }),
       );
 
@@ -776,7 +778,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           assert.notInclude(vpArgs, "dev:built");
           assert.equal(env?.T3CODE_BUNDLED_DEV, "1");
           const serve = tailscaleCalls.find((args) => args.includes("--bg"));
-          assert.equal(serve?.at(-1), `http://localhost:${env?.PORT}`);
+          assert.equal(serve?.at(-1), `http://127.0.0.1:${env?.PORT}`);
         }),
       );
     });

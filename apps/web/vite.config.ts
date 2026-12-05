@@ -30,7 +30,8 @@ const isSingleOriginDev = process.env.T3CODE_SINGLE_ORIGIN_DEV === "1";
 
 const port = Number(process.env.PORT ?? 5733);
 const explicitHost = process.env.HOST?.trim();
-const host = explicitHost || "localhost";
+// Numeric, so the dev server and the URL the runner announces name the same socket.
+const host = explicitHost || "127.0.0.1";
 const configuredWsUrl = isSingleOriginDev ? undefined : process.env.VITE_WS_URL?.trim();
 const configuredHttpUrl = isSingleOriginDev ? undefined : process.env.VITE_HTTP_URL?.trim();
 const configuredRelayUrl = repoEnv.VITE_T3CODE_RELAY_URL?.trim() || "";
@@ -176,11 +177,15 @@ const browserTestProject = {
 
 function resolveDevProxyTarget(
   backendPort: string | undefined,
+  backendHost: string | undefined,
   wsUrl: string | undefined,
 ): string | undefined {
   const port = Number(backendPort?.trim());
   if (Number.isInteger(port) && port > 0) {
-    return `http://localhost:${port}/`;
+    // Numeric: a `localhost` target can reach another account's listener on the other family.
+    const normalized = backendHost?.trim();
+    const loopback = normalized === "::1" || normalized === "[::1]" ? "[::1]" : "127.0.0.1";
+    return `http://${loopback}:${port}/`;
   }
 
   // dev:desktop connects directly to the backend; derive its target from the explicit WebSocket URL.
@@ -204,7 +209,11 @@ function resolveDevProxyTarget(
   }
 }
 
-const devProxyTarget = resolveDevProxyTarget(process.env.T3CODE_PORT, configuredWsUrl);
+const devProxyTarget = resolveDevProxyTarget(
+  process.env.T3CODE_PORT,
+  process.env.T3CODE_HOST,
+  configuredWsUrl,
+);
 
 // Brotli quality 5 encodes in hundreds of ms; default quality 11 would replace transfer stalls with encode stalls.
 function devCompressionPlugin(): Plugin {

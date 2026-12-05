@@ -32,6 +32,9 @@ const BASE_WEB_PORT = 5733;
 const MAX_HASH_OFFSET = 3000;
 const MAX_PORT = 65535;
 const DESKTOP_DEV_LOOPBACK_HOST = "127.0.0.1";
+// Vite binds this numeric loopback (apps/web/vite.config.ts). Announcing `localhost` could send
+// the browser, and its pairing token, to another account's listener on the other family.
+const DEV_WEB_LOOPBACK_HOST = "127.0.0.1";
 // Browsers block these ports before networking even when curl accepts them.
 // https://fetch.spec.whatwg.org/#port-blocking
 const FETCH_BAD_PORTS = new Set([
@@ -61,11 +64,13 @@ export function isProxiableBindHost(host: string): boolean {
   );
 }
 
-function sharedBackendTargetHost(host: string | undefined): string {
+/**
+ * The numeric loopback the backend listens on. A `localhost` name can resolve to the other
+ * family, where another account on this machine may be listening.
+ */
+function backendLoopbackHost(host: string | undefined): string {
   const normalized = host?.trim() ?? "";
-  if (normalized === "::1" || normalized === "[::1]") return "[::1]";
-  if (normalized === "localhost") return "localhost";
-  return "127.0.0.1";
+  return normalized === "::1" || normalized === "[::1]" ? "[::1]" : "127.0.0.1";
 }
 
 export const DEFAULT_T3_HOME = Effect.map(Effect.service(Path.Path), (path) =>
@@ -325,9 +330,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   const output: NodeJS.ProcessEnv = {
     ...baseEnv,
     PORT: String(webPort),
-    VITE_DEV_SERVER_URL:
-      devUrl?.toString() ??
-      `http://${isDesktopMode ? DESKTOP_DEV_LOOPBACK_HOST : "localhost"}:${webPort}`,
+    VITE_DEV_SERVER_URL: devUrl?.toString() ?? `http://${DEV_WEB_LOOPBACK_HOST}:${webPort}`,
   };
 
   const path = yield* Path.Path;
@@ -366,8 +369,8 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
       // single-origin mode.
       output.T3CODE_SINGLE_ORIGIN_DEV = "1";
     } else {
-      output.VITE_HTTP_URL = `http://localhost:${serverPort}`;
-      output.VITE_WS_URL = `ws://localhost:${serverPort}`;
+      output.VITE_HTTP_URL = `http://${backendLoopbackHost(host)}:${serverPort}`;
+      output.VITE_WS_URL = `ws://${backendLoopbackHost(host)}:${serverPort}`;
       delete output.T3CODE_SINGLE_ORIGIN_DEV;
     }
   } else {
@@ -867,13 +870,12 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
         shareDevServer({
           webPort: sharedWebPort,
           // The backend binds 127.0.0.1 unless --host changes it. A wildcard
-          // still answers there; `--host ::1` binds only the IPv6 loopback, and
-          // `localhost` binds whichever loopback Node resolves first.
+          // or `localhost` still answers there; `--host ::1` binds only the IPv6 loopback.
           ...(input.built
             ? {
                 localTarget: {
                   port: Number(env.T3CODE_PORT),
-                  host: sharedBackendTargetHost(input.host),
+                  host: backendLoopbackHost(input.host),
                 },
               }
             : {}),
