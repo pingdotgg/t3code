@@ -60,21 +60,22 @@ const make = Effect.gen(function* () {
     url,
   }: OtlpEndpointCheckInput) {
     const { url: runningUrl, export: signalExport } = running[signal];
-    // Clients see the running endpoint redacted, so checking that form checks the running one.
+    const saved =
+      runningUrl !== undefined && url === runningUrl
+        ? undefined
+        : yield* serverSettings.getSettings.pipe(
+            Effect.map((settings) => settings.observability[savedKey[signal]]),
+            Effect.orElseSucceed(() => undefined),
+          );
+    // Clients see saved and running endpoints redacted. A saved endpoint whose credentials changed
+    // since startup can share the running one's redacted form; the saved one is what is shown, so
+    // it is checked, without running headers, as at startup.
+    const isSaved = saved !== undefined && url === redactConfiguredUrl(saved);
     const isRunning =
-      runningUrl !== undefined && (url === runningUrl || url === redactConfiguredUrl(runningUrl));
-    // Clients also see the saved endpoint redacted; it gets no running headers, as at startup.
-    const saved = isRunning
-      ? undefined
-      : yield* serverSettings.getSettings.pipe(
-          Effect.map((settings) => settings.observability[savedKey[signal]]),
-          Effect.orElseSucceed(() => undefined),
-        );
-    const target = isRunning
-      ? runningUrl
-      : saved !== undefined && url === redactConfiguredUrl(saved)
-        ? saved
-        : url;
+      runningUrl !== undefined &&
+      (url === runningUrl ||
+        (isSaved ? saved === runningUrl : url === redactConfiguredUrl(runningUrl)));
+    const target = isRunning ? runningUrl : isSaved ? saved : url;
     const headers = isRunning ? signalExport.headers : undefined;
     const body = yield* Effect.gen(function* () {
       const serialization = yield* OtlpSerialization.OtlpSerialization;

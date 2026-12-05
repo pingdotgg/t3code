@@ -132,6 +132,53 @@ describe("OtlpEndpointCheck", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("checks the saved endpoint when it shares the running endpoint's redacted form", () => {
+    const runningUrl = "https://collector.example.com/v1/logs?api_key=running-secret";
+    const savedUrl = "https://collector.example.com/v1/logs?api_key=saved-secret";
+    const redactedUrl = "https://collector.example.com/v1/logs?api_key=REDACTED";
+    const { requests, layer } = checkWith(
+      200,
+      {
+        otlpLogsUrl: runningUrl,
+        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t3" } },
+        otelEnvironment: OtelEnvironment.none,
+      },
+      undefined,
+      { otlpLogsUrl: savedUrl },
+    );
+    return Effect.gen(function* () {
+      yield* check({ signal: "logs", url: redactedUrl });
+      assert.strictEqual(requests[0]?.url, savedUrl);
+      assert.isUndefined(requests[0]?.headers.authorization);
+
+      yield* check({ signal: "logs", url: runningUrl });
+      assert.strictEqual(requests[1]?.url, runningUrl);
+      assert.strictEqual(requests[1]?.headers.authorization, "Bearer t3");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("checks the running endpoint when the saved endpoint is the running one", () => {
+    const url = "https://collector.example.com/v1/logs?api_key=secret";
+    const { requests, layer } = checkWith(
+      200,
+      {
+        otlpLogsUrl: url,
+        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t3" } },
+        otelEnvironment: OtelEnvironment.none,
+      },
+      undefined,
+      { otlpLogsUrl: url },
+    );
+    return Effect.gen(function* () {
+      yield* check({
+        signal: "logs",
+        url: "https://collector.example.com/v1/logs?api_key=REDACTED",
+      });
+      assert.strictEqual(requests[0]?.url, url);
+      assert.strictEqual(requests[0]?.headers.authorization, "Bearer t3");
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("keeps endpoint URLs and credentials out of traces", () => {
     const url = "https://collector.example.com/v1/logs?api_key=query-secret";
     const { requests, layer } = checkWith(200, {
