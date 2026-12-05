@@ -99,16 +99,24 @@ const make = Effect.gen(function* () {
     let url = new URL(address);
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const response = yield* get(url.toString());
+      // A response not read for its icon is cancelled, so its connection doesn't stay open.
+      const discard = readCapped(response.stream, 0).pipe(Effect.ignore);
       const location = response.headers.location;
       if (response.status >= 300 && response.status < 400 && location !== undefined) {
+        yield* discard;
         const next = URL.canParse(location, url.href) ? new URL(location, url.href) : undefined;
         if (next === undefined || !redirectAllowed(url, next)) return undefined;
         url = next;
         continue;
       }
       const type = (response.headers["content-type"] ?? "").split(";")[0]?.trim() ?? "";
-      const ico = url.pathname.endsWith(".ico");
-      if (response.status !== 200 || !(type.startsWith("image/") || ico)) return undefined;
+      // The `.ico` name stands in for a type only when the server names none of its own.
+      const untypedIco =
+        url.pathname.endsWith(".ico") && (type === "" || type === "application/octet-stream");
+      if (response.status !== 200 || !(type.startsWith("image/") || untypedIco)) {
+        yield* discard;
+        return undefined;
+      }
       const bytes = yield* readCapped(response.stream, MAX_ICON_BYTES);
       if (bytes === undefined || bytes.byteLength === 0) return undefined;
       const mime = type.startsWith("image/") ? type : "image/x-icon";
