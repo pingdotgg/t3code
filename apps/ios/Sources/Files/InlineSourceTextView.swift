@@ -16,7 +16,7 @@ final class InlineSourceTextView: UITextView {
     private weak var keys: SourceKeys?
     private var lastSize = CGSize.zero
     private var caretWasVisible = false
-    private var followedInsertion: NSRange?
+    private var followedInsertion: (range: NSRange, atTop: Bool)?
     private var reading: SourcePosition?
     private var positioning = false
     private var highlight: (start: Int, end: Int, view: UIView)? {
@@ -56,7 +56,7 @@ final class InlineSourceTextView: UITextView {
 
     func revealInsertionOnLayout() {
         reading = nil
-        followedInsertion = selectedRange
+        followedInsertion = (selectedRange, contentOffset.y <= -adjustedContentInset.top + 0.5)
         setNeedsLayout()
     }
 
@@ -94,7 +94,7 @@ final class InlineSourceTextView: UITextView {
         guard let first = closestPosition(to: CGPoint(x: textContainerInset.left, y: top)) else { return nil }
         return SourcePosition(selection: selectedRange, anchor: offset(from: beginningOfDocument, to: first),
                               distance: caretRect(for: first).minY - top,
-                              showsCaret: insertion.map { followedInsertion == selectedRange || bounds.intersects($0) })
+                              showsCaret: insertion.map { followedInsertion?.range == selectedRange || bounds.intersects($0) })
     }
 
     func restore(_ saved: SourcePosition) {
@@ -279,11 +279,17 @@ final class InlineSourceTextView: UITextView {
         let resized = lastSize != bounds.size
         // A display change can adjust the offset again after the last resize.
         // Follow the insertion until the user scrolls or moves the selection.
-        if followedInsertion != selectedRange { followedInsertion = nil }
+        if followedInsertion?.range != selectedRange { followedInsertion = nil }
         let follow = followedInsertion != nil || (resized && caretWasVisible)
         lastSize = bounds.size
         if resized, let reading {
             showAnchor(reading)
+        } else if followedInsertion?.atTop == true, !isTracking, !isDecelerating,
+                  caret.maxY <= bounds.height - adjustedContentInset.top - adjustedContentInset.bottom {
+            // UIKit can center the caret when the keyboard splits, even if the
+            // first line and insertion still fit together.
+            let top = -adjustedContentInset.top
+            if abs(contentOffset.y - top) > 0.5 { contentOffset.y = top }
         } else if follow, !isDragging, !isDecelerating,
                   caret.minY < bounds.minY || caret.maxY > bounds.maxY {
             // After rewrapping, distant line positions can still be estimates.

@@ -5,6 +5,41 @@ import XCTest
 
 final class SourceInputTests: XCTestCase {
     @MainActor
+    func testFoldKeepsTheStartOfTheFileVisibleWhenTheCaretStillFits() async throws {
+        let editor = InlineSourceTextView()
+        editor.frame = CGRect(x: 0, y: 0, width: 430, height: 300)
+        editor.contentInsetAdjustmentBehavior = .never
+        try await editor.show(in: self)
+        editor.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
+        let line = "let value = 1\n"
+        editor.text = String(repeating: line, count: 40)
+        XCTAssertTrue(editor.becomeFirstResponder())
+        editor.selectedRange = NSRange(location: 4 * line.utf16.count, length: 0)
+        editor.contentOffset = .zero
+        editor.revealInsertionOnLayout()
+        editor.layoutIfNeeded()
+
+        editor.frame.size = CGSize(width: 678, height: 146)
+        // UIKit can scroll the editor again after the new keyboard has settled.
+        editor.contentOffset.y = 34
+        editor.layoutIfNeeded()
+        XCTAssertEqual(editor.contentOffset.y, 0, accuracy: 1)
+
+        editor.frame.size.height = 70
+        editor.layoutIfNeeded()
+        let caret = try XCTUnwrap(editor.selectedTextRange)
+        XCTAssertTrue(editor.bounds.contains(editor.caretRect(for: caret.start)))
+        editor.frame.size.height = 146
+        editor.layoutIfNeeded()
+        XCTAssertEqual(editor.contentOffset.y, 0, accuracy: 1)
+
+        editor.beginReadingScroll()
+        editor.contentOffset.y = 34
+        editor.layoutIfNeeded()
+        XCTAssertEqual(editor.contentOffset.y, 34, accuracy: 1)
+    }
+
+    @MainActor
     func testKeyboardRowKeepsTheInsertionVisibleUnlessTheReaderScrolledAway() async throws {
         let editor = InlineSourceTextView()
         editor.frame = CGRect(x: 0, y: 0, width: 430, height: 300)
