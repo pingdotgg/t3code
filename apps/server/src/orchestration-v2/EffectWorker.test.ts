@@ -123,6 +123,7 @@ function layerExecutorFor(input: {
         closeInstance: () => Effect.void,
         release: () => record("release"),
         detach: () => record("detach"),
+        updateRuntimePolicy: () => Effect.void,
         otherWorkingThreads: () => Effect.succeed([]),
         releaseUnlessBusy: () => Effect.succeed(true),
         forgetLoadedProviderThread: () => Effect.void,
@@ -146,6 +147,7 @@ function layerExecutorFor(input: {
               });
             }
           }),
+        applyRuntimeMode: () => Effect.void,
       }),
     ),
     Layer.succeed(
