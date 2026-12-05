@@ -16,6 +16,8 @@ import * as Layer from "effect/Layer";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -54,6 +56,8 @@ const harness = (options: {
   };
   const layer = McpSignIn.layer.pipe(
     Layer.provide(Layer.mock(McpSignInNotices.McpSignInNotices)({})),
+    Layer.provide(Layer.mock(EventSink.EventSinkV2)({})),
+    Layer.provide(IdAllocator.layer),
     Layer.provide(
       Layer.mock(McpGateway.McpGateway)({
         routes: () => Effect.succeed(options.routed === true),
@@ -259,6 +263,8 @@ const toolsHarness = (
   const signedIn = new Set<string>(["old\n"]);
   const calls = { serverChanged: [] as Array<string>, notices: [] as Array<string> };
   const layer = McpSignIn.layer.pipe(
+    Layer.provide(Layer.mock(EventSink.EventSinkV2)({})),
+    Layer.provide(IdAllocator.layer),
     Layer.provide(
       Layer.mock(McpSignInNotices.McpSignInNotices)({
         announce: (_thread, server, requested) =>

@@ -3,7 +3,7 @@ import type { BotAvatarChoice, EnvironmentId, ThreadId } from "@t3tools/contract
 import { Atom } from "effect/reactivity";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import type { ThreadFeedEntry } from "../../lib/threadActivity";
+import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { environmentThreadShells } from "../../state/threads";
 
 /** A Bot as a chat shows it: its name and avatar. */

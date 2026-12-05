@@ -16,6 +16,10 @@ import {
   type ProviderMcpSignInCompleteResult,
   type ProviderMcpSignInStartInput,
   type ProviderMcpSignInStartResult,
+  type ProviderMcpSignInState,
+  type NodeId,
+  type RunId,
+  TurnItemId,
   type ServerSettingsError,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -40,12 +44,13 @@ import {
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerSettings from "../serverSettings.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
 import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
 /**
@@ -92,6 +97,32 @@ export class McpSignIn extends Context.Service<
       readonly name: McpServerName;
       readonly config: McpServerConfig | null;
     }) => Effect.Effect<ServerSettingsValue, ServerSettingsError | ProviderMcpSignInError>;
+    /** Whether the thread can sign MCP servers in; undefined without a live session. */
+    readonly supported: (threadId: ThreadId) => Effect.Effect<boolean | undefined>;
+    /** The server's sign-in as the thread sees it; undefined when nothing can tell. */
+    readonly state: (input: {
+      readonly threadId: ThreadId;
+      readonly server: string;
+    }) => Effect.Effect<ProviderMcpSignInState | undefined>;
+    /** When this server last finished a sign-in that serves the thread, if it did. */
+    readonly signedInAt: (input: {
+      readonly threadId: ThreadId;
+      readonly server: string;
+    }) => Effect.Effect<Option.Option<DateTime.Utc>>;
+    /** Completes when the next sign-in that serves the thread finishes. */
+    readonly signInFinished: (input: {
+      readonly threadId: ThreadId;
+      readonly server: string;
+    }) => Effect.Effect<void>;
+    /** An agent's `t3_mcp_sign_in`: the Sign in card, or a note why it can't use the server. */
+    readonly notify: (input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly nodeId: NodeId;
+      readonly server: string;
+      readonly message: string;
+      readonly signIn: boolean;
+    }) => Effect.Effect<void>;
   }
 >()("t3/mcpApps/McpSignIn") {}
 
@@ -103,25 +134,6 @@ const isSignInError = Schema.is(ProviderMcpSignInError);
 const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
-  const eventSink = yield* EventSink.EventSinkV2;
-  const ids = yield* IdAllocator.IdAllocatorV2;
-  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const signedIn = new Map<string, DateTime.Utc>();
-  // Waiting `t3_mcp_sign_in` calls, woken the moment a sign-in finishes.
-  const waiters = new Map<string, Set<Deferred.Deferred<void>>>();
-  const signInKey = (threadId: ThreadId, server: string) => `${threadId}\u0000${server}`;
-  const markSignedIn = (threadId: ThreadId, server: string) =>
-    DateTime.now.pipe(
-      Effect.tap((now) =>
-        Effect.gen(function* () {
-          const key = signInKey(threadId, server);
-          signedIn.set(key, now);
-          yield* Effect.logInfo("mcp-sign-in.completed", { threadId, server });
-          for (const waiter of waiters.get(key) ?? []) yield* Deferred.succeed(waiter, undefined);
-          waiters.delete(key);
-        }),
-      ),
-    );
 
   const gateway = yield* Effect.serviceOption(McpGateway.McpGateway);
   const oauth = yield* Effect.serviceOption(McpClientOAuth.McpClientOAuth);
@@ -157,6 +169,35 @@ const make = Effect.gen(function* () {
   });
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const notices = yield* McpSignInNotices.McpSignInNotices;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const ids = yield* IdAllocator.IdAllocatorV2;
+  // Finished sign-ins, for `t3_mcp_sign_in`: per thread, and per server for T3's own grants,
+  // which serve every thread.
+  const signedIn = new Map<string, DateTime.Utc>();
+  const gatewaySignedIn = new Map<string, DateTime.Utc>();
+  const waiters = new Map<string, Set<Deferred.Deferred<void>>>();
+  const signInKey = (threadId: ThreadId, server: string) => `${threadId}\u0000${server}`;
+  const wake = Effect.fn("McpSignIn.wake")(function* (matches: (key: string) => boolean) {
+    for (const [key, waiting] of waiters) {
+      if (!matches(key)) continue;
+      waiters.delete(key);
+      for (const waiter of waiting) yield* Deferred.succeed(waiter, undefined);
+    }
+  });
+  const markSignedIn = Effect.fn("McpSignIn.markSignedIn")(function* (
+    threadId: ThreadId,
+    server: string,
+  ) {
+    const key = signInKey(threadId, server);
+    signedIn.set(key, yield* DateTime.now);
+    yield* wake((candidate) => candidate === key);
+  });
+  const markGatewaySignedIn = Effect.fn("McpSignIn.markGatewaySignedIn")(function* (
+    server: string,
+  ) {
+    gatewaySignedIn.set(server, yield* DateTime.now);
+    yield* wake((key) => key.endsWith(`\u0000${server}`));
+  });
   const gatewayEnabled = Option.isNone(settings)
     ? Effect.succeed(false)
     : settings.value.getSettings.pipe(
@@ -286,55 +327,22 @@ const make = Effect.gen(function* () {
   const stopped = (server: string) =>
     fail(server, "The agent session has ended. Send a message, then sign in again.");
 
-  /** The thread's live session: the one named, or else the newest one still running. */
-  const live = Effect.fn("McpSignIn.live")(function* (input: {
-    readonly threadId: ThreadId;
-    readonly providerThreadId?: ProviderMcpSignInStartInput["providerThreadId"];
-  }) {
+  const resolve = Effect.fn("McpSignIn.resolve")(function* (input: ProviderMcpSignInStartInput) {
     const projection = yield* threadManagement.getThreadRecords(input.threadId, [
       "providerThreads",
     ]);
-    const candidates = projection.providerThreads.filter(
-      (candidate) =>
-        candidate.providerSessionId !== null &&
-        (input.providerThreadId === undefined || candidate.id === input.providerThreadId),
+    const providerThread = projection.providerThreads.find(
+      (candidate) => candidate.id === input.providerThreadId,
     );
-    for (const providerThread of candidates.toReversed()) {
-      const runtime = Option.getOrUndefined(
-        yield* providerSessions.get(providerThread.providerSessionId!),
-      );
-      if (runtime !== undefined) return { providerThread, runtime };
-    }
-    return undefined;
-  });
-
-  /**
-   * The server as configured for the thread now, switched on or not: a Bot's own switch lands
-   * only once its turn ends, and the sign-in comes first.
-   */
-  const config = Effect.fn("McpSignIn.config")(
-    function* (threadId: ThreadId, server: string) {
-      if (Option.isNone(serverSettings)) return undefined;
-      const settings = yield* serverSettings.value.getSettings;
-      const { thread } = yield* threadManagement.getThreadRecords(threadId, []);
-      const effective = applyThreadToolOverrides(
-        resolveProjectSettings(settings, thread.projectId).settings,
-        thread.toolOverrides,
-      );
-      const transport = effective.mcpServers[server]?.transport;
-      return transport === undefined ? undefined : ({ name: server, transport } as const);
-    },
-    Effect.orElseSucceed(() => undefined),
-  );
-
-  const resolve = Effect.fn("McpSignIn.resolve")(function* (input: ProviderMcpSignInStartInput) {
-    const session = yield* live(input);
-    if (session === undefined) return yield* stopped(input.server);
-    const { mcpSignIn } = session.runtime;
-    if (mcpSignIn === undefined) {
+    if (providerThread?.providerSessionId == null) return yield* stopped(input.server);
+    const runtime = Option.getOrUndefined(
+      yield* providerSessions.get(providerThread.providerSessionId),
+    );
+    if (runtime === undefined) return yield* stopped(input.server);
+    if (runtime.mcpSignIn === undefined) {
       return yield* fail(input.server, "This agent can't sign MCP servers in from T3 Code.");
     }
-    return { providerThread: session.providerThread, mcpSignIn };
+    return { providerThread, mcpSignIn: runtime.mcpSignIn };
   });
 
   /** Adapter and lookup failures can echo URLs or tokens, so callers see only a generic line. */
@@ -374,11 +382,11 @@ const make = Effect.gen(function* () {
       const { authorizationUrl } = yield* mcpSignIn.start({
         providerThread,
         server: input.server,
-        ...(server === undefined ? {} : { config: server }),
       });
-      if (authorizationUrl !== null) return { authorizationUrl, signedInAt: null };
-      const now = yield* markSignedIn(input.threadId, input.server);
-      return { authorizationUrl, signedInAt: DateTime.formatIso(now) };
+      return {
+        authorizationUrl,
+        signedInAt: authorizationUrl === null ? DateTime.formatIso(yield* DateTime.now) : null,
+      };
     },
     (effect, input) =>
       effect.pipe(
@@ -451,6 +459,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
         yield* connectSignedIn(input);
+        yield* markSignedIn(input.threadId, input.server);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
@@ -459,7 +468,8 @@ const make = Effect.gen(function* () {
         server: input.server,
         callbackUrl: input.callbackUrl,
       });
-      return { signedInAt: DateTime.formatIso(yield* markSignedIn(input.threadId, input.server)) };
+      yield* markSignedIn(input.threadId, input.server);
+      return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
     },
     (effect, input) =>
       effect.pipe(
@@ -639,6 +649,7 @@ const make = Effect.gen(function* () {
     yield* client
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+    yield* markGatewaySignedIn(input.server);
     // Live sessions offered the server connect it now, as after a thread's own sign-in. Each is
     // best effort: one that can't still picks the sign-in up when it next opens.
     if (Option.isSome(gateway)) {
@@ -858,7 +869,148 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.uninterruptible);
   });
 
+  /** The thread's newest live provider session, if one runs. */
+  const liveSession = Effect.fn("McpSignIn.liveSession")(
+    function* (threadId: ThreadId) {
+      const { providerThreads } = yield* threadManagement.getThreadRecords(threadId, [
+        "providerThreads",
+      ]);
+      for (const providerThread of providerThreads.toReversed()) {
+        if (providerThread.providerSessionId == null) continue;
+        const runtime = Option.getOrUndefined(
+          yield* providerSessions.get(providerThread.providerSessionId),
+        );
+        if (runtime !== undefined) return { providerThread, runtime };
+      }
+      return undefined;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
+  /** The server T3 signs in for the thread through the gateway, when Labs routes it there. */
+  const gatewayServerFor = Effect.fn("McpSignIn.gatewayServerFor")(
+    function* (threadId: ThreadId, server: string) {
+      if (Option.isNone(oauth) || Option.isNone(settings) || !(yield* gatewayEnabled)) {
+        return undefined;
+      }
+      const current = yield* settings.value.getSettings;
+      const thread = yield* projections.getThreadShell(threadId);
+      const candidate = gatewayCandidate(current, thread, server);
+      if (candidate === undefined) return undefined;
+      const [resolved] = yield* expanded([candidate]);
+      return resolved?.transport.type === "http" ? resolved : undefined;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
+  const supported = Effect.fn("McpSignIn.supported")(function* (threadId: ThreadId) {
+    if (yield* gatewayEnabled) return true;
+    const session = yield* liveSession(threadId);
+    return session === undefined ? undefined : session.runtime.mcpSignIn !== undefined;
+  });
+
+  const state = Effect.fn("McpSignIn.state")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly server: string;
+  }) {
+    const routed = yield* gatewayServerFor(input.threadId, input.server);
+    if (routed !== undefined && Option.isSome(oauth)) {
+      const status = yield* oauth.value.status(routed);
+      return status === "signedIn" || status === "noSignIn"
+        ? ({ status: "signedIn" } as const)
+        : status === "signedOut"
+          ? ({ status: "signedOut" } as const)
+          : undefined;
+    }
+    const session = yield* liveSession(input.threadId);
+    const mcpSignIn = session?.runtime.mcpSignIn;
+    if (session === undefined || mcpSignIn === undefined) return undefined;
+    const status = yield* mcpSignIn
+      .status({ providerThread: session.providerThread, server: input.server })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    return status === undefined ? undefined : { status };
+  });
+
+  const signedInAt = Effect.fn("McpSignIn.signedInAt")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly server: string;
+  }) {
+    const own = signedIn.get(signInKey(input.threadId, input.server));
+    const shared = gatewaySignedIn.get(input.server);
+    return Option.fromUndefinedOr(
+      own === undefined ? shared : shared === undefined ? own : DateTime.max(own, shared),
+    );
+  });
+
+  const signInFinished = Effect.fn("McpSignIn.signInFinished")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly server: string;
+  }) {
+    const waiter = yield* Deferred.make<void>();
+    const key = signInKey(input.threadId, input.server);
+    const waiting = waiters.get(key) ?? new Set();
+    waiting.add(waiter);
+    waiters.set(key, waiting);
+    yield* Deferred.await(waiter).pipe(
+      Effect.ensuring(Effect.sync(() => waiters.get(key)?.delete(waiter))),
+    );
+  });
+
+  const notify = Effect.fn("McpSignIn.notify")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly nodeId: NodeId;
+      readonly server: string;
+      readonly message: string;
+      readonly signIn: boolean;
+    }) {
+      // The Sign in card is the notice T3 raises for a server an agent sets up for the user.
+      if (input.signIn) return yield* notices.announce(input.threadId, input.server, true);
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: yield* ids.allocate.event({ threadId: input.threadId }),
+            type: "turn-item.updated",
+            threadId: input.threadId,
+            runId: input.runId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`turn-item:mcp-sign-in:${input.runId}:${input.server}`),
+              threadId: input.threadId,
+              runId: input.runId,
+              nodeId: input.nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              // EventSink allocates the real position, after the run's existing items.
+              ordinal: 0,
+              status: "completed",
+              title: `Can't sign in to ${input.server}`,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "system_notice",
+              message: input.message,
+              mcpSignIn: { server: input.server, unavailable: true },
+            },
+          },
+        ],
+      });
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not post an MCP sign-in card", { cause }),
+    ),
+  );
+
   return McpSignIn.of({
+    supported,
+    state,
+    signedInAt,
+    signInFinished,
+    notify,
     start,
     complete,
     gatewayServers,

@@ -11,7 +11,7 @@ import {
   type ThreadFeedActivity,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
-} from "../../lib/threadActivity";
+} from "@t3tools/client-runtime/work-log/thread-feed";
 
 /** One row at the end of a running Bot's chat, in place of its tools and progress. */
 export interface BotTypingFeedEntry {

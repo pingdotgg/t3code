@@ -59,7 +59,7 @@ function firstValidTimestampMs(...candidates: ReadonlyArray<string | null | unde
   return 0;
 }
 
-function sortSnoozedThreads<T extends { readonly snoozedUntil?: string | null | undefined }>(
+export function sortSnoozedThreads<T extends { readonly snoozedUntil?: string | null | undefined }>(
   threads: readonly T[],
 ): T[] {
   // Hermes lacks Array.prototype.toSorted.

@@ -24369,5 +24369,315 @@
         "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
       }
     ]
+  ],
+  "915d9a9dc953cf20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przeczytał swoją pamięć ", ["count"], " raz"],
+        "few": ["Przeczytał swoją pamięć ", ["count"], " razy"],
+        "many": ["Przeczytał swoją pamięć ", ["count"], " razy"],
+        "other": ["Przeczytał swoją pamięć ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "40927bdea935a9e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbował przeczytać swoją pamięć ", ["count"], " raz"],
+        "few": ["Próbował przeczytać swoją pamięć ", ["count"], " razy"],
+        "many": ["Próbował przeczytać swoją pamięć ", ["count"], " razy"],
+        "other": ["Próbował przeczytać swoją pamięć ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "6a014a06cb98e191": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przeczytał ", ["count"], " notatkę"],
+        "few": ["Przeczytał ", ["count"], " notatki"],
+        "many": ["Przeczytał ", ["count"], " notatek"],
+        "other": ["Przeczytał ", ["count"], " notatki"]
+      }
+    ]
+  ],
+  "b73fb377762b63b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbował przeczytać ", ["count"], " notatkę"],
+        "few": ["Próbował przeczytać ", ["count"], " notatki"],
+        "many": ["Próbował przeczytać ", ["count"], " notatek"],
+        "other": ["Próbował przeczytać ", ["count"], " notatki"]
+      }
+    ]
+  ],
+  "302d2da5ebb0e0f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zapisał ", ["count"], " notatkę"],
+        "few": ["Zapisał ", ["count"], " notatki"],
+        "many": ["Zapisał ", ["count"], " notatek"],
+        "other": ["Zapisał ", ["count"], " notatki"]
+      }
+    ]
+  ],
+  "1c295c8936c2d947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbował zapisać ", ["count"], " notatkę"],
+        "few": ["Próbował zapisać ", ["count"], " notatki"],
+        "many": ["Próbował zapisać ", ["count"], " notatek"],
+        "other": ["Próbował zapisać ", ["count"], " notatki"]
+      }
+    ]
+  ],
+  "6b9a1834238e150f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usunął ", ["count"], " notatkę"],
+        "few": ["Usunął ", ["count"], " notatki"],
+        "many": ["Usunął ", ["count"], " notatek"],
+        "other": ["Usunął ", ["count"], " notatki"]
+      }
+    ]
+  ],
+  "8239e2a73ef525da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbował usunąć ", ["count"], " notatkę"],
+        "few": ["Próbował usunąć ", ["count"], " notatki"],
+        "many": ["Próbował usunąć ", ["count"], " notatek"],
+        "other": ["Próbował usunąć ", ["count"], " notatki"]
+      }
+    ]
+  ],
+  "55f5c0bef715e69a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przeszukał notatki ", ["count"], " raz"],
+        "few": ["Przeszukał notatki ", ["count"], " razy"],
+        "many": ["Przeszukał notatki ", ["count"], " razy"],
+        "other": ["Przeszukał notatki ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "d96103f28ca96f3a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbował przeszukać notatki ", ["count"], " raz"],
+        "few": ["Próbował przeszukać notatki ", ["count"], " razy"],
+        "many": ["Próbował przeszukać notatki ", ["count"], " razy"],
+        "other": ["Próbował przeszukać notatki ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "26cf39ccf1cd1210": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zapisał ", ["count"], " preferencję"],
+        "few": ["Zapisał ", ["count"], " preferencje"],
+        "many": ["Zapisał ", ["count"], " preferencji"],
+        "other": ["Zapisał ", ["count"], " preferencji"]
+      }
+    ]
+  ],
+  "6d768f7854d9565c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbował zapisać ", ["count"], " preferencję"],
+        "few": ["Próbował zapisać ", ["count"], " preferencje"],
+        "many": ["Próbował zapisać ", ["count"], " preferencji"],
+        "other": ["Próbował zapisać ", ["count"], " preferencji"]
+      }
+    ]
+  ],
+  "d8d62aef09b6d539": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Obserwuje ", ["count"], " wątek lub przebieg"],
+        "few": ["Obserwuje ", ["count"], " wątki lub przebiegi"],
+        "many": ["Obserwuje ", ["count"], " wątków lub przebiegów"],
+        "other": ["Obserwuje ", ["count"], " wątku lub przebiegu"]
+      }
+    ]
+  ],
+  "f94a98f4c152998c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbował obserwować ", ["count"], " wątek lub przebieg"],
+        "few": ["Próbował obserwować ", ["count"], " wątki lub przebiegi"],
+        "many": ["Próbował obserwować ", ["count"], " wątków lub przebiegów"],
+        "other": ["Próbował obserwować ", ["count"], " wątku lub przebiegu"]
+      }
+    ]
+  ],
+  "7626eb200cba9d92": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Przestał obserwować ", ["count"], " wątek lub przebieg"],
+        "few": ["Przestał obserwować ", ["count"], " wątki lub przebiegi"],
+        "many": ["Przestał obserwować ", ["count"], " wątków lub przebiegów"],
+        "other": ["Przestał obserwować ", ["count"], " wątku lub przebiegu"]
+      }
+    ]
+  ],
+  "e21cb712bd40a8a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbował przestać obserwować ", ["count"], " wątek lub przebieg"],
+        "few": ["Próbował przestać obserwować ", ["count"], " wątki lub przebiegi"],
+        "many": ["Próbował przestać obserwować ", ["count"], " wątków lub przebiegów"],
+        "other": ["Próbował przestać obserwować ", ["count"], " wątku lub przebiegu"]
+      }
+    ]
+  ],
+  "2f83ce13aa10c4fe": "Przeczytaj swoją pamięć",
+  "27e48ed7764f838d": "Przeczytaj notatkę",
+  "0588936a6d12708b": "Zapisz notatkę",
+  "3bacebb5ee444caa": "Usuń notatkę",
+  "dac859f03d2eab0b": "Przeszukaj notatki",
+  "074b75ea9d5148b4": "Zapisz preferencję",
+  "c549a7ebc4ec6412": "Zacznij obserwować wątek lub przebieg",
+  "585760f634ead2a1": "Przestań obserwować wątek lub przebieg",
+  "d0e20145d74b77ae": "Cześć! Czym mam się dla ciebie zająć? Opisz zadanie i jak lubisz, żeby było zrobione, a resztę ustawię sam.",
+  "3a1e3ea77940f516": "Nowy Bot",
+  "e55fe0e94da0d343": "Utwórz Bota z tego wątku",
+  "a6b711b5f6d0a0ae": ["Zgrupuj pod ", ["title"]],
+  "a9346ae6fb2973e6": "Sesje",
+  "0308bab3285da649": "Uśpione",
+  "8e4718c779c60cce": "Dokończone",
+  "645eb3d6522cfd70": "Brak otwartych sesji.",
+  "de62fe02ab5982ba": "Zmień nazwę Bota",
+  "b6adf6962fbd976d": "Odepnij Bota",
+  "ffa5e228d87eeb47": "Przypnij Bota",
+  "1fc72f83ec4c470e": "Zarchiwizuj Bota",
+  "78b96e6088c4cb45": "Usuń z grupy",
+  "f871bbe3acab5bf4": "Rozgrupuj",
+  "c33b203f175bbdfc": ["Utworzyć Bota z „", ["title"], "”?"],
+  "7c10a9313af188c6": "Wątek zostanie pierwszym pomocnikiem nowego Bota. Zachowa swoją pracę i przeniesie się z listy wątków do Bota.",
+  "55b0bedeaa1217fd": "Nie udało się utworzyć Bota",
+  "6d88b02223c97898": "Nie udało się zaktualizować grupy",
+  "ee0436bc4d711620": "Instrukcje i notatki",
+  "5e86ed2338772555": "Rutyny",
+  "b880c8a2e7e2c56e": "Nie udało się zapisać instrukcji Bota",
+  "816ef1d3aed6f78b": "Jak Bot ma pracować.",
+  "58946ec66c244662": "Nadaj notatce tytuł.",
+  "014e7dc644cc0a52": ["Usunąć notatkę „", ["title"], "”?"],
+  "9d8c9ba70c462b1a": "Jedna linijka, żeby Bot wiedział, kiedy ją przeczytać.",
+  "c64696eb860498c7": "Nie udało się zaktualizować Bota",
+  "763fad6b2ea150b9": "Zmień awatar",
+  "d4b3fe97dd0501a8": "Instrukcje",
+  "3ac8ed47fe50bd34": "Tytuł",
+  "c710ee112651e1dd": "Podsumowanie",
+  "16062ac4bcd9ab9e": "Notatka",
+  "aba29e77e52bca46": "Usuń",
+  "e807fee27e5cd426": "Nowa notatka",
+  "2d5f9fc73d29506b": "Edytuj notatkę",
+  "2f4ef70d15027bb0": "Notatki",
+  "61a43a89f093e3f0": "Tu Bot trzyma swoje notatki.",
+  "f11d8c9f4a9ee220": "Awatar",
+  "540c6842f31d8631": [["title"], ", ", ["schedule"]],
+  "434e56cd74e98446": "Wstrzymaj",
+  "201d23b39a70d0df": "Wznów",
+  "ee3624f690dee81b": "Uruchom teraz",
+  "dda0b75fc5854fda": "Usuń",
+  "a7ec0882338effb2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pisze…"
+  ],
+  "7825fff87c1780e1": "Nie udało się zmienić narzędzi Bota",
+  "c5f9ca411083826c": [["on"], " z ", ["total"]],
+  "e70a6c2c2c40c5fb": "Pokaż prośbę o zgodę",
+  "c78ad74192853716": "Ukryj prośbę o zgodę",
+  "f333888c960dffb1": ["Prośba od ", ["title"]],
+  "9ea2f3167c2d8361": ["#", ["number"], " · ", ["detail"]],
+  "80eea8bf570080ab": "Przejrzyj",
+  "7b0aa21dde485b57": "Otwórz",
+  "4d76c55c33a91e34": ["Jeszcze ", ["count"]],
+  "39b4070d872d2028": "Uśpij",
+  "0a26db19a3d7f659": "Zatwierdź prośbę",
+  "f3e83d6ae3b9c2a4": "Odpowiedz na pytanie",
+  "2588e2bc26f12f20": ["Zatwierdź ", ["title"]],
+  "97da28fb5972f7fb": "Testy kończą się niepowodzeniem.",
+  "f5e71e2b04c68824": "Gotowe do przeglądu.",
+  "00572a39f0711a44": ["Otwórz ", ["bot"]],
+  "4a60f0faf05b4ef1": "Maszyna",
+  "30afbcb148c57c28": "Uruchamianie Bota…",
+  "a04c15afd2a86515": "Utwórz Bota",
+  "35ba446b79347ddf": "Nowy Bot",
+  "df297d70075ed0cc": "Bot koordynuje dla ciebie inne wątki. Wybierz, gdzie działa i jaki ma model, a potem napisz mu na czacie, czym ma się zająć.",
+  "115827fff272246e": "Bot przenosi się razem z rozmową, notatkami i rutynami. Jego pomocnicy zostają tutaj i wracają na listę wątków.",
+  "4b4347a583a51a97": "Potrzebuje Ciebie",
+  "33db9717f03232b4": "Nieprzeczytane",
+  "d6dc2a931555e9fb": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Czeka na ciebie",
+        "few": [["count"], " czekają na ciebie"],
+        "many": [["count"], " czeka na ciebie"],
+        "other": [["count"], " czeka na ciebie"]
+      }
+    ]
+  ],
+  "375c353570cd3ea3": "Przypięte Boty",
+  "03027d58fe8e299a": "Boty",
+  "7cda14a9e8aaefb0": "Zatrzymany",
+  "ff1728d6a7065373": "Pracuje",
+  "74d33c60e770f91b": "Wszystkie Boty",
+  "eccbc7fa0ee87414": ["Boty: ", ["bots"]],
+  "7f2c81bf240ca118": "Szukaj Botów",
+  "d3ce97b0c65f4866": "Szukaj Botów...",
+  "7de6cc7b1fe0d9e6": "Wątki",
+  "b6363a52eb8619d8": "Boty",
+  "3099413e901284f8": "Brak pasujących Botów.",
+  "d0c32bbab7fae727": "Na razie nic.",
+  "fdb07d6509f37d90": "Bot",
+  "46a2d073f3013cb7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pomocnik"],
+        "few": [["count"], " pomocników"],
+        "many": [["count"], " pomocników"],
+        "other": [["count"], " pomocnika"]
+      }
+    ]
   ]
 }

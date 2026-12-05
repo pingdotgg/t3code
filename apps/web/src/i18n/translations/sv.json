@@ -22587,5 +22587,279 @@
         "other": ["Försökte kontrollera MCP-servrar ", ["count"], " gånger"]
       }
     ]
+  ],
+  "915d9a9dc953cf20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste sitt minne ", ["count"], " gång"],
+        "other": ["Läste sitt minne ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "40927bdea935a9e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa sitt minne ", ["count"], " gång"],
+        "other": ["Försökte läsa sitt minne ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "6a014a06cb98e191": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste ", ["count"], " anteckning"],
+        "other": ["Läste ", ["count"], " anteckningar"]
+      }
+    ]
+  ],
+  "b73fb377762b63b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa ", ["count"], " anteckning"],
+        "other": ["Försökte läsa ", ["count"], " anteckningar"]
+      }
+    ]
+  ],
+  "302d2da5ebb0e0f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sparade ", ["count"], " anteckning"],
+        "other": ["Sparade ", ["count"], " anteckningar"]
+      }
+    ]
+  ],
+  "1c295c8936c2d947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte spara ", ["count"], " anteckning"],
+        "other": ["Försökte spara ", ["count"], " anteckningar"]
+      }
+    ]
+  ],
+  "6b9a1834238e150f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort ", ["count"], " anteckning"],
+        "other": ["Tog bort ", ["count"], " anteckningar"]
+      }
+    ]
+  ],
+  "8239e2a73ef525da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort ", ["count"], " anteckning"],
+        "other": ["Försökte ta bort ", ["count"], " anteckningar"]
+      }
+    ]
+  ],
+  "55f5c0bef715e69a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte i anteckningar ", ["count"], " gång"],
+        "other": ["Sökte i anteckningar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "d96103f28ca96f3a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka i anteckningar ", ["count"], " gång"],
+        "other": ["Försökte söka i anteckningar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "26cf39ccf1cd1210": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sparade ", ["count"], " inställning"],
+        "other": ["Sparade ", ["count"], " inställningar"]
+      }
+    ]
+  ],
+  "6d768f7854d9565c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte spara ", ["count"], " inställning"],
+        "other": ["Försökte spara ", ["count"], " inställningar"]
+      }
+    ]
+  ],
+  "d8d62aef09b6d539": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Bevakar ", ["count"], " tråd eller körning"],
+        "other": ["Bevakar ", ["count"], " trådar eller körningar"]
+      }
+    ]
+  ],
+  "f94a98f4c152998c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte bevaka ", ["count"], " tråd eller körning"],
+        "other": ["Försökte bevaka ", ["count"], " trådar eller körningar"]
+      }
+    ]
+  ],
+  "7626eb200cba9d92": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Slutade bevaka ", ["count"], " tråd eller körning"],
+        "other": ["Slutade bevaka ", ["count"], " trådar eller körningar"]
+      }
+    ]
+  ],
+  "e21cb712bd40a8a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte sluta bevaka ", ["count"], " tråd eller körning"],
+        "other": ["Försökte sluta bevaka ", ["count"], " trådar eller körningar"]
+      }
+    ]
+  ],
+  "2f83ce13aa10c4fe": "Läs sitt minne",
+  "27e48ed7764f838d": "Läs en anteckning",
+  "0588936a6d12708b": "Spara en anteckning",
+  "3bacebb5ee444caa": "Ta bort en anteckning",
+  "dac859f03d2eab0b": "Sök i anteckningar",
+  "074b75ea9d5148b4": "Spara en inställning",
+  "c549a7ebc4ec6412": "Börja bevaka en tråd eller körning",
+  "585760f634ead2a1": "Sluta bevaka en tråd eller körning",
+  "d0e20145d74b77ae": "Hej! Vad ska jag ta hand om åt dig? Berätta vad jobbet är och hur du vill ha det gjort, så ställer jag in mig själv därifrån.",
+  "3a1e3ea77940f516": "Ny Bot",
+  "e55fe0e94da0d343": "Starta en Bot från den här tråden",
+  "a6b711b5f6d0a0ae": ["Gruppera under ", ["title"]],
+  "a9346ae6fb2973e6": "Sessioner",
+  "0308bab3285da649": "Snoozade",
+  "8e4718c779c60cce": "Klara",
+  "645eb3d6522cfd70": "Inga öppna sessioner.",
+  "de62fe02ab5982ba": "Byt namn på Bot",
+  "b6adf6962fbd976d": "Lossa Bot",
+  "ffa5e228d87eeb47": "Fäst Bot",
+  "1fc72f83ec4c470e": "Arkivera Bot",
+  "78b96e6088c4cb45": "Ta bort från grupp",
+  "f871bbe3acab5bf4": "Dela upp grupp",
+  "c33b203f175bbdfc": ["Starta en Bot från ”", ["title"], "”?"],
+  "7c10a9313af188c6": "Tråden blir den nya Botens första arbetare. Den behåller sitt arbete och flyttar från din trådlista in i Boten.",
+  "55b0bedeaa1217fd": "Det gick inte att starta Boten",
+  "6d88b02223c97898": "Det gick inte att uppdatera gruppen",
+  "ee0436bc4d711620": "Instruktioner och anteckningar",
+  "5e86ed2338772555": "Rutiner",
+  "b880c8a2e7e2c56e": "Det gick inte att spara Bot-instruktionerna",
+  "816ef1d3aed6f78b": "Hur du vill att Bot ska arbeta.",
+  "58946ec66c244662": "Ge anteckningen en titel.",
+  "014e7dc644cc0a52": ["Ta bort anteckningen ”", ["title"], "”?"],
+  "9d8c9ba70c462b1a": "En rad, så att Bot vet när den ska läsas.",
+  "c64696eb860498c7": "Det gick inte att uppdatera Bot",
+  "763fad6b2ea150b9": "Byt avatar",
+  "d4b3fe97dd0501a8": "Instruktioner",
+  "3ac8ed47fe50bd34": "Titel",
+  "c710ee112651e1dd": "Sammanfattning",
+  "16062ac4bcd9ab9e": "Anteckning",
+  "aba29e77e52bca46": "Ta bort",
+  "e807fee27e5cd426": "Ny anteckning",
+  "2d5f9fc73d29506b": "Redigera anteckning",
+  "2f4ef70d15027bb0": "Anteckningar",
+  "61a43a89f093e3f0": "Bot sparar sina anteckningar här.",
+  "f11d8c9f4a9ee220": "Avatar",
+  "540c6842f31d8631": [["title"], ", ", ["schedule"]],
+  "434e56cd74e98446": "Pausa",
+  "201d23b39a70d0df": "Återuppta",
+  "ee3624f690dee81b": "Kör nu",
+  "dda0b75fc5854fda": "Ta bort",
+  "a7ec0882338effb2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " skriver…"
+  ],
+  "7825fff87c1780e1": "Kunde inte ändra Botens verktyg",
+  "c5f9ca411083826c": [["on"], " av ", ["total"]],
+  "e70a6c2c2c40c5fb": "Visa godkännandet",
+  "c78ad74192853716": "Dölj godkännandet",
+  "f333888c960dffb1": ["Förfrågan från ", ["title"]],
+  "9ea2f3167c2d8361": ["#", ["number"], " · ", ["detail"]],
+  "80eea8bf570080ab": "Granska",
+  "7b0aa21dde485b57": "Öppna",
+  "4d76c55c33a91e34": [["count"], " till"],
+  "39b4070d872d2028": "Snooza",
+  "0a26db19a3d7f659": "Godkänn en begäran",
+  "f3e83d6ae3b9c2a4": "Svara på en fråga",
+  "2588e2bc26f12f20": ["Godkänn ", ["title"]],
+  "97da28fb5972f7fb": "Kontrollerna misslyckas.",
+  "f5e71e2b04c68824": "Redo för granskning.",
+  "00572a39f0711a44": ["Öppna ", ["bot"]],
+  "4a60f0faf05b4ef1": "Dator",
+  "30afbcb148c57c28": "Startar Bot…",
+  "a04c15afd2a86515": "Skapa Bot",
+  "35ba446b79347ddf": "Ny Bot",
+  "df297d70075ed0cc": "En Bot samordnar andra trådar åt dig. Välj var den körs och vilken modell den använder, och berätta sedan i chatten vad den ska ta hand om.",
+  "115827fff272246e": "Boten flyttar med sin konversation, sina anteckningar och rutiner. Dess arbetare stannar här och går tillbaka till din trådlista.",
+  "4b4347a583a51a97": "Behöver dig",
+  "33db9717f03232b4": "Oläst",
+  "d6dc2a931555e9fb": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Behöver dig",
+        "other": [["count"], " behöver dig"]
+      }
+    ]
+  ],
+  "375c353570cd3ea3": "Fästa Bots",
+  "03027d58fe8e299a": "Bots",
+  "7cda14a9e8aaefb0": "Stoppad",
+  "ff1728d6a7065373": "Arbetar",
+  "74d33c60e770f91b": "Alla Bots",
+  "eccbc7fa0ee87414": ["Bots: ", ["bots"]],
+  "7f2c81bf240ca118": "Sök Bots",
+  "d3ce97b0c65f4866": "Sök Bots...",
+  "7de6cc7b1fe0d9e6": "Trådar",
+  "b6363a52eb8619d8": "Bots",
+  "3099413e901284f8": "Inga matchande Bots.",
+  "d0c32bbab7fae727": "Inget just nu.",
+  "fdb07d6509f37d90": "Bot",
+  "46a2d073f3013cb7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " arbetare"],
+        "other": [["count"], " arbetare"]
+      }
+    ]
   ]
 }

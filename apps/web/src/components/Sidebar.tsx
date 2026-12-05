@@ -44,6 +44,7 @@ import {
   partitionThreadList,
   resolveOlderSettledScopes,
   searchThreadList,
+  sortSnoozedThreads,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -52,7 +53,11 @@ import {
   groupBots,
   groupThreads,
 } from "@t3tools/client-runtime/state/thread-grouping";
-import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  activeThreadSortKey,
+  sortActiveThreadsByOrderKey,
+  sortSettledThreads,
+} from "@t3tools/client-runtime/state/thread-sort";
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
@@ -3970,12 +3975,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         sessions: ReadonlyArray<{ thread: EnvironmentThreadShell }>,
                       ) => sessions.map((session) => session.thread);
                       return botsSessionItems({
-                        sessions: sortThreadsForSidebar(threadsOf(botsView.sessions)),
-                        snoozed: threadsOf(botsView.snoozed).toSorted(
-                          (left, right) =>
-                            firstValidTimestampMs(left.snoozedUntil ?? null) -
-                            firstValidTimestampMs(right.snoozedUntil ?? null),
-                        ),
+                        sessions: sortActiveThreadsByOrderKey(threadsOf(botsView.sessions)),
+                        snoozed: sortSnoozedThreads(threadsOf(botsView.snoozed)),
                         settled: sortSettledThreads(threadsOf(botsView.settled)),
                         folds: botFolds,
                         labels: {

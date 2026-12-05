@@ -13583,5 +13583,233 @@
         "other": ["Tentative de vérification des serveurs MCP ", ["count"], " fois"]
       }
     ]
-  ]
+  ],
+  "915d9a9dc953cf20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mémoire lue ", ["count"], " fois"],
+        "other": ["Mémoire lue ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "40927bdea935a9e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lecture de la mémoire ", ["count"], " fois"],
+        "other": ["Tentative de lecture de la mémoire ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "6a014a06cb98e191": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " note lue"],
+        "other": [["count"], " notes lues"]
+      }
+    ]
+  ],
+  "b73fb377762b63b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lecture de ", ["count"], " note"],
+        "other": ["Tentative de lecture de ", ["count"], " notes"]
+      }
+    ]
+  ],
+  "302d2da5ebb0e0f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " note enregistrée"],
+        "other": [["count"], " notes enregistrées"]
+      }
+    ]
+  ],
+  "1c295c8936c2d947": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d'enregistrement de ", ["count"], " note"],
+        "other": ["Tentative d'enregistrement de ", ["count"], " notes"]
+      }
+    ]
+  ],
+  "6b9a1834238e150f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " note supprimée"],
+        "other": [["count"], " notes supprimées"]
+      }
+    ]
+  ],
+  "8239e2a73ef525da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de suppression de ", ["count"], " note"],
+        "other": ["Tentative de suppression de ", ["count"], " notes"]
+      }
+    ]
+  ],
+  "55f5c0bef715e69a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Notes recherchées ", ["count"], " fois"],
+        "other": ["Notes recherchées ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "d96103f28ca96f3a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de recherche dans les notes ", ["count"], " fois"],
+        "other": ["Tentative de recherche dans les notes ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "26cf39ccf1cd1210": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " préférence enregistrée"],
+        "other": [["count"], " préférences enregistrées"]
+      }
+    ]
+  ],
+  "6d768f7854d9565c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d'enregistrement de ", ["count"], " préférence"],
+        "other": ["Tentative d'enregistrement de ", ["count"], " préférences"]
+      }
+    ]
+  ],
+  "d8d62aef09b6d539": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Surveillance de ", ["count"], " fil ou exécution"],
+        "other": ["Surveillance de ", ["count"], " fils ou exécutions"]
+      }
+    ]
+  ],
+  "f94a98f4c152998c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de surveillance de ", ["count"], " fil ou exécution"],
+        "other": ["Tentative de surveillance de ", ["count"], " fils ou exécutions"]
+      }
+    ]
+  ],
+  "7626eb200cba9d92": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Fin de la surveillance de ", ["count"], " fil ou exécution"],
+        "other": ["Fin de la surveillance de ", ["count"], " fils ou exécutions"]
+      }
+    ]
+  ],
+  "e21cb712bd40a8a9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d'arrêt de la surveillance de ", ["count"], " fil ou exécution"],
+        "other": ["Tentative d'arrêt de la surveillance de ", ["count"], " fils ou exécutions"]
+      }
+    ]
+  ],
+  "2f83ce13aa10c4fe": "Lire sa mémoire",
+  "27e48ed7764f838d": "Lire une note",
+  "0588936a6d12708b": "Enregistrer une note",
+  "3bacebb5ee444caa": "Supprimer une note",
+  "dac859f03d2eab0b": "Rechercher dans les notes",
+  "074b75ea9d5148b4": "Enregistrer une préférence",
+  "c549a7ebc4ec6412": "Surveiller un fil ou une exécution",
+  "585760f634ead2a1": "Arrêter de surveiller un fil ou une exécution",
+  "a7ec0882338effb2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " est en train d’écrire…"
+  ],
+  "b6adf6962fbd976d": "Désépingler le Bot",
+  "ffa5e228d87eeb47": "Épingler le Bot",
+  "c64696eb860498c7": "Impossible de mettre à jour le Bot",
+  "6b7329a83616b990": "Avatar",
+  "b880c8a2e7e2c56e": "Impossible d’enregistrer les instructions du Bot",
+  "0e41d5b23fff4d46": "Instructions",
+  "816ef1d3aed6f78b": "Comment vous souhaitez que le Bot travaille.",
+  "5d70d8f4b4a9f151": "Notes",
+  "8aee23987f89a680": "Nouvelle note",
+  "7825fff87c1780e1": "Impossible de modifier les outils du Bot",
+  "6d094f19f872ffda": "Outils",
+  "1ca32a1c076e011a": ["Connecté · ", ["summary"]],
+  "4e906039c42f9d2a": ["Skills · ", ["on"], " sur ", ["total"]],
+  "5e86ed2338772555": "Routines",
+  "540c6842f31d8631": [["title"], ", ", ["schedule"]],
+  "93efe2d31392f93f": "En pause",
+  "5a42afbd6757501c": "Exécutants",
+  "6ec30ce0d6ff3436": ["Terminés · ", ["count"]],
+  "4b4347a583a51a97": "Vous attend",
+  "cce49a6819116ac9": "Modifier la note",
+  "58946ec66c244662": "Donnez un titre à la note.",
+  "014e7dc644cc0a52": ["Supprimer la note « ", ["title"], " » ?"],
+  "b8280dcc9dac7ca8": "Titre",
+  "9d8c9ba70c462b1a": "Une ligne, pour que le Bot sache quand la lire.",
+  "2336aeedb9bb9c14": "Remarque",
+  "ca5f9da157b9e762": "Supprimer la note",
+  "61a43a89f093e3f0": "Le Bot conserve ses notes ici.",
+  "f333888c960dffb1": ["Demande de ", ["title"]],
+  "e70a6c2c2c40c5fb": "Afficher l’approbation",
+  "c78ad74192853716": "Masquer l’approbation",
+  "c92657bb7f2293ff": "Approbation requise",
+  "d6dc2a931555e9fb": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Vous attend",
+        "other": [["count"], " vous attendent"]
+      }
+    ]
+  ],
+  "b7f20686b8bb2836": "Arrêtée",
+  "c4b875d438884b60": "En cours",
+  "33db9717f03232b4": "Non lu",
+  "3a1e3ea77940f516": "Nouveau Bot",
+  "03027d58fe8e299a": "Bots",
+  "982fbb7f457c3cad": "Créer",
+  "99f9e7b3b0f92822": "Un Bot coordonne d’autres fils pour toi. Choisis où il s’exécute et son modèle, puis dis-lui dans le chat de quoi s’occuper.",
+  "03266c0790a8be16": ["Connecté à ", ["server"]],
+  "a58808a01c7d22cc": ["Impossible de se connecter à ", ["server"]],
+  "d0e20145d74b77ae": "Bonjour ! De quoi dois-je m’occuper pour toi ? Décris-moi la tâche et ta façon de faire, et je me configure à partir de là.",
+  "115827fff272246e": "Le Bot part avec sa conversation, ses notes et ses routines. Ses exécutants restent ici et reviennent dans ta liste de conversations.",
+  "dc9e9177c1c0f4c7": "Détails du Bot"
 }

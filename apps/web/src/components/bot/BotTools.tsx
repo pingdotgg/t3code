@@ -5,27 +5,30 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type AgentToolsList,
+  type EnvironmentId,
   type ScopedThreadRef,
   type ThreadToolOverrides,
 } from "@t3tools/contracts";
 import { withThreadToolOverride } from "@t3tools/shared/agentTools";
-import { useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
-import { useEnvironmentQuery } from "~/state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
-import { McpSignInAction } from "../chat/McpSignInAction";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { useMcpSignInDialog } from "../chat/McpSignInDialog";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "../chat/threadDetailsPanelStyles";
+import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
@@ -128,12 +131,9 @@ export function BotTools(props: { threadRef: ScopedThreadRef; tools: AgentToolsL
               warning={server.signIn?.status === "unavailable" ? server.signIn.detail : undefined}
               action={
                 server.signIn?.status === "signedOut" ? (
-                  <McpSignInAction
+                  <BotToolSignIn
                     environmentId={props.threadRef.environmentId}
-                    threadId={props.threadRef.threadId}
                     server={server.name}
-                    noticeAt={0}
-                    variant="compact"
                   />
                 ) : server.signIn?.status === "signedIn" ? (
                   <span className="shrink-0 text-xs text-muted-foreground">{gt`Signed in`}</span>
@@ -193,5 +193,61 @@ export function BotTools(props: { threadRef: ScopedThreadRef; tools: AgentToolsL
         </>
       )}
     </div>
+  );
+}
+
+/** Signs T3 in to the server through the Labs MCP gateway, which serves it to the Bot's agents. */
+function BotToolSignIn(props: { readonly environmentId: EnvironmentId; readonly server: string }) {
+  const gt = useGT();
+  const m = useMessages();
+  const gateway = useEnvironmentQuery(
+    serverEnvironment.mcpGatewayServers({ environmentId: props.environmentId, input: {} }),
+    m,
+  ).data;
+  const start = useAtomCommand(serverEnvironment.mcpGatewaySignInStart, { reportFailure: false });
+  const complete = useAtomCommand(serverEnvironment.mcpGatewaySignInComplete, {
+    reportFailure: false,
+  });
+  const [signedIn, setSignedIn] = useState(false);
+  const input = { server: props.server };
+  const { begin, dialog } = useMcpSignInDialog({
+    server: props.server,
+    start: async () => {
+      const result = await start({ environmentId: props.environmentId, input });
+      return result._tag === "Failure"
+        ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
+        : { ok: true, value: result.value.authorizationUrl };
+    },
+    complete: async (callbackUrl) => {
+      const result = await complete({
+        environmentId: props.environmentId,
+        input: { ...input, callbackUrl },
+      });
+      if (result._tag === "Success") setSignedIn(true);
+      return result._tag === "Failure"
+        ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
+        : { ok: true, value: result.value };
+    },
+  });
+  // Without the gateway only the agent can sign in, from the card it shows when it needs one.
+  if (gateway?.enabled !== true) return null;
+  if (signedIn) {
+    return <span className="shrink-0 text-xs text-muted-foreground">{gt`Signed in`}</span>;
+  }
+  return (
+    <>
+      <Button
+        size="xs"
+        variant="outline"
+        aria-label={gt`Sign in to ${{ server: props.server }}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          void begin();
+        }}
+      >
+        <T>Sign in</T>
+      </Button>
+      {dialog}
+    </>
   );
 }
