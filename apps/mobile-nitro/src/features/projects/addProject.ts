@@ -96,6 +96,16 @@ export const addProjectEnvironmentsAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:add-project-environments"));
 
+export function sortAddProjectEnvironmentsByLabel(
+  environments: ReadonlyArray<AddProjectEnvironment>,
+): ReadonlyArray<AddProjectEnvironment> {
+  return environments.toSorted(
+    (left, right) =>
+      left.label.localeCompare(right.label) ||
+      String(left.environmentId).localeCompare(String(right.environmentId)),
+  );
+}
+
 export function failureMessage(result: AtomCommandResult<unknown, unknown>): string | null {
   if (result._tag === "Success") return null;
   const error = squashAtomCommandFailure(result);

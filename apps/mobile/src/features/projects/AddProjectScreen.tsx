@@ -136,14 +136,27 @@ interface EnvironmentOption {
   readonly isPinned: boolean;
 }
 
+const environmentBaseOrder = Order.mapInput(
+  Order.Struct({
+    label: Order.String,
+    environmentId: Order.String,
+  }),
+  (environment: EnvironmentOption) => ({
+    label: environment.label,
+    environmentId: String(environment.environmentId),
+  }),
+);
+
 const environmentOptionOrder = Order.mapInput(
   Order.Struct({
     pinnedRank: Order.Number,
     label: Order.String,
+    environmentId: Order.String,
   }),
   (environment: EnvironmentOption) => ({
     pinnedRank: environment.isPinned ? 0 : 1,
     label: environment.label,
+    environmentId: String(environment.environmentId),
   }),
 );
 
@@ -516,9 +529,12 @@ function useSelectedEnvironment(requestedEnvironmentId: EnvironmentId | null): {
   const environmentOptions = useEnvironmentOptions(selectedEnvironmentId);
   const selectedEnvironment =
     environmentOptions.find((environment) => environment.environmentId === selectedEnvironmentId) ??
-    environmentOptions.find((environment) =>
-      canCreateProjectInEnvironment(environment.connectionState),
-    ) ??
+    Arr.sort(
+      environmentOptions.filter((environment) =>
+        canCreateProjectInEnvironment(environment.connectionState),
+      ),
+      environmentBaseOrder,
+    )[0] ??
     null;
 
   return {
