@@ -24,6 +24,8 @@ interface PreviewRevisionState {
   readonly key: string | null;
   /** When the preview's pending read was first seen; set only while it waits. */
   readonly requestedAt: number | undefined;
+  /** True only while the initial preview load has stayed waiting without a key or failure. */
+  readonly initialLoad: boolean;
   /** Monotonic revision patches are read under. */
   readonly revision: number;
 }
@@ -86,6 +88,7 @@ function filePreviewContentKey(
       stat.fingerprint,
     ]);
   }
+  if (stat === undefined && preview.incomplete === true) return null;
   // Without a per-file fingerprint, deferred or truncated previews do not hash file contents;
   // fall back to generatedAt so same-line-count edits on older servers or submodules still refresh.
   const fallbackStamp =
@@ -188,20 +191,33 @@ export function createReviewEnvironmentAtoms<R, E>(
         ? // @effect-diagnostics-next-line globalDate:off - Compared with `AsyncResult` timestamps, which come from `Date.now`.
           (previous?.requestedAt ?? Date.now())
         : undefined;
+      const initialLoad =
+        (previous?.initialLoad ?? true) &&
+        key === null &&
+        result.waiting &&
+        (result._tag === "Initial" ||
+          (result._tag === "Success" && result.value.incomplete === true));
       let revision = previous?.revision ?? 0;
       if (previous !== undefined && key !== null && key !== previous.key) {
         const since = requestedAt ?? previous.requestedAt;
         const read = get.once(patch);
-        // Only a settled read that completed at/after `since` is known to reflect this preview.
-        // An in-flight read may have read pre-edit content, so it must refresh instead of advancing `key`.
+        // Only a settled read at/after `since` is known to reflect a key change; an in-flight read
+        // may hold pre-edit content, except when cold load establishes the first baseline key.
         const fresh =
           since !== undefined &&
           !read.waiting &&
           read._tag === "Success" &&
           read.timestamp >= since;
-        if (!fresh) revision = previous.revision + 1;
+        const initialColdRead =
+          previous.key === null && previous.initialLoad && read._tag === "Initial" && read.waiting;
+        if (!fresh && !initialColdRead) revision = previous.revision + 1;
       }
-      states.set(get.registry, { key: key ?? previous?.key ?? null, requestedAt, revision });
+      states.set(get.registry, {
+        key: key ?? previous?.key ?? null,
+        requestedAt,
+        initialLoad,
+        revision,
+      });
       return revision;
     });
   };
