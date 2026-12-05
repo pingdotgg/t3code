@@ -140,6 +140,16 @@ it.each([
       { id: 80, title: "Other document", bounds: { x: 0, y: 39, width: 1_800, height: 1_130 } },
     ],
   },
+  {
+    name: "a point-sized Chrome helper window",
+    helpers: [{ id: 365_208, title: "", bounds: { x: 0, y: 124, width: 1, height: 1 } }],
+    content: {
+      id: 356_420,
+      title: "Google Chrome",
+      bounds: { x: 0, y: 39, width: 1_800, height: 1_130 },
+    },
+    background: [{ id: 294_123, title: "", bounds: { x: 0, y: 39, width: 1_800, height: 1_068 } }],
+  },
 ])("selects the content window behind $name", async ({ helpers, content, background = [] }) => {
   stubMacLookup(macLookup([...helpers, content, ...background]));
 
