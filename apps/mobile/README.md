@@ -56,10 +56,11 @@ When those miss, it fails with the next steps instead of building here or on EAS
 
 `--session <name>` installs into an agent-device session opened elsewhere, such as a device pool
 or a cloud simulator, instead of a local device: `vp run mobile:install android --session pool-1
---metro http://<this-machine>:8081`. On a shared cache hit the device downloads the build itself
-(x86_64 by default; `--abi` for ARM). On a miss it resolves the client like a local install, so a
-remote-only machine fails instead of building. `--prepare` resolves the client the same way without
-a device, so a build never outlasts a device lease.
+--metro http://<this-machine>:8081`. Android defaults to x86_64. Use `--abi arm64-v8a` for ARM.
+With a `ci-reader` login, the session host can download the client directly from the shared cache.
+If that login is missing or the download fails, the helper resolves the client as for a local
+install and sends it to the device. The writer token stays on the caller's machine.
+Use `--prepare` to resolve the client before starting a device lease.
 
 For a read-only decision, run `node ../../scripts/mobile-native-client.ts check <ios|android>
 [device]`: exit 0 means compatible, 2 means an install is needed, and 1 means an operational error.
