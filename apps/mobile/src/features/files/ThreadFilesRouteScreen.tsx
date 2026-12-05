@@ -9,7 +9,7 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { type ComponentProps, type ReactNode, useId, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { Platform, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { useAtomValue } from "@effect/atom-react";
@@ -36,11 +36,16 @@ import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/del
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
+import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import {
+  ANDROID_CLIPBOARD_MAX_UTF16_BYTES,
+  copyTextWithHaptic,
+  tryCopyTextWithHaptic,
+} from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
@@ -127,6 +132,7 @@ function FileHeader(props: {
     readonly title: string;
     readonly icon: string;
     readonly inline: boolean;
+    readonly disabled?: boolean;
     readonly onPress: () => unknown;
   }>;
 }) {
@@ -226,32 +232,12 @@ function defaultViewMode(path: string | null): FileViewMode {
     : "source";
 }
 
-// Android numbered rows are separate text views, so a long-press opens the whole file as one
-// selectable text at that line. Back returns to the numbered rows at the same line.
-function FileSourceSurface(props: ComponentProps<typeof SourceFileSurface>) {
-  const navigation = useNavigation();
-  const [selection, setSelection] = useState<{
-    readonly line: number;
-    readonly active: boolean;
-  } | null>(null);
-  usePreventRemove(selection?.active === true, ({ data }) => {
-    setSelection((value) => value && { ...value, active: false });
-    // The re-dispatched action skips this guard, so "Return to chat" still leaves in one tap.
-    if (data.action.type !== "GO_BACK" && data.action.type !== "POP") {
-      navigation.dispatch(data.action);
-    }
-  });
-  return (
-    <SourceFileSurface
-      {...props}
-      initialLine={selection?.line ?? props.initialLine}
-      selectable={props.selectable === true || selection?.active === true}
-      onLongPressLine={
-        Platform.OS === "android" ? (line) => setSelection({ line, active: true }) : undefined
-      }
-    />
-  );
-}
+const SHARE_MIME_BY_KIND: Record<string, string> = {
+  markdown: "text/markdown",
+  html: "text/html",
+  pdf: "application/pdf",
+  text: "text/plain",
+};
 
 function FileContent(props: {
   readonly activeMode: FileViewMode;
@@ -271,6 +257,7 @@ function FileContent(props: {
   readonly truncated: boolean;
   /** Renders Markdown in lazily parsed chunks; set for files past the 1 MB preview. */
   readonly selectable: boolean;
+  readonly onLongPressLine?: (line: number) => void;
   readonly onRefresh?: () => Promise<void> | void;
 }) {
   const gt = useGT();
@@ -366,7 +353,7 @@ function FileContent(props: {
             inputComplete: !props.truncated,
           })}
         />
-      ) : props.activeMode === "preview" && isMarkdown ? (
+      ) : props.activeMode === "preview" && isMarkdown && !props.selectable ? (
         <FileMarkdownPreview
           cwd={props.cwd}
           environmentId={props.environmentId}
@@ -376,13 +363,14 @@ function FileContent(props: {
           onRefresh={props.onRefresh}
         />
       ) : (
-        <FileSourceSurface
+        <SourceFileSurface
           key={props.initialLine}
           contents={props.fileContents}
           path={props.relativePath}
           initialLine={props.initialLine}
           headerInsetTop={props.truncated ? 0 : undefined}
           selectable={props.selectable}
+          onLongPressLine={props.onLongPressLine}
           onRefresh={props.onRefresh}
         />
       )}
@@ -703,7 +691,19 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     readonly path: string;
     readonly mode: FileViewMode;
   } | null>(null);
-  const [textSelectionPath, setTextSelectionPath] = useState<string | null>(null);
+  const [textSelection, setTextSelection] = useState<{
+    readonly fileKey: string;
+    readonly mode: FileViewMode;
+    readonly line: number | null;
+    readonly active: boolean;
+  } | null>(null);
+  const fileKey = JSON.stringify([environmentId, threadId, cwd, relativePath]);
+  const fileActionScope = useMemo(
+    () => ({ fileKey, controller: new AbortController() }),
+    [fileKey],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels pending copy-fallback dialogs when switching files or unmounting
+  useEffect(() => () => fileActionScope.controller.abort(), [fileActionScope]);
   const [previewRevision, setPreviewRevision] = useState(0);
   const previewKey = JSON.stringify([environmentId, cwd, relativePath, previewRevision]);
   const [fullScreenPreview, setFullScreenPreview] = useState<FilePreviewSource | null>(null);
@@ -751,12 +751,20 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   );
   const fileData = fileQuery.data as ProjectReadFileResult | null;
   const [fileRefreshCount, setFileRefreshCount] = useState(0);
+  const fileAttachmentResource = useMemo<AssetResource | null>(() => {
+    if (directoryPath !== null || targetPath === null || relativePath === null) return null;
+    if (threadId !== null) {
+      return { _tag: "media-file", threadId, path: targetPath, disposition: "attachment" };
+    }
+    return cwd === null
+      ? null
+      : { _tag: "draft-workspace-file", cwd, path: relativePath, disposition: "attachment" };
+  }, [directoryPath, targetPath, relativePath, threadId, cwd]);
   const fullText = useFullFileText({
     environmentId,
-    threadId,
-    absolutePath:
+    resource:
       fileData?.truncated === true && fileData.byteLength <= MOBILE_FULL_FILE_MAX_BYTES
-        ? targetPath
+        ? fileAttachmentResource
         : null,
     revision: `${fileData?.byteLength ?? 0}:${fileRefreshCount}`,
   });
@@ -778,15 +786,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   // which covers GBK/GB18030; mobile never saves, so the decoded text cannot rewrite the file.
   const needsDecodedText =
     isProjectReadFileError(fileQuery.failure) && fileQuery.failure.failure === "binary_file";
-  const decodedTextResource = useMemo<AssetResource | null>(() => {
-    if (!needsDecodedText || targetPath === null || relativePath === null) return null;
-    if (threadId !== null) {
-      return { _tag: "media-file", threadId, path: targetPath, disposition: "attachment" };
-    }
-    return cwd === null
-      ? null
-      : { _tag: "draft-workspace-file", cwd, path: relativePath, disposition: "attachment" };
-  }, [needsDecodedText, targetPath, relativePath, threadId, cwd]);
+  const decodedTextResource = needsDecodedText ? fileAttachmentResource : null;
   const decodedTextUrlResult = useFreshAssetUrl(environmentId, decodedTextResource, 0);
   const decodedTextUrl =
     AsyncResult.isSuccess(decodedTextUrlResult) && !decodedTextUrlResult.waiting
@@ -814,6 +814,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const fileContents = fullText ?? fileData?.contents ?? decodedText?.text ?? null;
   const fileTruncated =
     (fileData?.truncated === true && fullText === null) || decodedText?.truncated === true;
+  const previewKind = relativePath ? filePreviewKind({ name: relativePath }) : null;
+  const fileMimeType =
+    (previewKind ? SHARE_MIME_BY_KIND[previewKind] : undefined) ??
+    (relativePath
+      ? mediaMimeTypeFromExtension(relativePath.slice(relativePath.lastIndexOf(".")))
+      : null) ??
+    "application/octet-stream";
   const mediaSource: MediaActionsSource | undefined =
     environmentId !== null &&
     relativePath !== null &&
@@ -824,15 +831,25 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       ? {
           reference: mediaFileReference(assetPreview.resource.path, cwd),
           name: basename(relativePath),
-          mimeType:
-            mediaMimeTypeFromExtension(relativePath.slice(relativePath.lastIndexOf("."))) ??
-            "application/octet-stream",
+          mimeType: fileMimeType,
           environmentId,
           ...(threadId === null ? {} : { threadId }),
           resource: assetPreview.resource,
         }
       : undefined;
-  const mediaActions = useMediaActions(mediaSource);
+  const fileShareSource: MediaActionsSource | undefined =
+    mediaSource ??
+    (environmentId !== null && relativePath !== null && fileAttachmentResource !== null
+      ? {
+          name: basename(relativePath),
+          mimeType: fileMimeType,
+          environmentId,
+          ...(threadId === null ? {} : { threadId }),
+          resource: fileAttachmentResource,
+        }
+      : undefined);
+  const mediaActions = useMediaActions(fileShareSource);
+  const saveAction = mediaActions.actions.find((action) => action.id === "save");
   const videoSource: MediaVideoPreviewSource | null =
     environmentId !== null &&
     relativePath !== null &&
@@ -855,16 +872,54 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const handleRetryPreview = () => {
     void assetPreview.refresh().finally(() => setPreviewRevision((current) => current + 1));
   };
-  // iOS only: Android lays out a whole-file selectable TextView on the UI thread, which stalls.
+  // Source virtualizes rows and Markdown Preview chunks by ~4 KB; Select text opens one surface
+  // (WebView on Android capped to the Binder clipboard budget, SourceText on iOS up to 1 MB).
   const canSelectText =
-    Platform.OS === "ios" &&
-    resolvedActiveMode === "source" &&
+    !fileTruncated &&
     fileContents !== null &&
-    // One selectable view lays out the whole text; past the 1 MB preview that stalls.
-    fileContents.length <= 1024 * 1024;
-  const selectingText = canSelectText && textSelectionPath === relativePath;
+    (resolvedActiveMode === "source" ||
+      (resolvedActiveMode === "preview" && previewKind === "markdown")) &&
+    (Platform.OS === "android"
+      ? fileContents.length * 2 <= ANDROID_CLIPBOARD_MAX_UTF16_BYTES
+      : fileContents.length <= 1024 * 1024);
+  const selectingText =
+    canSelectText &&
+    textSelection?.fileKey === fileKey &&
+    textSelection.mode === resolvedActiveMode &&
+    textSelection.active;
+  usePreventRemove(Platform.OS === "android" && selectingText, ({ data }) => {
+    setTextSelection((current) => current && { ...current, active: false });
+    // The re-dispatched action skips this guard, so "Return to chat" still leaves in one tap.
+    if (data.action.type !== "GO_BACK" && data.action.type !== "POP") {
+      navigation.dispatch(data.action);
+    }
+  });
+  const handleCopyFileContents = async () => {
+    if (fileContents === null) return;
+    const { signal } = fileActionScope.controller;
+    const copied = await tryCopyTextWithHaptic(fileContents, {
+      target: "file-contents",
+      ...(Platform.OS === "android"
+        ? { maxUtf16Bytes: ANDROID_CLIPBOARD_MAX_UTF16_BYTES, verify: true }
+        : {}),
+    });
+    if (copied || signal.aborted) return;
+    if (saveAction && !saveAction.disabled) {
+      Dialog.confirm({
+        title: gt`Could not copy`,
+        message: gt`Try again.`,
+        confirmText: gt`Save or share`,
+        onConfirm: () => {
+          if (!signal.aborted) saveAction.run();
+        },
+      });
+    } else {
+      Dialog.alert(gt`Could not copy`, gt`Try again.`);
+    }
+  };
 
   const handleSelectFile = (path: string) => {
+    setTextSelection(null);
     const targetPath =
       directoryPath === null ? path : resolveWorkspaceFilePath(directoryPath, path);
     const segments = fileRoutePathSegments(
@@ -932,7 +987,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
               : gt({ context: "file view mode" })`Preview`,
             icon: filePreviewDelimiter({ name: relativePath }) ? "tablecells" : "eye",
             inline: true,
-            onPress: () => setModeOverride({ path: relativePath, mode: "preview" }),
+            onPress: () => {
+              setTextSelection(null);
+              setModeOverride({ path: relativePath, mode: "preview" });
+            },
           } as const)
         : null,
       canToggleMode
@@ -941,7 +999,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             title: gt({ context: "file view mode, raw source text" })`Source`,
             icon: "doc.text",
             inline: true,
-            onPress: () => setModeOverride({ path: relativePath, mode: "source" }),
+            onPress: () => {
+              setTextSelection(null);
+              setModeOverride({ path: relativePath, mode: "source" });
+            },
           } as const)
         : null,
       resolvedActiveMode === "source"
@@ -959,7 +1020,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             title: selectingText ? gt`Done selecting` : gt`Select text`,
             icon: "character.cursor.ibeam",
             inline: false,
-            onPress: () => setTextSelectionPath(selectingText ? null : relativePath),
+            onPress: () =>
+              setTextSelection((current) =>
+                selectingText
+                  ? current && { ...current, active: false }
+                  : { fileKey, mode: resolvedActiveMode, line: null, active: true },
+              ),
           } as const)
         : null,
       ...(mediaSource
@@ -975,6 +1041,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
                     ? ("tray.and.arrow.down" as const)
                     : ("doc.on.doc" as const),
               inline: false,
+              disabled: action.disabled,
               onPress: action.run,
             }))
         : [
@@ -998,7 +1065,17 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             title: fileTruncated ? gt`Copy preview` : gt`Copy contents`,
             icon: "doc.on.doc",
             inline: false,
-            onPress: () => copyTextWithHaptic(fileContents),
+            onPress: () => void handleCopyFileContents(),
+          } as const)
+        : null,
+      !mediaSource && saveAction
+        ? ({
+            id: saveAction.id,
+            title: saveAction.title,
+            icon: "square.and.arrow.up",
+            inline: false,
+            disabled: saveAction.disabled,
+            onPress: saveAction.run,
           } as const)
         : null,
       // A workspace path is literal: # and ? belong to the file name, not to a URL.
@@ -1172,11 +1249,19 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           resolveVideoUri={assetPreview.refresh}
           fileContents={fileContents}
           fileError={decodedTextPending ? null : fileQuery.error}
-          initialLine={targetLine}
+          initialLine={
+            (textSelection?.fileKey === fileKey ? textSelection.line : null) ?? targetLine
+          }
           relativePath={relativePath}
           threadId={threadId}
           truncated={fileTruncated}
           selectable={selectingText}
+          onLongPressLine={
+            Platform.OS === "android" && canSelectText
+              ? (line) =>
+                  setTextSelection({ fileKey, mode: resolvedActiveMode, line, active: true })
+              : undefined
+          }
           onRefresh={() => {
             setFileRefreshCount((count) => count + 1);
             return fileQuery.refresh();
