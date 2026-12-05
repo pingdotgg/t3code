@@ -485,6 +485,18 @@ function McpGatewayServerStatus({
 const variablesOf = (transport: McpServerTransport) =>
   transport.type === "stdio" ? transport.env : transport.headers;
 
+// Arguments compare one by one: `["a b"]` and `["a", "b"]` show the same command line.
+function sameAddress(found: McpServerTransport, saved: McpServerTransport) {
+  if (found.type === "http" || saved.type === "http") {
+    return found.type === "http" && saved.type === "http" && found.url === saved.url;
+  }
+  return (
+    found.command === saved.command &&
+    found.args.length === saved.args.length &&
+    found.args.every((arg, index) => arg === saved.args[index])
+  );
+}
+
 // Variables or headers match by name, and `${NAME}` references by value too; a written value
 // is re-entered on import, so it can't be compared.
 function sameVariables(found: McpServerTransport, saved: McpServerTransport) {
@@ -563,13 +575,11 @@ function AgentMcpServerRows({
     const transport = server.transport;
     if (transport === undefined) return false;
     const base = suggestMcpServerName(server.name, new Set());
-    const summary = mcpServerTransportSummary(transport);
     return Object.entries(configs).some(
       ([name, config]) =>
         (name === base ||
           (name.startsWith(`${base}-`) && /^\d+$/.test(name.slice(base.length + 1)))) &&
-        config.transport.type === transport.type &&
-        mcpServerTransportSummary(config.transport) === summary &&
+        sameAddress(transport, config.transport) &&
         sameVariables(transport, config.transport),
     );
   };
