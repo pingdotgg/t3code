@@ -571,11 +571,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const [probedFingerprint] = probedAccount;
       const publishedAt = state.snapshot.usageLimits?.checkedAt ?? state.snapshot.checkedAt;
       const accountAdvanced = hasNewAccountEvidence(beforeAccount, currentAccount);
-      const unsupported =
-        probed.unavailable?.reason === "unsupported" && probed.windows.length === 0;
+      const clearsAllowance =
+        probed.windows.length === 0 &&
+        (probed.unavailable?.reason === "unsupported" || probed.needsUsageAccess === true);
       if (
         (accountsConflict(beforeAccount, currentAccount) && !matchesCurrentAccount) ||
-        (unsupported &&
+        (clearsAllowance &&
           matchesCurrentAccount &&
           Date.parse(probed.checkedAt) < Date.parse(publishedAt)) ||
         (probedSwitched &&
@@ -585,7 +586,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           probedFingerprint === undefined &&
           !matchesCurrentAccount &&
           !probedSwitched &&
-          (!unsupported || accountAdvanced))
+          (!clearsAllowance || accountAdvanced))
       ) {
         return [null, state] as const;
       }

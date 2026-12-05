@@ -249,7 +249,7 @@ export class VibeAppServerClient extends Context.Service<
       expectedTurnId: string;
       message: ReadonlyArray<unknown>;
       clientUserMessageId?: string | undefined;
-    }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
+    }) => Effect.Effect<{ readonly accepted: true }, VibeError.VibeAppServerError>;
     readonly turnInterrupt: (input: {
       sessionId: string;
       expectedTurnId: string;
@@ -268,13 +268,13 @@ export class VibeAppServerClient extends Context.Service<
 >()("@t3tools/vibe-app-server/client/VibeAppServerClient") {}
 
 const decode =
-  <A>(schema: Schema.Schema<A>, method: string) =>
+  <A>(schema: Schema.Schema<A>) =>
   (raw: unknown): Effect.Effect<A, VibeError.VibeAppServerError> =>
     Schema.decodeUnknownEffect(schema as Schema.Codec<A, unknown>)(raw).pipe(
       Effect.mapError(
         (error) =>
           new VibeError.VibeAppServerProtocolError({
-            detail: `${method} response failed to decode: ${error.message}`,
+            detail: "Invalid Vibe app-server response.",
             cause: error,
           }),
       ),
@@ -312,7 +312,7 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
     schema: Schema.Schema<A>,
     params?: unknown,
   ): Effect.Effect<A, VibeError.VibeAppServerError> =>
-    Effect.flatMap(requestRaw(method, params), decode(schema, method));
+    Effect.flatMap(requestRaw(method, params), decode(schema));
 
   return VibeAppServerClient.of({
     awaitTermination: protocol.awaitTermination,
@@ -398,7 +398,7 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
       return yield* typed("turn/start", Schema.Struct({ turn: PublicTurn }), input);
     }),
     turnSteer: Effect.fn("VibeAppServerClient.turnSteer")(function* (input) {
-      return yield* requestRaw("turn/steer", {
+      return yield* typed("turn/steer", Schema.Struct({ accepted: Schema.Literal(true) }), {
         sessionId: input.sessionId,
         expectedTurnId: input.expectedTurnId,
         message: input.message,

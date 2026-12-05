@@ -6,11 +6,11 @@ export class VibeAppServerRequestError extends Schema.TaggedError<VibeAppServerR
     method: Schema.String,
     code: Schema.String,
     detail: Schema.String,
-    data: Schema.optional(Schema.Unknown),
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
-    return `${this.method} failed (${this.code}): ${this.detail}`;
+    return "Vibe app-server request failed.";
   }
 }
 
@@ -22,7 +22,7 @@ export class VibeAppServerProtocolError extends Schema.TaggedError<VibeAppServer
   },
 ) {
   override get message(): string {
-    return `vibe-app-server protocol error: ${this.detail}`;
+    return "Vibe app-server protocol error.";
   }
 }
 

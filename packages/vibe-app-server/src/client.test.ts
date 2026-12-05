@@ -163,6 +163,8 @@ describe("VibeAppServerClient over in-memory stdio", () => {
         expect(requestError?._tag).toBe("VibeAppServerRequestError");
         expect(requestError?.method).toBe("session/stop");
         expect(requestError?.code).toBe("conflict");
+        expect(requestError?.message).toBe("Vibe app-server request failed.");
+        expect(requestError?.cause).toMatchObject({ message: "no session" });
 
         // Unknown method triggers the notification path on the fake server.
         yield* client.sessionDelete("s1");

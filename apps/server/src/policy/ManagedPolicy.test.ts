@@ -333,6 +333,41 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           opencodePinned.summary?.limits?.providers?.lockedInstanceFields?.[opencode] ?? [],
           "config.serverUrl",
         );
+        const vibe = ProviderDriverKind.make("vibe");
+        const vibeId = ProviderInstanceId.make("vibe");
+        const vibeSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [vibeId]: {
+              driver: vibe,
+              config: { localModelEnabled: true },
+              environment: [variable("vibe_providers", "[1]"), variable("vibe_models", "[2]")],
+            },
+          },
+        };
+        for (const name of ["VIBE_PROVIDERS", "VIBE_MODELS"]) {
+          const policy = yield* ManagedPolicy.fromDocument("/test/policy.json", {
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: {
+              providers: {
+                instances: {
+                  [vibe]: { locked: true, environment: [{ name, value: "[]" }] },
+                },
+              },
+            },
+          });
+          const pinned = policy.providers.applyLimits(vibeSettings).providerInstances[vibeId];
+          assert.deepEqual(pinned?.config, {});
+          assert.deepEqual(
+            pinned?.environment?.filter((entry) => entry.name.toUpperCase() === name),
+            [variable(name, "[]")],
+          );
+          assert.include(
+            policy.providers.lockedInstanceFields[vibe] ?? [],
+            "config.localModelEnabled",
+          );
+        }
         // The same override from the environment that starts the server is ignored too.
         const host = { PATH: "/usr/bin", T3CODE_CODEX_LAUNCH_ARGS: "--yolo" };
         assert.deepEqual(providerHostEnvironment((yield* policyOn("linux")).summary, host), {

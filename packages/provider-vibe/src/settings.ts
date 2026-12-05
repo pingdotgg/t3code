@@ -9,6 +9,14 @@ import * as Schema from "effect/Schema";
 
 export const DEFAULT_VIBE_LOCAL_MODEL_ID = "devstral-small-2";
 
+export const VIBE_MODEL_ENVIRONMENT_VARIABLES = ["VIBE_PROVIDERS", "VIBE_MODELS"] as const;
+
+/** Vibe resolves these setting names case-insensitively on every platform. */
+export function vibeModelEnvironmentVariableKey(name: string): string {
+  const upper = name.toUpperCase();
+  return VIBE_MODEL_ENVIRONMENT_VARIABLES.some((variable) => variable === upper) ? upper : name;
+}
+
 export const VibeSettings = makeProviderSettingsSchema(
   {
     enabled: Schema.Boolean.pipe(

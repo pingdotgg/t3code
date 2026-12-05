@@ -51,7 +51,6 @@ import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrati
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import {
-  MISTRAL_VIBE_RATE_LIMITED,
   applyVibeHistoryPatch,
   stripT3PromptInstructions,
   vibeMcpServers,
@@ -59,6 +58,7 @@ import {
   VibeFullAccessUnavailableError,
   VibeSignInRequiredError,
   buildVibeSpawnInput,
+  readVibeImageAttachments,
   resolveVibeModelId,
   vibeAgentForRuntimeMode,
   vibeModelWriteError,
@@ -225,7 +225,6 @@ function entryText(entry: unknown): string {
     .join("");
 }
 
-/** `-31001` is Vibe's rate-limit code. */
 export function vibeTurnFailure(error: unknown): ReturnType<typeof makeProviderFailure> {
   const nativeError = asRecord(error);
   const code = nativeError?.["code"];
@@ -251,8 +250,7 @@ export function vibeTurnFailure(error: unknown): ReturnType<typeof makeProviderF
       code,
     });
   }
-  const rateLimited =
-    code === MISTRAL_VIBE_RATE_LIMITED || code === "rate_limit" || code === "usage_limit";
+  const rateLimited = code === "rate_limit" || code === "usage_limit";
   return makeProviderFailure({
     message: rateLimited ? "Vibe usage limit reached." : "Vibe turn failed.",
     class: rateLimited ? "usage_limit" : "provider_error",
@@ -484,15 +482,17 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         providerTurnId: observed?.turn.id ?? null,
       };
       const streaming = entry["generationStatus"] === "in_progress";
+      const itemIdentity = {
+        driver: VIBE_PROVIDER,
+        providerThreadId: state.thread.id,
+        nativeItemId,
+      };
       trackOpenEntry(nativeItemId, entry);
       if (entry["type"] !== "message") {
         const timestamp = entryTime(entry, "updatedAt") ?? (yield* DateTime.now);
         const turnItem = vibeHistoryTurnItem(
           {
-            id: idAllocator.derive.turnItemFromProviderItem({
-              driver: VIBE_PROVIDER,
-              nativeItemId,
-            }),
+            id: idAllocator.derive.turnItemFromProviderItem(itemIdentity),
             threadId,
             ...attribution,
             providerThreadId: state.thread.id,
@@ -539,14 +539,8 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       if (str(entry["type"]) !== "message" || role !== "assistant") return;
       const text = entryText(entry);
       if (!text) return;
-      const messageId = idAllocator.derive.messageFromProviderItem({
-        driver: VIBE_PROVIDER,
-        nativeItemId,
-      });
-      const turnItemId = idAllocator.derive.turnItemFromProviderItem({
-        driver: VIBE_PROVIDER,
-        nativeItemId,
-      });
+      const messageId = idAllocator.derive.messageFromProviderItem(itemIdentity);
+      const turnItemId = idAllocator.derive.turnItemFromProviderItem(itemIdentity);
       const timestamp = entryTime(entry, "updatedAt") ?? (yield* DateTime.now);
       const message: OrchestrationV2ConversationMessage = {
         createdBy: "agent",
@@ -1084,7 +1078,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
                   method,
                   code: "internal_error",
                   detail: "read failed",
-                  data: cause,
+                  cause,
                 }),
             ),
           );
@@ -1108,7 +1102,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
                 method,
                 code: "internal_error",
                 detail: "write failed",
-                data: cause,
+                cause,
               }),
           ),
         );
@@ -1733,38 +1727,8 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       text: string,
       attachments: ReadonlyArray<ChatAttachment>,
     ) {
-      const nativeImages = attachments.filter(isProviderNativeImageAttachment);
-      const images = yield* Effect.forEach(nativeImages, (attachment) =>
-        Effect.gen(function* () {
-          const attachmentPath = host.resolveAttachmentPath(attachment);
-          if (attachmentPath === null) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: VIBE_PROVIDER,
-              detail: "Vibe could not resolve the attached image.",
-              reason: "attachment_unreadable",
-            });
-          }
-          const bytes = yield* fileSystem.readFile(attachmentPath).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: VIBE_PROVIDER,
-                  detail: "Vibe could not read the attached image.",
-                  reason: "attachment_unreadable",
-                  cause,
-                }),
-            ),
-          );
-          const data = Buffer.from(bytes).toString("base64");
-          return {
-            type: "image",
-            attachment: {
-              source: { kind: "inline", data },
-              alias: attachment.name,
-              mimeType: attachment.mimeType,
-            },
-          };
-        }),
+      const images = yield* readVibeImageAttachments(attachments, host.resolveAttachmentPath).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
       );
       const message = yield* providerMessageTextWithAttachmentPaths({
         text,
@@ -1939,7 +1903,16 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           message: [{ type: "text", text: message.text }, ...message.images],
         })
         .pipe(
-          Effect.mapError(protocolError),
+          Effect.mapError((cause) =>
+            unconfirmedRequest(cause)
+              ? new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: VIBE_PROVIDER,
+                  detail: "Vibe did not confirm the steering message.",
+                  outcomeUnknown: true,
+                  cause,
+                })
+              : protocolError(cause),
+          ),
           Effect.timeoutOrElse({
             duration: "10 seconds",
             orElse: () =>
@@ -2106,6 +2079,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           creationSource: "provider",
           id: idAllocator.derive.messageFromProviderItem({
             driver: VIBE_PROVIDER,
+            providerThreadId: providerThread.id,
             nativeItemId,
           }),
           threadId: input.threadId,
@@ -2197,7 +2171,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           (entry, index) =>
             index > targetIndex &&
             str(entry["role"]) === "user" &&
-            str(entry["turnId"]) !== targetTurnId,
+            (targetTurnId === undefined || str(entry["turnId"]) !== targetTurnId),
         );
         const anchor = nextInput < 0 ? historyEntries.length : nextInput;
         if (
@@ -2347,6 +2321,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       hasPendingBackgroundWork: Effect.sync(
         () => !connection.closing && [...state.childSessions.values()].includes(true),
       ),
+      backgroundTasksEndWithProcess: true,
       respondToRuntimeRequest,
       readThreadSnapshot,
       rollbackThread,

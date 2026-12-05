@@ -76,7 +76,12 @@ describe("vibeModelWriteError", () => {
             runId: RunId.make("run:vibe-model"),
             cause: vibeModelWriteError(
               "mistral-large-4-0-3",
-              new VibeAppServerRequestError({ method: "config/model/write", code, detail }),
+              new VibeAppServerRequestError({
+                method: "config/model/write",
+                code,
+                detail: "Vibe rejected the request.",
+                cause: { code, message: detail },
+              }),
             ),
           }),
         ),

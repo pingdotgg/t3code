@@ -154,6 +154,7 @@ const fakeVibeProcess = Effect.fn("fakeVibeProcess")(function* (
                   },
                 };
               }
+              if (method === "turn/steer") result = { accepted: true };
               yield* sendToProcess({ jsonrpc: "2.0", id: message["id"], result });
               if (method === "session/stop") {
                 yield* Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0));
@@ -635,7 +636,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
             id: "u1",
             type: "message",
             role: "user",
-            turnId: "t1",
+            turnId: "t1" as string | undefined,
             content: [{ type: "text", text: "one" }],
           },
           {
@@ -680,6 +681,11 @@ describe("Vibe adapter against an in-memory app-server", () => {
           providerThread: resumed,
         });
         expect(restoredNative.messages.map((message) => message.text)).toEqual(["one"]);
+        const otherThread = yield* restarted.runtime.readThreadSnapshot({
+          providerThread: { ...resumed, id: ProviderThreadId.make("other-vibe-thread") },
+        });
+        expect(otherThread.messages[0]?.id).not.toEqual(restoredNative.messages[0]?.id);
+        nativeHistory[0]!.turnId = undefined;
         const empty = yield* restarted.runtime.rollbackThread({
           providerThread: resumed,
           providerThreadTurns: [firstTurn],
@@ -765,6 +771,16 @@ describe("Vibe adapter against an in-memory app-server", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
+          const host = yield* ProviderHost.ProviderHost;
+          const fs = yield* FileSystem.FileSystem;
+          const image = {
+            type: "image" as const,
+            id: ChatAttachmentId.make("branch-screenshot"),
+            name: "layout.png",
+            mimeType: "image/png",
+            sizeBytes: 3,
+          };
+          yield* fs.writeFile(host.resolveAttachmentPath(image)!, new Uint8Array([1, 2, 3]));
           for (const failHistory of [false, true]) {
             const { spawner, takeRequest } = yield* fakeVibeProcess((method) => {
               if (method === "session/read") {
@@ -814,6 +830,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
             const request = {
               cwd: process.cwd(),
               message: "Fix the layout",
+              attachments: failHistory ? [] : [image],
               modelSelection: {
                 instanceId: ProviderInstanceId.make("vibe"),
                 model: "mistral-large",
@@ -837,9 +854,23 @@ describe("Vibe adapter against an in-memory app-server", () => {
               },
               reasoningEffort: "high",
             });
+            expect((yield* takeRequest("turn/start"))["message"]).toMatchObject([
+              { type: "text" },
+              ...(failHistory
+                ? []
+                : [
+                    {
+                      type: "image",
+                      attachment: {
+                        source: { kind: "inline", data: "AQID" },
+                        mimeType: "image/png",
+                      },
+                    },
+                  ]),
+            ]);
             expect(yield* takeRequest("session/delete")).toEqual({ sessionId: "native-session" });
           }
-        }),
+        }).pipe(Effect.provide(layerTest)),
       ),
   );
 
@@ -1398,11 +1429,15 @@ describe("Vibe adapter against an in-memory app-server", () => {
         });
         expect(yield* vibe.takeRequest("callback/result")).toMatchObject({
           sessionId: "child-session",
-          result: { callbackId: "child-approval" },
+          result: {
+            callbackId: "child-approval",
+            output: { type: "approval", decision: { type: "approve" } },
+          },
         });
         yield* vibe.notify("turn/completed", { turn: { id: "parent-turn" } });
         yield* vibe.takeEvent("turn.terminal");
         expect(yield* vibe.runtime.hasPendingBackgroundWork!).toBe(true);
+        expect(vibe.runtime.backgroundTasksEndWithProcess).toBe(true);
         yield* vibe.notify("session/childSessionUpdated", {
           childSession: { id: "child-session", status: { type: "idle" } },
         });
@@ -1631,7 +1666,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
         let modelWrites = 0;
         let starts = 0;
         let interrupts = 0;
-        let stallSteer = false;
+        let steerReply: "normal" | "malformed" | "stalled" = "normal";
         let failNextResume = false;
         let adoptionFailure: "buffered-terminal" | "snapshot-terminal" | undefined;
         let reconcileFinalAnswer = false;
@@ -1684,7 +1719,10 @@ describe("Vibe adapter against an in-memory app-server", () => {
           }
           if (method === "turn/start") starts += 1;
           if (method === "turn/interrupt") interrupts += 1;
-          if (method === "turn/steer" && stallSteer) return { noReply: true };
+          if (method === "turn/steer") {
+            if (steerReply === "stalled") return { noReply: true };
+            if (steerReply === "malformed") return { result: { accepted: false } };
+          }
           if (method === "session/read" && reconcileFinalAnswer) {
             reconcileFinalAnswer = false;
             return {
@@ -1958,7 +1996,18 @@ describe("Vibe adapter against an in-memory app-server", () => {
             },
           ],
         });
-        stallSteer = true;
+        steerReply = "malformed";
+        expect(
+          yield* Effect.flip(
+            runtime.steerTurn({
+              ...steer,
+              providerTurnId: second.id,
+              message: { ...steer.message, messageId: MessageId.make("malformed-steer") },
+            }),
+          ),
+        ).toMatchObject({ outcomeUnknown: true });
+        yield* takeRequest("turn/steer");
+        steerReply = "stalled";
         const steering = yield* runtime
           .steerTurn({
             ...steer,

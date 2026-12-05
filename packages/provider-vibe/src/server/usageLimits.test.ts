@@ -29,14 +29,17 @@ describe("accountViewToUsageLimits", () => {
     });
   });
 
-  it("clamps out-of-range percentages", () => {
+  it("keeps pay-as-you-go overages visible without presenting a hard limit", () => {
     const limits = accountViewToUsageLimits(
       account({ usagePercentage: 250, resetAt: null, paygEnabled: true }),
       "2026-11-15T00:00:00.000Z",
     );
-    expect(limits.windows[0]?.usedPercent).toBe(100);
+    expect(limits.windows[0]).toMatchObject({
+      usedPercent: 100,
+      informational: true,
+      label: "Monthly (pay-as-you-go, 250% used)",
+    });
     expect(limits.windows[0]?.windowDurationMins).toBeUndefined();
-    expect(limits.windows[0]?.label).toContain("pay-as-you-go");
   });
 
   it("reports unsupported with a console link when no budget is exposed", () => {

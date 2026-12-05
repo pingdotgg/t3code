@@ -1,5 +1,8 @@
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/attachmentPrompt";
+import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
+  type ChatAttachment,
   type ProviderInteractionMode,
   ProviderDriverKind,
   type RuntimeMode,
@@ -9,6 +12,7 @@ import { vibeQuestionResult } from "./callbacks.ts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -109,9 +113,6 @@ export function stripT3PromptInstructions(text: string): string {
 
 export const DEFAULT_VIBE_MODEL = "mistral-medium-3.5";
 
-/** Mistral Vibe's application rate-limit code, outside the JSON-RPC reserved range. */
-export const MISTRAL_VIBE_RATE_LIMITED = -31001;
-
 export class VibeSignInRequiredError extends Schema.TaggedError<VibeSignInRequiredError>()(
   "VibeSignInRequiredError",
   {},
@@ -148,7 +149,7 @@ const isVibeRequestError = Schema.is(VibeError.VibeAppServerRequestError);
 export const vibeModelWriteError = (model: string, cause: unknown): unknown =>
   isVibeRequestError(cause) &&
   cause.code === "invalid_params" &&
-  cause.detail.startsWith("Unknown model:")
+  str(asRecord(cause.cause)?.["message"])?.startsWith("Unknown model:")
     ? new VibeModelUnavailableError({ model, cause })
     : cause;
 
@@ -212,6 +213,44 @@ export function buildVibeSpawnInput(
 export function resolveVibeModelId(model: string | null | undefined): string {
   return model?.trim() || DEFAULT_VIBE_MODEL;
 }
+
+export const readVibeImageAttachments = Effect.fn("VibeAppServer.readImageAttachments")(function* (
+  attachments: ReadonlyArray<ChatAttachment>,
+  resolveAttachmentPath: (attachment: ChatAttachment) => string | null,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  return yield* Effect.forEach(attachments.filter(isProviderNativeImageAttachment), (attachment) =>
+    Effect.gen(function* () {
+      const path = resolveAttachmentPath(attachment);
+      if (path === null) {
+        return yield* new ProviderAdapterProtocolError({
+          driver: VIBE_PROVIDER,
+          detail: "Vibe could not resolve the attached image.",
+          reason: "attachment_unreadable",
+        });
+      }
+      const bytes = yield* fileSystem.readFile(path).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapterProtocolError({
+              driver: VIBE_PROVIDER,
+              detail: "Vibe could not read the attached image.",
+              reason: "attachment_unreadable",
+              cause,
+            }),
+        ),
+      );
+      return {
+        type: "image",
+        attachment: {
+          source: { kind: "inline", data: Buffer.from(bytes).toString("base64") },
+          alias: attachment.name,
+          mimeType: attachment.mimeType,
+        },
+      };
+    }),
+  );
+});
 
 /**
  * Maps T3's runtime policy to Vibe's agent (permission mode). `full-access`

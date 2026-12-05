@@ -43,11 +43,15 @@ export function accountViewToUsageLimits(
       externalUsage: { label: "Mistral usage", url: MISTRAL_USAGE_URL },
     };
   }
+  const payAsYouGo = budget.paygEnabled === true;
+  const overage =
+    budget.usagePercentage > 100 ? `, ${Math.round(budget.usagePercentage)}% used` : "";
   const window: ServerProviderUsageWindow = {
     id: "vibe-code-monthly",
     kind: "monthly",
-    label: budget.paygEnabled === true ? "Monthly (pay-as-you-go)" : "Monthly",
+    label: payAsYouGo ? `Monthly (pay-as-you-go${overage})` : "Monthly",
     usedPercent: clampPercent(budget.usagePercentage),
+    ...(payAsYouGo ? { informational: true as const } : {}),
     ...(budget.resetAt ? { resetsAt: budget.resetAt } : {}),
     ...monthlyWindowDuration(budget.resetAt),
   };

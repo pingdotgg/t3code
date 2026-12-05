@@ -726,6 +726,17 @@ describe("makeManagedServerProvider", () => {
           yield* Ref.set(usageProbe, subsequentUsage);
           yield* provider.refreshUsage!;
           assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, subsequentUsage);
+          if (account === "current account") {
+            const denied = {
+              checkedAt: "2026-04-10T00:04:00.000Z",
+              windows: [],
+              needsUsageAccess: true as const,
+            };
+            yield* Ref.set(usageProbe, denied);
+            yield* provider.refreshUsage!;
+            assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, denied);
+            return;
+          }
           const unsupported = {
             checkedAt: "2026-04-10T00:04:00.000Z",
             windows: [],

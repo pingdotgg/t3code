@@ -151,7 +151,8 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
       new VibeError.VibeAppServerRequestError({
         method,
         code: "terminated",
-        detail: error.message,
+        detail: "The Vibe app-server connection ended.",
+        cause: error,
       });
 
     const enqueueOutgoing = (
@@ -203,9 +204,9 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
                 deferred,
                 new VibeError.VibeAppServerRequestError({
                   method: "",
-                  code: String(message.error.code),
-                  detail: message.error.message,
-                  ...(message.error.data !== undefined ? { data: message.error.data } : {}),
+                  code: String(message.error.code).slice(0, 64),
+                  detail: "Vibe rejected the request.",
+                  cause: message.error,
                 }),
               ),
             );
@@ -224,7 +225,7 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
                   return Effect.succeed({
                     error: {
                       code: error !== undefined ? String(error.code) : "internal_error",
-                      message: error !== undefined ? error.detail : String(squashed),
+                      message: error?.detail ?? "Could not handle the Vibe app-server request.",
                     },
                   });
                 }),
@@ -332,7 +333,7 @@ export const makeVibeAppServerProtocol = Effect.fn("@t3tools/vibe-app-server/pro
                   method,
                   code: error.code,
                   detail: error.detail,
-                  ...(error.data !== undefined ? { data: error.data } : {}),
+                  ...(error.cause !== undefined ? { cause: error.cause } : {}),
                 })
               : error,
         );

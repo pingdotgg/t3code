@@ -1,15 +1,20 @@
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type * as VibeError from "@t3tools/vibe-app-server/errors";
 
 import { TextGenerationError } from "@t3tools/contracts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type { VibeSettings } from "../settings.ts";
 
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import type { VibeAppServerClient } from "@t3tools/vibe-app-server/client";
-import { resolveVibeModelId, withVibeAppServerClient } from "./appServerSupport.ts";
+import {
+  readVibeImageAttachments,
+  resolveVibeModelId,
+  withVibeAppServerClient,
+} from "./appServerSupport.ts";
 
 const VIBE_TEXT_GEN_TIMEOUT_MS = 180_000;
 const TERMINAL_TURN_STATUSES = new Set(["completed", "failed", "interrupted", "cancelled"]);
@@ -53,10 +58,16 @@ export const makeVibeTextGeneration = Effect.fn("makeVibeTextGeneration")(functi
   environment: NodeJS.ProcessEnv = process.env,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const host = yield* ProviderHost.ProviderHost;
 
   const runVibeJson: TextGenerationOperations.Runner = Effect.fn("VibeTextGeneration.runVibeJson")(
     function* (request) {
       const { operation, cwd, prompt, modelSelection } = request;
+      const images = yield* readVibeImageAttachments(
+        request.attachments ?? [],
+        host.resolveAttachmentPath,
+      ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
       const output = yield* withVibeAppServerClient(
         { settings, cwd, environment, clientInfo: { name: "t3-code-vibe-text", version: "0.0.0" } },
         (client) =>
@@ -84,7 +95,7 @@ export const makeVibeTextGeneration = Effect.fn("makeVibeTextGeneration")(functi
             );
             const { turn } = yield* client.turnStart({
               sessionId,
-              message: [{ type: "text", text: prompt }],
+              message: [{ type: "text", text: prompt }, ...images],
             });
             const terminalTurn = yield* waitForTurnTerminal(client, sessionId, turn.id);
             if (terminalTurn.status !== "completed") {
@@ -116,7 +127,7 @@ export const makeVibeTextGeneration = Effect.fn("makeVibeTextGeneration")(functi
             ? Effect.fail(new TextGenerationError({ operation, detail: "Vibe request timed out." }))
             : Effect.succeed(option.value),
         ),
-        Effect.mapError((cause: VibeError.VibeAppServerError | TextGenerationError) =>
+        Effect.mapError((cause) =>
           isTextGenerationError(cause)
             ? cause
             : new TextGenerationError({
