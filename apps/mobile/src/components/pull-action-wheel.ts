@@ -7,29 +7,40 @@ export const STRETCH_PULL_TRAVEL = 140;
 // holds there first and slows down to let go. Speeds are in pt or dp per ms.
 export const PULL_HOLD_MS = 150;
 export const PULL_RELEASE_MAX_SPEED = 1;
+export const PULL_SPEED_WINDOW_MS = 50;
+
+export type PullSamples = ReadonlyArray<{ readonly at: number; readonly y: number }>;
 
 export function trackPull(
-  armedAt: number | null,
+  crossedAt: number | null,
   distance: number,
   threshold: number,
   now: number,
 ) {
   "worklet";
-  return distance < threshold ? null : (armedAt ?? now);
+  return distance < threshold ? null : (crossedAt ?? now);
 }
 
-export function shouldRunPullAction(
-  armedAt: number | null,
-  releasedAt: number,
-  released: boolean,
-  velocity: number,
-) {
+export function samplePull(samples: PullSamples, at: number, y: number): PullSamples {
+  "worklet";
+  return [...samples.filter((sample) => at - sample.at < PULL_SPEED_WINDOW_MS), { at, y }];
+}
+
+export function pullSpeed(samples: PullSamples, now: number) {
+  "worklet";
+  const recent = samples.filter((sample) => now - sample.at < PULL_SPEED_WINDOW_MS);
+  const first = recent[0];
+  const last = recent[recent.length - 1];
+  if (!first || !last || last.at === first.at) return 0;
+  return (last.y - first.y) / (last.at - first.at);
+}
+
+export function isPullReady(crossedAt: number | null, samples: PullSamples, now: number) {
   "worklet";
   return (
-    released &&
-    Math.abs(velocity) <= PULL_RELEASE_MAX_SPEED &&
-    armedAt !== null &&
-    releasedAt - armedAt >= PULL_HOLD_MS
+    crossedAt !== null &&
+    now - crossedAt >= PULL_HOLD_MS &&
+    Math.abs(pullSpeed(samples, now)) <= PULL_RELEASE_MAX_SPEED
   );
 }
 
@@ -81,17 +92,17 @@ export function isPullActionEnabled(enabledMask: number, index: number) {
   return (enabledMask & (1 << index)) !== 0;
 }
 
-/** The action whose cone the finger is in; the default until the pull is armed. */
+/** The action whose cone the finger is in; the default until the pull crosses the threshold. */
 export function pointPullAction(
   dx: number,
   dy: number,
-  armed: boolean,
+  crossed: boolean,
   previous: number,
   count: number,
   defaultIndex: number,
 ) {
   "worklet";
-  if (!armed || Math.hypot(dx, dy) < PULL_AIM_MIN_TRAVEL) return defaultIndex;
+  if (!crossed || Math.hypot(dx, dy) < PULL_AIM_MIN_TRAVEL) return defaultIndex;
   const angle = pullNeedleAngle(dx, dy, count, defaultIndex);
   if (previous >= 0 && previous < count) {
     const start = pullConeStart(previous, count, defaultIndex);

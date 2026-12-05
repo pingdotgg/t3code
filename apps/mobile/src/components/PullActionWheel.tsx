@@ -21,14 +21,18 @@ import { useResolveClassNames } from "uniwind";
 import { SymbolView, type AppSymbolName } from "./ui/AppSymbol";
 import { SCROLL_PULL_DISTANCE_SCALE, type ScrollPullEvent } from "../native/T3ScrollPull";
 import {
+  PULL_HOLD_MS,
+  PULL_SPEED_WINDOW_MS,
   PULL_THRESHOLD as THRESHOLD,
   isPullActionEnabled,
+  isPullReady,
   pointPullAction,
   pullNeedleAngle,
   pullSlotAngle,
+  samplePull,
   selectedPullAction,
-  shouldRunPullAction,
   trackPull,
+  type PullSamples,
 } from "./pull-action-wheel";
 
 export type PullActionTone = "primary" | "success" | "warning";
@@ -66,7 +70,7 @@ const SCRIM_FADE = 48;
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
-const armedHaptic =
+const readyHaptic =
   Platform.OS === "android"
     ? () => void Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Confirm)
     : () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -95,7 +99,10 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
 
   const distance = useSharedValue(0);
   const lift = useSharedValue(0);
-  const armedAt = useSharedValue<number | null>(null);
+  const crossedAt = useSharedValue<number | null>(null);
+  const samples = useSharedValue<PullSamples>([]);
+  const ready = useSharedValue(false);
+  const watching = useSharedValue(false);
   const drag = useSharedValue<"idle" | "pulling" | "keyboard">("idle");
   const needle = useSharedValue(0);
   const pointed = useSharedValue(-1);
@@ -109,7 +116,7 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     const nextPointed = pointPullAction(
       dx,
       dy,
-      armedAt.get() !== null,
+      crossedAt.get() !== null,
       pointed.get(),
       options.count,
       options.defaultIndex,
@@ -122,10 +129,37 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
   };
   const reset = () => {
     "worklet";
-    armedAt.set(null);
+    crossedAt.set(null);
+    samples.set([]);
+    ready.set(false);
     pointed.set(-1);
     selected.set(-1);
     steer(0, 0, false);
+  };
+  const settle = (now: number) => {
+    "worklet";
+    const next = isPullReady(crossedAt.get(), samples.get(), now);
+    if (next === ready.get()) return next;
+    ready.set(next);
+    if (next && selected.get() >= 0) runOnJS(readyHaptic)();
+    return next;
+  };
+  const watch = () => {
+    "worklet";
+    if (watching.get()) return;
+    watching.set(true);
+    const tick = () => {
+      const since = crossedAt.get();
+      const last = samples.get().at(-1);
+      const now = Date.now();
+      const live = drag.get() === "pulling" && since !== null;
+      if (live) settle(now);
+      const pending =
+        live && (now < since + PULL_HOLD_MS || now < (last?.at ?? 0) + PULL_SPEED_WINDOW_MS);
+      watching.set(pending);
+      if (pending) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
   };
   const pull = (next: number, dx: number, dy: number) => {
     "worklet";
@@ -136,21 +170,25 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
     lift.set(next);
     if (drag.get() !== "pulling") return;
     distance.set(next);
-    const nextArmedAt = trackPull(armedAt.get(), next, THRESHOLD, Date.now());
-    const arming = nextArmedAt !== null && armedAt.get() === null;
-    armedAt.set(nextArmedAt);
-    steer(dx, dy, !arming);
-    if (arming && selected.get() >= 0) runOnJS(armedHaptic)();
+    const now = Date.now();
+    samples.set(next > 0 ? samplePull(samples.get(), now, dy) : []);
+    const nextCrossedAt = trackPull(crossedAt.get(), next, THRESHOLD, now);
+    crossedAt.set(nextCrossedAt);
+    steer(dx, dy, true);
+    settle(now);
+    if (nextCrossedAt !== null) watch();
   };
-  const release = (released: boolean, velocity: number) => {
+  const release = (released: boolean) => {
     "worklet";
     const index = selected.get();
     const run =
+      released &&
+      settle(Date.now()) &&
       index >= 0 &&
-      isPullActionEnabled(choices.get().enabledMask, index) &&
-      shouldRunPullAction(armedAt.get(), Date.now(), released, velocity);
+      isPullActionEnabled(choices.get().enabledMask, index);
     drag.set("idle");
-    armedAt.set(null);
+    crossedAt.set(null);
+    ready.set(false);
     distance.set(
       withTiming(0, SETTLE, (finished) => {
         "worklet";
@@ -164,7 +202,7 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
   const pullEvents = useEvent<ScrollPullEvent>(
     (event) => {
       "worklet";
-      if ("released" in event) release(event.released, event.velocity);
+      if ("released" in event) release(event.released);
       else pull(event.distance * SCROLL_PULL_DISTANCE_SCALE, event.dx, event.dy);
     },
     ["onPull", "onPullEnd"],
@@ -173,7 +211,7 @@ export function usePullActionWheel(actions: ReadonlyArray<PullAction>, defaultIn
   return {
     lift,
     pullEvents: enabled ? pullEvents : undefined,
-    wheel: enabled ? { actions, defaultIndex, distance, armedAt, needle, selected } : null,
+    wheel: enabled ? { actions, defaultIndex, distance, ready, needle, selected } : null,
   };
 }
 
@@ -192,36 +230,36 @@ export function pullStage(distance: number) {
 }
 
 export function usePullWheelView(wheel: PullActionWheelState) {
-  const { distance, armedAt, selected } = wheel;
+  const { distance, ready, selected } = wheel;
   const [view, setView] = useState({
     stage: PULL_STAGE_HIDDEN,
     selected: -1,
     shown: wheel.defaultIndex,
-    armed: false,
+    ready: false,
   });
-  const show = (stage: number, picked: number, armed: boolean) =>
+  const show = (stage: number, picked: number, nextReady: boolean) =>
     setView((previous) => ({
       stage,
       selected: picked,
       shown: picked >= 0 ? picked : previous.shown,
-      armed,
+      ready: nextReady,
     }));
   useAnimatedReaction(
     () => ({
       stage: pullStage(distance.get()),
       selected: selected.get(),
-      armed: armedAt.get() !== null,
+      ready: ready.get(),
     }),
     (next, previous) => {
       if (
         previous &&
         next.stage === previous.stage &&
         next.selected === previous.selected &&
-        next.armed === previous.armed
+        next.ready === previous.ready
       ) {
         return;
       }
-      runOnJS(show)(next.stage, next.selected, next.armed);
+      runOnJS(show)(next.stage, next.selected, next.ready);
     },
   );
   return view;
@@ -231,7 +269,7 @@ export type PullWheelView = ReturnType<typeof usePullWheelView>;
 
 export function pullItemState(view: PullWheelView, action: PullAction, index: number) {
   const picked = view.stage === PULL_STAGE_OPEN && view.selected === index;
-  return { picked, armed: picked && view.armed && action.enabled };
+  return { picked, ready: picked && view.ready && action.enabled };
 }
 
 export function useToneColors(): Record<PullActionTone, string> {
@@ -311,7 +349,7 @@ export function PullActionWheel(props: {
   readonly bottom: number;
   readonly screenColor: string;
 }) {
-  const { actions, distance, armedAt, needle, selected } = props.wheel;
+  const { actions, distance, ready, needle, selected } = props.wheel;
   const count = actions.length;
   const toneColors = useToneColors();
   const colors = actions.map((action) => toneColors[action.tone]);
@@ -338,7 +376,7 @@ export function PullActionWheel(props: {
   }));
   const hubDotStyle = useAnimatedStyle(() => ({
     backgroundColor: colors[selected.get()] ?? mutedColor,
-    opacity: withTiming(armedAt.get() === null || selected.get() < 0 ? 0 : 1, CHANGE),
+    opacity: withTiming(!ready.get() || selected.get() < 0 ? 0 : 1, CHANGE),
   }));
 
   return (
@@ -385,7 +423,7 @@ export function PullActionWheel(props: {
                 labelBackground={props.screenColor}
                 left={halfWidth + x}
                 top={y}
-                armedAt={armedAt}
+                ready={ready}
                 selected={selected}
               />
             );
@@ -431,31 +469,28 @@ function WheelButton(props: {
   readonly labelBackground: string;
   readonly left: number;
   readonly top: number;
-  readonly armedAt: SharedValue<number | null>;
+  readonly ready: SharedValue<boolean>;
   readonly selected: SharedValue<number>;
 }) {
-  const { index, armedAt, selected } = props;
+  const { index, ready, selected } = props;
   const buttonStyle = useAnimatedStyle(() => ({
     transform: [
       {
-        scale: withTiming(
-          selected.get() !== index ? 1 : armedAt.get() === null ? 1.08 : 1.2,
-          CHANGE,
-        ),
+        scale: withTiming(selected.get() !== index ? 1 : ready.get() ? 1.2 : 1.08, CHANGE),
       },
     ],
   }));
   const fillStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(selected.get() !== index ? 0 : armedAt.get() === null ? 0.2 : 1, CHANGE),
+    opacity: withTiming(selected.get() !== index ? 0 : ready.get() ? 1 : 0.2, CHANGE),
   }));
   const mutedIconStyle = useAnimatedStyle(() => ({
     opacity: withTiming(selected.get() === index ? 0 : 1, CHANGE),
   }));
   const toneIconStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(selected.get() === index && armedAt.get() === null ? 1 : 0, CHANGE),
+    opacity: withTiming(selected.get() === index && !ready.get() ? 1 : 0, CHANGE),
   }));
   const onFillIconStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(selected.get() === index && armedAt.get() !== null ? 1 : 0, CHANGE),
+    opacity: withTiming(selected.get() === index && ready.get() ? 1 : 0, CHANGE),
   }));
   const labelStyle = useAnimatedStyle(() => ({
     opacity: withTiming(selected.get() === index ? 1 : 0.6, CHANGE),

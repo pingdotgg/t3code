@@ -42,7 +42,7 @@ export function PullActionOneUiWheel(props: {
   readonly bottom: number;
   readonly screenColor: string;
 }) {
-  const { actions, distance, armedAt, selected } = props.wheel;
+  const { actions, distance, ready, selected } = props.wheel;
   const { themeVariables } = useAppearancePreferences();
   const { scale, fabSize } = useAndroidControlSizing();
   const palette = useTonePalette(props.screenColor);
@@ -58,7 +58,7 @@ export function PullActionOneUiWheel(props: {
   const pullProps = useAnimatedProps(() => ({
     stage: pullStage(distance.get()),
     selected: selected.get(),
-    armed: armedAt.get() !== null,
+    armed: ready.get(),
   }));
 
   return (

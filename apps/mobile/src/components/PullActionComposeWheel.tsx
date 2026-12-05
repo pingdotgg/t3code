@@ -137,10 +137,10 @@ function ToolbarItem(props: {
   readonly index: number;
 }) {
   const { view, palette, action, index } = props;
-  const { picked, armed } = pullItemState(view, action, index);
+  const { picked, ready } = pullItemState(view, action, index);
   const tone = palette.tone[action.tone];
-  const fill = armed ? tone : withAlpha(tone, picked ? TONAL_ALPHA : 0);
-  const content = armed ? palette.onFill[action.tone] : tone;
+  const fill = ready ? tone : withAlpha(tone, picked ? TONAL_ALPHA : 0);
+  const content = ready ? palette.onFill[action.tone] : tone;
   const source = iconSource(action);
   return (
     <Column

@@ -63,13 +63,13 @@ function slotX(index: number, count: number) {
   return (index - (count - 1) / 2) * ITEM;
 }
 
-function useArmedBounce(wheel: PullActionWheelState, index: number) {
-  const { armedAt, selected } = wheel;
+function useReadyBounce(wheel: PullActionWheelState, index: number) {
+  const { ready, selected } = wheel;
   const trigger = useNativeState(0);
   useAnimatedReaction(
-    () => armedAt.get() !== null && selected.get() === index,
-    (armed, previous) => {
-      if (armed && previous === false) trigger.set(trigger.get() + 1);
+    () => ready.get() && selected.get() === index,
+    (lit, previous) => {
+      if (lit && previous === false) trigger.set(trigger.get() + 1);
     },
   );
   return trigger;
@@ -143,11 +143,11 @@ function LensWheel(props: {
   const shownAction = actions[view.shown];
   const lensVisible = view.selected >= 0;
   const lensTint =
-    lensVisible && view.armed && shownAction?.enabled ? palette.tone[shownAction.tone] : null;
+    lensVisible && view.ready && shownAction?.enabled ? palette.tone[shownAction.tone] : null;
   const lensShrink = lensVisible ? 0 : LENS_HIDDEN_SHRINK;
   return (
     <Namespace id={namespaceId}>
-      <ZStack modifiers={[animation(SPRING, view.selected), animation(SPRING, view.armed)]}>
+      <ZStack modifiers={[animation(SPRING, view.selected), animation(SPRING, view.ready)]}>
         <Capsule
           modifiers={[
             foregroundStyle("clear"),
@@ -198,12 +198,12 @@ function LensItem(props: {
   readonly index: number;
 }) {
   const { view, palette, action, index } = props;
-  const bounce = useArmedBounce(props.wheel, index);
+  const bounce = useReadyBounce(props.wheel, index);
   const picked = view.selected === index;
-  const armed = picked && view.armed && action.enabled;
+  const ready = picked && view.ready && action.enabled;
   const tone = palette.tone[action.tone];
-  const symbolColor = armed ? palette.onFill[action.tone] : picked ? tone : palette.foreground;
-  const labelColor = armed ? palette.onFill[action.tone] : picked ? tone : palette.muted;
+  const symbolColor = ready ? palette.onFill[action.tone] : picked ? tone : palette.foreground;
+  const labelColor = ready ? palette.onFill[action.tone] : picked ? tone : palette.muted;
   return (
     <VStack
       spacing={2}

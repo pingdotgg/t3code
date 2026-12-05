@@ -1,47 +1,61 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  isPullReady,
   pointPullAction,
+  pullSpeed,
+  samplePull,
   selectedPullAction,
-  shouldRunPullAction,
   trackPull,
+  type PullSamples,
 } from "./pull-action-wheel";
 
-describe("pull release", () => {
-  function pull(moves: ReadonlyArray<readonly [time: number, distance: number]>) {
-    return moves.reduce<number | null>(
-      (armedAt, [time, distance]) => trackPull(armedAt, distance, 72, time),
-      null,
-    );
+describe("pull readiness", () => {
+  function drag(from: number, to: number, speed: number, start = { at: 0, y: 0 }) {
+    let crossedAt: number | null = null;
+    let samples: PullSamples = [];
+    for (let at = from; at <= to; at += 8) {
+      const y = start.y + (at - start.at) * speed;
+      samples = samplePull(samples, at, y);
+      crossedAt = trackPull(crossedAt, y, 72, at);
+    }
+    return { crossedAt, samples };
   }
 
-  it("runs only for a pull held armed and let go slowly, not a flick or a cancel", () => {
-    const held = pull([
-      [1000, 40],
-      [1050, 80],
-      [1150, 95],
-      [1250, 90],
-    ]);
-    expect(shouldRunPullAction(held, 1260, true, 0.2)).toBe(true);
-    expect(shouldRunPullAction(held, 1260, true, -3)).toBe(false);
-    expect(shouldRunPullAction(pull([[1000, 120]]), 1070, true, 0)).toBe(false);
-    expect(
-      shouldRunPullAction(
-        pull([
-          [1000, 90],
-          [1200, 50],
-        ]),
-        1300,
-        true,
-        0,
-      ),
-    ).toBe(false);
+  it("reads the finger's speed over its recent moves and falls to zero once it stops", () => {
+    const { samples } = drag(0, 400, 0.6);
+    expect(pullSpeed(samples, 400)).toBeCloseTo(0.6);
+    expect(pullSpeed(samples, 410)).toBeCloseTo(0.6);
+    expect(pullSpeed(samples, 460)).toBe(0);
+  });
+
+  it("becomes ready once a finger that stopped past the threshold has held there", () => {
+    const { crossedAt, samples } = drag(0, 160, 0.5);
+    expect(crossedAt).toBe(144);
+    expect(isPullReady(crossedAt, samples, 250)).toBe(false);
+    expect(isPullReady(crossedAt, samples, 300)).toBe(true);
+  });
+
+  it("is not ready while the finger moves fast, and is ready while it moves slowly", () => {
+    const flick = drag(0, 300, 2);
+    expect(isPullReady(flick.crossedAt, flick.samples, 300)).toBe(false);
+    expect(isPullReady(flick.crossedAt, flick.samples, 360)).toBe(true);
+    const slow = drag(0, 400, 0.6);
+    expect(isPullReady(slow.crossedAt, slow.samples, 400)).toBe(true);
+  });
+
+  it("is never ready before the threshold or after dropping back below it", () => {
+    const short = drag(0, 400, 0.15);
+    expect(short.crossedAt).toBeNull();
+    expect(isPullReady(short.crossedAt, short.samples, 1000)).toBe(false);
+    const crossed = drag(0, 300, 0.5).crossedAt;
+    expect(isPullReady(trackPull(crossed, 50, 72, 400), [], 600)).toBe(false);
   });
 });
 
 describe("pull wheel selection", () => {
-  const pick = (dx: number, dy: number, previous = 1, armed = true) =>
-    pointPullAction(dx, dy, armed, previous, 3, 1);
+  const pick = (dx: number, dy: number, previous = 1, crossed = true) =>
+    pointPullAction(dx, dy, crossed, previous, 3, 1);
   const tilted = (degrees: number, previous = 1) =>
     pick(
       Math.sin((degrees * Math.PI) / 180) * 150,
@@ -64,7 +78,7 @@ describe("pull wheel selection", () => {
     expect(tilted(-6, 0)).toBe(1);
   });
 
-  it("holds the outer action past the fan's edge, and the default until armed", () => {
+  it("holds the outer action past the fan's edge, and the default until the threshold", () => {
     expect(pick(400, 10)).toBe(2);
     expect(pick(-400, 10)).toBe(0);
     expect(pick(-150, 150, 1, false)).toBe(1);
