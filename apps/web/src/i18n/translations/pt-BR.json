@@ -12845,10 +12845,7 @@
   ],
   "7f07dbeb56cf7789": ["Não foi possível verificar os projetos novamente. ", ["error"]],
   "37594e7aadec2c39": "Celular",
-  "a561dea696a57dbd": "App do T3 Code para iPhone e Android",
   "d555ef79e7e50037": "Verificar o T3 Connect",
-  "13cf23e550bff7c3": "O T3 Connect está ativado, mas o app não consegue acessar este computador.",
-  "2a87380f9cfca8b4": "Conectado. Compartilhe este computador para que o app consiga acessá-lo.",
   "1f756cddcf5cbbd2": "Não foi possível salvar a configuração do Codex",
   "cbd74fb932556cd7": "Revise o comando e pressione Enter para executá-lo.",
   "e0d076c5eb27f9e9": "Não foi possível abrir o terminal de configuração.",
@@ -12971,11 +12968,6 @@
     }
   ],
   "0070a15f6b693068": "Use o T3 Code no seu celular",
-  "37c66042ce1906da": "Escaneie com o celular para baixar o app.",
-  "1b4364ef89b07f35": "Não foi possível verificar o T3 Connect.",
-  "7b10d40dd15938e5": "Seu celular consegue acessar este computador. Entre no app com a mesma conta.",
-  "8330812e7b81f020": "O T3 Connect está ativado neste computador. Entre no app com a mesma conta.",
-  "b625d6ba3be34a56": "Entre no T3 Connect aqui e depois no app com a mesma conta.",
   "2eb756ce7da7d95d": "Pronto",
   "fc05a3512bf05489": "Verificando…",
   "8ea6b18a95b11d41": [
@@ -20740,7 +20732,6 @@
   "57e546f4a6e5972e": "Comando t3",
   "53950e7deed2d40e": "cli terminal shell path instalar linha de comando",
   "91b2507cf21becbe": "App móvel",
-  "9fd00997254ee3c0": "celular tablet iPhone iPad iOS Android App Store Google Play QR",
   "85f5f7c3376675f8": "Página de boas-vindas",
   "52cc0414cbdbfbcf": "integração configuração primeira execução primeiros passos agentes importar projetos",
   "c3bdc69d53bbc007": "Política de privacidade",
@@ -22451,5 +22442,187 @@
         "other": [["count"], " outras aguardam fora deste filtro."]
       }
     ]
-  ]
+  ],
+  "5f906399845f916b": "E-mail",
+  "39dcaae5aaba67af": "Chave de acesso",
+  "cd543cbb21822d68": "Conectar seu telefone",
+  "aff55ca50ed15d79": "Baixar o T3 Code em t3.codes/mobile",
+  "c56b210629aa3cd9": ["Último uso aqui · ", ["method"]],
+  "56d96d5f5b2a0751": "Conta do T3 Connect",
+  "f029589317fc9d5d": "Sair do T3 Connect neste dispositivo?\nSair remove as rotas do T3 Connect desta conta deste cliente.",
+  "017c4a5cf3e52d94": [
+    "Use o T3 Connect para acessar ",
+    ["environment"],
+    " de qualquer lugar. Seus agentes continuam rodando aqui."
+  ],
+  "b81405fc5258d1d9": [
+    "Esta conexão não pode verificar as configurações do T3 Connect em ",
+    ["environment"],
+    "."
+  ],
+  "5f6873f8765bbb5a": [
+    ["device"],
+    " está conectado a ",
+    ["environment"],
+    ". Mantenha este computador ativo e o T3 Code aberto."
+  ],
+  "ea28e8a9532f98b5": [["environment"], " está vinculado a outra conta T3."],
+  "11fceb07dae7ebf4": [
+    "Não foi possível verificar a qual conta T3 ",
+    ["environment"],
+    " pertence."
+  ],
+  "8dc163085a7d0a05": [
+    ["environment"],
+    " publica apenas atividade de agentes no momento. Compartilhe-o para que dispositivos desta conta T3 Connect possam abrir threads."
+  ],
+  "e9eee68b96d26232": [
+    ["environment"],
+    " foi removido do T3 Connect. Compartilhe-o novamente para que dispositivos desta conta T3 Connect possam acessá-lo."
+  ],
+  "28f41d7fd286fbbc": [
+    "Outros dispositivos conectados a esta conta do T3 Connect poderão acessar ",
+    ["environment"],
+    "."
+  ],
+  "d182cb86df96b0e5": ["Compartilhar ", ["environment"]],
+  "f3801b3fa2799b45": ["Verificando conexão com ", ["environment"], "…"],
+  "81ff820787f36418": [
+    "O T3 Connect está ativado, mas seu telefone não consegue alcançar ",
+    ["environment"],
+    "."
+  ],
+  "25d43dc466f385f5": [["environment"], " está pronto"],
+  "cbe4e6087cd7a76c": ["Compartilhar ", ["environment"], "?"],
+  "c74caa9b2dfeaade": "Entre no T3 Code no seu telefone com esta conta.",
+  "120914d9f8fe4a62": "Falha ao ativar o acesso à rede.",
+  "22c058dcfd883ee0": "Não foi possível criar o link de pareamento.",
+  "0282582794a379cd": "Não foi possível revogar o link de pareamento.",
+  "bbeaf7830d38bb92": "Ativar e reiniciar",
+  "a714725a38e66dd4": [
+    "Seu telefone precisa de uma forma de alcançar ",
+    ["environment"],
+    ". Use a mesma rede local ou o Tailscale."
+  ],
+  "14f6374b0cb851f5": "Apenas esta máquina pode se conectar no momento. Inicie o T3 Code com um host não loopback (como t3 serve --lan ou t3 pair) ou ative o Tailscale.",
+  "07a93a13a1f59eb9": [
+    "Esta conexão não pode criar links de pareamento para ",
+    ["environment"],
+    "."
+  ],
+  "bed82fc550d17cdd": "Criar novo QR de pareamento",
+  "5575be23ab056e9b": "Criar novo código de pareamento",
+  "85a52700c61c0ced": "Endereço",
+  "3bced00ccb0cbce9": "Código QR de pareamento de uso único",
+  "532e5cd68a9b0d41": "Revogar link",
+  "5477ac2e2f842270": [
+    "Use ",
+    ["route"],
+    " na sua rede local ou no Tailscale. No T3 Code no seu telefone, escolha Avançado."
+  ],
+  "43ab2d64328f7d1c": "Crie um código de pareamento de uso único com acesso Padrão. No T3 Code no seu telefone, escolha Avançado.",
+  "e9abb10688932a4e": "Criar QR de pareamento",
+  "cc475aee78fde0c9": "Criar código de pareamento",
+  "fcc02c5a9493db9e": ["Parear com ", ["environment"]],
+  "67dfee7b282a4005": "Parear na sua rede",
+  "dec8a9bdf3bcd653": "Conectar seu telefone",
+  "09a6a15c4f3cc83f": "Inicie o T3 Code em um computador primeiro e depois conecte seu telefone à mesma conta.",
+  "ec03d1e08baa2049": "Conecte um ambiente primeiro para parear seu telefone com ele.",
+  "c2e5b30b120b454e": "O computador selecionado não está mais disponível. Escolha um computador para continuar.",
+  "f7adcfd3c0e5d66f": "Escolha qual computador você deseja acessar pelo telefone.",
+  "38795118e10818d4": "Baixar o app T3 Code",
+  "7ed4970bfaf45323": "Escaneie com a câmera do telefone para abrir a página de download.",
+  "383f3ae71f4af33f": "Somente download",
+  "4364880ba17f7ae2": "Já instalou? Abra o T3 Code no seu telefone e entre no T3 Connect.",
+  "32eaf7461056a4c6": "Voltar à configuração",
+  "4941e2f0833d151b": "Trocar",
+  "78bad7a7fdcb1449": "Baixar o app",
+  "029e00e61146edd6": "Recomendado · T3 Connect",
+  "d2a4457ad79352c6": [
+    "Ative o T3 Connect diretamente em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ou use Avançado para parear pela sua rede."
+  ],
+  "708acb9b2b0b1b98": "Este é o seu telefone?",
+  "0577fb5bae5ae108": "Compare com o código no seu telefone. Aprove apenas se ambos os códigos forem iguais.",
+  "714148a6f009fcba": "Gerenciar dispositivos em Compartilhamento",
+  "1f2ec8bf8f428612": "Um telefone foi conectado",
+  "33abf679ed42adcc": "Sessão móvel ativa",
+  "99a19d8657d5a9e1": "Conectar outro telefone",
+  "3de4d089bb0d7247": "Gerenciar dispositivos",
+  "1c3206dbbd1eb85e": "Desvincule-o em Compartilhamento antes de trocar de conta ou entre com a conta T3 original.",
+  "58867713dfd19e47": "Revisar em Compartilhamento",
+  "b99366cdb01e933a": "Entrar com outra conta",
+  "febebc84cf5efb6a": [
+    "Verifique o vínculo em Compartilhamento ou atualize o T3 Code em",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "841619d4e7c83c85": [
+    "Ative o T3 Connect diretamente em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ":"
+  ],
+  "61ed6a6b897b16e8": [
+    "Depois reinicie o T3 Code em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "ae5855f2ba30a42b": "Compartilhando…",
+  "997278a56e30dbec": "Abrir Compartilhamento",
+  "abb83086d8b616db": [
+    "On your phone, tap",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": [
+        "Open ",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    "."
+  ],
+  "d63daeac599bc28e": "Em uma versão antiga do app móvel, toque em Adicionar ambiente → Entrar no T3 Connect.",
+  "5f666bfc5bb3a0c0": "Outros dispositivos nesta rede poderão acessar o T3 Code. Apenas dispositivos pareados terão acesso. O T3 Code será reiniciado.",
+  "775a1726d1022f4a": "Acesso à rede",
+  "eaad3e8fd18c717a": "Revisar acesso à rede",
+  "8aeeb7991a54e165": "Este link de pareamento está encerrado. Crie um novo link de uso único para tentar novamente.",
+  "92a189ecfc301409": "Escanear no T3 Code",
+  "847204bebb93e340": "No T3 Code no seu telefone, toque em Avançado e depois em Escanear QR de pareamento.",
+  "69e0cfbd004ca903": "Digitar endereço e código",
+  "1026c05b7ed8a0cf": "No T3 Code no seu telefone, toque em Avançado e digite o endereço acessível deste computador junto com este código de uso único.",
+  "9e109c35640ebb99": "Acesso Padrão",
+  "0c2bdc57fa382a25": "Permissões personalizadas em Compartilhamento",
+  "e6b12f50c7cdad66": "Voltar ao T3 Connect",
+  "ed86487a9a0208d1": "Conecte com o T3 Connect ou pareie pela sua rede.",
+  "14eedcccbbeb2846": "Verificando o T3 Connect…",
+  "90148e203d21782d": "Seu telefone pode alcançar este computador.",
+  "3c710dd50c344b61": "Vinculado a outra conta T3.",
+  "bf1e95ef4467a699": "Não foi possível verificar a qual conta T3 este computador pertence.",
+  "2bab5fde8917c776": "O T3 Connect está ativado, mas seu telefone não consegue alcançar este computador.",
+  "c89ae922b6c3c381": "Conectado. Compartilhe este computador para que seu telefone possa acessá-lo.",
+  "d3577877f7b7f9fc": "Abrir",
+  "4e3a1d8cc71f7460": "Pareie na sua rede local ou no Tailscale.",
+  "8afb757287877df3": "Acesse este computador pelo iPhone, iPad ou Android com o T3 Connect ou pareamento direto.",
+  "734a63677b98045e": "Este ambiente está vinculado a outra conta T3. Desative o T3 Connect para desvinculá-lo antes de trocar de conta.",
+  "ceaaf2b911e27d7b": "O T3 Connect está vinculado, mas não foi possível verificar a conta T3 proprietária.",
+  "77e1dc6f127a829e": "tablet iPhone iPad iOS Android App Store Google Play baixar QR",
+  "7178e15e020e826d": "conectar telefone celular iphone ipad ios android parear qr t3 connect"
 }

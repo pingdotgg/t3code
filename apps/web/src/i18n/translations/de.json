@@ -12941,10 +12941,7 @@
   ],
   "7f07dbeb56cf7789": ["Projekte konnten nicht erneut geprüft werden. ", ["error"]],
   "37594e7aadec2c39": "Smartphone",
-  "a561dea696a57dbd": "T3-Code-App für iPhone und Android",
   "d555ef79e7e50037": "T3 Connect prüfen",
-  "13cf23e550bff7c3": "T3 Connect ist aktiv, aber die App kann diesen Computer nicht erreichen.",
-  "2a87380f9cfca8b4": "Angemeldet. Gib diesen Computer frei, damit die App ihn erreichen kann.",
   "1f756cddcf5cbbd2": "Codex-Einrichtung konnte nicht gespeichert werden",
   "cbd74fb932556cd7": "Prüfe den Befehl und drücke dann Enter, um ihn auszuführen.",
   "e0d076c5eb27f9e9": "Das Einrichtungsterminal konnte nicht geöffnet werden.",
@@ -13071,11 +13068,6 @@
     "-Verlauf"
   ],
   "0070a15f6b693068": "T3 Code auf dem Smartphone nutzen",
-  "37c66042ce1906da": "Scanne mit deinem Smartphone, um die App zu holen.",
-  "1b4364ef89b07f35": "T3 Connect konnte nicht geprüft werden.",
-  "7b10d40dd15938e5": "Dein Smartphone kann diesen Computer erreichen. Melde dich in der App mit demselben Konto an.",
-  "8330812e7b81f020": "T3 Connect ist für diesen Computer aktiv. Melde dich in der App mit demselben Konto an.",
-  "b625d6ba3be34a56": "Melde dich hier bei T3 Connect an und dann in der App mit demselben Konto.",
   "2eb756ce7da7d95d": "Bereit",
   "fc05a3512bf05489": "Wird geprüft…",
   "8ea6b18a95b11d41": [
@@ -20783,7 +20775,6 @@
   "57e546f4a6e5972e": "t3-Befehl",
   "53950e7deed2d40e": "cli terminal shell pfad installieren kommandozeile",
   "91b2507cf21becbe": "Mobile App",
-  "9fd00997254ee3c0": "telefon tablet iPhone iPad iOS Android App Store Google Play QR",
   "85f5f7c3376675f8": "Willkommensseite",
   "52cc0414cbdbfbcf": "onboarding einrichtung erster start erste schritte agenten import projekte",
   "c3bdc69d53bbc007": "Datenschutzerklärung",
@@ -22502,5 +22493,187 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
-  ]
+  ],
+  "5f906399845f916b": "E-Mail",
+  "39dcaae5aaba67af": "Passkey",
+  "cd543cbb21822d68": "Telefon verbinden",
+  "aff55ca50ed15d79": "T3 Code von t3.codes/mobile herunterladen",
+  "c56b210629aa3cd9": ["Zuletzt hier verwendet · ", ["method"]],
+  "56d96d5f5b2a0751": "T3 Connect-Konto",
+  "f029589317fc9d5d": "Von T3 Connect auf diesem Gerät abmelden?\nBeim Abmelden werden die T3 Connect-Routen dieses Kontos von diesem Client entfernt.",
+  "017c4a5cf3e52d94": [
+    "Verwende T3 Connect, um ",
+    ["environment"],
+    " von überall aus zu erreichen. Deine Agenten laufen hier weiter."
+  ],
+  "b81405fc5258d1d9": [
+    "Diese Verbindung kann die T3 Connect-Einstellungen auf ",
+    ["environment"],
+    " nicht prüfen."
+  ],
+  "5f6873f8765bbb5a": [
+    ["device"],
+    " ist mit ",
+    ["environment"],
+    " verbunden. Lass diesen Computer wach und T3 Code geöffnet."
+  ],
+  "ea28e8a9532f98b5": [["environment"], " ist mit einem anderen T3-Konto verknüpft."],
+  "11fceb07dae7ebf4": [
+    "Es konnte nicht geprüft werden, zu welchem T3-Konto ",
+    ["environment"],
+    " gehört."
+  ],
+  "8dc163085a7d0a05": [
+    ["environment"],
+    " veröffentlicht derzeit nur Agentenaktivität. Gib den Computer frei, damit Geräte in diesem T3 Connect-Konto Threads öffnen können."
+  ],
+  "e9eee68b96d26232": [
+    ["environment"],
+    " wurde aus T3 Connect entfernt. Gib den Computer erneut frei, damit Geräte in diesem T3 Connect-Konto ihn erreichen können."
+  ],
+  "28f41d7fd286fbbc": [
+    "Andere Geräte, die bei diesem T3 Connect-Konto angemeldet sind, können auf ",
+    ["environment"],
+    " zugreifen."
+  ],
+  "d182cb86df96b0e5": [["environment"], " freigeben"],
+  "f3801b3fa2799b45": ["Verbindung zu ", ["environment"], " wird geprüft…"],
+  "81ff820787f36418": [
+    "T3 Connect ist aktiviert, aber dein Telefon kann ",
+    ["environment"],
+    " nicht erreichen."
+  ],
+  "25d43dc466f385f5": [["environment"], " ist bereit"],
+  "cbe4e6087cd7a76c": [["environment"], " freigeben?"],
+  "c74caa9b2dfeaade": "Melde dich auf deinem Telefon in T3 Code mit diesem Konto an.",
+  "120914d9f8fe4a62": "Netzwerkzugriff konnte nicht aktiviert werden.",
+  "22c058dcfd883ee0": "Kopplungslink konnte nicht erstellt werden.",
+  "0282582794a379cd": "Kopplungslink konnte nicht widerrufen werden.",
+  "bbeaf7830d38bb92": "Aktivieren und neu starten",
+  "a714725a38e66dd4": [
+    "Dein Telefon muss ",
+    ["environment"],
+    " erreichen können. Verwende dasselbe lokale Netzwerk oder Tailscale."
+  ],
+  "14f6374b0cb851f5": "Derzeit kann nur dieser Computer eine Verbindung herstellen. Starte T3 Code mit einem Nicht-Loopback-Host (z. B. t3 serve --lan oder t3 pair) oder aktiviere Tailscale.",
+  "07a93a13a1f59eb9": [
+    "Diese Verbindung kann keine Kopplungslinks für ",
+    ["environment"],
+    " erstellen."
+  ],
+  "bed82fc550d17cdd": "Neuen Kopplungs-QR erstellen",
+  "5575be23ab056e9b": "Neuen Kopplungscode erstellen",
+  "85a52700c61c0ced": "Adresse",
+  "3bced00ccb0cbce9": "Einmaliger Kopplungs-QR-Code",
+  "532e5cd68a9b0d41": "Link widerrufen",
+  "5477ac2e2f842270": [
+    "Verwende ",
+    ["route"],
+    " in deinem lokalen Netzwerk oder über Tailscale. Wähle in T3 Code auf deinem Telefon „Erweitert“."
+  ],
+  "43ab2d64328f7d1c": "Erstelle einen einmaligen Kopplungscode mit Standardzugriff. Wähle in T3 Code auf deinem Telefon „Erweitert“.",
+  "e9abb10688932a4e": "Kopplungs-QR erstellen",
+  "cc475aee78fde0c9": "Kopplungscode erstellen",
+  "fcc02c5a9493db9e": ["Mit ", ["environment"], " koppeln"],
+  "67dfee7b282a4005": "Über dein Netzwerk koppeln",
+  "dec8a9bdf3bcd653": "Telefon verbinden",
+  "09a6a15c4f3cc83f": "Starte T3 Code zuerst auf einem Computer und verbinde dein Telefon dann mit demselben Konto.",
+  "ec03d1e08baa2049": "Verbinde zuerst eine Umgebung, um dein Telefon damit zu koppeln.",
+  "c2e5b30b120b454e": "Der ausgewählte Computer ist nicht mehr verfügbar. Wähle einen Computer aus, um fortzufahren.",
+  "f7adcfd3c0e5d66f": "Wähle aus, welchen Computer du von deinem Telefon aus erreichen möchtest.",
+  "38795118e10818d4": "T3 Code-App laden",
+  "7ed4970bfaf45323": "Mit der Kamera-App deines Telefons scannen, um die Download-Seite zu öffnen.",
+  "383f3ae71f4af33f": "Nur zum Herunterladen",
+  "4364880ba17f7ae2": "Schon installiert? Öffne T3 Code auf deinem Telefon und melde dich bei T3 Connect an.",
+  "32eaf7461056a4c6": "Zurück zur Einrichtung",
+  "4941e2f0833d151b": "Wechseln",
+  "78bad7a7fdcb1449": "App laden",
+  "029e00e61146edd6": "Empfohlen · T3 Connect",
+  "d2a4457ad79352c6": [
+    "Aktiviere T3 Connect direkt auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " oder nutze „Erweitert“ für die Kopplung über dein Netzwerk."
+  ],
+  "708acb9b2b0b1b98": "Ist das dein Telefon?",
+  "0577fb5bae5ae108": "Vergleiche dies mit dem Code auf deinem Telefon. Genehmige nur, wenn beide Codes übereinstimmen.",
+  "714148a6f009fcba": "Geräte unter Freigabe & Zugriff verwalten",
+  "1f2ec8bf8f428612": "Ein Telefon wurde verbunden",
+  "33abf679ed42adcc": "Mobile Sitzung aktiv",
+  "99a19d8657d5a9e1": "Weiteres Telefon verbinden",
+  "3de4d089bb0d7247": "Geräte verwalten",
+  "1c3206dbbd1eb85e": "Hebe die Verknüpfung unter Freigabe & Zugriff auf, bevor du das Konto wechselst, oder melde dich mit dem ursprünglichen T3-Konto an.",
+  "58867713dfd19e47": "Unter Freigabe & Zugriff prüfen",
+  "b99366cdb01e933a": "Mit anderem Konto anmelden",
+  "febebc84cf5efb6a": [
+    "Prüfe die Verknüpfung unter Freigabe & Zugriff oder aktualisiere T3 Code auf",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "841619d4e7c83c85": [
+    "Aktiviere T3 Connect direkt auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ":"
+  ],
+  "61ed6a6b897b16e8": [
+    "Starte T3 Code anschließend auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " neu."
+  ],
+  "ae5855f2ba30a42b": "Wird freigegeben…",
+  "997278a56e30dbec": "Freigabe & Zugriff öffnen",
+  "abb83086d8b616db": [
+    "On your phone, tap",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": [
+        "Open ",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    "."
+  ],
+  "d63daeac599bc28e": "Tippe in einer älteren mobilen App auf Umgebung hinzufügen → Bei T3 Connect anmelden.",
+  "5f666bfc5bb3a0c0": "Andere Geräte in diesem Netzwerk können T3 Code erreichen. Nur gekoppelte Geräte erhalten Zugriff. T3 Code wird neu gestartet.",
+  "775a1726d1022f4a": "Netzwerkzugriff",
+  "eaad3e8fd18c717a": "Netzwerkzugriff prüfen",
+  "8aeeb7991a54e165": "Dieser Kopplungslink ist geschlossen. Erstelle einen neuen einmaligen Link, um es erneut zu versuchen.",
+  "92a189ecfc301409": "In T3 Code scannen",
+  "847204bebb93e340": "Tippe in T3 Code auf deinem Telefon auf „Erweitert“ und dann auf „Kopplungs-QR scannen“.",
+  "69e0cfbd004ca903": "Adresse und Code eingeben",
+  "1026c05b7ed8a0cf": "Tippe in T3 Code auf deinem Telefon auf „Erweitert“ und gib die erreichbare Adresse dieses Computers zusammen mit diesem einmaligen Code ein.",
+  "9e109c35640ebb99": "Standardzugriff",
+  "0c2bdc57fa382a25": "Benutzerdefinierte Berechtigungen unter Freigabe & Zugriff",
+  "e6b12f50c7cdad66": "Zurück zu T3 Connect",
+  "ed86487a9a0208d1": "Mit T3 Connect verbinden oder über dein Netzwerk koppeln.",
+  "14eedcccbbeb2846": "T3 Connect wird geprüft…",
+  "90148e203d21782d": "Dein Telefon kann diesen Computer erreichen.",
+  "3c710dd50c344b61": "Mit einem anderen T3-Konto verknüpft.",
+  "bf1e95ef4467a699": "Es konnte nicht geprüft werden, zu welchem T3-Konto dieser Computer gehört.",
+  "2bab5fde8917c776": "T3 Connect ist aktiviert, aber dein Telefon kann diesen Computer nicht erreichen.",
+  "c89ae922b6c3c381": "Angemeldet. Gib diesen Computer frei, damit dein Telefon ihn erreichen kann.",
+  "d3577877f7b7f9fc": "Öffnen",
+  "4e3a1d8cc71f7460": "Über dein lokales Netzwerk oder Tailscale koppeln.",
+  "8afb757287877df3": "Erreiche diesen Computer von iPhone, iPad oder Android über T3 Connect oder direkte Kopplung.",
+  "734a63677b98045e": "Diese Umgebung ist mit einem anderen T3-Konto verknüpft. Deaktiviere T3 Connect, um die Verknüpfung vor dem Kontowechsel aufzuheben.",
+  "ceaaf2b911e27d7b": "T3 Connect ist verknüpft, aber das zugehörige T3-Konto konnte nicht überprüft werden.",
+  "77e1dc6f127a829e": "Tablet iPhone iPad iOS Android App Store Google Play Download QR",
+  "7178e15e020e826d": "telefon verbinden mobil handy iphone ipad ios android koppeln qr t3 connect"
 }

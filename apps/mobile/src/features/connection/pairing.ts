@@ -30,6 +30,48 @@ export class PairingQrPayloadEmptyError extends Schema.TaggedError<PairingQrPayl
   }
 }
 
+export class PairingQrAppDownloadUrlError extends Schema.TaggedError<PairingQrAppDownloadUrlError>()(
+  "PairingQrAppDownloadUrlError",
+  {},
+) {
+  override get message(): string {
+    return m(msg("You already have the app. Sign in to T3 Connect or scan a pairing QR."));
+  }
+}
+
+const APP_STORE_APP_ID = "id6787819824";
+const ANDROID_PACKAGE_ID = "com.t3tools.t3code";
+
+export function isAppDownloadQrUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+      return false;
+    }
+    const host = url.hostname.toLowerCase();
+    const path = url.pathname.replace(/\/+$/u, "").toLowerCase();
+    if (
+      (host === "t3.codes" || host === "www.t3.codes") &&
+      (path === "/mobile" || path === "/download")
+    ) {
+      return true;
+    }
+    if (host === "apps.apple.com" && path.includes(`/${APP_STORE_APP_ID}`)) {
+      return true;
+    }
+    if (
+      host === "play.google.com" &&
+      path === "/store/apps/details" &&
+      url.searchParams.get("id") === ANDROID_PACKAGE_ID
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function buildPairingUrl(host: string, code: string): string {
   const h = host.trim();
   const c = code.trim();
@@ -75,10 +117,15 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
   }
 }
 
+export const isPairingQrAppDownloadUrlError = Schema.is(PairingQrAppDownloadUrlError);
+
 export function extractPairingUrlFromQrPayload(payload: string): string {
   const trimmed = payload.trim();
   if (!trimmed) {
     throw new PairingQrPayloadEmptyError({});
+  }
+  if (isAppDownloadQrUrl(trimmed)) {
+    throw new PairingQrAppDownloadUrlError({});
   }
 
   try {
@@ -86,10 +133,17 @@ export function extractPairingUrlFromQrPayload(payload: string): string {
     if (url.protocol === "t3code:") {
       const pairingUrl = url.searchParams.get(MOBILE_PAIRING_URL_PARAM)?.trim() ?? "";
       if (pairingUrl.length > 0) {
+        if (isAppDownloadQrUrl(pairingUrl)) {
+          throw new PairingQrAppDownloadUrlError({});
+        }
         return pairingUrl;
       }
     }
-  } catch {}
+  } catch (error) {
+    if (isPairingQrAppDownloadUrlError(error)) {
+      throw error;
+    }
+  }
 
   return trimmed;
 }

@@ -1,9 +1,8 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT } from "gt-react-native";
-import { ListRow } from "../../components/ui/ListRow";
+import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { useAuth } from "@clerk/expo";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Haptics from "expo-haptics";
 import {
@@ -24,18 +23,22 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
-import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
+import {
+  buildPairingUrl,
+  extractPairingUrlFromQrPayload,
+  isPairingQrAppDownloadUrlError,
+  parsePairingUrl,
+} from "./pairing";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
-import { CloudEnvironmentRows } from "./CloudEnvironmentRows";
+import { T3ConnectComputerPicker } from "./T3ConnectComputerPicker";
 import {
   autoConnectReport,
   devAutoConnectAttemptAtom,
   pairingLinksAllowed,
 } from "./devAutoConnect";
 import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
-import { splitEnvironmentSections } from "./environmentSections";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { m } from "../../i18n/messages";
@@ -57,14 +60,74 @@ export function ConnectionsNewRouteScreen({
   const routePairingUrl = pairingLinksAllowed() ? (params.pairingUrl?.trim() ?? "") : "";
   const known = useAtomValue(linkedEnvironmentPrefillAtom);
   const linked = known !== null && known.environmentId === params.linked ? known : null;
+  const routeFor = params.routeFor ?? linked?.environmentId;
+  const forceDirect =
+    !hasCloudPublicConfig() ||
+    routeFor !== undefined ||
+    linked !== null ||
+    routePairingUrl.length > 0;
+  const initialMode = forceDirect || params.mode === "direct" ? "direct" : "connect";
+  const [mode, setMode] = useState<"connect" | "direct">(initialMode);
+  const [trackedInitialMode, setTrackedInitialMode] = useState(initialMode);
+  if (trackedInitialMode !== initialMode) {
+    setTrackedInitialMode(initialMode);
+    setMode(initialMode);
+  }
+  const activeMode = forceDirect ? "direct" : mode;
+
+  if (activeMode === "connect") {
+    return <ConnectComputerStep onAdvanced={() => setMode("direct")} />;
+  }
+
   // A new prefill link replaces whatever the form held.
   return (
     <PairingForm
       key={`${routePairingUrl}:${linked?.environmentId ?? ""}`}
       routePairingUrl={routePairingUrl}
-      routeFor={params.routeFor ?? linked?.environmentId}
+      routeFor={routeFor}
       linked={linked}
+      onUseConnect={forceDirect ? undefined : () => setMode("connect")}
     />
+  );
+}
+
+function ConnectComputerStep({ onAdvanced }: { readonly onAdvanced: () => void }) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const screenFocused = useIsFocused();
+
+  const handleSelectedLive = () => {
+    if (!navigation.isFocused()) return;
+    if (!navigation.canGoBack()) {
+      navigation.dispatch(StackActions.replace("Home"));
+    } else {
+      leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
+    }
+  };
+
+  return (
+    <SettingsScreen title={gt`Connect your computer`}>
+      <ScrollView
+        nestedScrollEnabled
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 8,
+          paddingBottom: Math.max(insets.bottom, 18) + 18,
+        }}
+      >
+        <T3ConnectComputerPicker
+          variant="embedded"
+          active={screenFocused}
+          onAdvanced={onAdvanced}
+          onSelectedLive={handleSelectedLive}
+        />
+      </ScrollView>
+    </SettingsScreen>
   );
 }
 
@@ -72,10 +135,12 @@ function PairingForm({
   routePairingUrl,
   routeFor,
   linked,
+  onUseConnect,
 }: {
   readonly routePairingUrl: string;
   readonly routeFor: EnvironmentId | undefined;
   readonly linked: { readonly label: string; readonly host: string | null } | null;
+  readonly onUseConnect?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
@@ -106,7 +171,7 @@ function PairingForm({
       mountedRef.current = false;
     };
   }, []);
-  const [scannerLocked, setScannerLocked] = useState(false);
+  const scannerLockedRef = useRef(false);
   // A good scan parks the camera so it can't re-read the code over later edits.
   const [scanComplete, setScanComplete] = useState(false);
 
@@ -153,11 +218,11 @@ function PairingForm({
   };
 
   const handleQrScan = ({ data }: { readonly data: string }) => {
-    if (scannerLocked) {
+    if (scannerLockedRef.current) {
       return;
     }
 
-    setScannerLocked(true);
+    scannerLockedRef.current = true;
 
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
@@ -166,18 +231,32 @@ function PairingForm({
       setCodeInput(code);
       onChangeConnectionPairingUrl(pairingUrl);
       setScanComplete(true);
-      setScannerLocked(false);
+      scannerLockedRef.current = false;
     } catch (error) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      const isAppDownloadQr = isPairingQrAppDownloadUrlError(error);
+      const unlockScanner = () => {
+        scannerLockedRef.current = false;
+      };
       Dialog.alert(
-        gt`Invalid QR code`,
+        isAppDownloadQr ? gt`You already have the app` : gt`Invalid QR code`,
         error instanceof Error
           ? (errorDisplayMessage(error, m) ?? error.message)
           : gt`Scanned QR code was not recognized.`,
+        isAppDownloadQr && onUseConnect
+          ? [
+              { text: gt`Keep scanning`, style: "cancel", onPress: unlockScanner },
+              {
+                text: gt`Use ${{ product: "T3 Connect" }}`,
+                onPress: () => {
+                  unlockScanner();
+                  onUseConnect();
+                },
+              },
+            ]
+          : [{ text: gt`OK`, style: "cancel", onPress: unlockScanner }],
+        { cancelable: true, onDismiss: unlockScanner },
       );
-      setTimeout(() => {
-        setScannerLocked(false);
-      }, 600);
     }
   };
 
@@ -292,16 +371,23 @@ function PairingForm({
             </Text>
           </View>
 
-          {hasCloudPublicConfig() ? <T3ConnectSection /> : null}
+          {onUseConnect ? (
+            <Button
+              tone="text"
+              fullWidth
+              label={gt`Use ${{ product: "T3 Connect" }}`}
+              onPress={onUseConnect}
+            />
+          ) : null}
         </View>
       </ScrollView>
     </SettingsScreen>
   );
 }
 
-const SCAN_CARD_HEIGHT = 250;
+const SCAN_CARD_HEIGHT = 264;
 const SCAN_RETICLE_SIZE = 150;
-const SCAN_RETICLE_TOP = 36;
+const SCAN_RETICLE_TOP = 28;
 const SCAN_RETICLE_RADIUS = 28;
 
 function PairingScanCard(props: {
@@ -353,7 +439,7 @@ function PairingScanCard(props: {
 
       <View
         pointerEvents="none"
-        className="absolute inset-x-0 items-center gap-3.5"
+        className="absolute inset-x-0 items-center gap-3 px-6"
         style={{ top: SCAN_RETICLE_TOP }}
       >
         <View
@@ -385,45 +471,10 @@ function PairingScanCard(props: {
           )}
         </View>
         <Text className={cn("text-center text-sm", light ? "text-black/70" : "text-white/80")}>
-          {gt`Scan the code from ${{ command: "t3 pair" }} or desktop Connections settings`}
+          {gt`Scan the pairing QR from Connect your phone → Advanced, or run ${{ command: "t3 pair" }}`}
         </Text>
       </View>
     </Pressable>
-  );
-}
-
-function T3ConnectSection() {
-  const gt = useGT();
-  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
-  const navigation = useNavigation();
-  const { connectedEnvironments, onSetEnvironmentEnabled, onRemoveEnvironmentPress } =
-    useRemoteConnections();
-  const { connectedCloudEnvironments } = splitEnvironmentSections({
-    connectedEnvironments,
-    cloudEnvironments: null,
-  });
-
-  return (
-    <View collapsable={false} className="gap-2">
-      <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
-        <T>Or use the managed relay</T>
-      </Text>
-      {isSignedIn ? (
-        <CloudEnvironmentRows
-          connectedCloudEnvironments={connectedCloudEnvironments}
-          onSetEnvironmentEnabled={onSetEnvironmentEnabled}
-          onRemoveEnvironment={onRemoveEnvironmentPress}
-          showHeader={false}
-        />
-      ) : (
-        <ListRow
-          label={gt`Sign in to ${{ product: "T3 Connect" }}`}
-          description={gt`Reach your machines from anywhere, no network setup.`}
-          disabled={!isLoaded}
-          onPress={() => navigation.navigate("SettingsAuth")}
-        />
-      )}
-    </View>
   );
 }
 

@@ -138,23 +138,23 @@ export function codexNeedsSetup(
 }
 
 /**
- * The phone joins by signing in to T3 Connect, which shares the primary computer. Another
- * computer, a build without T3 Connect, or a policy that turns it off gets no Phone section.
+ * Offers the Phone section on the primary computer whenever connecting another device is allowed
+ * via T3 Connect or direct network pairing.
  */
 export function welcomeOffersPhone(input: {
   readonly isPrimary: boolean;
   readonly cloud: boolean;
   // Relay read and write access, which sharing this computer through T3 Connect needs.
   readonly canShare: boolean;
+  // Access write scope, which creating direct pairing links needs when T3 Connect is unavailable.
+  readonly canDirectPair?: boolean;
   readonly policy: ManagedPolicySummary | undefined;
 }) {
-  return (
-    input.isPrimary &&
-    input.cloud &&
-    input.canShare &&
-    managedCapabilityDenial(input.policy, "remoteClients") === undefined &&
-    managedCapabilityDenial(input.policy, "connect") === undefined
-  );
+  if (!input.isPrimary) return false;
+  if (managedCapabilityDenial(input.policy, "remoteClients") !== undefined) return false;
+  const canUseCloud =
+    input.cloud && input.canShare && managedCapabilityDenial(input.policy, "connect") === undefined;
+  return canUseCloud || input.canDirectPair === true;
 }
 
 /**

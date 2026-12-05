@@ -95,6 +95,10 @@ describe("searchSettings", () => {
         scope: "environment-defaults",
       });
     }
+    expect(searchSettings("phone")[0]).toMatchObject({
+      id: "connect-phone",
+      to: "/settings/access",
+    });
   });
 
   it("ranks a setting by its displayed title in the active language", () => {

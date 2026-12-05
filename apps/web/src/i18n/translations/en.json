@@ -12599,10 +12599,7 @@
   ],
   "7f07dbeb56cf7789": ["Could not check projects again. ", ["error"]],
   "37594e7aadec2c39": "Phone",
-  "a561dea696a57dbd": "T3 Code app for iPhone and Android",
   "d555ef79e7e50037": "Check T3 Connect",
-  "13cf23e550bff7c3": "T3 Connect is on, but the app cannot reach this computer.",
-  "2a87380f9cfca8b4": "Signed in. Share this computer so the app can reach it.",
   "1f756cddcf5cbbd2": "Could not save Codex setup",
   "cbd74fb932556cd7": "Review the command, then press Enter to run it.",
   "e0d076c5eb27f9e9": "Could not open the setup terminal.",
@@ -12726,11 +12723,6 @@
     " history"
   ],
   "0070a15f6b693068": "Use T3 Code on your phone",
-  "37c66042ce1906da": "Scan with your phone to get the app.",
-  "1b4364ef89b07f35": "Could not check T3 Connect.",
-  "7b10d40dd15938e5": "Your phone can reach this computer. Sign in to the app with the same account.",
-  "8330812e7b81f020": "T3 Connect is on for this computer. Sign in to the app with the same account.",
-  "b625d6ba3be34a56": "Sign in to T3 Connect here, then in the app with the same account.",
   "2eb756ce7da7d95d": "Ready",
   "fc05a3512bf05489": "Checking…",
   "8ea6b18a95b11d41": [
@@ -20456,7 +20448,6 @@
   "57e546f4a6e5972e": "t3 command",
   "53950e7deed2d40e": "cli terminal shell path install command line",
   "91b2507cf21becbe": "Mobile app",
-  "9fd00997254ee3c0": "phone tablet iPhone iPad iOS Android App Store Google Play QR",
   "85f5f7c3376675f8": "Welcome page",
   "52cc0414cbdbfbcf": "onboarding setup first run getting started agents import projects",
   "c3bdc69d53bbc007": "Privacy policy",
@@ -22143,5 +22134,175 @@
         "other": [["count"], " more wait outside this filter."]
       }
     ]
-  ]
+  ],
+  "5f906399845f916b": "Email",
+  "39dcaae5aaba67af": "Passkey",
+  "cd543cbb21822d68": "Connect your phone",
+  "aff55ca50ed15d79": "Download T3 Code from t3.codes/mobile",
+  "c56b210629aa3cd9": ["Last used here · ", ["method"]],
+  "56d96d5f5b2a0751": "T3 Connect account",
+  "f029589317fc9d5d": "Sign out of T3 Connect on this device?\nSigning out removes this account’s T3 Connect routes from this client.",
+  "017c4a5cf3e52d94": [
+    "Use T3 Connect to reach ",
+    ["environment"],
+    " from anywhere. Your agents keep running here."
+  ],
+  "b81405fc5258d1d9": [
+    "This connection cannot check T3 Connect settings on ",
+    ["environment"],
+    "."
+  ],
+  "5f6873f8765bbb5a": [
+    ["device"],
+    " is connected to ",
+    ["environment"],
+    ". Keep this computer awake and T3 Code running."
+  ],
+  "ea28e8a9532f98b5": [["environment"], " is linked to another T3 account."],
+  "11fceb07dae7ebf4": ["Could not verify which T3 account owns ", ["environment"], "."],
+  "8dc163085a7d0a05": [
+    ["environment"],
+    " only publishes agent activity right now. Share it so devices on this T3 Connect account can open threads."
+  ],
+  "e9eee68b96d26232": [
+    ["environment"],
+    " was removed from T3 Connect. Share it again so devices on this T3 Connect account can reach it."
+  ],
+  "28f41d7fd286fbbc": [
+    "Other devices signed in to this T3 Connect account will be able to access ",
+    ["environment"],
+    "."
+  ],
+  "d182cb86df96b0e5": ["Share ", ["environment"]],
+  "f3801b3fa2799b45": ["Checking connection to ", ["environment"], "…"],
+  "81ff820787f36418": ["T3 Connect is on, but your phone cannot reach ", ["environment"], "."],
+  "25d43dc466f385f5": [["environment"], " is ready"],
+  "cbe4e6087cd7a76c": ["Share ", ["environment"], "?"],
+  "c74caa9b2dfeaade": "Sign in to T3 Code on your phone with this account.",
+  "120914d9f8fe4a62": "Failed to enable network access.",
+  "22c058dcfd883ee0": "Could not create pairing link.",
+  "0282582794a379cd": "Could not revoke pairing link.",
+  "bbeaf7830d38bb92": "Enable and restart",
+  "a714725a38e66dd4": [
+    "Your phone needs a way to reach ",
+    ["environment"],
+    ". Use the same local network or Tailscale."
+  ],
+  "14f6374b0cb851f5": "Only this machine can connect right now. Start T3 Code with a non-loopback host (such as t3 serve --lan or t3 pair), or enable Tailscale.",
+  "07a93a13a1f59eb9": ["This connection cannot create pairing links for ", ["environment"], "."],
+  "bed82fc550d17cdd": "Create new pairing QR",
+  "5575be23ab056e9b": "Create new pairing code",
+  "85a52700c61c0ced": "Address",
+  "3bced00ccb0cbce9": "One-time pairing QR code",
+  "532e5cd68a9b0d41": "Revoke link",
+  "5477ac2e2f842270": [
+    "Use ",
+    ["route"],
+    " on your local network or Tailscale. In T3 Code on your phone, choose Advanced."
+  ],
+  "43ab2d64328f7d1c": "Create a one-time pairing code with Standard access. In T3 Code on your phone, choose Advanced.",
+  "e9abb10688932a4e": "Create pairing QR",
+  "cc475aee78fde0c9": "Create pairing code",
+  "fcc02c5a9493db9e": ["Pair with ", ["environment"]],
+  "67dfee7b282a4005": "Pair over your network",
+  "dec8a9bdf3bcd653": "Connect your phone",
+  "09a6a15c4f3cc83f": "Start T3 Code on a computer first, then connect your phone to the same account.",
+  "ec03d1e08baa2049": "Connect an environment first to pair your phone with it.",
+  "c2e5b30b120b454e": "The selected computer is no longer available. Choose a computer to continue.",
+  "f7adcfd3c0e5d66f": "Choose which computer you want to reach from your phone.",
+  "38795118e10818d4": "Get the T3 Code app",
+  "7ed4970bfaf45323": "Scan with your phone's Camera app to open the download page.",
+  "383f3ae71f4af33f": "Download only",
+  "4364880ba17f7ae2": "Already installed? Open T3 Code on your phone and sign in to T3 Connect.",
+  "32eaf7461056a4c6": "Back to setup",
+  "4941e2f0833d151b": "Switch",
+  "78bad7a7fdcb1449": "Get the app",
+  "029e00e61146edd6": "Recommended · T3 Connect",
+  "d2a4457ad79352c6": [
+    "Enable T3 Connect directly on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", or use Advanced to pair over your network."
+  ],
+  "708acb9b2b0b1b98": "Is this your phone?",
+  "0577fb5bae5ae108": "Compare this with the code on your phone. Approve only if both codes match.",
+  "714148a6f009fcba": "Manage devices in Sharing & access",
+  "1f2ec8bf8f428612": "A phone connected",
+  "33abf679ed42adcc": "Mobile session active",
+  "99a19d8657d5a9e1": "Connect another phone",
+  "3de4d089bb0d7247": "Manage devices",
+  "1c3206dbbd1eb85e": "Unlink it in Sharing & access before switching accounts, or sign in with the original T3 account.",
+  "58867713dfd19e47": "Review in Sharing & access",
+  "b99366cdb01e933a": "Sign in with another account",
+  "febebc84cf5efb6a": [
+    "Check the link in Sharing & access, or update T3 Code on",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "841619d4e7c83c85": [
+    "Enable T3 Connect directly on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ":"
+  ],
+  "61ed6a6b897b16e8": [
+    "Then restart T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "ae5855f2ba30a42b": "Sharing…",
+  "997278a56e30dbec": "Open Sharing & access",
+  "abb83086d8b616db": [
+    "On your phone, tap",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": [
+        "Open ",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    "."
+  ],
+  "d63daeac599bc28e": "On an older mobile app, tap Add environment → Sign in to T3 Connect.",
+  "5f666bfc5bb3a0c0": "Other devices on this network can reach T3 Code. Only paired devices get access. T3 Code will restart.",
+  "775a1726d1022f4a": "Network access",
+  "eaad3e8fd18c717a": "Review network access",
+  "8aeeb7991a54e165": "This pairing link is closed. Create a new one-time link to try again.",
+  "92a189ecfc301409": "Scan in T3 Code",
+  "847204bebb93e340": "In T3 Code on your phone, tap Advanced, then Scan pairing QR.",
+  "69e0cfbd004ca903": "Enter address and code",
+  "1026c05b7ed8a0cf": "In T3 Code on your phone, tap Advanced and enter this computer's reachable address along with this one-time code.",
+  "9e109c35640ebb99": "Standard access",
+  "0c2bdc57fa382a25": "Custom permissions in Sharing & access",
+  "e6b12f50c7cdad66": "Back to T3 Connect",
+  "ed86487a9a0208d1": "Connect with T3 Connect or pair over your network.",
+  "14eedcccbbeb2846": "Checking T3 Connect…",
+  "90148e203d21782d": "Your phone can reach this computer.",
+  "3c710dd50c344b61": "Linked to another T3 account.",
+  "bf1e95ef4467a699": "Could not verify which T3 account owns this computer.",
+  "2bab5fde8917c776": "T3 Connect is on, but your phone cannot reach this computer.",
+  "c89ae922b6c3c381": "Signed in. Share this computer so your phone can reach it.",
+  "d3577877f7b7f9fc": "Open",
+  "4e3a1d8cc71f7460": "Pair over your local network or Tailscale.",
+  "8afb757287877df3": "Reach this computer from iPhone, iPad, or Android with T3 Connect or direct pairing.",
+  "734a63677b98045e": "This environment is linked to another T3 account. Turn T3 Connect off to unlink it before switching accounts.",
+  "ceaaf2b911e27d7b": "T3 Connect is linked, but the owning T3 account could not be verified.",
+  "77e1dc6f127a829e": "tablet iPhone iPad iOS Android App Store Google Play download QR",
+  "7178e15e020e826d": "connect your phone mobile iphone ipad ios android pair qr t3 connect"
 }

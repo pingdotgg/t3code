@@ -12,9 +12,30 @@ interface PendingRequest {
 
 // Retain the account id so sign-out cannot present onboarding for the wrong account.
 let pending: PendingRequest | null = null;
+// One-shot suppression while phone setup owns the sign-in return destination.
+let phoneSetupAuthActive = false;
+
+function clearPendingOnboardingTimer(): void {
+  if (pending === null) return;
+  clearTimeout(pending.timer);
+  pending = null;
+}
+
+export function beginPhoneSetupAuth(): void {
+  clearPendingOnboardingTimer();
+  phoneSetupAuthActive = true;
+}
+
+export function endPhoneSetupAuth(): void {
+  phoneSetupAuthActive = false;
+}
 
 export function requestConnectOnboarding(accountId: string): void {
-  clearConnectOnboardingRequest();
+  clearPendingOnboardingTimer();
+  if (phoneSetupAuthActive) {
+    phoneSetupAuthActive = false;
+    return;
+  }
   const request: PendingRequest = {
     accountId,
     timer: setTimeout(() => {
@@ -40,7 +61,6 @@ export function requestConnectOnboarding(accountId: string): void {
 }
 
 export function clearConnectOnboardingRequest(): void {
-  if (pending === null) return;
-  clearTimeout(pending.timer);
-  pending = null;
+  phoneSetupAuthActive = false;
+  clearPendingOnboardingTimer();
 }

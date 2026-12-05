@@ -20,7 +20,7 @@ Click **Start** once at least one agent is ready, or **Start without an agent** 
 
 ## Phone
 
-Select **Set up** to scan the QR code for iOS or Android, then sign in to T3 Connect on both devices. If T3 Connect is unavailable or disabled by policy, pair with a code from **Settings → Sharing & access**.
+Select **Set up** to open **Connect your phone**, sign in to T3 Connect on both devices, and share this computer. Use **Get the app** inside the dialog for the iOS/Android download QR code, or **Advanced** to pair over a local network or Tailscale if T3 Connect is unavailable or disabled by policy.
 
 ## Projects and conversation import
 

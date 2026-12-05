@@ -18,6 +18,7 @@ import {
   EMPTY_CONNECT_ONBOARDING_OPT_OUT_STATE,
 } from "~/cloud/connectOnboarding";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
+import { consumePhoneSignInForOnboarding } from "~/cloud/phoneConnectFlow";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -134,7 +135,9 @@ function ConfiguredConnectOnboardingDialog() {
     if (nextAccount !== observedAccount) {
       setObservedAccount(nextAccount);
       if (observedAccount !== undefined && nextAccount !== null) {
-        setRequestedAccount(nextAccount);
+        if (!consumePhoneSignInForOnboarding()) {
+          setRequestedAccount(nextAccount);
+        }
       }
     }
   }

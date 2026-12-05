@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AgentSessionSource,
+  AuthAccessWriteScope,
   AuthProvidersManageScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
@@ -24,6 +25,7 @@ import {
   CommandId,
   AuthOrchestrationOperateScope,
   isManagedDriverAllowed,
+  managedCapabilityDenial,
   ProviderDriverKind,
   ThreadId,
   withProviderUsageAccess,
@@ -43,16 +45,15 @@ import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-rea
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
-import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
+import { openConnectPhone } from "../../cloud/phoneConnectFlow";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
+import { resolveCloudLinkOwnership } from "../../cloud/t3ConnectState";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
-import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
-import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
   groupOnboardingProjects,
@@ -110,7 +111,6 @@ import { ACPRegistryIcon } from "../Icons";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { QRCodeSvg } from "../ui/qr-code";
 import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
@@ -148,11 +148,19 @@ export function WelcomePage({
   // The same access Settings → Sharing & access checks.
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const canWriteRelay = useEnvironmentScope(environmentId, AuthRelayWriteScope);
+  const canWriteAccess = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const policy = useManagedPolicy(environmentId);
+  const useCloudPhoneStatus =
+    hasCloudPublicConfig() &&
+    canReadRelay &&
+    canWriteRelay &&
+    managedCapabilityDenial(policy, "connect") === undefined;
   const showPhone = welcomeOffersPhone({
     isPrimary,
     cloud: hasCloudPublicConfig(),
     canShare: canReadRelay && canWriteRelay,
-    policy: useManagedPolicy(environmentId),
+    canDirectPair: canWriteAccess,
+    policy,
   });
   const [storedSelection, storeSelection] = useLocalStorage(
     welcomeImportSelectionKey(environmentId),
@@ -326,7 +334,9 @@ export function WelcomePage({
                   />
                 )}
               </div>
-              {showPhone ? <PhoneSection environmentId={environmentId} /> : null}
+              {showPhone ? (
+                <PhoneSection environmentId={environmentId} useCloudStatus={useCloudPhoneStatus} />
+              ) : null}
             </div>
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
               {agentReady ? (
@@ -1095,150 +1105,103 @@ function ProjectsSection({
   );
 }
 
-function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function PhoneSection({
+  environmentId,
+  useCloudStatus,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly useCloudStatus: boolean;
+}) {
+  if (useCloudStatus) {
+    return <CloudPhoneSection environmentId={environmentId} />;
+  }
+  return <DirectPhoneSection environmentId={environmentId} />;
+}
+
+function DirectPhoneSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
   return (
     <WelcomeSection title={gt`Phone`}>
-      <Collapsible open={open} onOpenChange={setOpen}>
-        <div className="flex min-h-10 items-center gap-3 py-1">
-          <RowIcon>
-            <SmartphoneIcon className="size-4" />
-          </RowIcon>
-          <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
+      <div className="flex min-h-10 items-center gap-3 py-1">
+        <RowIcon>
+          <SmartphoneIcon className="size-4" />
+        </RowIcon>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium text-foreground">
             <T>Use T3 Code on your phone</T>
-          </span>
-          <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
-            {open ? gt`Hide` : gt`Set up`}
-            <ChevronDownIcon className={cn("size-3.5", open && "rotate-180")} />
-          </CollapsibleTrigger>
+          </p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            <T>Pair over your local network or Tailscale.</T>
+          </p>
         </div>
-        <CollapsiblePanel>
-          <div className="flex items-center gap-8 pt-2 pb-3 pl-8">
-            <ol className="min-w-0 flex-1 space-y-5">
-              <PhoneStep step={1}>
-                <p className="text-sm text-foreground">
-                  <T>Scan with your phone to get the app.</T>
-                </p>
-              </PhoneStep>
-              <PhoneStep step={2}>
-                <PhoneConnectLink environmentId={environmentId} />
-              </PhoneStep>
-            </ol>
-            {/* One code for both stores: the link opens the store that matches the phone. */}
-            <div className="shrink-0 rounded-lg bg-white p-1.5">
-              <QRCodeSvg
-                value={MOBILE_APP_URL}
-                size={124}
-                level="M"
-                marginSize={2}
-                title={gt`T3 Code app for iPhone and Android`}
-              />
-            </div>
-          </div>
-        </CollapsiblePanel>
-      </Collapsible>
+        <Button variant="outline" size="xs" onClick={() => openConnectPhone(environmentId)}>
+          <T>Set up</T>
+        </Button>
+      </div>
     </WelcomeSection>
   );
 }
 
-function PhoneStep({ step, children }: { readonly step: number; readonly children: ReactNode }) {
-  return (
-    <li className="flex gap-3">
-      <span className="w-3 shrink-0 text-sm text-muted-foreground tabular-nums">{step}</span>
-      <div className="flex min-w-0 flex-col items-start gap-2">{children}</div>
-    </li>
-  );
-}
-
-function PhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
+function CloudPhoneSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const { isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
   const gt = useGT();
-  const loadFailed = useClerkLoadFailed();
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
   const linkState = useCloudLinkState(environmentId);
-  const refreshLinkState = useEffectEvent(linkState.refresh);
-  // The server rechecks the tunnel every 30 s; read its latest result while this panel is open.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- 30 s interval that refreshes the cloud link reachability while mounted
-  useEffect(() => {
-    const interval = window.setInterval(() => refreshLinkState(), 30_000);
-    return () => window.clearInterval(interval);
-  }, []);
-  const link = linkState.data;
-  // The phone reaches this computer through its tunnel; older servers leave that flag out.
-  const shared =
-    link !== null &&
-    link.linked &&
-    link.linkRevoked !== true &&
-    link.cloudUserId === userId &&
-    link.managedTunnelActive !== false;
-  // The server checks the tunnel on its own; until it has, the result is unknown.
-  const reachability = shared ? link.reachability?.status : undefined;
-  const settingsLink = (label: string) => (
-    <Button variant="outline" size="xs" render={<Link to="/settings/access" />}>
-      {label}
-    </Button>
-  );
-  if (isSignedIn && link === null && linkState.isPending) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        <T>Checking T3 Connect…</T>
-      </p>
-    );
-  }
-  if (isSignedIn && linkState.error !== null) {
-    return (
-      <>
-        <p className="text-sm text-foreground">
-          <T>Could not check T3 Connect.</T>
-        </p>
-        {settingsLink(gt`Check T3 Connect`)}
-      </>
-    );
-  }
-  if (isSignedIn && reachability === "reachable") {
-    return (
-      <p className="flex gap-1.5 text-sm text-foreground">
-        <CheckIcon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
-        <T>Your phone can reach this computer. Sign in to the app with the same account.</T>
-      </p>
-    );
-  }
-  if (isSignedIn && shared && reachability === undefined) {
-    return (
-      <p className="text-sm text-foreground">
-        <T>T3 Connect is on for this computer. Sign in to the app with the same account.</T>
-      </p>
-    );
-  }
-  if (isSignedIn) {
-    // Signing in alone does not share this computer, for example after "Not now".
-    return (
-      <>
-        <p className="text-sm text-foreground">
-          {shared
-            ? gt`T3 Connect is on, but the app cannot reach this computer.`
-            : gt`Signed in. Share this computer so the app can reach it.`}
-        </p>
-        {settingsLink(shared ? gt`Check T3 Connect` : gt`Set up T3 Connect`)}
-      </>
-    );
-  }
+  const ownership = resolveCloudLinkOwnership({
+    linkData: linkState.data,
+    signedInUserId: userId,
+    relayProviderKind: undefined,
+    error: linkState.error,
+  });
+
+  const statusText = !isSignedIn
+    ? gt`Connect with T3 Connect or pair over your network.`
+    : ownership.kind === "loading" || ownership.kind === "checking-reachability"
+      ? gt`Checking T3 Connect…`
+      : ownership.kind === "error"
+        ? gt`Could not check T3 Connect.`
+        : ownership.kind === "ready"
+          ? gt`Your phone can reach this computer.`
+          : ownership.kind === "other-account"
+            ? gt`Linked to another T3 account.`
+            : ownership.kind === "unknown-owner"
+              ? gt`Could not verify which T3 account owns this computer.`
+              : ownership.kind === "unreachable"
+                ? gt`T3 Connect is on, but your phone cannot reach this computer.`
+                : gt`Signed in. Share this computer so your phone can reach it.`;
+
+  const actionLabel =
+    isSignedIn &&
+    (ownership.kind === "error" ||
+      ownership.kind === "unreachable" ||
+      ownership.kind === "other-account" ||
+      ownership.kind === "unknown-owner")
+      ? gt`Check T3 Connect`
+      : isSignedIn && ownership.kind === "ready"
+        ? gt({ context: "verb, opens phone setup dialog" })`Open`
+        : gt`Set up`;
+
   return (
-    <>
-      <p className="text-sm text-foreground">
-        <T>Sign in to T3 Connect here, then in the app with the same account.</T>
-      </p>
-      {loadFailed ? (
-        <Button variant="outline" size="xs" onClick={retryClerkLoad}>
-          <T>Retry sign-in</T>
+    <WelcomeSection title={gt`Phone`}>
+      <div className="flex min-h-10 items-center gap-3 py-1">
+        <RowIcon>
+          <SmartphoneIcon className="size-4" />
+        </RowIcon>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium text-foreground">
+            <T>Use T3 Code on your phone</T>
+          </p>
+          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+            {isSignedIn && ownership.kind === "ready" ? (
+              <CheckIcon className="size-3.5 shrink-0 text-success-foreground" />
+            ) : null}
+            <span>{statusText}</span>
+          </p>
+        </div>
+        <Button variant="outline" size="xs" onClick={() => openConnectPhone(environmentId)}>
+          {actionLabel}
         </Button>
-      ) : (
-        <Button variant="outline" size="xs" disabled={!isLoaded} onClick={openAuthPrompt}>
-          <T>Sign in to T3 Connect</T>
-        </Button>
-      )}
-    </>
+      </div>
+    </WelcomeSection>
   );
 }
 

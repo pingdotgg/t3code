@@ -193,6 +193,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ) => state[command]) as never,
 }));
 
+import { closeConnectPhone, connectPhoneDialogAtom } from "../../cloud/phoneConnectFlow";
 import { welcomeImportSelectionKey } from "../../onboarding/welcomeState";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { toastManager } from "../ui/toast";
@@ -811,10 +812,9 @@ it("says the phone is set up only once this computer is shared with the signed-i
   );
   state.linkError = "Could not read T3 Connect link state.";
   await using _screen = await mountWelcome();
-  await click("Set up");
   // A failed read says so instead of asking to share the computer again.
   await vi.waitFor(() => expect(pageText()).toContain("Could not check T3 Connect."));
-  expect(pageText()).not.toContain("Set up T3 Connect");
+  expect(pageText()).toContain("Check T3 Connect");
 
   state.linkError = null;
   await act(async () =>
@@ -826,8 +826,30 @@ it("says the phone is set up only once this computer is shared with the signed-i
       publishAgentActivity: false,
     }),
   );
-  // Signed in, but "Not now" on the share step left this computer unreachable.
-  await vi.waitFor(() => expect(pageText()).toContain("Set up T3 Connect"));
+  // Signed in, but not yet shared with this account.
+  await vi.waitFor(() =>
+    expect(pageText()).toContain("Signed in. Share this computer so your phone can reach it."),
+  );
+
+  // Linked to a different T3 account is reported explicitly instead of looking ready.
+  await act(async () =>
+    appAtomRegistry.set(state.linkState as Atom.Writable<EnvironmentCloudLinkStateResult | null>, {
+      linked: true,
+      cloudUserId: "user_other",
+      relayUrl: null,
+      relayIssuer: null,
+      managedTunnelActive: true,
+      publishAgentActivity: true,
+      reachability: {
+        status: "reachable",
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        readyConnections: 4,
+        protocol: "quic",
+      },
+    }),
+  );
+  await vi.waitFor(() => expect(pageText()).toContain("Linked to another T3 account."));
+  expect(pageText()).not.toContain("Your phone can reach this computer.");
 
   const share = (reachability: EnvironmentCloudLinkStateResult["reachability"]) =>
     act(async () =>
@@ -859,4 +881,10 @@ it("says the phone is set up only once this computer is shared with the signed-i
   await share({ status: "reachable", checkedAt, readyConnections: 4, protocol: "quic" });
   await vi.waitFor(() => expect(pageText()).toContain("Your phone can reach this computer."));
   expect(pageText()).not.toContain("Check T3 Connect");
+  await click("Open");
+  expect(appAtomRegistry.get(connectPhoneDialogAtom)).toMatchObject({
+    kind: "open",
+    requestedEnvironmentId: primaryId,
+  });
+  closeConnectPhone();
 });
