@@ -181,20 +181,30 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (state.enrichmentGeneration !== generation) {
         return [null, state] as const;
       }
-      // Enrichment must not revert usage updates newer than its input snapshot.
+      const differs = (a: string | undefined, b: string | undefined) =>
+        a !== undefined && b !== undefined && a !== b;
+      const switchedAccount =
+        differs(nextSnapshot.auth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
+        differs(nextSnapshot.auth.workspaceId, state.snapshot.auth.workspaceId);
+      // Enrichment must not revert usage updates newer than its input snapshot for the same account.
       const merged = withUsageLimits(
-        state.usageAuthLabel === undefined
+        switchedAccount || state.usageAuthLabel === undefined
           ? nextSnapshot
           : {
               ...nextSnapshot,
               auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
             },
-        state.snapshot.usageLimits,
+        switchedAccount ? nextSnapshot.usageLimits : state.snapshot.usageLimits,
       );
-      if (state.published && Equal.equals(state.snapshot, merged)) {
+      const usageAuthLabel = switchedAccount ? undefined : state.usageAuthLabel;
+      if (
+        state.published &&
+        usageAuthLabel === state.usageAuthLabel &&
+        Equal.equals(state.snapshot, merged)
+      ) {
         return [null, state] as const;
       }
-      return [merged, { ...state, snapshot: merged, published: true }] as const;
+      return [merged, { ...state, snapshot: merged, usageAuthLabel, published: true }] as const;
     });
     if (snapshotToPublish === null) {
       return;

@@ -1124,4 +1124,58 @@ describe("makeManagedServerProvider", () => {
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
+
+  it.effect(
+    "does not carry published usage limits onto an enriched snapshot for a different account",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const aliceLimits = {
+            checkedAt: "2026-04-10T00:00:01.000Z",
+            windows: [
+              { id: "five_hour", kind: "session" as const, label: "5-hour", usedPercent: 40 },
+            ],
+          };
+          const aliceSnapshot = {
+            ...refreshedSnapshot,
+            auth: { status: "authenticated" as const, email: "alice@example.com" },
+            usageLimits: aliceLimits,
+          };
+          const bobEnriched = {
+            ...refreshedSnapshot,
+            auth: { status: "authenticated" as const, email: "bob@example.com" },
+            usageLimits: undefined,
+          };
+          const releaseEnrich = yield* Deferred.make<void>();
+          const provider = yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Effect.succeed(aliceSnapshot),
+            refreshOnInterval: false,
+            enrichSnapshot: ({ publishSnapshot }) =>
+              Deferred.await(releaseEnrich).pipe(
+                Effect.andThen(publishSnapshot(bobEnriched)),
+                Effect.andThen(Effect.never),
+              ),
+          });
+          yield* provider.streamChanges.pipe(
+            Stream.filter((snapshot) => snapshot.auth.email === "alice@example.com"),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+          const bobUpdate = yield* Stream.toPull(
+            provider.streamChanges.pipe(
+              Stream.filter((snapshot) => snapshot.auth.email === "bob@example.com"),
+            ),
+          );
+          yield* Deferred.succeed(releaseEnrich, undefined);
+          const [published] = yield* bobUpdate;
+          assert.strictEqual(published?.auth.email, "bob@example.com");
+          assert.strictEqual(published?.usageLimits, undefined);
+        }),
+      ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
 });

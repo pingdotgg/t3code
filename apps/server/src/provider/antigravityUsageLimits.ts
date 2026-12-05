@@ -23,10 +23,18 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import {
+  antigravityAuthUsesBrowser,
+  antigravityOAuthTokenPath,
   antigravityUsageEnvironment,
+  parseAntigravityAccountEmail,
   resolveAntigravityCaBundle,
 } from "./antigravityAuthSupport.ts";
 import type { AntigravityInstallationError } from "./AntigravityInstallation.ts";
+
+export interface AntigravityUsageProbeResult {
+  readonly usageLimits: ServerProviderUsageLimits;
+  readonly accountEmail?: string | undefined;
+}
 
 /** The first release with `agy usage`. */
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
@@ -129,7 +137,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     yield* HostProcess.Platform,
     input.environment,
   );
-  const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+  const tokenPath = antigravityOAuthTokenPath(path, input.profileDirectory);
   const usageHome = path.join(input.profileDirectory, "usage-home");
   const usageTokenPath = path.join(
     usageHome,
@@ -138,73 +146,124 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     "antigravity-oauth-token",
   );
 
+  const withAccountEmail = (
+    usageLimits: ServerProviderUsageLimits,
+    accountEmail: string | undefined,
+  ): AntigravityUsageProbeResult =>
+    accountEmail ? { usageLimits, accountEmail } : { usageLimits };
+
   const read = Effect.gen(function* () {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     // API-key and Agent Platform sign-ins have no account quota.
-    if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
-      return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+    if (!antigravityAuthUsesBrowser(input.authMethod)) {
+      return withAccountEmail(
+        makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }),
+        undefined,
+      );
     }
     if (!(yield* fs.exists(tokenPath))) {
       yield* fs.remove(usageTokenPath, { force: true });
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
+      return withAccountEmail(
+        makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: SIGN_IN_MESSAGE,
+        }),
+        undefined,
+      );
     }
     const executable = yield* input.executable;
     if (
       executable.version !== null &&
       compareSemverVersions(executable.version, ANTIGRAVITY_USAGE_MIN_VERSION) < 0
     ) {
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: UPDATE_MESSAGE,
-      });
+      return withAccountEmail(
+        makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: UPDATE_MESSAGE,
+        }),
+        undefined,
+      );
     }
-    // Copy each time so the read follows the instance's current sign-in, not an older account.
+    // Read once so the email and the token copied for `agy usage` come from the same snapshot.
+    const tokenContents = yield* fs.readFileString(tokenPath);
+    const accountEmail = parseAntigravityAccountEmail(tokenContents);
     yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    yield* fs.copyFile(tokenPath, usageTokenPath);
+    yield* fs.writeFileString(usageTokenPath, tokenContents);
     yield* fs.chmod(usageTokenPath, 0o600);
-    const child = yield* spawner.spawn(
-      ChildProcess.make(executable.executablePath, ["usage", "--json"], {
-        cwd: usageHome,
-        env: antigravityUsageEnvironment(input.environment, usageHome, caBundlePath),
-        extendEnv: false,
-        shell: false,
-        stdin: "ignore",
-      }),
-    );
-    const [stdout, stderr, exitCode] = yield* Effect.all(
-      [
-        collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
-        collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
-        child.exitCode,
-      ],
-      { concurrency: "unbounded" },
-    );
-    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
-    if (/please sign in/i.test(stderr.text)) {
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
-    }
-    // A PATH or custom executable has no known version until it rejects the subcommand.
-    if (/unexpected argument "usage"/.test(stderr.text)) {
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: UPDATE_MESSAGE,
-      });
-    }
-    return yield* Effect.logWarning("Antigravity usage read failed.", {
-      exitCode: Number(exitCode),
+    return yield* Effect.gen(function* () {
+      const child = yield* spawner.spawn(
+        ChildProcess.make(executable.executablePath, ["usage", "--json"], {
+          cwd: usageHome,
+          env: antigravityUsageEnvironment(input.environment, usageHome, caBundlePath),
+          extendEnv: false,
+          shell: false,
+          stdin: "ignore",
+        }),
+      );
+      const [stdout, stderr, exitCode] = yield* Effect.all(
+        [
+          collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
+          collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+          child.exitCode,
+        ],
+        { concurrency: "unbounded" },
+      );
+      if (Number(exitCode) === 0) {
+        return withAccountEmail(
+          antigravityUsageOutputToLimits(stdout.text, checkedAt),
+          accountEmail,
+        );
+      }
+      if (/please sign in/i.test(stderr.text)) {
+        return withAccountEmail(
+          makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "unsupported",
+            message: SIGN_IN_MESSAGE,
+          }),
+          accountEmail,
+        );
+      }
+      // A PATH or custom executable has no known version until it rejects the subcommand.
+      if (/unexpected argument "usage"/.test(stderr.text)) {
+        return withAccountEmail(
+          makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "unsupported",
+            message: UPDATE_MESSAGE,
+          }),
+          accountEmail,
+        );
+      }
+      return yield* Effect.logWarning("Antigravity usage read failed.", {
+        exitCode: Number(exitCode),
+      }).pipe(
+        Effect.as(
+          withAccountEmail(
+            makeUnavailableUsageLimits({
+              checkedAt,
+              reason: "probeFailed",
+              message: FAILED_MESSAGE,
+            }),
+            accountEmail,
+          ),
+        ),
+      );
     }).pipe(
-      Effect.as(
-        makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: FAILED_MESSAGE }),
+      Effect.timeout("30 seconds"),
+      Effect.catch(() =>
+        Effect.map(DateTime.now, (now) =>
+          withAccountEmail(
+            makeUnavailableUsageLimits({
+              checkedAt: DateTime.formatIso(now),
+              reason: "probeFailed",
+              message: FAILED_MESSAGE,
+            }),
+            accountEmail,
+          ),
+        ),
       ),
     );
   });
@@ -215,11 +274,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       Effect.timeout("30 seconds"),
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) =>
-          makeUnavailableUsageLimits({
-            checkedAt: DateTime.formatIso(now),
-            reason: "probeFailed",
-            message: FAILED_MESSAGE,
-          }),
+          withAccountEmail(
+            makeUnavailableUsageLimits({
+              checkedAt: DateTime.formatIso(now),
+              reason: "probeFailed",
+              message: FAILED_MESSAGE,
+            }),
+            undefined,
+          ),
         ),
       ),
     ),
