@@ -16,10 +16,8 @@ import * as DateTime from "effect/DateTime";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 
-// Where the server decides an agent needs the user's attention. It used to feed the L3 Connect
-// relay. A device notifier subscribes to `ThreadManagementService.streamDomainEvents`, keeps
-// events `affectsAgentAttention` accepts, and pushes `resolveAgentAttention` when its
-// `agentAttentionIdentity` changes. Start it beside the effect worker in serverRuntimeStartup.
+// Where the server decides an agent needs the user's attention. AgentPushNotifier keeps the
+// domain events `affectsAgentAttention` accepts and pushes `resolveAgentAttention` to devices.
 
 const DETAIL_MAX_LENGTH = 160;
 // A failure's detail can quote the agent's output, which must not reach a lock screen.
@@ -101,17 +99,4 @@ export function resolveAgentAttention(input: {
     .slice(0, DETAIL_MAX_LENGTH)
     .trim();
   return detail ? { ...rest, detail } : rest;
-}
-
-/** Equal identities need no new push. @public */
-export function agentAttentionIdentity(
-  state: AgentAwarenessState | null,
-  subagentRequest: SubagentRequestAwareness | null = null,
-): string {
-  if (state === null) return "null";
-  const { updatedAt: _updatedAt, ...meaningful } = state;
-  // A child's next request reads the same as its last one, but it is a new wait.
-  return JSON.stringify(
-    subagentRequest === null ? meaningful : [meaningful, subagentRequest.requestId],
-  );
 }

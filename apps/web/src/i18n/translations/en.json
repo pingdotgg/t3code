@@ -17169,9 +17169,6 @@
     ["request"],
     " in the prompt; only what it names reaches the agent."
   ],
-  "8df605370a81a1fa": "Skip requests older than",
-  "dc16de3948864be0": "minutes, optional",
-  "731eb6db78ec1eeb": "Run every request",
   "80d426b3ede86087": "Duplicate request key",
   "805ab2a23801be1d": "template, optional",
   "bd129acbdbfac7e9": "Coalesce key",
@@ -19285,8 +19282,6 @@
   "8717a38de691b3cc": "Pick a date and time.",
   "445228987d55156c": "That time does not exist in your time zone.",
   "d06cdbf2d15062e4": "Pick a time.",
-  "cc10e21581cfcf1b": "Invalid age limit",
-  "7e3fe38a53ce718a": ["Enter whole minutes from 1 to ", ["max"], ", or leave it blank."],
   "6c71c50dd1924719": "Duplicate request key must contain a valid request placeholder.",
   "0d056a98f0a43182": "Coalesce key must contain a valid request placeholder.",
   "29b296900c01419b": "Invalid webhook settings",

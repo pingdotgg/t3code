@@ -129,8 +129,6 @@
         "@l3tools/mobile-review-diff-native",
         "@l3tools/mobile-terminal-native",
       ],
-      // Unused until the rebrand's direct Expo push job (P1) registers the device token.
-      "ignore": ["src/features/agent-awareness/pushToken.ts"],
     },
     "apps/mobile/modules/l3-highlights": {
       // Nitrogen discovers HybridObject specifications by filename.

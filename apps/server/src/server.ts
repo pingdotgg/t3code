@@ -61,6 +61,9 @@ import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
+import * as AgentPushNotifier from "./notifications/AgentPushNotifier.ts";
+import * as ExpoPushSender from "./notifications/ExpoPushSender.ts";
+import * as MobilePushDevices from "./notifications/MobilePushDevices.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -673,6 +676,16 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();
     }),
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* AgentPushNotifier.AgentPushNotifier).start();
+    }),
+  ).pipe(
+    Layer.provide(AgentPushNotifier.layer),
+    Layer.provide(ExpoPushSender.layer),
+    // The ws handlers register devices through the same store.
+    Layer.provideMerge(MobilePushDevices.layer),
+  ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,

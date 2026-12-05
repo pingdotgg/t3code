@@ -9137,6 +9137,7 @@
   "4f64e3b547e31a00": ["Descendre ", ["tab"]],
   "efc1c9bd6297535c": "Réinitialiser les onglets",
   "ef321515d35aa916": "Installez un build plus récent de l’app pour activer les notifications",
+  "77164943d77bffd4": "Les alertes n’arrivent que lorsque l’app est ouverte : ce build n’a pas d’ID de projet EAS pour les notifications push.",
   "b06180a9433ec7bc": "Notifications indisponibles",
   "a38154647e6810ab": "Impossible de demander l’autorisation de notification.",
   "a4003c18149ab034": "Les notifications des agents ne sont pas disponibles sur cette plateforme.",
@@ -9309,12 +9310,6 @@
   "a96c8598ac960564": "Abandonner les modifications",
   "ca125bcb6f054c11": "Connectez un environnement pour créer une tâche planifiée.",
   "6736b8861264ef69": "Aucun environnement ne correspond aux filtres actuels. Modifiez les filtres pour créer une tâche.",
-  "cc10e21581cfcf1b": "Limite d’âge non valide",
-  "7e3fe38a53ce718a": [
-    "Saisissez un nombre entier de minutes entre 1 et ",
-    ["max"],
-    ", ou laissez vide."
-  ],
   "5e234c337a1af33b": "Une fois n’est pas disponible ici",
   "68c10cbbb0399ed2": [
     "Cet environnement exécute une ancienne version de ",
@@ -9364,8 +9359,6 @@
   ],
   "cc181225a24c3e9a": ["Date, ", ["date"]],
   "65acb2ad23d2a8eb": "Date",
-  "91f00ce131649230": "Ignorer les requêtes de plus de (minutes)",
-  "731eb6db78ec1eeb": "Exécuter chaque requête",
   "80d426b3ede86087": "Clé de requête en double",
   "098016eeb5240d42": "Modèle de clé de regroupement",
   "5984e018661f9cab": "Fenêtre de regroupement (secondes, 10–3600)",

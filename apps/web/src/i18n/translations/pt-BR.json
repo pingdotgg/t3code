@@ -17380,9 +17380,6 @@
     ["request"],
     " no prompt; só o que ele nomeia chega ao agente."
   ],
-  "8df605370a81a1fa": "Ignorar requisições com mais de",
-  "dc16de3948864be0": "minutos, opcional",
-  "731eb6db78ec1eeb": "Executar toda requisição",
   "80d426b3ede86087": "Chave de requisição duplicada",
   "805ab2a23801be1d": "template, opcional",
   "bd129acbdbfac7e9": "Chave de agrupamento",
@@ -19524,8 +19521,6 @@
   "8717a38de691b3cc": "Escolha uma data e um horário.",
   "445228987d55156c": "Esse horário não existe no seu fuso horário.",
   "d06cdbf2d15062e4": "Escolha um horário.",
-  "cc10e21581cfcf1b": "Limite de idade inválido",
-  "7e3fe38a53ce718a": ["Informe minutos inteiros de 1 a ", ["max"], " ou deixe em branco."],
   "6c71c50dd1924719": "A chave de requisição duplicada deve conter um placeholder de requisição válido.",
   "0d056a98f0a43182": "A chave de agrupamento deve conter um placeholder de requisição válido.",
   "29b296900c01419b": "Configurações de webhook inválidas",

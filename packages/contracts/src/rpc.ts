@@ -472,6 +472,7 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
+import { MobilePushRegistration, MobilePushUnregistration } from "./mobilePush.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
   ProjectCloneActionInput,
@@ -658,6 +659,8 @@ export const WS_METHODS = {
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
+  mobilePushRegister: "mobilePush.register",
+  mobilePushUnregister: "mobilePush.unregister",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
@@ -1294,6 +1297,16 @@ const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
 
 const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientActivity, {
   payload: ClientActivityReportInput,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsMobilePushRegisterRpc = Rpc.make(WS_METHODS.mobilePushRegister, {
+  payload: MobilePushRegistration,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsMobilePushUnregisterRpc = Rpc.make(WS_METHODS.mobilePushUnregister, {
+  payload: MobilePushUnregistration,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2703,6 +2716,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsServerReportClientActivityRpc,
+  WsMobilePushRegisterRpc,
+  WsMobilePushUnregisterRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,
   WsPullRequestsFilterOptionsRpc,

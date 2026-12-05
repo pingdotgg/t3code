@@ -17353,9 +17353,6 @@
     ["request"],
     " en el prompt; solo lo que nombra llega al agente."
   ],
-  "8df605370a81a1fa": "Omitir solicitudes con más de",
-  "dc16de3948864be0": "minutos, opcional",
-  "731eb6db78ec1eeb": "Ejecutar todas las solicitudes",
   "80d426b3ede86087": "Clave de solicitud duplicada",
   "805ab2a23801be1d": "plantilla, opcional",
   "bd129acbdbfac7e9": "Clave de agrupación",
@@ -19489,8 +19486,6 @@
   "8717a38de691b3cc": "Elige una fecha y una hora.",
   "445228987d55156c": "Esa hora no existe en tu zona horaria.",
   "d06cdbf2d15062e4": "Elige una hora.",
-  "cc10e21581cfcf1b": "Límite de antigüedad no válido",
-  "7e3fe38a53ce718a": ["Introduce minutos enteros del 1 al ", ["max"], ", o déjalo en blanco."],
   "6c71c50dd1924719": "La clave de solicitud duplicada debe contener un marcador de solicitud válido.",
   "0d056a98f0a43182": "La clave de agrupación debe contener un marcador de solicitud válido.",
   "29b296900c01419b": "Ajustes de webhook no válidos",
